@@ -7,6 +7,22 @@ use serde_json::{Value, json};
 use super::{harness::*, *};
 use crate::shell::luau_root::google_account;
 
+fn tracker_attempt(tracker: &google_account::Tracker) -> u64 {
+    tracker.inner.lock().expect("google tracker").attempt()
+}
+
+fn submit_callback(
+    state: &mut RuneShellState,
+    tracker: &mut google_account::Tracker,
+    provider: &str,
+    attempt: u64,
+    url: &str,
+) -> bool {
+    let mut guard = tracker.inner.lock().expect("google tracker");
+    google_account::ADAPTER
+        .submit_callback(state, &mut guard, provider, attempt, None, url)
+}
+
 const ACCESS_TOKEN_CANARY: &str = "ya29.a0secret-google-canary-88123";
 const CLIENT_SECRET_CANARY: &str = "GOCSPX-secret-google-client-55901";
 const CALLBACK_CANARY: &str =
@@ -149,7 +165,7 @@ fn client_google_account_signin_consent_cancel_and_switch_with_fake_provider() {
             take_google_acts(runner.state_mut()),
             vec![json!({ "do": "sign_in", "force_consent": false })]
         );
-        let first_attempt = tracker.attempt();
+        let first_attempt = tracker_attempt(&tracker);
 
         // 2. Waiting -> Cancel.
         publish_google(
@@ -204,10 +220,10 @@ fn client_google_account_signin_consent_cancel_and_switch_with_fake_provider() {
             take_google_acts(runner.state_mut()),
             vec![json!({ "do": "sign_in", "force_consent": true })]
         );
-        let second_attempt = tracker.attempt();
+        let second_attempt = tracker_attempt(&tracker);
         assert!(second_attempt > first_attempt);
 
-        assert!(google_account::submit_callback(
+        assert!(submit_callback(
             runner.state_mut(),
             &mut tracker,
             google_account::PLUGIN,
@@ -322,7 +338,7 @@ fn client_google_account_rejects_stale_wrong_provider_callback_and_hides_canary_
     let waiting =
         google_account::Index::capture(runner.state(), &tracker).unwrap();
     tracker.sync(runner.state_mut(), Some(&waiting));
-    let attempt = tracker.attempt();
+    let attempt = tracker_attempt(&tracker);
     let serialized = serde_json::to_string(&waiting.view).unwrap();
     for canary in [
         ACCESS_TOKEN_CANARY,
@@ -370,15 +386,15 @@ fn client_google_account_rejects_stale_wrong_provider_callback_and_hides_canary_
     let waiting =
         google_account::Index::capture(runner.state(), &tracker).unwrap();
     tracker.sync(runner.state_mut(), Some(&waiting));
-    let active_attempt = tracker.attempt();
-    assert!(!google_account::submit_callback(
+    let active_attempt = tracker_attempt(&tracker);
+    assert!(!submit_callback(
         runner.state_mut(),
         &mut tracker,
         "heiko-openrouter",
         active_attempt,
         CALLBACK_CANARY,
     ));
-    assert!(!google_account::submit_callback(
+    assert!(!submit_callback(
         runner.state_mut(),
         &mut tracker,
         "heiko-chatgpt",
@@ -395,7 +411,7 @@ fn client_google_account_rejects_stale_wrong_provider_callback_and_hides_canary_
         .unwrap();
     waiting.apply(runner.state_mut(), &mut tracker, &cancel);
     take_google_acts(runner.state_mut());
-    assert!(!google_account::submit_callback(
+    assert!(!submit_callback(
         runner.state_mut(),
         &mut tracker,
         google_account::PLUGIN,
@@ -422,12 +438,12 @@ fn client_google_account_rejects_stale_wrong_provider_callback_and_hides_canary_
         })
         .unwrap();
     idle.apply(runner.state_mut(), &mut tracker, &start);
-    let pre_switch_attempt = tracker.attempt();
+    let pre_switch_attempt = tracker_attempt(&tracker);
     take_google_acts(runner.state_mut());
 
     runner.state_mut().navigate_workspace(chatgpt_setup_route());
     tracker.sync(runner.state_mut(), None);
-    assert!(!google_account::submit_callback(
+    assert!(!submit_callback(
         runner.state_mut(),
         &mut tracker,
         google_account::PLUGIN,
@@ -435,7 +451,7 @@ fn client_google_account_rejects_stale_wrong_provider_callback_and_hides_canary_
         CALLBACK_CANARY,
     ));
     runner.state_mut().navigate_workspace(google_setup_route());
-    assert!(!google_account::submit_callback(
+    assert!(!submit_callback(
         runner.state_mut(),
         &mut tracker,
         google_account::PLUGIN,
@@ -447,7 +463,7 @@ fn client_google_account_rejects_stale_wrong_provider_callback_and_hides_canary_
     // 4. Phone preview and paired phone hide computer-only Google projection and block callbacks.
     runner.state_mut().phone_preview = true;
     assert!(google_account::Index::capture(runner.state(), &tracker).is_none());
-    assert!(!google_account::submit_callback(
+    assert!(!submit_callback(
         runner.state_mut(),
         &mut tracker,
         google_account::PLUGIN,
@@ -461,7 +477,7 @@ fn client_google_account_rejects_stale_wrong_provider_callback_and_hides_canary_
         pairing: "actual-phone".into(),
     });
     assert!(google_account::Index::capture(runner.state(), &tracker).is_none());
-    assert!(!google_account::submit_callback(
+    assert!(!submit_callback(
         runner.state_mut(),
         &mut tracker,
         google_account::PLUGIN,

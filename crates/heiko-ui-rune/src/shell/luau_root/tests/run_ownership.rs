@@ -299,7 +299,18 @@ fn client_run_ownership_shared_composer_owner_single_dispatch_and_draft_isolatio
         .state_mut()
         .set_composer_text("Launch from shared composer");
     runner.state_mut().take_workspace_events();
-    let launched = ComposerSubmit::submit_from_enter(runner.state_mut(), false)
+    let captured =
+        ComposerSubmit::capture(runner.state(), false).expect("composer");
+    let binding = captured
+        .view
+        .bind(heiko_ui_client::composer_submit::Action::Send {
+            draft_key: captured.view.draft_key.clone(),
+            draft_version: captured.view.draft_version.clone(),
+            revision: captured.view.revision.clone(),
+        })
+        .expect("send binding");
+    let launched = captured
+        .apply(runner.state_mut(), &binding)
         .expect("Enter on NewRun submits through public ComposerSubmit");
     assert_eq!(launched.text, "Launch from shared composer");
     let new_run_events: Vec<_> = runner

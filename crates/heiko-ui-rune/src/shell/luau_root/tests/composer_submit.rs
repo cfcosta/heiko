@@ -16,8 +16,36 @@ use heiko_ui_state::{
 };
 use rune::Ime;
 
-use super::{super::composer_submit::ComposerSubmit, harness::*, *};
+use super::{
+    super::composer_submit::{ComposerSubmit, FrozenSubmission},
+    harness::*,
+    *,
+};
 use crate::machines::ComposerPopover;
+
+fn submit_from_enter(
+    state: &mut RuneShellState,
+    compact: bool,
+) -> Option<FrozenSubmission> {
+    let captured = ComposerSubmit::capture(state, compact)?;
+    let binding = captured.view.bind(Action::Send {
+        draft_key: captured.view.draft_key.clone(),
+        draft_version: captured.view.draft_version.clone(),
+        revision: captured.view.revision.clone(),
+    })?;
+    captured.apply(state, &binding)
+}
+
+fn can_clear_draft_for_ack(
+    state: &RuneShellState,
+    submitted: &FrozenSubmission,
+    compact: bool,
+) -> bool {
+    ComposerSubmit::capture(state, compact).is_some_and(|live| {
+        live.view.draft_key == submitted.draft_key
+            && live.view.draft_version == submitted.draft_version
+    })
+}
 
 const COMPOSER_SUBMIT_ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -152,9 +180,8 @@ fn composer_submit_new_run_and_existing_run_bind_freeze_and_deduplicate() {
     );
     runner.state_mut().set_composer_text("Edited retry draft");
     runner.state_mut().take_workspace_events();
-    let retry_frozen =
-        ComposerSubmit::submit_from_enter(runner.state_mut(), false)
-            .expect("Enter routes through ComposerSubmit::apply");
+    let retry_frozen = submit_from_enter(runner.state_mut(), false)
+        .expect("Enter routes through ComposerSubmit::apply");
     assert_eq!(retry_frozen.text, "Edited retry draft");
     let retry_events = runner.state_mut().take_workspace_events();
     assert!(retry_events.iter().any(|ev| matches!(
@@ -222,9 +249,7 @@ fn composer_submit_blocks_ime_and_command_menu_enter_and_preserves_offline_eligi
     let ime_cap = ComposerSubmit::capture(runner.state(), false).unwrap();
     assert!(ime_cap.view.ime_or_menu_owns_enter);
     assert!(!ime_cap.view.can_send);
-    assert!(
-        ComposerSubmit::submit_from_enter(runner.state_mut(), false).is_none()
-    );
+    assert!(submit_from_enter(runner.state_mut(), false).is_none());
     assert!(
         clean
             .clone()
@@ -242,9 +267,7 @@ fn composer_submit_blocks_ime_and_command_menu_enter_and_preserves_offline_eligi
     let menu_cap = ComposerSubmit::capture(runner.state(), false).unwrap();
     assert!(menu_cap.view.ime_or_menu_owns_enter);
     assert!(!menu_cap.view.can_send);
-    assert!(
-        ComposerSubmit::submit_from_enter(runner.state_mut(), false).is_none()
-    );
+    assert!(submit_from_enter(runner.state_mut(), false).is_none());
     assert!(runner.state_mut().take_workspace_events().is_empty());
 
     // Close slash popover, then go offline: Send/Save blocked, draft intact.
@@ -254,9 +277,7 @@ fn composer_submit_blocks_ime_and_command_menu_enter_and_preserves_offline_eligi
     let offline_cap = ComposerSubmit::capture(runner.state(), false).unwrap();
     assert!(offline_cap.view.offline_blocked);
     assert!(!offline_cap.view.can_send);
-    assert!(
-        ComposerSubmit::submit_from_enter(runner.state_mut(), false).is_none()
-    );
+    assert!(submit_from_enter(runner.state_mut(), false).is_none());
     assert_eq!(runner.state().composer_text(), "Draft before IME漢字");
     assert!(runner.state_mut().take_workspace_events().is_empty());
 
@@ -265,9 +286,8 @@ fn composer_submit_blocks_ime_and_command_menu_enter_and_preserves_offline_eligi
     let online_cap = ComposerSubmit::capture(runner.state(), false).unwrap();
     assert!(!online_cap.view.offline_blocked);
     assert!(online_cap.view.can_send);
-    let submitted =
-        ComposerSubmit::submit_from_enter(runner.state_mut(), false)
-            .expect("reconnected submit succeeds");
+    let submitted = submit_from_enter(runner.state_mut(), false)
+        .expect("reconnected submit succeeds");
     assert_eq!(submitted.text, "Draft before IME漢字");
 }
 
@@ -320,11 +340,7 @@ fn composer_submit_interleaved_projects_and_stale_ack_never_clear_newer_draft()
         model_choice: runner.state().active_model_choice(),
     };
     assert!(
-        !ComposerSubmit::can_clear_draft_for_ack(
-            runner.state(),
-            &stale_frozen,
-            false
-        ),
+        !can_clear_draft_for_ack(runner.state(), &stale_frozen, false),
         "stale ACK for older draft_version must not clear newer draft"
     );
 
@@ -351,9 +367,8 @@ fn composer_submit_interleaved_projects_and_stale_ack_never_clear_newer_draft()
 
     // Submit `home` draft, then switch back to `work` and confirm `Alpha v2`
     // survived interleaved activity in `home`.
-    let home_frozen =
-        ComposerSubmit::submit_from_enter(runner.state_mut(), false)
-            .expect("home submit succeeds");
+    let home_frozen = submit_from_enter(runner.state_mut(), false)
+        .expect("home submit succeeds");
     assert_eq!(home_frozen.project, "home");
     assert_eq!(home_frozen.text, "Beta v1");
 

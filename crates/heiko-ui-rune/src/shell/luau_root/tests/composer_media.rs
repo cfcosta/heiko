@@ -319,19 +319,7 @@ fn client_composer_media_draft_ownership_remove_freeze_retry_and_payloads() {
         "expected Say with exact attachment payload, got {say_events:?}"
     );
 
-    // Failed submission restore brings back only id_2, never resurrecting id_1.
-    assert!(store.restore_submission("req-run-a-1"));
-    let restored = ComposerMedia::capture(&state, &store).unwrap();
-    assert_eq!(restored.view.attachments.len(), 1);
-    assert_eq!(restored.view.attachments[0].id, id_2);
-
-    // Completing an old submission never affects unrelated run-b's attachment.
-    let _ = store.freeze_submission(
-        "req-run-a-2",
-        &restored.view.draft_key,
-        &restored.view.revision,
-    );
-    assert!(store.complete_submission("req-run-a-2"));
+    // Submitting run-a never affects unrelated run-b's attachment.
     state.navigate_workspace(Route::Run(RunId("run-b".into())));
     let view_b_after = ComposerMedia::capture(&state, &store).unwrap();
     assert_eq!(view_b_after.view.attachments.len(), 1);

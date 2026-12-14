@@ -1,10 +1,7 @@
 //! Draft-owned composer image/attachment storage, paste guards, and public
 //! sanitized projection for `Point::Composer`.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-};
+use std::{collections::BTreeMap, path::Path};
 
 use heiko_ui_client::composer_media::{
     Action,
@@ -89,36 +86,12 @@ pub(crate) enum PasteRejection {
     UnsupportedFormat,
 }
 
-impl PasteRejection {
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::UnsupportedDevice => "unsupported_device",
-            Self::StaleTarget => "stale_target",
-            Self::Empty => "empty",
-            Self::Oversized => "oversized",
-            Self::UnsupportedFormat => "unsupported_format",
-        }
-    }
-}
-
-/// Frozen snapshot of attachments taken when a draft is submitted.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct FrozenSubmission {
-    pub(crate) draft_key: String,
-    pub(crate) revision: String,
-    pub(crate) attachments: Vec<DraftAttachment>,
-}
-
 /// Draft-scoped attachment store keyed by `composer_draft_key`.
 ///
 /// Switching runs, inbox previews, or projects isolates attachments per draft.
-/// Explicit removals are recorded so retries or stale completions never
-/// resurrect a removed attachment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DraftMediaStore {
     by_draft: BTreeMap<String, Vec<DraftAttachment>>,
-    removed_ids: BTreeSet<String>,
-    frozen: BTreeMap<String, FrozenSubmission>,
     previewing: Option<(String, String)>,
     next_id: u64,
     pub(crate) supported: bool,
@@ -129,8 +102,6 @@ impl Default for DraftMediaStore {
     fn default() -> Self {
         Self {
             by_draft: BTreeMap::new(),
-            removed_ids: BTreeSet::new(),
-            frozen: BTreeMap::new(),
             previewing: None,
             next_id: 1,
             supported: true,
@@ -222,10 +193,23 @@ impl DraftMediaStore {
         Ok(ids)
     }
 
+    pub(crate) fn rename_attachment(
+        &mut self,
+        draft_key: &str,
+        id: &str,
+        raw_label: &str,
+    ) {
+        let Some(list) = self.by_draft.get_mut(draft_key) else {
+            return;
+        };
+        if let Some((index, item)) =
+            list.iter_mut().enumerate().find(|(_, item)| item.id == id)
+        {
+            item.image.label = sanitize_label(raw_label, index + 1);
+        }
+    }
+
     /// Removes one attachment by ID from `draft_key`.
-    ///
-    /// Explicitly removed IDs are remembered so a later retry or restore can
-    /// never resurrect them.
     pub(crate) fn remove(&mut self, draft_key: &str, id: &str) -> bool {
         let Some(list) = self.by_draft.get_mut(draft_key) else {
             return false;
@@ -238,18 +222,12 @@ impl DraftMediaStore {
         if list.is_empty() {
             self.by_draft.remove(draft_key);
         }
-        self.removed_ids.insert(id.to_owned());
         if self
             .previewing
             .as_ref()
             .is_some_and(|(key, att)| key == draft_key && att == id)
         {
             self.previewing = None;
-        }
-        for submission in self.frozen.values_mut() {
-            if submission.draft_key == draft_key {
-                submission.attachments.retain(|item| item.id != id);
-            }
         }
         true
     }
@@ -276,29 +254,13 @@ impl DraftMediaStore {
         true
     }
 
-    /// Clears all attachments currently on `draft_key` (e.g. `/clear`).
-    pub(crate) fn clear_draft(&mut self, draft_key: &str) {
-        if let Some(removed) = self.by_draft.remove(draft_key) {
-            for item in removed {
-                self.removed_ids.insert(item.id);
-            }
-        }
-        if self
-            .previewing
-            .as_ref()
-            .is_some_and(|(key, _)| key == draft_key)
-        {
-            self.previewing = None;
-        }
-    }
-
     /// Freezes the owning draft's current attachments for an in-flight
     /// submission and returns their images for `Say`/`NewRun` wire payloads.
     pub(crate) fn freeze_submission(
         &mut self,
-        request_id: impl Into<String>,
+        _request_id: impl Into<String>,
         draft_key: &str,
-        revision: impl Into<String>,
+        _revision: impl Into<String>,
     ) -> Vec<ComposerImage> {
         let attachments = self.by_draft.remove(draft_key).unwrap_or_default();
         if self
@@ -308,63 +270,7 @@ impl DraftMediaStore {
         {
             self.previewing = None;
         }
-        let images = attachments
-            .iter()
-            .map(|item| item.image.clone())
-            .collect::<Vec<_>>();
-        self.frozen.insert(
-            request_id.into(),
-            FrozenSubmission {
-                draft_key: draft_key.to_owned(),
-                revision: revision.into(),
-                attachments,
-            },
-        );
-        images
-    }
-
-    /// Returns the exact frozen images for retrying a failed submission without
-    /// modifying any draft.
-    pub(crate) fn retry_payload(
-        &self,
-        request_id: &str,
-    ) -> Option<Vec<ComposerImage>> {
-        let submission = self.frozen.get(request_id)?;
-        Some(
-            submission
-                .attachments
-                .iter()
-                .filter(|item| !self.removed_ids.contains(&item.id))
-                .map(|item| item.image.clone())
-                .collect(),
-        )
-    }
-
-    /// Finalizes a succeeded submission. Unrelated drafts and newer attachments
-    /// added after the submission remain untouched.
-    pub(crate) fn complete_submission(&mut self, request_id: &str) -> bool {
-        self.frozen.remove(request_id).is_some()
-    }
-
-    /// Restores a failed submission's remaining attachments back to its owning
-    /// draft, never resurrecting explicitly removed IDs and never touching
-    /// unrelated drafts.
-    pub(crate) fn restore_submission(&mut self, request_id: &str) -> bool {
-        let Some(submission) = self.frozen.remove(request_id) else {
-            return false;
-        };
-        let target = self.by_draft.entry(submission.draft_key).or_default();
-        let mut restored = false;
-        for item in submission.attachments {
-            if self.removed_ids.contains(&item.id)
-                || target.iter().any(|existing| existing.id == item.id)
-            {
-                continue;
-            }
-            target.push(item);
-            restored = true;
-        }
-        restored
+        attachments.into_iter().map(|item| item.image).collect()
     }
 
     fn allocate_id(&mut self) -> String {

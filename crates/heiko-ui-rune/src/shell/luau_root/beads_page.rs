@@ -37,7 +37,6 @@ use super::{
     display_capped as display,
     plugin_helpers::{
         local_ui_get,
-        local_ui_remove,
         local_ui_set,
         local_ui_set_raw,
         local_ui_str,
@@ -48,7 +47,7 @@ use crate::{RuneShellState, plugins::contributions_by};
 
 pub(super) const INPUT_SLOT: &str = IMPORT_INPUT_SLOT;
 
-const UI_NAMESPACE: &str = "heiko-beads-page";
+pub(crate) const UI_NAMESPACE: &str = "heiko-beads-page";
 const LUAU_PLUGINS: &str = "heiko-luau-plugins";
 const ISSUES_PLUGIN: &str = "heiko-issues";
 
@@ -60,7 +59,7 @@ pub(crate) fn export_fetch_key(project: &str) -> String {
     format!("beads-export/{project}")
 }
 
-fn export_ui_key(project: &str) -> String {
+pub(crate) fn export_ui_key(project: &str) -> String {
     format!("export:{project}")
 }
 
@@ -68,55 +67,8 @@ fn phase_ui_key(project: &str) -> String {
     format!("phase:{project}")
 }
 
-fn refresh_ui_key(project: &str) -> String {
+pub(crate) fn refresh_ui_key(project: &str) -> String {
     format!("refresh:{project}")
-}
-
-/// Stores a host-produced bounded Beads export snapshot for `project`.
-#[allow(dead_code)]
-pub(crate) fn set_export_snapshot(
-    state: &mut RuneShellState,
-    project: &str,
-    jsonl: impl Into<String>,
-) {
-    local_ui_set_raw(
-        state,
-        UI_NAMESPACE,
-        export_ui_key(project),
-        serde_json::Value::String(jsonl.into()),
-    );
-    local_ui_remove(state, UI_NAMESPACE, &refresh_ui_key(project));
-}
-
-/// Clears any cached host export snapshot for `project`.
-#[allow(dead_code)]
-pub(crate) fn clear_export_snapshot(state: &mut RuneShellState, project: &str) {
-    local_ui_remove(state, UI_NAMESPACE, &export_ui_key(project));
-    local_ui_remove(state, UI_NAMESPACE, &refresh_ui_key(project));
-}
-
-/// Records the host's Beads import outcome for `project`.
-///
-/// Clears the native import input buffer ONLY on confirmed success; preserves
-/// the user's JSONL input on failure so malformed lines can be fixed and retried.
-#[allow(dead_code)]
-pub(crate) fn record_import_result(
-    state: &mut RuneShellState,
-    project: &str,
-    result: Result<String, String>,
-) {
-    let phase = match result {
-        Ok(summary) => {
-            state.plugin_inputs.remove(&import_input_key(project));
-            ImportPhase::Succeeded {
-                summary: display(&summary, 240),
-            }
-        }
-        Err(message) => ImportPhase::Failed {
-            message: display(&message, 320),
-        },
-    };
-    set_import_phase(state, project, &phase);
 }
 
 fn read_import_phase(state: &RuneShellState, project: &str) -> ImportPhase {
@@ -124,7 +76,7 @@ fn read_import_phase(state: &RuneShellState, project: &str) -> ImportPhase {
         .unwrap_or(ImportPhase::Idle)
 }
 
-fn set_import_phase(
+pub(crate) fn set_import_phase(
     state: &mut RuneShellState,
     project: &str,
     phase: &ImportPhase,

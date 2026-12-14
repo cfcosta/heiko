@@ -7,6 +7,22 @@ use serde_json::{Value, json};
 use super::{harness::*, *};
 use crate::shell::luau_root::openrouter_account;
 
+fn tracker_attempt(tracker: &openrouter_account::Tracker) -> u64 {
+    tracker.inner.lock().expect("openrouter tracker").attempt()
+}
+
+fn submit_callback(
+    state: &mut RuneShellState,
+    tracker: &mut openrouter_account::Tracker,
+    provider: &str,
+    attempt: u64,
+    url: &str,
+) -> bool {
+    let mut guard = tracker.inner.lock().expect("openrouter tracker");
+    openrouter_account::ADAPTER
+        .submit_callback(state, &mut guard, provider, attempt, None, url)
+}
+
 const TOKEN_CANARY: &str = "sk-or-v1-secret-canary-99182";
 const CALLBACK_CANARY: &str =
     "http://127.0.0.1:8788/oauth2callback?code=secret-code-44210";
@@ -110,7 +126,7 @@ fn client_openrouter_account_replays_setup_and_models_lifecycle_and_same_label_s
             take_openrouter_acts(runner.state_mut()),
             vec![json!({ "do": "sign_in" })]
         );
-        let first_attempt = tracker.attempt();
+        let first_attempt = tracker_attempt(&tracker);
 
         publish_openrouter(
             runner.state_mut(),
@@ -156,10 +172,10 @@ fn client_openrouter_account_replays_setup_and_models_lifecycle_and_same_label_s
             take_openrouter_acts(runner.state_mut()),
             vec![json!({ "do": "sign_in" })]
         );
-        let second_attempt = tracker.attempt();
+        let second_attempt = tracker_attempt(&tracker);
         assert!(second_attempt > first_attempt);
 
-        assert!(openrouter_account::submit_callback(
+        assert!(submit_callback(
             runner.state_mut(),
             &mut tracker,
             openrouter_account::PLUGIN,
@@ -250,7 +266,7 @@ fn client_openrouter_account_rejects_late_callback_redacts_tokens_and_blocks_act
     let waiting =
         openrouter_account::Index::capture(runner.state(), &tracker).unwrap();
     tracker.sync(runner.state_mut(), Some(&waiting));
-    let attempt = tracker.attempt();
+    let attempt = tracker_attempt(&tracker);
     let serialized = serde_json::to_string(&waiting.view).unwrap();
     assert!(!serialized.contains(TOKEN_CANARY));
     assert!(!serialized.contains(AUTH_URL_CANARY));
@@ -289,7 +305,7 @@ fn client_openrouter_account_rejects_late_callback_redacts_tokens_and_blocks_act
     let waiting =
         openrouter_account::Index::capture(runner.state(), &tracker).unwrap();
     tracker.sync(runner.state_mut(), Some(&waiting));
-    let cancel_attempt = tracker.attempt();
+    let cancel_attempt = tracker_attempt(&tracker);
     let cancel = waiting
         .view
         .bind(Action::Cancel {
@@ -298,7 +314,7 @@ fn client_openrouter_account_rejects_late_callback_redacts_tokens_and_blocks_act
         .unwrap();
     waiting.apply(runner.state_mut(), &mut tracker, &cancel);
     take_openrouter_acts(runner.state_mut());
-    assert!(!openrouter_account::submit_callback(
+    assert!(!submit_callback(
         runner.state_mut(),
         &mut tracker,
         openrouter_account::PLUGIN,
@@ -319,12 +335,12 @@ fn client_openrouter_account_rejects_late_callback_redacts_tokens_and_blocks_act
         openrouter_account::Index::capture(runner.state(), &tracker).unwrap();
     let start = idle.view.bind(Action::SignIn {}).unwrap();
     idle.apply(runner.state_mut(), &mut tracker, &start);
-    let pre_switch_attempt = tracker.attempt();
+    let pre_switch_attempt = tracker_attempt(&tracker);
     take_openrouter_acts(runner.state_mut());
 
     runner.state_mut().navigate_workspace(chatgpt_setup_route());
     tracker.sync(runner.state_mut(), None);
-    assert!(!openrouter_account::submit_callback(
+    assert!(!submit_callback(
         runner.state_mut(),
         &mut tracker,
         openrouter_account::PLUGIN,
@@ -334,7 +350,7 @@ fn client_openrouter_account_rejects_late_callback_redacts_tokens_and_blocks_act
     runner
         .state_mut()
         .navigate_workspace(openrouter_setup_route());
-    assert!(!openrouter_account::submit_callback(
+    assert!(!submit_callback(
         runner.state_mut(),
         &mut tracker,
         openrouter_account::PLUGIN,
@@ -351,7 +367,7 @@ fn client_openrouter_account_rejects_late_callback_redacts_tokens_and_blocks_act
     assert!(
         openrouter_account::Index::capture(runner.state(), &tracker).is_none()
     );
-    assert!(!openrouter_account::submit_callback(
+    assert!(!submit_callback(
         runner.state_mut(),
         &mut tracker,
         openrouter_account::PLUGIN,

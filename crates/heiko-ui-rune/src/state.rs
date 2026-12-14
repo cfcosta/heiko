@@ -3,7 +3,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex},
 };
 
@@ -517,17 +517,6 @@ fn format_byte_size(bytes: usize) -> String {
         format!("{} KB", bytes.div_ceil(1024))
     } else {
         format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
-    }
-}
-
-fn image_mime_for_path(path: &Path) -> Option<&'static str> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    match ext.as_str() {
-        "png" => Some("image/png"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "webp" => Some("image/webp"),
-        "gif" => Some("image/gif"),
-        _ => None,
     }
 }
 
@@ -1065,16 +1054,10 @@ impl RuneShellState {
         label: Option<&str>,
     ) -> Result<Vec<String>, &'static str> {
         let target = crate::shell::luau_root::composer_media::PasteTarget {
-            draft_key: draft_key.clone(),
+            draft_key,
             project,
             editor_epoch,
         };
-        if !self.draft_media.supported {
-            return Err("unsupported_device");
-        }
-        if !target.matches(self, self.draft_media.editor_epoch()) {
-            return Err("stale_target");
-        }
         let png = rune::clipboard::ClipboardImage::from_rgba(
             2,
             2,
@@ -1084,15 +1067,23 @@ impl RuneShellState {
             ],
         )
         .expect("valid 2x2 PNG");
-        let name = label.unwrap_or("pasted.png").to_owned();
-        let image = ComposerImage::from_bytes(
-            name,
-            "image/png",
-            png.png(),
-            Some(png.size()),
-        );
-        let id = self.draft_media.push_attachment(draft_key, image);
-        Ok(vec![id])
+        let content = rune::ClipboardContent::new("").with_image(png);
+        let mut store = std::mem::take(&mut self.draft_media);
+        let result = store.complete_paste(self, &target, &content);
+        if let Ok(ref ids) = result
+            && let Some(label) = label
+            && let Some(id) = ids.first()
+        {
+            store.rename_attachment(&target.draft_key, id, label);
+        }
+        self.draft_media = store;
+        result.map_err(|err| match err {
+            crate::shell::luau_root::composer_media::PasteRejection::UnsupportedDevice => "unsupported_device",
+            crate::shell::luau_root::composer_media::PasteRejection::StaleTarget => "stale_target",
+            crate::shell::luau_root::composer_media::PasteRejection::Empty => "empty",
+            crate::shell::luau_root::composer_media::PasteRejection::Oversized => "oversized",
+            crate::shell::luau_root::composer_media::PasteRejection::UnsupportedFormat => "unsupported_format",
+        })
     }
 
     /// Bumps the composer editor epoch, invalidating in-flight paste targets.
@@ -1292,6 +1283,12 @@ impl RuneShellState {
                 error.as_deref(),
             );
             crate::shell::luau_root::agent_wakes::finish_action(
+                self,
+                plugin,
+                request,
+                error.as_deref(),
+            );
+            crate::shell::luau_root::codemode_decisions::finish_action(
                 self,
                 plugin,
                 request,
@@ -3311,54 +3308,17 @@ impl RuneShellState {
         &mut self,
         content: &rune::ClipboardContent,
     ) -> bool {
-        let mut attached = 0usize;
-        for path in content.files() {
-            let Some(mime) = image_mime_for_path(path) else {
-                continue;
-            };
-            let Ok(bytes) = std::fs::read(path) else {
-                continue;
-            };
-            if bytes.is_empty()
-                || bytes.len() > rune::clipboard::MAX_IMAGE_BYTES
-            {
-                continue;
-            }
-            let dimensions = if mime == "image/png" {
-                rune::clipboard::ClipboardImage::from_png(bytes.as_slice())
-                    .map(|img| img.size())
-            } else {
-                None
-            };
-            let label = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .filter(|n| !n.is_empty())
-                .map(str::to_owned)
-                .unwrap_or_else(|| {
-                    format!("Image {}", self.composer_images.len() + 1)
-                });
-            self.composer_images.push(ComposerImage::from_bytes(
-                label, mime, &bytes, dimensions,
-            ));
-            attached += 1;
-        }
-        if attached == 0
-            && let Some(img) = content.image()
-        {
-            let label = format!("Image {}", self.composer_images.len() + 1);
-            self.composer_images.push(ComposerImage::from_bytes(
-                label,
-                "image/png",
-                img.png(),
-                Some(img.size()),
-            ));
-            attached += 1;
-        }
-        if attached > 0 {
-            self.keep_composing_on_fork_source();
-        }
-        attached > 0
+        let Ok(images) =
+            crate::shell::luau_root::composer_media::extract_clipboard_images(
+                content,
+                self.composer_images.len(),
+            )
+        else {
+            return false;
+        };
+        self.composer_images.extend(images);
+        self.keep_composing_on_fork_source();
+        true
     }
 
     /// Matches typed command prefixes and lets the toolbar browse all commands.

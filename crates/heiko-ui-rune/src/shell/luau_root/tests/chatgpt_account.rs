@@ -12,6 +12,29 @@ use serde_json::{Value, json};
 use super::{harness::*, *};
 use crate::shell::luau_root::chatgpt_account;
 
+fn tracker_attempt(tracker: &chatgpt_account::Tracker) -> u64 {
+    tracker.inner.lock().expect("chatgpt tracker").attempt()
+}
+
+fn submit_callback(
+    state: &mut RuneShellState,
+    tracker: &mut chatgpt_account::Tracker,
+    provider: &str,
+    attempt: u64,
+    expected_account: Option<&str>,
+    url: &str,
+) -> bool {
+    let mut guard = tracker.inner.lock().expect("chatgpt tracker");
+    chatgpt_account::ADAPTER.submit_callback(
+        state,
+        &mut guard,
+        provider,
+        attempt,
+        expected_account,
+        url,
+    )
+}
+
 const TOKEN_CANARY: &str = "sk-chatgpt-secret-canary-77410";
 const CALLBACK_CANARY: &str =
     "http://localhost:1455/auth/callback?code=secret-chatgpt-code-55192";
@@ -125,7 +148,7 @@ fn client_chatgpt_account_three_states_switch_reauth_consent_and_cancel() {
                 "consent": false
             })]
         );
-        let first_attempt = tracker.attempt();
+        let first_attempt = tracker_attempt(&tracker);
 
         publish_chatgpt(
             runner.state_mut(),
@@ -365,8 +388,9 @@ fn client_chatgpt_account_drops_stale_attempt_and_blocks_consent_escalation_or_c
     let waiting =
         chatgpt_account::Index::capture(runner.state(), &tracker).unwrap();
     tracker.sync(runner.state_mut(), Some(&waiting));
-    let first_attempt = tracker.attempt();
-    let first_account = waiting.active_account_key().map(str::to_owned);
+    let first_attempt = tracker_attempt(&tracker);
+    let first_account =
+        waiting.active_account_key.as_deref().map(str::to_owned);
 
     let serialized = serde_json::to_string(&waiting.view).unwrap();
     assert!(!serialized.contains(TOKEN_CANARY));
@@ -410,9 +434,10 @@ fn client_chatgpt_account_drops_stale_attempt_and_blocks_consent_escalation_or_c
     let waiting_before_switch =
         chatgpt_account::Index::capture(runner.state(), &tracker).unwrap();
     tracker.sync(runner.state_mut(), Some(&waiting_before_switch));
-    let pre_switch_attempt = tracker.attempt();
+    let pre_switch_attempt = tracker_attempt(&tracker);
     let pre_switch_account = waiting_before_switch
-        .active_account_key()
+        .active_account_key
+        .as_deref()
         .map(str::to_owned);
     let bob_id = waiting_before_switch.view.accounts[1].id.clone();
 
@@ -438,7 +463,7 @@ fn client_chatgpt_account_drops_stale_attempt_and_blocks_consent_escalation_or_c
             ]
         }),
     );
-    assert!(!chatgpt_account::submit_callback(
+    assert!(!submit_callback(
         runner.state_mut(),
         &mut tracker,
         chatgpt_account::PLUGIN,
@@ -508,7 +533,7 @@ fn client_chatgpt_account_drops_stale_attempt_and_blocks_consent_escalation_or_c
         })
         .unwrap();
     setup_idle.apply(runner.state_mut(), &mut tracker, &start);
-    let setup_attempt = tracker.attempt();
+    let setup_attempt = tracker_attempt(&tracker);
     take_chatgpt_acts(runner.state_mut());
 
     runner
@@ -516,7 +541,7 @@ fn client_chatgpt_account_drops_stale_attempt_and_blocks_consent_escalation_or_c
         .navigate_workspace(openrouter_setup_route());
     tracker.sync(runner.state_mut(), None);
     runner.state_mut().navigate_workspace(chatgpt_setup_route());
-    assert!(!chatgpt_account::submit_callback(
+    assert!(!submit_callback(
         runner.state_mut(),
         &mut tracker,
         chatgpt_account::PLUGIN,
@@ -534,7 +559,7 @@ fn client_chatgpt_account_drops_stale_attempt_and_blocks_consent_escalation_or_c
     assert!(
         chatgpt_account::Index::capture(runner.state(), &tracker).is_none()
     );
-    assert!(!chatgpt_account::submit_callback(
+    assert!(!submit_callback(
         runner.state_mut(),
         &mut tracker,
         chatgpt_account::PLUGIN,

@@ -23,7 +23,6 @@ use super::canonical_digest as digest;
 use crate::state::{RuneShellState, ShellLayout};
 
 const MAX_TITLE_BYTES: usize = 8192;
-pub(super) const HEADER_KEY: &str = "run-header";
 pub(super) const BANNERS_SLOT: &str = "native/run-banners";
 
 #[derive(PartialEq)]

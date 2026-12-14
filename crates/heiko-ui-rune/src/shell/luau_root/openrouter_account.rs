@@ -66,7 +66,8 @@ const CONFIG: OAuthProviderConfig = OAuthProviderConfig {
         "https://",
     ],
 };
-const ADAPTER: OAuthAccountAdapter = OAuthAccountAdapter::new(&CONFIG);
+pub(super) const ADAPTER: OAuthAccountAdapter =
+    OAuthAccountAdapter::new(&CONFIG);
 const MODELS_LINKS: &[OAuthExternalLink] = &[
     OAuthExternalLink {
         label: "Manage keys",
@@ -84,29 +85,12 @@ const MODELS_LINKS: &[OAuthExternalLink] = &[
 /// or provider/placement switches.
 #[derive(Debug, Default)]
 pub(super) struct Tracker {
-    inner: Arc<Mutex<OAuthTracker<Placement>>>,
+    pub(super) inner: Arc<Mutex<OAuthTracker<Placement>>>,
 }
 
 impl Tracker {
     fn lock(&self) -> std::sync::MutexGuard<'_, OAuthTracker<Placement>> {
         self.inner.lock().expect("openrouter tracker")
-    }
-
-    pub(super) fn attempt(&self) -> u64 {
-        self.lock().attempt()
-    }
-
-    pub(super) fn accepts_callback(
-        &self,
-        provider: &str,
-        attempt: u64,
-    ) -> bool {
-        self.lock()
-            .accepts_callback(&CONFIG, provider, attempt, None)
-    }
-
-    pub(super) fn is_suppressed(&self, waiting_digest: &str) -> bool {
-        self.lock().is_suppressed(waiting_digest)
     }
 
     pub(super) fn sync_without_clearing(
@@ -134,20 +118,6 @@ impl Tracker {
 
     pub(super) fn on_sign_in(&mut self, state: &mut RuneShellState) -> u64 {
         self.lock().on_sign_in(&CONFIG, state, None)
-    }
-
-    pub(super) fn on_cancel(
-        &mut self,
-        state: &mut RuneShellState,
-        attempt: u64,
-        waiting_digest: Option<String>,
-    ) -> bool {
-        self.lock()
-            .on_cancel(&CONFIG, state, attempt, waiting_digest)
-    }
-
-    pub(super) fn on_leave(&mut self, state: &mut RuneShellState) {
-        self.lock().on_leave(&CONFIG, state);
     }
 }
 
@@ -186,10 +156,6 @@ impl Index {
             );
             Some(project(placement, raw, tracker))
         })
-    }
-
-    pub(super) fn view(&self) -> View {
-        self.view.clone()
     }
 
     pub(super) fn admits(
@@ -267,20 +233,6 @@ impl Index {
             },
         )
     }
-}
-
-/// Validates and dispatches a pasted OAuth callback against `(provider, attempt)`.
-/// Returns `true` only when the attempt is still active on a computer-local
-/// OpenRouter surface; late callbacks after cancel or provider switch are dropped.
-pub(super) fn submit_callback(
-    state: &mut RuneShellState,
-    tracker: &mut Tracker,
-    provider: &str,
-    attempt: u64,
-    url: &str,
-) -> bool {
-    let mut guard = tracker.lock();
-    ADAPTER.submit_callback(state, &mut guard, provider, attempt, None, url)
 }
 
 fn project(

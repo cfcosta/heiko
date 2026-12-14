@@ -293,35 +293,4 @@ impl ComposerSubmit {
             }
         }
     }
-
-    /// Routes Enter (`on_submit`) through the exact same revision-pinned
-    /// [`Self::apply`] path as pointer and accessibility activation.
-    pub(super) fn submit_from_enter(
-        state: &mut RuneShellState,
-        compact: bool,
-    ) -> Option<FrozenSubmission> {
-        let captured = Self::capture(state, compact)?;
-        let binding = captured.view.bind(Action::Send {
-            draft_key: captured.view.draft_key.clone(),
-            draft_version: captured.view.draft_version.clone(),
-            revision: captured.view.revision.clone(),
-        })?;
-        captured.apply(state, &binding)
-    }
-
-    /// Returns `true` only when the live composer still holds the exact
-    /// `(draft_key, draft_version)` that was frozen at submission time.
-    ///
-    /// A stale success or ACK for an older `draft_version` MUST NOT clear
-    /// newer text typed after submission.
-    pub(super) fn can_clear_draft_for_ack(
-        state: &RuneShellState,
-        submitted: &FrozenSubmission,
-        compact: bool,
-    ) -> bool {
-        Self::capture(state, compact).is_some_and(|live| {
-            live.view.draft_key == submitted.draft_key
-                && live.view.draft_version == submitted.draft_version
-        })
-    }
 }

@@ -72,7 +72,8 @@ const CONFIG: OAuthProviderConfig = OAuthProviderConfig {
         "https://",
     ],
 };
-const ADAPTER: OAuthAccountAdapter = OAuthAccountAdapter::new(&CONFIG);
+pub(super) const ADAPTER: OAuthAccountAdapter =
+    OAuthAccountAdapter::new(&CONFIG);
 const CONNECTED_LINKS: &[OAuthExternalLink] = &[OAuthExternalLink {
     label: "Manage usage",
     key: "chatgpt-manage-usage",
@@ -88,34 +89,12 @@ const NOT_ELIGIBLE_LINKS: &[OAuthExternalLink] = &[OAuthExternalLink {
 /// active-account switches, or provider/placement switches.
 #[derive(Debug, Default)]
 pub(super) struct Tracker {
-    inner: Arc<Mutex<OAuthTracker<Placement>>>,
+    pub(super) inner: Arc<Mutex<OAuthTracker<Placement>>>,
 }
 
 impl Tracker {
     fn lock(&self) -> std::sync::MutexGuard<'_, OAuthTracker<Placement>> {
         self.inner.lock().expect("chatgpt tracker")
-    }
-
-    pub(super) fn attempt(&self) -> u64 {
-        self.lock().attempt()
-    }
-
-    pub(super) fn active_account(&self) -> Option<String> {
-        self.lock().active_account().map(str::to_owned)
-    }
-
-    pub(super) fn accepts_callback(
-        &self,
-        provider: &str,
-        attempt: u64,
-        active_account: Option<&str>,
-    ) -> bool {
-        self.lock()
-            .accepts_callback(&CONFIG, provider, attempt, active_account)
-    }
-
-    pub(super) fn is_suppressed(&self, waiting_digest: &str) -> bool {
-        self.lock().is_suppressed(waiting_digest)
     }
 
     pub(super) fn sync_without_clearing(
@@ -147,16 +126,6 @@ impl Tracker {
         active_account: Option<String>,
     ) -> u64 {
         self.lock().on_sign_in(&CONFIG, state, active_account)
-    }
-
-    pub(super) fn on_cancel(
-        &mut self,
-        state: &mut RuneShellState,
-        attempt: u64,
-        waiting_digest: Option<String>,
-    ) -> bool {
-        self.lock()
-            .on_cancel(&CONFIG, state, attempt, waiting_digest)
     }
 
     pub(super) fn on_switch(
@@ -198,7 +167,7 @@ pub(super) fn placement(route: &Route) -> Option<Placement> {
 pub(super) struct Index {
     pub(super) view: View,
     account_ids: BTreeMap<String, String>,
-    active_account_key: Option<String>,
+    pub(super) active_account_key: Option<String>,
     waiting_url: Option<String>,
     waiting_digest: Option<String>,
 }
@@ -218,14 +187,6 @@ impl Index {
             );
             Some(project(placement, raw, tracker))
         })
-    }
-
-    pub(super) fn view(&self) -> View {
-        self.view.clone()
-    }
-
-    pub(super) fn active_account_key(&self) -> Option<&str> {
-        self.active_account_key.as_deref()
     }
 
     pub(super) fn admits(
@@ -330,30 +291,6 @@ impl Index {
             },
         )
     }
-}
-
-/// Validates and dispatches a pasted OAuth callback against
-/// `(provider, attempt, active_account)`. Returns `true` only when the attempt
-/// is still active on a computer-local ChatGPT surface for the same active
-/// account; late callbacks after cancel, active-account switch, or provider
-/// switch are dropped.
-pub(super) fn submit_callback(
-    state: &mut RuneShellState,
-    tracker: &mut Tracker,
-    provider: &str,
-    attempt: u64,
-    expected_account: Option<&str>,
-    url: &str,
-) -> bool {
-    let mut guard = tracker.lock();
-    ADAPTER.submit_callback(
-        state,
-        &mut guard,
-        provider,
-        attempt,
-        expected_account,
-        url,
-    )
 }
 
 fn parse_account_state(raw: Option<&str>) -> AccountState {

@@ -23,7 +23,6 @@ use crate::{
         CodemodeDecisions,
         finish_action,
         promotion_item_id,
-        record_reply,
         submit_reviewed_promotion,
     },
 };
@@ -644,17 +643,5 @@ fn client_codemode_decisions_rejects_replaced_candidate_withdrawn_grant_cross_ru
             .last_error
             .as_deref()
             .is_some_and(|e| e.contains("unsupported"))
-    );
-
-    // Host ActionReply error also surfaces in View::last_error.
-    assert!(record_reply(
-        runner.state_mut(),
-        "heiko-codemode",
-        &json!({ "error": "Promotion: host rejected unsupported version" }),
-    ));
-    let after_reply = CodemodeDecisions::capture(runner.state()).unwrap();
-    assert_eq!(
-        after_reply.view.last_error.as_deref(),
-        Some("Promotion: host rejected unsupported version")
     );
 }

@@ -57,7 +57,7 @@ mod agents_overview;
 mod beads_page;
 mod chatgpt_account;
 mod codemode_card;
-mod codemode_decisions;
+pub(crate) mod codemode_decisions;
 mod compare_forks;
 pub(crate) mod composer_context;
 pub(crate) mod composer_media;
@@ -3787,10 +3787,88 @@ impl Live {
                 );
                 return;
             }
-            Effect::ComposerMedia(_)
-            | Effect::ComposerModel(_)
-            | Effect::ComposerSlash(_)
-            | Effect::ComposerContext(_) => {
+            Effect::ComposerMedia(binding) => {
+                let captured = composer_media::ComposerMedia::capture(
+                    state,
+                    &state.draft_media,
+                );
+                let admitted =
+                    captured.as_ref().is_some_and(|m| m.admits(state, binding));
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    captured,
+                    |_| admitted,
+                    |_, m| {
+                        let mut store = std::mem::take(&mut state.draft_media);
+                        discard(m.apply(state, &mut store, binding));
+                        state.draft_media = store;
+                    },
+                );
+                return;
+            }
+            Effect::ComposerModel(binding) => {
+                let captured =
+                    Some(composer_model::ComposerModel::capture(state));
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    captured,
+                    |m| m.admits(binding),
+                    |_, m| discard(m.apply(state, binding, None)),
+                );
+                return;
+            }
+            Effect::ComposerSlash(binding) => {
+                let compact = phone_layout(state);
+                let captured = Some(state.with_workspace(|ws| {
+                    composer_slash::ComposerSlash::capture(
+                        state,
+                        ws,
+                        compact,
+                        &self.slash_cursor,
+                    )
+                }));
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    captured,
+                    |s| s.admits(binding),
+                    |live, s| {
+                        discard(s.apply(
+                            state,
+                            binding,
+                            &mut live.slash_cursor,
+                            compact,
+                        ));
+                    },
+                );
+                return;
+            }
+            Effect::ComposerContext(binding) => {
+                let mode = state.with_workspace(|ws| match ws.route() {
+                    heiko_ui_state::route::Route::Run(_) => {
+                        heiko_ui_client::composer::Mode::Run
+                    }
+                    heiko_ui_state::route::Route::NewRun => {
+                        heiko_ui_client::composer::Mode::NewRun
+                    }
+                    _ => heiko_ui_client::composer::Mode::Preview,
+                });
+                let captured = Some(
+                    composer_context::ComposerContext::capture(state, mode),
+                );
+                self.activate_slice(
+                    &owner,
+                    &event,
+                    &effect,
+                    captured,
+                    |c| c.admits(binding),
+                    |_, c| discard(c.apply(state, binding)),
+                );
                 return;
             }
             Effect::History(binding) => {

@@ -10,17 +10,13 @@ use heiko_ui_client::{
     binding::MountId,
     search::{self, Binding, View},
 };
-use heiko_ui_kit_rune::{
-    assets::{Icon, State},
-    theme::{Theme, Type, radius, size, sp, text_style},
-};
+use heiko_ui_kit_rune::theme::{Theme, Type, radius, size, sp, text_style};
 use heiko_ui_plugin::points::{self, AtApp, AtProject};
 use heiko_ui_state::route::{IssuesView, Route};
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, edit_access, text_input};
 
 use super::{client_page, luau_root::Live};
 use crate::{
-    format::run_state,
     plugins::{contributions_by, link_to_route},
     state::{RuneShellState, ShellAction, ShellLayout, ShellRoute},
 };
@@ -328,14 +324,7 @@ fn desktop_phones_route(is_phone: bool) -> Option<Route> {
     })
 }
 
-enum Leading {
-    Run(State),
-    Plugin(Icon),
-}
-
 struct Entry {
-    key: String,
-    leading: Option<Leading>,
     label: String,
     meta: String,
     target: SearchTarget,
@@ -347,68 +336,42 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         query.is_empty() || haystack.to_ascii_lowercase().contains(&query)
     };
     let mut found = Vec::new();
-    let mut push_result =
-        |key: String, leading, label: String, meta: &str, target| {
-            if found.len() < limit {
-                found.push(Entry {
-                    key,
-                    leading,
-                    label,
-                    meta: meta.to_owned(),
-                    target,
-                });
-            }
-        };
+    let mut push_result = |label: String, meta: &str, target| {
+        if found.len() < limit {
+            found.push(Entry {
+                label,
+                meta: meta.to_owned(),
+                target,
+            });
+        }
+    };
 
     // 1. Core screens (with desktop Phones routed to the `heiko-phones` plugin).
     let phones_target = desktop_phones_route(layout.is_phone())
         .map(SearchTarget::Workspace)
         .unwrap_or(SearchTarget::Shell(ShellRoute::Pairing));
-    let mut routes: Vec<(&str, &str, SearchTarget)> = vec![
-        ("Inbox", "inbox", SearchTarget::Shell(ShellRoute::Inbox)),
-        (
-            "New run",
-            "new-run",
-            SearchTarget::Shell(ShellRoute::NewRun),
-        ),
-        (
-            "History",
-            "history",
-            SearchTarget::Shell(ShellRoute::History),
-        ),
+    let mut routes: Vec<(&str, SearchTarget)> = vec![
+        ("Inbox", SearchTarget::Shell(ShellRoute::Inbox)),
+        ("New run", SearchTarget::Shell(ShellRoute::NewRun)),
+        ("History", SearchTarget::Shell(ShellRoute::History)),
         (
             "Models and accounts",
-            "models",
             SearchTarget::Shell(ShellRoute::Models),
         ),
-        (
-            "Plugins",
-            "plugins",
-            SearchTarget::Shell(ShellRoute::Plugins),
-        ),
-        (
-            "Workspace",
-            "workspace",
-            SearchTarget::Shell(ShellRoute::Workspace),
-        ),
-        (
-            "Active work",
-            "active",
-            SearchTarget::Shell(ShellRoute::Active),
-        ),
+        ("Plugins", SearchTarget::Shell(ShellRoute::Plugins)),
+        ("Workspace", SearchTarget::Shell(ShellRoute::Workspace)),
+        ("Active work", SearchTarget::Shell(ShellRoute::Active)),
         (
             "Repositories",
-            "repositories",
             SearchTarget::Shell(ShellRoute::Repositories),
         ),
-        ("Phones", "pairing", phones_target),
+        ("Phones", phones_target),
     ];
     if s.selected_project.is_some() {
         routes.insert(
             2,
             (
                 "Issues",
-                "issues",
                 SearchTarget::Workspace(Route::Issues {
                     view: IssuesView::Board,
                     column: None,
@@ -418,15 +381,9 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         );
     }
 
-    for (title, slug, target) in routes {
+    for (title, target) in routes {
         if matches(title) {
-            push_result(
-                format!("search-route-{slug}"),
-                None,
-                title.to_owned(),
-                "screen",
-                target,
-            );
+            push_result(title.to_owned(), "screen", target);
         }
     }
 
@@ -435,18 +392,13 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         let at = AtProject {
             project: proj_id.into(),
         };
-        for (idx, (plugin, entry)) in
-            contributions_by(s, points::SIDEBAR_PROJECT, &at)
-                .into_iter()
-                .enumerate()
+        for (plugin, entry) in contributions_by(s, points::SIDEBAR_PROJECT, &at)
         {
             if entry.label.eq_ignore_ascii_case("Issues") {
                 continue;
             }
             if matches(&entry.label) || matches(plugin) {
                 push_result(
-                    format!("search-page-{plugin}-{idx}"),
-                    None,
                     entry.label.clone(),
                     "project",
                     SearchTarget::Workspace(link_to_route(s, plugin, entry.to)),
@@ -458,8 +410,6 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
     for entry in s.client_page_entries() {
         if matches(&entry.title) || matches(entry.address.package.as_str()) {
             push_result(
-                format!("search-client-page-{}", entry.key()),
-                None,
                 entry.title.clone(),
                 entry.address.package.as_str(),
                 SearchTarget::ClientPage(entry.clone()),
@@ -470,10 +420,7 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
     // 3. Runs (match by title or id).
     for run in &s.runs {
         if matches(&run.title) || matches(&run.id) {
-            let st: State = run_state(run);
             push_result(
-                format!("search-run-{}", run.id),
-                Some(Leading::Run(st)),
                 run.title.clone(),
                 run.status.label(),
                 SearchTarget::Shell(ShellRoute::Run(run.id.clone())),
@@ -490,8 +437,6 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
             for issue in &book.issues {
                 if matches(&issue.title) || matches(&issue.id) {
                     push_result(
-                        format!("search-issue-{}", issue.id),
-                        None,
                         issue.title.clone(),
                         &issue.id,
                         SearchTarget::Workspace(Route::issue(issue.id.clone())),
@@ -502,14 +447,9 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
     }
 
     // 5. App-level plugin search contributions.
-    for (idx, (plugin, entry)) in contributions_by(s, points::SEARCH, &AtApp)
-        .into_iter()
-        .enumerate()
-    {
+    for (plugin, entry) in contributions_by(s, points::SEARCH, &AtApp) {
         if matches(&entry.label) || matches(plugin) {
             push_result(
-                format!("search-plugin-{plugin}-{idx}"),
-                Some(Leading::Plugin(entry.icon)),
                 entry.label.clone(),
                 plugin,
                 SearchTarget::Workspace(link_to_route(s, plugin, entry.to)),
@@ -522,8 +462,6 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         for proj in &s.projects {
             if matches(&proj.name) || matches(&proj.id) {
                 push_result(
-                    format!("search-project-{}", proj.id),
-                    None,
                     proj.name.clone(),
                     "project",
                     SearchTarget::Project(proj.id.clone()),
@@ -533,8 +471,6 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         for repo in &s.repositories {
             if matches(&repo.name) || matches(&repo.branch) {
                 push_result(
-                    format!("search-repo-{}", repo.name),
-                    None,
                     repo.name.clone(),
                     "repo",
                     SearchTarget::Repository(repo.id.clone()),

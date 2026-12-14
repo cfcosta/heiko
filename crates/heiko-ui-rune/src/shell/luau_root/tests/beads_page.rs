@@ -16,7 +16,50 @@ use heiko_ui_state::{
 use rune::TextEdit;
 
 use super::{harness::*, *};
-use crate::shell::luau_root::beads_page;
+use crate::shell::luau_root::{
+    beads_page,
+    display_capped,
+    plugin_helpers::{local_ui_remove, local_ui_set_raw},
+};
+
+fn set_export_snapshot(
+    state: &mut RuneShellState,
+    project: &str,
+    jsonl: impl Into<String>,
+) {
+    local_ui_set_raw(
+        state,
+        beads_page::UI_NAMESPACE,
+        beads_page::export_ui_key(project),
+        serde_json::Value::String(jsonl.into()),
+    );
+    local_ui_remove(
+        state,
+        beads_page::UI_NAMESPACE,
+        &beads_page::refresh_ui_key(project),
+    );
+}
+
+fn record_import_result(
+    state: &mut RuneShellState,
+    project: &str,
+    result: Result<String, String>,
+) {
+    let phase = match result {
+        Ok(summary) => {
+            state
+                .plugin_inputs
+                .remove(&beads_page::import_input_key(project));
+            ImportPhase::Succeeded {
+                summary: display_capped(&summary, 240),
+            }
+        }
+        Err(message) => ImportPhase::Failed {
+            message: display_capped(&message, 320),
+        },
+    };
+    beads_page::set_import_phase(state, project, &phase);
+}
 
 const BEADS_ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -72,7 +115,7 @@ fn client_beads_page_synthetic_project_export_and_import_into_disposable_target(
         workspace_with_projects("alpha"),
         1280.0,
     );
-    beads_page::set_export_snapshot(&mut state, "alpha", SYNTHETIC_JSONL);
+    set_export_snapshot(&mut state, "alpha", SYNTHETIC_JSONL);
     install_default_root_with(&mut state, BEADS_ROOT, &["beads-page"]);
 
     let mut runner = RuneScreenRunner::new(state, (1280.0, 800.0));
@@ -187,7 +230,7 @@ fn client_beads_page_synthetic_project_export_and_import_into_disposable_target(
     assert!(runner.state_mut().take_workspace_events().is_empty());
 
     // Provider error preserves the user's input text.
-    beads_page::record_import_result(
+    record_import_result(
         runner.state_mut(),
         "disposable",
         Err("line 2 is not an issue".into()),
@@ -210,7 +253,7 @@ fn client_beads_page_synthetic_project_export_and_import_into_disposable_target(
     click_label(&mut runner, "Confirm import");
     let retry_events = runner.state_mut().take_workspace_events();
     assert_eq!(retry_events.len(), 1);
-    beads_page::record_import_result(
+    record_import_result(
         runner.state_mut(),
         "disposable",
         Ok("Imported 2 issues.".into()),
@@ -236,7 +279,7 @@ fn client_beads_page_malformed_jsonl_missing_grant_project_switch_offline_and_gr
         workspace_with_projects("alpha"),
         1280.0,
     );
-    beads_page::set_export_snapshot(&mut state, "alpha", SYNTHETIC_JSONL);
+    set_export_snapshot(&mut state, "alpha", SYNTHETIC_JSONL);
     install_default_root_with(&mut state, BEADS_ROOT, &["beads-page"]);
 
     let mut runner = RuneScreenRunner::new(state, (1280.0, 800.0));
@@ -318,7 +361,7 @@ fn client_beads_page_malformed_jsonl_missing_grant_project_switch_offline_and_gr
         format!("{{\"id\":\"is-big\",\"title\":\"{}\"}}\n", "x".repeat(4096));
     let oversized = big_line.repeat((MAX_EXPORT_BYTES / big_line.len()) + 4);
     assert!(oversized.len() > MAX_EXPORT_BYTES);
-    beads_page::set_export_snapshot(runner.state_mut(), "alpha", &oversized);
+    set_export_snapshot(runner.state_mut(), "alpha", &oversized);
     runner.invalidate();
     runner.settle();
     assert!(has_text_substr(&runner, "Truncated"));

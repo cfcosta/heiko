@@ -127,16 +127,6 @@ pub(crate) struct PageEntry {
     pub mount: MountId,
 }
 
-impl PageEntry {
-    pub(crate) fn key(&self) -> String {
-        format!(
-            "{}/{}",
-            self.address.package.as_str(),
-            self.address.page.as_str()
-        )
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenError {
     Undeclared,

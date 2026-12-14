@@ -8,7 +8,7 @@ use heiko_ui_state::{
 use serde_json::json;
 
 use super::{harness::*, *};
-use crate::shell::luau_root::mcp_editor::{McpEditor, finish_save, record_ack};
+use crate::shell::luau_root::mcp_editor::{McpEditor, finish_save};
 
 const SECRET_CANARY: &str = "super-secret-canary-token-77319";
 
@@ -318,8 +318,7 @@ fn client_mcp_save_stale_project_switch_offline_malformed_credentials_and_ack_on
     let req_work = acts[0].2.expect("work request id").to_owned();
     runner.settle();
 
-    // 3. ACK-only MUST NOT settle or clear the draft.
-    assert!(record_ack(runner.state_mut(), "heiko-mcp", &req_work));
+    // 3. Before finish_save arrives, the save MUST remain in-flight and keep the draft.
     runner.invalidate();
     runner.settle();
     assert!(matches!(

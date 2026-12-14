@@ -424,27 +424,6 @@ fn find_pending_save(
         })
 }
 
-/// Records an intermediate transport ACK for an in-flight MCP save.
-/// An ACK alone NEVER settles the save or clears the user's draft; only
-/// [`finish_save`] (on `HostUpdate::PluginActionFinished`) can settle.
-pub(crate) fn record_ack(
-    state: &mut RuneShellState,
-    plugin: &str,
-    request: &str,
-) -> bool {
-    if plugin != PLUGIN || request.is_empty() {
-        return false;
-    }
-    let Some((key, mut scoped)) = find_pending_save(state, request) else {
-        return false;
-    };
-    if let Some(pending) = scoped.pending_save.as_mut() {
-        pending.acked = true;
-    }
-    local_ui_set(state, PLUGIN, key, &scoped);
-    true
-}
-
 /// Correlates `HostUpdate::PluginActionFinished` against the exact 4-part key
 /// `(window_id, scope, request_id, submitted_version)`.
 pub(crate) fn finish_save(

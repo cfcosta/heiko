@@ -36,8 +36,6 @@ use super::{
 };
 use crate::RuneShellState;
 
-pub(super) const SURFACE_SLOT: &str = "native/workspace-surface";
-
 #[derive(PartialEq)]
 pub(super) struct WorkspaceRail {
     pub(super) view: View,

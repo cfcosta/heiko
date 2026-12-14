@@ -26,7 +26,7 @@ use serde_json::Value;
 
 use super::{
     super::composer_context::{
-        AnswerDispatch,
+        BAND_SLOT_PREFIX,
         ComposerContext,
         REPLACEMENT_SLOT,
     },
@@ -388,49 +388,11 @@ fn client_composer_context_ask_answer_routes_to_plugin_act_and_rejects_resolved_
     assert_eq!(answer.action, "own");
     assert_eq!(answer.placeholder, "Or answer in your own words");
 
-    state.set_composer_text("Use exponential backoff");
-    assert_eq!(
-        captured
-            .dispatch_answer_if_current(&mut state, "Use exponential backoff"),
-        AnswerDispatch::Dispatched
-    );
-    let events = state.take_workspace_events();
-    assert!(
-        events.iter().all(|ev| !matches!(
-            ev,
-            WorkspaceEvent::Say { .. } | WorkspaceEvent::NewRun { .. }
-        )),
-        "COMPOSER_ANSWER must never emit plain Say or NewRun: {events:?}"
-    );
-    let plugin_acts: Vec<_> = events
-        .iter()
-        .filter_map(|ev| match ev {
-            WorkspaceEvent::PluginAct { plugin, action, .. } => {
-                Some((plugin.as_str(), action))
-            }
-            _ => None,
-        })
-        .collect();
-    assert_eq!(plugin_acts.len(), 1);
-    assert_eq!(plugin_acts[0].0, "heiko-ask");
-    assert_eq!(plugin_acts[0].1["action"], "own");
-    assert_eq!(plugin_acts[0].1["args"]["call"], "c1");
-    assert_eq!(plugin_acts[0].1["args"]["text"], "Use exponential backoff");
-
-    // Once the prompt is resolved, a stale submission captured against the old
-    // prompt must be rejected and emit neither PluginAct nor plain Say.
+    // Once the prompt is resolved, ComposerContext no longer exposes it.
     FIXTURES.lock().unwrap().ask_answers.remove("run-a");
-    state.set_composer_text("Late duplicate answer");
-    state.take_workspace_events();
-    assert_eq!(
-        captured
-            .dispatch_answer_if_current(&mut state, "Late duplicate answer"),
-        AnswerDispatch::RejectedStale
-    );
-    assert!(
-        state.take_workspace_events().is_empty(),
-        "resolved prompt must not fall through to Say or duplicate PluginAct"
-    );
+    let resolved = ComposerContext::capture(&state, Mode::Run);
+    assert!(resolved.view.answer.is_none());
+    assert_ne!(resolved.view.revision, captured.view.revision);
 }
 
 #[test]
@@ -481,11 +443,12 @@ fn client_composer_context_goal_band_renders_on_desktop_and_phone_and_retains_ow
     assert_eq!(ctx.view.bands[0].owner, "heiko-goal");
     assert_eq!(ctx.view.bands[1].owner, "test-secondary-band");
     assert_eq!(
-        ctx.mount_names(),
-        vec![
-            ctx.view.bands[0].mount.as_str(),
-            ctx.view.bands[1].mount.as_str()
-        ]
+        ctx.view.bands[0].mount,
+        format!("{BAND_SLOT_PREFIX}0/heiko-goal")
+    );
+    assert_eq!(
+        ctx.view.bands[1].mount,
+        format!("{BAND_SLOT_PREFIX}1/test-secondary-band")
     );
 
     install_default_root_with(
@@ -601,26 +564,6 @@ return ui.replace.composer {
             .map(|slot| (slot.mount.as_str(), slot.owner.as_str())),
         Some((REPLACEMENT_SLOT, "test-secondary-band"))
     );
-    // Drawing each sealed mount resolves only to its original plugin owner,
-    // and unknown mount names are never granted to the wrapping composer.
-    assert!(
-        ctx.draw_mount(&state, &ctx.view.bands[0].mount, 640.0, None, None)
-            .is_some()
-    );
-    assert!(
-        ctx.draw_mount(&state, REPLACEMENT_SLOT, 640.0, None, None)
-            .is_some()
-    );
-    assert!(
-        ctx.draw_mount(
-            &state,
-            "plugin/composer-band/0/forged",
-            640.0,
-            None,
-            None
-        )
-        .is_none()
-    );
 }
 
 #[test]
@@ -720,16 +663,13 @@ fn client_composer_context_rejects_reordered_removed_issue_and_run_switch_under_
         None
     );
 
-    // 4. Switch active run under an active COMPOSER_ANSWER -> stale answer
-    // submission rejected with zero wrong-run Say or PluginAct.
+    // 4. Switch active run under an active COMPOSER_ANSWER -> new run does not
+    // inherit run-a's answer prompt.
     let on_run_a = ComposerContext::capture(&state, Mode::Run);
     assert!(on_run_a.view.answer.is_some());
     state.select_workspace_project(&"home".into());
     state.navigate_workspace(Route::Run(RunId("run-b".into())));
-    state.take_workspace_events();
-    assert_eq!(
-        on_run_a.dispatch_answer_if_current(&mut state, "Stale run-a answer"),
-        AnswerDispatch::RejectedStale
-    );
-    assert!(state.take_workspace_events().is_empty());
+    let on_run_b = ComposerContext::capture(&state, Mode::Run);
+    assert!(on_run_b.view.answer.is_none());
+    assert_ne!(on_run_b.view.revision, on_run_a.view.revision);
 }

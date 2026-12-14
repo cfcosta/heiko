@@ -1084,25 +1084,3 @@ pub(crate) fn finish_action(
     }
     true
 }
-
-/// Surfaces `heiko_codemode::ui::ActionReply { error }` replies from the host
-/// in `View::last_error`.
-pub(crate) fn record_reply(
-    state: &mut RuneShellState,
-    plugin: &str,
-    reply: &Value,
-) -> bool {
-    if plugin != PLUGIN {
-        return false;
-    }
-    if let Some(err) = reply
-        .get("error")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        write_last_error(state, err);
-        return true;
-    }
-    false
-}
