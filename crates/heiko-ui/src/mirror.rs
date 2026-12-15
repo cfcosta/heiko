@@ -32,7 +32,7 @@ use tokio::sync::mpsc;
 
 pub use crate::host::attach::{answer_phone, app};
 use crate::{
-    phones::PhoneUp,
+    phones::{PhoneEvent, PhoneUp},
     update::{HostUpdate, computer_only},
     workspace::{Synced, WorkspaceEvent},
 };
@@ -120,17 +120,17 @@ impl App for Mirror {
         match from_phone(body) {
             // The plugins' views a phone draws, built here for it, and
             // those it stopped drawing.
-            Some(PhoneUp::Event(WorkspaceEvent::AskViews(keys))) => {
+            Some(PhoneUp::Event(PhoneEvent::AskViews(keys))) => {
                 self.ask(Ask::Views { device, keys });
                 commit.confirm();
             }
-            Some(PhoneUp::Event(WorkspaceEvent::DropViews(keys))) => {
+            Some(PhoneUp::Event(PhoneEvent::DropViews(keys))) => {
                 self.ask(Ask::DropViews { device, keys });
                 commit.confirm();
             }
             Some(PhoneUp::Event(event)) => self.ask(Ask::Event {
                 device,
-                event,
+                event: event.into(),
                 commit: Some(commit),
             }),
             Some(PhoneUp::MerkleProbe {
@@ -632,13 +632,13 @@ impl MirrorReactor {
     ) -> MirrorStep {
         let mut step = MirrorStep::default();
         match up {
-            PhoneUp::Event(WorkspaceEvent::AskViews(keys)) => {
+            PhoneUp::Event(PhoneEvent::AskViews(keys)) => {
                 self.push_views_reply(target.synced(), device, keys, &mut step);
                 if let Some(commit) = commit {
                     commit.confirm();
                 }
             }
-            PhoneUp::Event(WorkspaceEvent::DropViews(keys)) => {
+            PhoneUp::Event(PhoneEvent::DropViews(keys)) => {
                 self.phones.drop_views(device, &keys);
                 if let Some(commit) = commit {
                     commit.confirm();
@@ -646,7 +646,7 @@ impl MirrorReactor {
             }
             PhoneUp::Event(event) => {
                 self.phones.see(device);
-                step.events.push((event, commit));
+                step.events.push((event.into(), commit));
             }
             PhoneUp::MerkleProbe {
                 generation,
@@ -1014,18 +1014,17 @@ pub fn snapshot(synced: &Synced) -> Vec<Vec<u8>> {
 /// plugin only the computer may reach gets through: no request to it,
 /// and none of its entries in a phone's Class A state.
 pub fn from_phone(body: Vec<u8>) -> Option<PhoneUp> {
-    let blocked = |event: &WorkspaceEvent| {
-        !event.from_phone() || event.plugin().is_some_and(computer_only)
-    };
+    let blocked =
+        |event: &PhoneEvent| event.plugin().is_some_and(computer_only);
     match canonical::decode::<PhoneUp>(&body) {
         Ok(PhoneUp::Event(ref event)) if blocked(event) => None,
         Ok(PhoneUp::SyncClassA(mut state)) => {
             state.strip_for_phones(computer_only);
             Some(PhoneUp::SyncClassA(state))
         }
-        Ok(PhoneUp::Event(WorkspaceEvent::SyncClassA(mut state))) => {
+        Ok(PhoneUp::Event(PhoneEvent::SyncClassA(mut state))) => {
             state.strip_for_phones(computer_only);
-            Some(PhoneUp::Event(WorkspaceEvent::SyncClassA(state)))
+            Some(PhoneUp::Event(PhoneEvent::SyncClassA(state)))
         }
         Ok(up) => Some(up),
         Err(error) => {

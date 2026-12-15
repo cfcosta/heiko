@@ -54,7 +54,7 @@ use crate::{
     class_a::PersistedClassA,
     class_b::PersistedReplica,
     pairing::{Computer, PairRequest, PairStep, PairingUpdate, Waiting},
-    phones::PhoneUp,
+    phones::{PhoneEvent, PhoneUp},
     update::HostUpdate,
     workspace::WorkspaceEvent,
 };
@@ -1753,13 +1753,14 @@ impl RemoteMachine {
                 }
             }
             MachineEvent::Workspace(ws_event) => {
-                if !ws_event.from_phone() {
+                let has_class_a = ws_event.class_a_stamp().is_some();
+                let Ok(phone_event) = PhoneEvent::try_from(ws_event) else {
                     return step;
-                }
-                if ws_event.class_a_stamp().is_some() {
+                };
+                if has_class_a {
                     step.outs.push(RemoteOut::PersistReplica);
                 }
-                self.queue_up(PhoneUp::Event(ws_event), true, &mut step);
+                self.queue_up(PhoneUp::Event(phone_event), true, &mut step);
             }
             MachineEvent::SendUp(up) => {
                 let emit_unsent = !up.is_ephemeral();

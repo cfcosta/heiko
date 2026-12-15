@@ -30,4 +30,4 @@ pub mod view;
 pub mod workspace;
 
 pub use heiko_ui_data::{assets, theme};
-pub use workspace::{SystemBars, WorkspaceEvent};
+pub use workspace::{PhoneEvent, SystemBars, WorkspaceEvent};
