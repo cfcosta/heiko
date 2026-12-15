@@ -10,16 +10,20 @@ command = "scripts/no-disk-syncs.sh"
 filter = "all()"
 setup = "no-disk-syncs"
 
-# The state-machine model tests, and heiko-vcs's tests that check
-# parity with the jj or git CLI: the slowest half of the suite, run by the
-# Nightly tier rather than on every push (docs/reference/testing.md, "CI
-# tiers"). `ci` leaves them out; `models` runs only them. Keep the two
-# filters each other's opposite.
+# Slow state-machine models, jj/git CLI parity tests, and heavy multi-second
+# E2E/process-spawning integration suites run in Nightly (`models` profile)
+# rather than on every push (`ci` profile). Keep the two filters exact
+# complements of each other.
 [profile.ci]
 default-filter = """
 not (test(/(^|::)[a-z0-9_]*_model::/)
+  | (package(heiko-ui) & binary(=tests))
+  | (package(heiko-mcp) & binary(=stdio))
+  | (package(heiko-phone) & test(/qr::tests::a_code_reads_turned_and_at_any_size/))
+  | (package(heiko-ui-state) & binary(=tests) & test(/^(live_reload_laws|mirror_convergence_laws)::/))
+  | (package(heiko-luau-plugins-host) & binary(=tests) & test(/^(actors::mailbox::replaying_a_mailbox_gives_the_live_state|machines::|properties::)/))
   | (package(heiko-vcs) & binary(=tests) & (
-      test(/^(model|worktrees|git_lock|operations_jj_cli|jj_cli_repo_format)::/)
+      test(/^(model|worktrees|git_lock|operations_jj_cli|jj_cli_repo_format|push_config|sub_agent_finalization|conflict_snapshots)::/)
       | test(/^run_heads::(run_heads_are_refs_no_branch_or_bookmark_shows|old_run_bookmarks_become_the_same_heads)$/)
       | test(/^clone_trunk_config::(a_clone_sets_trunk_as_jj_git_clone_does|a_clone_keeps_what_the_repository_config_held)$/)
       | test(=immutable_config::the_jj_cli_finds_the_same_immutable_commits)
@@ -32,8 +36,13 @@ not (test(/(^|::)[a-z0-9_]*_model::/)
 [profile.models]
 default-filter = """
 test(/(^|::)[a-z0-9_]*_model::/)
+  | (package(heiko-ui) & binary(=tests))
+  | (package(heiko-mcp) & binary(=stdio))
+  | (package(heiko-phone) & test(/qr::tests::a_code_reads_turned_and_at_any_size/))
+  | (package(heiko-ui-state) & binary(=tests) & test(/^(live_reload_laws|mirror_convergence_laws)::/))
+  | (package(heiko-luau-plugins-host) & binary(=tests) & test(/^(actors::mailbox::replaying_a_mailbox_gives_the_live_state|machines::|properties::)/))
   | (package(heiko-vcs) & binary(=tests) & (
-      test(/^(model|worktrees|git_lock|operations_jj_cli|jj_cli_repo_format)::/)
+      test(/^(model|worktrees|git_lock|operations_jj_cli|jj_cli_repo_format|push_config|sub_agent_finalization|conflict_snapshots)::/)
       | test(/^run_heads::(run_heads_are_refs_no_branch_or_bookmark_shows|old_run_bookmarks_become_the_same_heads)$/)
       | test(/^clone_trunk_config::(a_clone_sets_trunk_as_jj_git_clone_does|a_clone_keeps_what_the_repository_config_held)$/)
       | test(=immutable_config::the_jj_cli_finds_the_same_immutable_commits)

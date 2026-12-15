@@ -240,3 +240,26 @@ opt-level = 1
 
 [profile.release-tests.package."*"]
 opt-level = 3
+
+# Fast CI test profile: strips DWARF debuginfo so test binaries stay small
+# (~6-8 GB instead of >40 GB) without paying LLVM -O3/-O1 compile time across
+# every dependency and workspace crate. Only hot C/VM/crypto crates are optimized.
+[profile.ci-tests]
+inherits = "dev"
+debug = 0
+opt-level = 0
+
+[profile.ci-tests.package.mlua]
+opt-level = 2
+
+[profile.ci-tests.package.luau0-src]
+opt-level = 2
+
+[profile.ci-tests.package.libsqlite3-sys]
+opt-level = 2
+
+[profile.ci-tests.package.ring]
+opt-level = 2
+
+[profile.ci-tests.package.zstd-sys]
+opt-level = 2

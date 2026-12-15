@@ -68,7 +68,6 @@ feature-depth = 1
 ignore = [
   # Unmaintained crates under gpui, used only by heiko-ui.
   { id = "RUSTSEC-2026-0192", reason = "ttf-parser, via gpui (heiko-ui)" },
-  { id = "RUSTSEC-2026-0206", reason = "rustybuzz, via gpui (heiko-ui)" },
   # zbus 6 took these in as its own modules; gpui's accessibility and
   # keyring crates and heiko-luau-plugins-host's notify-rust are still on zbus 5.
   { id = "RUSTSEC-2026-0370", reason = "zvariant, via zbus 5 (gpui, notify-rust)" },
@@ -96,6 +95,7 @@ allow = [
   "Apache-2.0",
   "BSD-2-Clause",
   "BSD-3-Clause",
+  "BlueOak-1.0.0",
   "CDLA-Permissive-2.0",
   "ISC",
   "MIT",

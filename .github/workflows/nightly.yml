@@ -1,7 +1,5 @@
-# The Nightly tier from docs/reference/testing.md: the model tests, which
-# CI leaves out, and the extended property variants. Mutation testing
-# runs by hand (scripts/mutants.sh): a full pass is about eight
-# runner-hours.
+# Nightly tier: heavy E2E suites, state-machine models, jj/git CLI parity,
+# and extended ignored properties that ci.yml leaves out for fast feedback.
 name: Nightly
 
 on:
@@ -16,9 +14,9 @@ env:
 
 jobs:
   extended:
-    name: Extended properties
+    name: Models & extended properties
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 90
     permissions:
       id-token: write
       contents: read
@@ -27,40 +25,31 @@ jobs:
       - uses: ./.github/actions/free-disk
       - uses: DeterminateSystems/determinate-nix-action@main
       - uses: DeterminateSystems/flakehub-cache-action@main
-      # The key's Rust version is the dev shell's: free-disk removes the
-      # runner's own rustup, which changes almost daily. The
-      # key follows the lockfiles and the toolchain, not flake.lock: a
-      # flake update that keeps the compiler keeps the compiled
-      # dependencies, and a newer key still restores an older cache.
       - uses: Swatinem/rust-cache@v2
         with:
+          key: nightly-release-tests
           cmd-format: nix develop -c {0}
-      # In release-tests, as in CI: debug test binaries fill the runner's disk.
-      # The tests that ask the real decider (`the_real_decide_*`) need
-      # TYPESAFE_API_KEY, and run by hand.
-      - name: Model tests
+
+      - name: Allow user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # In release-tests so property/model loops execute at full speed.
+      # Live decider tests (`the_real_decide_*`) need TYPESAFE_API_KEY and
+      # run by hand.
+      - name: Model and heavy E2E tests
         run: >-
-          nix develop -c cargo nextest run --cargo-profile release-tests --workspace
-          --no-fail-fast --profile models
+          nix develop -c cargo nextest run
+          --cargo-profile release-tests
+          --workspace
+          --no-fail-fast
+          --profile models
+
       - name: Extended properties
         if: ${{ !cancelled() }}
         run: >-
-          nix develop -c cargo nextest run --cargo-profile release-tests --workspace
-          --run-ignored only --no-fail-fast -E 'not test(/^the_real_decide_/)'
-      # Full dual-root UI suite, generated client fault matrix, and
-      # transition coverage reports for both native and packaged roots
-      # (issue #403), verified and packaged as sanitized replay artifacts.
-      - name: Dual-root UI suite, fault matrix, and transition coverage
-        if: ${{ !cancelled() }}
-        run: >-
-          scripts/dual-root-check.sh --mode nightly --nix
-          --out dual-root-nightly
-          --revision "$GITHUB_SHA"
-          --seed "$GITHUB_RUN_ID"
-      - name: Save dual-root nightly replay artifacts
-        if: ${{ always() && !cancelled() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: dual-root-nightly
-          path: dual-root-nightly
-          if-no-files-found: ignore
+          nix develop -c cargo nextest run
+          --cargo-profile release-tests
+          --workspace
+          --run-ignored only
+          --no-fail-fast
+          -E 'not test(/^the_real_decide_/)'

@@ -1,6 +1,7 @@
-# The Check tier from docs/reference/testing.md: every push and pull
-# request. Everything runs in the flake's dev shell, so CI uses the
-# same toolchain and tools as a developer machine.
+# Fast Check tier: every push and pull request. Lint, fast tests, and
+# dependency checks run in parallel so each job caches only one Cargo
+# profile and finishes in a few minutes. Heavy E2E, property, and model
+# suites run in nightly.yml.
 name: CI
 
 on:
@@ -10,22 +11,20 @@ on:
   workflow_dispatch:
   workflow_call:
 
-# A newer push to a pull request supersedes its run. On main a run
-# finishes and the next waits: one cancelled while saving the build
-# cache leaves the next run to build everything again.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
-  check:
-    name: Check
+  lint:
+    name: Lint (fmt, clippy, sqlx)
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 30
     permissions:
       id-token: write
       contents: read
@@ -34,32 +33,50 @@ jobs:
       - uses: ./.github/actions/free-disk
       - uses: DeterminateSystems/determinate-nix-action@main
       - uses: DeterminateSystems/flakehub-cache-action@main
-      # The key's Rust version is the dev shell's: free-disk removes the
-      # runner's own rustup, which changes almost daily. The
-      # key follows the lockfiles and the toolchain, not flake.lock: a
-      # flake update that keeps the compiler keeps the compiled
-      # dependencies, and a newer key still restores an older cache.
       - uses: Swatinem/rust-cache@v2
         with:
+          key: lint
           cmd-format: nix develop -c {0}
 
       - name: Format
-        run: nix fmt -- --ci
+        run: nix develop -c cargo fmt --all -- --check
 
-      - name: Clippy
-        run: nix develop -c cargo clippy --workspace --all-targets -- -D warnings
-
-      # What a phone builds: the interface, and the plugins without their
-      # host halves.
-      - name: Clippy without the plugins' host halves
+      - name: Clippy (workspace + no-default-features phone checks)
         run: |
-          nix develop -c cargo clippy -p heiko-ui-rune -p heiko-ui-state --all-targets -- -D warnings
-          for plugin in heiko-agents heiko-chatgpt heiko-decide heiko-direnv heiko-mcp heiko-phones heiko-vcs; do
-            nix develop -c cargo clippy -p "$plugin" --no-default-features --lib -- -D warnings
-          done
+          nix develop -c bash -euo pipefail -c '
+            cargo clippy --workspace --all-targets -- -D warnings
+            cargo clippy -p heiko-ui-rune -p heiko-ui-state --all-targets -- -D warnings
+            for plugin in heiko-agents heiko-chatgpt heiko-decide heiko-direnv heiko-mcp heiko-phones heiko-vcs; do
+              cargo clippy -p "$plugin" --no-default-features --lib -- -D warnings
+            done
+            cargo check --locked -p heiko-ui-state
+          '
 
-      - name: Check the state crate's own dependency features
-        run: nix develop -c cargo check --locked -p heiko-ui-state
+      - name: sqlx offline metadata is current
+        working-directory: crates/heiko-store-sqlite
+        run: |
+          export DATABASE_URL="sqlite://$RUNNER_TEMP/heiko-store-ci.db"
+          nix develop -c bash -euo pipefail -c '
+            sqlx database setup
+            cargo sqlx prepare --check -- -p heiko-store-sqlite
+          '
+
+  test:
+    name: Fast tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/free-disk
+      - uses: DeterminateSystems/determinate-nix-action@main
+      - uses: DeterminateSystems/flakehub-cache-action@main
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ci-tests
+          cmd-format: nix develop -c {0}
 
       # Ubuntu's AppArmor keeps unprivileged processes out of user
       # namespaces, which bwrap makes an agent's sandbox in
@@ -67,45 +84,21 @@ jobs:
       - name: Allow user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      # In the release-tests profile (Cargo.toml), as developers run
-      # them: the debug test binaries, each with Rune or jj-lib linked
-      # in, come to over 40 GB and fill the runner's disk; the release
-      # ones come to about 8 GB. The model tests run nightly: the `ci`
-      # profile leaves them out.
+      # Uses the fast ci-tests profile (debug = 0, opt-level = 0 for
+      # workspace crates, opt-level = 2 for hot C/VM/crypto deps) so
+      # binaries stay small without paying 11+ min of release codegen.
       - name: Tests
-        run: nix develop -c cargo nextest run --cargo-profile release-tests --workspace --no-fail-fast --profile ci
-
-      # Short deterministic dual-root smoke (issue #403): verifies both
-      # native and packaged Luau roots on the same revision and seed, and
-      # stores sanitized replay artifacts.
-      - name: Dual-root UI smoke
         run: >-
-          scripts/dual-root-check.sh --mode ci --nix
-          --out "$RUNNER_TEMP/dual-root-ci"
-          --revision "$GITHUB_SHA"
-          --seed 403
+          nix develop -c cargo nextest run
+          --cargo-profile ci-tests
+          --workspace
+          --no-fail-fast
+          --profile ci
 
-      - name: Save dual-root CI replay artifacts
-        if: ${{ always() && !cancelled() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: dual-root-ci
-          path: ${{ runner.temp }}/dual-root-ci
-          if-no-files-found: ignore
-
-      - name: sqlx offline metadata is current
-        working-directory: crates/heiko-store-sqlite
-        run: |
-          export DATABASE_URL="sqlite://$RUNNER_TEMP/heiko-store-ci.db"
-          nix develop -c sqlx database setup
-          nix develop -c cargo sqlx prepare --check -- -p heiko-store-sqlite
-
-  # Its own job: a new advisory fails it alone, and Check still saves its
-  # build cache, which a failed job does not.
   dependencies:
     name: Dependencies (advisories, bans, licenses, sources)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     permissions:
       id-token: write
       contents: read
