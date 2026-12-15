@@ -1,5 +1,5 @@
 //! Toolkit-free workspace state, events, CRDT replica reducer, turn flows,
-//! landing cards, per-run UI presentation table, and [`headless::HeadlessWorkspace`].
+//! and [`headless::HeadlessWorkspace`].
 
 use heiko_agent::{event::RunEvent, tool::RunId};
 use heiko_crdt::dot::Hlc;
@@ -14,15 +14,11 @@ use crate::{
 
 pub mod flow;
 pub mod headless;
-pub mod landing_card;
 pub mod replica;
-pub mod run_ui;
 pub mod synced;
 
 pub use flow::RunFlows;
-pub use landing_card::LandingCards;
 pub use replica::{RemoteApplied, ReplicaOutcome};
-pub use run_ui::{RunUiState, RunUiTable};
 pub use synced::{AppliedEvent, AppliedUpdate, Replica, ReplicaRole, Synced};
 
 /// Maximum number of cached branch-comparison diffs held in memory.

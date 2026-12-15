@@ -9,7 +9,7 @@
 //! [`TextFieldState`]s, which hold their text and selection as data.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     ops::Range,
 };
 
@@ -38,7 +38,6 @@ use super::{
     SetupGoal,
     WorkspaceEvent,
     replies,
-    run_ui::RunUiTable,
 };
 use crate::{
     attention::{Attention, Facts, Status as AttentionStatus},
@@ -609,8 +608,8 @@ pub struct HeadlessWorkspace {
     pub project_add_clones: Vec<RepoClone>,
     project_clone_requests: Option<BTreeMap<String, uuid::Uuid>>,
     pub pairing: Pairing,
-    /// Each run's device-local presentation: here, the replies seen.
-    run_ui: RunUiTable,
+    /// Replies of each run the person has seen on this device.
+    seen_replies: HashMap<RunId, usize>,
     /// The projects the sidebar or a phone's list shows open.
     pub open_projects: HashSet<ProjectId>,
     /// The project the switcher has selected.
@@ -692,7 +691,7 @@ impl HeadlessWorkspace {
             project_add_clones: Vec::new(),
             project_clone_requests: None,
             pairing: Pairing::default(),
-            run_ui: RunUiTable::default(),
+            seen_replies: HashMap::new(),
             open_projects: HashSet::new(),
             project: None,
             switcher_open: false,
@@ -925,7 +924,7 @@ impl HeadlessWorkspace {
         self.synced = crate::client_navigation::WorkspaceReplica::default();
         self.flows = RunFlows::default();
         self.views = views;
-        self.run_ui = RunUiTable::default();
+        self.seen_replies.clear();
         self.open_projects.clear();
         self.project = None;
         self.project_workspace_views.clear();
@@ -964,7 +963,7 @@ impl HeadlessWorkspace {
         self.flows = RunFlows::default();
         self.hlc = HlcClock::new(ReplicaId::random());
         self.views.clear();
-        self.run_ui = RunUiTable::default();
+        self.seen_replies.clear();
         self.open_projects.clear();
         self.project = None;
         self.project_workspace_views.clear();
@@ -1184,12 +1183,12 @@ impl HeadlessWorkspace {
 
     /// The replies of `run` the person has not seen: the run's pill.
     pub fn unread(&self, run: &RunView) -> usize {
-        replies(run).saturating_sub(self.run_ui.seen(&run.id))
+        replies(run).saturating_sub(self.seen_replies(&run.id))
     }
 
     /// The replies of `run` recorded as seen on this device.
     pub fn seen_replies(&self, run: &RunId) -> usize {
-        self.run_ui.seen(run)
+        self.seen_replies.get(run).copied().unwrap_or(0)
     }
 
     /// The active project id for project-scoped surfaces (New Run drafts,
@@ -1383,7 +1382,7 @@ impl HeadlessWorkspace {
                 self.inbox_history_loaded = true;
                 // What happened while heiko was closed is not news.
                 for run in self.synced.runs.iter().skip(known_runs) {
-                    self.run_ui.set_seen(&run.id, replies(run));
+                    self.seen_replies.insert(run.id.clone(), replies(run));
                 }
             }
             HostUpdate::Snapshot(_) => {
@@ -1887,7 +1886,7 @@ impl HeadlessWorkspace {
     fn settle_replaced_runs(&mut self) -> Vec<WorkspaceEvent> {
         let live: HashSet<&RunId> =
             self.synced.runs.iter().map(|run| &run.id).collect();
-        self.run_ui.retain_live(&live);
+        self.seen_replies.retain(|id, _| live.contains(id));
         if self.route.run().is_some_and(|id| self.run(id).is_none()) {
             self.back_stack.clear();
             self.route = Route::inbox();
@@ -2058,7 +2057,7 @@ impl HeadlessWorkspace {
         if let Route::Run(id) = &self.route
             && let Some(run) = self.synced.runs.iter().find(|run| &run.id == id)
         {
-            self.run_ui.set_seen(&run.id, replies(run));
+            self.seen_replies.insert(run.id.clone(), replies(run));
         }
     }
 

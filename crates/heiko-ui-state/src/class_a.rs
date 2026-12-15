@@ -532,12 +532,7 @@ impl ClassAState {
     /// (preserving any keys not tracked here, such as computer-only plugins).
     pub fn project_ui(&self, target: &mut UiState) {
         for ((plugin, key), value) in self.ui.iter() {
-            if matches!(
-                plugin.as_str(),
-                crate::client_preferences::NAMESPACE
-                    | crate::client_edit_sessions::NAMESPACE
-                    | crate::client_field_upgrade::NAMESPACE
-            ) {
+            if plugin == crate::client_edit_sessions::NAMESPACE {
                 continue;
             }
             target.apply(&UiEvent {
@@ -547,12 +542,7 @@ impl ClassAState {
             });
         }
         for ((plugin, key), slot) in &self.drafts {
-            if matches!(
-                plugin.as_str(),
-                crate::client_preferences::NAMESPACE
-                    | crate::client_edit_sessions::NAMESPACE
-                    | crate::client_field_upgrade::NAMESPACE
-            ) {
+            if plugin == crate::client_edit_sessions::NAMESPACE {
                 continue;
             }
             target.apply(&UiEvent {
