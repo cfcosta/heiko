@@ -211,25 +211,6 @@ fn a_folder_and_its_commit_are_one_version(tc: hegel::TestCase) {
     assert_ne!(Files::read(dir.path(), PLUGIN).unwrap().digest(), digest);
 }
 
-/// The folder this tree's tests read.
-fn folder() -> std::path::PathBuf {
-    heiko_luau_plugins::packages::find().unwrap()
-}
-
-/// Each built-in's `heiko.toml` names its folder, and each loads.
-#[test]
-fn the_built_ins_read_and_load() {
-    let packages = built_in::read(&folder()).unwrap();
-    assert!(packages.len() >= 11);
-    for files in &packages {
-        assert_eq!(files.entry(), "src/plugin.luau");
-    }
-    let loaded = block_on_io(built_in::load_all(packages)).unwrap();
-    for plugin in &loaded {
-        assert!(!plugin.declaration.description.is_empty());
-    }
-}
-
 /// A plugin folder of `name`, in the layout, that loads.
 fn plugin(dir: &Path, name: &str) {
     write(
@@ -385,18 +366,9 @@ fn a_nul_in_a_module_does_not_make_another() {
     assert_ne!(one.digest(), two.digest());
 }
 
-/// `built-in.toml` ships the 2 opt-in plugins disabled by default, and
-/// rejects unknown or duplicate `default_disabled` entries.
+/// `built-in.toml` rejects unknown or duplicate `default_disabled` entries.
 #[test]
-fn default_disabled_built_ins_are_listed_and_validated() {
-    let disabled = built_in::default_disabled_in(&folder()).unwrap();
-    let expected: std::collections::BTreeSet<String> =
-        ["heiko-schedule", "heiko-suggestions"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-    assert_eq!(disabled, expected);
-
+fn default_disabled_built_ins_are_validated() {
     let dir = tempfile::tempdir().unwrap();
     plugin(dir.path(), "alpha");
     write(

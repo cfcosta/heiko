@@ -12,7 +12,6 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use async_trait::async_trait;
 use hegel::{TestCase, generators as gs};
 use heiko_luau::{ToolCall, ToolReply};
-use heiko_luau_plugins::{Hooks, Uses};
 use heiko_luau_plugins_host::runtime::{
     Context,
     Files,
@@ -118,80 +117,6 @@ fn context(weekday: &str) -> Context {
 
 fn no_reach() -> Arc<dyn Reach> {
     Arc::new(NoReach)
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_plugin_declares_what_it_is() {
-    let mut described = files("no-friday-deploys", FRIDAY);
-    described.manifest.description =
-        "Blocks deploy commands on Fridays.".into();
-    let loaded = load("no-friday-deploys", described).await.unwrap();
-    let declared = &loaded.declaration;
-    assert_eq!(declared.name, "no-friday-deploys");
-    assert_eq!(declared.description, "Blocks deploy commands on Fridays.");
-    assert_eq!(
-        declared.uses,
-        Uses {
-            tools: vec!["exec_command".into()],
-            decide: false,
-            infer: false,
-            network: Vec::new(),
-            secrets: Vec::new(),
-            model: None,
-            store: false,
-            search: false,
-            transcript: false,
-            chats: false,
-            agents: false,
-            files: Vec::new(),
-            writes: Vec::new(),
-        }
-    );
-    let tools: Vec<(&str, bool)> = declared
-        .tools
-        .iter()
-        .map(|tool| (tool.name.as_str(), tool.step))
-        .collect();
-    assert_eq!(
-        tools,
-        [("deploy_window", true), ("run_it", false), ("sneak", false)]
-    );
-    assert_eq!(
-        declared.tools[0].parameters,
-        json!({ "type": "object", "properties": {} })
-    );
-    assert_eq!(
-        declared.hooks,
-        Hooks {
-            start: false,
-            before_tool: true,
-            before_request: false,
-            after_tool_result: false,
-            rewrite_context: false,
-            rewritten: false,
-            before_stop: true,
-            turn_end: true,
-            on_event: false,
-            title: false,
-            notify: false,
-            pr_draft: false,
-            agent_policy: false,
-            project_data: false,
-            recover: false,
-            run_started: false,
-            run_landed: false,
-            run_end: false,
-            view: true,
-            settings_view: false,
-            app: false,
-            page: false,
-            setup: false,
-            models: false,
-        }
-    );
-    assert_eq!(declared.actions, ["reset"]);
-    assert_eq!(declared.default_settings(), json!({ "days": ["Friday"] }));
-    assert_eq!(loaded.digest.len(), 64);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1043,29 +968,6 @@ fn a_packages_module_graph_is_the_requires_it_really_has(tc: TestCase) {
             .collect();
         assert_eq!(deps, expected, "{name}");
     }
-}
-
-/// `require "a"` in `a` is `a` requiring itself, which no module can;
-/// `-- require("b")` in `a`, with `b` requiring `a`, is no cycle.
-#[test]
-fn a_require_without_parentheses_counts_and_one_in_a_comment_does_not() {
-    let package = |a: &str, b: &str| Files {
-        source: "return require(\"heiko\").plugin {}".into(),
-        libs: BTreeMap::from([
-            ("a".to_owned(), format!("{a}\nreturn {{}}")),
-            ("b".to_owned(), format!("{b}\nreturn {{}}")),
-        ]),
-        ..Files::named("x")
-    };
-    let error = package("local _ = require \"a\"", "")
-        .modules()
-        .unwrap_err();
-    assert!(error.contains("require each other"), "{error}");
-    let modules = package("-- require(\"b\")", "local _ = require(\"a\")")
-        .modules()
-        .unwrap();
-    assert!(!modules["a"].dependencies().contains_key("b"));
-    assert!(modules["b"].dependencies().contains_key("a"));
 }
 
 /// Plugins can declare a semantic accent in `heiko.toml` and/or

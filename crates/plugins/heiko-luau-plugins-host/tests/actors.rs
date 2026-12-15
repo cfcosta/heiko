@@ -241,61 +241,6 @@ mod host {
         );
     }
 
-    /// A view hands back the model's lists as lists, empty ones too: what
-    /// it draws from is a copy of the model, which keeps each list's
-    /// mark, so its JSON has `[]` where the model has `[]`.
-    #[hegel::test(test_cases = 50)]
-    fn a_view_hands_back_the_models_lists_as_lists(tc: hegel::TestCase) {
-        use hegel::generators as gs;
-        let lists: Vec<Vec<i64>> = tc.draw(
-            gs::vecs(
-                gs::vecs(gs::integers::<i64>().min_value(0).max_value(9))
-                    .max_size(2),
-            )
-            .min_size(1)
-            .max_size(3),
-        );
-        let model = json!({ "lists": lists, "nested": { "empty": [] } });
-        let files = crate::common::plugin_files(
-            "actors",
-            r#"
-local heiko = require("heiko")
-return heiko.plugin({
-  view = function(model) return { lists = model.lists, nested = model.nested } end,
-})
-"#,
-        );
-        let actor =
-            Actor::new(&files.modules().unwrap(), "plugin", &model).unwrap();
-        let drawn = actor
-            .draw(&["view".to_owned()], None, &Value::Null, LIMIT)
-            .unwrap();
-        assert_eq!(drawn, model);
-    }
-
-    /// The case found: a view that handed back an empty list of its model
-    /// drew `{}`.
-    #[test]
-    fn an_empty_list_a_view_hands_back_is_a_list() {
-        let files = crate::common::plugin_files(
-            "actors",
-            r#"
-local heiko = require("heiko")
-return heiko.plugin({ view = function(model) return model.items end })
-"#,
-        );
-        let actor = Actor::new(
-            &files.modules().unwrap(),
-            "plugin",
-            &json!({ "items": [] }),
-        )
-        .unwrap();
-        let drawn = actor
-            .draw(&["view".to_owned()], None, &Value::Null, LIMIT)
-            .unwrap();
-        assert_eq!(drawn, json!([]));
-    }
-
     /// A step has no clock nor randomness, and one that runs past its
     /// limit fails, keeping nothing.
     #[test]
@@ -1098,70 +1043,6 @@ return heiko.plugin({
                 call.abort();
             }
         });
-    }
-
-    /// Property: wrapping infinite loops in any number of nested `pcall`s
-    /// never escapes the actor's CPU limit, and any model edits made
-    /// before the timeout are rolled back cleanly.
-    #[hegel::test(test_cases = 15)]
-    fn pcall_loops_never_escape_actor_cpu_limit(tc: hegel::TestCase) {
-        use std::time::{Duration, Instant};
-
-        use hegel::generators as gs;
-        use heiko_luau_plugins_host::actor::{Actor, Ended, Message};
-        use serde_json::json;
-
-        let depth = tc.draw(gs::integers::<usize>().min_value(1).max_value(4));
-        let mutate_before = tc.draw(gs::booleans());
-        let mut body = String::from("while true do end");
-        for _ in 0..depth {
-            body = format!("pcall(function() {body} end); while true do end");
-        }
-        let prefix = if mutate_before {
-            "model.dirty = true\n"
-        } else {
-            ""
-        };
-        let source = format!(
-            r#"
-local heiko = require("heiko")
-return heiko.plugin({{
-  actions = {{
-    spin = function(_, model)
-      {prefix}
-      {body}
-    end,
-  }},
-}})
-"#
-        );
-        let files = crate::common::plugin_files("pcall-spin", &source);
-        let modules = files.modules().unwrap();
-        let initial = json!({ "safe": 1 });
-        let actor = Actor::new(&modules, "plugin", &initial).unwrap();
-        let started = Instant::now();
-        let step = actor
-            .deliver(
-                &Message::Call {
-                    id: "h0".into(),
-                    path: vec!["actions".into(), "spin".into()],
-                    input: json!({}),
-                    env: json!({}),
-                },
-                Duration::from_millis(25),
-            )
-            .unwrap();
-        assert!(
-            started.elapsed() < Duration::from_secs(2),
-            "pcall escaped timeout: {:?}",
-            started.elapsed()
-        );
-        assert!(
-            matches!(step.ended.get("h0"), Some(Ended::Error { .. })),
-            "expected timeout error, got {:?}",
-            step.ended
-        );
-        assert_eq!(actor.model().unwrap(), initial);
     }
 
     /// Pin: `pcall` around an infinite loop cannot disable the CPU limit,

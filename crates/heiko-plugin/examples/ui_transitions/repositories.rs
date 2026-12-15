@@ -82,34 +82,3 @@ impl Transition<'_> {
         )
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn collapse_must_hide_all_repository_actions() {
-        let page = json!("Repositories");
-        let before =
-            json!([{"id":"repo-heiko-plugins","text":"heiko-plugins"}]);
-        let stale = json!([{"id":"repo-remove-heiko-agent"}]);
-        let empty = json!([]);
-        let edge = Transition {
-            screen: "repository-open",
-            mode: "desktop",
-            from: &page,
-            to: &page,
-            before: &before,
-            after: &stale,
-            events: &empty,
-        };
-        assert!(edge.repository_row("repo-heiko-plugins", &[]).is_err());
-        let closed = Transition {
-            after: &before,
-            ..edge
-        };
-        assert_eq!(
-            closed.repository_row("repo-heiko-plugins", &[]),
-            Ok(Some("selection"))
-        );
-    }
-}

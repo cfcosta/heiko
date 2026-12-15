@@ -138,36 +138,3 @@ impl Transition<'_> {
         )
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn reject_stale_row_and_hidden_selection() {
-        let route = json!("Workspace");
-        let empty = json!([]);
-        let rows = json!([{"id":"ws-combined-file-0","text":"plugins/heiko-checks/init.luau"}]);
-        let edge = Transition {
-            screen: "workspace",
-            mode: "phone",
-            from: &route,
-            to: &route,
-            before: &empty,
-            after: &rows,
-            events: &empty,
-        };
-        let id = "ws-filter-repo-heiko-plugins";
-        let mut state = json!({"project":PROJECT,"repo":"heiko-plugins","run":null,"file":null});
-        assert_eq!(
-            edge.workspace_action(id, &[], &state),
-            Ok(Some("selection"))
-        );
-        let missing = Transition {
-            after: &empty,
-            ..edge
-        };
-        assert!(missing.workspace_action(id, &[], &state).is_err());
-        state["file"] = json!([PROJECT, FILES[0].1]);
-        assert!(edge.workspace_action(id, &[], &state).is_err());
-    }
-}

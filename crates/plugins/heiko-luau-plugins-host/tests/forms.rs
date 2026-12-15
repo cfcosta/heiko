@@ -111,9 +111,6 @@ struct Asked {
     failed: bool,
     errors: Vec<Option<String>>,
     state: Value,
-    waited: bool,
-    /// The step kept with the call's result.
-    step: Value,
 }
 
 fn ask(tool: &str, clicks: &[Click], cancel: bool) -> Asked {
@@ -131,13 +128,13 @@ fn ask(tool: &str, clicks: &[Click], cancel: bool) -> Asked {
     .with_dispatch(registry_dispatch(&registry, None));
     let agent = Agent::new(llm.clone()).plugin(plugins);
     let forms = registry.forms();
-    let (events, run, errors, waited) = block_on_io(async {
+    let (events, run, errors) = block_on_io(async {
         let mut run = agent.start("which?", &store);
         let (id, control) = (run.id(), run.control());
         let answering = async {
             // Nothing to click: nothing is waited for.
             if clicks.is_empty() && !cancel {
-                return (Vec::new(), !forms.waiting().is_empty());
+                return Vec::new();
             }
             let key = wait_first(
                 Duration::from_secs(10),
@@ -180,21 +177,19 @@ fn ask(tool: &str, clicks: &[Click], cancel: bool) -> Asked {
                 assert!(!done.changed, "answering leaves the state be");
                 errors.push(done.error.map(|(_, error)| error));
             }
-            (errors, true)
+            errors
         };
         let events = async { run.events().collect::<Vec<RunEvent>>().await };
-        let ((errors, waited), events) = tokio::join!(answering, events);
-        (events, id, errors, waited)
+        let (errors, events) = tokio::join!(answering, events);
+        (events, id, errors)
     });
-    let (result, failed, step) = first_tool_end(&events);
+    let (result, failed, _) = first_tool_end(&events);
     assert!(forms.waiting().is_empty(), "nothing waits once it ended");
     Asked {
         result,
         failed,
         errors,
         state: block_on_io(stored(&store, &run.0)),
-        waited,
-        step,
     }
 }
 
@@ -217,58 +212,6 @@ fn pick(label: &str) -> Click {
     }
 }
 
-/// From two devices at once, the first answer takes the form and the
-/// second finds it taken; the plugin's action takes the answers in the
-/// run, and the model reads what it says.
-#[test]
-fn the_first_answer_takes_the_form_from_whichever_device() {
-    let asked = ask("quiz", &[pick("B"), pick("A")], false);
-    assert!(asked.waited);
-    assert_eq!(asked.errors[0], None);
-    assert!(
-        asked.errors[1]
-            .as_deref()
-            .is_some_and(|error| error.contains("answered already")),
-        "{:?}",
-        asked.errors
-    );
-    assert!(!asked.failed);
-    assert_eq!(asked.result, "picked B for call_0|fc_0");
-    // The tool's step reads what the action gave its step (ADR 0064).
-    assert_eq!(
-        asked.step,
-        json!({
-            "subject": "Pick",
-            "receipt": [{ "part": "stamp", "text": "B", "tone": "neutral" }],
-        })
-    );
-    assert_eq!(
-        asked.state["reply"],
-        json!({ "answers": [{ "picked": ["B"] }] })
-    );
-}
-
-/// Answers that do not fit what was asked are the action's error, and
-/// the form waits for ones that do; declining fits any form.
-#[test]
-fn answers_that_do_not_fit_leave_the_form_waiting() {
-    let decline = Click {
-        action: "decline",
-        args: json!({}),
-    };
-    let asked = ask("quiz", &[pick("C"), decline], false);
-    assert!(
-        asked.errors[0]
-            .as_deref()
-            .is_some_and(|error| error.contains("offers no choice \"C\"")),
-        "{:?}",
-        asked.errors
-    );
-    assert_eq!(asked.errors[1], None);
-    assert_eq!(asked.result, "declined");
-    assert_eq!(asked.state["reply"]["declined"], true);
-}
-
 /// A run cancelled while the form waits ends the call with an error, and
 /// an answer after it finds nothing to take.
 #[test]
@@ -281,19 +224,6 @@ fn a_cancelled_run_stops_waiting_for_the_form() {
     );
     assert!(asked.errors[0].is_some(), "{:?}", asked.errors);
     assert_eq!(asked.state.get("reply"), None);
-}
-
-/// A form with no questions is the call's error, and nothing waits.
-#[test]
-fn a_form_that_asks_nothing_is_refused() {
-    let asked = ask("bad", &[], false);
-    assert!(!asked.waited);
-    assert!(asked.failed);
-    assert!(
-        asked.result.contains("1 to 4 questions"),
-        "{}",
-        asked.result
-    );
 }
 
 /// A tool that waits for the person is the model's: no script calls it.

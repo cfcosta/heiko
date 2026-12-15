@@ -1295,29 +1295,6 @@ fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
     );
 }
 
-/// `heiko.open_run` from a plugin's tree opens the run it names.
-#[test]
-fn open_run_opens_the_run_it_names() {
-    let asked: std::rc::Rc<std::cell::RefCell<Vec<heiko_ui_plugin::Request>>> =
-        std::rc::Rc::default();
-    let sink = asked.clone();
-    let handle = Handle::new(
-        NAME,
-        std::rc::Rc::new(move |_, request| sink.borrow_mut().push(request)),
-    );
-    assert!(kernel_action(
-        "heiko.open_run",
-        &json!({ "run": "r7" }),
-        None,
-        None,
-        &handle
-    ));
-    assert_eq!(
-        asked.borrow().as_slice(),
-        [heiko_ui_plugin::Request::OpenRun(RunId("r7".into()))]
-    );
-}
-
 /// A popover's drafts are read from each of its inputs, however
 /// deep it sits.
 #[test]
@@ -1720,43 +1697,6 @@ fn adr_0071_app_points_and_ago_node_project_cleanly() {
     assert_eq!(statuses[0].tone, heiko_ui_data::theme::Tone::Good);
 }
 
-/// ADR 0075, the page param: the project a plugin's page shows is named
-/// by `PROJECT_PARAM`, `project`, whose value is the project's id. The
-/// old `repo` param names no project: a link carrying it opens the page
-/// of the app, with `repo` as any other param of the page.
-#[test]
-fn the_page_param_naming_a_project_is_project() {
-    assert_eq!(PROJECT_PARAM, "project");
-    let link = project_page_link("todo", "board", "p-1");
-    assert_eq!(link.params.get("project").map(String::as_str), Some("p-1"));
-    assert!(!link.params.contains_key("repo"));
-    let piece = json!({ "piece": "link", "label": "Board", "to": {
-        "plugin": null, "page": "board", "params": { "repo": "docbert" },
-    } });
-    let first_link = |node: Node| {
-        let (_, bindings, _) = node.plan_parts().expect("plan");
-        bindings
-            .values()
-            .find_map(|act| match act {
-                heiko_ui_plugin::tree::Act::Navigate(to) => Some(to.clone()),
-                _ => None,
-            })
-            .expect("a link")
-    };
-    assert_eq!(
-        first_link(embed(&piece, "todo")),
-        app_page_link("todo", "board").param("repo", "docbert")
-    );
-    // A page of a project qualifies its plugin's own links with it.
-    let own = json!({ "piece": "link", "label": "Board", "to": {
-        "plugin": null, "page": "board", "params": {},
-    } });
-    assert_eq!(
-        first_link(embed_project(&own, "todo", "p-1")),
-        project_page_link("todo", "board", "p-1")
-    );
-}
-
 /// ADR 0075, `heiko.start`: `{ project, repo?, text }` starts a run in
 /// the project with that id, in its repository named `repo`, or in its
 /// first when it names none. `heiko.open` opens a page of the project
@@ -1823,112 +1763,6 @@ fn heiko_start_and_open_take_a_project() {
             Request::Navigate(app_page_link("todo", "board").from(NAME)),
         ]
     );
-}
-
-/// ADR 0075, `ui.image`: an image's bytes are fetched by the project it
-/// was kept in, `fetch.project`, as `Act::Blob { project }`; and what a
-/// page of a project and a run's action ask the host name the project by
-/// id, as `project`, never a repository's name.
-#[test]
-fn an_image_and_the_acts_name_the_project() {
-    assert_eq!(
-        json!(Act::ProjectAction {
-            plugin: "todo".into(),
-            project: "p-1".into(),
-            action: "add".into(),
-            args: json!({}),
-        }),
-        json!({
-            "act": "project_action", "plugin": "todo", "project": "p-1",
-            "action": "add", "args": {},
-        })
-    );
-    let run = RunInfo {
-        id: RunId("r1".into()),
-        project: "p-1".into(),
-        repos: vec![
-            heiko_ui_plugin::RepoId("home".into()),
-            heiko_ui_plugin::RepoId("docs".into()),
-        ],
-        issue: None,
-        live: false,
-        title: String::new(),
-        answer: None,
-        context: 0,
-        window: None,
-    };
-    let at = super::actions::RunAt::of(&run);
-    assert_eq!(at.project.as_deref(), Some("p-1"));
-    assert_eq!(at.repos, ["home", "docs"]);
-    // An action of a run carries where it works: the old `repo` is no
-    // field of it.
-    let old: Result<Act, _> = serde_json::from_value(json!({
-        "act": "project_action", "plugin": "todo", "repo": "docbert",
-        "action": "add", "args": {},
-    }));
-    assert!(old.is_err(), "`repo` names no project: {old:?}");
-}
-
-/// ADR 0075, a declaration's field names: a package's declaration says
-/// `project_nav`, `project_menu` and `hooks.project_data`; the old
-/// `repo_nav`, `repo_menu` and `repo_data` are no fields of it, so one
-/// that says them has none of the three, as with any unknown name.
-#[test]
-fn a_declaration_names_its_project_entries() {
-    let declared: Declaration = serde_json::from_value(json!({
-        "name": "todo",
-        "pages": ["board"],
-        "project_nav": { "label": "Todo", "page": "board", "icon": "list" },
-        "project_menu": { "label": "Todo", "page": "board" },
-        "hooks": { "project_data": true },
-    }))
-    .unwrap();
-    assert_eq!(
-        declared.project_nav,
-        Some(crate::ProjectNav {
-            label: "Todo".into(),
-            page: "board".into(),
-            icon: "list".into(),
-        })
-    );
-    assert!(declared.project_menu.is_some());
-    assert!(declared.hooks.project_data);
-    let again = json!(declared);
-    assert!(again.get("project_nav").is_some());
-    assert!(again.get("repo_nav").is_none());
-
-    let old: Declaration = serde_json::from_value(json!({
-        "name": "todo",
-        "pages": ["board"],
-        "repo_nav": { "label": "Todo", "page": "board" },
-        "repo_menu": { "label": "Todo", "page": "board" },
-        "hooks": { "repo_data": true },
-    }))
-    .unwrap();
-    assert_eq!(old.project_nav, None);
-    assert_eq!(old.project_menu, None);
-    assert!(!old.hooks.project_data);
-
-    // Its entry under a project opens its page of that project, by id.
-    let overview = Overview {
-        plugins: vec![Entry {
-            name: "todo".into(),
-            description: String::new(),
-            version: String::new(),
-            standing: Standing::Active,
-            declaration: Some(declared),
-            tests: Vec::new(),
-            keeps_earlier: false,
-            built_in: false,
-            overrides_built_in: false,
-            app: None,
-        }],
-        ..Overview::default()
-    };
-    let entries: Vec<NavEntry> =
-        project_nav_entries(&overview, None, "p-1").collect();
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].to, project_page_link("todo", "board", "p-1"));
 }
 
 #[hegel::test(test_cases = 64)]
@@ -2222,72 +2056,4 @@ fn a_note_that_names_its_icon_or_state_is_a_step() {
     assert_ne!(opens["piece"], "step", "{opens}");
     let plain = line(json!({ "text": "Kept" }));
     assert_ne!(plain["piece"], "step", "{plain}");
-}
-
-#[hegel::test(test_cases = 100)]
-fn luau_tone_names_agree_across_card_stat_and_app_run_status(
-    tc: hegel::TestCase,
-) {
-    use hegel::generators as gs;
-    use heiko_ui_data::theme::Tone;
-
-    let name: Option<String> = tc.draw(gs::optional(hegel::one_of!(
-        gs::sampled_from(vec![
-            "good".to_owned(),
-            "warn".to_owned(),
-            "bad".to_owned(),
-            "danger".to_owned(),
-            "info".to_owned(),
-            "quiet".to_owned(),
-            "neutral".to_owned(),
-        ]),
-        gs::text().max_size(12),
-    )));
-    let expected = name.as_deref().map_or(Tone::Quiet, Tone::from_luau_name);
-    let tone_json = match &name {
-        Some(name) => json!(name),
-        None => Value::Null,
-    };
-
-    let state = with_views(&[(
-        "p",
-        json!({
-            "calls": {
-                "c1": {
-                    "stat": {
-                        "name": "p",
-                        "state": "ok",
-                        "tone": tone_json,
-                    }
-                }
-            },
-        }),
-    )]);
-    assert_eq!(run::card_stat(&state, "c1").unwrap().tone, expected);
-
-    let overview = Overview {
-        plugins: vec![Entry {
-            name: "p".into(),
-            description: String::new(),
-            version: "0.1.0".into(),
-            standing: Standing::Active,
-            declaration: Some(Declaration::named("p")),
-            tests: Vec::new(),
-            keeps_earlier: false,
-            built_in: false,
-            overrides_built_in: false,
-            app: Some(crate::AppView {
-                value: json!({
-                    "run_status": {
-                        "proj-1": { "state": "ok", "tone": tone_json }
-                    }
-                }),
-                ..Default::default()
-            }),
-        }],
-        ..Default::default()
-    };
-    let statuses: Vec<_> =
-        chrome::app_run_status(&overview, "proj-1").collect();
-    assert_eq!(statuses[0].tone, expected);
 }

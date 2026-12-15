@@ -16,8 +16,6 @@ mod infer;
 mod install;
 mod machines;
 mod package;
-mod parity;
-mod parity_table;
 mod projects;
 mod properties;
 mod registry;

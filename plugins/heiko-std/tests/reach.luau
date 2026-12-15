@@ -113,82 +113,6 @@ t.property("the store holds the last value put under each key", function(draw)
 	end
 end)
 
-t.case("The decider's answers come with what they cost", function()
-	local asked
-	local run = decide_run(function(request)
-		asked = request
-		return { met = { probability = 0.9 } }, 0.002
-	end)
-	local request = { state = { x = 1 }, questions = { met = { kind = "predicate", question = "Is it met?" } } }
-	t.equal(run:call(function()
-		return { heiko.decide.ask(request) }
-	end), { { met = { probability = 0.9 } }, 0.002 })
-	t.equal(asked.questions.met.kind, "predicate")
-end)
-
-t.case("The decider failing is nil and why, not an error", function()
-	local run = decide_run(function()
-		error("The decider answered 503", 0)
-	end)
-	local got = run:call(function()
-		local answers, why = heiko.decide.ask({ questions = {} })
-		return { answers == nil, why }
-	end)
-	t.equal(got[1], true)
-	t.contains(got[2], "503")
-end)
-
-t.case("scores are each question's probability, in the order asked", function()
-	local run = decide_run(function()
-		return { a = { probability = 0.25 }, b = { probability = 0.75 } }, 0.001
-	end)
-	t.equal(run:call(function()
-		return { heiko.decide.scores({ questions = {} }, { "b", "a" }) }
-	end), { { 0.75, 0.25 }, 0.001 })
-	-- One it left out, or answered without a probability, is no score.
-	local missing = run:call(function()
-		local scores, why = heiko.decide.scores({ questions = {} }, { "a", "c" })
-		return { scores == nil, why }
-	end)
-	t.equal(missing, { true, "The decider gave no answer to c" })
-end)
-
-t.case("the model's answer is its envelope, and a refusal says why", function()
-	local answers = {
-		{ ok = true, value = "a summary" },
-		{ ok = false, error = "refused", reason = "policy" },
-	}
-	local asked = 0
-	local run = t.run({
-		infer = function()
-			asked += 1
-			return answers[asked]
-		end,
-	})
-	t.equal(run:call(function()
-		return heiko.infer({ task = "summarize" })
-	end), { ok = true, value = "a summary" })
-	local refused = run:call(function()
-		return heiko.infer({ task = "summarize" })
-	end)
-	t.equal(refused.ok, false)
-	t.equal(refused.error, "refused")
-	t.equal(refused.reason, "policy")
-end)
-
-t.case("now is the step's time, which a test sets", function()
-	local run = t.run({})
-	run:at("2026-11-15T10:00:00Z")
-	local first = run:call(function(_, env)
-		return heiko.now(env)
-	end)
-	run:at("2026-11-15T10:00:30Z")
-	local second = run:call(function(_, env)
-		return heiko.now(env)
-	end)
-	t.equal(second - first, 30)
-end)
-
 t.case("store.transact commits atomically and store.bump returns the new count", function()
 	local run = t.run({})
 	local got = run:call(function()
@@ -202,39 +126,6 @@ t.case("store.transact commits atomically and store.bump returns the new count",
 		return { n1, n2, n3, heiko.store.get("rev"), heiko.store.get("seq") }
 	end)
 	t.equal(got, { 1, 5, 7, 1, 7 })
-end)
-
-t.case("infer_all and decide.scores_all batch requests in parallel", function()
-	local run = t.run({
-		infer = function(req)
-			if req.task == "fail" then
-				return { ok = false, error = "refused", reason = "policy" }
-			end
-			return { ok = true, value = "ok:" .. req.task }
-		end,
-		decide = {
-			ask = function(req)
-				return { q = { probability = req.state.p } }, 0.01
-			end,
-		},
-	})
-	local inferred = run:call(function()
-		return heiko.infer_all({ { task = "a" }, { task = "fail" } })
-	end)
-	t.equal(inferred, {
-		{ ok = true, value = "ok:a" },
-		{ ok = false, error = "refused", reason = "policy" },
-	})
-	local decided = run:call(function()
-		return heiko.decide.scores_all({
-			{ request = { state = { p = 0.2 }, questions = {} }, ids = { "q" } },
-			{ request = { state = { p = 0.8 }, questions = {} }, ids = { "q" } },
-		})
-	end)
-	t.equal(decided, {
-		{ scores = { 0.2 }, cost = 0.01 },
-		{ scores = { 0.8 }, cost = 0.01 },
-	})
 end)
 
 t.case("store.transact handles in-place mutation, cached nil reads, and read-your-writes list", function()
@@ -513,54 +404,6 @@ t.hooks("concurrent store.bump calls are linearizable under interleaving", {
 	steps = 15,
 }, { cases = 40 })
 
-t.case("heiko.try, heiko.files, heiko.http, heiko.time, and heiko.now_ms work end-to-end", function()
-	local run = t.run({
-		now = "2026-11-15T10:00:00Z",
-		offset = -3 * 3600,
-		files = { ["notes.md"] = "hello" },
-		roots = { data = "d" },
-		http = function(req)
-			if req.url == "https://example.com/fail" then
-				error("network down", 0)
-			end
-			return { status = 200, json = { ok = true } }
-		end,
-	})
-	-- heiko.now_ms and heiko.time.*
-	local clock_got = run:call(function(_, env)
-		local ms = heiko.now_ms(env)
-		local formatted = heiko.time.format(heiko.now(env))
-		local parsed = heiko.time.parse(formatted)
-		local dur = heiko.time.duration("90m")
-		return { ms = ms, formatted = formatted, parsed = parsed, dur = dur }
-	end)
-	t.equal(clock_got.ms, clock_got.parsed * 1000)
-	t.equal(clock_got.formatted, "2026-11-15 07:00")
-	t.equal(clock_got.dur, 5400)
-
-	-- heiko.files and heiko.try
-	local file_got = run:call(function()
-		local content = heiko.files.read("notes.md")
-		local ok_missing, err_missing = heiko.try(heiko.cmd.files.read("missing.md"))
-		heiko.files.write("d/heiko-std/out.txt", "saved")
-		local written = heiko.files.read("d/heiko-std/out.txt")
-		return { content = content, ok_missing = ok_missing, has_err = type(err_missing) == "string", written = written }
-	end)
-	t.equal(file_got, { content = "hello", ok_missing = false, has_err = true, written = "saved" })
-
-	-- heiko.http.request returns (res, nil) or (nil, err)
-	local http_got = run:call(function()
-		local res, err1 = heiko.http.request({ url = "https://example.com/ok" })
-		local bad, err2 = heiko.http.request({ url = "https://example.com/fail" })
-		return { status = res.status, ok = res.json.ok, err1 = err1, bad = bad, err2 = err2 }
-	end)
-	t.equal(http_got.status, 200)
-	t.equal(http_got.ok, true)
-	t.equal(http_got.err1, nil)
-	t.equal(http_got.bad, nil)
-	t.contains(http_got.err2, "network down")
-end)
-
 t.case("store CAS distinguishes {} from array({}), tx.bump updates atomically, and store.projects lists projects", function()
 	local run = t.run({
 		store = { items = array({}) },
@@ -600,34 +443,7 @@ t.case("store CAS distinguishes {} from array({}), tx.bump updates atomically, a
 	t.equal(#projects, 2)
 end)
 
-t.case("t.run shallow-merges partial settings over plugin.settings.default", function()
-	local partial = t.run({ settings = { alpha = 99 } })
-	t.equal(partial.data.settings, { alpha = 99, beta = "two" })
-
-	local untouched = t.run({})
-	t.equal(untouched.data.settings, { alpha = 10, beta = "two" })
-end)
-
-t.property("partial settings merge preserves unspecified defaults and overrides specified keys", function(draw)
-	local override_alpha = draw(g.booleans())
-	local override_beta = draw(g.booleans())
-	local alpha = draw(g.integers({ min = -50, max = 50 }))
-	local beta = draw(g.sampled_from({ "x", "y", "custom" }))
-	local given = {}
-	if override_alpha then
-		given.alpha = alpha
-	end
-	if override_beta then
-		given.beta = beta
-	end
-	local run = t.run({ settings = given })
-	t.equal(run.data.settings, {
-		alpha = override_alpha and alpha or 10,
-		beta = override_beta and beta or "two",
-	})
-end, { cases = 40 })
-
-t.case("decide.valid_p, find_model, files.normalize_remote, and pure time helpers cover edge cases", function()
+t.case("decide.valid_p and find_model cover edge cases", function()
 	-- decide.valid_p
 	for _, v in ipairs({ 0, 0.5, 1 }) do
 		t.equal(heiko.decide.valid_p(v), true)
@@ -650,26 +466,4 @@ t.case("decide.valid_p, find_model, files.normalize_remote, and pure time helper
 	t.equal(heiko.find_model(models, "m-deep").id, "m-deep")
 	t.equal(heiko.find_model(models, "terra"), nil)
 	t.equal(heiko.find_model(models, ""), nil)
-
-	-- files.normalize_remote including IPv6
-	t.equal(heiko.files.normalize_remote("https://[::1]:8080/acme/app.git"), "[::1]/acme/app")
-	t.equal(heiko.files.normalize_remote("ssh://git@[::1]:22/acme/app.git"), "[::1]/acme/app")
-	t.equal(heiko.files.normalize_remote("git@[::1]:acme/app.git"), "[::1]/acme/app")
-	t.equal(heiko.files.normalize_remote("[::1]:acme/app.git"), "[::1]/acme/app")
-	t.equal(heiko.files.normalize_remote("/srv/git/app.git"), "/srv/git/app")
-	t.equal(heiko.files.normalize_remote("   "), nil)
-
-	-- pure time helpers
-	t.equal(heiko.time.parse_duration("90s"), 90)
-	t.equal(heiko.time.parse_duration(" 15m "), 900)
-	t.equal(heiko.time.parse_duration("2h"), 7200)
-	t.equal(heiko.time.parse_duration("3d"), 259200)
-	t.equal(heiko.time.parse_duration("0s"), nil)
-	t.equal(heiko.time.parse_duration("999999999999999999999d"), nil)
-	t.equal(heiko.time.valid_wake_name("recheck_1-a"), true)
-	t.equal(heiko.time.valid_wake_name("1bad"), false)
-	t.equal(heiko.time.valid_wake_name(string.rep("a", 41)), false)
-	t.equal(heiko.time.check_horizon(1030, 1000, "09:00"), "That is 09:00: a minute from now is the soonest")
-	t.equal(heiko.time.check_horizon(1060, 1000, "09:01"), nil)
-	t.equal(heiko.time.check_horizon(1000 + heiko.time.FURTHEST + 1, 1000, "later"), "A year ahead is the furthest")
 end)

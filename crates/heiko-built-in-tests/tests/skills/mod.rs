@@ -6,7 +6,7 @@ mod app;
 mod scan;
 mod shipped;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use heiko_luau_plugins_host::{
     files::Files,
@@ -23,16 +23,12 @@ use tokio_util::sync::CancellationToken;
 pub struct Skill {
     pub name: String,
     pub description: String,
-    pub dir: PathBuf,
-    pub files: usize,
-    pub ignored: Vec<String>,
     pub builtin: bool,
 }
 
 /// A folder that is not a skill, and why.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Problem {
-    pub dir: PathBuf,
     #[allow(dead_code, reason = "read when a test fails")]
     pub reason: String,
 }

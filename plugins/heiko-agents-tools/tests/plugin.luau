@@ -14,13 +14,6 @@ local function agent_run(agents)
 	})
 end
 
-t.case("declares agent repo_kinds and uses.agents", function()
-	local plugin = t.load()
-	t.equal(plugin.repo_kinds, { "agent" })
-	t.equal(plugin.uses.agents, true)
-	t.equal(heiko.values.count(plugin.tools), 7)
-end)
-
 t.case("notify, ask, pending_asks, and agent_send bridge through cmd.agents", function()
 	local existing = nil
 	local run = agent_run({

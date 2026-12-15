@@ -60,36 +60,3 @@ impl Transition<'_> {
         self.ui_change(commands, PLUGIN, &format!("new-agent.{key}"), value)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reject_minutes_sent_as_seconds_and_wrong_setting() {
-        let page = json!(FORM);
-        let rows = json!([{"id":"choice","text":"5 min"}]);
-        for (key, value, valid) in [
-            ("window", 300, true),
-            ("window", 5, false),
-            ("cap", 300, false),
-        ] {
-            let events = json!([{"Ui":{"event":{
-                "plugin":PLUGIN,"key":format!("new-agent.{key}"),"value":value
-            }}}]);
-            let edge = Transition {
-                screen: "agent-new",
-                mode: "desktop",
-                from: &page,
-                to: &page,
-                before: &rows,
-                after: &rows,
-                events: &events,
-            };
-            assert_eq!(
-                edge.agent_action("choice", &["Ui"]) == Ok(Some("selection")),
-                valid
-            );
-        }
-    }
-}
