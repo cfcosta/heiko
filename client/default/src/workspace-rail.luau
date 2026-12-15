@@ -9,6 +9,10 @@ local workspace_extract = require("workspace-extract")
 local workspace_move = require("workspace-move")
 local chunk_rows = kit.chunk_rows
 
+local function dispatch(payload: { [string]: any }): heiko.Action
+	return payload :: any
+end
+
 local function format_byte_size(bytes: number): string
 	local mib = 1024 * 1024
 	local kib = 1024
@@ -21,12 +25,7 @@ local function format_byte_size(bytes: number): string
 	end
 end
 
-local function render_header(
-	rail: heiko.WorkspaceRail,
-	compact: boolean,
-	available: number,
-	nav: heiko.Navigation
-): heiko.Piece
+local function render_header(rail: any, compact: boolean, available: number): heiko.Piece
 	local title_items: { heiko.Piece } = {
 		ui.style(ui.text("Workspace"), { text = "heading" }),
 	}
@@ -52,7 +51,15 @@ local function render_header(
 	if rail.surface ~= "empty_no_repos" and rail.snapshot_loaded then
 		local actions: { heiko.Piece } = {
 			ui.style(
-				ui.button("Update from main", nav.workspace_rail({ kind = "update_from_main" }), "ws-btn-update-main"),
+				ui.button(
+					"Update from main",
+					dispatch({
+						kind = "workspace_update_from_main",
+						project = rail.project,
+						snapshot_revision = rail.snapshot_revision,
+					}),
+					"ws-btn-update-main"
+				),
 				{ variant = "secondary" }
 			),
 		}
@@ -64,7 +71,15 @@ local function render_header(
 			table.insert(
 				actions,
 				ui.style(
-					ui.button(editor_label, nav.workspace_rail({ kind = "open_editor" }), "ws-btn-open-editor"),
+					ui.button(
+						editor_label,
+						dispatch({
+							kind = "workspace_open_editor",
+							project = rail.project,
+							snapshot_revision = rail.snapshot_revision,
+						}),
+						"ws-btn-open-editor"
+					),
 					{ variant = "ghost" }
 				)
 			)
@@ -82,7 +97,11 @@ local function render_header(
 					ui.style(
 						ui.button(
 							"Resolve with agent",
-							nav.workspace_rail({ kind = "resolve_with_agent" }),
+							dispatch({
+								kind = "workspace_resolve_with_agent",
+								project = rail.project,
+								snapshot_revision = rail.snapshot_revision,
+							}),
 							"ws-primary-resolve"
 						),
 						{ selected = true, variant = "primary" }
@@ -94,7 +113,15 @@ local function render_header(
 				table.insert(
 					actions,
 					ui.style(
-						ui.button("Open terminal", nav.workspace_rail({ kind = "open_terminal" }), "ws-header-terminal"),
+						ui.button(
+							"Open terminal",
+							dispatch({
+								kind = "workspace_open_terminal",
+								project = rail.project,
+								snapshot_revision = rail.snapshot_revision,
+							}),
+							"ws-header-terminal"
+						),
 						{ variant = "secondary" }
 					)
 				)
@@ -106,7 +133,11 @@ local function render_header(
 					ui.style(
 						ui.button(
 							"Open terminal",
-							nav.workspace_rail({ kind = "open_terminal" }),
+							dispatch({
+								kind = "workspace_open_terminal",
+								project = rail.project,
+								snapshot_revision = rail.snapshot_revision,
+							}),
 							"ws-primary-terminal"
 						),
 						{ selected = true, variant = "primary" }
@@ -119,7 +150,10 @@ local function render_header(
 			local actions_row = ui.style(ui.row(actions), { spacing = "small", align = "center" })
 			table.insert(
 				items,
-				ui.style(ui.row({ title_block, actions_row }), { spacing = "normal", justify = "between", align = "center" })
+				ui.style(
+					ui.row({ title_block, actions_row }),
+					{ spacing = "normal", justify = "between", align = "center" }
+				)
 			)
 		else
 			table.insert(items, title_block)
@@ -142,7 +176,12 @@ local function render_header(
 				ui.style(
 					ui.button(
 						repo,
-						nav.workspace_rail({ kind = "launch_terminal", repo = repo }),
+						dispatch({
+							kind = "workspace_launch_terminal",
+							project = rail.project,
+							snapshot_revision = rail.snapshot_revision,
+							repo = repo,
+						}),
 						"ws-terminal-repo-" .. repo
 					),
 					{ variant = "secondary" }
@@ -152,14 +191,30 @@ local function render_header(
 		table.insert(
 			picker_items,
 			ui.style(
-				ui.button("Workspace root", nav.workspace_rail({ kind = "launch_terminal" }), "ws-terminal-root"),
+				ui.button(
+					"Workspace root",
+					dispatch({
+						kind = "workspace_launch_terminal",
+						project = rail.project,
+						snapshot_revision = rail.snapshot_revision,
+					}),
+					"ws-terminal-root"
+				),
 				{ variant = "secondary" }
 			)
 		)
 		table.insert(
 			picker_items,
 			ui.style(
-				ui.button("Cancel", nav.workspace_rail({ kind = "close_terminal_picker" }), "ws-terminal-cancel"),
+				ui.button(
+					"Cancel",
+					dispatch({
+						kind = "workspace_close_terminal_picker",
+						project = rail.project,
+						snapshot_revision = rail.snapshot_revision,
+					}),
+					"ws-terminal-cancel"
+				),
 				{ variant = "ghost" }
 			)
 		)
@@ -171,15 +226,12 @@ local function render_header(
 	return ui.style(ui.stack(items), { spacing = "small" })
 end
 
-local function render_banners(
-	rail: heiko.WorkspaceRail,
-	window: heiko.Window,
-	nav: heiko.Navigation
-): { heiko.Piece }
+local function render_banners(rail: any, state: any): { heiko.Piece }
 	local banners: { heiko.Piece } = {}
 
-	if rail.last_notice and rail.last_notice ~= "" then
-		table.insert(banners, ui.style(ui.text(rail.last_notice), { tone = "info" }))
+	local last_notice = kit.non_empty(rail.last_notice)
+	if last_notice then
+		table.insert(banners, ui.style(ui.text(last_notice), { tone = "info" }))
 	end
 
 	if #rail.repo_errors > 0 then
@@ -188,7 +240,15 @@ local function render_banners(
 				ui.row({
 					ui.style(ui.text("Some repositories could not be refreshed"), { tone = "bad" }),
 					ui.style(
-						ui.button("Retry", nav.workspace_rail({ kind = "retry_refresh" }), "ws-btn-retry-refresh"),
+						ui.button(
+							"Retry",
+							dispatch({
+								kind = "workspace_retry_refresh",
+								project = rail.project,
+								snapshot_revision = rail.snapshot_revision,
+							}),
+							"ws-btn-retry-refresh"
+						),
 						{ variant = "secondary" }
 					),
 				}),
@@ -215,7 +275,9 @@ local function render_banners(
 			ui.style(ui.text(explanation), { text = "caption" }),
 		}
 		for _, file in rail.omitted_large_files do
-			local label = if file.repo == "" then file.path else string.format("%s/%s", file.repo, file.path)
+			local label: string = if file.repo == ""
+				then tostring(file.path)
+				else string.format("%s/%s", tostring(file.repo), tostring(file.path))
 			table.insert(
 				omitted_items,
 				ui.style(
@@ -223,8 +285,8 @@ local function render_banners(
 						string.format(
 							"%s (%s > %s limit)",
 							label,
-							format_byte_size(file.size),
-							format_byte_size(file.max_size)
+							format_byte_size(file.size :: number),
+							format_byte_size(file.max_size :: number)
 						)
 					),
 					{ text = "caption" }
@@ -235,23 +297,24 @@ local function render_banners(
 	end
 
 	local feedback = rail.move_feedback
-	if feedback then
+	if type(feedback) == "table" then
 		if feedback.kind == "pending" then
 			table.insert(
 				banners,
 				ui.style(ui.text(string.format("Moving changes to %s…", feedback.target_title)), { tone = "info" })
 			)
 		elseif feedback.kind == "queued" then
-			local noun = if feedback.file_count == 1 then "file" else "files"
+			local file_count: number = feedback.file_count
+			local noun = if file_count == 1 then "file" else "files"
 			table.insert(
 				banners,
 				ui.style(
 					ui.text(
 						string.format(
 							"Scheduled to move %d %s to %s after this turn.",
-							feedback.file_count,
+							file_count,
 							noun,
-							feedback.target_title
+							tostring(feedback.target_title)
 						)
 					),
 					{ tone = "info" }
@@ -266,7 +329,11 @@ local function render_banners(
 						ui.style(
 							ui.button(
 								"Open run",
-								nav.workspace_rail({ kind = "open_run", run = feedback.target_run }),
+								dispatch({
+									kind = "workspace_open_run",
+									project = rail.project,
+									run = feedback.target_run,
+								}),
 								"ws-move-open-run"
 							),
 							{ variant = "secondary" }
@@ -286,25 +353,30 @@ local function render_banners(
 		end
 	end
 
-	if window.workspace_extract then
-		local extract_outcome = workspace_extract.render_outcome(window.workspace_extract, nav)
+	local extract_state = if state then state.workspace_extract else nil
+	if type(extract_state) == "table" then
+		local extract_outcome = workspace_extract.render_outcome(extract_state)
 		if extract_outcome then
 			table.insert(banners, extract_outcome)
 		end
 	else
 		local outcome = rail.extract_outcome
-		if outcome then
+		if type(outcome) == "table" then
 			if outcome.kind == "pending" then
 				table.insert(banners, ui.style(ui.text("Creating run from changes…"), { tone = "info" }))
 			elseif outcome.kind == "created" then
-				local detail = if outcome.file_count > 0
+				local file_count: number = outcome.file_count
+				local detail = if file_count > 0
 					then string.format(
 						'Created run "%s" with %d %s (no agent turn started).',
-						outcome.title,
-						outcome.file_count,
-						if outcome.file_count == 1 then "file" else "files"
+						tostring(outcome.title),
+						file_count,
+						if file_count == 1 then "file" else "files"
 					)
-					else string.format('Created run "%s" from your changes (no agent turn started).', outcome.title)
+					else string.format(
+						'Created run "%s" from your changes (no agent turn started).',
+						tostring(outcome.title)
+					)
 				table.insert(
 					banners,
 					ui.style(
@@ -313,7 +385,11 @@ local function render_banners(
 							ui.style(
 								ui.button(
 									"Open run",
-									nav.workspace_rail({ kind = "open_run", run = outcome.run }),
+									dispatch({
+										kind = "workspace_open_run",
+										project = rail.project,
+										run = outcome.run,
+									}),
 									"ws-extract-open-run"
 								),
 								{ variant = "secondary" }
@@ -335,27 +411,41 @@ local function render_banners(
 end
 
 local function render_run_row(
-	row: heiko.WorkspaceRailRunRow,
+	project: string,
+	snapshot_revision: number,
+	row: any,
 	multi_repo: boolean,
-	compact: boolean,
-	nav: heiko.Navigation
+	compact: boolean
 ): heiko.Piece
 	local included = not row.excluded
 	local toggle_label = if included then "Exclude" else "Include"
 	local toggle = ui.style(
 		ui.button(
 			if included then "✓" else "○",
-			nav.workspace_rail({ kind = "toggle_exclude", run = row.id }),
-			"ws-toggle-run-" .. row.id
+			dispatch({
+				kind = "workspace_toggle_exclude",
+				project = project,
+				snapshot_revision = snapshot_revision,
+				run = row.id,
+			}),
+			"ws-toggle-run-" .. tostring(row.id)
 		),
 		{
 			selected = included,
 			variant = "ghost",
-			accessible_name = string.format("%s %s", toggle_label, row.title),
+			accessible_name = string.format("%s %s", toggle_label, tostring(row.title)),
 		}
 	)
 	local open_btn = ui.style(
-		ui.button(row.title, nav.workspace_rail({ kind = "open_run", run = row.id }), "ws-open-run-" .. row.id),
+		ui.button(
+			row.title,
+			dispatch({
+				kind = "workspace_open_run",
+				project = project,
+				run = row.id,
+			}),
+			"ws-open-run-" .. row.id
+		),
 		{ variant = "ghost", accessible_name = row.title }
 	)
 
@@ -391,7 +481,10 @@ local function render_run_row(
 
 	local row_items: { heiko.Piece } = if compact
 		then {
-			ui.style(ui.row({ toggle, open_btn, kit.caption(standing, standing_tone) }), { spacing = "small", align = "center" }),
+			ui.style(
+				ui.row({ toggle, open_btn, kit.caption(standing, standing_tone) }),
+				{ spacing = "small", align = "center" }
+			),
 		}
 		else {
 			ui.style(ui.row({ toggle, open_btn }), { spacing = "small" }),
@@ -404,7 +497,12 @@ local function render_run_row(
 			ui.style(
 				ui.button(
 					"Update & resolve",
-					nav.workspace_rail({ kind = "rebase_run", run = row.id }),
+					dispatch({
+						kind = "workspace_rebase_run",
+						project = project,
+						snapshot_revision = snapshot_revision,
+						run = row.id,
+					}),
 					"ws-rebase-run-" .. row.id
 				),
 				{ variant = "secondary" }
@@ -412,18 +510,27 @@ local function render_run_row(
 		)
 	end
 
-	if row.queued_route then
-		local noun = if row.queued_route.file_count == 1 then "file" else "files"
+	if type(row.queued_route) == "table" then
+		local queued_count: number = row.queued_route.file_count
+		local noun = if queued_count == 1 then "file" else "files"
 		table.insert(
 			row_items,
 			ui.style(
 				ui.row({
 					ui.style(
-						ui.text(string.format("moving %d %s after turn", row.queued_route.file_count, noun)),
+						ui.text(string.format("moving %d %s after turn", queued_count, noun)),
 						{ text = "caption", tone = "info" }
 					),
 					ui.style(
-						ui.button("Cancel", nav.workspace_rail({ kind = "cancel_queued_route" }), "ws-cancel-queued"),
+						ui.button(
+							"Cancel",
+							dispatch({
+								kind = "workspace_cancel_queued_route",
+								project = project,
+								snapshot_revision = snapshot_revision,
+							}),
+							"ws-cancel-queued"
+						),
 						{ variant = "ghost" }
 					),
 				}),
@@ -438,20 +545,15 @@ local function render_run_row(
 	return ui.style(ui.stack(row_items), { surface = "inset", spacing = "none" })
 end
 
-local function render_rail(
-	rail: heiko.WorkspaceRail,
-	show_your_changes_summary: boolean,
-	compact: boolean,
-	nav: heiko.Navigation
-): heiko.Piece
+local function render_rail(rail: any, show_your_changes_summary: boolean, compact: boolean): heiko.Piece
 	local items: { heiko.Piece } = {}
 
 	if show_your_changes_summary then
 		local receipt = if not rail.snapshot_loaded
 			then "loading…"
 			elseif rail.has_dirty then (if rail.dirty_added > 0 or rail.dirty_removed > 0
-				then string.format("+%d -%d", rail.dirty_added, rail.dirty_removed)
-				else string.format("%d saved", rail.user_commits_above_megamerge))
+				then string.format("+%d -%d", rail.dirty_added :: number, rail.dirty_removed :: number)
+				else string.format("%d saved", rail.user_commits_above_megamerge :: number))
 			elseif #rail.repo_errors > 0 then "incomplete"
 			elseif #rail.omitted_large_files > 0 then "excluded files"
 			else "clean"
@@ -493,14 +595,14 @@ local function render_rail(
 	else
 		local multi_repo = #rail.repo_names > 1
 		for _, row in rail.runs do
-			table.insert(items, render_run_row(row, multi_repo, compact, nav))
+			table.insert(items, render_run_row(rail.project, rail.snapshot_revision, row, multi_repo, compact))
 		end
 	end
 
 	return kit.stack(items, if compact then "none" else "small")
 end
 
-local function render_main_anchor(sync: heiko.WorkspaceRailOriginSync): heiko.Piece
+local function render_main_anchor(sync: any): heiko.Piece
 	local parts: { heiko.Piece } = {
 		ui.style(ui.text("main"), { text = "caption" }),
 	}
@@ -514,19 +616,26 @@ local function render_main_anchor(sync: heiko.WorkspaceRailOriginSync): heiko.Pi
 end
 
 local function render(
-	rail: heiko.WorkspaceRail,
+	_rail: any,
 	window: heiko.Window,
-	nav: heiko.Navigation,
+	_nav: heiko.Navigation?,
 	children: heiko.RootChildren
 ): heiko.Piece
+	local state = (window :: any).state
+	local rail = if state then state.workspace_rail else nil
+	if rail == nil then
+		return ui.stack({})
+	end
+
 	local compact = window.viewport.width < 720
 	local available = math.max(200, window.viewport.width - (if window.sidebar then 244 else 0))
-	local header = render_header(rail, compact, available, nav)
+	local header = render_header(rail, compact, available)
 
 	if rail.surface == "empty_no_repos" then
 		local empty_items: { heiko.Piece } = {}
-		if rail.last_notice and rail.last_notice ~= "" then
-			table.insert(empty_items, ui.style(ui.text(rail.last_notice), { tone = "info" }))
+		local last_notice = kit.non_empty(rail.last_notice)
+		if last_notice then
+			table.insert(empty_items, ui.style(ui.text(last_notice), { tone = "info" }))
 		end
 		table.insert(empty_items, ui.text("No repositories in this project yet."))
 		table.insert(
@@ -534,7 +643,10 @@ local function render(
 			ui.style(
 				ui.button(
 					"Add repositories",
-					nav.workspace_rail({ kind = "add_repositories" }),
+					dispatch({
+						kind = "workspace_add_repositories",
+						project = rail.project,
+					}),
 					"ws-empty-add-repos"
 				),
 				{ selected = true, variant = "primary" }
@@ -543,14 +655,14 @@ local function render(
 		return ui.with_header(header, ui.style(ui.stack(empty_items), { spacing = "normal" }))
 	end
 
-	local banners = render_banners(rail, window, nav)
+	local banners = render_banners(rail, state)
 	local surface: heiko.Piece? = nil
-	if rail.surface == "combined_diff" and window.workspace_diff then
-		surface = workspace_diff.render(window.workspace_diff, window, nav, children)
-	elseif rail.surface == "conflicts" and window.workspace_conflicts then
-		surface = workspace_conflicts.render(window.workspace_conflicts, window, nav)
-	elseif rail.surface == "your_changes" and window.workspace_move then
-		surface = workspace_move.render(window.workspace_move, window, nav, children)
+	if rail.surface == "combined_diff" and type(state.workspace_diff) == "table" then
+		surface = workspace_diff.render(state.workspace_diff, window, nil, children)
+	elseif rail.surface == "conflicts" and type(state.workspace_conflicts) == "table" then
+		surface = workspace_conflicts.render(state.workspace_conflicts, window, nil)
+	elseif rail.surface == "your_changes" and type(state.workspace_move) == "table" then
+		surface = workspace_move.render(state.workspace_move, window, nil, children)
 	elseif rail.has_surface then
 		surface = children["native/workspace-surface"]
 	end
@@ -565,10 +677,10 @@ local function render(
 			if surface then
 				table.insert(sections, surface)
 			end
-			table.insert(sections, render_rail(rail, rail.surface ~= "your_changes", true, nav))
+			table.insert(sections, render_rail(rail, rail.surface ~= "your_changes", true))
 			table.insert(sections, main_anchor)
 		else
-			table.insert(sections, render_rail(rail, true, true, nav))
+			table.insert(sections, render_rail(rail, true, true))
 			table.insert(sections, main_anchor)
 			if surface then
 				table.insert(sections, surface)
@@ -578,7 +690,7 @@ local function render(
 	end
 
 	local rail_width = if available >= 1000 then 304 else 252
-	local left_column = ui.with_footer(main_anchor, render_rail(rail, true, false, nav))
+	local left_column = ui.with_footer(main_anchor, render_rail(rail, true, false))
 	local right_items: { heiko.Piece } = {}
 	for _, banner in banners do
 		table.insert(right_items, banner)

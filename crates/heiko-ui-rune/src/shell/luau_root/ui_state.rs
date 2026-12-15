@@ -8,6 +8,8 @@ use serde_json::{Map, Value, json};
 
 use crate::RuneShellState;
 
+mod workspace;
+
 /// Captures the shared direct-bridge state map exposed to Luau as `window.state`.
 pub(super) fn capture(
     state: &RuneShellState,
@@ -40,5 +42,6 @@ pub(super) fn capture(
             "desktop_workspace_terminal": state.supports_client_workspace_terminal(),
         }),
     );
+    workspace::insert(&mut map, state, compact);
     map
 }

@@ -7,6 +7,8 @@ use serde::Deserialize;
 
 use crate::RuneShellState;
 
+mod workspace;
+
 /// Tagged dispatch events sent directly from Luau UI controls.
 ///
 /// Parallel migration waves extend this enum and route domain-specific variants
@@ -23,9 +25,12 @@ pub(super) enum UiDispatchEvent {
 /// Applies a direct Luau dispatch payload to native shell state.
 pub(super) fn apply(
     state: &mut RuneShellState,
-    _tx: Option<&mut Tx>,
+    tx: Option<&mut Tx>,
     value: serde_json::Value,
 ) {
+    if workspace::try_apply(state, tx, &value) {
+        return;
+    }
     let Ok(event) = serde_json::from_value::<UiDispatchEvent>(value) else {
         return;
     };

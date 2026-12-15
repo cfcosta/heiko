@@ -6,16 +6,21 @@ local kit = require("ui-kit")
 local chunk_rows = kit.chunk_rows
 local truncate_label = kit.truncate
 
+local function dispatch(payload: { [string]: any }): heiko.Action
+	return payload :: any
+end
+
 local function conflict_key(repo: string, path: string): string
 	return repo .. ":" .. path
 end
 
 local function render_conflict_block(
-	item: heiko.WorkspaceConflictItem,
+	project: string,
+	snapshot_revision: number,
+	item: any,
 	multi_repo: boolean,
 	compact: boolean,
-	available: number,
-	nav: heiko.Navigation
+	available: number
 ): heiko.Piece
 	local key_suffix = conflict_key(item.repo, item.path)
 	local display_path = if multi_repo and item.repo ~= "" then item.repo .. "/" .. item.path else item.path
@@ -46,8 +51,10 @@ local function render_conflict_block(
 			meta_items,
 			ui.button(
 				"Apply resolution",
-				nav.workspace_conflicts({
-					kind = "apply_manual_resolution",
+				dispatch({
+					kind = "workspace_conflicts_apply_manual_resolution",
+					project = project,
+					snapshot_revision = snapshot_revision,
 					repo = item.repo,
 					path = item.path,
 					choice = "working_copy",
@@ -60,8 +67,10 @@ local function render_conflict_block(
 			meta_items,
 			ui.button(
 				"Keep file",
-				nav.workspace_conflicts({
-					kind = "apply_manual_resolution",
+				dispatch({
+					kind = "workspace_conflicts_apply_manual_resolution",
+					project = project,
+					snapshot_revision = snapshot_revision,
 					repo = item.repo,
 					path = item.path,
 					choice = "keep_present",
@@ -73,8 +82,10 @@ local function render_conflict_block(
 			meta_items,
 			ui.button(
 				"Delete file",
-				nav.workspace_conflicts({
-					kind = "apply_manual_resolution",
+				dispatch({
+					kind = "workspace_conflicts_apply_manual_resolution",
+					project = project,
+					snapshot_revision = snapshot_revision,
 					repo = item.repo,
 					path = item.path,
 					choice = "delete",
@@ -89,8 +100,10 @@ local function render_conflict_block(
 			meta_items,
 			ui.button(
 				"Open in editor",
-				nav.workspace_conflicts({
-					kind = "open_in_editor",
+				dispatch({
+					kind = "workspace_conflicts_open_in_editor",
+					project = project,
+					snapshot_revision = snapshot_revision,
 					repo = item.repo,
 					path = item.path,
 				}),
@@ -106,18 +119,21 @@ local function render_conflict_block(
 		end
 	end
 
-	if item.diff_preview and item.diff_preview ~= "" then
-		table.insert(block_items, ui.style(ui.text(item.diff_preview), { text = "caption" }))
+	local preview = kit.non_empty(item.diff_preview)
+	if preview then
+		table.insert(block_items, ui.style(ui.text(preview), { text = "caption" }))
 	end
 
 	return ui.style(ui.stack(block_items), { spacing = "small" })
 end
 
-local function render(
-	conflicts: heiko.WorkspaceConflicts,
-	window: heiko.Window,
-	nav: heiko.Navigation
-): heiko.Piece
+local function render(_conflicts: any, window: heiko.Window, _nav: heiko.Navigation?): heiko.Piece
+	local state = (window :: any).state
+	local conflicts = if state then state.workspace_conflicts else nil
+	if conflicts == nil then
+		return ui.stack({})
+	end
+
 	local compact = window.viewport.width < 720
 	local available = math.max(200, window.viewport.width - (if window.sidebar then 244 else 0))
 	local count = #conflicts.conflicts
@@ -138,10 +154,14 @@ local function render(
 			ui.style(
 				ui.button(
 					"Resolve with agent",
-					nav.workspace_conflicts({
-						kind = "resolve_with_agent",
+					dispatch({
+						kind = "workspace_conflicts_resolve_with_agent",
+						project = conflicts.project,
+						snapshot_revision = conflicts.snapshot_revision,
 						provider = conflicts.selected_model.provider,
 						model = conflicts.selected_model.model,
+						effort = conflicts.selected_model.effort,
+						speed = conflicts.selected_model.speed,
 					}),
 					"ws-conflicts-resolve-agent"
 				),
@@ -154,8 +174,9 @@ local function render(
 		ui.style(ui.row(header_items), { spacing = "small" }),
 	}
 
-	if conflicts.local_error and conflicts.local_error ~= "" then
-		table.insert(sections, ui.style(ui.text(conflicts.local_error), { tone = "bad" }))
+	local local_error = kit.non_empty(conflicts.local_error)
+	if local_error then
+		table.insert(sections, ui.style(ui.text(local_error), { tone = "bad" }))
 	end
 
 	if #conflicts.colliding_runs > 0 then
@@ -166,7 +187,12 @@ local function render(
 				quick_buttons,
 				ui.button(
 					"Exclude " .. short,
-					nav.workspace_conflicts({ kind = "exclude_run", run = run.id }),
+					dispatch({
+						kind = "workspace_conflicts_exclude_run",
+						project = conflicts.project,
+						snapshot_revision = conflicts.snapshot_revision,
+						run = run.id,
+					}),
 					"ws-conflict-exclude-" .. run.id
 				)
 			)
@@ -178,7 +204,17 @@ local function render(
 	end
 
 	for _, item in conflicts.conflicts do
-		table.insert(sections, render_conflict_block(item, conflicts.multi_repo, compact, available, nav))
+		table.insert(
+			sections,
+			render_conflict_block(
+				conflicts.project,
+				conflicts.snapshot_revision,
+				item,
+				conflicts.multi_repo,
+				compact,
+				available
+			)
+		)
 	end
 
 	return ui.style(ui.stack(sections), { spacing = "normal" })

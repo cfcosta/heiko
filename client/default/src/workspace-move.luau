@@ -8,11 +8,16 @@ local workspace_extract = require("workspace-extract")
 local truncate_label = kit.truncate
 local chunk_rows = kit.chunk_rows
 
+local function dispatch(payload: { [string]: any }): heiko.Action
+	return payload :: any
+end
+
 local function render_dependency_prompt(
-	dep: heiko.WorkspaceMoveDependencyPrompt,
+	project: string,
+	snapshot_revision: number,
+	dep: any,
 	compact: boolean,
-	available: number,
-	nav: heiko.Navigation
+	available: number
 ): heiko.Piece
 	local titles: { string } = {}
 	for _, title in dep.blocking_runs do
@@ -34,18 +39,36 @@ local function render_dependency_prompt(
 		ui.style(
 			ui.button(
 				"Fork from " .. short_title,
-				nav.workspace_move({ kind = "choose_dependency_fork", parent_run = dep.first_run_id }),
+				dispatch({
+					kind = "workspace_move_choose_dependency_fork",
+					project = project,
+					snapshot_revision = snapshot_revision,
+					parent_run = dep.first_run_id,
+				}),
 				"ws-dep-fork"
 			),
 			{ selected = true }
 		),
 		ui.button(
 			"Move to " .. short_title,
-			nav.workspace_move({ kind = "choose_dependency_move", target_run = dep.first_run_id }),
+			dispatch({
+				kind = "workspace_move_choose_dependency_move",
+				project = project,
+				snapshot_revision = snapshot_revision,
+				target_run = dep.first_run_id,
+			}),
 			"ws-dep-move"
 		),
 		ui.style(
-			ui.button("Cancel", nav.workspace_move({ kind = "dismiss_dependency" }), "ws-dep-dismiss"),
+			ui.button(
+				"Cancel",
+				dispatch({
+					kind = "workspace_move_dismiss_dependency",
+					project = project,
+					snapshot_revision = snapshot_revision,
+				}),
+				"ws-dep-dismiss"
+			),
 			{ accessible_name = "Dismiss dependency" }
 		),
 	}
@@ -58,9 +81,10 @@ local function render_dependency_prompt(
 end
 
 local function render_dirty_file(
-	file: heiko.WorkspaceMoveDirtyFile,
-	multi_repo: boolean,
-	nav: heiko.Navigation
+	project: string,
+	snapshot_revision: number,
+	file: any,
+	multi_repo: boolean
 ): heiko.Piece
 	local display_path = if multi_repo and file.repo ~= "" then (file.repo .. "/" .. file.path) else file.path
 	local identity = if file.repo ~= "" then (file.repo .. "/" .. file.path) else file.path
@@ -69,7 +93,13 @@ local function render_dirty_file(
 		ui.style(
 			ui.button(
 				letter .. " " .. display_path,
-				nav.workspace_move({ kind = "select_dirty_file", repo = file.repo, path = file.path }),
+				dispatch({
+					kind = "workspace_move_select_dirty_file",
+					project = project,
+					snapshot_revision = snapshot_revision,
+					repo = file.repo,
+					path = file.path,
+				}),
 				"ws-dirty-select-" .. identity
 			),
 			{
@@ -85,7 +115,13 @@ local function render_dirty_file(
 			ui.style(
 				ui.button(
 					"Open in editor",
-					nav.workspace_move({ kind = "open_dirty_in_editor", repo = file.repo, path = file.path }),
+					dispatch({
+						kind = "workspace_move_open_dirty_in_editor",
+						project = project,
+						snapshot_revision = snapshot_revision,
+						repo = file.repo,
+						path = file.path,
+					}),
 					"ws-dirty-open-" .. identity
 				),
 				{ accessible_name = "Open " .. display_path .. " in editor" }
@@ -96,21 +132,27 @@ local function render_dirty_file(
 end
 
 local function render(
-	move: heiko.WorkspaceMove,
+	_move: any,
 	window: heiko.Window,
-	nav: heiko.Navigation,
+	_nav: heiko.Navigation?,
 	children: heiko.RootChildren
 ): heiko.Piece
+	local state = (window :: any).state
+	local move = if state then state.workspace_move else nil
+	if move == nil then
+		return ui.stack({})
+	end
+	local extract_state = if state then state.workspace_extract else nil
+	local discard_state = if state then state.workspace_discard else nil
+
 	local compact = window.viewport.width < 720
 	local available = math.max(200, window.viewport.width - (if window.sidebar then 244 else 0))
 
-	local count_label = if move.dirty_file_count > 0
-		then string.format("%d %s", move.dirty_file_count, if move.dirty_file_count == 1 then "file" else "files")
-		else string.format(
-			"%d saved %s",
-			move.user_commits_above_megamerge,
-			if move.user_commits_above_megamerge == 1 then "change" else "changes"
-		)
+	local dirty_file_count: number = move.dirty_file_count
+	local saved_count: number = move.user_commits_above_megamerge
+	local count_label = if dirty_file_count > 0
+		then string.format("%d %s", dirty_file_count, if dirty_file_count == 1 then "file" else "files")
+		else string.format("%d saved %s", saved_count, if saved_count == 1 then "change" else "changes")
 
 	local header_parts: { heiko.Piece } = {
 		ui.style(ui.text("Your changes"), { text = "heading" }),
@@ -127,8 +169,11 @@ local function render(
 		ui.style(ui.row(header_parts), { spacing = "small" }),
 	}
 
-	if move.dependency then
-		table.insert(sections, render_dependency_prompt(move.dependency, compact, available, nav))
+	if type(move.dependency) == "table" then
+		table.insert(
+			sections,
+			render_dependency_prompt(move.project, move.snapshot_revision, move.dependency, compact, available)
+		)
 	end
 
 	local title_input = children["native/workspace-commit-title"]
@@ -146,7 +191,12 @@ local function render(
 				ui.style(
 					ui.button(
 						truncate_label(run.title, 22),
-						nav.workspace_move({ kind = "pick_target_run", run = run.id }),
+						dispatch({
+							kind = "workspace_move_pick_target_run",
+							project = move.project,
+							snapshot_revision = move.snapshot_revision,
+							run = run.id,
+						}),
 						"ws-pick-target-" .. run.id
 					),
 					{
@@ -162,20 +212,28 @@ local function render(
 		end
 	end
 
-	local move_label = if move.move_pending_title
-		then "Moving to " .. truncate_label(move.move_pending_title, 18) .. "…"
-		elseif move.target_title then "Move to " .. truncate_label(move.target_title, 18)
+	local move_pending_title = kit.non_empty(move.move_pending_title)
+	local target_title = kit.non_empty(move.target_title)
+	local target_run = kit.non_empty(move.target_run)
+	local move_label = if move_pending_title
+		then "Moving to " .. truncate_label(move_pending_title, 18) .. "…"
+		elseif target_title then "Move to " .. truncate_label(target_title, 18)
 		else "Move to run"
 	local start_label = if move.extract_pending then "Creating run…" else "Create run from changes"
 
 	local action_items: { heiko.Piece } = {}
-	if move.can_move_to_run and move.target_run then
+	if move.can_move_to_run and target_run then
 		table.insert(
 			action_items,
 			ui.style(
 				ui.button(
 					move_label,
-					nav.workspace_move({ kind = "move_to_run", target_run = move.target_run }),
+					dispatch({
+						kind = "workspace_move_to_run",
+						project = move.project,
+						snapshot_revision = move.snapshot_revision,
+						target_run = target_run,
+					}),
 					"ws-btn-move-to-run"
 				),
 				{ selected = true }
@@ -185,23 +243,39 @@ local function render(
 		table.insert(action_items, ui.style(ui.text(move_label), { text = "caption", tone = "info" }))
 	end
 
-	if window.workspace_extract then
-		table.insert(action_items, workspace_extract.render_control(window.workspace_extract, nav))
+	if type(extract_state) == "table" then
+		table.insert(action_items, workspace_extract.render_control(extract_state))
 	elseif move.can_start_new_run then
 		table.insert(
 			action_items,
-			ui.button(start_label, nav.workspace_move({ kind = "start_new_run" }), "ws-btn-start-new-run")
+			ui.button(
+				start_label,
+				dispatch({
+					kind = "workspace_move_start_new_run",
+					project = move.project,
+					snapshot_revision = move.snapshot_revision,
+				}),
+				"ws-btn-start-new-run"
+			)
 		)
 	else
 		table.insert(action_items, ui.style(ui.text(start_label), { text = "caption" }))
 	end
 
-	if window.workspace_discard == nil then
+	if type(discard_state) ~= "table" then
 		if move.can_discard then
 			table.insert(
 				action_items,
 				ui.style(
-					ui.button("Discard", nav.workspace_move({ kind = "click_discard" }), "ws-btn-discard"),
+					ui.button(
+						"Discard",
+						dispatch({
+							kind = "workspace_move_click_discard",
+							project = move.project,
+							snapshot_revision = move.snapshot_revision,
+						}),
+						"ws-btn-discard"
+					),
 					{ tone = "bad" }
 				)
 			)
@@ -215,10 +289,10 @@ local function render(
 		table.insert(sections, line)
 	end
 
-	if window.workspace_discard then
-		table.insert(sections, workspace_discard.render(window.workspace_discard, window, nav, children))
+	if type(discard_state) == "table" then
+		table.insert(sections, workspace_discard.render(discard_state, window, nil, children))
 	elseif move.confirming_discard then
-		local prompt = move.discard_prompt or "Discard workspace changes?"
+		local prompt = kit.non_empty(move.discard_prompt) or "Discard workspace changes?"
 		table.insert(
 			sections,
 			ui.style(
@@ -229,7 +303,11 @@ local function render(
 							ui.style(
 								ui.button(
 									"Discard",
-									nav.workspace_move({ kind = "confirm_discard" }),
+									dispatch({
+										kind = "workspace_move_confirm_discard",
+										project = move.project,
+										snapshot_revision = move.snapshot_revision,
+									}),
 									"ws-btn-confirm-discard"
 								),
 								{ tone = "bad", accessible_name = "Confirm discard" }
@@ -237,7 +315,11 @@ local function render(
 							ui.style(
 								ui.button(
 									"Cancel",
-									nav.workspace_move({ kind = "cancel_discard" }),
+									dispatch({
+										kind = "workspace_move_cancel_discard",
+										project = move.project,
+										snapshot_revision = move.snapshot_revision,
+									}),
 									"ws-btn-cancel-discard"
 								),
 								{ accessible_name = "Cancel discard" }
@@ -251,7 +333,7 @@ local function render(
 		)
 	end
 
-	if compact and move.queued_slip then
+	if compact and type(move.queued_slip) == "table" then
 		table.insert(
 			sections,
 			ui.style(
@@ -263,7 +345,11 @@ local function render(
 					ui.style(
 						ui.button(
 							"Cancel",
-							nav.workspace_move({ kind = "cancel_queued_route" }),
+							dispatch({
+								kind = "workspace_move_cancel_queued_route",
+								project = move.project,
+								snapshot_revision = move.snapshot_revision,
+							}),
 							"ws-routing-cancel-queued"
 						),
 						{ accessible_name = "Cancel queued move" }
@@ -277,7 +363,7 @@ local function render(
 	if #move.dirty_files > 0 then
 		local file_items: { heiko.Piece } = {}
 		for _, file in move.dirty_files do
-			table.insert(file_items, render_dirty_file(file, move.multi_repo, nav))
+			table.insert(file_items, render_dirty_file(move.project, move.snapshot_revision, file, move.multi_repo))
 		end
 		table.insert(sections, ui.style(ui.stack(file_items), { spacing = "small" }))
 	end

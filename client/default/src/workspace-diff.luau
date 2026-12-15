@@ -6,7 +6,11 @@ local kit = require("ui-kit")
 local chunk_rows = kit.chunk_rows
 local truncate_label = kit.truncate
 
-local function change_kind_letter(kind: heiko.WorkspaceDiffChangeKind): string
+local function dispatch(payload: { [string]: any }): heiko.Action
+	return payload :: any
+end
+
+local function change_kind_letter(kind: string): string
 	if kind == "added" then
 		return "A"
 	elseif kind == "removed" then
@@ -16,12 +20,7 @@ local function change_kind_letter(kind: heiko.WorkspaceDiffChangeKind): string
 	end
 end
 
-local function render_filters(
-	diff: heiko.WorkspaceDiff,
-	compact: boolean,
-	available: number,
-	nav: heiko.Navigation
-): { heiko.Piece }
+local function render_filters(diff: any, compact: boolean, available: number): { heiko.Piece }
 	local show_repos = #diff.repo_names > 1
 	local show_runs = #diff.runs > 1
 	if not show_repos and not show_runs then
@@ -29,6 +28,8 @@ local function render_filters(
 	end
 
 	local pills: { heiko.Piece } = {}
+	local repo_filter = kit.non_empty(diff.repo_filter)
+	local run_filter = kit.non_empty(diff.run_filter)
 
 	if show_repos then
 		table.insert(
@@ -36,10 +37,14 @@ local function render_filters(
 			ui.style(
 				ui.button(
 					"All repos",
-					nav.workspace_diff({ kind = "set_repo_filter" }),
+					dispatch({
+						kind = "workspace_diff_set_repo_filter",
+						project = diff.project,
+						snapshot_revision = diff.snapshot_revision,
+					}),
 					"ws-filter-repo-all"
 				),
-				{ selected = diff.repo_filter == nil, variant = "tab" }
+				{ selected = repo_filter == nil, variant = "tab" }
 			)
 		)
 		for _, repo in diff.repo_names do
@@ -48,10 +53,15 @@ local function render_filters(
 				ui.style(
 					ui.button(
 						repo,
-						nav.workspace_diff({ kind = "set_repo_filter", repo = repo }),
+						dispatch({
+							kind = "workspace_diff_set_repo_filter",
+							project = diff.project,
+							snapshot_revision = diff.snapshot_revision,
+							repo = repo,
+						}),
 						"ws-filter-repo-" .. repo
 					),
-					{ selected = diff.repo_filter == repo, variant = "tab" }
+					{ selected = repo_filter == repo, variant = "tab" }
 				)
 			)
 		end
@@ -63,10 +73,14 @@ local function render_filters(
 			ui.style(
 				ui.button(
 					"All runs",
-					nav.workspace_diff({ kind = "set_run_filter" }),
+					dispatch({
+						kind = "workspace_diff_set_run_filter",
+						project = diff.project,
+						snapshot_revision = diff.snapshot_revision,
+					}),
 					"ws-filter-run-all"
 				),
-				{ selected = diff.run_filter == nil, variant = "tab" }
+				{ selected = run_filter == nil, variant = "tab" }
 			)
 		)
 		for _, run in diff.runs do
@@ -75,11 +89,16 @@ local function render_filters(
 				ui.style(
 					ui.button(
 						truncate_label(run.title, 18),
-						nav.workspace_diff({ kind = "set_run_filter", run = run.id }),
+						dispatch({
+							kind = "workspace_diff_set_run_filter",
+							project = diff.project,
+							snapshot_revision = diff.snapshot_revision,
+							run = run.id,
+						}),
 						"ws-filter-run-" .. run.id
 					),
 					{
-						selected = diff.run_filter == run.id,
+						selected = run_filter == run.id,
 						variant = "tab",
 						accessible_name = "Filter by run " .. run.title,
 					}
@@ -92,11 +111,7 @@ local function render_filters(
 	return chunk_rows(pills, per_row, "small")
 end
 
-local function render_empty_state(
-	diff: heiko.WorkspaceDiff,
-	compact: boolean,
-	nav: heiko.Navigation
-): heiko.Piece
+local function render_empty_state(diff: any, compact: boolean): heiko.Piece
 	if not diff.snapshot_loaded then
 		return ui.style(ui.text("Loading workspace…"), { text = "caption" })
 	end
@@ -104,11 +119,19 @@ local function render_empty_state(
 		local items: { heiko.Piece } = {
 			ui.style(ui.text("No files match the current filter."), { text = "caption" }),
 		}
-		if diff.repo_filter ~= nil or diff.run_filter ~= nil then
+		if kit.non_empty(diff.repo_filter) ~= nil or kit.non_empty(diff.run_filter) ~= nil then
 			table.insert(
 				items,
 				ui.style(
-					ui.button("Clear filters", nav.workspace_diff({ kind = "clear_filters" }), "ws-btn-clear-filters"),
+					ui.button(
+						"Clear filters",
+						dispatch({
+							kind = "workspace_diff_clear_filters",
+							project = diff.project,
+							snapshot_revision = diff.snapshot_revision,
+						}),
+						"ws-btn-clear-filters"
+					),
 					{ variant = "secondary" }
 				)
 			)
@@ -134,13 +157,13 @@ local function render_empty_state(
 end
 
 local function render_selected_diff(
-	file: heiko.WorkspaceDiffFileRow,
-	state: heiko.WorkspaceDiffState?,
+	diff: any,
+	file: any,
+	state: any,
 	compact: boolean,
-	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
-	if state == nil or state.kind == "loading" then
+	if type(state) ~= "table" or state.kind == "loading" then
 		return ui.style(ui.text("Loading diff…"), { text = "caption", tone = "info" })
 	end
 	if state.kind == "loaded" then
@@ -151,15 +174,19 @@ local function render_selected_diff(
 		return ui.style(ui.text("The selected diff is unavailable."), { text = "caption", tone = "warn" })
 	end
 	if state.kind == "unavailable" then
-		local message = if state.reason and state.reason ~= ""
-			then state.reason
-			else "Diff preview is unavailable for this file."
+		local message = kit.non_empty(state.reason) or "Diff preview is unavailable for this file."
 		local parts: { heiko.Piece } = {
 			ui.style(ui.text(message), { text = "caption", tone = "warn" }),
 			ui.style(
 				ui.button(
 					"Retry",
-					nav.workspace_diff({ kind = "retry_file_diff", repo = file.repo, path = file.path }),
+					dispatch({
+						kind = "workspace_diff_retry_file_diff",
+						project = diff.project,
+						snapshot_revision = diff.snapshot_revision,
+						repo = file.repo,
+						path = file.path,
+					}),
 					"ws-combined-diff-retry"
 				),
 				{ variant = "secondary" }
@@ -171,11 +198,17 @@ local function render_selected_diff(
 		return ui.style(ui.row(parts), { spacing = "small" })
 	end
 	local parts: { heiko.Piece } = {
-		ui.style(ui.text("Could not load diff: " .. state.message), { text = "caption", tone = "bad" }),
+		ui.style(ui.text("Could not load diff: " .. tostring(state.message or "")), { text = "caption", tone = "bad" }),
 		ui.style(
 			ui.button(
 				"Retry",
-				nav.workspace_diff({ kind = "retry_file_diff", repo = file.repo, path = file.path }),
+				dispatch({
+					kind = "workspace_diff_retry_file_diff",
+					project = diff.project,
+					snapshot_revision = diff.snapshot_revision,
+					repo = file.repo,
+					path = file.path,
+				}),
 				"ws-combined-diff-retry"
 			),
 			{ variant = "secondary" }
@@ -188,11 +221,11 @@ local function render_selected_diff(
 end
 
 local function render_file_row(
-	file: heiko.WorkspaceDiffFileRow,
+	diff: any,
+	file: any,
 	show_repo_prefix: boolean,
-	selected_state: heiko.WorkspaceDiffState?,
+	selected_state: any,
 	compact: boolean,
-	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
 	local display_path = if show_repo_prefix and file.repo ~= ""
@@ -210,7 +243,13 @@ local function render_file_row(
 	local file_btn = ui.style(
 		ui.button(
 			label,
-			nav.workspace_diff({ kind = "select_file", repo = file.repo, path = file.path }),
+			dispatch({
+				kind = "workspace_diff_select_file",
+				project = diff.project,
+				snapshot_revision = diff.snapshot_revision,
+				repo = file.repo,
+				path = file.path,
+			}),
 			row_key
 		),
 		{
@@ -252,18 +291,24 @@ local function render_file_row(
 		if string.find(display_path, "/", 1, true) ~= nil then
 			table.insert(row_items, ui.style(ui.text(display_path), { text = "caption" }))
 		end
-		table.insert(row_items, render_selected_diff(file, selected_state, compact, nav, children))
+		table.insert(row_items, render_selected_diff(diff, file, selected_state, compact, children))
 	end
 
 	return ui.style(ui.stack(row_items), { spacing = "small" })
 end
 
 local function render(
-	diff: heiko.WorkspaceDiff,
+	_diff: any,
 	window: heiko.Window,
-	nav: heiko.Navigation,
+	_nav: heiko.Navigation?,
 	children: heiko.RootChildren
 ): heiko.Piece
+	local state = (window :: any).state
+	local diff = if state then state.workspace_diff else nil
+	if diff == nil then
+		return ui.stack({})
+	end
+
 	local compact = window.viewport.width < 720
 	local available = math.max(
 		200,
@@ -286,25 +331,25 @@ local function render(
 		ui.style(ui.row(header_items), { spacing = "small", justify = "between", align = "center" }),
 	}
 
-	for _, line in render_filters(diff, compact, available, nav) do
+	for _, line in render_filters(diff, compact, available) do
 		table.insert(items, line)
 	end
 
 	if count == 0 then
-		table.insert(items, render_empty_state(diff, compact, nav))
+		table.insert(items, render_empty_state(diff, compact))
 		return ui.style(ui.stack(items), { spacing = "small" })
 	end
 
-	local show_repo_prefix = #diff.repo_names > 1 and diff.repo_filter == nil
+	local show_repo_prefix = #diff.repo_names > 1 and kit.non_empty(diff.repo_filter) == nil
 	for _, file in diff.files do
 		table.insert(
 			items,
 			render_file_row(
+				diff,
 				file,
 				show_repo_prefix,
 				if file.selected then diff.selected_state else nil,
 				compact,
-				nav,
 				children
 			)
 		)

@@ -4,12 +4,22 @@ local heiko = require("heiko")
 local ui = heiko.ui
 local kit = require("ui-kit")
 
+local function dispatch(payload: { [string]: any }): heiko.Action
+	return payload :: any
+end
+
 local function render(
-	discard: heiko.WorkspaceDiscard,
-	_window: heiko.Window,
-	nav: heiko.Navigation,
-	children: heiko.RootChildren
+	_discard: any,
+	window: heiko.Window,
+	_nav: heiko.Navigation?,
+	_children: heiko.RootChildren?
 ): heiko.Piece
+	local state = (window :: any).state
+	local discard = if state then state.workspace_discard else nil
+	if discard == nil then
+		return ui.stack({})
+	end
+
 	local sections: { heiko.Piece } = {}
 	local notice = kit.non_empty(discard.notice)
 	if notice then
@@ -23,15 +33,21 @@ local function render(
 		local multi_repo = #discard.repos > 1
 		for _, file in discard.files do
 			local letter = if file.kind == "added" then "A" elseif file.kind == "removed" then "D" else "M"
-			local display_path = if multi_repo and file.repo ~= "" then (file.repo .. "/" .. file.path) else file.path
-			table.insert(scope_items, kit.caption(string.format("%s %s (+%d -%d)", letter, display_path, file.added, file.removed)))
+			local display_path: string = if multi_repo and file.repo ~= ""
+				then tostring(file.repo) .. "/" .. tostring(file.path)
+				else tostring(file.path)
+			table.insert(
+				scope_items,
+				kit.caption(string.format("%s %s (+%d -%d)", letter, display_path, file.added :: number, file.removed :: number))
+			)
 		end
 
 		if discard.user_commits_above_megamerge > 0 then
-			local noun = if discard.user_commits_above_megamerge == 1 then "change" else "changes"
+			local saved_count: number = discard.user_commits_above_megamerge
+			local noun = if saved_count == 1 then "change" else "changes"
 			table.insert(
 				scope_items,
-				kit.caption(string.format("%d saved %s above integrated workspace", discard.user_commits_above_megamerge, noun))
+				kit.caption(string.format("%d saved %s above integrated workspace", saved_count, noun))
 			)
 		end
 
@@ -39,8 +55,8 @@ local function render(
 			ui.style(
 				ui.button(
 					"Discard",
-					nav.workspace_discard({
-						kind = "confirm",
+					dispatch({
+						kind = "workspace_discard_confirm",
 						project = discard.project,
 						snapshot_revision = discard.snapshot_revision,
 					}),
@@ -51,8 +67,8 @@ local function render(
 			ui.style(
 				ui.button(
 					"Cancel",
-					nav.workspace_discard({
-						kind = "cancel",
+					dispatch({
+						kind = "workspace_discard_cancel",
 						project = discard.project,
 						snapshot_revision = discard.snapshot_revision,
 					}),
@@ -70,8 +86,8 @@ local function render(
 				ui.style(
 					ui.button(
 						"Discard",
-						nav.workspace_discard({
-							kind = "offer",
+						dispatch({
+							kind = "workspace_discard_offer",
 							project = discard.project,
 							snapshot_revision = discard.snapshot_revision,
 						}),
