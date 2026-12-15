@@ -47,7 +47,7 @@ local function render(
 				)
 			)
 		end
-		table.insert(items, ui.row(bar))
+		table.insert(items, ui.style(ui.row(bar), { spacing = "small" }))
 		if editor.phase.kind == "saved" then
 			table.insert(
 				items,

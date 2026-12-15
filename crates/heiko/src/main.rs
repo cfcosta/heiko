@@ -2354,8 +2354,18 @@ mod tests {
                     key: rune::Key::Enter,
                     mods: rune::Mods::default(),
                 });
-            } else {
-                runner.click("composer-submit").unwrap();
+            } else if runner.click("composer-submit").is_err() {
+                let send_key = runner
+                    .elements()
+                    .into_iter()
+                    .find(|el| {
+                        !el.exiting
+                            && el.role == "button"
+                            && el.label.as_deref() == Some("Send")
+                    })
+                    .and_then(|el| el.key)
+                    .expect("visible Send button");
+                runner.click(&send_key).unwrap();
             }
             let state_ref = runner.state_mut();
             state_ref.navigate_workspace(Route::Run(AgentRunId("b".into())));

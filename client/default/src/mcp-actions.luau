@@ -129,7 +129,7 @@ local function render(view: heiko.McpActions, navigation: heiko.Navigation): hei
 			table.insert(
 				items,
 				ui.style(
-					ui.row({
+					ui.stack({
 						ui.style(ui.text(row.name), { text = "caption" }),
 						controls,
 					}),

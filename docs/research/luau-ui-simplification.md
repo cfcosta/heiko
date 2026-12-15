@@ -167,7 +167,7 @@ actions to their original owners. Keep both promises.
 
 A live registry check found providers for 34 of the
 [39 named points](../../crates/heiko-ui-plugin/src/points.rs). The Luau
-adapter registers 32. Its [support table](../../crates/plugins/heiko-luau-plugins-host/src/parity.rs)
+adapter registers 32. Its [support table](../../crates/plugins/heiko-luau-plugins-host/tests/parity_table.rs)
 lists 28 hooks and excludes four paths that produced output in a fixture.
 [Correct the table and the test](https://github.com/cfcosta/heiko/issues/455)
 before relying on it to retire an adapter.

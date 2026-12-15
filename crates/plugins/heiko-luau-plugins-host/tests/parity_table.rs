@@ -168,6 +168,9 @@ pub fn service(name: &str) -> Option<Luau> {
         names::CLIENT_SERVICES => Luau::Excluded(
             "the authenticated host port used to mediate private client reads and durable commands",
         ),
+        names::ARTIFACTS => Luau::Excluded(
+            "the host's own artifact store, exposed to codemode VMs via artifacts.*",
+        ),
         names::AGENT_POLICY => Luau::Hook("agent_policy"),
         names::AGENTS => Luau::Hook("heiko.cmd.agents"),
         names::AGENT_REPO => Luau::Hook("env.run.repo_kind"),

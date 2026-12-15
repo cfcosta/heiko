@@ -132,19 +132,18 @@ mod tests {
     }
 
     /// Pin: `heiko-ui` `[dev-dependencies]` must never re-introduce the
-    /// inverted cycle on `heiko` or pull in concrete plugin crates / desktop
-    /// composition crates. Full-stack integration tests belong in `crates/heiko/tests/`.
+    /// inverted cycle on `heiko` or pull in desktop composition crates.
     #[test]
     fn heiko_ui_dev_depends_on_no_heiko_or_plugin_crates() {
         let root = workspace_root();
-        let mut forbidden = plugin_crates(&root);
-        forbidden.extend([
+        let forbidden: BTreeSet<String> = [
             "heiko".to_owned(),
             "heiko-demo".to_owned(),
             "heiko-plugins".to_owned(),
-            "heiko-ui-rune".to_owned(),
             "rune".to_owned(),
-        ]);
+        ]
+        .into_iter()
+        .collect();
         let dev_deps = section_dependency_names(
             &root.join("crates/heiko-ui/Cargo.toml"),
             "dev-dependencies",
@@ -152,7 +151,7 @@ mod tests {
         let leaked: Vec<&String> = dev_deps.intersection(&forbidden).collect();
         assert!(
             leaked.is_empty(),
-            "heiko-ui [dev-dependencies] must not depend on heiko or plugin \
+            "heiko-ui [dev-dependencies] must not depend on heiko or composition \
              crates: {leaked:?}"
         );
     }

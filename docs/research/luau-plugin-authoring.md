@@ -787,7 +787,7 @@ research checkout at `490b181069f2`. Use the commands above for the current SDK.
    its reachable sources, allowed assets and public contract data. A test
    change can rerun tests without changing the installed UI digest.
 3. Generate both sides from the contract. Check sample packages and
-   deliberately broken variants alongside [the existing parity tests](../../crates/plugins/heiko-luau-plugins-host/src/parity.rs).
+   deliberately broken variants alongside [the existing parity tests](../../crates/plugins/heiko-luau-plugins-host/tests/parity_table.rs).
    Make the [authoring instructions](../../crates/plugins/heiko-luau-plugins-host/skill/SKILL.md),
    CLI starter, editor examples and test fixtures use the same examples.
    Treat every documented sample as a test. Preserve the existing

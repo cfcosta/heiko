@@ -96,11 +96,20 @@ impl InstalledChecklist {
             let examples =
                 fixtures.join("../../../../heiko-plugin/examples/client-sdk");
             for folder in [&provider, &layout] {
-                std::fs::copy(
+                let client_src = std::fs::read_to_string(
                     examples.join("project-row-editor.luau"),
-                    folder.join("src/client.luau"),
                 )
                 .unwrap();
+                let client_src = if folder == &layout {
+                    client_src.replace(
+                        "title = \"Checklist\"",
+                        "title = \"Alternate checklist\"",
+                    )
+                } else {
+                    client_src
+                };
+                std::fs::write(folder.join("src/client.luau"), client_src)
+                    .unwrap();
                 std::fs::copy(
                     examples.join("stateful-edit.luau"),
                     folder.join("src/stateful-edit.luau"),

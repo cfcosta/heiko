@@ -679,18 +679,27 @@ impl RuneSession {
 
     fn find_element(&self, selector: &str) -> Result<ProbedBox, String> {
         let elements = self.probed_boxes();
-        if let Some(found) = elements.iter().find(|el| el.id == selector) {
-            return Ok(found.clone());
+        let (from_end, query) = match selector.strip_prefix("last:") {
+            Some(rest) => (true, rest),
+            None => (false, selector),
+        };
+        let pick = |pred: &dyn Fn(&ProbedBox) -> bool| -> Option<ProbedBox> {
+            if from_end {
+                elements.iter().rfind(|el| pred(el)).cloned()
+            } else {
+                elements.iter().find(|el| pred(el)).cloned()
+            }
+        };
+        if let Some(found) = pick(&|el| el.id == query) {
+            return Ok(found);
         }
-        if let Some(found) = elements.iter().find(|el| el.text == selector) {
-            return Ok(found.clone());
+        if let Some(found) = pick(&|el| el.text == query) {
+            return Ok(found);
         }
-        let lower = selector.to_lowercase();
-        if let Some(found) = elements
-            .iter()
-            .find(|el| el.text.to_lowercase().contains(&lower))
+        let lower = query.to_lowercase();
+        if let Some(found) = pick(&|el| el.text.to_lowercase().contains(&lower))
         {
-            return Ok(found.clone());
+            return Ok(found);
         }
         Err(format!(
             "element {selector:?} not found at {}x{} ({})",

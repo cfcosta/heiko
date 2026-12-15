@@ -257,20 +257,18 @@ function layout.render("
         "layout.luau must define layout.render"
     );
 
-    let pair_target =
-        "return pair_flow.render(window.pair_flow, navigation, children)";
+    let pair_target = "return require(\"pair-flow\").render(window.pair_flow, navigation, children)";
     let with_pair = with_helper.replacen(
         pair_target,
-        "return mark_fork(pair_flow.render(window.pair_flow, navigation, children))",
+        "return mark_fork(require(\"pair-flow\").render(window.pair_flow, navigation, children))",
         1,
     );
     assert_ne!(with_pair, with_helper, "layout.luau must render pair_flow");
 
-    let setup_target =
-        "return setup.render(window, window.setup, navigation, children)";
+    let setup_target = "return require(\"setup\").render(window, window.setup, navigation, children)";
     let with_setup = with_pair.replacen(
         setup_target,
-        "return mark_fork(setup.render(window, window.setup, navigation, children))",
+        "return mark_fork(require(\"setup\").render(window, window.setup, navigation, children))",
         1,
     );
     assert_ne!(with_setup, with_pair, "layout.luau must render setup");

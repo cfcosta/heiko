@@ -80,13 +80,23 @@ local function render(
 		end
 	end
 
-	local header_row: { heiko.Piece } = { title_block }
-	if #action_parts > 0 then
-		table.insert(header_row, ui.style(ui.row(action_parts), { align = "center", spacing = "small" }))
+	local compact = window.viewport.width < 720
+	local items: { heiko.Piece } = {}
+	if compact then
+		table.insert(items, title_block)
+		if #action_parts > 0 then
+			table.insert(items, ui.style(ui.row(action_parts), { align = "center", spacing = "small" }))
+		end
+	else
+		local header_row: { heiko.Piece } = { title_block }
+		if #action_parts > 0 then
+			table.insert(header_row, ui.style(ui.row(action_parts), { align = "center", spacing = "small" }))
+		end
+		table.insert(
+			items,
+			ui.style(ui.row(header_row), { justify = "between", align = "center", spacing = "small" })
+		)
 	end
-	local items: { heiko.Piece } = {
-		ui.style(ui.row(header_row), { justify = "between", align = "center", spacing = "small" }),
-	}
 
 	if chrome.fork_origin ~= nil then
 		table.insert(

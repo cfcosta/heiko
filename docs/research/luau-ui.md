@@ -329,7 +329,7 @@ but would have limited offline behavior for custom workflows.
   plugin or grant new permissions.
 - Version the package API, declare required capabilities and generate
   Luau types and exhaustive coverage checks from the same definitions.
-  Follow the [plugin parity checks](../../crates/plugins/heiko-luau-plugins-host/src/parity.rs).
+  Follow the [plugin parity checks](../../crates/plugins/heiko-luau-plugins-host/tests/parity_table.rs).
   Reject incompatible versions, unknown effects and invalid bindings
   before activation. Keep Rust validation for every intent, including
   native file access and revision-bound shipping. Reserve a trusted

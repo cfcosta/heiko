@@ -10,19 +10,16 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::{path::Path, time::Duration};
+use std::time::Duration;
 
 use heiko_agent::{agent::Agent, event::RunEvent};
 use heiko_testing::scripted::ScriptedModel;
 use heiko_ui_state::{models::ModelChoice, view::Item};
 
 use crate::common::host::{
-    REPO,
     WAIT,
-    checkout_of,
     finish_run,
     host,
-    host_in_dir,
     host_of,
     resume_and_finish,
     runtime,
@@ -39,9 +36,14 @@ fn an_idle_chat_is_compacted_from_its_cache() {
     use heiko_ai::{client::OpenAi, ws::proto::pool::Limits};
     use heiko_testing::fake_openai::{FakeOpenAi, LocalConnector, Reply};
 
+    // Two turns, each longer than what compaction keeps: the first is
+    // summarized, the second kept. Carry the large payload in assistant
+    // replies so symbolic I/O does not externalize user prompts before
+    // compaction sees them.
+    let long = |word: &str| format!("{word} ").repeat(20_000);
     let fake = FakeOpenAi::new(vec![
-        Reply::text("resp_1", "read the first"),
-        Reply::text("resp_2", "read the second"),
+        Reply::text("resp_1", &long("first")),
+        Reply::text("resp_2", &long("second")),
         Reply::text("resp_3", "## Goal\nRead two long texts."),
         // heiko-memory keeps what the summary drops.
         Reply::text("resp_4", "nothing to keep"),
@@ -59,16 +61,20 @@ fn an_idle_chat_is_compacted_from_its_cache() {
     let root = tempfile::tempdir().unwrap().keep();
     let (host, mut events) = host_of(runtime, store, agent, &root);
 
-    // Two turns, each longer than what compaction keeps: the first is
-    // summarized, the second kept.
-    let long = |word: &str| format!("{word} ").repeat(20_000);
-    let chat = start_and_finish(&host, &mut events, &long("first"));
-    resume_and_finish(&host, &mut events, &chat, &long("second"));
+    let chat = start_and_finish(&host, &mut events, "read the first");
+    resume_and_finish(&host, &mut events, &chat, "read the second");
 
     let compacted = host
         .block_on(host.compact_idle(&chat))
         .unwrap()
-        .expect("compacted");
+        .unwrap_or_else(|| {
+            let drained: Vec<_> =
+                std::iter::from_fn(|| events.try_recv().ok()).collect();
+            panic!(
+                "compacted (received={}, events={drained:?})",
+                fake.received().len()
+            );
+        });
     assert_eq!(&*compacted.plugin, heiko_luau_plugins::NAME);
     assert!(compacted.tokens_after < compacted.tokens_before / 2);
     let received = fake.received();
@@ -130,15 +136,15 @@ fn an_idle_chat_is_compacted_from_its_cache() {
 /// nothing of the summary is stored.
 #[test]
 fn a_message_stops_an_idle_compaction() {
+    let long = |word: &str| format!("{word} ").repeat(20_000);
     let llm = ScriptedModel::new()
-        .turn(|t| t.text("read the first"))
-        .turn(|t| t.text("read the second"))
+        .turn(move |t| t.text(long("first")))
+        .turn(move |t| t.text(long("second")))
         .turn(|t| t.text("## Goal").stall(Duration::from_secs(600)))
         .turn(|t| t.text("went on"));
     let (host, mut events) = host(llm.clone());
-    let long = |word: &str| format!("{word} ").repeat(20_000);
-    let chat = start_and_finish(&host, &mut events, &long("first"));
-    resume_and_finish(&host, &mut events, &chat, &long("second"));
+    let chat = start_and_finish(&host, &mut events, "read the first");
+    resume_and_finish(&host, &mut events, &chat, "read the second");
 
     let compacted = host.block_on(async {
         let compacting = host.compact_idle(&chat);
@@ -177,8 +183,8 @@ fn a_long_idle_chat_compacts_before_its_cache_lapses() {
     use heiko_testing::fake_openai::{FakeOpenAi, LocalConnector, Reply};
 
     let fake = FakeOpenAi::new(vec![
-        Reply::text("resp_1", "read the first"),
-        Reply::text("resp_2", "read the second"),
+        Reply::text("resp_1", &"first ".repeat(100_000)),
+        Reply::text("resp_2", &"second ".repeat(12_000)),
         Reply::text("resp_3", "## Goal\nRead two long texts."),
         Reply::text("resp_4", "nothing to keep"),
     ])
@@ -206,12 +212,12 @@ fn a_long_idle_chat_compacts_before_its_cache_lapses() {
 
     // More than half the window, and a last turn longer than what
     // compaction keeps.
-    let chat = start_and_finish(&host, &mut events, &"first ".repeat(100_000));
+    let chat = start_and_finish(&host, &mut events, "read the first");
     // The lapse counts from the connection's last use, in the turn below.
     // The test sees that turn end late under load, so it counts from
     // before the turn: a lower bound that holds however late it looks.
     let began = std::time::Instant::now();
-    resume_and_finish(&host, &mut events, &chat, &"second ".repeat(12_000));
+    resume_and_finish(&host, &mut events, &chat, "read the second");
     host.watch_idle(&chat);
 
     let deadline = std::time::Instant::now() + WAIT;

@@ -93,11 +93,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "shared Luau root mirrors read heiko-agents catalog data",
     ),
     (
-        "heiko-ui-rune/src/shell/luau_root/new_run.rs",
-        "heiko_luau_plugins",
-        "Luau root new-run screen integrates heiko-luau-plugins",
-    ),
-    (
         "heiko-ui-rune/src/shell/luau_root/openrouter_account.rs",
         "heiko_openrouter",
         "Luau root OpenRouter account adapter binds heiko-openrouter settings",

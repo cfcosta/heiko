@@ -1,4 +1,5 @@
 [package]
+autotests = false
 name = "heiko-ui-client"
 description = "Toolkit-free values for the versioned Heiko UI client API."
 version.workspace = true
@@ -17,3 +18,7 @@ uuid.workspace = true
 [dev-dependencies]
 hegeltest.workspace = true
 tempfile.workspace = true
+
+[[test]]
+name = "tests"
+path = "tests/main.rs"

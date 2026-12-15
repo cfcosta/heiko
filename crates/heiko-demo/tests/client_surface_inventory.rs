@@ -213,10 +213,22 @@ fn route_variant_name(route: &Route) -> &'static str {
     }
 }
 
-fn expected_screen_decision(_name: &str) -> SurfaceDecision {
-    // Post-#416: every fixture screen in `heiko-demo` is rendered natively in
-    // Luau by `client/default/src/layout.luau` with zero `legacy-root-body`.
-    SurfaceDecision::LuauPackageOwned
+fn expected_screen_decision(name: &str) -> SurfaceDecision {
+    match name {
+        // Custom Luau plugin `app.page` screens intentionally render through
+        // `legacy-root-body` (see `plugin_details.rs`).
+        "memory"
+        | "memory-you"
+        | "memory-note"
+        | "memory-block"
+        | "memory-import-banner"
+        | "suggestions" => compat(
+            "custom Luau plugin app.page rendered through legacy-root-body adapter",
+        ),
+        // Every other fixture screen in `heiko-demo` is rendered natively in
+        // Luau by `client/default/src/layout.luau` with zero `legacy-root-body`.
+        _ => SurfaceDecision::LuauPackageOwned,
+    }
 }
 
 fn production_policy() -> Policy {
@@ -501,7 +513,16 @@ fn collect_and_validate(
 
         // Installed bundled Luau root (`heiko-default-root/window` or fault-injected root)
         {
-            let ws = open_screen();
+            let mut ws = open_screen();
+            let target_route = ws.route().clone();
+            let defer_agent_form = matches!(
+                &target_route,
+                Route::Plugin { plugin, page, .. }
+                    if plugin == "heiko-agents" && page == "new-agent"
+            );
+            if defer_agent_form {
+                let _ = ws.navigate(Route::inbox());
+            }
             let mut state = RuneShellState::from_workspace(ws, DESKTOP.0);
             state.window_size = DESKTOP;
             if let Some((roots, id)) = override_installed {
@@ -512,6 +533,9 @@ fn collect_and_validate(
                 state.install_default_luau_root(verified_root).map_err(
                     |err| format!("install_default_luau_root {name}: {err}"),
                 )?;
+            }
+            if defer_agent_form {
+                state.navigate_workspace(target_route);
             }
             state.take_workspace_events();
             let runner = RuneScreenRunner::new(state, DESKTOP);
@@ -853,7 +877,7 @@ impl UiPlugin for ExtraMcpPagePlugin {
     type Settings = ();
 
     fn name(&self) -> &'static str {
-        "heiko-mcp"
+        "heiko-agents"
     }
 
     fn declaration(&self) -> Declaration {
@@ -862,7 +886,10 @@ impl UiPlugin for ExtraMcpPagePlugin {
 
     fn manifest(&self) -> Manifest<Self> {
         Manifest::new()
-            .page(Page::new("servers", |_| Node::text("MCP servers")))
+            .page(
+                Page::new("agents", |_| Node::text("Agents"))
+                    .phone_read(|_| true),
+            )
             .page(Page::new("second-page", |_| Node::text("Unexpected")))
     }
 }
@@ -982,7 +1009,7 @@ fn client_surface_inventory_rejects_injected_faults_and_invalid_exemptions() {
     )
     .unwrap_err();
     assert!(
-        err.contains("heiko-mcp") && err.contains("second-page"),
+        err.contains("heiko-agents") && err.contains("second-page"),
         "expected plugin and page name in error, got: {err}"
     );
 
@@ -1039,8 +1066,10 @@ end }
     )
     .unwrap_err();
     assert!(
-        err.contains("screen::inbox") && err.contains("silent fallback"),
-        "expected silent fallback naming screen::inbox, got: {err}"
+        (err.contains("screen::inbox") && err.contains("silent fallback"))
+            || (err.contains("inbox")
+                && err.contains("cannot fall back to the legacy body")),
+        "expected silent fallback rejection naming inbox, got: {err}"
     );
 
     // 5. Empty provider inventory must not pass.

@@ -133,9 +133,6 @@ impl PluginDetails {
         workspace: &HeadlessWorkspace,
         expanded_tests: &BTreeSet<String>,
     ) -> Option<WorkspaceCapture> {
-        if state.remote_page_connection().is_some() {
-            return None;
-        }
         let Route::Plugin {
             plugin,
             page,

@@ -56,13 +56,13 @@ correctness and evaluation, not on assumed token savings.
 
 ### M3: Reusable modules
 
-- [x] **18:** Add [immutable scratch-module records and their fold](reference/codemode-modules-records.md).
-- [x] **19:** [Load registered modules into fresh VMs](reference/codemode-module-loading.md) with exact dependency pins.
-- [x] **20:** Add [owned definition, listing, inspection and selection tools](reference/codemode-module-tools.md) with per-VM import pins.
-- [x] **21:** [Exercise exact-version modules with bounded fake-tool tests](reference/codemode-module-tests.md), without live side effects.
-- [x] **22:** Add [scratch-module inspection and trusted exact-version rollback](reference/codemode-modules-ui.md) to the UI.
-- [x] **23:** Add [immutable repository storage, owner-specific pins and scratch-first discovery](reference/codemode-repository-modules.md), with persisted phone-safe source inspection and separate quotas.
-- [x] **24:** Add [persisted exact-version requests and trusted repository approval](reference/codemode-module-promotion.md), with closed source/evidence inspection, durable replay receipts and idempotent recovery.
+- [x] **18:** Immutable scratch-module records and their fold (superseded by `.heiko/lib` workspace modules).
+- [x] **19:** Load registered modules into fresh VMs with exact dependency pins (superseded by `.heiko/lib` workspace modules).
+- [x] **20:** Owned definition, listing, inspection and selection tools with per-VM import pins (superseded by `.heiko/lib` workspace modules).
+- [x] **21:** Exercise exact-version modules with bounded fake-tool tests, without live side effects (superseded by `.heiko/lib` workspace modules).
+- [x] **22:** Scratch-module inspection and trusted exact-version rollback in the UI (superseded by `.heiko/lib` workspace modules).
+- [x] **23:** Immutable repository storage, owner-specific pins and scratch-first discovery (superseded by `.heiko/lib` workspace modules).
+- [x] **24:** Persisted exact-version requests and trusted repository approval (superseded by `.heiko/lib` workspace modules).
 
 ### M4: Complete data outside the prompt
 

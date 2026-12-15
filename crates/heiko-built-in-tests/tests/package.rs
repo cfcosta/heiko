@@ -160,14 +160,18 @@ fn the_flake_packages_heiko_on_darwin_without_linux_only_inputs() {
     }
 }
 
-/// No Luau package lives among the Rust: `plugins/` holds them all.
+/// No Luau package lives among the Rust: `plugins/` holds them all
+/// (test fixtures under `fixtures/` are excluded).
 #[test]
 fn no_package_is_inside_a_crate() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut found = Vec::new();
     walk(
         &crates,
-        &|path| path.file_name().is_some_and(|name| name == "heiko.toml"),
+        &|path| {
+            path.file_name().is_some_and(|name| name == "heiko.toml")
+                && !path.components().any(|part| part.as_os_str() == "fixtures")
+        },
         &mut found,
     );
     assert_eq!(found, Vec::<PathBuf>::new());

@@ -443,6 +443,7 @@ impl RuneShellState {
             client,
             installation,
         };
+        self.sync_agent_form();
         Ok(())
     }
 

@@ -506,7 +506,9 @@ fn inspector_node_title(node: &Node, owner: &str) -> String {
 fn extract_node_title(node: &Node) -> Option<&str> {
     match node {
         Node::Heading { text } => Some(text.as_str()),
-        Node::Section { title, .. } => Some(title.as_str()),
+        Node::Header { title, .. } | Node::Section { title, .. } => {
+            Some(title.as_str())
+        }
         Node::Stack { children, .. }
         | Node::Row { children, .. }
         | Node::Card { children, .. } => {
