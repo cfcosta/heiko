@@ -135,6 +135,9 @@ serde_json = { version = "1.0.151", features = [
 ] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
+# Global allocator for the `heiko` binary on Linux GNU to avoid cross-thread
+# glibc malloc contention under Tokio work-stealing.
+tikv-jemallocator = "0.8.0"
 toml = "1.1.6"
 trybuild = "1.0.121"
 unicode-normalization = "0.1.25"
