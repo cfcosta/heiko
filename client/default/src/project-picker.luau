@@ -79,7 +79,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, name_field: h
 		id = "project-create",
 		anchor = "project-create-open",
 		label = "New project",
-		kind = if window.sidebar then "popover" else "sheet",
+		kind = if (((window :: any).state and (window :: any).state.sidebar) or window.sidebar) then "popover" else "sheet",
 		content = ui.stack(content),
 	})
 end

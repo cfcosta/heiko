@@ -3,7 +3,11 @@
 use heiko_crdt::canonical::{hash_value, hex_encode};
 use heiko_ui_client::{
     Revision,
-    run_header::{Header, Read, VERSION},
+    common::{
+        RUN_HEADER_VERSION as VERSION,
+        RunHeader as Header,
+        RunHeaderRead as Read,
+    },
 };
 
 use crate::{
@@ -231,7 +235,7 @@ impl HeadlessWorkspace {
 #[cfg(test)]
 mod tests {
     use heiko_agent::tool::RunId;
-    use heiko_ui_client::run_header::Status;
+    use heiko_ui_client::common::RunStatus as Status;
 
     use super::*;
     use crate::{

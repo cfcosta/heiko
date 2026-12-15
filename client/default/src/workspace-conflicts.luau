@@ -135,7 +135,7 @@ local function render(_conflicts: any, window: heiko.Window, _nav: heiko.Navigat
 	end
 
 	local compact = window.viewport.width < 720
-	local available = math.max(200, window.viewport.width - (if window.sidebar then 244 else 0))
+	local available = math.max(200, window.viewport.width - (if (((window :: any).state and (window :: any).state.sidebar) or window.sidebar) then 244 else 0))
 	local count = #conflicts.conflicts
 	local noun = if count == 1 then "file" else "files"
 

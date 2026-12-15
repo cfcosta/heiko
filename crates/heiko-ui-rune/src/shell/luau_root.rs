@@ -13,7 +13,6 @@ use heiko_ui_client::{
     activation::{Dispatcher, Effect, Event, Source, Target},
     agent_form,
     binding::{Handle, LocalControl, MountId, Owner, Registry},
-    phone_navigation::{DRAWER, List as PhoneList, ListKind},
     plan::{NodeKey, VirtualList, VirtualViewport},
     project_picker::{Action as PickerAction, Phase as PickerPhase},
     search as search_contract,
@@ -42,53 +41,30 @@ use super::{
 };
 use crate::RuneShellState;
 
-pub(crate) mod agent_keys;
 mod agent_panel;
 mod agent_settings;
 pub(crate) mod agent_wakes;
 pub(crate) mod agents_notices;
 mod agents_overview;
-mod beads_page;
-pub(crate) mod chatgpt_account;
-mod codemode_card;
-mod compare_forks;
-pub(crate) mod composer_context;
-pub(crate) mod composer_media;
-pub(crate) mod composer_model;
-mod composer_slash;
-mod composer_submit;
-pub(crate) mod decide_settings;
 pub(crate) mod direnv_contributions;
 mod direnv_settings;
-pub(crate) mod google_account;
-mod inbox_list;
-mod inbox_preview;
-mod inspector;
-mod issue_detail;
-pub(crate) mod issue_triage;
-mod issues_board;
 mod mcp_actions;
 mod mcp_contributions;
 pub(crate) mod mcp_editor;
+mod native_diff;
+mod native_slots;
 mod oauth_adapter;
-pub(crate) mod openrouter_account;
-pub(crate) mod outputs_destination;
-mod outputs_read;
-mod phones_management;
+mod overlays;
+mod plugin_details;
 mod plugin_helpers;
-mod review_draft;
-mod review_merge;
-mod review_open;
+mod scoped_plugin;
 mod secret_slot;
 mod slot_mounts;
-mod workspace_conflicts;
-mod workspace_diff;
-mod workspace_discard;
-mod workspace_extract;
-mod workspace_move;
-mod workspace_rail;
+pub(crate) mod ui_dispatch;
+pub(crate) mod ui_state;
 
 #[cfg(test)]
+#[allow(dead_code)]
 fn frame_has_key(node: &heiko_ui_client::plan::Node, key: &str) -> bool {
     use heiko_ui_client::plan::Node;
     match node {
@@ -141,46 +117,15 @@ fn display_capped(text: &str, limit: usize) -> String {
     text.truncate(text.floor_char_boundary(limit));
     text
 }
-mod active_work;
-pub(crate) mod history;
-mod models_page;
-mod native_diff;
-mod new_run;
-mod overlays;
-mod pair_flow;
-mod phone_navigation;
-mod plugin_chats;
-mod plugin_details;
-mod plugin_directory;
-pub(crate) mod repository_add;
-pub(crate) mod repository_rows;
-mod review_status;
-mod run_fork;
-mod run_header;
-mod run_steer;
-mod scoped_plugin;
-mod settings;
-mod setup;
-mod setup_ready;
-mod setup_repos;
-mod sidebar;
-mod tool_artifacts;
-mod tool_output;
-mod transcript_page;
-mod transcript_text;
-mod transcript_tools;
-mod ui_dispatch;
-mod ui_state;
-mod vcs_cards;
-mod vcs_landed;
+const PHONE_DRAWER: &str = "phone-drawer";
 
 const NAVIGATION_LISTS: [&str; 6] = [
-    sidebar::KEY,
-    sidebar::DRAWER_KEY,
-    ListKind::Runs.key(),
-    ListKind::More.key(),
-    repository_rows::LIST,
-    history::LIST,
+    native_slots::widgets::SIDEBAR_LIST_KEY,
+    native_slots::widgets::SIDEBAR_DRAWER_KEY,
+    "phone-runs",
+    "phone-more",
+    ui_state::setup_helpers::REPO_LIST,
+    native_slots::widgets::HISTORY_LIST_KEY,
 ];
 
 fn unique_agent_start<'a>(
@@ -252,15 +197,20 @@ fn handle_slash_key_preview(
         let guard = live.lock().expect("client root");
         let has_composer = guard.failure.is_none()
             && guard.overlays.top().is_none()
-            && (guard.has_native_slot(new_run::COMPOSER_SLOT)
-                || guard.has_native_slot(transcript_page::FOOTER));
+            && (guard
+                .has_native_slot(native_slots::widgets::NEW_RUN_COMPOSER_SLOT)
+                || guard.has_native_slot(
+                    native_slots::widgets::TRANSCRIPT_FOOTER_SLOT,
+                ));
         has_composer.then(|| guard.slash_cursor.clone())
     }) else {
         return false;
     };
     let compact = phone_layout(state);
     let slash = state.with_workspace(|ws| {
-        composer_slash::ComposerSlash::capture(state, ws, compact, &cursor)
+        native_slots::composer_slash::ComposerSlash::capture(
+            state, ws, compact, &cursor,
+        )
     });
     let handled = slash.handle_key_preview(state, event, &mut cursor, compact);
     live.lock().expect("client root").slash_cursor = cursor;
@@ -268,15 +218,15 @@ fn handle_slash_key_preview(
 }
 
 const SCOPED_FETCH_PREFIXES: &[&str] = &[
-    settings::FETCH_PREFIX,
-    setup::FETCH_PREFIX,
-    models_page::FETCH_PREFIX,
-    inbox_preview::FETCH_PREFIX,
-    inspector::FETCH_PREFIX,
-    composer_slash::FETCH_PREFIX,
-    composer_context::FETCH_PREFIX,
-    transcript_text::FETCH_PREFIX,
-    transcript_tools::FETCH_PREFIX,
+    native_slots::settings::FETCH_PREFIX,
+    native_slots::setup::FETCH_PREFIX,
+    ui_state::models::models_page::FETCH_PREFIX,
+    native_slots::inbox_preview::FETCH_PREFIX,
+    native_slots::inspector::FETCH_PREFIX,
+    native_slots::composer_slash::FETCH_PREFIX,
+    native_slots::widgets::COMPOSER_CONTEXT_FETCH_PREFIX,
+    native_slots::transcript_text::FETCH_PREFIX,
+    native_slots::transcript_tools::FETCH_PREFIX,
     agents_overview::FETCH_PREFIX,
     plugin_details::FETCH_PREFIX,
 ];
@@ -332,7 +282,7 @@ pub(crate) fn accepts_setup_reply(
 }
 
 pub(crate) fn is_setup_input(key: &str) -> bool {
-    key.starts_with(setup::FETCH_PREFIX)
+    key.starts_with(native_slots::setup::FETCH_PREFIX)
 }
 
 pub(super) fn suspend_overlays(state: &RuneShellState) {
@@ -430,28 +380,29 @@ pub(super) fn prepare_release_from_collection(
 
 struct SliceMounts {
     native: NativeMounts,
-    review_draft: review_draft::DraftMounts,
+    review_draft: native_slots::review_draft::DraftMounts,
     agents_notices: agents_notices::AnswerMounts,
-    transcript_text: transcript_text::SlotMounts,
-    transcript_tools: transcript_tools::Mounts,
-    tool_output: tool_output::Mounts,
-    tool_artifacts: tool_artifacts::Mounts,
-    vcs_cards: vcs_cards::DiffMounts,
-    vcs_landed: vcs_landed::LandedDiffMounts,
+    transcript_text: native_slots::transcript_text::SlotMounts,
+    transcript_tools: native_slots::transcript_tools::Mounts,
+    tool_output: ui_state::cards::tool_output::Mounts,
+    tool_artifacts: ui_state::cards::tool_artifacts::Mounts,
+    vcs_cards: ui_state::cards::vcs_cards::DiffMounts,
+    vcs_landed: ui_state::cards::vcs_landed::LandedDiffMounts,
 }
 
 impl Default for SliceMounts {
     fn default() -> Self {
         Self {
             native: NativeMounts::default(),
-            review_draft: review_draft::DraftMounts::default(),
+            review_draft: native_slots::review_draft::DraftMounts::default(),
             agents_notices: agents_notices::AnswerMounts::default(),
-            transcript_text: transcript_text::SlotMounts::new(),
-            transcript_tools: transcript_tools::Mounts::default(),
-            tool_output: tool_output::Mounts::default(),
-            tool_artifacts: tool_artifacts::Mounts::default(),
-            vcs_cards: vcs_cards::DiffMounts::default(),
-            vcs_landed: vcs_landed::LandedDiffMounts::default(),
+            transcript_text: native_slots::transcript_text::SlotMounts::new(),
+            transcript_tools: native_slots::transcript_tools::Mounts::default(),
+            tool_output: ui_state::cards::tool_output::Mounts::default(),
+            tool_artifacts: ui_state::cards::tool_artifacts::Mounts::default(),
+            vcs_cards: ui_state::cards::vcs_cards::DiffMounts::default(),
+            vcs_landed: ui_state::cards::vcs_landed::LandedDiffMounts::default(
+            ),
         }
     }
 }
@@ -470,20 +421,11 @@ impl SliceMounts {
 fn discard<T>(_: T) {}
 
 struct CaptureContext<'a> {
-    transcript_follow_tail: bool,
-    transcript_selected: Option<(&'a heiko_agent::tool::RunId, &'a str)>,
     inspector_drawer_open: bool,
-    inspector_selected: Option<(&'a heiko_agent::tool::RunId, &'a str)>,
-    review_selected_repo: Option<(&'a heiko_agent::tool::RunId, &'a str)>,
-    history_selected: Option<(Option<&'a str>, &'a str)>,
-    workspace_extract: &'a workspace_extract::Tracker,
-    compare_drop_confirm: &'a compare_forks::PendingDropConfirm,
-    openrouter_signin: &'a Arc<Mutex<openrouter_account::Tracker>>,
-    google_signin: &'a Arc<Mutex<google_account::Tracker>>,
-    chatgpt_signin: &'a Arc<Mutex<chatgpt_account::Tracker>>,
-    decide_key_entry: Option<&'a Arc<Mutex<decide_settings::KeyEntryState>>>,
-    agent_keys_entry: Option<&'a Arc<Mutex<agent_keys::KeyEntryState>>>,
-    outputs_read_state: Option<&'a outputs_read::OutputsReadState>,
+    openrouter_signin:
+        &'a Arc<Mutex<ui_state::models::openrouter_account::Tracker>>,
+    google_signin: &'a Arc<Mutex<ui_state::models::google_account::Tracker>>,
+    chatgpt_signin: &'a Arc<Mutex<ui_state::models::chatgpt_account::Tracker>>,
     expanded_plugin_tests: &'a BTreeSet<String>,
 }
 
@@ -532,38 +474,8 @@ fn insert_prop<T: serde::Serialize>(
 struct Input {
     navigation: NavigationSnapshot,
     issues_graph: Option<Page>,
-    issues_board: Option<issues_board::IssuesBoard>,
-    beads_page: Option<beads_page::BeadsPage>,
-    issue_detail: Option<issue_detail::IssueDetail>,
-    issue_triage: Option<issue_triage::IssueTriage>,
-    run_header: Option<heiko_ui_client::run_header::Read>,
-    run_chrome: Option<run_header::RunHeader>,
-    transcript_page: Option<transcript_page::TranscriptPage>,
-    inspector: Option<inspector::Inspector>,
-    workspace_rail: Option<workspace_rail::WorkspaceRail>,
-    workspace_diff: Option<workspace_diff::WorkspaceDiff>,
-    workspace_conflicts: Option<workspace_conflicts::WorkspaceConflicts>,
-    workspace_move: Option<workspace_move::WorkspaceMove>,
-    workspace_extract: Option<workspace_extract::WorkspaceExtract>,
-    workspace_discard: Option<workspace_discard::WorkspaceDiscard>,
-    review_status: Option<review_status::ReviewStatus>,
-    review_draft: Option<review_draft::ReviewDraft>,
-    review_merge: Option<review_merge::ReviewMerge>,
-    review_open: Option<review_open::ReviewOpen>,
-    compare_forks: Option<compare_forks::CompareForks>,
-    phones_management: Option<phones_management::PhonesManagement>,
-    openrouter_account: Option<openrouter_account::Index>,
-    google_account: Option<google_account::Index>,
-    chatgpt_account: Option<chatgpt_account::Index>,
-    decide_settings: Option<heiko_ui_client::decide_settings::View>,
-    composer_submit: Option<composer_submit::ComposerSubmit>,
-    new_run: Option<new_run::NewRun>,
-    run_steer: Option<run_steer::RunSteer>,
-    transcript_text: Option<transcript_text::TranscriptText>,
-    transcript_tools: Option<transcript_tools::TranscriptTools>,
-    run_fork: Option<run_fork::RunFork>,
-    outputs_read: Option<outputs_read::OutputsRead>,
-    outputs_destination: Option<outputs_destination::OutputsDestination>,
+    run_header: Option<heiko_ui_client::common::RunHeaderRead>,
+    // 11 unmigrated B8b slices:
     direnv_contributions: Option<direnv_contributions::DirenvContributions>,
     direnv_settings: Option<direnv_settings::DirenvSettings>,
     mcp_editor: Option<mcp_editor::McpEditor>,
@@ -573,44 +485,40 @@ struct Input {
     agents_notices: Option<agents_notices::AgentsNotices>,
     agent_panel: Option<agent_panel::AgentPanel>,
     agent_wakes: Option<agent_wakes::AgentWakes>,
-    agent_keys: Option<heiko_ui_client::agent_keys::View>,
     agent_settings: Option<agent_settings::AgentSettings>,
     plugin_details: Option<plugin_details::PluginDetails>,
-    plugin_chats: Option<plugin_chats::PluginChats>,
     mcp_contributions: Option<mcp_contributions::McpContributions>,
-    tool_output: Option<tool_output::ToolOutput>,
-    tool_artifacts: Option<tool_artifacts::ToolArtifacts>,
-    vcs_cards: Option<vcs_cards::VcsCards>,
-    vcs_landed: Option<vcs_landed::VcsLanded>,
-    codemode_card: Option<codemode_card::CodemodeCard>,
-    active_work: Option<active_work::ActiveWork>,
-    history: Option<heiko_ui_client::history::View>,
+    // Core / non-migrated slices:
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
     mcp_summary: Option<heiko_ui_client::mcp_summary::View>,
-    sidebar: Option<heiko_ui_client::sidebar::Sidebar>,
-    phone_drawer: Option<heiko_ui_client::sidebar::Sidebar>,
-    phone_navigation: Option<heiko_ui_client::phone_navigation::View>,
-    phone_list: Option<PhoneList>,
     search: Option<search::Snapshot>,
-    plugin_directory: Option<heiko_ui_client::plugin_directory::View>,
-    plugin_directory_releases: bool,
-    settings: Option<settings::Page>,
-    models_page: Option<heiko_ui_client::models_page::View>,
-    inbox: Option<inbox_list::Page>,
-    inbox_preview: Option<inbox_preview::Preview>,
-    model_accounts: Option<models_page::Accounts>,
-    repository_rows: Option<heiko_ui_client::repository_rows::View>,
-    repository_add: Option<heiko_ui_client::repository_add::View>,
-    pair_flow: Option<heiko_ui_client::pair_flow::View>,
-    setup: Option<setup::Snapshot>,
-    setup_repos: Option<heiko_ui_client::setup_repos::View>,
-    setup_ready: Option<heiko_ui_client::setup_ready::View>,
-
     project_picker: heiko_ui_client::project_picker::View,
     agent_form: Option<heiko_ui_client::agent_form::View>,
     secret_entry: Option<heiko_ui_client::secret_entry::Offer>,
     native_diff: Option<native_diff::Projection>,
+    // Native Rune slot backing state (NOT emitted as window.<slice> props):
+    selected_run_id: Option<heiko_agent::tool::RunId>,
+    settings_slot: Option<native_slots::settings::Page>,
+    setup_provider_slot: Option<native_slots::setup::SetupProviderSlot>,
+    model_accounts: Option<ui_state::models::models_page::Accounts>,
+    openrouter_slot: Option<ui_state::models::openrouter_account::Index>,
+    google_slot: Option<ui_state::models::google_account::Index>,
+    chatgpt_slot: Option<ui_state::models::chatgpt_account::Index>,
+    inbox_slot: Option<native_slots::inbox_list::Page>,
+    inbox_preview_slot: Option<native_slots::inbox_preview::Preview>,
+    inspector_slot: Option<native_slots::inspector::Inspector>,
+    issues_board_slot: Option<native_slots::issues_board::IssuesBoard>,
+    issue_detail_slot: Option<native_slots::issue_detail::IssueDetail>,
+    phones_pairing_slot:
+        Option<native_slots::phones_management::PhonesManagement>,
+    transcript_text_slot: Option<native_slots::transcript_text::TranscriptText>,
+    transcript_tools_slot:
+        Option<native_slots::transcript_tools::TranscriptTools>,
+    tool_output_slot: Option<ui_state::cards::tool_output::ToolOutput>,
+    tool_artifacts_slot: Option<ui_state::cards::tool_artifacts::ToolArtifacts>,
+    vcs_cards_slot: Option<ui_state::cards::vcs_cards::VcsCards>,
+    vcs_landed_slot: Option<ui_state::cards::vcs_landed::VcsLanded>,
     viewport: (f32, f32),
     fields: Option<Context>,
     ui_state: serde_json::Map<String, serde_json::Value>,
@@ -698,23 +606,11 @@ impl Input {
         ctx: Option<CaptureContext<'_>>,
     ) -> Self {
         let empty_tests = BTreeSet::new();
-        let default_extract = workspace_extract::Tracker::default();
-        let default_confirm = compare_forks::PendingDropConfirm::default();
         let ctx = ctx.unwrap_or(CaptureContext {
-            transcript_follow_tail: true,
-            transcript_selected: None,
             inspector_drawer_open: false,
-            inspector_selected: None,
-            review_selected_repo: None,
-            history_selected: None,
-            workspace_extract: &default_extract,
-            compare_drop_confirm: &default_confirm,
             openrouter_signin: &state.openrouter_signin,
             google_signin: &state.google_signin,
             chatgpt_signin: &state.chatgpt_signin,
-            decide_key_entry: Some(&state.decide_key_entry),
-            agent_keys_entry: Some(&state.agent_keys_entry),
-            outputs_read_state: None,
             expanded_plugin_tests: &empty_tests,
         });
         let viewport = if state.phone_preview {
@@ -725,27 +621,16 @@ impl Input {
         let layout = crate::ShellLayout::from_width(viewport.0);
         let allows_inspector = layout.allows_inspector();
         let compact = layout.is_phone();
-        let transcript_viewport =
-            navigation_viewports.and_then(|(_, viewports)| {
-                viewports.get(&NodeKey(transcript_page::LIST.to_owned()))
-            });
         let (
             navigation,
             route,
             issues_graph,
             run_header,
-            run_chrome,
-            transcript_page,
             selected_run_id,
             workspace_repositories,
             workspace_terminal,
             mcp_summary,
             native_diff,
-            review_status,
-            review_draft,
-            review_merge,
-            review_open,
-            active_work,
             fields,
         ) = state.with_workspace(|workspace| {
             let navigation = workspace
@@ -780,42 +665,14 @@ impl Input {
             let selected_run = workspace.selected_client_run();
             let run_header =
                 selected_run.header(state.remote_connection().unwrap_or(true));
-            let run_chrome =
-                run_header::RunHeader::capture(state, workspace, &selected_run);
-            let selected_item_for_run = ctx
-                .transcript_selected
-                .filter(|(run_id, _)| {
-                    selected_run.run().is_some_and(|run| &run.id == *run_id)
-                })
-                .map(|(_, item)| item);
-            let transcript_page = transcript_page::TranscriptPage::capture(
-                state,
-                workspace,
-                &selected_run,
-                transcript_viewport,
-                ctx.transcript_follow_tail,
-                selected_item_for_run,
-            );
             let selected_run_id = selected_run.run().map(|run| run.id.clone());
             let native_diff =
                 native_diff::Projection::capture(state, workspace);
-            let review_status = review_status::ReviewStatus::capture(
-                workspace,
-                ctx.review_selected_repo,
-                native_diff.is_some(),
-            );
-            let review_draft = review_draft::ReviewDraft::capture(workspace);
-            let review_merge = review_merge::ReviewMerge::capture(workspace);
-            let review_open = review_open::ReviewOpen::capture(workspace);
-            let active_work =
-                active_work::ActiveWork::capture(state, workspace);
             (
                 navigation,
                 workspace.route().clone(),
                 graph,
                 run_header,
-                run_chrome,
-                transcript_page,
                 selected_run_id,
                 workspace.client_repository_filter(),
                 state
@@ -824,11 +681,6 @@ impl Input {
                     .flatten(),
                 super::mcp_summary::capture(state, workspace),
                 native_diff,
-                review_status,
-                review_draft,
-                review_merge,
-                review_open,
-                active_work,
                 fields,
             )
         });
@@ -842,297 +694,154 @@ impl Input {
         };
         capture_slices!(state, compact;
             state: [
-                issues_board = issues_board::IssuesBoard,
-                beads_page = beads_page::BeadsPage,
-                issue_detail = issue_detail::IssueDetail,
-                issue_triage = issue_triage::IssueTriage,
-                workspace_diff = workspace_diff::WorkspaceDiff,
-                workspace_discard = workspace_discard::WorkspaceDiscard,
-                new_run = new_run::NewRun,
-                transcript_text = transcript_text::TranscriptText,
-                transcript_tools = transcript_tools::TranscriptTools,
-                outputs_destination = outputs_destination::OutputsDestination,
+                issues_board_slot = native_slots::issues_board::IssuesBoard,
+                issue_detail_slot = native_slots::issue_detail::IssueDetail,
+                transcript_text_slot = native_slots::transcript_text::TranscriptText,
+                transcript_tools_slot = native_slots::transcript_tools::TranscriptTools,
                 direnv_contributions = direnv_contributions::DirenvContributions,
                 agents_notices = agents_notices::AgentsNotices,
                 agent_panel = agent_panel::AgentPanel,
                 agent_wakes = agent_wakes::AgentWakes,
-                tool_output = tool_output::ToolOutput,
-                vcs_cards = vcs_cards::VcsCards,
-                codemode_card = codemode_card::CodemodeCard,
+                tool_output_slot = ui_state::cards::tool_output::ToolOutput,
+                vcs_cards_slot = ui_state::cards::vcs_cards::VcsCards,
             ],
             compact: [
-                inbox_preview = inbox_preview::Preview,
-                workspace_rail = workspace_rail::WorkspaceRail,
-                workspace_conflicts = workspace_conflicts::WorkspaceConflicts,
-                workspace_move = workspace_move::WorkspaceMove,
-                composer_submit = composer_submit::ComposerSubmit,
+                inbox_preview_slot = native_slots::inbox_preview::Preview,
             ],
             ws: [
-                phones_management = phones_management::PhonesManagement,
+                phones_pairing_slot = native_slots::phones_management::PhonesManagement,
                 direnv_settings = direnv_settings::DirenvSettings,
                 mcp_editor = mcp_editor::McpEditor,
                 mcp_actions = mcp_actions::McpActions,
                 agents_overview = agents_overview::AgentsOverview,
                 agents_needs_you = agents_overview::NeedsYou,
                 agent_settings = agent_settings::AgentSettings,
-                tool_artifacts = tool_artifacts::ToolArtifacts,
-                vcs_landed = vcs_landed::VcsLanded,
+                tool_artifacts_slot = ui_state::cards::tool_artifacts::ToolArtifacts,
+                vcs_landed_slot = ui_state::cards::vcs_landed::VcsLanded,
             ],
             selected_run: [
-                run_steer = run_steer::RunSteer,
-                run_fork = run_fork::RunFork,
                 mcp_contributions = mcp_contributions::McpContributions,
             ],
             oauth: [
-                openrouter_account = (openrouter_account::Index, ctx.openrouter_signin, "openrouter signin tracker"),
-                google_account = (google_account::Index, ctx.google_signin, "google signin tracker"),
-                chatgpt_account = (chatgpt_account::Index, ctx.chatgpt_signin, "chatgpt signin tracker"),
+                openrouter_slot = (ui_state::models::openrouter_account::Index, ctx.openrouter_signin, "openrouter signin tracker"),
+                google_slot = (ui_state::models::google_account::Index, ctx.google_signin, "google signin tracker"),
+                chatgpt_slot = (ui_state::models::chatgpt_account::Index, ctx.chatgpt_signin, "chatgpt signin tracker"),
             ],
         );
-        let inbox = inbox_list::Page::capture(state, compact, viewport_for);
-        let workspace_extract = workspace_extract::WorkspaceExtract::capture(
+        let inbox_slot = native_slots::inbox_list::Page::capture(
             state,
-            ctx.workspace_extract,
+            compact,
+            viewport_for,
         );
-        let compare_forks = compare_forks::CompareForks::capture(
-            state,
-            ctx.compare_drop_confirm,
-        );
-        let decide_settings = state.with_workspace(|ws| {
-            decide_settings::Index::capture(state, ws, ctx.decide_key_entry)
-                .map(|index| index.view())
-        });
-        let outputs_read = state.with_workspace(|ws| {
-            outputs_read::OutputsRead::capture(
-                state,
-                ws,
-                ctx.outputs_read_state,
-            )
-        });
-        let agent_keys = state.with_workspace(|ws| {
-            agent_keys::Index::capture(state, ws, ctx.agent_keys_entry)
-                .map(|index| index.view())
-        });
         let plugin_details = plugin_details::PluginDetails::capture_from_state(
             state,
             ctx.expanded_plugin_tests,
         );
-        let plugin_chats =
-            state.with_workspace(plugin_chats::PluginChats::capture);
-        let selected_inspector_section = ctx
+        let selected_inspector_section = state
             .inspector_selected
-            .filter(|(run_id, _)| selected_run_id.as_ref() == Some(*run_id))
-            .map(|(_, section)| section);
-        let inspector = inspector::Inspector::capture(
+            .as_ref()
+            .filter(|(run_id, _)| selected_run_id.as_ref() == Some(run_id))
+            .map(|(_, section)| section.as_str());
+        let inspector_slot = native_slots::inspector::Inspector::capture(
             state,
             allows_inspector,
             ctx.inspector_drawer_open,
             selected_inspector_section,
         );
-        let key = if compact {
-            sidebar::DRAWER_KEY
-        } else {
-            sidebar::KEY
-        };
-        let rows = sidebar::Index::capture(state, project, compact)
-            .view(viewport_for(key));
-        let phone_list =
-            ListKind::for_route(&navigation.route).map(|kind| PhoneList {
-                kind,
-                page: sidebar::Index::phone_body(state, kind, project)
-                    .view(viewport_for(kind.key())),
-            });
-        let (sidebar, phone_drawer) = if compact {
-            (None, Some(rows))
-        } else {
-            (Some(rows), None)
-        };
-        let plugin_directory = state.with_workspace(|ws| {
-            plugin_directory::Index::capture(state, ws)
-                .map(|index| index.view(viewport_for(plugin_directory::KEY)))
-        });
-        let plugin_directory_releases = false;
+        let ui_state = ui_state::capture(state, &navigation, viewport);
         let dedicated_plugin_route = mcp_summary.is_some()
             || state.agent_form_view(selected).is_some()
-            || beads_page.is_some()
-            || issues_board.is_some()
+            || ui_state.contains_key("beads_page")
+            || ui_state.contains_key("issues_board")
             || issues_graph.is_some()
-            || phones_management.is_some()
-            || decide_settings.as_ref().is_some_and(|d| {
-                d.placement
-                    == heiko_ui_client::decide_settings::Placement::KeyPage
-            })
-            || outputs_read.is_some()
-            || outputs_destination.is_some()
+            || ui_state.contains_key("phones_management")
+            || ui_state
+                .get("decide_settings")
+                .and_then(|d| d.get("placement"))
+                .and_then(serde_json::Value::as_str)
+                == Some("key_page")
+            || ui_state.contains_key("outputs_read")
+            || ui_state.contains_key("outputs_destination")
             || direnv_settings.is_some()
             || agent_wakes.as_ref().is_some_and(|w| {
                 w.view.placement
                     == heiko_ui_client::agent_wakes::Placement::FullPage
             })
-            || agent_keys.as_ref().is_some_and(|k| {
-                k.placement == heiko_ui_client::agent_keys::Placement::FullPage
-            })
+            || ui_state
+                .get("agent_keys")
+                .and_then(|k| k.get("placement"))
+                .and_then(serde_json::Value::as_str)
+                == Some("full_page")
             || agents_overview.is_some()
             || agent_settings.is_some()
             || plugin_details.is_some();
-        let settings = (!dedicated_plugin_route)
-            .then(|| settings::Page::capture(state, &route, project))
-            .flatten();
-        let repository_add = state.with_workspace(|ws| {
-            repository_add::Entry::capture(
-                state,
-                ws,
-                viewport_for(repository_add::PROGRESS),
-            )
-            .map(|entry| entry.into_view())
-        });
-        let repository_rows = state.with_workspace(|ws| {
-            repository_rows::capture(
-                state,
-                ws,
-                viewport_for(repository_rows::LIST),
-                viewport_for(repository_rows::PROJECTS),
-            )
-        });
-        let selected_history_run = ctx
-            .history_selected
-            .filter(|(proj, _)| *proj == project)
-            .map(|(_, run)| run);
-        let history = state.with_workspace(|ws| {
-            history::capture(
-                state,
-                ws,
-                viewport_for(history::LIST),
-                selected_history_run,
-            )
-        });
-        let model_accounts =
-            models_page::Accounts::capture(state, &route, project);
-        let models_page = state.with_workspace(|ws| {
-            models_page::Index::capture(ws, model_accounts.is_some()).map(
-                |index| {
-                    index.view(
-                        viewport_for(models_page::LIST),
-                        state.models_page_error,
-                    )
-                },
-            )
-        });
-        let setup = setup::Snapshot::capture(state, &route, project);
-        let setup_ready = matches!(
-            route,
-            heiko_ui_state::route::Route::Setup(
-                heiko_ui_state::setup::SetupStep::Ready
-            )
-        )
-        .then(|| {
-            let model = state.active_model_choice();
-            state.with_workspace(|ws| {
-                setup_ready::Snapshot::capture(state, ws, &model).map(
-                    |snapshot| snapshot.view(viewport_for(setup_ready::LIST)),
-                )
+        let settings_slot = (!dedicated_plugin_route)
+            .then(|| {
+                native_slots::settings::Page::capture(state, &route, project)
             })
-        })
-        .flatten();
-        let setup_repos = state.with_workspace(|ws| {
-            setup_repos::Index::capture(state, ws)
-                .map(|index| index.view(viewport_for(setup_repos::KEY)))
-        });
-        let ui_state = ui_state::capture(state, &navigation, viewport);
+            .flatten();
+        let model_accounts = ui_state::models::models_page::Accounts::capture(
+            state, &route, project,
+        );
+        let setup_provider_slot =
+            native_slots::setup::SetupProviderSlot::capture(
+                state, &route, project,
+            );
         Self {
             navigation,
-                issues_graph,
-                issues_board,
-                beads_page,
-                issue_detail,
-                issue_triage,
-                run_header,
-                run_chrome,
-                transcript_page,
-                inspector,
-                workspace_rail,
-                workspace_diff,
-                workspace_conflicts,
-                workspace_move,
-                workspace_extract,
-                workspace_discard,
-                review_status,
-                review_draft,
-                review_merge,
-                review_open,
-                compare_forks,
-                phones_management,
-                openrouter_account,
-                google_account,
-                chatgpt_account,
-                decide_settings,
-                composer_submit,
-                new_run,
-                run_steer,
-                transcript_text,
-                transcript_tools,
-                run_fork,
-                outputs_read,
-                outputs_destination,
-                direnv_contributions,
-                direnv_settings,
-                mcp_editor,
-                mcp_actions,
-                agents_overview,
-                agents_needs_you,
-                agents_notices,
-                agent_panel,
-                agent_wakes,
-                agent_keys,
-                agent_settings,
-                plugin_details,
-                plugin_chats,
-                mcp_contributions,
-                tool_output,
-                tool_artifacts,
-                vcs_cards,
-                vcs_landed,
-                codemode_card,
-                active_work,
-                history,
-                workspace_repositories,
-                workspace_terminal,
-                mcp_summary,
-                sidebar,
-                phone_drawer,
-                phone_list,
-                plugin_directory,
-                plugin_directory_releases,
-                settings,
-                models_page,
-                inbox,
-                inbox_preview,
-                model_accounts,
-                repository_rows,
-                repository_add,
-                pair_flow: pair_flow::capture(state),
-                setup,
-                setup_repos,
-                setup_ready,
-                search: search::Snapshot::capture(
-                    state,
-                    if compact { crate::ShellLayout::Phone } else { layout },
-                ),
-                phone_navigation: compact
-                    .then(|| phone_navigation::capture(state)),
-                project_picker: state.project_picker_view(
-                    mounting.map_or(0, |(_, installation)| installation),
-                ),
-                agent_form: state.agent_form_view(selected),
-                secret_entry: mounting.and_then(|(id, installation)| {
-                    matches!(&state.window_root, ActiveRoot::Installed { id: active, installation: current, .. } if active == id && *current == installation)
-                        .then(|| state.secret_entry_offer().cloned()).flatten()
-                }),
-                native_diff,
-                viewport,
-                fields,
-                ui_state,
-            }
+            issues_graph,
+            run_header,
+            direnv_contributions,
+            direnv_settings,
+            mcp_editor,
+            mcp_actions,
+            agents_overview,
+            agents_needs_you,
+            agents_notices,
+            agent_panel,
+            agent_wakes,
+            agent_settings,
+            plugin_details,
+            mcp_contributions,
+            workspace_repositories,
+            workspace_terminal,
+            mcp_summary,
+            search: search::Snapshot::capture(
+                state,
+                if compact { crate::ShellLayout::Phone } else { layout },
+            ),
+            project_picker: state.project_picker_view(
+                mounting.map_or(0, |(_, installation)| installation),
+            ),
+            agent_form: state.agent_form_view(selected),
+            secret_entry: mounting.and_then(|(id, installation)| {
+                matches!(&state.window_root, ActiveRoot::Installed { id: active, installation: current, .. } if active == id && *current == installation)
+                    .then(|| state.secret_entry_offer().cloned()).flatten()
+            }),
+            native_diff,
+            selected_run_id,
+            settings_slot,
+            setup_provider_slot,
+            model_accounts,
+            openrouter_slot,
+            google_slot,
+            chatgpt_slot,
+            inbox_slot,
+            inbox_preview_slot,
+            inspector_slot,
+            issues_board_slot,
+            issue_detail_slot,
+            phones_pairing_slot,
+            transcript_text_slot,
+            transcript_tools_slot,
+            tool_output_slot,
+            tool_artifacts_slot,
+            vcs_cards_slot,
+            vcs_landed_slot,
+            viewport,
+            fields,
+            ui_state,
+        }
     }
 
     fn mounts(
@@ -1147,40 +856,85 @@ impl Input {
         let mut mount = |slot: &'static str| {
             mounts.insert(slot.into(), slot_mounts.native.mount_for(slot));
         };
+        let state_flag = |key: &str, flag: &str| {
+            self.ui_state
+                .get(key)
+                .and_then(|v| v.get(flag))
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+        };
         mount(project_picker::SLOT);
-        if self.sidebar.is_some() {
-            mount(sidebar::BRAND);
-            mount(sidebar::PICKER);
+        if self.ui_state.contains_key("sidebar") {
+            mount(native_slots::widgets::SIDEBAR_BRAND_SLOT);
+            mount(native_slots::widgets::SIDEBAR_PICKER_SLOT);
         }
-        if self.plugin_directory_releases {
-            mount(plugin_directory::RELEASES);
-        }
-        if let Some(view) = &self.setup_repos {
-            mount(setup_repos::FILTER);
-            if view.show_project_name {
-                mount(setup_repos::NAME);
+        if self.ui_state.contains_key("setup_repos") {
+            mount(native_slots::widgets::SETUP_REPOS_FILTER_SLOT);
+            if state_flag("setup_repos", "show_project_name") {
+                mount(native_slots::widgets::SETUP_REPOS_NAME_SLOT);
             }
         }
-        if let Some(preview) = &self.inbox_preview {
-            mount(inbox_preview::BODY);
+        if self.ui_state.contains_key("setup_ready") {
+            mount(native_slots::widgets::SETUP_READY_TASK_SLOT);
+        }
+        if self.ui_state.contains_key("repository_rows") {
+            mount(ui_state::setup_helpers::REPO_ADD_SLOT);
+        }
+        if self.ui_state.contains_key("workspace_move") {
+            mount(native_slots::widgets::WORKSPACE_COMMIT_TITLE_SLOT);
+        }
+        if state_flag("issue_triage", "has_reason_slot") {
+            mount(native_slots::widgets::ISSUE_TRIAGE_REASON_SLOT);
+        }
+        if state_flag("new_run", "has_composer_slot") {
+            mount(native_slots::widgets::NEW_RUN_COMPOSER_SLOT);
+        }
+        if state_flag("pair_flow", "has_native_controls") {
+            mount(native_slots::widgets::PAIR_FLOW_CONTROLS_SLOT);
+        }
+        if self.ui_state.get("beads_page").is_some_and(|bp| {
+            bp.get("can_import")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+                && !bp
+                    .get("offline")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false)
+        }) {
+            mount(native_slots::widgets::BEADS_INPUT_SLOT);
+        }
+        if state_flag("decide_settings", "has_key_slot") {
+            mount(ui_state::models::decide_settings::SLOT);
+        }
+        if state_flag("agent_keys", "has_entry_slot") {
+            mount(ui_state::models::agent_keys::SLOT);
+        }
+        if self.selected_run_id.is_some()
+            && self.ui_state.contains_key("run_chrome")
+        {
+            mount(native_slots::widgets::RUN_BANNERS_SLOT);
+        }
+        if let Some(preview) = &self.inbox_preview_slot {
+            mount(native_slots::inbox_preview::BODY);
             if preview.view.has_reply {
-                mount(inbox_preview::REPLY);
+                mount(native_slots::inbox_preview::REPLY);
             }
         }
-        if self.issue_triage.is_none()
-            && self.issue_detail.as_ref().is_some_and(|detail| {
+        if !self.ui_state.contains_key("issue_triage")
+            && self.issue_detail_slot.as_ref().is_some_and(|detail| {
                 detail.view.has_triage || detail.view.has_moves
             })
         {
-            mount(issue_detail::TRIAGE_SLOT);
+            mount(native_slots::issue_detail::TRIAGE_SLOT);
         }
-        if self.transcript_page.is_some()
+        if self.ui_state.contains_key("transcript_page")
             && self
-                .run_steer
-                .as_ref()
-                .is_none_or(|steer| steer.view.ended.is_none())
+                .ui_state
+                .get("run_steer")
+                .and_then(|s| s.get("ended"))
+                .is_none_or(serde_json::Value::is_null)
         {
-            mount(transcript_page::FOOTER);
+            mount(native_slots::widgets::TRANSCRIPT_FOOTER_SLOT);
         }
         if self
             .mcp_editor
@@ -1192,61 +946,56 @@ impl Input {
         }
         mount_if!(mount, self;
             some: [
-                setup_ready => setup_ready::TASK,
-                repository_rows => repository_rows::ADD,
-                model_accounts => models_page::ACCOUNTS,
-                workspace_move => workspace_move::COMMIT_TITLE_SLOT,
+                model_accounts => ui_state::models::models_page::ACCOUNTS,
+                setup_provider_slot => native_slots::setup::SLOT,
                 agents_needs_you => agents_overview::SLOT,
             ],
             view_flag: [
-                inbox.has_plugin_rows => inbox_list::PLUGIN_ROWS,
-                issues_board.has_moves => issues_board::MOVES_SLOT,
-                issue_triage.has_reason_slot => issue_triage::REASON_SLOT,
-                new_run.has_composer_slot => new_run::COMPOSER_SLOT,
-                inspector.has_panel_body => inspector::PANEL_SLOT,
-                phones_management.has_pairing_slot => phones_management::PAIRING_SLOT,
-                openrouter_account.has_signin_slot => openrouter_account::SIGNIN_SLOT,
-                google_account.has_signin_slot => google_account::SIGNIN_SLOT,
-                chatgpt_account.has_signin_slot => chatgpt_account::SIGNIN_SLOT,
+                inbox_slot.has_plugin_rows => native_slots::inbox_list::PLUGIN_ROWS,
+                issues_board_slot.has_moves => native_slots::issues_board::MOVES_SLOT,
+                inspector_slot.has_panel_body => native_slots::inspector::PANEL_SLOT,
+                phones_pairing_slot.has_pairing_slot => native_slots::phones_management::PAIRING_SLOT,
+                openrouter_slot.has_signin_slot => ui_state::models::openrouter_account::SIGNIN_SLOT,
+                google_slot.has_signin_slot => ui_state::models::google_account::SIGNIN_SLOT,
+                chatgpt_slot.has_signin_slot => ui_state::models::chatgpt_account::SIGNIN_SLOT,
                 direnv_contributions.has_review_slot => direnv_contributions::REVIEW_SLOT,
             ],
             pred: [
-                settings => settings::Page::native_child => settings::SLOT,
-                setup => setup::Snapshot::has_provider => setup::SLOT,
-                pair_flow => |flow| flow.has_native_controls => pair_flow::CONTROLS,
-                beads_page => |bp| bp.view.can_import && !bp.view.offline => beads_page::INPUT_SLOT,
-                decide_settings => |d| d.has_key_slot => decide_settings::SLOT,
-                agent_keys => |k| k.has_entry_slot => agent_keys::SLOT,
+                settings_slot => native_slots::settings::Page::native_child => native_slots::settings::SLOT,
                 plugin_details => plugin_details::PluginDetails::has_settings_slot => plugin_details::SETTINGS_SLOT,
-                run_chrome => |rh| rh.has_run() => run_header::BANNERS_SLOT,
             ],
         );
-        if let Some(draft) = &self.review_draft {
-            mounts.extend(draft.mounts(&mut slot_mounts.review_draft));
-        }
+        mounts.extend(
+            slot_mounts
+                .review_draft
+                .mounts_from_state(self.ui_state.get("review_draft")),
+        );
         if let Some(notices) = &self.agents_notices {
             mounts.extend(notices.mounts(&mut slot_mounts.agents_notices));
         }
         mounts.extend(
             slot_mounts
                 .transcript_text
-                .sync_mounts(self.transcript_text.as_ref()),
+                .sync_mounts(self.transcript_text_slot.as_ref()),
         );
         slot_mounts
             .transcript_tools
-            .sync_slots(self.transcript_tools.as_ref());
+            .sync_slots(self.transcript_tools_slot.as_ref());
         mounts.extend(slot_mounts.transcript_tools.slot_mounts());
         slot_mounts
             .tool_output
-            .sync_slots(self.tool_output.as_ref());
+            .sync_slots(self.tool_output_slot.as_ref());
         mounts.extend(slot_mounts.tool_output.slot_mounts());
         slot_mounts
             .tool_artifacts
-            .sync_slots(self.tool_artifacts.as_ref());
+            .sync_slots(self.tool_artifacts_slot.as_ref());
         mounts.extend(slot_mounts.tool_artifacts.slot_mounts());
-        mounts
-            .extend(slot_mounts.vcs_cards.mounts_for(self.vcs_cards.as_ref()));
-        if let Some(landed) = &self.vcs_landed {
+        mounts.extend(
+            slot_mounts
+                .vcs_cards
+                .mounts_for(self.vcs_cards_slot.as_ref()),
+        );
+        if let Some(landed) = &self.vcs_landed_slot {
             mounts.extend(landed.mounts(&mut slot_mounts.vcs_landed));
         }
         mounts
@@ -1264,32 +1013,17 @@ impl Input {
         });
         insert_props!(&mut props, self;
             view: [
-                issues_board, beads_page, issue_detail, issue_triage,
-                inspector, workspace_rail, workspace_diff,
-                workspace_conflicts, workspace_move, workspace_extract,
-                workspace_discard, review_status, review_draft, review_merge,
-                review_open, compare_forks, phones_management,
-                openrouter_account, google_account, chatgpt_account,
-                composer_submit, new_run, run_steer, transcript_text,
-                transcript_tools, run_fork, outputs_read, outputs_destination,
                 direnv_contributions, direnv_settings, mcp_editor, mcp_actions,
                 agents_overview, agents_notices, agent_panel, agent_wakes,
-                agent_settings, plugin_details, plugin_chats,
-                mcp_contributions, tool_output, tool_artifacts, vcs_cards,
-                vcs_landed, codemode_card, active_work,
-                search, inbox, inbox_preview, setup, settings,
+                agent_settings, plugin_details, mcp_contributions,
+                search,
             ],
             direct: [
-                issues_graph, run_header, decide_settings, agent_keys, history,
+                issues_graph, run_header,
                 workspace_repositories, workspace_terminal, mcp_summary,
-                phone_list, repository_add, repository_rows, models_page,
-                pair_flow, setup_ready, setup_repos, plugin_directory,
-                phone_drawer, phone_navigation, sidebar, agent_form,
+                agent_form,
             ],
-            field: [
-                run_chrome => chrome,
-                transcript_page => page,
-            ],
+            field: [],
         );
         if self.native_diff.is_some() {
             props["native_diff"] =
@@ -1327,20 +1061,16 @@ pub(crate) struct Live {
     input: Option<Input>,
     native_diff: Option<native_diff::Mounted>,
     mounts: SliceMounts,
-    outputs_read_state: outputs_read::OutputsReadState,
     expanded_plugin_tests: BTreeSet<String>,
-    workspace_extract: workspace_extract::Tracker,
-    compare_drop_confirm: compare_forks::PendingDropConfirm,
-    openrouter_signin: Arc<Mutex<openrouter_account::Tracker>>,
-    google_signin: Arc<Mutex<google_account::Tracker>>,
-    chatgpt_signin: Arc<Mutex<chatgpt_account::Tracker>>,
-    decide_key_entry: Arc<Mutex<decide_settings::KeyEntryState>>,
-    agent_keys_entry: Arc<Mutex<agent_keys::KeyEntryState>>,
+    openrouter_signin:
+        Arc<Mutex<ui_state::models::openrouter_account::Tracker>>,
+    google_signin: Arc<Mutex<ui_state::models::google_account::Tracker>>,
+    chatgpt_signin: Arc<Mutex<ui_state::models::chatgpt_account::Tracker>>,
+    decide_key_entry:
+        Arc<Mutex<ui_state::models::decide_settings::KeyEntryState>>,
+    agent_keys_entry: Arc<Mutex<ui_state::models::agent_keys::KeyEntryState>>,
     navigation_scroll: BTreeMap<&'static str, Arc<Mutex<f32>>>,
-    transcript_scroll: Arc<Mutex<transcript_page::ScrollState>>,
-    transcript_selected: Option<(heiko_agent::tool::RunId, String)>,
-    inspector_selected: Option<(heiko_agent::tool::RunId, String)>,
-    review_selected_repo: Option<(heiko_agent::tool::RunId, String)>,
+    transcript_scroll: Arc<Mutex<native_slots::widgets::TranscriptScrollState>>,
     history_selected: Option<(Option<String>, String)>,
     rendered: Option<Rendered>,
     failure: Option<String>,
@@ -1353,7 +1083,7 @@ pub(crate) struct Live {
     viewports: BTreeMap<NodeKey, VirtualViewport>,
     viewport_changed: bool,
     search_selected: Option<String>,
-    slash_cursor: composer_slash::SlashCursor,
+    slash_cursor: native_slots::composer_slash::SlashCursor,
     settings: Option<scoped_plugin::Mounted>,
     setup_provider: Option<scoped_plugin::Mounted>,
     inbox_preview_plugin: Option<scoped_plugin::Mounted>,
@@ -1386,35 +1116,29 @@ impl Live {
             input: None,
             native_diff: None,
             mounts: SliceMounts::default(),
-            outputs_read_state: outputs_read::OutputsReadState::default(),
             expanded_plugin_tests: BTreeSet::new(),
-            workspace_extract: workspace_extract::Tracker::default(),
-            compare_drop_confirm: compare_forks::PendingDropConfirm::default(),
             openrouter_signin: Arc::new(Mutex::new(
-                openrouter_account::Tracker::default(),
+                ui_state::models::openrouter_account::Tracker::default(),
             )),
             google_signin: Arc::new(Mutex::new(
-                google_account::Tracker::default(),
+                ui_state::models::google_account::Tracker::default(),
             )),
             chatgpt_signin: Arc::new(Mutex::new(
-                chatgpt_account::Tracker::default(),
+                ui_state::models::chatgpt_account::Tracker::default(),
             )),
             decide_key_entry: Arc::new(Mutex::new(
-                decide_settings::KeyEntryState::default(),
+                ui_state::models::decide_settings::KeyEntryState::default(),
             )),
             agent_keys_entry: Arc::new(Mutex::new(
-                agent_keys::KeyEntryState::default(),
+                ui_state::models::agent_keys::KeyEntryState::default(),
             )),
             navigation_scroll: NAVIGATION_LISTS
                 .into_iter()
                 .map(|key| (key, Arc::new(Mutex::new(0.0))))
                 .collect(),
             transcript_scroll: Arc::new(Mutex::new(
-                transcript_page::ScrollState::default(),
+                native_slots::widgets::TranscriptScrollState::default(),
             )),
-            transcript_selected: None,
-            inspector_selected: None,
-            review_selected_repo: None,
             history_selected: None,
             rendered: None,
             failure: None,
@@ -1427,7 +1151,7 @@ impl Live {
             viewports: BTreeMap::new(),
             viewport_changed: false,
             search_selected: None,
-            slash_cursor: composer_slash::SlashCursor::default(),
+            slash_cursor: native_slots::composer_slash::SlashCursor::default(),
             settings: None,
             setup_provider: None,
             inbox_preview_plugin: None,
@@ -1463,84 +1187,35 @@ impl Live {
             let current_run = state.with_workspace(|ws| {
                 ws.route().run().map(|id| id.0.to_string())
             });
-            let (follow_tail, switched_run) = {
+            let switched_run = {
                 let mut scroll = current
                     .transcript_scroll
                     .lock()
                     .expect("transcript scroll");
                 let switched = scroll.run != current_run;
                 if switched {
-                    *scroll = transcript_page::ScrollState {
+                    *scroll = native_slots::widgets::TranscriptScrollState {
                         run: current_run.clone(),
                         offset: 0.0,
                         follow_tail: true,
                         pending_jump_tail: false,
                     };
                 }
-                (scroll.follow_tail, switched)
+                switched
             };
             if switched_run {
-                current
-                    .viewports
-                    .remove(&NodeKey(transcript_page::LIST.to_owned()));
-                let run_ref = current_run.as_deref();
-                if run_ref
-                    != current
-                        .transcript_selected
-                        .as_ref()
-                        .map(|(id, _)| id.0.as_ref())
-                {
-                    current.transcript_selected = None;
-                }
-                if run_ref
-                    != current
-                        .inspector_selected
-                        .as_ref()
-                        .map(|(id, _)| id.0.as_ref())
-                {
-                    current.inspector_selected = None;
-                    current.inspector_panel = None;
-                }
-                if run_ref
-                    != current
-                        .review_selected_repo
-                        .as_ref()
-                        .map(|(id, _)| id.0.as_ref())
-                {
-                    current.review_selected_repo = None;
-                }
+                current.viewports.remove(&NodeKey(
+                    native_slots::widgets::TRANSCRIPT_LIST_KEY.to_owned(),
+                ));
+                current.inspector_panel = None;
             }
             let ctx = CaptureContext {
-                transcript_follow_tail: follow_tail,
-                transcript_selected: state
-                    .transcript_selected
-                    .as_ref()
-                    .or(current.transcript_selected.as_ref())
-                    .map(|(run, item)| (run, item.as_str())),
                 inspector_drawer_open: current
                     .overlays
-                    .contains(inspector::DRAWER),
-                inspector_selected: state
-                    .inspector_selected
-                    .as_ref()
-                    .or(current.inspector_selected.as_ref())
-                    .map(|(run, section)| (run, section.as_str())),
-                review_selected_repo: current
-                    .review_selected_repo
-                    .as_ref()
-                    .map(|(run, repo)| (run, repo.as_str())),
-                history_selected: current
-                    .history_selected
-                    .as_ref()
-                    .map(|(proj, run)| (proj.as_deref(), run.as_str())),
-                workspace_extract: &current.workspace_extract,
-                compare_drop_confirm: &current.compare_drop_confirm,
+                    .contains(native_slots::inspector::DRAWER),
                 openrouter_signin: &current.openrouter_signin,
                 google_signin: &current.google_signin,
                 chatgpt_signin: &current.chatgpt_signin,
-                decide_key_entry: Some(&current.decide_key_entry),
-                agent_keys_entry: Some(&current.agent_keys_entry),
-                outputs_read_state: Some(&current.outputs_read_state),
                 expanded_plugin_tests: &current.expanded_plugin_tests,
             };
             let input = Input::capture_with_transcript(
@@ -1583,7 +1258,8 @@ impl Live {
             }
             if changed_project {
                 self.history_selected = None;
-                self.slash_cursor = composer_slash::SlashCursor::default();
+                self.slash_cursor =
+                    native_slots::composer_slash::SlashCursor::default();
                 for scroll in self.navigation_scroll.values_mut() {
                     *scroll = Arc::new(Mutex::new(0.0));
                 }
@@ -1662,13 +1338,13 @@ impl Live {
         reconcile_slot!(
             self,
             state,
-            settings::SLOT,
+            native_slots::settings::SLOT,
             settings,
-            self.input.as_ref().and_then(|i| i.settings.as_ref()),
-            |page: &settings::Page, m| page.matches(m),
-            |page: &settings::Page, s, inst| page.mount(s, inst)
+            self.input.as_ref().and_then(|i| i.settings_slot.as_ref()),
+            |page: &native_slots::settings::Page, m| page.matches(m),
+            |page: &native_slots::settings::Page, s, inst| page.mount(s, inst)
         );
-        if self.has_native_slot(models_page::ACCOUNTS)
+        if self.has_native_slot(ui_state::models::models_page::ACCOUNTS)
             && let Some(accounts) =
                 self.input.as_ref().and_then(|i| i.model_accounts.as_ref())
         {
@@ -1683,20 +1359,24 @@ impl Live {
         reconcile_slot!(
             self,
             state,
-            setup::SLOT,
+            native_slots::setup::SLOT,
             setup_provider,
-            self.input.as_ref().and_then(|i| i.setup.as_ref()),
-            |setup: &setup::Snapshot, m| setup.matches(m),
-            |setup: &setup::Snapshot, s, inst| setup.mount(s, inst)
+            self.input
+                .as_ref()
+                .and_then(|i| i.setup_provider_slot.as_ref()),
+            |setup: &native_slots::setup::SetupProviderSlot, m| setup
+                .matches(m),
+            |setup: &native_slots::setup::SetupProviderSlot, s, inst| setup
+                .mount(s, inst)
         );
         reconcile_slot!(
             self,
             state,
-            inbox_preview::BODY,
+            native_slots::inbox_preview::BODY,
             inbox_preview_plugin,
             self.input
                 .as_ref()
-                .and_then(|i| i.inbox_preview.as_ref())
+                .and_then(|i| i.inbox_preview_slot.as_ref())
                 .and_then(|p| p.plugin()),
             |(owner, scope): (&'static str, &scoped_plugin::Scope),
              m: &scoped_plugin::Mounted| m.matches(scope, owner),
@@ -1706,7 +1386,7 @@ impl Live {
                     scope.clone(),
                     owner,
                     inst,
-                    inbox_preview::FETCH_PREFIX,
+                    native_slots::inbox_preview::FETCH_PREFIX,
                 )
             }
         );
@@ -1737,16 +1417,18 @@ impl Live {
         reconcile_slot!(
             self,
             state,
-            inspector::PANEL_SLOT,
+            native_slots::inspector::PANEL_SLOT,
             inspector_panel,
             self.input
                 .as_ref()
-                .and_then(|i| i.inspector.as_ref())
+                .and_then(|i| i.inspector_slot.as_ref())
                 .filter(|insp| {
                     insp.view.open
                         && (insp.view.placement
-                            == heiko_ui_client::inspector::Placement::Pane
-                            || self.overlays.contains(inspector::DRAWER))
+                            == native_slots::inspector::Placement::Pane
+                            || self
+                                .overlays
+                                .contains(native_slots::inspector::DRAWER))
                 })
                 .and_then(|insp| insp.panel_mount_spec()),
             |(id, owner, scope),
@@ -1765,7 +1447,7 @@ impl Live {
                     scope.clone(),
                     owner,
                     inst,
-                    inspector::FETCH_PREFIX,
+                    native_slots::inspector::FETCH_PREFIX,
                 )
                 .map(|m| (id.to_owned(), m))
             }
@@ -1778,13 +1460,15 @@ impl Live {
         self.mounts.transcript_text.reconcile_plugins(
             state,
             self.installation,
-            self.input.as_ref().and_then(|i| i.transcript_text.as_ref()),
+            self.input
+                .as_ref()
+                .and_then(|i| i.transcript_text_slot.as_ref()),
             &rendered_mounts,
         );
         if let Some(tools) = self
             .input
             .as_ref()
-            .and_then(|i| i.transcript_tools.as_ref())
+            .and_then(|i| i.transcript_tools_slot.as_ref())
         {
             tools.reconcile(
                 state,
@@ -1818,10 +1502,8 @@ impl Live {
             props["search"]["selected"] =
                 serde_json::Value::String(selected.clone());
         }
-        if input.phone_navigation.is_some() {
-            let drawer_open = self.overlays.contains(DRAWER);
-            props["phone_navigation"]["drawer_open"] =
-                serde_json::Value::Bool(drawer_open);
+        if input.ui_state.contains_key("phone_navigation") {
+            let drawer_open = self.overlays.contains(PHONE_DRAWER);
             if let Some(phone) = props["state"].get_mut("phone_navigation") {
                 phone["drawer_open"] = serde_json::Value::Bool(drawer_open);
             }
@@ -1868,7 +1550,7 @@ impl Live {
                 "setup, pairing, models, and repository routes cannot fall back to the legacy body",
             ),
             Route::Plugin { address }
-                if input.phone_navigation.is_none()
+                if !input.ui_state.contains_key("phone_navigation")
                     && address.package.as_str() == "heiko-phones"
                     && address.page.as_str() == "phones" =>
             {
@@ -1928,7 +1610,11 @@ impl Live {
                     self.root.validation_summary(),
                 ));
             }
-            if self.mounts.native.contains_any(&frame, &[settings::SLOT]) {
+            if self
+                .mounts
+                .native
+                .contains_any(&frame, &[native_slots::settings::SLOT])
+            {
                 return Err(format!(
                     "{} · the legacy body already owns this settings page",
                     self.root.validation_summary()
@@ -1946,21 +1632,20 @@ impl Live {
                 ));
             }
         }
-        if input.pair_flow.is_some()
-            && !self
-                .mounts
-                .native
-                .contains_any(&frame, &[pair_flow::CONTROLS])
+        if input.ui_state.contains_key("pair_flow")
+            && !self.mounts.native.contains_any(
+                &frame,
+                &[native_slots::widgets::PAIR_FLOW_CONTROLS_SLOT],
+            )
             && !frame.targets.values().any(|effect| {
-                matches!(effect, Effect::PairFlow(_))
-                    || matches!(
-                        effect,
-                        Effect::Dispatch(value)
-                            if value
-                                .get("kind")
-                                .and_then(serde_json::Value::as_str)
-                                .is_some_and(|k| k.starts_with("pair_flow_"))
-                    )
+                matches!(
+                    effect,
+                    Effect::Dispatch(value)
+                        if value
+                            .get("kind")
+                            .and_then(serde_json::Value::as_str)
+                            .is_some_and(|k| k.starts_with("pair_flow_"))
+                )
             })
         {
             return Err(format!(
@@ -2109,7 +1794,7 @@ impl Live {
         let editing = state.client_editors.has_focused_editor();
         let remember_sidebar_scroll =
             |key: &NodeKey, list: &VirtualList, view: El| {
-                if key.0 == transcript_page::LIST {
+                if key.0 == native_slots::widgets::TRANSCRIPT_LIST_KEY {
                     let scroll = Arc::clone(&self.transcript_scroll);
                     let (follow_tail, offset, pending_jump) = {
                         let mut guard =
@@ -2122,8 +1807,10 @@ impl Live {
                     let anchor_index = self
                         .input
                         .as_ref()
-                        .and_then(|input| input.transcript_page.as_ref())
-                        .and_then(|page| page.page.anchor_index);
+                        .and_then(|input| input.ui_state.get("transcript_page"))
+                        .and_then(|page| page.get("anchor_index"))
+                        .and_then(serde_json::Value::as_u64)
+                        .map(|n| n as usize);
                     let restore = if follow_tail {
                         None
                     } else if let Some(first) = anchor_index {
@@ -2165,38 +1852,45 @@ impl Live {
                 else {
                     return view;
                 };
-                let first = self
-                    .input
-                    .as_ref()
-                    .and_then(|input| match key.0.as_str() {
-                        sidebar::KEY => input
-                            .sidebar
-                            .as_ref()
-                            .and_then(|list| list.anchor_index),
-                        sidebar::DRAWER_KEY => input
-                            .phone_drawer
-                            .as_ref()
-                            .and_then(|list| list.anchor_index),
-                        repository_rows::LIST => input
-                            .repository_rows
-                            .as_ref()
-                            .and_then(|list| list.anchor_index),
-                        history::LIST => input
-                            .history
-                            .as_ref()
-                            .and_then(|list| list.anchor_index),
-                        _ => input
-                            .phone_list
-                            .as_ref()
-                            .and_then(|list| list.page.anchor_index),
-                    })
-                    .or_else(|| {
-                        self.viewports.get(key).map(|viewport| viewport.start)
-                    });
+                let anchor_index = |state_key: &str| {
+                    self.input
+                        .as_ref()
+                        .and_then(|input| input.ui_state.get(state_key))
+                        .and_then(|v| v.get("anchor_index"))
+                        .and_then(serde_json::Value::as_u64)
+                        .map(|n| n as usize)
+                };
+                let first = match key.0.as_str() {
+                    native_slots::widgets::SIDEBAR_LIST_KEY => {
+                        anchor_index("sidebar")
+                    }
+                    native_slots::widgets::SIDEBAR_DRAWER_KEY => {
+                        anchor_index("phone_drawer")
+                    }
+                    ui_state::setup_helpers::REPO_LIST => {
+                        anchor_index("repository_rows")
+                    }
+                    native_slots::widgets::HISTORY_LIST_KEY => {
+                        anchor_index("history")
+                    }
+                    _ => self
+                        .input
+                        .as_ref()
+                        .and_then(|input| input.ui_state.get("phone_list"))
+                        .and_then(|v| v.get("page"))
+                        .and_then(|v| v.get("anchor_index"))
+                        .and_then(serde_json::Value::as_u64)
+                        .map(|n| n as usize),
+                }
+                .or_else(|| {
+                    self.viewports.get(key).map(|viewport| viewport.start)
+                });
                 let height = f32::from(list.row_height);
                 let offset = *scroll.lock().expect("list scroll");
-                let repository_list = key.0 == repository_rows::LIST;
-                let history_list = key.0 == history::LIST;
+                let repository_list =
+                    key.0 == ui_state::setup_helpers::REPO_LIST;
+                let history_list =
+                    key.0 == native_slots::widgets::HISTORY_LIST_KEY;
                 let restore = first.map_or_else(
                     || {
                         if repository_list || history_list {
@@ -2258,12 +1952,16 @@ impl Live {
                         viewport.anchor.clone_from(&previous.anchor);
                         viewport.revision.clone_from(&previous.revision);
                     }
-                    if key.0 == transcript_page::LIST
+                    if key.0 == native_slots::widgets::TRANSCRIPT_LIST_KEY
                         && let Some(count) = live
                             .input
                             .as_ref()
-                            .and_then(|input| input.transcript_page.as_ref())
-                            .map(|page| page.page.count)
+                            .and_then(|input| {
+                                input.ui_state.get("transcript_page")
+                            })
+                            .and_then(|page| page.get("count"))
+                            .and_then(serde_json::Value::as_u64)
+                            .map(|n| n as usize)
                         && count > 0
                     {
                         let mut scroll = live
@@ -2349,26 +2047,29 @@ impl Live {
                                         ),
                                 )
                             }
-                            sidebar::BRAND => Some(super::sidebar_brand(
-                                frame.titlebar_inset,
-                                frame.theme,
-                            )),
-                            sidebar::PICKER => Some(super::project_selector(
-                                state,
-                                "",
-                                frame.theme,
-                            )),
-                            plugin_directory::RELEASES => None,
-                            repository_rows::ADD => {
-                                Some(repository_add::repository_add_actions(
-                                    state,
-                                    frame.layout,
+                            native_slots::widgets::SIDEBAR_BRAND_SLOT => {
+                                Some(super::sidebar_brand(
+                                    frame.titlebar_inset,
                                     frame.theme,
                                 ))
                             }
-                            transcript_page::FOOTER => {
+                            native_slots::widgets::SIDEBAR_PICKER_SLOT => {
+                                Some(super::project_selector(
+                                    state,
+                                    "",
+                                    frame.theme,
+                                ))
+                            }
+                            ui_state::setup_helpers::REPO_ADD_SLOT => Some(
+                                ui_state::setup_helpers::repository_add_actions(
+                                    state,
+                                    frame.layout,
+                                    frame.theme,
+                                ),
+                            ),
+                            native_slots::widgets::TRANSCRIPT_FOOTER_SLOT => {
                                 let run_id =
-                                    &input?.transcript_page.as_ref()?.run_id;
+                                    input?.selected_run_id.as_ref()?;
                                 crate::composer::workspace_run_footer(
                                     state,
                                     run_id,
@@ -2376,31 +2077,35 @@ impl Live {
                                     frame.theme,
                                 )
                             }
-                            inspector::PANEL_SLOT => {
+                            native_slots::inspector::PANEL_SLOT => {
                                 let (_, mounted) =
                                     self.inspector_panel.as_ref()?;
-                                input?.inspector.as_ref()?.draw_panel(
+                                input?.inspector_slot.as_ref()?.draw_panel(
                                     state,
                                     &child_frame,
                                     mounted,
                                 )
                             }
-                            workspace_move::COMMIT_TITLE_SLOT => {
-                                Some(workspace_move::draw_commit_title(
+                            native_slots::widgets::WORKSPACE_COMMIT_TITLE_SLOT => {
+                                Some(native_slots::widgets::draw_commit_title(
                                     state,
                                     frame.theme,
                                 ))
                             }
-                            decide_settings::SLOT => decide_settings::draw(
-                                state,
-                                &child_frame,
-                                &self.decide_key_entry,
-                            ),
-                            agent_keys::SLOT => agent_keys::draw(
-                                state,
-                                &child_frame,
-                                &self.agent_keys_entry,
-                            ),
+                            ui_state::models::decide_settings::SLOT => {
+                                ui_state::models::decide_settings::draw(
+                                    state,
+                                    &child_frame,
+                                    &self.decide_key_entry,
+                                )
+                            }
+                            ui_state::models::agent_keys::SLOT => {
+                                ui_state::models::agent_keys::draw(
+                                    state,
+                                    &child_frame,
+                                    &self.agent_keys_entry,
+                                )
+                            }
                             mcp_editor::NAME_SLOT => {
                                 input?.mcp_editor.as_ref().map(|editor| {
                                     mcp_editor::draw_name_input(
@@ -2419,36 +2124,65 @@ impl Live {
                                     )
                                 })
                             }
-                            beads_page::INPUT_SLOT => {
-                                input?.beads_page.as_ref().map(|bp| {
-                                    beads_page::draw_import_input(
+                            native_slots::widgets::BEADS_INPUT_SLOT => {
+                                let project = input?
+                                    .ui_state
+                                    .get("beads_page")
+                                    .and_then(|v| v.get("project"))
+                                    .and_then(serde_json::Value::as_str)?;
+                                Some(
+                                    native_slots::widgets::draw_beads_import_input(
                                         state,
-                                        &bp.view.project,
+                                        project,
                                         frame.theme,
-                                    )
-                                })
+                                    ),
+                                )
                             }
-                            inbox_preview::REPLY => {
-                                let preview = input?.inbox_preview.as_ref()?;
+                            native_slots::widgets::ISSUE_TRIAGE_REASON_SLOT => {
+                                let triage =
+                                    input?.ui_state.get("issue_triage")?;
+                                let project = triage
+                                    .get("project")
+                                    .and_then(serde_json::Value::as_str)?;
+                                let issue_id = triage
+                                    .get("issue")
+                                    .and_then(serde_json::Value::as_str)?;
+                                Some(
+                                    native_slots::widgets::draw_issue_triage_reason_input(
+                                        state,
+                                        project,
+                                        issue_id,
+                                        frame.theme,
+                                    ),
+                                )
+                            }
+                            native_slots::widgets::NEW_RUN_COMPOSER_SLOT => {
+                                native_slots::widgets::draw_new_run_composer(
+                                    state,
+                                    frame.layout,
+                                    frame.theme,
+                                    self.installation,
+                                )
+                            }
+                            native_slots::widgets::RUN_BANNERS_SLOT => {
+                                let run_id =
+                                    input?.selected_run_id.as_ref()?;
+                                native_slots::widgets::draw_run_banners(
+                                    state,
+                                    run_id,
+                                    frame.layout,
+                                )
+                            }
+                            native_slots::inbox_preview::REPLY => {
+                                let preview =
+                                    input?.inbox_preview_slot.as_ref()?;
                                 let permits = preview
                                     .reply_authority(self.installation)?;
-                                let revision = preview.view.revision.clone();
                                 let submit: crate::composer::ComposerSubmit =
-                                    Rc::new(move |state| {
-                                        let binding =
-                                            heiko_ui_client::inbox_preview::Binding {
-                                                action: heiko_ui_client::inbox_preview::Action::Send {},
-                                                revision: revision.clone(),
-                                            };
-                                        if let Some(live) =
-                                            inbox_preview::Preview::capture(
-                                                state,
-                                                state.is_compact(),
-                                            )
-                                            && live.admits(&binding)
-                                        {
-                                            live.apply(state, &binding);
-                                        }
+                                    Rc::new(|state| {
+                                        state.apply(
+                                            crate::ShellAction::SubmitPrompt,
+                                        );
                                     });
                                 Some(crate::composer::draw_inbox_reply(
                                     state,
@@ -2458,15 +2192,15 @@ impl Live {
                                     submit,
                                 ))
                             }
-                            inbox_list::PLUGIN_ROWS => {
-                                input?.inbox.as_ref().map(|page| {
+                            native_slots::inbox_list::PLUGIN_ROWS => {
+                                input?.inbox_slot.as_ref().map(|page| {
                                     page.draw_plugins(
                                         self.installation,
                                         frame.theme,
                                     )
                                 })
                             }
-                            models_page::ACCOUNTS => {
+                            ui_state::models::models_page::ACCOUNTS => {
                                 let accounts =
                                     input?.model_accounts.as_ref()?;
                                 Some(accounts.draw(
@@ -2475,10 +2209,13 @@ impl Live {
                                     &self.model_accounts,
                                 ))
                             }
-                            pair_flow::CONTROLS => {
-                                pair_flow::draw(state, &child_frame)
+                            native_slots::widgets::PAIR_FLOW_CONTROLS_SLOT => {
+                                native_slots::widgets::draw_pair_flow(
+                                    state,
+                                    &child_frame,
+                                )
                             }
-                            setup_ready::TASK => {
+                            native_slots::widgets::SETUP_READY_TASK_SLOT => {
                                 let window = Arc::downgrade(&controller);
                                 let owner = current.mount;
                                 Some(crate::setup_controls::first_task_field(
@@ -2498,51 +2235,49 @@ impl Live {
                                     },
                                 ))
                             }
-                            setup_repos::NAME => {
+                            native_slots::widgets::SETUP_REPOS_NAME_SLOT => {
                                 Some(crate::setup_controls::setup_project_name(
                                     state,
                                     frame.theme,
                                 ))
                             }
-                            setup_repos::FILTER => {
+                            native_slots::widgets::SETUP_REPOS_FILTER_SLOT => {
                                 Some(crate::setup_controls::setup_repo_filter(
                                     state,
                                     frame.theme,
                                 ))
                             }
-                            setup::SLOT => input?.setup.as_ref()?.draw(
-                                state,
-                                &child_frame,
-                                self.setup_provider.as_ref()?,
-                            ),
+                            native_slots::setup::SLOT => {
+                                input?.setup_provider_slot.as_ref()?.draw(
+                                    state,
+                                    &child_frame,
+                                    self.setup_provider.as_ref()?,
+                                )
+                            }
                             _ => draw_input_slot!(
-                                phones_management::PAIRING_SLOT => phones_management.draw(state, &child_frame),
-                                openrouter_account::SIGNIN_SLOT => openrouter_account.draw(state, &child_frame, &self.openrouter_signin),
-                                google_account::SIGNIN_SLOT => google_account.draw(state, &child_frame, &self.google_signin),
-                                chatgpt_account::SIGNIN_SLOT => chatgpt_account.draw(state, &child_frame, &self.chatgpt_signin),
+                                native_slots::phones_management::PAIRING_SLOT => phones_pairing_slot.draw(state, &child_frame),
+                                ui_state::models::openrouter_account::SIGNIN_SLOT => openrouter_slot.draw(state, &child_frame, &self.openrouter_signin),
+                                ui_state::models::google_account::SIGNIN_SLOT => google_slot.draw(state, &child_frame, &self.google_signin),
+                                ui_state::models::chatgpt_account::SIGNIN_SLOT => chatgpt_slot.draw(state, &child_frame, &self.chatgpt_signin),
                                 agents_overview::SLOT => agents_needs_you.draw(state, &child_frame, self.agents_needs_you.as_ref()),
                                 plugin_details::SETTINGS_SLOT => plugin_details.draw_settings(state, &child_frame, self.plugin_details_settings.as_ref()),
                                 direnv_contributions::REVIEW_SLOT => direnv_contributions.draw_review(frame.theme),
-                                new_run::COMPOSER_SLOT => new_run.draw_composer(state, frame.layout, frame.theme, self.installation),
-                                issue_detail::TRIAGE_SLOT => issue_detail.draw_triage(frame.theme),
-                                issue_triage::REASON_SLOT => issue_triage.draw_reason_input(state, frame.theme),
-                                inbox_preview::BODY => inbox_preview.draw_body(state, &child_frame, self.inbox_preview_plugin.as_ref()),
-                                issues_board::MOVES_SLOT => issues_board.draw_moves(frame.theme),
-                                settings::SLOT => settings.draw(state, &child_frame, self.settings.as_ref()),
-                                run_header::BANNERS_SLOT => run_chrome.draw_banners(state, frame.layout),
+                                native_slots::issue_detail::TRIAGE_SLOT => issue_detail_slot.draw_triage(frame.theme),
+                                native_slots::inbox_preview::BODY => inbox_preview_slot.draw_body(state, &child_frame, self.inbox_preview_plugin.as_ref()),
+                                native_slots::issues_board::MOVES_SLOT => issues_board_slot.draw_moves(frame.theme),
+                                native_slots::settings::SLOT => settings_slot.draw(state, &child_frame, self.settings.as_ref()),
                             ),
                         };
                     }
-                    if let Some(el) = input
-                        .and_then(|i| i.review_draft.as_ref())
-                        .and_then(|d| {
-                            self.mounts.review_draft.draw_mount(
-                                *mount,
-                                d,
-                                state,
-                                frame.theme,
-                            )
-                        })
+                    if let Some(el) = self
+                        .mounts
+                        .review_draft
+                        .draw_mount(
+                            *mount,
+                            input.and_then(|i| i.ui_state.get("review_draft")),
+                            state,
+                            frame.theme,
+                        )
                         .or_else(|| {
                             input
                                 .and_then(|i| i.agents_notices.as_ref())
@@ -2560,7 +2295,7 @@ impl Live {
                                 .mounts
                                 .transcript_text
                                 .slot_name(*mount)?;
-                            input?.transcript_text.as_ref()?.draw_slot(
+                            input?.transcript_text_slot.as_ref()?.draw_slot(
                                 slot,
                                 state,
                                 &child_frame,
@@ -2569,7 +2304,7 @@ impl Live {
                             )
                         })
                         .or_else(|| {
-                            input?.transcript_tools.as_ref()?.draw_mount(
+                            input?.transcript_tools_slot.as_ref()?.draw_mount(
                                 state,
                                 &child_frame,
                                 &self.mounts.transcript_tools,
@@ -2577,7 +2312,7 @@ impl Live {
                             )
                         })
                         .or_else(|| {
-                            input?.tool_output.as_ref()?.draw_mount(
+                            input?.tool_output_slot.as_ref()?.draw_mount(
                                 &child_frame,
                                 &self.mounts.tool_output,
                                 *mount,
@@ -2585,31 +2320,31 @@ impl Live {
                         })
                         .or_else(|| {
                             input?
-                                .tool_artifacts
+                                .tool_artifacts_slot
                                 .as_ref()?
                                 .draw_mount(*mount, &self.mounts.tool_artifacts)
                         })
                         .or_else(|| {
-                            input.and_then(|i| i.vcs_cards.as_ref()).and_then(
-                                |v| {
+                            input
+                                .and_then(|i| i.vcs_cards_slot.as_ref())
+                                .and_then(|v| {
                                     self.mounts.vcs_cards.draw_mount(
                                         *mount,
                                         v,
                                         frame.theme,
                                     )
-                                },
-                            )
+                                })
                         })
                         .or_else(|| {
-                            input.and_then(|i| i.vcs_landed.as_ref()).and_then(
-                                |l| {
+                            input
+                                .and_then(|i| i.vcs_landed_slot.as_ref())
+                                .and_then(|l| {
                                     self.mounts.vcs_landed.draw_mount(
                                         *mount,
                                         l,
                                         frame.theme,
                                     )
-                                },
-                            )
+                                })
                         })
                     {
                         return Some(el);
@@ -2699,7 +2434,8 @@ impl Live {
                     },
                 );
             if self.input.as_ref().is_some_and(|input| {
-                input.setup.is_some() || input.pair_flow.is_some()
+                input.ui_state.contains_key("setup")
+                    || input.ui_state.contains_key("pair_flow")
             }) {
                 view = view.pt(frame.titlebar_inset).px(sp(4.)).pb(sp(4.));
             }
@@ -3125,13 +2861,6 @@ impl Live {
         self.submit_unique_exposed(state, Some(owner), |effect| {
             matches!(
                 effect,
-                Effect::SetupReady(binding)
-                    if matches!(
-                        binding.action,
-                        heiko_ui_client::setup_ready::Action::Start {}
-                    )
-            ) || matches!(
-                effect,
                 Effect::Dispatch(value)
                     if value.get("kind").and_then(serde_json::Value::as_str)
                         == Some("setup_ready_start")
@@ -3213,15 +2942,8 @@ impl Live {
         macro_rules! dispatch_slice_effects {
             (
                 state: [$($sv:ident => $st:ty),* $(,)?],
-                compact: [$($cv:ident => $ct:ty),* $(,)?],
-                phone_layout: [$($pv:ident => $pt:ty),* $(,)?],
                 ws: [$($wv:ident => $wt:ty),* $(,)?],
-                ws_only: [$($wov:ident => $wot:ty),* $(,)?],
                 selected_run: [$($rv:ident => $rt:ty),* $(,)?],
-                oauth: [$($ov:ident => ($ot:ty, $of:ident, $ol:literal)),* $(,)?],
-                key_entry: [$($kv:ident => ($kt:ty, $kf:ident)),* $(,)?],
-                state_mut_field: [$($smv:ident => ($smt:ty, $smf:ident)),* $(,)?],
-                state_ref_field: [$($srv:ident => ($srt:ty, $srf:ident)),* $(,)?],
             ) => {
                 match &effect {
                     $(Effect::$sv(b) => {
@@ -3229,23 +2951,8 @@ impl Live {
                         self.activate_slice(&owner, &event, &effect, host, |h| h.admits(b), |_, h| discard(h.apply(state, b)));
                         return;
                     })*
-                    $(Effect::$cv(b) => {
-                        let host = <$ct>::capture(state, state.is_compact());
-                        self.activate_slice(&owner, &event, &effect, host, |h| h.admits(b), |_, h| discard(h.apply(state, b)));
-                        return;
-                    })*
-                    $(Effect::$pv(b) => {
-                        let host = <$pt>::capture(state, phone_layout(state));
-                        self.activate_slice(&owner, &event, &effect, host, |h| h.admits(b), |_, h| discard(h.apply(state, b)));
-                        return;
-                    })*
                     $(Effect::$wv(b) => {
                         let host = state.with_workspace(|ws| <$wt>::capture(state, ws));
-                        self.activate_slice(&owner, &event, &effect, host, |h| h.admits(b), |_, h| discard(h.apply(state, b)));
-                        return;
-                    })*
-                    $(Effect::$wov(b) => {
-                        let host = state.with_workspace(<$wot>::capture);
                         self.activate_slice(&owner, &event, &effect, host, |h| h.admits(b), |_, h| discard(h.apply(state, b)));
                         return;
                     })*
@@ -3257,208 +2964,29 @@ impl Live {
                         self.activate_slice(&owner, &event, &effect, host, |h| h.admits(b), |_, h| discard(h.apply(state, b)));
                         return;
                     })*
-                    $(Effect::$ov(b) => {
-                        let index = {
-                            let tracker = self.$of.lock().expect($ol);
-                            <$ot>::capture(state, &tracker)
-                        };
-                        let admitted = index.as_ref().is_some_and(|a| a.admits(state, b));
-                        self.activate_slice(&owner, &event, &effect, index, |_| admitted, |live, a| {
-                            let mut tracker = live.$of.lock().expect($ol);
-                            a.apply(state, &mut tracker, b);
-                        });
-                        return;
-                    })*
-                    $(Effect::$kv(b) => {
-                        let index = state.with_workspace(|ws| <$kt>::capture(state, ws, Some(&self.$kf)));
-                        self.activate_slice(&owner, &event, &effect, index, |h| h.admits(b), |live, h| h.apply(state, b, &live.$kf));
-                        return;
-                    })*
-                    $(Effect::$smv(b) => {
-                        let host = <$smt>::capture(state, &self.$smf);
-                        self.activate_slice(&owner, &event, &effect, host, |h| h.admits(b), |live, h| discard(h.apply(state, b, &mut live.$smf)));
-                        return;
-                    })*
-                    $(Effect::$srv(b) => {
-                        let host = <$srt>::capture(state, &self.$srf);
-                        self.activate_slice(&owner, &event, &effect, host, |h| h.admits(b), |live, h| discard(h.apply(state, b, &live.$srf)));
-                        return;
-                    })*
                     _ => {}
                 }
             };
         }
         dispatch_slice_effects!(
             state: [
-                IssuesBoard => issues_board::IssuesBoard,
-                IssueDetail => issue_detail::IssueDetail,
-                WorkspaceDiff => workspace_diff::WorkspaceDiff,
-                WorkspaceDiscard => workspace_discard::WorkspaceDiscard,
-                IssueTriage => issue_triage::IssueTriage,
-                BeadsPage => beads_page::BeadsPage,
-                NewRun => new_run::NewRun,
-                TranscriptText => transcript_text::TranscriptText,
-                TranscriptTools => transcript_tools::TranscriptTools,
-                OutputsDestination => outputs_destination::OutputsDestination,
                 DirenvContributions => direnv_contributions::DirenvContributions,
                 AgentsNotices => agents_notices::AgentsNotices,
                 AgentPanel => agent_panel::AgentPanel,
                 AgentWakes => agent_wakes::AgentWakes,
-                ToolOutput => tool_output::ToolOutput,
-                VcsCards => vcs_cards::VcsCards,
-                CodemodeCard => codemode_card::CodemodeCard,
-            ],
-            compact: [
-                WorkspaceRail => workspace_rail::WorkspaceRail,
-                WorkspaceConflicts => workspace_conflicts::WorkspaceConflicts,
-                WorkspaceMove => workspace_move::WorkspaceMove,
-                InboxPreview => inbox_preview::Preview,
-            ],
-            phone_layout: [
-                ComposerSubmit => composer_submit::ComposerSubmit,
             ],
             ws: [
-                PhonesManagement => phones_management::PhonesManagement,
                 DirenvSettings => direnv_settings::DirenvSettings,
                 McpEditor => mcp_editor::McpEditor,
                 McpActions => mcp_actions::McpActions,
                 AgentsOverview => agents_overview::AgentsOverview,
                 AgentSettings => agent_settings::AgentSettings,
-                ToolArtifacts => tool_artifacts::ToolArtifacts,
-                VcsLanded => vcs_landed::VcsLanded,
-                ActiveWork => active_work::ActiveWork,
-                SetupRepos => setup_repos::Index,
-            ],
-            ws_only: [
-                ReviewDraft => review_draft::ReviewDraft,
-                ReviewMerge => review_merge::ReviewMerge,
-                ReviewOpen => review_open::ReviewOpen,
-                PluginChats => plugin_chats::PluginChats,
             ],
             selected_run: [
-                RunHeader => run_header::RunHeader,
-                RunSteer => run_steer::RunSteer,
-                RunFork => run_fork::RunFork,
                 McpContributions => mcp_contributions::McpContributions,
-            ],
-            oauth: [
-                OpenRouterAccount => (openrouter_account::Index, openrouter_signin, "openrouter signin tracker"),
-                GoogleAccount => (google_account::Index, google_signin, "google signin tracker"),
-                ChatGptAccount => (chatgpt_account::Index, chatgpt_signin, "chatgpt signin tracker"),
-            ],
-            key_entry: [
-                DecideSettings => (decide_settings::Index, decide_key_entry),
-                AgentKeys => (agent_keys::Index, agent_keys_entry),
-            ],
-            state_mut_field: [
-                WorkspaceExtract => (workspace_extract::WorkspaceExtract, workspace_extract),
-            ],
-            state_ref_field: [
-                CompareForks => (compare_forks::CompareForks, compare_drop_confirm),
             ],
         );
         match &effect {
-            Effect::TranscriptPage(binding) => {
-                let follow_tail = self
-                    .transcript_scroll
-                    .lock()
-                    .expect("transcript scroll")
-                    .follow_tail;
-                let viewport = self
-                    .viewports
-                    .get(&NodeKey(transcript_page::LIST.to_owned()));
-                let selected_item = self
-                    .transcript_selected
-                    .as_ref()
-                    .map(|(_, item)| item.as_str());
-                let page = state.with_workspace(|workspace| {
-                    let selected = workspace.selected_client_run();
-                    transcript_page::TranscriptPage::capture(
-                        state,
-                        workspace,
-                        &selected,
-                        viewport,
-                        follow_tail,
-                        selected_item,
-                    )
-                });
-                if let Some(page) = page
-                    && page.admits(binding)
-                    && self.activate_direct(&owner, &event, &effect)
-                {
-                    let mut scroll = self
-                        .transcript_scroll
-                        .lock()
-                        .expect("transcript scroll");
-                    let jumped = page.apply(
-                        state,
-                        binding,
-                        &mut self.transcript_selected,
-                        &mut scroll,
-                    );
-                    if jumped && let Some(tx) = tx {
-                        let tail_y = page.page.count as f32 * 56.0;
-                        tx.scroll_to_instant(
-                            format!("client-list-{}", transcript_page::LIST),
-                            0.0,
-                            tail_y,
-                        );
-                    }
-                    self.viewport_changed = true;
-                }
-                return;
-            }
-            Effect::ReviewStatus(binding) => {
-                let selected_repo = self
-                    .review_selected_repo
-                    .as_ref()
-                    .map(|(run, repo)| (run, repo.as_str()));
-                let review = state.with_workspace(|workspace| {
-                    let has_diff =
-                        native_diff::Projection::capture(state, workspace)
-                            .is_some();
-                    review_status::ReviewStatus::capture(
-                        workspace,
-                        selected_repo,
-                        has_diff,
-                    )
-                });
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    review,
-                    |r| r.admits(binding),
-                    |live, r| {
-                        r.apply(state, binding, &mut live.review_selected_repo)
-                    },
-                );
-                return;
-            }
-            Effect::OutputsRead(binding) => {
-                let outputs = state.with_workspace(|workspace| {
-                    outputs_read::OutputsRead::capture(
-                        state,
-                        workspace,
-                        Some(&self.outputs_read_state),
-                    )
-                });
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    outputs,
-                    |o| o.admits(binding),
-                    |live, o| {
-                        discard(o.apply(
-                            state,
-                            binding,
-                            &mut live.outputs_read_state,
-                        ));
-                    },
-                );
-                return;
-            }
             Effect::PluginDetails(binding) => {
                 let details = plugin_details::PluginDetails::capture_from_state(
                     state,
@@ -3482,158 +3010,6 @@ impl Live {
                 );
                 return;
             }
-            Effect::ComposerMedia(binding) => {
-                let captured = composer_media::ComposerMedia::capture(
-                    state,
-                    &state.draft_media,
-                );
-                let admitted =
-                    captured.as_ref().is_some_and(|m| m.admits(state, binding));
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    captured,
-                    |_| admitted,
-                    |_, m| {
-                        let mut store = std::mem::take(&mut state.draft_media);
-                        discard(m.apply(state, &mut store, binding));
-                        state.draft_media = store;
-                    },
-                );
-                return;
-            }
-            Effect::ComposerModel(binding) => {
-                let captured =
-                    Some(composer_model::ComposerModel::capture(state));
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    captured,
-                    |m| m.admits(binding),
-                    |_, m| discard(m.apply(state, binding, None)),
-                );
-                return;
-            }
-            Effect::ComposerSlash(binding) => {
-                let compact = phone_layout(state);
-                let captured = Some(state.with_workspace(|ws| {
-                    composer_slash::ComposerSlash::capture(
-                        state,
-                        ws,
-                        compact,
-                        &self.slash_cursor,
-                    )
-                }));
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    captured,
-                    |s| s.admits(binding),
-                    |live, s| {
-                        discard(s.apply(
-                            state,
-                            binding,
-                            &mut live.slash_cursor,
-                            compact,
-                        ));
-                    },
-                );
-                return;
-            }
-            Effect::ComposerContext(binding) => {
-                let mode = state.with_workspace(|ws| match ws.route() {
-                    heiko_ui_state::route::Route::Run(_) => {
-                        heiko_ui_client::composer::Mode::Run
-                    }
-                    heiko_ui_state::route::Route::NewRun => {
-                        heiko_ui_client::composer::Mode::NewRun
-                    }
-                    _ => heiko_ui_client::composer::Mode::Preview,
-                });
-                let captured = Some(
-                    composer_context::ComposerContext::capture(state, mode),
-                );
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    captured,
-                    |c| c.admits(binding),
-                    |_, c| discard(c.apply(state, binding)),
-                );
-                return;
-            }
-            Effect::History(binding) => {
-                let resolved = history::resolve(state, binding);
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    resolved,
-                    |_| true,
-                    |live, (proj, run_id)| {
-                        live.history_selected = Some((proj, run_id.clone()));
-                        history::apply(state, run_id);
-                    },
-                );
-                return;
-            }
-            Effect::Inspector(binding) => {
-                let viewport = self
-                    .input
-                    .as_ref()
-                    .map(|input| input.viewport)
-                    .unwrap_or(state.window_size);
-                let allows_inspector = !state.phone_preview
-                    && crate::ShellLayout::from_width(viewport.0)
-                        .allows_inspector();
-                let drawer_open = self.overlays.contains(inspector::DRAWER);
-                let selected_section = self
-                    .inspector_selected
-                    .as_ref()
-                    .filter(|(run_id, _)| run_id.0.as_ref() == binding.run)
-                    .map(|(_, section)| section.as_str());
-                let inspector = inspector::Inspector::capture(
-                    state,
-                    allows_inspector,
-                    drawer_open,
-                    selected_section,
-                );
-                if let Some(inspector) = inspector
-                    && inspector.admits(binding)
-                    && self.activate_direct(&owner, &event, &effect)
-                {
-                    inspector.apply(
-                        state,
-                        binding,
-                        &mut self.inspector_selected,
-                    );
-                    self.viewport_changed = true;
-                }
-                return;
-            }
-            Effect::PluginDirectory(binding) => {
-                let index = state.with_workspace(|workspace| {
-                    plugin_directory::Index::capture(state, workspace)
-                });
-                if let Some(index) = index
-                    && index
-                        .view(
-                            self.viewports
-                                .get(&NodeKey(plugin_directory::KEY.into())),
-                        )
-                        .bind(binding.action.clone())
-                        .as_ref()
-                        == Some(binding)
-                    && self.activate_direct(&owner, &event, &effect)
-                {
-                    index.apply(state, binding.clone());
-                }
-                return;
-            }
             Effect::ProjectPicker(binding) => {
                 let valid = self
                     .overlays
@@ -3648,151 +3024,6 @@ impl Live {
                         PickerAction::Submit => state
                             .apply_project_picker(self.installation, binding),
                     }
-                }
-                return;
-            }
-            Effect::PhoneNavigation(binding) => {
-                if phone_layout(state)
-                    && phone_navigation::capture(state)
-                        .bind(binding.action)
-                        .as_ref()
-                        == Some(binding)
-                    && self.activate_direct(&owner, &event, &effect)
-                {
-                    phone_navigation::apply(state, binding.action);
-                }
-                return;
-            }
-            Effect::Sidebar(binding) | Effect::PhoneList(binding) => {
-                let compact = phone_layout(state);
-                let (project, route) = state.with_workspace(|workspace| {
-                    (
-                        workspace.active_project_id(),
-                        heiko_ui_client::route::Route::from(workspace.route()),
-                    )
-                });
-                let project = project.as_ref().map(|project| project.as_str());
-                let index = if matches!(effect, Effect::PhoneList(_)) {
-                    let Some(kind) = ListKind::for_route(&route)
-                        .filter(|_| current.overlays.top().is_none())
-                    else {
-                        return;
-                    };
-                    sidebar::Index::phone_body(state, kind, project)
-                } else {
-                    let was_compact = self
-                        .input
-                        .as_ref()
-                        .is_some_and(|input| input.phone_drawer.is_some());
-                    if compact != was_compact
-                        || (compact
-                            && !current
-                                .overlays
-                                .top()
-                                .is_some_and(|id| id.0 == DRAWER))
-                    {
-                        return;
-                    }
-                    sidebar::Index::capture(state, project, compact)
-                };
-                if let Some((target, toggle)) = index.resolve(binding)
-                    && self.activate_direct(&owner, &event, &effect)
-                {
-                    target.apply(state, toggle);
-                }
-                return;
-            }
-            Effect::RepositoryAdd(binding) => {
-                let entry = state.with_workspace(|workspace| {
-                    repository_add::Entry::capture(
-                        state,
-                        workspace,
-                        self.viewports
-                            .get(&NodeKey(repository_add::PROGRESS.into())),
-                    )
-                });
-                if let Some(entry) = entry
-                    && entry.admits(binding)
-                    && (tx.is_some()
-                        || !matches!(
-                            binding.action,
-                            heiko_ui_client::repository_add::Action::ChooseFolder {}
-                        ))
-                    && self.activate_direct(&owner, &event, &effect)
-                {
-                    entry.apply(state, tx, binding.action.clone());
-                }
-                return;
-            }
-            Effect::RepositoryRows(binding) => {
-                if let Some(target) = repository_rows::resolve(state, binding)
-                    && self.activate_direct(&owner, &event, &effect)
-                {
-                    repository_rows::apply(state, binding, target);
-                }
-                return;
-            }
-            Effect::InboxList(binding) => {
-                let inbox = inbox_list::Page::capture(
-                    state,
-                    state.is_compact(),
-                    |key| self.viewports.get(&NodeKey(key.to_owned())),
-                );
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    inbox,
-                    |i| i.admits(binding),
-                    |_, i| i.apply(state, binding),
-                );
-                return;
-            }
-            Effect::ModelsPage(binding) => {
-                let active = state.with_workspace(|workspace| {
-                    models_page::Index::capture(workspace, false)
-                });
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    active,
-                    |i| i.admits(binding),
-                    |_, i| i.apply(state, binding),
-                );
-                return;
-            }
-            Effect::PairFlow(binding) => {
-                if pair_flow::capture(state)
-                    .is_some_and(|view| view.admits(binding))
-                    && self.activate_direct(&owner, &event, &effect)
-                {
-                    pair_flow::apply(state, binding.action);
-                }
-                return;
-            }
-            Effect::SetupReady(binding) => {
-                let model = state.active_model_choice();
-                let active = state.with_workspace(|workspace| {
-                    setup_ready::Snapshot::capture(state, workspace, &model)
-                });
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    active,
-                    |s| s.admits(binding),
-                    |_, s| s.apply(state, binding),
-                );
-                return;
-            }
-            Effect::Setup(binding) => {
-                if let Some(setup) = setup::Snapshot::capture_current(state)
-                    && setup.view.admits(binding)
-                    && self.activate_direct(&owner, &event, &effect)
-                {
-                    setup.apply(state, binding);
-                    self.sync_account_trackers(state);
                 }
                 return;
             }
@@ -3853,7 +3084,7 @@ impl Live {
                         restore_field,
                     );
                     state.inspector_drawer_open =
-                        self.overlays.contains(inspector::DRAWER);
+                        self.overlays.contains(native_slots::inspector::DRAWER);
                     self.overlay_changed = true;
                 }
                 return;
@@ -3892,7 +3123,8 @@ impl Live {
             _ => {}
         }
         if self.input.as_ref().is_some_and(|input| {
-            input.setup.is_some() || input.pair_flow.is_some()
+            input.ui_state.contains_key("setup")
+                || input.ui_state.contains_key("pair_flow")
         }) {
             return;
         }
@@ -3919,9 +3151,9 @@ impl Live {
             };
         }
         sync_oauth!(
-            openrouter_signin => (openrouter_account::Index, "openrouter signin tracker"),
-            google_signin => (google_account::Index, "google signin tracker"),
-            chatgpt_signin => (chatgpt_account::Index, "chatgpt signin tracker"),
+            openrouter_signin => (ui_state::models::openrouter_account::Index, "openrouter signin tracker"),
+            google_signin => (ui_state::models::google_account::Index, "google signin tracker"),
+            chatgpt_signin => (ui_state::models::chatgpt_account::Index, "chatgpt signin tracker"),
         );
         self.decide_key_entry
             .lock()
@@ -3999,7 +3231,8 @@ impl Live {
         if let Some(field) = self.overlays.pop() {
             state.client_editors.focus_suspended_editor(field);
         }
-        state.inspector_drawer_open = self.overlays.contains(inspector::DRAWER);
+        state.inspector_drawer_open =
+            self.overlays.contains(native_slots::inspector::DRAWER);
         self.overlay_changed = true;
     }
 }
@@ -4348,7 +3581,7 @@ end }}
 local ui = require("heiko").ui
 local palette = require("search-palette")
 return ui.root { id = "window", render = function(view, nav)
-    local opener = ui.stack({ui.button("Open palette", nav.phone("search"), "opener")})
+    local opener = ui.stack({ui.button("Open palette", { kind = "phone_nav", action = "search" }, "opener")})
     if view.search then
         return ui.window(opener, {}, palette.render(view.search, nav))
     end
@@ -4674,7 +3907,7 @@ end }
         assert_eq!(initial.builds, 1);
         assert_eq!(initial.source_visits, 1026);
         assert_eq!(initial.headers, 1025);
-        assert!(initial.canonical_bytes > 50_000);
+        assert!(initial.canonical_bytes > 20_000);
         for width in [420.0, 720.0, 1100.0, 1440.0] {
             runner.resize(width, 844.0);
             shown(&runner);
@@ -5236,34 +4469,16 @@ end}
         assert!(runner.state_mut().take_workspace_events().is_empty());
     }
 
-    mod active_work;
     mod adapter_audit;
-    mod agent_keys;
     mod agent_panel;
     mod agent_settings;
     mod agent_wakes;
     mod agents_notices;
     mod agents_overview;
-    mod beads_page;
-    mod chatgpt_account;
-    mod codemode_card;
-    mod compare_forks;
-    mod composer_context;
-    mod composer_media;
-    mod composer_model;
-    mod composer_slash;
-    mod composer_submit;
-    mod decide_settings;
     mod direct_bridge;
     mod direnv_contributions;
     mod direnv_settings;
-    mod google_account;
     mod harness;
-    mod history;
-    mod inspector;
-    mod issue_detail;
-    mod issue_triage;
-    mod issues_board;
     mod issues_ownership;
     mod management_ownership;
     mod mcp_actions;
@@ -5272,45 +4487,16 @@ end}
     mod mcp_summary;
     mod native_surfaces;
     mod nav_ownership;
-    mod new_run;
-    mod openrouter_account;
-    mod outputs_destination;
-    mod outputs_read;
     mod overlay_focus;
-    mod phone_navigation;
-    mod phones_management;
-    mod plugin_chats;
     mod plugin_details;
-    mod plugin_directory;
     mod project_picker;
-    mod review_draft;
-    mod review_merge;
-    mod review_open;
     mod review_ownership;
-    mod review_status;
-    mod run_fork;
-    mod run_header;
     mod run_ownership;
-    mod run_steer;
     mod setup_ownership;
     mod shared_fields;
-    mod sidebar;
     mod theme_tokens;
-    mod tool_artifacts;
-    mod tool_output;
-    mod transcript_page;
-    mod transcript_text;
-    mod transcript_tools;
-    mod vcs_cards;
-    mod vcs_landed;
     mod virtual_rows;
-    mod workspace_conflicts;
-    mod workspace_diff;
-    mod workspace_discard;
-    mod workspace_extract;
-    mod workspace_move;
     mod workspace_ownership;
-    mod workspace_rail;
     mod workspace_repositories;
     mod workspace_terminal;
 }

@@ -269,7 +269,7 @@ fn repository_rows_projects_active_runs_unpushed_counts_and_four_column_table()
 local ui = require("heiko").ui
 local repository_rows = require("repository-rows")
 return ui.root { id = "window", render = function(window, nav, _, children)
-    local page = window.repository_rows
+    local page = window.state and window.state.repository_rows
     if not page then return ui.stack({}) end
     return repository_rows.render(page, window, nav, children)
 end }
@@ -294,24 +294,35 @@ end }
         state.select_workspace_project(&"heiko-agent".into());
         state.navigate_workspace(Route::Repositories);
 
-        let view = state
+        let nav = state
             .with_workspace(|ws| {
-                super::super::repository_rows::capture(&state, ws, None, None)
+                ws.client_navigation(
+                    std::num::NonZeroUsize::new(MAX_RUN_PAGE).unwrap(),
+                    None,
+                )
             })
-            .expect("repository_rows view");
-        assert_eq!(view.rows.len(), 2);
+            .expect("navigation");
+        let ui_state =
+            super::super::ui_state::capture(&state, &nav, (width, height));
+        let rows = ui_state["repository_rows"]["rows"]
+            .as_array()
+            .expect("repository_rows rows");
+        assert_eq!(rows.len(), 2);
 
-        let agent_row = view
-            .rows
+        let agent_row = rows
             .iter()
-            .find(|r| r.name == "heiko-agent")
+            .find(|r| r["name"].as_str() == Some("heiko-agent"))
             .expect("heiko-agent row");
-        assert_eq!(agent_row.unpushed, 3);
+        assert_eq!(agent_row["unpushed"].as_u64(), Some(3));
         assert_eq!(
-            agent_row
-                .runs
+            agent_row["runs"]
+                .as_array()
+                .expect("agent runs")
                 .iter()
-                .map(|r| (r.title.as_str(), r.status.as_str()))
+                .map(|r| (
+                    r["title"].as_str().unwrap_or_default(),
+                    r["status"].as_str().unwrap_or_default(),
+                ))
                 .collect::<Vec<_>>(),
             vec![
                 ("lane-audit", "failed"),
@@ -320,17 +331,20 @@ end }
             ]
         );
 
-        let plugins_row = view
-            .rows
+        let plugins_row = rows
             .iter()
-            .find(|r| r.name == "heiko-plugins")
+            .find(|r| r["name"].as_str() == Some("heiko-plugins"))
             .expect("heiko-plugins row");
-        assert_eq!(plugins_row.unpushed, 0);
+        assert_eq!(plugins_row["unpushed"].as_u64(), Some(0));
         assert_eq!(
-            plugins_row
-                .runs
+            plugins_row["runs"]
+                .as_array()
+                .expect("plugins runs")
                 .iter()
-                .map(|r| (r.title.as_str(), r.status.as_str()))
+                .map(|r| (
+                    r["title"].as_str().unwrap_or_default(),
+                    r["status"].as_str().unwrap_or_default(),
+                ))
                 .collect::<Vec<_>>(),
             vec![("rotation-jitter", "ready")]
         );

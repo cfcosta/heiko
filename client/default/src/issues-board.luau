@@ -181,7 +181,7 @@ local function render(
 	local state: any = (window :: any).state
 	local board: any = if state ~= nil and state.issues_board ~= nil then state.issues_board else legacy_board
 	local compact = window.viewport.width < 720
-	local available = math.max(200, window.viewport.width - (if window.sidebar then 244 else 0))
+	local available = math.max(200, window.viewport.width - (if (((window :: any).state and (window :: any).state.sidebar) or window.sidebar) then 244 else 0))
 
 	local project_name = active_project_name(board, window)
 

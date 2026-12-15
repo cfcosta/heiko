@@ -9,7 +9,7 @@ use crate::RuneShellState;
 
 mod agents;
 mod cards;
-mod issues;
+pub(crate) mod issues;
 mod models;
 pub(super) mod nav;
 mod review;

@@ -25,7 +25,6 @@ use heiko_ui_client::{
     secret_entry,
 };
 use mlua::{AnyUserData, Error, Lua, LuaSerdeExt, Table, UserData, Value};
-use serde::Deserialize;
 use serde_json::Value as Data;
 
 use crate::{
@@ -411,8 +410,8 @@ impl Root {
                 let lent_slot =
                     if spec.id.0 == heiko_ui_client::project_picker::OVERLAY {
                         Some(editor)
-                    } else if spec.id.0 == heiko_ui_client::inspector::DRAWER {
-                        Some(heiko_ui_client::inspector::PANEL_SLOT)
+                    } else if spec.id.0 == "inspector-drawer" {
+                        Some("native/inspector-panel")
                     } else {
                         None
                     };
@@ -867,10 +866,7 @@ fn absent_nav_unavailable(name: &str) -> Option<&'static str> {
             Some("this workspace terminal action is unavailable")
         }
         "secret_entry" => Some("this credential prompt action is unavailable"),
-        "sidebar" => Some("this sidebar action is unavailable"),
         "project_picker" => Some("project creation is not available"),
-        "phone" => Some("this phone navigation action is unavailable"),
-        "phone_list" => Some("this phone list row is unavailable"),
         "search" => Some("this search action is unavailable"),
         _ => None,
     }
@@ -1070,28 +1066,6 @@ fn navigation(
         )?;
     }
 
-    let sidebar: Option<heiko_ui_client::sidebar::Sidebar> = view
-        .get("sidebar")
-        .filter(|value| !value.is_null())
-        .or_else(|| view.get("phone_drawer").filter(|value| !value.is_null()))
-        .map(heiko_ui_client::sidebar::Sidebar::deserialize)
-        .transpose()
-        .map_err(Error::external)?;
-    bind_view_action(
-        lua,
-        &nav,
-        frame,
-        sidebar,
-        "sidebar",
-        "this sidebar action is unavailable",
-        |view, action| {
-            let binding = view.bind(action)?;
-            Some((
-                format!("sidebar:{:?}", binding.action),
-                Effect::Sidebar(binding),
-            ))
-        },
-    )?;
     bind_view_action::<heiko_ui_client::project_picker::View, _>(
         lua,
         &nav,
@@ -1102,33 +1076,6 @@ fn navigation(
         |view, action| {
             let key = format!("project-picker:{action:?}");
             Some((key, Effect::ProjectPicker(view.bind(action))))
-        },
-    )?;
-    bind_view_action::<heiko_ui_client::phone_navigation::View, _>(
-        lua,
-        &nav,
-        frame,
-        parse_view_prop(view, "phone_navigation")?,
-        "phone",
-        "this phone navigation action is unavailable",
-        |view, action| {
-            let key = format!("phone:{action:?}");
-            Some((key, Effect::PhoneNavigation(view.bind(action)?)))
-        },
-    )?;
-    bind_view_action::<heiko_ui_client::phone_navigation::List, _>(
-        lua,
-        &nav,
-        frame,
-        parse_view_prop(view, "phone_list")?,
-        "phone_list",
-        "this phone list row is unavailable",
-        |list, action| {
-            let binding = list.page.bind(action)?;
-            Some((
-                format!("phone-list:{:?}", binding.action),
-                Effect::PhoneList(binding),
-            ))
         },
     )?;
     bind_view_action(
@@ -1416,14 +1363,14 @@ mod route_type_tests {
 local ui = require("heiko").ui
 return ui.root { id = "window", render = function(window, nav)
     assert(nav.nonexistent_slice == nil, "unknown nav key must be nil")
-    assert(type(nav.active_work) == "function", "absent registered slice stays callable")
-    assert(type(nav.inbox) == "function", "absent manual slice stays callable")
-    assert(type(nav.sidebar) == "function", "absent custom slice stays callable")
+    assert(type(nav.agents_overview) == "function", "absent registered slice stays callable")
+    assert(type(nav.agent_form) == "function", "absent manual slice stays callable")
+    assert(type(nav.project_picker) == "function", "absent custom slice stays callable")
     assert(type(nav.secret_entry) == "function", "absent secret_entry stays callable")
-    if window.call_absent == "active_work" then
-        nav.active_work({ kind = "close", run = "r1" })
-    elseif window.call_absent == "inbox" then
-        nav.inbox({ kind = "new_run" })
+    if window.call_absent == "agents_overview" then
+        nav.agents_overview({ kind = "open_settings" })
+    elseif window.call_absent == "agent_form" then
+        nav.agent_form({ kind = "cancel" })
     elseif window.call_absent == "secret_entry" then
         nav.secret_entry("request")
     elseif window.call_absent == "mutate_nav" then
@@ -1448,10 +1395,9 @@ end }
         // Null slice values in view must not trigger serde deserialization errors,
         // and spoofed `secret_entry` in `view` must be stripped when `secret` is None.
         let view = json!({
-            "active_work": null,
-            "inbox": null,
-            "sidebar": null,
-            "phone_drawer": null,
+            "agents_overview": null,
+            "agent_form": null,
+            "project_picker": null,
             "search": null,
             "secret_entry": { "target": "spoof", "phase": "offered" },
         });
@@ -1476,8 +1422,11 @@ end }
 
         // Calling absent slice actions still rejects with the slice's unavailable error.
         for (mode, expected) in [
-            ("active_work", "this Active work action is unavailable"),
-            ("inbox", "this Inbox action is unavailable"),
+            (
+                "agents_overview",
+                "this Agents overview action is unavailable",
+            ),
+            ("agent_form", "this Agent form action is unavailable"),
             (
                 "secret_entry",
                 "this credential prompt action is unavailable",

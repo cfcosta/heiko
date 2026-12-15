@@ -628,7 +628,7 @@ local function render(
 	end
 
 	local compact = window.viewport.width < 720
-	local available = math.max(200, window.viewport.width - (if window.sidebar then 244 else 0))
+	local available = math.max(200, window.viewport.width - (if (((window :: any).state and (window :: any).state.sidebar) or window.sidebar) then 244 else 0))
 	local header = render_header(rail, compact, available)
 
 	if rail.surface == "empty_no_repos" then

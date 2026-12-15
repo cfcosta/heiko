@@ -457,7 +457,7 @@ return ui.root {{
     id = "root",
     render = function(window, nav, _, children)
         local nav = ui.button("Open run", nav.run("r-71"), "alternate-nav")
-        local slot = window.settings and window.settings.slot
+        local slot = window.state and window.state.settings and window.state.settings.slot
         local body = (slot and children[slot]) or ui.stack({{}})
         return ui.stack({order})
     end,

@@ -87,6 +87,9 @@ pub(super) fn populate(
     } else {
         map.insert("sidebar".into(), sidebar_val);
     }
+    if let Some(phone_list) = capture_phone_list(state, navigation, project) {
+        map.insert("phone_list".into(), strip_nulls(phone_list));
+    }
     if let Some(v) = capture_inbox_list(state, compact) {
         map.insert("inbox_list".into(), strip_nulls(v));
     }
@@ -1464,4 +1467,125 @@ fn run_status_mark(status: RunStatus) -> &'static str {
         RunStatus::Done => "landed",
         RunStatus::Stopped => "stopped",
     }
+}
+
+fn capture_phone_list(
+    state: &RuneShellState,
+    navigation: &NavigationSnapshot,
+    project: Option<&str>,
+) -> Option<Value> {
+    let (kind, key) = match navigation.route {
+        heiko_ui_client::route::Route::Runs => ("runs", "phone-runs"),
+        heiko_ui_client::route::Route::More => ("more", "phone-more"),
+        _ => return None,
+    };
+    let mut rows = Vec::new();
+    let mut ids = HashSet::new();
+    let mut identity: Vec<String> = Vec::new();
+    if kind == "runs" {
+        for run in &state.runs {
+            if project != Some(run.project_id.as_str()) {
+                continue;
+            }
+            let id = address_id("run", &run.id);
+            if !ids.insert(id.clone()) {
+                continue;
+            }
+            identity.push(id.clone());
+            let selected = state.route == ShellRoute::Run(run.id.clone());
+            rows.push(json!({
+                "id": id,
+                "label": display(&run.title, 120),
+                "detail": Value::Null,
+                "selected": selected,
+                "kind": {
+                    "kind": "run",
+                    "status": run_status_mark(run.status),
+                    "child": false,
+                    "collapsed": Value::Null,
+                },
+            }));
+        }
+    } else {
+        let route = state.with_workspace(|ws| ws.route().clone());
+        for (id, label, target) in [
+            ("nav-active", "Active work", Route::Active),
+            ("nav-workspace", "Workspace", Route::Workspace),
+            ("nav-repositories", "Repositories", Route::Repositories),
+            ("nav-plugins", "Plugins", Route::Plugins),
+            ("nav-history", "History", Route::History),
+            ("nav-models", "Models and accounts", Route::Models),
+        ] {
+            if !ids.insert(id.to_owned()) {
+                continue;
+            }
+            identity.push(id.to_owned());
+            rows.push(json!({
+                "id": id,
+                "label": label,
+                "detail": Value::Null,
+                "selected": route == target,
+                "kind": { "kind": "link" },
+            }));
+        }
+        if let Some(proj) = project {
+            for (plugin, entry) in contributions_by(
+                state,
+                points::SIDEBAR_PROJECT,
+                &AtProject {
+                    project: proj.into(),
+                },
+            ) {
+                let target = link_to_route(state, plugin, entry.to);
+                let id = address_id(
+                    "nav-plugin",
+                    (plugin, heiko_ui_client::route::Route::from(&target)),
+                );
+                if !ids.insert(id.clone()) {
+                    continue;
+                }
+                identity.push(id.clone());
+                rows.push(json!({
+                    "id": id,
+                    "label": display(&entry.label, 80),
+                    "detail": entry.detail,
+                    "selected": route == target,
+                    "kind": { "kind": "link" },
+                }));
+            }
+        }
+        for (plugin, entry) in
+            contributions_by(state, points::EVERYWHERE, &AtApp)
+        {
+            let target = link_to_route(state, plugin, entry.to);
+            let id = address_id(
+                "nav-plugin",
+                (plugin, heiko_ui_client::route::Route::from(&target)),
+            );
+            if !ids.insert(id.clone()) {
+                continue;
+            }
+            identity.push(id.clone());
+            rows.push(json!({
+                "id": id,
+                "label": display(&entry.label, 80),
+                "detail": entry.detail,
+                "selected": route == target,
+                "kind": { "kind": "link" },
+            }));
+        }
+    }
+    let count = rows.len();
+    let revision = digest((key, project, &identity));
+    Some(json!({
+        "kind": kind,
+        "page": {
+            "revision": revision,
+            "count": count,
+            "start": 0,
+            "anchor_index": Value::Null,
+            "rows": rows,
+            "footer_rows": [],
+        },
+    }))
 }

@@ -20,11 +20,11 @@ pub struct FieldProps {
     pub compact: bool,
     pub mode: Mode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub media: Option<crate::composer_media::View>,
+    pub media: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<crate::composer_model::View>,
+    pub model: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub slash: Option<crate::composer_slash::View>,
+    pub slash: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context: Option<crate::composer_context::View>,
+    pub context: Option<serde_json::Value>,
 }

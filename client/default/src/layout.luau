@@ -4,19 +4,19 @@ local layout = {}
 
 local function main(window: heiko.Window, navigation: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local state = (window :: any).state
-	if (state and state.inbox_list) or window.inbox then
-		return require("inbox-list").render((state and state.inbox_list) or window.inbox, window, navigation, children)
+	if state and state.inbox_list then
+		return require("inbox-list").render(state.inbox_list, window, navigation, children)
 	end
-	if window.repository_rows then
-		return require("repository-rows").render(window.repository_rows, window, navigation, children)
+	if state and state.repository_rows then
+		return require("repository-rows").render(state.repository_rows, window, navigation, children)
 	end
-	if window.models_page then
-		return require("models-page").render(window.models_page, window, navigation, children)
+	if state and state.models_page then
+		return require("models-page").render(state.models_page, window, navigation, children)
 	end
-	if (state and state.plugin_directory) or window.plugin_directory then
-		return require("plugin-directory").render((state and state.plugin_directory) or window.plugin_directory, window.virtual_lists["plugin-directory"], navigation, children["native/client-releases"], window, children)
+	if state and state.plugin_directory then
+		return require("plugin-directory").render(state.plugin_directory, window.virtual_lists["plugin-directory"], navigation, children["native/client-releases"], window, children)
 	end
-	if window.phone_list then
+	if state and state.phone_list then
 		return require("phone-lists").render(window, navigation)
 	end
 	local mcp = window.mcp_summary
@@ -62,49 +62,49 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 			select = navigation.agent_form,
 		})
 	end
-	if window.beads_page then
-		return require("beads-page").render(window.beads_page, window, navigation, children)
+	if state and state.beads_page then
+		return require("beads-page").render(state.beads_page, window, navigation, children)
 	end
-	if window.issues_board then
-		return require("issues-board").render(window.issues_board, window, navigation, children)
+	if state and state.issues_board then
+		return require("issues-board").render(state.issues_board, window, navigation, children)
 	end
-	if window.workspace_rail then
-		return require("workspace-rail").render(window.workspace_rail, window, navigation, children)
+	if state and state.workspace_rail then
+		return require("workspace-rail").render(state.workspace_rail, window, navigation, children)
 	end
-	if window.review_status then
-		return require("review-status").render(window.review_status, window, navigation, children)
+	if state and state.review_status then
+		return require("review-status").render(state.review_status, window, navigation, children)
 	end
-	if (state and state.active_work) or window.active_work then
-		return require("active-work").render((state and state.active_work) or window.active_work, window, navigation)
+	if state and state.active_work then
+		return require("active-work").render(state.active_work, window, navigation)
 	end
-	if (state and state.history) or window.history then
-		return require("history").render((state and state.history) or window.history, window, navigation)
+	if state and state.history then
+		return require("history").render(state.history, window, navigation)
 	end
 	if type(window.issues_graph) == "table" then
 		return require("issues_graph").render(window.issues_graph, window.viewport.width, navigation)
 	end
-	if window.issue_detail then
-		return require("issue-detail").render(window.issue_detail, window, navigation, children)
+	if state and state.issue_detail then
+		return require("issue-detail").render(state.issue_detail, window, navigation, children)
 	end
-	if window.compare_forks then
-		return require("compare-forks").render(window.compare_forks, window, navigation, children)
+	if state and state.compare_forks then
+		return require("compare-forks").render(state.compare_forks, window, navigation, children)
 	end
-	if window.phones_management then
-		return require("phones-management").render(window.phones_management, window, navigation, children)
+	if state and state.phones_management then
+		return require("phones-management").render(state.phones_management, window, navigation, children)
 	end
-	if window.decide_settings and window.decide_settings.placement == "key_page" then
-		return require("decide-settings").render(window.decide_settings, navigation, children)
+	if state and state.decide_settings and state.decide_settings.placement == "key_page" then
+		return require("decide-settings").render(state.decide_settings, navigation, children)
 	end
-	if window.outputs_read then
-		local read_view = require("outputs-read").render(window.outputs_read, window, navigation)
-		if window.outputs_destination then
-			local dest_view = require("outputs-destination").render(window.outputs_destination, window, navigation, children)
+	if state and state.outputs_read then
+		local read_view = require("outputs-read").render(state.outputs_read, window, navigation)
+		if state.outputs_destination then
+			local dest_view = require("outputs-destination").render(state.outputs_destination, window, navigation, children)
 			return heiko.ui.with_footer(read_view, dest_view)
 		end
 		return read_view
 	end
-	if window.outputs_destination then
-		return require("outputs-destination").render(window.outputs_destination, window, navigation, children)
+	if state and state.outputs_destination then
+		return require("outputs-destination").render(state.outputs_destination, window, navigation, children)
 	end
 	if window.direnv_settings then
 		return require("direnv-settings").render(window.direnv_settings, window, navigation, children)
@@ -112,8 +112,8 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 	if window.agent_wakes and window.agent_wakes.placement == "full_page" then
 		return require("agent-wakes").render(window.agent_wakes, window, navigation)
 	end
-	if window.agent_keys and window.agent_keys.placement == "full_page" then
-		return require("agent-keys").render(window.agent_keys, window, navigation, children)
+	if state and state.agent_keys and state.agent_keys.placement == "full_page" then
+		return require("agent-keys").render(state.agent_keys, window, navigation, children)
 	end
 	if window.agents_overview then
 		local notices_piece = if window.agents_notices ~= nil and #window.agents_notices.notices > 0
@@ -127,27 +127,27 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 	if window.plugin_details then
 		return require("plugin-details").render(window.plugin_details, window, navigation, children)
 	end
-	if window.settings then
+	if state and state.settings then
 		return require("settings").render(window, children)
 	end
-	if window.new_run then
-		return require("new-run").render(window.new_run, window, navigation, children)
+	if state and state.new_run then
+		return require("new-run").render(state.new_run, window, navigation, children)
 	end
-	if window.run_chrome then
-		local run_body = if window.transcript_page and window.run_chrome.available
-			then require("transcript-page").render(window.transcript_page, window, navigation, children)
+	if state and state.run_chrome then
+		local run_body = if state.transcript_page and state.run_chrome.available
+			then require("transcript-page").render(state.transcript_page, window, navigation, children)
 			else heiko.ui.text("This run is unavailable.")
-		if window.run_steer then
-			local steer_ui = require("run-steer").render(window.run_steer, navigation)
+		if state.run_steer then
+			local steer_ui = require("run-steer").render(state.run_steer, navigation)
 			if steer_ui ~= nil then
 				run_body = heiko.ui.with_footer(run_body, steer_ui)
 			end
 		end
-		local insp = window.inspector
-		local details_toggle = if insp and window.phone_navigation == nil
+		local insp = state.inspector
+		local details_toggle = if insp and state.phone_navigation == nil
 			then require("inspector").render_toggle(insp, navigation)
 			else nil
-		local run_view = require("run-header").render(window.run_chrome, window, navigation, run_body, children, details_toggle)
+		local run_view = require("run-header").render(state.run_chrome, window, navigation, run_body, children, details_toggle)
 		if insp and insp.placement == "pane" and insp.open then
 			return heiko.ui.split(require("inspector").render_panel(insp, window, navigation, children), run_view, 280, "right")
 		end
@@ -166,15 +166,16 @@ local function sidebar_has_link(sidebar_view: heiko.Sidebar, label: string): boo
 end
 
 function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body: heiko.Piece, children: heiko.RootChildren): heiko.Piece | heiko.WindowLayout
-	if window.pair_flow then
-		return require("pair-flow").render(window.pair_flow, navigation, children, window)
+	local state = (window :: any).state
+	if state and state.pair_flow then
+		return require("pair-flow").render(state.pair_flow, navigation, children, window)
 	end
-	local adding = window.repository_add
+	local adding = state and state.repository_add
 	if adding and adding.clones then
 		return require("repository-add").render_progress(adding, adding.clones, window, navigation)
 	end
-	if window.setup then
-		return require("setup").render(window, window.setup, navigation, children)
+	if state and state.setup then
+		return require("setup").render(window, state.setup, navigation, children)
 	end
 	local content = main(window, navigation, children)
 	local name_field = children["native/project-create-name"]
@@ -182,23 +183,22 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body
 	local overlays: {heiko.Overlay} = {}
 	if name_field and window.project_picker then
 		local project_overlay: heiko.Overlay
-		picker, project_overlay = require("project-picker").render(window, navigation, name_field, window.phone_navigation ~= nil)
+		picker, project_overlay = require("project-picker").render(window, navigation, name_field, (state and state.phone_navigation) ~= nil)
 		table.insert(overlays, project_overlay)
 	end
-	local insp = window.inspector
+	local insp = state and state.inspector
 	local inspector_drawer_id: string? = nil
 	if insp and insp.placement == "drawer" then
 		local inspector = require("inspector")
-		local anchor = if window.phone_navigation then "phone-details" else "inspector-toggle"
+		local anchor = if state and state.phone_navigation then "phone-details" else "inspector-toggle"
 		table.insert(overlays, inspector.render_drawer(insp, window, navigation, children, anchor))
-		if window.phone_navigation then
+		if state and state.phone_navigation then
 			inspector_drawer_id = inspector.DRAWER
 		end
 	end
-	local state = (window :: any).state
-	local sidebar_data = (state and state.sidebar) or window.sidebar
-	local phone_nav_data = (state and state.phone_navigation) or window.phone_navigation
-	local phone_drawer_data = (state and state.phone_drawer) or window.phone_drawer
+	local sidebar_data = state and state.sidebar
+	local phone_nav_data = state and state.phone_navigation
+	local phone_drawer_data = state and state.phone_drawer
 	if sidebar_data then
 		local mcp_entry: heiko.Piece? = nil
 		if window.mcp_contributions ~= nil and window.mcp_contributions.sidebar ~= nil then

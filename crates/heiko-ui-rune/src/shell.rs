@@ -25,9 +25,11 @@ pub(crate) mod client_fields;
 mod frame;
 pub(crate) mod luau_root;
 pub(crate) use luau_root::{
-    issue_triage::finish_action as finish_issue_triage,
-    repository_add as repository_folder,
-    repository_rows::Operations as RepositoryOperations,
+    ui_dispatch::issues::finish_issue_triage,
+    ui_state::{
+        setup_helpers as repository_folder,
+        setup_helpers::RepositoryOperations,
+    },
 };
 mod mcp_summary;
 pub mod navigation;

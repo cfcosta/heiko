@@ -281,8 +281,10 @@ local function render_panel(
 			local wakes_piece = if window.agent_wakes ~= nil and window.agent_wakes.placement == "inspector_preview"
 				then agent_wakes.render(window.agent_wakes, window, nav)
 				else nil
-			local keys_piece = if window.agent_keys ~= nil and window.agent_keys.placement == "inspector_preview"
-				then agent_keys.render(window.agent_keys, window, nav, children)
+			local state: any = (window :: any).state
+			local keys_view: any = (state and state.agent_keys) or window.agent_keys
+			local keys_piece = if keys_view ~= nil and keys_view.placement == "inspector_preview"
+				then agent_keys.render(keys_view, window, nav, children)
 				else nil
 			body = ui.with_header(
 				agent_panel.render_inspector(window.agent_panel, window, nav, children, {
@@ -293,12 +295,14 @@ local function render_panel(
 				body
 			)
 		end
+		local state: any = (window :: any).state
+		local artifacts_view: any = (state and state.tool_artifacts) or window.tool_artifacts
 		if
-			window.tool_artifacts ~= nil
-			and (#window.tool_artifacts.artifacts > 0 or window.tool_artifacts.grant_error ~= nil)
+			artifacts_view ~= nil
+			and (#artifacts_view.artifacts > 0 or artifacts_view.grant_error ~= nil)
 		then
 			body = ui.with_header(
-				tool_artifacts.render_inspector(window.tool_artifacts, nav, children),
+				tool_artifacts.render_inspector(artifacts_view, nav, children),
 				body
 			)
 		end

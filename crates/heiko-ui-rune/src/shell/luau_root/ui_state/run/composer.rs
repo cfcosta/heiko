@@ -21,8 +21,8 @@ use crate::{
     plugins::contributions_by,
     shell::luau_root::{
         canonical_digest as digest,
-        composer_media::sanitize_label,
         display_capped as capped,
+        ui_state::run::media_store::sanitize_label,
     },
     state::SLASH_COMMANDS,
 };

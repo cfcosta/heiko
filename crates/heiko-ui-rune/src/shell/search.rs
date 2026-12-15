@@ -55,10 +55,10 @@ impl SearchTarget {
                         state.repository_focus = Some(id.clone());
                     }
                     tx.scroll_to_instant(
-                        super::luau_root::repository_rows::SCROLLER,
+                        super::luau_root::ui_state::setup_helpers::REPO_SCROLLER,
                         0.0,
                         index as f32
-                            * super::luau_root::repository_rows::ROW_HEIGHT,
+                            * super::luau_root::ui_state::setup_helpers::REPO_ROW_HEIGHT,
                     );
                     tx.scroll_into_view_in(
                         "repositories-scroll",

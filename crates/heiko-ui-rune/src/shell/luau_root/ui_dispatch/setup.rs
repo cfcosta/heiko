@@ -31,7 +31,7 @@ use crate::{
             emit_plugin_act,
             is_desktop_local,
         },
-        repository_add,
+        ui_state::setup_helpers as repository_add,
     },
 };
 

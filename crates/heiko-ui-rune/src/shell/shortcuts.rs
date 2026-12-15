@@ -541,7 +541,7 @@ return h.ui.root {{ id="layout", render=function(_, nav) {content} end }}"#
             "{}",
             r#"
 return h.ui.stack({
-    h.ui.button("Search", nav.sidebar({ kind = "open", row = "btn-search" }), "btn-search"),
+    h.ui.button("Search", { kind = "sidebar_open", row = "btn-search" }, "btn-search"),
     h.ui.button("New run", nav.go({ route = "new_run" }), "nav-new-run"),
 })
 "#,

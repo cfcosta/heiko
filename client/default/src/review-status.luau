@@ -104,7 +104,7 @@ local function render(
 	local view = if state and state.review_status ~= nil then state.review_status else view_arg
 	local viewport_width = if state and state.viewport then state.viewport.width else window.viewport.width
 	local compact = viewport_width < 720
-	local available = math.max(200, viewport_width - (if window.sidebar then 244 else 0))
+	local available = math.max(200, viewport_width - (if (((window :: any).state and (window :: any).state.sidebar) or window.sidebar) then 244 else 0))
 	local selected_repo = find_selected_repo(view)
 
 	local header_items: { heiko.Piece } = {
@@ -284,8 +284,9 @@ local function render(
 	end
 
 	-- Landed VCS changes summary when present.
-	if window.vcs_landed ~= nil and #window.vcs_landed.landings > 0 then
-		table.insert(body_items, vcs_landed.render(window.vcs_landed, window, nav, children))
+	local vcs_landed_view: any = (state and state.vcs_landed) or window.vcs_landed
+	if vcs_landed_view ~= nil and #vcs_landed_view.landings > 0 then
+		table.insert(body_items, vcs_landed.render(vcs_landed_view, window, nav, children))
 	end
 
 	local body: heiko.Piece = ui.style(ui.stack(body_items), { spacing = "normal" })

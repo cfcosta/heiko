@@ -86,7 +86,7 @@ pub struct RunRow {
     pub selected: bool,
 }
 
-pub use heiko_ui_client::run_header::Status;
+pub use heiko_ui_client::common::RunStatus as Status;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {

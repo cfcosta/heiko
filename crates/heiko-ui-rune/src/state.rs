@@ -745,6 +745,7 @@ pub struct RuneShellState {
     pub run_alert: Option<RunAlert>,
     /// Optional partial Class B Merkle replica snapshot pinned to a confirmed
     /// generation; cleared automatically once a newer generation publishes.
+    #[allow(dead_code)]
     pub(crate) transcript_merkle:
         Option<(u64, heiko_ui_state::class_b::ClassBMerkle)>,
     pub(crate) models_page_error: Option<&'static str>,
@@ -824,17 +825,22 @@ pub struct RuneShellState {
     pub composer_images: Vec<ComposerImage>,
     /// Draft-keyed composer media store backing `Point::Composer` attachments.
     pub(crate) draft_media:
-        crate::shell::luau_root::composer_media::DraftMediaStore,
-    pub(crate) openrouter_signin:
-        Arc<Mutex<crate::shell::luau_root::openrouter_account::Tracker>>,
-    pub(crate) google_signin:
-        Arc<Mutex<crate::shell::luau_root::google_account::Tracker>>,
-    pub(crate) chatgpt_signin:
-        Arc<Mutex<crate::shell::luau_root::chatgpt_account::Tracker>>,
-    pub(crate) decide_key_entry:
-        Arc<Mutex<crate::shell::luau_root::decide_settings::KeyEntryState>>,
-    pub(crate) agent_keys_entry:
-        Arc<Mutex<crate::shell::luau_root::agent_keys::KeyEntryState>>,
+        crate::shell::luau_root::ui_state::run::media_store::DraftMediaStore,
+    pub(crate) openrouter_signin: Arc<
+        Mutex<crate::shell::luau_root::ui_state::models::openrouter_account::Tracker>,
+    >,
+    pub(crate) google_signin: Arc<
+        Mutex<crate::shell::luau_root::ui_state::models::google_account::Tracker>,
+    >,
+    pub(crate) chatgpt_signin: Arc<
+        Mutex<crate::shell::luau_root::ui_state::models::chatgpt_account::Tracker>,
+    >,
+    pub(crate) decide_key_entry: Arc<
+        Mutex<crate::shell::luau_root::ui_state::models::decide_settings::KeyEntryState>,
+    >,
+    pub(crate) agent_keys_entry: Arc<
+        Mutex<crate::shell::luau_root::ui_state::models::agent_keys::KeyEntryState>,
+    >,
     pub search_input: TextEdit,
     pub(crate) search_revision: u64,
     observation: ShellObservation,
@@ -955,21 +961,21 @@ impl RuneShellState {
             composer: TextEdit::default(),
             composer_images: Vec::new(),
             draft_media:
-                crate::shell::luau_root::composer_media::DraftMediaStore::default(),
+                crate::shell::luau_root::ui_state::run::media_store::DraftMediaStore::default(),
             openrouter_signin: Arc::new(Mutex::new(
-                crate::shell::luau_root::openrouter_account::Tracker::default(),
+                crate::shell::luau_root::ui_state::models::openrouter_account::Tracker::default(),
             )),
             google_signin: Arc::new(Mutex::new(
-                crate::shell::luau_root::google_account::Tracker::default(),
+                crate::shell::luau_root::ui_state::models::google_account::Tracker::default(),
             )),
             chatgpt_signin: Arc::new(Mutex::new(
-                crate::shell::luau_root::chatgpt_account::Tracker::default(),
+                crate::shell::luau_root::ui_state::models::chatgpt_account::Tracker::default(),
             )),
             decide_key_entry: Arc::new(Mutex::new(
-                crate::shell::luau_root::decide_settings::KeyEntryState::default(),
+                crate::shell::luau_root::ui_state::models::decide_settings::KeyEntryState::default(),
             )),
             agent_keys_entry: Arc::new(Mutex::new(
-                crate::shell::luau_root::agent_keys::KeyEntryState::default(),
+                crate::shell::luau_root::ui_state::models::agent_keys::KeyEntryState::default(),
             )),
             search_input: TextEdit::default(),
             search_revision: 0,
@@ -1031,11 +1037,12 @@ impl RuneShellState {
         editor_epoch: u64,
         label: Option<&str>,
     ) -> Result<Vec<String>, &'static str> {
-        let target = crate::shell::luau_root::composer_media::PasteTarget {
-            draft_key,
-            project,
-            editor_epoch,
-        };
+        let target =
+            crate::shell::luau_root::ui_state::run::media_store::PasteTarget {
+                draft_key,
+                project,
+                editor_epoch,
+            };
         let png = rune::clipboard::ClipboardImage::from_rgba(
             2,
             2,
@@ -1055,12 +1062,15 @@ impl RuneShellState {
             store.rename_attachment(&target.draft_key, id, label);
         }
         self.draft_media = store;
-        result.map_err(|err| match err {
-            crate::shell::luau_root::composer_media::PasteRejection::UnsupportedDevice => "unsupported_device",
-            crate::shell::luau_root::composer_media::PasteRejection::StaleTarget => "stale_target",
-            crate::shell::luau_root::composer_media::PasteRejection::Empty => "empty",
-            crate::shell::luau_root::composer_media::PasteRejection::Oversized => "oversized",
-            crate::shell::luau_root::composer_media::PasteRejection::UnsupportedFormat => "unsupported_format",
+        result.map_err(|err| {
+            use crate::shell::luau_root::ui_state::run::media_store::PasteRejection;
+            match err {
+                PasteRejection::UnsupportedDevice => "unsupported_device",
+                PasteRejection::StaleTarget => "stale_target",
+                PasteRejection::Empty => "empty",
+                PasteRejection::Oversized => "oversized",
+                PasteRejection::UnsupportedFormat => "unsupported_format",
+            }
         })
     }
 
@@ -1316,7 +1326,7 @@ impl RuneShellState {
                     self, plugin, request, err,
                 );
                 crate::shell::finish_issue_triage(self, plugin, request, err);
-                crate::shell::luau_root::outputs_destination::finish_save(
+                crate::shell::luau_root::ui_state::cards::outputs_destination::finish_save(
                     self, plugin, request, err,
                 );
                 crate::shell::luau_root::mcp_editor::finish_save(

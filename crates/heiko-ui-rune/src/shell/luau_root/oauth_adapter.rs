@@ -43,7 +43,7 @@ pub(super) struct OAuthExternalLink {
 /// Provider-specific configuration parameterizing [`OAuthTracker`],
 /// [`OAuthAccountAdapter`], and [`draw_signin_slot`].
 #[derive(Clone, Copy, Debug)]
-pub(super) struct OAuthProviderConfig {
+pub(crate) struct OAuthProviderConfig {
     pub(super) plugin: &'static str,
     pub(super) step: &'static str,
     pub(super) slot_dom_key: &'static str,
@@ -64,7 +64,7 @@ pub(super) struct OAuthProviderConfig {
 /// after cancel, retry, active-account switches, or provider/placement
 /// switches.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct OAuthTracker<P> {
+pub(crate) struct OAuthTracker<P> {
     next_attempt: u64,
     active_attempt: Option<u64>,
     active_placement: Option<P>,
@@ -254,7 +254,7 @@ impl<P: Copy + PartialEq + Eq> OAuthTracker<P> {
 /// Thin wrapper binding a static [`OAuthProviderConfig`] to the shared
 /// lifecycle, dispatch, sanitization, and slot-drawing helpers.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct OAuthAccountAdapter {
+pub(crate) struct OAuthAccountAdapter {
     pub(super) config: &'static OAuthProviderConfig,
 }
 
@@ -289,6 +289,7 @@ impl OAuthAccountAdapter {
     }
 
     #[cfg(test)]
+    #[allow(dead_code)]
     pub(super) fn submit_callback<P: Copy + PartialEq + Eq>(
         &self,
         state: &mut RuneShellState,

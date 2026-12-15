@@ -411,6 +411,7 @@ pub(super) struct CapturedWorkspace {
     pub(super) vm: ProjectWorkspaceViewModel,
     pub(super) project: String,
     pub(super) snapshot_revision: u64,
+    #[allow(dead_code)]
     pub(super) diff_keys: BTreeMap<String, (String, String)>,
     pub(super) discard_scope: Option<WorkspaceDiscardScope>,
 }
@@ -542,6 +543,7 @@ pub(super) fn discard_confirm_prompt(vm: &ProjectWorkspaceViewModel) -> String {
 /// Confirms a pending workspace discard only if the live project, snapshot
 /// revision, and discard scope still match; otherwise cancels the stale
 /// confirmation prompt.
+#[allow(dead_code)]
 pub(super) fn confirm_if_current(
     state: &mut RuneShellState,
     expected_project: &str,

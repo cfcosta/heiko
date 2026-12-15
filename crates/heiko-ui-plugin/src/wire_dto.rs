@@ -377,8 +377,16 @@ pub mod codemode {
 
 /// Wire DTOs for `heiko-vcs` tool details and landed plugin state.
 pub mod vcs {
-    use heiko_ui_client::vcs_landed::{FileKind, LandingState};
-    use serde::Deserialize;
+    pub use heiko_ui_client::common::ChangeKind as FileKind;
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum LandingState {
+        Ready,
+        Empty,
+        Unavailable,
+    }
 
     use crate::vcs::{ChangeInfo, FileChange};
 

@@ -3,41 +3,39 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 
-use heiko_ui_client::{
-    agent_keys::{
-        KEYS_SECTION,
-        OVERVIEW_PAGE,
-        PLUGIN_NAME as AGENT_KEYS_PLUGIN,
-        Placement as AgentKeysPlacement,
-        SECTION_KEY,
-    },
-    chatgpt_account::{
-        AccountState as ChatGptAccountState,
-        Placement as ChatGptPlacement,
-    },
-    decide_settings::{
-        KEY_PAGE as DECIDE_KEY_PAGE,
-        KeyStatus as DecideKeyStatus,
-        PLUGIN_NAME as DECIDE_PLUGIN,
-        Placement as DecidePlacement,
-    },
-    google_account::Placement as GooglePlacement,
-    openrouter_account::Placement as OpenRouterPlacement,
-};
 use heiko_ui_state::{route::Route, workspace::WorkspaceEvent};
 use rune::Tx;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::super::{
-    agent_keys,
-    chatgpt_account,
-    decide_settings,
-    google_account,
-    models_page,
     oauth_adapter,
-    openrouter_account,
     plugin_helpers::emit_plugin_act,
+    ui_state::models::{
+        agent_keys::{
+            self,
+            KEYS_SECTION,
+            OVERVIEW_PAGE,
+            PLUGIN_NAME as AGENT_KEYS_PLUGIN,
+            Placement as AgentKeysPlacement,
+            SECTION_KEY,
+        },
+        chatgpt_account::{
+            self,
+            AccountState as ChatGptAccountState,
+            Placement as ChatGptPlacement,
+        },
+        decide_settings::{
+            self,
+            KEY_PAGE as DECIDE_KEY_PAGE,
+            KeyStatus as DecideKeyStatus,
+            PLUGIN_NAME as DECIDE_PLUGIN,
+            Placement as DecidePlacement,
+        },
+        google_account::{self, Placement as GooglePlacement},
+        models_page,
+        openrouter_account::{self, Placement as OpenRouterPlacement},
+    },
 };
 use crate::{RuneShellState, plugins::plugin_setup_meta};
 

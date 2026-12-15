@@ -6,6 +6,7 @@
 
 mod chrome;
 mod composer;
+pub(crate) mod media_store;
 mod transcript;
 
 use std::collections::BTreeSet;

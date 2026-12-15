@@ -51,4 +51,5 @@ pub use state::{
     TranscriptItem,
 };
 #[cfg(test)]
+#[allow(unused_imports)]
 pub(crate) use workspace_view as workspace_screen;

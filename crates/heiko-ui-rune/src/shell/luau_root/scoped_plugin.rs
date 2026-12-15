@@ -62,7 +62,7 @@ impl Scope {
 
 type Pending = Arc<Mutex<Vec<(String, String, serde_json::Value)>>>;
 
-pub(super) struct Mounted {
+pub(crate) struct Mounted {
     scope: Scope,
     provider: &'static str,
     installation: u64,

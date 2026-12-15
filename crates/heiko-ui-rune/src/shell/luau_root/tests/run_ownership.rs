@@ -6,13 +6,10 @@ use heiko_ui_client::{
     ClientContribution,
     ContributionId,
     PackageId,
-    composer::Mode,
-    composer_submit::Action as ComposerAction,
     direnv_settings::{
         PLUGIN_NAME as DIRENV_PLUGIN,
         SETTINGS_PAGE as DIRENV_SETTINGS_PAGE,
     },
-    outputs_destination::{Connection, SaveRowStatus},
 };
 use heiko_ui_plugin::{PluginValue, ProjectId, RepoId};
 use heiko_ui_state::{
@@ -26,9 +23,11 @@ use rune::Ime;
 use serde_json::json;
 
 use super::{
-    super::{
-        composer_submit::ComposerSubmit,
-        outputs_destination::{OutputsDestination, finish_save},
+    super::ui_state::cards::outputs_destination::{
+        Connection,
+        OutputsDestination,
+        SaveRowStatus,
+        finish_save,
     },
     harness::*,
     *,
@@ -207,25 +206,40 @@ fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
     runner.resize(1280.0, 800.0);
     runner.settle();
 
-    // Single submit through ComposerSubmit::apply produces exactly 1 Say;
-    // re-applying the same binding is rejected (catches double dispatch from a
-    // hidden native composer behind the replacement).
-    let run_cap = ComposerSubmit::capture(runner.state(), false).unwrap();
-    assert_eq!(run_cap.view.mode, Mode::Run);
-    assert_eq!(run_cap.view.target_run.as_deref(), Some("run-b"));
-    let send = run_cap
-        .view
-        .bind(ComposerAction::Send {
-            draft_key: run_cap.view.draft_key.clone(),
-            draft_version: run_cap.view.draft_version.clone(),
-            revision: run_cap.view.revision.clone(),
-        })
-        .expect("bind current run send");
-    assert!(run_cap.clone().apply(runner.state_mut(), &send).is_some());
-    assert!(
-        run_cap.apply(runner.state_mut(), &send).is_none(),
-        "second dispatch for same click/binding must be rejected"
+    // Single submit through ui_dispatch::apply produces exactly 1 Say;
+    // re-applying with the same draft_version is rejected as stale.
+    let capture_submit = |state: &RuneShellState| {
+        let nav = state
+            .with_workspace(|ws| {
+                ws.client_navigation(
+                    std::num::NonZeroUsize::new(MAX_RUN_PAGE).unwrap(),
+                    None,
+                )
+            })
+            .expect("nav");
+        let ui_state =
+            super::super::ui_state::capture(state, &nav, (1280.0, 800.0));
+        let submit = &ui_state["composer_submit"];
+        (
+            submit["draft_key"].as_str().expect("draft_key").to_owned(),
+            submit["draft_version"]
+                .as_str()
+                .expect("draft_version")
+                .to_owned(),
+        )
+    };
+    let (draft_key, draft_version) = capture_submit(runner.state());
+    let send_payload = json!({
+        "kind": "composer_submit_send",
+        "draft_key": draft_key,
+        "draft_version": draft_version,
+    });
+    super::super::ui_dispatch::apply(
+        runner.state_mut(),
+        None,
+        send_payload.clone(),
     );
+    super::super::ui_dispatch::apply(runner.state_mut(), None, send_payload);
     let say_events: Vec<_> = runner
         .state_mut()
         .take_workspace_events()
@@ -253,20 +267,16 @@ fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
         .state_mut()
         .set_composer_text("Launch from shared composer");
     runner.state_mut().take_workspace_events();
-    let captured =
-        ComposerSubmit::capture(runner.state(), false).expect("composer");
-    let binding = captured
-        .view
-        .bind(heiko_ui_client::composer_submit::Action::Send {
-            draft_key: captured.view.draft_key.clone(),
-            draft_version: captured.view.draft_version.clone(),
-            revision: captured.view.revision.clone(),
-        })
-        .expect("send binding");
-    let launched = captured
-        .apply(runner.state_mut(), &binding)
-        .expect("Enter on NewRun submits through public ComposerSubmit");
-    assert_eq!(launched.text, "Launch from shared composer");
+    let (draft_key, draft_version) = capture_submit(runner.state());
+    super::super::ui_dispatch::apply(
+        runner.state_mut(),
+        None,
+        json!({
+            "kind": "composer_submit_send",
+            "draft_key": draft_key,
+            "draft_version": draft_version,
+        }),
+    );
     let new_run_events: Vec<_> = runner
         .state_mut()
         .take_workspace_events()

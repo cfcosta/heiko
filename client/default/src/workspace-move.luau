@@ -146,7 +146,7 @@ local function render(
 	local discard_state = if state then state.workspace_discard else nil
 
 	local compact = window.viewport.width < 720
-	local available = math.max(200, window.viewport.width - (if window.sidebar then 244 else 0))
+	local available = math.max(200, window.viewport.width - (if (((window :: any).state and (window :: any).state.sidebar) or window.sidebar) then 244 else 0))
 
 	local dirty_file_count: number = move.dirty_file_count
 	local saved_count: number = move.user_commits_above_megamerge

@@ -9,13 +9,14 @@ use serde_json::{Map, Value, json};
 use crate::RuneShellState;
 
 pub(super) mod agents;
-pub(super) mod cards;
+pub(crate) mod cards;
 mod issues;
-mod models;
+pub(crate) mod models;
 pub(super) mod nav;
 pub(super) mod review;
-pub(super) mod run;
-mod setup;
+pub(crate) mod run;
+pub(crate) mod setup;
+pub(crate) mod setup_helpers;
 mod workspace;
 
 /// Captures the shared direct-bridge state map exposed to Luau as `window.state`.

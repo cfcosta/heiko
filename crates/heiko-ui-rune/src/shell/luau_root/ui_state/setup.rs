@@ -29,7 +29,7 @@ use crate::{
         canonical_digest as digest,
         display_capped as capped,
         plugin_helpers::{catalog_plugin_data, is_desktop_local},
-        repository_add,
+        ui_state::setup_helpers as repository_add,
     },
 };
 
@@ -717,26 +717,18 @@ fn capture_repository_add(
             !progressing
                 && (!matches!(
                     status,
-                    heiko_ui_client::repository_add::Status::Choosing
-                        | heiko_ui_client::repository_add::Status::Adding
+                    repository_add::FolderStatus::Choosing
+                        | repository_add::FolderStatus::Adding
                 ) || repository_add::pending(state))
         })
         .map(|status| match status {
-            heiko_ui_client::repository_add::Status::Choosing => "choosing",
-            heiko_ui_client::repository_add::Status::Adding => "adding",
-            heiko_ui_client::repository_add::Status::Added => "added",
-            heiko_ui_client::repository_add::Status::DestinationGone => {
-                "destination_gone"
-            }
-            heiko_ui_client::repository_add::Status::AccessRevoked => {
-                "access_revoked"
-            }
-            heiko_ui_client::repository_add::Status::ChooserFailed => {
-                "chooser_failed"
-            }
-            heiko_ui_client::repository_add::Status::ImportFailed => {
-                "import_failed"
-            }
+            repository_add::FolderStatus::Choosing => "choosing",
+            repository_add::FolderStatus::Adding => "adding",
+            repository_add::FolderStatus::Added => "added",
+            repository_add::FolderStatus::DestinationGone => "destination_gone",
+            repository_add::FolderStatus::AccessRevoked => "access_revoked",
+            repository_add::FolderStatus::ChooserFailed => "chooser_failed",
+            repository_add::FolderStatus::ImportFailed => "import_failed",
         });
     let clones = project.filter(|_| progressing).map(|project| {
         let clones = &workspace.project_add_clones;

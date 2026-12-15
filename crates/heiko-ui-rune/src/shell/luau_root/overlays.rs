@@ -146,7 +146,7 @@ pub(super) fn surface(
             .anchored_in(boundary)
             .anchored_margin(inset),
         OverlayKind::Drawer => {
-            if id.0 == heiko_ui_client::inspector::DRAWER {
+            if id.0 == super::native_slots::inspector::DRAWER {
                 let drawer = (width * 0.88).clamp(260., 340.).min(width);
                 panel.w(drawer).h_full().max_h(height).pin(
                     None,

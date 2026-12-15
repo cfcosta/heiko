@@ -76,12 +76,15 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 	end
 	local body: heiko.Piece = ui.text("This setup step is unavailable.")
 	local slot = non_empty(setup_view.slot)
-	if window.openrouter_account and window.openrouter_account.placement == "setup" then
-		body = openrouter_account.render(window.openrouter_account, nav, children)
-	elseif window.google_account and window.google_account.placement == "setup" then
-		body = google_account.render(window.google_account, window, nav, children)
-	elseif window.chatgpt_account and window.chatgpt_account.placement == "setup" then
-		body = chatgpt_account.render(window.chatgpt_account, window, nav, children)
+	local openrouter: any = (state and state.openrouter_account) or window.openrouter_account
+	local google: any = (state and state.google_account) or window.google_account
+	local chatgpt: any = (state and state.chatgpt_account) or window.chatgpt_account
+	if openrouter and openrouter.placement == "setup" then
+		body = openrouter_account.render(openrouter, nav, children)
+	elseif google and google.placement == "setup" then
+		body = google_account.render(google, window, nav, children)
+	elseif chatgpt and chatgpt.placement == "setup" then
+		body = chatgpt_account.render(chatgpt, window, nav, children)
 	elseif slot then
 		body = children[slot] or body
 	end

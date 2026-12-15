@@ -1273,3 +1273,59 @@ fn apply_triage_proposal(
         state, plugin, project, issue_id, action, args, label,
     );
 }
+
+/// Records the host's completion or rejection for a tracked triage action.
+pub(crate) fn finish_issue_triage(
+    state: &mut RuneShellState,
+    plugin: &str,
+    request: &str,
+    error: Option<&str>,
+) {
+    let key = triage_pending_key(plugin, request);
+    let pending: Option<PendingTriage> = state
+        .local_plugin_ui
+        .get_mut(TRIAGE_UI_NAMESPACE)
+        .and_then(|map| map.remove(&key))
+        .and_then(|value| serde_json::from_value(value).ok());
+    let Some(pending) = pending else {
+        return;
+    };
+
+    let current: Option<StoredFeedback> = local_ui_get(
+        state,
+        TRIAGE_UI_NAMESPACE,
+        &triage_feedback_key(&pending.project, &pending.issue),
+    );
+    if let Some(current) = &current
+        && current.request.as_deref() != Some(request)
+    {
+        return;
+    }
+
+    match error {
+        Some(message) => {
+            write_triage_feedback(
+                state,
+                &pending.project,
+                &pending.issue,
+                None,
+                "bad",
+                display(message, 240),
+            );
+        }
+        None => {
+            state.plugin_inputs.remove(&triage_reason_input_key(
+                &pending.project,
+                &pending.issue,
+            ));
+            write_triage_feedback(
+                state,
+                &pending.project,
+                &pending.issue,
+                None,
+                "good",
+                format!("{} applied.", pending.label),
+            );
+        }
+    }
+}

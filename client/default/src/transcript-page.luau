@@ -226,8 +226,9 @@ local function render(
 	if window.agent_panel ~= nil and #window.agent_panel.latest_events > 0 then
 		content = ui.with_header(agent_panel.render_events(window.agent_panel, window), content)
 	end
-	if window.vcs_landed ~= nil and #window.vcs_landed.landings > 0 then
-		content = ui.with_header(vcs_landed.render(window.vcs_landed, window, nav, children), content)
+	local vcs_landed_view: any = (state and state.vcs_landed) or window.vcs_landed
+	if vcs_landed_view ~= nil and #vcs_landed_view.landings > 0 then
+		content = ui.with_header(vcs_landed.render(vcs_landed_view, window, nav, children), content)
 	end
 	content = ui.with_header(ui.style(ui.row(status_items), { spacing = "small" }), content)
 

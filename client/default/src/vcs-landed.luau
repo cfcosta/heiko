@@ -219,7 +219,7 @@ local function render(
 	local compact = window.viewport.width < 720
 	local available = math.max(
 		220,
-		window.viewport.width - (if window.sidebar then 244 else 0) - (if compact then 24 else 64)
+		window.viewport.width - (if (((window :: any).state and (window :: any).state.sidebar) or window.sidebar) then 244 else 0) - (if compact then 24 else 64)
 	)
 
 	local header_items: { heiko.Piece } = {
