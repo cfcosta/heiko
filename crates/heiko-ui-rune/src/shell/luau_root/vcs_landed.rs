@@ -92,8 +92,7 @@ struct MountedDiff {
 /// identity survives layout switches between desktop and phone widths.
 #[derive(Default)]
 pub(super) struct LandedDiffMounts {
-    by_slot: BTreeMap<String, MountId>,
-    by_mount: BTreeMap<MountId, MountedDiff>,
+    table: super::slot_mounts::SlotTable<MountedDiff>,
 }
 
 impl LandedDiffMounts {
@@ -105,23 +104,16 @@ impl LandedDiffMounts {
         landing_revision: &str,
         path: &str,
     ) -> MountId {
-        let target = MountedDiff {
-            repo_id: repo_id.to_owned(),
-            landing_id: landing_id.to_owned(),
-            landing_revision: landing_revision.to_owned(),
-            path: path.to_owned(),
-        };
-        if let Some(&existing) = self.by_slot.get(slot) {
-            if self.by_mount.get(&existing) == Some(&target) {
-                return existing;
-            }
-            self.by_mount.insert(existing, target);
-            return existing;
-        }
-        let id = MountId::allocate().expect("vcs landed diff mount");
-        self.by_slot.insert(slot.to_owned(), id);
-        self.by_mount.insert(id, target);
-        id
+        self.table.upsert(
+            slot,
+            "vcs landed diff mount",
+            MountedDiff {
+                repo_id: repo_id.to_owned(),
+                landing_id: landing_id.to_owned(),
+                landing_revision: landing_revision.to_owned(),
+                path: path.to_owned(),
+            },
+        )
     }
 
     pub(super) fn draw_mount(
@@ -130,7 +122,7 @@ impl LandedDiffMounts {
         landed: &VcsLanded,
         theme: &Theme,
     ) -> Option<El> {
-        let mounted = self.by_mount.get(&mount)?;
+        let mounted = self.table.get(mount)?;
         let expected_selection =
             landing_selection_key(&mounted.repo_id, &mounted.landing_id);
         // Never render stale hunks from a previously selected landing.

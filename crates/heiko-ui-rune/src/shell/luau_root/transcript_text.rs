@@ -90,7 +90,7 @@ struct MountedPlugin {
 
 #[derive(Default)]
 pub(super) struct SlotMounts {
-    slots: BTreeMap<String, MountId>,
+    slots: super::slot_mounts::SlotIds,
     plugins: BTreeMap<(String, usize), MountedPlugin>,
 }
 
@@ -123,26 +123,16 @@ impl SlotMounts {
             self.slots.clear();
             return BTreeMap::new();
         };
-        let active: BTreeSet<&str> = text.slot_names().collect();
-        self.slots.retain(|name, _| active.contains(name.as_str()));
-        for name in active {
-            if !self.slots.contains_key(name)
-                && let Ok(id) = MountId::allocate()
-            {
-                self.slots.insert(name.to_owned(), id);
-            }
-        }
-        self.slots.clone()
+        self.slots.sync(text.slot_names());
+        self.slots.clone_map()
     }
 
     pub(super) fn slot_name(&self, mount: MountId) -> Option<&str> {
-        self.slots
-            .iter()
-            .find_map(|(name, id)| (*id == mount).then_some(name.as_str()))
+        self.slots.slot_for_mount(mount)
     }
 
     pub(super) fn mount_ids(&self) -> impl Iterator<Item = MountId> + '_ {
-        self.slots.values().copied()
+        self.slots.mount_ids()
     }
 
     pub(super) fn reconcile_plugins(

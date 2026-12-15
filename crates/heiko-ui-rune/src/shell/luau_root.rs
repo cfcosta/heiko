@@ -88,6 +88,7 @@ mod review_draft;
 mod review_merge;
 mod review_open;
 mod secret_slot;
+mod slot_mounts;
 mod workspace_conflicts;
 mod workspace_diff;
 mod workspace_discard;

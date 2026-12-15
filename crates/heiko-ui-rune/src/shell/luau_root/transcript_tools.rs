@@ -134,7 +134,7 @@ impl ToolSlot {
 
 #[derive(Default)]
 pub(super) struct Mounts {
-    slot_ids: BTreeMap<String, MountId>,
+    slot_ids: super::slot_mounts::SlotIds,
     plugins: BTreeMap<String, scoped_plugin::Mounted>,
 }
 
@@ -145,25 +145,18 @@ impl Mounts {
     }
 
     pub(super) fn sync_slots(&mut self, tools: Option<&TranscriptTools>) {
-        let Some(tools) = tools else {
-            self.slot_ids.clear();
-            return;
-        };
-        self.slot_ids
-            .retain(|slot, _| tools.slots.contains_key(slot));
-        for slot in tools.slots.keys() {
-            if !self.slot_ids.contains_key(slot)
-                && let Ok(id) = MountId::allocate()
-            {
-                self.slot_ids.insert(slot.clone(), id);
+        match tools {
+            Some(tools) => {
+                self.slot_ids.sync(tools.slots.keys().map(String::as_str))
             }
+            None => self.slot_ids.clear(),
         }
     }
 
     pub(super) fn slot_mounts(
         &self,
     ) -> impl Iterator<Item = (String, MountId)> + '_ {
-        self.slot_ids.iter().map(|(slot, id)| (slot.clone(), *id))
+        self.slot_ids.iter()
     }
 
     pub(super) fn accepts(
@@ -178,9 +171,7 @@ impl Mounts {
     }
 
     fn slot_for_mount(&self, mount: MountId) -> Option<&str> {
-        self.slot_ids
-            .iter()
-            .find_map(|(slot, id)| (*id == mount).then_some(slot.as_str()))
+        self.slot_ids.slot_for_mount(mount)
     }
 }
 

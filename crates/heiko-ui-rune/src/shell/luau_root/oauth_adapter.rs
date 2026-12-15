@@ -754,3 +754,145 @@ pub(super) fn sanitize_detail(
         cleaned
     }
 }
+
+pub(super) struct SimpleAccount {
+    pub(super) id: String,
+    pub(super) revision: String,
+    pub(super) label: String,
+    pub(super) active: bool,
+    pub(super) signed_in: bool,
+}
+
+pub(super) fn parse_simple_accounts(
+    adapter: &OAuthAccountAdapter,
+    raw: Option<&Value>,
+) -> (BTreeMap<String, String>, Vec<SimpleAccount>, Option<String>) {
+    let mut account_ids = BTreeMap::new();
+    let mut accounts = Vec::new();
+    let mut active_label: Option<String> = None;
+
+    if let Some(list) = raw
+        .and_then(|value| value.get("accounts"))
+        .and_then(Value::as_array)
+    {
+        for entry in list {
+            let Some(raw_id) = entry
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|id| !id.trim().is_empty())
+            else {
+                continue;
+            };
+            let raw_label = entry
+                .get("label")
+                .and_then(Value::as_str)
+                .unwrap_or(adapter.config.default_account_label);
+            let label = adapter.sanitize_label(raw_label);
+            let active = entry
+                .get("active")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let signed_in = entry
+                .get("signed_in")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let id = digest(raw_id);
+            if account_ids.contains_key(&id) {
+                continue;
+            }
+            if active && signed_in && active_label.is_none() {
+                active_label = Some(label.clone());
+            }
+            let revision = digest((&id, &label, active, signed_in));
+            account_ids.insert(id.clone(), raw_id.to_owned());
+            accounts.push(SimpleAccount {
+                id,
+                revision,
+                label,
+                active,
+                signed_in,
+            });
+        }
+    }
+
+    (account_ids, accounts, active_label)
+}
+
+pub(super) enum SimpleSignInPhase {
+    Waiting,
+    Connected,
+    Failed,
+    IdleOrActive,
+}
+
+pub(super) struct ParsedSimpleSignIn {
+    pub(super) phase: SimpleSignInPhase,
+    pub(super) attempt: u64,
+    pub(super) waiting_url: Option<String>,
+    pub(super) waiting_digest: Option<String>,
+    pub(super) error: Option<String>,
+    pub(super) connected_account: Option<String>,
+}
+
+pub(super) fn parse_simple_sign_in<P>(
+    adapter: &OAuthAccountAdapter,
+    raw: Option<&Value>,
+    tracker: &OAuthTracker<P>,
+) -> ParsedSimpleSignIn {
+    let sign_in = raw.and_then(|value| value.get("sign_in"));
+    let raw_state = sign_in
+        .and_then(|value| value.get("state"))
+        .and_then(Value::as_str)
+        .unwrap_or("none");
+
+    let mut waiting_url = None;
+    let mut waiting_digest = None;
+    let mut error = None;
+    let mut connected_account = None;
+
+    let phase = match raw_state {
+        "waiting" => {
+            let parsed = parse_waiting(sign_in, tracker);
+            waiting_digest = Some(parsed.waiting_digest);
+            if parsed.suppressed {
+                SimpleSignInPhase::IdleOrActive
+            } else {
+                waiting_url = parsed.waiting_url;
+                SimpleSignInPhase::Waiting
+            }
+        }
+        "connected" => {
+            connected_account = sign_in
+                .and_then(|value| value.get("account"))
+                .and_then(Value::as_str)
+                .map(|raw| adapter.sanitize_label(raw));
+            SimpleSignInPhase::Connected
+        }
+        "failed" => {
+            error = Some(
+                adapter.sanitize_error(
+                    sign_in
+                        .and_then(|value| value.get("error"))
+                        .and_then(Value::as_str)
+                        .unwrap_or(""),
+                ),
+            );
+            SimpleSignInPhase::Failed
+        }
+        _ => SimpleSignInPhase::IdleOrActive,
+    };
+
+    let attempt = match phase {
+        SimpleSignInPhase::Waiting => tracker.waiting_attempt(),
+        _ => tracker.attempt(),
+    };
+
+    ParsedSimpleSignIn {
+        phase,
+        attempt,
+        waiting_url,
+        waiting_digest,
+        error,
+        connected_account,
+    }
+}

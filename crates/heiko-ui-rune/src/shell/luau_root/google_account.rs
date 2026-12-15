@@ -249,102 +249,28 @@ fn project(
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    let mut account_ids = BTreeMap::new();
-    let mut accounts = Vec::new();
-    let mut active_label: Option<String> = None;
+    let (account_ids, raw_accounts, active_label) =
+        oauth_adapter::parse_simple_accounts(&ADAPTER, raw);
+    let accounts: Vec<AccountRow> = raw_accounts
+        .into_iter()
+        .map(|row| AccountRow {
+            id: row.id,
+            revision: row.revision,
+            label: row.label,
+            active: row.active,
+            signed_in: row.signed_in,
+        })
+        .collect();
 
-    if let Some(list) = raw
-        .and_then(|value| value.get("accounts"))
-        .and_then(Value::as_array)
-    {
-        for entry in list {
-            let Some(raw_id) = entry
-                .get("id")
-                .and_then(Value::as_str)
-                .filter(|id| !id.trim().is_empty())
-            else {
-                continue;
-            };
-            let raw_label = entry
-                .get("label")
-                .and_then(Value::as_str)
-                .unwrap_or(CONFIG.default_account_label);
-            let label = ADAPTER.sanitize_label(raw_label);
-            let active = entry
-                .get("active")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let signed_in = entry
-                .get("signed_in")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let id = digest(raw_id);
-            if account_ids.contains_key(&id) {
-                continue;
-            }
-            if active && signed_in && active_label.is_none() {
-                active_label = Some(label.clone());
-            }
-            let revision = digest((&id, &label, active, signed_in));
-            account_ids.insert(id.clone(), raw_id.to_owned());
-            accounts.push(AccountRow {
-                id,
-                revision,
-                label,
-                active,
-                signed_in,
-            });
-        }
-    }
-
-    let sign_in = raw.and_then(|value| value.get("sign_in"));
-    let raw_state = sign_in
-        .and_then(|value| value.get("state"))
-        .and_then(Value::as_str)
-        .unwrap_or("none");
-
-    let mut waiting_url = None;
-    let mut waiting_digest = None;
-    let mut error = None;
-    let mut connected_account = None;
-
-    let guard = tracker.lock();
-    let phase = match raw_state {
-        "waiting" => {
-            let parsed = oauth_adapter::parse_waiting(sign_in, &guard);
-            waiting_digest = Some(parsed.waiting_digest);
-            if parsed.suppressed {
-                if active_label.is_some() {
-                    SignInPhase::Connected
-                } else if configured {
-                    SignInPhase::Idle
-                } else {
-                    SignInPhase::Unconfigured
-                }
-            } else {
-                waiting_url = parsed.waiting_url;
-                SignInPhase::Waiting
-            }
-        }
-        "connected" => {
-            connected_account = sign_in
-                .and_then(|value| value.get("account"))
-                .and_then(Value::as_str)
-                .map(|raw| ADAPTER.sanitize_label(raw));
-            SignInPhase::Connected
-        }
-        "failed" => {
-            error = Some(
-                ADAPTER.sanitize_error(
-                    sign_in
-                        .and_then(|value| value.get("error"))
-                        .and_then(Value::as_str)
-                        .unwrap_or(""),
-                ),
-            );
-            SignInPhase::Failed
-        }
-        _ => {
+    let parsed = {
+        let guard = tracker.lock();
+        oauth_adapter::parse_simple_sign_in(&ADAPTER, raw, &guard)
+    };
+    let phase = match parsed.phase {
+        oauth_adapter::SimpleSignInPhase::Waiting => SignInPhase::Waiting,
+        oauth_adapter::SimpleSignInPhase::Connected => SignInPhase::Connected,
+        oauth_adapter::SimpleSignInPhase::Failed => SignInPhase::Failed,
+        oauth_adapter::SimpleSignInPhase::IdleOrActive => {
             if active_label.is_some() {
                 SignInPhase::Connected
             } else if configured {
@@ -354,12 +280,11 @@ fn project(
             }
         }
     };
-
-    let attempt = match phase {
-        SignInPhase::Waiting => guard.waiting_attempt(),
-        _ => guard.attempt(),
-    };
-    drop(guard);
+    let attempt = parsed.attempt;
+    let waiting_url = parsed.waiting_url;
+    let waiting_digest = parsed.waiting_digest;
+    let error = parsed.error;
+    let connected_account = parsed.connected_account;
 
     let display_account =
         active_label.as_deref().or(connected_account.as_deref());

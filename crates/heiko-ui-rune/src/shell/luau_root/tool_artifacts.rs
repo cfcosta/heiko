@@ -85,7 +85,7 @@ enum NativeSlot {
 /// Native mount-id table for reserved `tool_artifacts` diff and image slots.
 #[derive(Default)]
 pub(super) struct Mounts {
-    slot_ids: BTreeMap<String, MountId>,
+    slot_ids: super::slot_mounts::SlotIds,
 }
 
 impl Mounts {
@@ -94,31 +94,22 @@ impl Mounts {
     }
 
     pub(super) fn sync_slots(&mut self, slice: Option<&ToolArtifacts>) {
-        let Some(slice) = slice else {
-            self.slot_ids.clear();
-            return;
-        };
-        self.slot_ids
-            .retain(|slot, _| slice.slots.contains_key(slot));
-        for slot in slice.slots.keys() {
-            if !self.slot_ids.contains_key(slot)
-                && let Ok(id) = MountId::allocate()
-            {
-                self.slot_ids.insert(slot.clone(), id);
+        match slice {
+            Some(slice) => {
+                self.slot_ids.sync(slice.slots.keys().map(String::as_str))
             }
+            None => self.slot_ids.clear(),
         }
     }
 
     pub(super) fn slot_mounts(
         &self,
     ) -> impl Iterator<Item = (String, MountId)> + '_ {
-        self.slot_ids.iter().map(|(slot, id)| (slot.clone(), *id))
+        self.slot_ids.iter()
     }
 
     fn slot_for_mount(&self, mount: MountId) -> Option<&str> {
-        self.slot_ids
-            .iter()
-            .find_map(|(slot, id)| (*id == mount).then_some(slot.as_str()))
+        self.slot_ids.slot_for_mount(mount)
     }
 }
 

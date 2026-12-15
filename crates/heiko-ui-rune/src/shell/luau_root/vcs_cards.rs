@@ -117,14 +117,12 @@ struct MountedSlotKey {
 /// Stable native mount table for expanded VCS card file diffs.
 #[derive(Default)]
 pub(super) struct DiffMounts {
-    by_slot: BTreeMap<String, MountId>,
-    by_mount: BTreeMap<MountId, MountedSlotKey>,
+    table: super::slot_mounts::SlotTable<MountedSlotKey>,
 }
 
 impl DiffMounts {
     pub(super) fn clear(&mut self) {
-        self.by_slot.clear();
-        self.by_mount.clear();
+        self.table.clear();
     }
 
     pub(super) fn mounts_for(
@@ -135,38 +133,21 @@ impl DiffMounts {
             self.clear();
             return BTreeMap::new();
         };
-        let active_slots: BTreeSet<&str> =
-            vcs.diffs.keys().map(String::as_str).collect();
-        self.by_slot.retain(|slot, id| {
-            let keep = active_slots.contains(slot.as_str());
-            if !keep {
-                self.by_mount.remove(id);
-            }
-            keep
-        });
-        let mut out = BTreeMap::new();
-        for (slot, diff) in &vcs.diffs {
-            let id = if let Some(&existing) = self.by_slot.get(slot) {
-                existing
-            } else {
-                let allocated =
-                    MountId::allocate().expect("vcs card diff mount");
-                self.by_slot.insert(slot.clone(), allocated);
-                allocated
-            };
-            self.by_mount.insert(
-                id,
-                MountedSlotKey {
-                    slot: slot.clone(),
-                    run: diff.run.clone(),
-                    call_id: diff.call_id.clone(),
-                    file_id: diff.file_id.clone(),
-                    path: diff.path.clone(),
-                },
-            );
-            out.insert(slot.clone(), id);
-        }
-        out
+        self.table.sync_entries(
+            vcs.diffs.iter().map(|(slot, diff)| {
+                (
+                    slot.clone(),
+                    MountedSlotKey {
+                        slot: slot.clone(),
+                        run: diff.run.clone(),
+                        call_id: diff.call_id.clone(),
+                        file_id: diff.file_id.clone(),
+                        path: diff.path.clone(),
+                    },
+                )
+            }),
+            "vcs card diff mount",
+        )
     }
 
     pub(super) fn draw_mount(
@@ -175,7 +156,7 @@ impl DiffMounts {
         vcs: &VcsCards,
         theme: &Theme,
     ) -> Option<El> {
-        let key = self.by_mount.get(&mount)?;
+        let key = self.table.get(mount)?;
         if key.run != vcs.view.run {
             return Some(unavailable_diff("The selected diff is unavailable."));
         }

@@ -49,8 +49,7 @@ struct MountedField {
 /// focus, IME state, and in-progress edits survive resize and repo reordering.
 #[derive(Default)]
 pub(super) struct DraftMounts {
-    by_slot: BTreeMap<String, MountId>,
-    by_mount: BTreeMap<MountId, MountedField>,
+    table: super::slot_mounts::SlotTable<MountedField>,
 }
 
 impl DraftMounts {
@@ -61,20 +60,12 @@ impl DraftMounts {
         repo: &str,
         field: DraftFieldKind,
     ) -> MountId {
-        if let Some(&existing) = self.by_slot.get(slot) {
-            return existing;
-        }
-        let id = MountId::allocate().expect("review draft field mount");
-        self.by_slot.insert(slot.to_owned(), id);
-        self.by_mount.insert(
-            id,
-            MountedField {
+        self.table
+            .get_or_insert(slot, "review draft field mount", || MountedField {
                 run: run.clone(),
                 repo: repo.to_owned(),
                 field,
-            },
-        );
-        id
+            })
     }
 
     pub(super) fn draw_mount(
@@ -84,7 +75,7 @@ impl DraftMounts {
         state: &RuneShellState,
         theme: &Theme,
     ) -> Option<El> {
-        let mounted = self.by_mount.get(&mount)?;
+        let mounted = self.table.get(mount)?;
         if mounted.run != draft.run_id {
             return None;
         }

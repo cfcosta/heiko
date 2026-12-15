@@ -85,8 +85,7 @@ struct MountedAnswer {
 /// IME state, and in-progress drafts survive resize and notice reordering.
 #[derive(Default)]
 pub(super) struct AnswerMounts {
-    by_slot: BTreeMap<String, MountId>,
-    by_mount: BTreeMap<MountId, MountedAnswer>,
+    table: super::slot_mounts::SlotTable<MountedAnswer>,
 }
 
 impl AnswerMounts {
@@ -96,19 +95,13 @@ impl AnswerMounts {
         agent: &str,
         notice_id: &str,
     ) -> MountId {
-        if let Some(&existing) = self.by_slot.get(slot) {
-            return existing;
-        }
-        let id = MountId::allocate().expect("agent notice answer mount");
-        self.by_slot.insert(slot.to_owned(), id);
-        self.by_mount.insert(
-            id,
-            MountedAnswer {
-                agent: agent.to_owned(),
-                notice_id: notice_id.to_owned(),
-            },
-        );
-        id
+        self.table
+            .get_or_insert(slot, "agent notice answer mount", || {
+                MountedAnswer {
+                    agent: agent.to_owned(),
+                    notice_id: notice_id.to_owned(),
+                }
+            })
     }
 
     pub(super) fn draw_mount(
@@ -118,7 +111,7 @@ impl AnswerMounts {
         state: &RuneShellState,
         theme: &Theme,
     ) -> Option<El> {
-        let mounted = self.by_mount.get(&mount)?;
+        let mounted = self.table.get(mount)?;
         let row = notices.view.notices.iter().find(|entry| {
             entry.agent == mounted.agent
                 && entry.notice_id == mounted.notice_id
