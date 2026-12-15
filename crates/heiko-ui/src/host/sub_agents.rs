@@ -199,33 +199,44 @@ impl Host {
             }),
         };
         if let Some(end) = end {
-            let title = self.title_of(child).await?;
-            // What it brings, so its place in the queue shows it before
-            // its turn to land previews it again. Read without writing:
-            // main may be in a turn. One with nothing to land, or that
-            // cannot be read, shows none.
             let reports_only = end.failed.is_some() || end.kept.is_some();
-            let (changes, conflicts) = match reports_only {
-                true => (0, Vec::new()),
-                false => self
-                    .land_dry(child, Reading::Forecast)
-                    .await
-                    .map(|landing| (landing.changes.len(), landing.conflicts))
-                    .unwrap_or_default(),
-            };
-            let actions = self
-                .with_lane(&main, |lane: &mut Lane| {
-                    lane.queue(Waiting {
-                        run: child.0.to_string(),
-                        title,
-                        changes,
-                        conflicts,
-                        confirmed: Vec::new(),
-                        sub_agent: Some(end),
+            // Programmatic `tools.await_subagents` takes ownership of
+            // `reports_only` sub-agents inside the caller's codemode turn:
+            // skip queueing a duplicate follow-up report unless the person
+            // sent unread messages that still need forwarding.
+            let already_consumed = reports_only
+                && end.unread.is_empty()
+                && agents.taken(child) == Some(true);
+            if !already_consumed {
+                let title = self.title_of(child).await?;
+                // What it brings, so its place in the queue shows it before
+                // its turn to land previews it again. Read without writing:
+                // main may be in a turn. One with nothing to land, or that
+                // cannot be read, shows none.
+                let (changes, conflicts) = match reports_only {
+                    true => (0, Vec::new()),
+                    false => self
+                        .land_dry(child, Reading::Forecast)
+                        .await
+                        .map(|landing| {
+                            (landing.changes.len(), landing.conflicts)
+                        })
+                        .unwrap_or_default(),
+                };
+                let actions = self
+                    .with_lane(&main, |lane: &mut Lane| {
+                        lane.queue(Waiting {
+                            run: child.0.to_string(),
+                            title,
+                            changes,
+                            conflicts,
+                            confirmed: Vec::new(),
+                            sub_agent: Some(end),
+                        })
                     })
-                })
-                .await?;
-            self.perform(&main, actions).await?;
+                    .await?;
+                self.perform(&main, actions).await?;
+            }
         }
         let (drained, landings) = self.drain_locked(&main).await?;
         self.report(&main, drained, landings).await

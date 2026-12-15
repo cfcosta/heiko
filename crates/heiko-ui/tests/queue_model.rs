@@ -780,3 +780,76 @@ fn sub_agents_land_whatever_they_bring(tc: TestCase) {
         assert!(lane.next().is_none());
     }
 }
+
+#[test]
+fn taken_reports_only_sub_agent_is_unqueued_without_duplicate_report() {
+    use heiko_ui_state::queue::SubAgentEnd;
+
+    struct TakenMain {
+        taken: BTreeSet<String>,
+    }
+
+    impl Main for TakenMain {
+        async fn busy(&self) -> bool {
+            false
+        }
+        async fn conflicts(&mut self) -> anyhow::Result<Vec<String>> {
+            Ok(Vec::new())
+        }
+        async fn preview(&mut self, _run: &str) -> Result<Preview, Unlandable> {
+            unreachable!("reports_only items never preview")
+        }
+        async fn land(
+            &mut self,
+            _run: &str,
+        ) -> Result<Vec<String>, Unlandable> {
+            unreachable!("reports_only items never land")
+        }
+        async fn title(&self, run: &str) -> String {
+            run.to_owned()
+        }
+        fn taken(&self, run: &str) -> bool {
+            self.taken.contains(run)
+        }
+        async fn store(&mut self, _record: &Record) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut lane = Lane::default();
+    let _ = lane.queue(Waiting {
+        run: "kept-taken".into(),
+        title: "kept-taken".into(),
+        changes: 0,
+        conflicts: Vec::new(),
+        confirmed: Vec::new(),
+        sub_agent: Some(SubAgentEnd {
+            kept: Some(vec!["k1".into()]),
+            ..SubAgentEnd::default()
+        }),
+    });
+    let _ = lane.queue(Waiting {
+        run: "kept-with-unread".into(),
+        title: "kept-with-unread".into(),
+        changes: 0,
+        conflicts: Vec::new(),
+        confirmed: Vec::new(),
+        sub_agent: Some(SubAgentEnd {
+            kept: Some(vec!["k2".into()]),
+            unread: vec!["please check".into()],
+            ..SubAgentEnd::default()
+        }),
+    });
+
+    let mut main = TakenMain {
+        taken: BTreeSet::from([
+            "kept-taken".to_owned(),
+            "kept-with-unread".to_owned(),
+        ]),
+    };
+    let drained = heiko_testing::block_on(drain(&mut lane, &mut main)).unwrap();
+    let reported: Vec<&str> =
+        drained.reported.iter().map(|w| w.run.as_str()).collect();
+    assert_eq!(reported, vec!["kept-with-unread"]);
+    assert!(lane.next().is_none());
+}

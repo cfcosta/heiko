@@ -478,6 +478,12 @@ pub trait Main {
     ) -> impl Future<Output = Result<Vec<String>, Unlandable>> + Send;
     /// `run`'s title, for the resolving turn's message.
     fn title(&self, run: &str) -> impl Future<Output = String> + Send;
+    /// Whether `run` was already taken by another consumer (for example,
+    /// `tools.await_subagents` inside `codemode`) so reporting it again
+    /// would duplicate the result.
+    fn taken(&self, _run: &str) -> bool {
+        false
+    }
     /// Stores `record` on the main chat.
     fn store(
         &mut self,
@@ -540,9 +546,17 @@ pub async fn drain(
     drained.perform(main, actions).await?;
     while let Some(head) = lane.next() {
         let run = head.run.clone();
-        // A sub-agent with nothing to land is only reported.
+        // A sub-agent with nothing to land is only reported — unless
+        // `tools.await_subagents` already consumed it in-turn and there are
+        // no unread user messages to forward.
         if head.reports_only() {
-            drained.reported.push(head.clone());
+            let has_unread = head
+                .sub_agent
+                .as_ref()
+                .is_some_and(|end| !end.unread.is_empty());
+            if has_unread || !main.taken(&run) {
+                drained.reported.push(head.clone());
+            }
             let actions = lane.unqueue(&run);
             drained.perform(main, actions).await?;
             continue;

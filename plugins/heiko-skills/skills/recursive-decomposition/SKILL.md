@@ -115,3 +115,27 @@ return { solved = #plan.nodes, answers = answers }
   return { lines = art.lines, bytes = art.size_bytes }
   ```
 - **Reusable helpers:** Save repeated parsers/chunkers to `.heiko/lib/chunker.luau` and import via `local chunker = require("chunker")`.
+
+## 5. Speculative Code Branching (`tools.spawn` + `tools.await_subagents`)
+
+When comparing multiple code approaches or running isolated verification in parallel, fan out VCS-isolated sub-agents with `land = false` and await them inside `codemode`:
+
+```luau
+local run_ids = {}
+for _, spec in ipairs(candidates) do
+    local started = tools.spawn({
+        title = spec.title,
+        task = spec.task,
+        land = false,
+    })
+    table.insert(run_ids, started.run_id)
+end
+
+local awaited = tools.await_subagents({ run_ids = run_ids })
+-- Each result has { run_id, status, text, changes, limit, error, will_land, crew_mirror }.
+-- Inspect diffs (`tools.vcs_diff({ rev = tip })`) or `.heiko/crew/<id>/context.md`,
+-- score candidates, then apply the winner with `tools.vcs_restore({ paths = { "." }, from = winner_change })`.
+```
+
+- `land = false` keeps each sub-agent's commits beside yours; `await_subagents` takes ownership of `kept` / `failed` results so no duplicate follow-up turn fires.
+- Commit your working copy (`tools.vcs_commit`) before calling `tools.spawn`.

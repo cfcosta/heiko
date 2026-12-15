@@ -27,10 +27,11 @@
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use async_trait::async_trait;
-use futures_util::StreamExt;
+use futures_util::{StreamExt, future::join_all};
 use heiko_agent::{
     agent::{Agent, AgentError, Outcome, Run, RunControl},
     error::ToolError,
@@ -783,7 +784,7 @@ impl AgentTool for Spawn {
     }
 
     fn exposure(&self) -> heiko_agent::tool::Exposure {
-        heiko_agent::tool::Exposure::ModelOnly
+        heiko_agent::tool::Exposure::Direct
     }
 
     async fn call(
@@ -839,13 +840,20 @@ impl AgentTool for Spawn {
         } else {
             "heiko reports its commits, kept beside yours"
         };
+        let crew_mirror = format!(".heiko/crew/{id}/context.md");
         Ok(ToolOutput {
             details: Some(json!({ "run": id.0.as_ref() })),
+            structured: Some(json!({
+                "run_id": id.0.as_ref(),
+                "land": land,
+                "crew_mirror": crew_mirror,
+            })),
             ..ToolOutput::text(format!(
                 "Sub-agent {id} started. It works on its own: when it \
                  finishes, {lands} and heiko starts a turn of yours with what \
                  it did. Spawn the other tasks that can start now, then end \
-                 your turn."
+                 your turn (or await them inside codemode with \
+                 `tools.await_subagents`)."
             ))
         })
     }
@@ -902,7 +910,288 @@ impl AgentTool for RefusingSpawn {
     }
 
     fn exposure(&self) -> heiko_agent::tool::Exposure {
-        heiko_agent::tool::Exposure::ModelOnly
+        heiko_agent::tool::Exposure::Direct
+    }
+
+    async fn call(
+        &self,
+        _args: Value,
+        _ctx: ToolCtx,
+    ) -> Result<ToolOutput, ToolError> {
+        Err(self.refusal.clone().into())
+    }
+}
+
+/// Tool name for programmatically awaiting spawned sub-agents inside
+/// `codemode`.
+pub const AWAIT_SUBAGENTS: &str = "await_subagents";
+
+fn await_subagents_description() -> &'static str {
+    "Wait for one or more spawned sub-agents to finish and return their \
+     structured results (`status`, `text`, `changes`, `limit`, `error`, \
+     `will_land`, `crew_mirror`). For `land = false` (`kept`) or failed runs, \
+     takes ownership of the result so heiko does not fire a duplicate \
+     follow-up turn; use `vcs_diff` / `vcs_show` / `vcs_restore` with the \
+     returned `changes` to inspect or apply winning work. For `land = true` \
+     (`done`) runs, returns the answer while leaving landing to the host \
+     when this turn ends."
+}
+
+fn await_subagents_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "run_ids": {
+                "type": "array",
+                "items": { "type": "string" },
+                "minItems": 1,
+                "description": "Sub-agent run IDs returned by `tools.spawn`."
+            },
+            "timeout_ms": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Optional maximum milliseconds to wait; omits or 0 waits until all finish or the turn is cancelled."
+            }
+        },
+        "required": ["run_ids"],
+        "additionalProperties": false
+    })
+}
+
+/// Programmatically awaits spawned sub-agents from inside `codemode`
+/// (`Exposure::Nested`, so it costs zero top-level tool schema tokens).
+pub struct AwaitSubAgents {
+    agents: SubAgents,
+    parameters: Value,
+}
+
+impl AwaitSubAgents {
+    pub fn new(agents: SubAgents) -> Self {
+        Self {
+            agents,
+            parameters: await_subagents_parameters(),
+        }
+    }
+}
+
+fn crew_mirror_path(run_id: &str) -> String {
+    format!(".heiko/crew/{run_id}/context.md")
+}
+
+fn ending_result_json(
+    agents: &SubAgents,
+    run_id: &RunId,
+    ending: Ending,
+) -> Value {
+    let crew_mirror = crew_mirror_path(&run_id.0);
+    match ending {
+        Ending::Kept {
+            text,
+            limit,
+            changes,
+        } => {
+            let _ = agents.take(run_id);
+            json!({
+                "run_id": run_id.0.as_ref(),
+                "status": "kept",
+                "text": text,
+                "changes": changes,
+                "limit": limit.map(|l| l.name()),
+                "error": Value::Null,
+                "will_land": false,
+                "crew_mirror": crew_mirror,
+            })
+        }
+        Ending::Done { text, limit } => json!({
+            "run_id": run_id.0.as_ref(),
+            "status": "done",
+            "text": text,
+            "changes": Vec::<String>::new(),
+            "limit": limit.map(|l| l.name()),
+            "error": Value::Null,
+            "will_land": true,
+            "crew_mirror": crew_mirror,
+        }),
+        Ending::Failed { error } => {
+            let _ = agents.take(run_id);
+            json!({
+                "run_id": run_id.0.as_ref(),
+                "status": "failed",
+                "text": "",
+                "changes": Vec::<String>::new(),
+                "limit": Value::Null,
+                "error": error,
+                "will_land": false,
+                "crew_mirror": crew_mirror,
+            })
+        }
+        Ending::Stopped => {
+            let _ = agents.take(run_id);
+            json!({
+                "run_id": run_id.0.as_ref(),
+                "status": "stopped",
+                "text": "",
+                "changes": Vec::<String>::new(),
+                "limit": Value::Null,
+                "error": Value::Null,
+                "will_land": false,
+                "crew_mirror": crew_mirror,
+            })
+        }
+        Ending::Retained { error, workspace } => {
+            let _ = agents.take(run_id);
+            json!({
+                "run_id": run_id.0.as_ref(),
+                "status": "retained",
+                "text": "",
+                "changes": Vec::<String>::new(),
+                "limit": Value::Null,
+                "error": format!(
+                    "{error} (workspace retained at {})",
+                    workspace.display()
+                ),
+                "will_land": false,
+                "crew_mirror": crew_mirror,
+            })
+        }
+    }
+}
+
+#[async_trait]
+impl AgentTool for AwaitSubAgents {
+    fn name(&self) -> &str {
+        AWAIT_SUBAGENTS
+    }
+
+    fn description(&self) -> &str {
+        await_subagents_description()
+    }
+
+    fn parameters(&self) -> &Value {
+        &self.parameters
+    }
+
+    fn exposure(&self) -> heiko_agent::tool::Exposure {
+        heiko_agent::tool::Exposure::Nested
+    }
+
+    async fn call(
+        &self,
+        args: Value,
+        ctx: ToolCtx,
+    ) -> Result<ToolOutput, ToolError> {
+        let Some(raw_ids) = args["run_ids"].as_array() else {
+            return Err("run_ids must be a non-empty array of strings".into());
+        };
+        let run_ids: Vec<RunId> = raw_ids
+            .iter()
+            .filter_map(|v| v.as_str().map(str::trim))
+            .filter(|s| !s.is_empty())
+            .map(|s| RunId(s.into()))
+            .collect();
+        if run_ids.is_empty() {
+            return Err(
+                "run_ids must contain at least one sub-agent run id".into()
+            );
+        }
+        let deadline = args["timeout_ms"]
+            .as_u64()
+            .filter(|&ms| ms > 0)
+            .map(|ms| tokio::time::Instant::now() + Duration::from_millis(ms));
+
+        let waits = run_ids.iter().map(|id| {
+            let agents = self.agents.clone();
+            let cancel = ctx.cancel.clone();
+            let id = id.clone();
+            async move {
+                let outcome = match deadline {
+                    Some(until) => tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => Err(ToolError::from("cancelled while awaiting sub-agents")),
+                        ended = agents.ended(&id) => Ok(Some(ended)),
+                        _ = tokio::time::sleep_until(until) => Ok(None),
+                    },
+                    None => tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => Err(ToolError::from("cancelled while awaiting sub-agents")),
+                        ended = agents.ended(&id) => Ok(Some(ended)),
+                    },
+                }?;
+                let entry = match outcome {
+                    None => json!({
+                        "run_id": id.0.as_ref(),
+                        "status": "timeout",
+                        "text": "",
+                        "changes": Vec::<String>::new(),
+                        "limit": Value::Null,
+                        "error": Value::Null,
+                        "will_land": false,
+                        "crew_mirror": crew_mirror_path(&id.0),
+                    }),
+                    Some(None) => json!({
+                        "run_id": id.0.as_ref(),
+                        "status": "unknown",
+                        "text": "",
+                        "changes": Vec::<String>::new(),
+                        "limit": Value::Null,
+                        "error": "unknown sub-agent run id",
+                        "will_land": false,
+                        "crew_mirror": crew_mirror_path(&id.0),
+                    }),
+                    Some(Some(ending)) => ending_result_json(&agents, &id, ending),
+                };
+                Ok::<Value, ToolError>(entry)
+            }
+        });
+
+        let results: Vec<Value> = join_all(waits)
+            .await
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()?;
+        let body = json!({ "results": results });
+        let summary = format!(
+            "Awaited {} sub-agent(s).",
+            body["results"].as_array().map_or(0, Vec::len)
+        );
+        Ok(ToolOutput {
+            structured: Some(body),
+            ..ToolOutput::text(summary)
+        })
+    }
+}
+
+/// Refusing counterpart of [`AwaitSubAgents`] on sub-agents so their
+/// `codemode` tool catalog stays byte-identical to main's (ADR 0022).
+pub struct RefusingAwaitSubAgents {
+    parameters: Value,
+    refusal: String,
+}
+
+impl RefusingAwaitSubAgents {
+    pub fn with_policy(policy: &SubAgentConfig) -> Self {
+        Self {
+            parameters: await_subagents_parameters(),
+            refusal: policy.only_main_spawns.clone(),
+        }
+    }
+}
+
+#[async_trait]
+impl AgentTool for RefusingAwaitSubAgents {
+    fn name(&self) -> &str {
+        AWAIT_SUBAGENTS
+    }
+
+    fn description(&self) -> &str {
+        await_subagents_description()
+    }
+
+    fn parameters(&self) -> &Value {
+        &self.parameters
+    }
+
+    fn exposure(&self) -> heiko_agent::tool::Exposure {
+        heiko_agent::tool::Exposure::Nested
     }
 
     async fn call(
@@ -1082,14 +1371,148 @@ mod tests {
     }
 
     #[test]
-    fn spawn_and_refusing_spawn_are_model_only() {
+    fn spawn_and_refusing_spawn_are_direct() {
         use heiko_agent::tool::{AgentTool as _, Exposure};
         let notes = SpawnNotes {
             commit_first: "commit first".into(),
             kept: "kept".into(),
         };
         let refused = RefusingSpawn::new(&notes, &[]);
-        assert_eq!(refused.exposure(), Exposure::ModelOnly);
+        assert_eq!(refused.exposure(), Exposure::Direct);
+    }
+
+    #[test]
+    fn await_subagents_and_refusing_counterpart_match_schema_and_exposure() {
+        use heiko_agent::tool::{AgentTool as _, Exposure};
+        let agents = SubAgents::default();
+        let await_tool = AwaitSubAgents::new(agents);
+        let refused =
+            RefusingAwaitSubAgents::with_policy(&SubAgentConfig::default());
+        assert_eq!(await_tool.name(), refused.name());
+        assert_eq!(await_tool.description(), refused.description());
+        assert_eq!(await_tool.parameters(), refused.parameters());
+        assert_eq!(await_tool.exposure(), Exposure::Nested);
+        assert_eq!(refused.exposure(), Exposure::Nested);
+    }
+
+    fn insert_child(agents: &SubAgents, id: &str) -> RunId {
+        let run = RunId(id.into());
+        let control = heiko_agent::agent::RunControl::detached(run.clone());
+        agents.with(|children| {
+            children.push(Child {
+                run: run.clone(),
+                title: Some(format!("task-{id}")),
+                task: format!("do {id}"),
+                control,
+                life: Life.state_machine(),
+            });
+        });
+        run
+    }
+
+    #[tokio::test]
+    async fn await_subagents_takes_kept_and_failed_but_leaves_done_for_landing()
+    {
+        let agents = SubAgents::default();
+        let kept_id = insert_child(&agents, "sub-kept");
+        let done_id = insert_child(&agents, "sub-done");
+        let failed_id = insert_child(&agents, "sub-fail");
+
+        let settle_as = |id: &RunId, ending: Ending| {
+            agents.tell(id, &Event::Outcome);
+            agents.tell(id, &Event::Settled(ending, None));
+            agents.0.changed.send_modify(|n| *n += 1);
+        };
+        settle_as(
+            &kept_id,
+            Ending::Kept {
+                text: "winner".into(),
+                limit: None,
+                changes: vec!["kabc123".into()],
+            },
+        );
+        settle_as(
+            &done_id,
+            Ending::Done {
+                text: "land me".into(),
+                limit: None,
+            },
+        );
+        settle_as(
+            &failed_id,
+            Ending::Failed {
+                error: "boom".into(),
+            },
+        );
+
+        let tool = AwaitSubAgents::new(agents.clone());
+        let out = tool
+            .call(
+                json!({ "run_ids": ["sub-kept", "sub-done", "sub-fail", "missing"] }),
+                ToolCtx::detached(),
+            )
+            .await
+            .expect("await_subagents succeeds");
+        let results = out
+            .structured
+            .expect("structured output")
+            .get("results")
+            .and_then(Value::as_array)
+            .cloned()
+            .expect("results array");
+        assert_eq!(results.len(), 4);
+
+        assert_eq!(results[0]["run_id"], "sub-kept");
+        assert_eq!(results[0]["status"], "kept");
+        assert_eq!(results[0]["text"], "winner");
+        assert_eq!(results[0]["changes"], json!(["kabc123"]));
+        assert_eq!(results[0]["will_land"], false);
+        assert_eq!(
+            results[0]["crew_mirror"],
+            ".heiko/crew/sub-kept/context.md"
+        );
+        assert_eq!(agents.taken(&kept_id), Some(true));
+
+        assert_eq!(results[1]["run_id"], "sub-done");
+        assert_eq!(results[1]["status"], "done");
+        assert_eq!(results[1]["text"], "land me");
+        assert_eq!(results[1]["will_land"], true);
+        assert_eq!(agents.taken(&done_id), Some(false));
+
+        assert_eq!(results[2]["run_id"], "sub-fail");
+        assert_eq!(results[2]["status"], "failed");
+        assert_eq!(results[2]["error"], "boom");
+        assert_eq!(agents.taken(&failed_id), Some(true));
+
+        assert_eq!(results[3]["run_id"], "missing");
+        assert_eq!(results[3]["status"], "unknown");
+    }
+
+    #[tokio::test]
+    async fn await_subagents_respects_timeout_and_refusing_variant_errors() {
+        let agents = SubAgents::default();
+        let _slow = insert_child(&agents, "sub-slow");
+        let tool = AwaitSubAgents::new(agents);
+        let out = tool
+            .call(
+                json!({ "run_ids": ["sub-slow"], "timeout_ms": 15 }),
+                ToolCtx::detached(),
+            )
+            .await
+            .expect("timeout returns structured status");
+        let results = out.structured.unwrap()["results"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert_eq!(results[0]["status"], "timeout");
+
+        let refused =
+            RefusingAwaitSubAgents::with_policy(&SubAgentConfig::default());
+        let err = refused
+            .call(json!({ "run_ids": ["sub-slow"] }), ToolCtx::detached())
+            .await
+            .expect_err("sub-agent cannot await");
+        assert!(!err.to_string().is_empty());
     }
 
     #[hegel::test(test_cases = 100)]

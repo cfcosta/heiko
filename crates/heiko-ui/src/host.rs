@@ -33,7 +33,14 @@ use heiko_agent::{
 };
 use heiko_ai::{message::Message, model::find};
 use heiko_store::{Entry, RunKind, Status, Store, TurnUsage};
-use heiko_sub_agents::{ChildModel, RefusingSpawn, Spawn, SubAgents};
+use heiko_sub_agents::{
+    AwaitSubAgents,
+    ChildModel,
+    RefusingAwaitSubAgents,
+    RefusingSpawn,
+    Spawn,
+    SubAgents,
+};
 use heiko_ui_plugin::{
     HOST_RECORD,
     HostRecord,
@@ -1511,7 +1518,7 @@ impl Host {
         let parent_workspace_dir = workspace.dir();
         let spawn = Spawn::with_policy(
             workspace.clone(),
-            agents,
+            agents.clone(),
             &notes,
             &models,
             &sub_policy,
@@ -1528,7 +1535,8 @@ impl Host {
                         &child_notes,
                         &refused,
                         &child_policy,
-                    ));
+                    ))
+                    .tool(RefusingAwaitSubAgents::with_policy(&child_policy));
                 // A sub-agent is not woken: it ends and lands.
                 let services = child_services(child.as_ref(), None, None);
                 let registered = registered_for_spawn.clone();
@@ -1552,7 +1560,7 @@ impl Host {
                 })
             },
         );
-        let agent = agent.tool(spawn);
+        let agent = agent.tool(spawn).tool(AwaitSubAgents::new(agents));
         // heiko's turn resolving a landing's conflicts stops only once
         // they are resolved, or after one more try (ADR 0024).
         let hold = resolving.then(|| lanes::ResolveHold {

@@ -1685,6 +1685,17 @@ pub struct RunControl {
 }
 
 impl RunControl {
+    /// A control handle not attached to any live run, for tests that drive
+    /// sub-agent lifecycle state directly.
+    pub fn detached(id: RunId) -> Self {
+        let (steer, _) = mpsc::unbounded_channel();
+        Self {
+            id,
+            steer,
+            cancel: CancellationToken::new(),
+        }
+    }
+
     pub fn id(&self) -> RunId {
         self.id.clone()
     }

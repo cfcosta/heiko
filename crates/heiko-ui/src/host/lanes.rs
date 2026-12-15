@@ -92,6 +92,10 @@ impl Main for OnRepo<'_> {
             .unwrap_or_else(|_| run.to_owned())
     }
 
+    fn taken(&self, run: &str) -> bool {
+        self.host.sub_agent_taken(&RunId(run.into()))
+    }
+
     async fn store(&mut self, record: &Record) -> anyhow::Result<()> {
         self.host.store_queue_record(&self.main, record).await
     }
