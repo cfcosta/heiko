@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::impl_revision_view;
+use crate::common::impl_bound_slice;
 
 pub const PLUGIN_NAME: &str = "heiko-agents";
 pub const OVERVIEW_PAGE: &str = "agents";
@@ -124,8 +124,6 @@ pub enum Action {
     },
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         if self.revision.is_empty() || self.agent.is_empty() {
@@ -176,11 +174,11 @@ impl View {
                 }
             }
         }?;
-        Some(Binding { revision, action })
+        Some(Binding::new(revision, action))
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

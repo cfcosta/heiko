@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    common::{bind_revision, impl_revision_view},
+    common::{bind_revision, impl_bound_slice},
     composer,
 };
 
@@ -131,8 +131,6 @@ pub enum Action {
     },
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     /// Binds an action only when it matches this snapshot's exact draft key,
     /// draft version (when applicable), revision, and current eligibility.
@@ -206,7 +204,7 @@ impl View {
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

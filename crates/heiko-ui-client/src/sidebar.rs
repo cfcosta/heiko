@@ -46,8 +46,6 @@ pub enum Action {
     ToggleGroup { row: String },
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl Sidebar {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         let mut all_rows = self.rows.iter().chain(self.footer_rows.iter());
@@ -66,9 +64,8 @@ impl Sidebar {
                     )
             }),
         };
-        valid.then(|| Binding {
-            revision: self.revision.clone(),
-            action,
-        })
+        crate::common::bind_revision(valid, &self.revision, action)
     }
 }
+
+crate::common::impl_bound_slice!(Sidebar, Action);

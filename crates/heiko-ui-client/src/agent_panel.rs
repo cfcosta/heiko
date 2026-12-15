@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 pub use crate::agents_overview::StatusKind;
-use crate::common::{bind_revision, impl_revision_view};
+use crate::common::{bind_revision, impl_bound_slice};
 
 /// Reserved native child slot for the agent wake schedules preview (#363).
 pub const WAKES_SLOT: &str = "native/agent-wakes-preview";
@@ -165,8 +165,6 @@ pub enum Action {
     OpenDetails {},
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         if self.revision.is_empty()
@@ -197,7 +195,7 @@ impl View {
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

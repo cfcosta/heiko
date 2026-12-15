@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::impl_revision_view;
+use crate::common::impl_bound_slice;
 
 /// Upper bound on notices projected into one snapshot.
 pub const MAX_NOTICES: usize = 128;
@@ -126,8 +126,6 @@ pub enum Action {
     },
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     fn find_notice(&self, agent: &str, notice_id: &str) -> Option<&NoticeRow> {
         if agent.is_empty() || notice_id.is_empty() {
@@ -188,14 +186,11 @@ impl View {
                 &row.revision
             }
         };
-        Some(Binding {
-            action,
-            revision: revision.clone(),
-        })
+        Some(Binding::new(revision, action))
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

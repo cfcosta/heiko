@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::oauth_account::Placement;
 use crate::{
-    common::impl_revision_view,
+    common::impl_bound_slice,
     oauth_account::{
         CoreAction,
         CoreState,
@@ -148,8 +148,6 @@ pub enum Action {
     Continue {},
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         if self.revision.is_empty() {
@@ -202,14 +200,11 @@ impl View {
                 && self.phase == SignInPhase::Connected)
                 .then_some(self.revision.as_str())?,
         };
-        Some(Binding {
-            action,
-            revision: revision.to_owned(),
-        })
+        Some(Binding::new(revision, action))
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

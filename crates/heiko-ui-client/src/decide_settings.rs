@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::{bind_revision, impl_revision_view};
+use crate::common::{bind_revision, impl_bound_slice};
 
 pub const PLUGIN_NAME: &str = "heiko-decide";
 pub const KEY_PAGE: &str = "key";
@@ -64,8 +64,6 @@ pub enum Action {
     Forget {},
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         let allowed = match &action {
@@ -81,7 +79,7 @@ impl View {
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

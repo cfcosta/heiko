@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::{define_slot_prefix, impl_revision_admits};
+use crate::common::{bind_run, define_slot_prefix, impl_bound_slice};
 
 pub const LUAU_TYPES: &str = r#"
 export type FallbackSummary = {
@@ -119,14 +119,6 @@ pub enum Action {
     ToggleExpand { call_id: String },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Binding {
-    pub run: String,
-    pub revision: String,
-    pub action: Action,
-}
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         let allowed = match &action {
@@ -134,15 +126,11 @@ impl View {
                 row.call_id == *call_id && row.has_body && !row.always_open
             }),
         };
-        allowed.then(|| Binding {
-            run: self.run.clone(),
-            revision: self.revision.clone(),
-            action,
-        })
+        bind_run(allowed, &self.run, &self.revision, action)
     }
 }
 
-impl_revision_admits!(View);
+impl_bound_slice!(run: View, Action);
 
 #[cfg(test)]
 mod tests {

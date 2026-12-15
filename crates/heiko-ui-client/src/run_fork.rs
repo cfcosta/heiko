@@ -74,14 +74,6 @@ pub enum Action {
     Dismiss { request: String },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Binding {
-    pub run: String,
-    pub revision: String,
-    pub action: Action,
-}
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         let allowed = match &action {
@@ -104,19 +96,11 @@ impl View {
                 })
             }
         };
-        allowed.then(|| Binding {
-            run: self.run.clone(),
-            revision: self.revision.clone(),
-            action,
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        binding.run == self.run
-            && binding.revision == self.revision
-            && self.bind(binding.action.clone()).as_ref() == Some(binding)
+        crate::common::bind_run(allowed, &self.run, &self.revision, action)
     }
 }
+
+crate::common::impl_bound_slice!(run: View, Action);
 
 #[cfg(test)]
 mod tests {

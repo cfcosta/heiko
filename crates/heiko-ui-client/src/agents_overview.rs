@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::impl_revision_view;
+use crate::common::impl_bound_slice;
 
 /// Trusted native child slot for agent "Needs you" notices and questions.
 pub const NEEDS_YOU_SLOT: &str = "native/agents-needs-you";
@@ -129,8 +129,6 @@ pub enum Action {
     AllowMore { id: String },
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         let revision = match &action {
@@ -163,14 +161,11 @@ impl View {
                 &self.revision
             }
         };
-        Some(Binding {
-            action,
-            revision: revision.clone(),
-        })
+        Some(Binding::new(revision, action))
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

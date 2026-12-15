@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{common::impl_revision_admits, route::PairStep};
+use crate::{common::impl_bound_slice, route::PairStep};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,4 +51,4 @@ impl View {
     }
 }
 
-impl_revision_admits!(View);
+impl_bound_slice!(custom: View);

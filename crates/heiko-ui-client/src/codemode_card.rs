@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::{bind_revision, define_str_enum, impl_revision_view};
+use crate::common::{bind_revision, define_str_enum, impl_bound_slice};
 
 /// Plugin owner for all codemode call cards.
 pub const OWNER: &str = "heiko-codemode";
@@ -174,8 +174,6 @@ pub enum Action {
     ToggleNested { call_id: String, inner_id: String },
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         if self.run.is_empty() || self.revision.is_empty() {
@@ -217,7 +215,7 @@ impl View {
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

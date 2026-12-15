@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 pub use crate::common::SettingsChoice as Choice;
-use crate::common::{SettingsRow, define_str_enum, impl_revision_view};
+use crate::common::{SettingsRow, define_str_enum, impl_bound_slice};
 
 pub const LUAU_TYPES: &str = concat!(
     "export type AgentSettingsField = \"model\" | \"effort\" | \"daily_cap\" | \"window_secs\"\n",
@@ -60,8 +60,6 @@ pub enum Action {
     Select { field: Field, choice_id: String },
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     pub fn row(&self, field: Field) -> Option<&Row> {
         self.rows.iter().find(|row| row.field == field)
@@ -78,16 +76,13 @@ impl View {
         match &action {
             Action::Select { field, choice_id } => {
                 self.choice(*field, choice_id)?;
-                Some(Binding {
-                    action,
-                    revision: self.revision.clone(),
-                })
+                Some(Binding::new(&self.revision, action))
             }
         }
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::{bind_revision, define_str_enum, impl_revision_view};
+use crate::common::{bind_revision, define_str_enum, impl_bound_slice};
 
 pub const MAX_OUTPUTS: usize = 128;
 pub const MAX_PAGE_SIZE: usize = 50;
@@ -158,8 +158,6 @@ impl Action {
     }
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     fn find_row(&self, key: &str) -> Option<&OutputRow> {
         self.items.iter().find(|row| row.key == key)
@@ -185,7 +183,7 @@ impl View {
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

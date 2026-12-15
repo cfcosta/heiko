@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::impl_revision_admits;
+use crate::common::{bind_run, impl_bound_slice};
 
 pub const LIST: &str = "run-transcript";
 
@@ -114,14 +114,6 @@ pub enum Action {
     JumpToLatest {},
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Binding {
-    pub run: String,
-    pub revision: String,
-    pub action: Action,
-}
-
 impl Page {
     /// Returns true if the page claims complete history with no missing leaves
     /// and no pending gaps in its loaded window.
@@ -152,15 +144,11 @@ impl Page {
             }),
             Action::JumpToLatest {} => !self.follow_tail && self.count > 0,
         };
-        allowed.then(|| Binding {
-            run: self.run.clone(),
-            revision: self.revision.clone(),
-            action,
-        })
+        bind_run(allowed, &self.run, &self.revision, action)
     }
 }
 
-impl_revision_admits!(Page);
+impl_bound_slice!(run: Page, Action);
 
 #[cfg(test)]
 mod tests {

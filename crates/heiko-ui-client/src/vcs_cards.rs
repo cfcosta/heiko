@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 pub use crate::common::ChangeKind;
-use crate::common::{define_str_enum, impl_revision_view};
+use crate::common::{define_str_enum, impl_bound_slice};
 
 /// Canonical plugin owner for VCS tool cards.
 pub const OWNER: &str = "heiko-vcs";
@@ -202,8 +202,6 @@ pub enum Action {
     PickChange { call_id: String, change_id: String },
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         let pinned = match &action {
@@ -242,14 +240,11 @@ impl View {
                 )
             }
         };
-        Some(Binding {
-            action,
-            revision: pinned,
-        })
+        Some(Binding::new(pinned, action))
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

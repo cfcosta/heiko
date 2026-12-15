@@ -88,28 +88,9 @@ pub enum Action {
     ToggleEvents {},
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Binding {
-    pub revision: String,
-    pub run: String,
-    pub action: Action,
-}
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
-        let binding = Binding {
-            revision: self.revision.clone(),
-            run: self.run.clone(),
-            action,
-        };
-        self.admits(&binding).then_some(binding)
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        if self.revision != binding.revision || self.run != binding.run {
-            return false;
-        }
-        match &binding.action {
+        let allowed = match &action {
             Action::Toggle {} => self.placement == Placement::Pane,
             Action::Select { section } => {
                 self.open
@@ -119,9 +100,12 @@ impl View {
             Action::ToggleEvents {} => {
                 self.open && self.selected == DETAILS_SECTION
             }
-        }
+        };
+        crate::common::bind_run(allowed, &self.run, &self.revision, action)
     }
 }
+
+crate::common::impl_bound_slice!(run: View, Action);
 
 pub const LUAU_TYPES: &str = r#"
 export type InspectorPlacement = "pane" | "drawer"

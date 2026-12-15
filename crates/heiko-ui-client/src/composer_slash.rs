@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::{bind_revision, impl_revision_view};
+use crate::common::{bind_revision, impl_bound_slice};
 
 /// Maximum number of slash command items exposed in one composer snapshot.
 pub const MAX_ITEMS: usize = 64;
@@ -80,9 +80,6 @@ pub enum Action {
     Select { name: String },
 }
 
-/// A slash action bound to the exact snapshot revision that offered it.
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     /// Stable UI element key for a slash command row (`slash-<name>`).
     pub fn key_for_command(name: &str) -> String {
@@ -121,7 +118,7 @@ impl View {
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

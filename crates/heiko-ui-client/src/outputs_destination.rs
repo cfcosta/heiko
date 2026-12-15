@@ -9,7 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::{bind_revision, define_str_enum, impl_revision_view};
+use crate::common::{bind_revision, define_str_enum, impl_bound_slice};
 pub use crate::outputs_read::{output_key, safe_saved_label};
 
 pub const CONFIRM_SLOT: &str = "native/outputs-save-confirm";
@@ -193,8 +193,6 @@ impl Action {
     }
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     fn find_row(&self, key: &str) -> Option<&SaveRowState> {
         self.rows.iter().find(|row| row.key == key)
@@ -266,7 +264,7 @@ impl View {
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

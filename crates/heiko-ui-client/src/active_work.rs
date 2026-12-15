@@ -78,8 +78,6 @@ pub enum Action {
     Close { run: String },
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     fn find_row(&self, run: &str) -> Option<&Row> {
         self.lanes
@@ -100,16 +98,11 @@ impl View {
                 self.find_row(run).filter(|row| !row.live)?
             }
         };
-        Some(Binding {
-            action,
-            revision: row.revision.clone(),
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
+        Some(Binding::new(&row.revision, action))
     }
 }
+
+crate::common::impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

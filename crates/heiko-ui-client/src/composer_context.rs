@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::{bind_revision, impl_revision_view};
+use crate::common::{bind_revision, impl_bound_slice};
 
 /// One issue offered by the active project's issue picker.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,8 +73,6 @@ pub enum Action {
     ApplyHint {},
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 /// Luau type declarations exported for `Point::Composer` clients.
 pub const LUAU_TYPES: &str = "\
 export type ComposerIssueOption = { read id: string, read title: string, read active: boolean }\n\
@@ -121,7 +119,7 @@ impl View {
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

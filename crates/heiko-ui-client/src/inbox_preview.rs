@@ -43,10 +43,7 @@ impl View {
                 self.answers.iter().any(|answer| &answer.id == id)
             }
         };
-        allowed.then(|| Binding {
-            action,
-            revision: self.revision.clone(),
-        })
+        crate::common::bind_revision(allowed, &self.revision, action)
     }
 
     pub fn admits(&self, binding: &Binding) -> bool {

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::{
-    common::{bind_revision, impl_revision_view},
+    common::{bind_revision, impl_bound_slice},
     contract::valid_server_name,
 };
 
@@ -227,8 +227,6 @@ pub enum Action {
     },
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         let valid = match &action {
@@ -282,7 +280,7 @@ impl View {
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 /// Returns true if a JSON object key or env variable name looks like it may
 /// carry secrets, credentials, headers, or private config values.

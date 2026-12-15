@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::impl_revision_view;
+use crate::common::impl_bound_slice;
 
 pub const MAX_ADDRESSES: usize = 64;
 pub const MAX_PAIRED: usize = 256;
@@ -83,8 +83,6 @@ pub enum Action {
     Revoke { id: String },
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     fn find_paired(&self, id: &str) -> Option<&PairedRow> {
         self.paired.iter().find(|row| row.id == id)
@@ -111,11 +109,11 @@ impl View {
             }
             Action::Revoke { id } => self.find_paired(id)?.revision.clone(),
         };
-        Some(Binding { action, revision })
+        Some(Binding::new(revision, action))
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

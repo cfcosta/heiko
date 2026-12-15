@@ -176,6 +176,60 @@ pub struct RevisionBinding<A> {
     pub revision: String,
 }
 
+impl<A> RevisionBinding<A> {
+    pub fn new(revision: impl Into<String>, action: A) -> Self {
+        Self {
+            action,
+            revision: revision.into(),
+        }
+    }
+}
+
+/// A client action bound to both a run identifier and snapshot revision.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunBinding<A> {
+    pub run: String,
+    pub revision: String,
+    pub action: A,
+}
+
+impl<A> RunBinding<A> {
+    pub fn new(
+        run: impl Into<String>,
+        revision: impl Into<String>,
+        action: A,
+    ) -> Self {
+        Self {
+            run: run.into(),
+            revision: revision.into(),
+            action,
+        }
+    }
+}
+
+/// A client action bound to a form instance identifier and snapshot revision.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstanceBinding<A> {
+    pub instance: String,
+    pub revision: String,
+    pub action: A,
+}
+
+impl<A> InstanceBinding<A> {
+    pub fn new(
+        instance: impl Into<String>,
+        revision: impl Into<String>,
+        action: A,
+    ) -> Self {
+        Self {
+            instance: instance.into(),
+            revision: revision.into(),
+            action,
+        }
+    }
+}
+
 /// The exact reference for a row, including the revision the client saw.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

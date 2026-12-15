@@ -82,8 +82,6 @@ pub enum Action {
     WritePlugin {},
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         if self.revision.is_empty() {
@@ -115,11 +113,11 @@ impl View {
                 self.revision.clone()
             }
         };
-        Some(Binding { action, revision })
+        Some(Binding::new(revision, action))
     }
 }
 
-crate::common::impl_revision_view!(View, Action);
+crate::common::impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

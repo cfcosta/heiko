@@ -35,8 +35,6 @@ pub enum Action {
     Refresh {},
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         let revision = match &action {
@@ -45,9 +43,8 @@ impl View {
             }
             Action::Refresh {} => &self.revision,
         };
-        Some(Binding {
-            action,
-            revision: revision.clone(),
-        })
+        Some(Binding::new(revision, action))
     }
 }
+
+crate::common::impl_bound_slice!(View, Action);

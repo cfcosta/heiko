@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::{bind_revision, impl_revision_view};
+use crate::common::{bind_revision, impl_bound_slice};
 
 pub const NAME_SLOT: &str = "native/mcp-editor-name";
 pub const ENTRY_SLOT: &str = "native/mcp-editor-entry";
@@ -202,8 +202,6 @@ pub enum Action {
     },
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 /// Scrubs control characters and refuses to echo credential/secret values
 /// into client-visible validation or save error messages.
 pub fn redact_validation_error(raw: &str) -> String {
@@ -322,7 +320,7 @@ impl View {
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

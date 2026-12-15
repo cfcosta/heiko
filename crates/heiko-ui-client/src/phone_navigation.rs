@@ -37,8 +37,6 @@ pub enum Action {
     Outbox,
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         let available = match action {
@@ -50,6 +48,8 @@ impl View {
         bind_revision(available, &self.revision, action)
     }
 }
+
+crate::common::impl_bound_slice!(View, Action);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

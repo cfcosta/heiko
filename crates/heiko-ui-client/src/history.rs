@@ -60,20 +60,18 @@ pub enum Action {
     Open { run: String },
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         let Action::Open { run } = &action;
-        self.rows
-            .iter()
-            .any(|candidate| candidate.id == *run)
-            .then(|| Binding {
-                revision: self.revision.clone(),
-                action,
-            })
+        crate::common::bind_revision(
+            self.rows.iter().any(|candidate| candidate.id == *run),
+            &self.revision,
+            action,
+        )
     }
 }
+
+crate::common::impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

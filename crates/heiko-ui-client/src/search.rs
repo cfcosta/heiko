@@ -30,8 +30,6 @@ pub enum Action {
     Close,
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     pub fn contains(&self, id: &str) -> bool {
         self.rows.iter().any(|row| row.id == id)
@@ -43,9 +41,8 @@ impl View {
         {
             return None;
         }
-        Some(Binding {
-            revision: self.revision.clone(),
-            action,
-        })
+        Some(Binding::new(&self.revision, action))
     }
 }
+
+crate::common::impl_bound_slice!(View, Action);

@@ -7,7 +7,7 @@ use crate::common::{
     bind_revision,
     define_slot_prefix,
     define_str_enum,
-    impl_revision_view,
+    impl_bound_slice,
 };
 
 /// Canonical plugin owner for tool edit cards and artifact grants.
@@ -193,8 +193,6 @@ pub enum Action {
     },
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         if self.run.is_empty()
@@ -244,7 +242,7 @@ impl View {
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

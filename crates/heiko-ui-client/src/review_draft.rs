@@ -138,7 +138,7 @@ impl View {
     }
 }
 
-crate::common::impl_revision_admits!(View);
+crate::common::impl_bound_slice!(custom: View);
 
 #[cfg(test)]
 mod tests {

@@ -84,8 +84,6 @@ pub enum Action {
     OpenRecentRun { run: String, revision: String },
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     fn has_failed_launch(&self, request: &str) -> bool {
         !request.is_empty()
@@ -112,16 +110,11 @@ impl View {
                     && self.recent_runs.iter().any(|row| row.run == *run)
             }
         };
-        allowed.then(|| Binding {
-            action,
-            revision: self.revision.clone(),
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
+        crate::common::bind_revision(allowed, &self.revision, action)
     }
 }
+
+crate::common::impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

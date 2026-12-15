@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::{bind_revision, impl_revision_view};
+use crate::common::{bind_revision, impl_bound_slice};
 
 /// Luau type declarations for the composer media view and action surface.
 pub const LUAU_TYPES: &str = concat!(
@@ -62,9 +62,6 @@ pub enum Action {
     Preview { id: String },
 }
 
-/// An attachment action bound to the exact snapshot revision that offered it.
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     /// Returns a revision-bound action when the attachment exists and the
     /// action is eligible in this snapshot.
@@ -82,7 +79,7 @@ impl View {
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

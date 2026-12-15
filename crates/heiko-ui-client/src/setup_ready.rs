@@ -60,10 +60,7 @@ impl View {
             }
             Action::Start {} | Action::Skip {} => &self.revision,
         };
-        Some(Binding {
-            action,
-            revision: revision.clone(),
-        })
+        Some(Binding::new(revision, action))
     }
 
     pub fn admits(&self, binding: &Binding) -> bool {

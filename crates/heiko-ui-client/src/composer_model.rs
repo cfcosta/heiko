@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::{bind_revision, define_str_enum, impl_revision_view};
+use crate::common::{bind_revision, define_str_enum, impl_bound_slice};
 
 define_str_enum! {
     /// Which composer model/effort/speed menu is currently open.
@@ -80,9 +80,6 @@ pub enum Action {
     Close {},
 }
 
-/// A composer model action bound to the exact snapshot revision that offered it.
-pub type Binding = crate::RevisionBinding<Action>;
-
 /// Luau type declarations exported to `heiko-plugin` for composer model views and actions.
 pub const LUAU_TYPES: &str = r#"export type ComposerModelOpenMenu = "none" | "model" | "effort" | "speed"
 export type ComposerModelMenu = "model" | "effort" | "speed"
@@ -146,7 +143,7 @@ impl View {
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::{define_slot_prefix, impl_revision_admits};
+use crate::common::{bind_run, define_slot_prefix, impl_bound_slice};
 
 pub const CONTEXT_SLOT: &str = "native/transcript-context";
 
@@ -127,14 +127,6 @@ pub enum Action {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Binding {
-    pub run: String,
-    pub revision: String,
-    pub action: Action,
-}
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         let allowed = match &action {
@@ -155,15 +147,11 @@ impl View {
                     })
             }
         };
-        allowed.then(|| Binding {
-            run: self.run.clone(),
-            revision: self.revision.clone(),
-            action,
-        })
+        bind_run(allowed, &self.run, &self.revision, action)
     }
 }
 
-impl_revision_admits!(View);
+impl_bound_slice!(run: View, Action);
 
 #[cfg(test)]
 mod tests {

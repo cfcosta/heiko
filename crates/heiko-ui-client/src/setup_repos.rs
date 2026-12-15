@@ -57,8 +57,6 @@ pub enum Action {
     Skip {},
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         let revision = match &action {
@@ -78,9 +76,8 @@ impl View {
             Action::Skip {} if self.can_skip => &self.form_revision,
             _ => return None,
         };
-        Some(Binding {
-            action,
-            revision: revision.clone(),
-        })
+        Some(Binding::new(revision, action))
     }
 }
+
+crate::common::impl_bound_slice!(View, Action);

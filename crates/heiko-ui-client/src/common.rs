@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::RevisionBinding;
+use crate::{InstanceBinding, RevisionBinding, RunBinding};
 
 /// View that binds actions to snapshot revisions and admits bindings matching
 /// the current snapshot.
@@ -25,42 +25,39 @@ pub fn bind_revision<A>(
     revision: &str,
     action: A,
 ) -> Option<RevisionBinding<A>> {
-    allowed.then(|| RevisionBinding {
-        action,
-        revision: revision.to_owned(),
-    })
+    allowed.then(|| RevisionBinding::new(revision, action))
 }
 
-/// Implements the inherent `admits(&self, binding: &Binding) -> bool` method
-/// for a slice view whose `bind` method returns `Option<Binding>`.
+/// Constructs a [`RunBinding`] when `allowed` is true.
+pub fn bind_run<A>(
+    allowed: bool,
+    run: &str,
+    revision: &str,
+    action: A,
+) -> Option<RunBinding<A>> {
+    allowed.then(|| RunBinding::new(run, revision, action))
+}
+
+/// Constructs an [`InstanceBinding`] when `allowed` is true.
+pub fn bind_instance<A>(
+    allowed: bool,
+    instance: &str,
+    revision: &str,
+    action: A,
+) -> Option<InstanceBinding<A>> {
+    allowed.then(|| InstanceBinding::new(instance, revision, action))
+}
+
+/// Declares a slice's `Binding` type alias (when standard) and implements its
+/// inherent `admits(&self, binding: &Binding) -> bool` method (plus
+/// [`RevisionView`] for revision-bound slices).
 #[allow(unused_macros)]
-macro_rules! impl_revision_admits {
-    ($view:ty) => {
+macro_rules! impl_bound_slice {
+    ($view:ty, $action:ty) => {
+        pub type Binding = $crate::RevisionBinding<$action>;
+
         impl $view {
             pub fn admits(&self, binding: &Binding) -> bool {
-                self.bind(binding.action.clone()).as_ref() == Some(binding)
-            }
-        }
-    };
-    ($view:ty, $binding:ty) => {
-        impl $view {
-            pub fn admits(&self, binding: &$binding) -> bool {
-                self.bind(binding.action.clone()).as_ref() == Some(binding)
-            }
-        }
-    };
-}
-
-/// Implements both [`RevisionView`] and the inherent `admits` method for a
-/// slice view using [`crate::RevisionBinding<Action>`].
-#[allow(unused_macros)]
-macro_rules! impl_revision_view {
-    ($view:ty, $action:ty) => {
-        impl $view {
-            pub fn admits(
-                &self,
-                binding: &$crate::RevisionBinding<$action>,
-            ) -> bool {
                 self.bind(binding.action.clone()).as_ref() == Some(binding)
             }
         }
@@ -73,6 +70,31 @@ macro_rules! impl_revision_view {
                 action: Self::Action,
             ) -> Option<$crate::RevisionBinding<Self::Action>> {
                 Self::bind(self, action)
+            }
+        }
+    };
+    (run: $view:ty, $action:ty) => {
+        pub type Binding = $crate::RunBinding<$action>;
+
+        impl $view {
+            pub fn admits(&self, binding: &Binding) -> bool {
+                self.bind(binding.action.clone()).as_ref() == Some(binding)
+            }
+        }
+    };
+    (instance: $view:ty, $action:ty) => {
+        pub type Binding = $crate::InstanceBinding<$action>;
+
+        impl $view {
+            pub fn admits(&self, binding: &Binding) -> bool {
+                self.bind(binding.action.clone()).as_ref() == Some(binding)
+            }
+        }
+    };
+    (custom: $view:ty) => {
+        impl $view {
+            pub fn admits(&self, binding: &Binding) -> bool {
+                self.bind(binding.action.clone()).as_ref() == Some(binding)
             }
         }
     };
@@ -152,12 +174,7 @@ macro_rules! define_slot_prefix {
 }
 
 #[allow(unused_imports)]
-pub(crate) use {
-    define_slot_prefix,
-    define_str_enum,
-    impl_revision_admits,
-    impl_revision_view,
-};
+pub(crate) use {define_slot_prefix, define_str_enum, impl_bound_slice};
 
 /// File change classification shared across workspace and VCS slices.
 #[derive(
@@ -233,26 +250,64 @@ mod tests {
     );
     define_slot_prefix!(direct_slot(id) = "native/direct/");
 
-    struct SampleView {
+    pub struct SampleView {
         revision: String,
         allowed: bool,
     }
 
     #[derive(Clone, Debug, PartialEq, Eq)]
-    enum SampleAction {
+    pub enum SampleAction {
         Ping,
     }
 
     impl SampleView {
-        fn bind(
-            &self,
-            action: SampleAction,
-        ) -> Option<RevisionBinding<SampleAction>> {
+        fn bind(&self, action: SampleAction) -> Option<Binding> {
             bind_revision(self.allowed, &self.revision, action)
         }
     }
 
-    impl_revision_view!(SampleView, SampleAction);
+    impl_bound_slice!(SampleView, SampleAction);
+
+    mod run_sample {
+        use super::{SampleAction, bind_run};
+
+        pub struct View {
+            pub run: String,
+            pub revision: String,
+            pub allowed: bool,
+        }
+
+        impl View {
+            pub fn bind(&self, action: SampleAction) -> Option<Binding> {
+                bind_run(self.allowed, &self.run, &self.revision, action)
+            }
+        }
+
+        impl_bound_slice!(run: View, SampleAction);
+    }
+
+    mod instance_sample {
+        use super::{SampleAction, bind_instance};
+
+        pub struct View {
+            pub instance: String,
+            pub revision: String,
+            pub allowed: bool,
+        }
+
+        impl View {
+            pub fn bind(&self, action: SampleAction) -> Option<Binding> {
+                bind_instance(
+                    self.allowed,
+                    &self.instance,
+                    &self.revision,
+                    action,
+                )
+            }
+        }
+
+        impl_bound_slice!(instance: View, SampleAction);
+    }
 
     #[test]
     fn shared_macros_and_value_types_preserve_wire_shapes() {
@@ -281,5 +336,21 @@ mod tests {
         let binding = view.bind(SampleAction::Ping).unwrap();
         assert!(view.admits(&binding));
         assert!(RevisionView::admits(&view, &binding));
+
+        let run_view = run_sample::View {
+            run: "run-1".into(),
+            revision: "rev-1".into(),
+            allowed: true,
+        };
+        let run_binding = run_view.bind(SampleAction::Ping).unwrap();
+        assert!(run_view.admits(&run_binding));
+
+        let inst_view = instance_sample::View {
+            instance: "inst-1".into(),
+            revision: "rev-1".into(),
+            allowed: true,
+        };
+        let inst_binding = inst_view.bind(SampleAction::Ping).unwrap();
+        assert!(inst_view.admits(&inst_binding));
     }
 }

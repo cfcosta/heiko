@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::oauth_account::Placement;
 use crate::{
-    common::impl_revision_view,
+    common::impl_bound_slice,
     oauth_account::{CoreAction, CoreState, OAuthAccountRow, bind_oauth_core},
 };
 
@@ -109,8 +109,6 @@ pub enum Action {
     SignOut {},
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         let state = CoreState {
@@ -130,14 +128,11 @@ impl View {
             Action::SignOut {} => CoreAction::SignOut,
         };
         let revision = bind_oauth_core(&state, core)?;
-        Some(Binding {
-            action,
-            revision: revision.to_owned(),
-        })
+        Some(Binding::new(revision, action))
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

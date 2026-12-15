@@ -43,13 +43,6 @@ pub enum Action {
     Save {},
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Binding {
-    pub instance: String,
-    pub revision: String,
-    pub action: Action,
-}
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         let allowed = match &action {
@@ -60,12 +53,13 @@ impl View {
             Action::Cancel {} => self.phase != Phase::Saving,
             Action::Save {} => self.can_save,
         };
-        allowed.then(|| Binding {
-            instance: self.instance.clone(),
-            revision: self.revision.clone(),
+        crate::common::bind_instance(
+            allowed,
+            &self.instance,
+            &self.revision,
             action,
-        })
+        )
     }
 }
 
-crate::common::impl_revision_admits!(View);
+crate::common::impl_bound_slice!(instance: View, Action);

@@ -105,8 +105,6 @@ pub enum Action {
     },
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         if self.project.is_empty() || self.revision.is_empty() {
@@ -135,7 +133,7 @@ impl View {
     }
 }
 
-crate::common::impl_revision_view!(View, Action);
+crate::common::impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

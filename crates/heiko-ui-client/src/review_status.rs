@@ -193,13 +193,6 @@ pub enum Action {
     BackToRun {},
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Binding {
-    pub run: String,
-    pub revision: String,
-    pub action: Action,
-}
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         if self.run.is_empty() {
@@ -221,15 +214,11 @@ impl View {
                 .is_some_and(|link| is_safe_external_url(&link.target)),
             Action::BackToRun {} => true,
         };
-        allowed.then(|| Binding {
-            run: self.run.clone(),
-            revision: self.revision.clone(),
-            action,
-        })
+        crate::common::bind_run(allowed, &self.run, &self.revision, action)
     }
 }
 
-crate::common::impl_revision_admits!(View);
+crate::common::impl_bound_slice!(run: View, Action);
 
 #[cfg(test)]
 mod tests {

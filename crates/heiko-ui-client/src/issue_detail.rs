@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::{bind_revision, impl_revision_view};
+use crate::common::{bind_revision, impl_bound_slice};
 
 pub const LUAU_TYPES: &str = concat!(
     "export type IssueDetailLaunchState = \"idle\" | \"pending\" | \"failed\"\n",
@@ -117,8 +117,6 @@ pub enum Action {
     OpenEdit { project: String, issue: String },
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         let allowed = match &action {
@@ -151,7 +149,7 @@ impl View {
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

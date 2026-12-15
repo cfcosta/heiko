@@ -140,8 +140,6 @@ pub enum Action {
     },
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         if self.project.is_empty() || self.issue.is_empty() {
@@ -204,11 +202,11 @@ impl View {
                 proposal.revision.clone()
             }
         };
-        Some(Binding { action, revision })
+        Some(Binding::new(revision, action))
     }
 }
 
-crate::common::impl_revision_view!(View, Action);
+crate::common::impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

@@ -106,8 +106,6 @@ pub enum Action {
     BackToRun { run: String },
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         if self.run.is_empty() {
@@ -125,16 +123,11 @@ impl View {
             }
             Action::BackToRun { run } => *run == self.run,
         };
-        allowed.then(|| Binding {
-            action,
-            revision: self.revision.clone(),
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
+        crate::common::bind_revision(allowed, &self.revision, action)
     }
 }
+
+crate::common::impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

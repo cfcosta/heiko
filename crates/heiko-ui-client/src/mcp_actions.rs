@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::common::{bind_revision, impl_revision_view};
+use crate::common::{bind_revision, impl_bound_slice};
 
 pub const MAX_SERVERS: usize = 128;
 pub const ENTRY_HASH_LEN: usize = 64;
@@ -187,8 +187,6 @@ pub enum Action {
     },
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     fn row(&self, server_id: &str) -> Option<&RowCapabilities> {
         self.rows
@@ -282,7 +280,7 @@ impl View {
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

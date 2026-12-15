@@ -135,8 +135,6 @@ pub enum Action {
     DismissFork {},
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl Chrome {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         if !self.available {
@@ -154,16 +152,11 @@ impl Chrome {
                 .is_some_and(|failure| failure.can_edit),
             Action::DismissFork {} => self.fork_failure.is_some(),
         };
-        allowed.then(|| Binding {
-            action,
-            revision: self.revision.clone(),
-        })
-    }
-
-    pub fn admits(&self, binding: &Binding) -> bool {
-        self.bind(binding.action.clone()).as_ref() == Some(binding)
+        crate::common::bind_revision(allowed, &self.revision, action)
     }
 }
+
+crate::common::impl_bound_slice!(Chrome, Action);
 
 #[cfg(test)]
 mod tests {

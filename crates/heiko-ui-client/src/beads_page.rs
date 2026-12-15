@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::{bind_revision, impl_revision_view};
+use crate::common::{bind_revision, impl_bound_slice};
 
 /// Maximum UTF-8 byte length of exported Beads JSONL projected to the client.
 pub const MAX_EXPORT_BYTES: usize = 512 * 1024;
@@ -111,8 +111,6 @@ pub enum Action {
     CancelImport { project: String, revision: String },
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 /// Bounds a host-generated Beads JSONL export to `max_bytes` on a complete
 /// UTF-8 line boundary so truncation is always explicit and never silent.
 pub fn bound_export_jsonl(
@@ -174,7 +172,7 @@ impl View {
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

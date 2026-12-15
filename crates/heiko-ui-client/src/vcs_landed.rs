@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 pub use crate::common::ChangeKind as FileKind;
-use crate::common::{define_str_enum, impl_revision_view};
+use crate::common::{define_str_enum, impl_bound_slice};
 
 /// Plugin owner identifier for VCS landed-change contributions.
 pub const OWNER: &str = "heiko-vcs";
@@ -178,8 +178,6 @@ pub enum Action {
     },
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 fn pin_revision(landing: &LandingSummary, view_revision: &str) -> String {
     format!(
         "{}\u{1f}{}\u{1f}{}\u{1f}{view_revision}",
@@ -221,14 +219,11 @@ impl View {
                 entry
             }
         };
-        Some(Binding {
-            revision: pin_revision(landing, &self.revision),
-            action,
-        })
+        Some(Binding::new(pin_revision(landing, &self.revision), action))
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

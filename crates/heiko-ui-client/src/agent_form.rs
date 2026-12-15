@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::impl_revision_admits;
+use crate::common::{bind_instance, impl_bound_slice};
 
 pub const BUNDLED_PACKAGE: &str = "heiko-default-root";
 
@@ -51,13 +51,6 @@ pub enum Action {
     Server { name: String },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Binding {
-    pub instance: String,
-    pub revision: String,
-    pub action: Action,
-}
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         let allowed = match &action {
@@ -82,12 +75,8 @@ impl View {
             }
             Action::Server { name } => self.servers.contains(name),
         };
-        allowed.then(|| Binding {
-            instance: self.instance.clone(),
-            revision: self.revision.clone(),
-            action,
-        })
+        bind_instance(allowed, &self.instance, &self.revision, action)
     }
 }
 
-impl_revision_admits!(View);
+impl_bound_slice!(instance: View, Action);

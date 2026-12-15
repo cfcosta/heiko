@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::common::impl_revision_view;
+use crate::common::impl_bound_slice;
 
 /// Upper bound on trigger rows projected into one snapshot.
 pub const MAX_TRIGGERS: usize = 64;
@@ -142,8 +142,6 @@ pub enum Action {
     CancelConfirm {},
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     fn find_scheduled(&self, agent: &str, name: &str) -> Option<&ScheduledRow> {
         if agent.is_empty() || name.is_empty() || agent != self.agent {
@@ -195,14 +193,11 @@ impl View {
                 &self.revision
             }
         };
-        Some(Binding {
-            action,
-            revision: revision.clone(),
-        })
+        Some(Binding::new(revision, action))
     }
 }
 
-impl_revision_view!(View, Action);
+impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {

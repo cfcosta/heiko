@@ -86,8 +86,6 @@ impl Action {
     }
 }
 
-pub type Binding = crate::RevisionBinding<Action>;
-
 impl View {
     pub fn bind(&self, action: Action) -> Option<Binding> {
         let repository = action.repository();
@@ -120,6 +118,8 @@ impl View {
         crate::common::bind_revision(allowed, &row.revision, action)
     }
 }
+
+crate::common::impl_bound_slice!(View, Action);
 
 #[cfg(test)]
 mod tests {
