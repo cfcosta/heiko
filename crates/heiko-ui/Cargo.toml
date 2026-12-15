@@ -32,6 +32,7 @@ heiko-ai.workspace = true
 heiko-artifacts.workspace = true
 heiko-crdt.workspace = true
 heiko-store.workspace = true
+heiko-store-sqlite.workspace = true
 heiko-sub-agents.workspace = true
 heiko-ui-client.workspace = true
 heiko-ui-data.workspace = true
