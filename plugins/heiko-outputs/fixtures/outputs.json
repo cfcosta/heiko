@@ -90,11 +90,6 @@
             {
               "children": [
                 {
-                  "name": "file",
-                  "piece": "icon",
-                  "tone": "neutral"
-                },
-                {
                   "piece": "text",
                   "text": "Latency report"
                 },
@@ -155,11 +150,6 @@
           "children": [
             {
               "children": [
-                {
-                  "name": "file",
-                  "piece": "icon",
-                  "tone": "neutral"
-                },
                 {
                   "piece": "text",
                   "text": "p99 by stage"

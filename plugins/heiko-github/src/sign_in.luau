@@ -48,7 +48,7 @@ end
 -- the code and opened GitHub; the job sees the approval by itself.
 local function waiting(code)
 	return {
-		ui.figure(code.code),
+		ui.toned(code.code, "info", true),
 		ui.mono(code.url .. " · expires in " .. code.expires),
 		marked("working", ui.text("Waiting for you to approve heiko on GitHub…")),
 		on_github(),
@@ -147,17 +147,17 @@ end
 -- The Models screen's section: who is signed in, and the form when no one
 -- is.
 function sign_in.section(state, token)
-	local line, tone, head_button
+	local line, status, head_button
 	if state.state == "signed_in" then
-		line, tone = "Signed in as @" .. state.user .. " · clones repositories", "good"
+		line, status = "Signed in as @" .. state.user .. " · clones repositories", "met"
 		head_button = ui.button("Sign out", "sign_out", {}, "plain")
 	elseif state.state == "signed_out" then
-		line, tone = "Not signed in · for cloning repositories", "neutral"
+		line, status = "Not signed in · for cloning repositories", "idle"
 	else
-		line, tone = "Signing in…", "info"
+		line, status = "Signing in…", "working"
 	end
 	local head = {
-		ui.icon("repo", tone),
+		ui.status(status),
 		ui.stack({ ui.heading("GitHub"), ui.text(line) }),
 		ui.spacer(),
 	}

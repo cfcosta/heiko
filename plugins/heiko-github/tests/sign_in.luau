@@ -157,6 +157,8 @@ t.case("the code opens GitHub, and signed in the step goes on and the section si
 	t.equal(r.interfaces[#r.interfaces], { action = "copy", args = copied })
 	local step = r:setup(r:app())
 	t.equal(step.heading, "Enter this code on GitHub")
+	t.equal(find(step.body, "figure"), {})
+	t.equal(t.ui.has_text(step.body, "ABCD-1234"), true)
 	t.equal(labels(step.body), { "Copy code and open GitHub again", "Use a personal access token" })
 	local again = find(step.body, "button")[1]
 	t.equal(again.action, "heiko.copy")
@@ -167,6 +169,7 @@ t.case("the code opens GitHub, and signed in the step goes on and the section si
 	t.equal(step.heading, "Signed in to GitHub")
 	t.equal(find(step.body, "button")[1].action, "heiko.setup_done")
 	local section = signed:models(signed:app())
+	t.equal(find(section, "icon"), {})
 	t.equal(labels(section), { "Sign out" })
 	t.equal(find(section, "text")[1].text, "Signed in as @octo · clones repositories")
 end)

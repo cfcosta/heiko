@@ -24,7 +24,7 @@ end
 -- was handed over, the agent's note, and Save, or where it was saved.
 -- On the project's page, `opens` adds a way to its run.
 local function row(one, opens)
-	local head = { ui.icon("file"), ui.text(one.title or one.name), ui.spacer(), ui.num(outputs.size(one.size)) }
+	local head = { ui.text(one.title or one.name), ui.spacer(), ui.num(outputs.size(one.size)) }
 	local about = { ui.mono(one.path) }
 	if one.version > 1 then
 		table.insert(about, ui.toned("v" .. one.version, "neutral"))
