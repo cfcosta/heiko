@@ -75,7 +75,9 @@ impl Default for SubAgentConfig {
                 your prompt cache on the same model (switching `model` misses \
                 the cache); `fresh = true` starts from `task` alone; \
                 `land = false` keeps commits beside yours for comparison \
-                instead of landing them on top when finished."
+                instead of landing them on top when finished. Each sub-agent \
+                mirrors its live transcript read-only at \
+                `.heiko/crew/<run_id>/context.md`."
                     .to_owned(),
             title_description:
                 "Short 3-6 word title for this sub-agent's chat \

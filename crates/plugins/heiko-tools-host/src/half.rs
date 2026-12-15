@@ -27,12 +27,10 @@ use heiko_ui_plugin::{
     NoHome,
     PluginHost,
     PluginInfo,
-    Prompt,
     Provide,
     RepoCtx,
     RunCommands,
     RunCtx,
-    RunKind,
     RunRepos,
     RunWake,
     WorkspaceDir,
@@ -87,10 +85,6 @@ impl PluginHost for Tools {
         })
     }
 }
-
-/// What heiko-tools adds to every run's instructions.
-const INSTRUCTIONS: &str =
-    "Use the tools to read and change files and to run commands.";
 
 impl HostHalf for ToolsHost {
     type Plugin = ToolsUi;
@@ -198,13 +192,6 @@ impl HostHalf for ToolsHost {
         let ended = host.processes.lock().expect("not poisoned").remove(dir);
         if let Some(processes) = ended {
             processes.terminate_all();
-        }
-    }
-
-    fn prompt(&self, _host: &Tools, _kind: RunKind, _settings: &()) -> Prompt {
-        Prompt {
-            instructions: Some(INSTRUCTIONS.to_owned()),
-            context: None,
         }
     }
 

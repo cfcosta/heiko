@@ -164,7 +164,7 @@ Order of importance, highest first:
 1. What the user said. Requests, choices, corrections, preferences and especially the reasons behind them belong in the summary in the user's own wording wherever there is room; state what was said, not merely that the user spoke. Only text the user typed is the user's.
 2. Lasting results, whoever caused them: what was changed or agreed on, and what broke and why.
 3. Discoveries and unanswered questions. The assistant's own replies get much less room than the user's words.
-4. Tool calls and what they returned, which rank lowest. Sum each one up in a few words rather than pasting it: the action, whether it succeeded (and the error if not), and what the thing it touched is or contains.
+4. Tool calls and what they returned, which rank lowest. Sum each one up in a few words rather than pasting it: the action, whether it succeeded (and the error if not), and what the thing it touched is or contains. Always preserve `art:<id>` artifact handles verbatim alongside a short label of what each contains.
 
 Shrink an item to a few words before you think of dropping it: an item that is named can be found again, and one that is missing cannot. Report progress exactly as far as it went: a task goes under Done only when the conversation shows it finished.]==]
 

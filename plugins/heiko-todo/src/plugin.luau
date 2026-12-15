@@ -23,9 +23,6 @@ local function sync_search(run_id, list, prev_count)
 	end
 end
 
--- What a run is told of its ephemeral checklist, as it starts.
-local PROMPT = [[For your own ephemeral multi-step checklist in this chat only, use todo_write to track progress above the composer (each step has text and status: pending, in_progress, or done; at most one is in_progress).]]
-
 local function object(properties, required)
 	return { type = "object", properties = properties, required = array(required or {}), additionalProperties = false }
 end
@@ -238,7 +235,7 @@ return heiko.plugin({
 			model.steps = nil
 		end
 		model.ended = nil
-		return heiko.start({ instructions = PROMPT })
+		return heiko.start({})
 	end,
 	run_end = function(_, model)
 		model.ended = true

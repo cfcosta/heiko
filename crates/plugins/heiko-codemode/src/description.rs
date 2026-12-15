@@ -9,52 +9,29 @@ pub const PLUGIN: &str = "heiko-codemode";
 pub const NAME: &str = "codemode";
 
 /// The description of the `code` argument.
-pub const CODE_DESCRIPTION: &str = "Luau source. The script is the body of a \
-function: `return` works. Use `=` in table literals (`{ cmd = [=[...]=] }`), \
-never `:`, and wrap shell commands or regexes in `[=[ ... ]=]` (never \
-backticks, which interpolate `{...}`). May start with a \
-`-- @options: {\"max_output_tokens\": 1000}` line.";
+pub const CODE_DESCRIPTION: &str = "Raw Luau source (function body; `return` works). \
+Use `=` in tables (`{ cmd = [=[...]=] }`), never `:`; wrap shell commands/regexes \
+in `[=[ ... ]=]` (never backticks). Optional first line: `-- @options: {\"max_output_tokens\": 1000, \"timeout_ms\": 60000}`.";
 
-/// pi's `DESCRIPTION_INTRO`, rewritten for Luau.
+/// pi's `DESCRIPTION_INTRO`, rewritten and tightened for Luau.
 pub const INTRO: &str = r#"Run Luau code to orchestrate and compose tool calls
-- Evaluates the provided Luau code in a fresh sandbox as the body of a function: `return` works.
-- Every callable tool is a function on the global `tools` table, for example `tools.read({ path = "a.txt" })` or `tools.exec_command({ cmd = [=[ls -la]=] })`. MCP tools are named like `tools.mcp__linear__list_issues`.
-- File-editing (`edit`, `write`), sub-agent (`spawn`), and user-question (`ask`) tools are top-level only and not on `tools`: call them directly outside `codemode`.
-- Tool functions take one Luau table as their argument (`{ key = value }` with `=`, never `:`).
-- Tool functions return a table or a string, as their signature says.
-- A tool call that fails, is blocked, or gets invalid arguments raises an error carrying the tool's error text. Use pcall to catch it.
-- Calls inside `parallel(f1, f2, ...)` run at the same time; it returns each function's result in order. `parallel_settled` returns { ok, value | error } for each instead of raising.
-- `map(items, fn, concurrency?)` maps an array (plain list or `array(...)`) with at most `concurrency` running callbacks (default 4, range 1..32), passing `(item, index)`. It returns ordered `{ ok = true, value = ... }` or `{ ok = false, error = string }` records. `nil` becomes `json.null`; only the first callback return is used. At most 10000 items.
-- `require(name)` loads a plain Luau module from `<workspace>/.heiko/lib/<name>.luau` (for example `require("helpers")` or `require("parsers/log")`). Path traversal (`..`), absolute paths, and symlinks escaping `.heiko/lib/` are rejected. Each VM caches module values and detects circular `require`; later scripts start fresh.
-- Runs plain Luau: no direct file I/O (other than `require` from `.heiko/lib/`), no processes, no network, and no timers.
-- Accepts raw Luau source, not JSON, quoted strings, or markdown code fences.
-- Use Luau long bracket strings `[=[ ... ]=]` (or `[==[ ... ]==]` if the text contains `]=]`) for shell commands, regexes, and multi-line strings so quotes and backslashes need no Luau escaping. Never use backticks (`` `...` ``) for raw text: Luau backticks interpolate `{expr}` and interpret `\`.
-- You may start the code with a line like `-- @options: {"max_output_tokens": 1000, "timeout_ms": 60000}`.
-- `max_output_tokens` sets the token budget for the script's output. Defaults to 10000 tokens.
-- `timeout_ms` sets a hard deadline for the whole script. By default there is none.
-- When the script ends, calls still running are cancelled.
-- Tool calls are real and have side effects. If the script fails partway, earlier calls are not undone.
-- Scripts have a 256 MB memory limit. Filter or aggregate large data instead of accumulating it.
+- Fresh sandbox (256 MB memory limit; no direct file I/O, processes, network, or timers).
+- Callable tools live on `tools` (e.g. `tools.read({ path = "a.txt" })`, `tools.mcp__linear__list_issues`), taking one table and returning a table or string. Errors raise; catch with `pcall`.
+- `edit`, `write`, `spawn`, and `ask` are top-level only (call outside `codemode`).
+- Tool calls have real side effects; partial failures are not rolled back. When the script ends, in-flight calls are cancelled.
+- Defaults: `max_output_tokens = 10000`, no timeout.
 
 Globals:
-- `exit()`: ends the script successfully at once.
-- `text(value)`: appends a text item. Non-string values are encoded as JSON.
-- `print(...)`: appends its arguments, joined by tabs, like `text`.
-- `image(item)`: appends an image: a base64 `data:` URL, `{ image_url = ... }`, or an MCP ImageContent block such as `result.content[1]`.
-- `store(key, value)`: keeps a JSON value under a string key for later `codemode` calls in this conversation (large values spill transparently to `heiko-artifacts`). `nil` deletes the key. Writes are kept only if the script succeeds.
-- `load(key)`: returns a copy of the stored value, or `nil`.
-- `artifacts.write(data, label?)`: writes a string or JSON value to `heiko-artifacts` and returns `{ handle = "art:<id>", id, digest, size_bytes, lines }`.
-- `artifacts.read_range(handle, offset?, limit?, encoding?)`: reads a bounded byte range (`utf8` or `base64`) from an authorized `art:<id>` handle.
-- `final_artifact(handle)`: designates an authorized `art:<id>` handle as the script's symbolic final output without regenerating its bytes inline.
-- `require(name)`: loads `<workspace>/.heiko/lib/<name>.luau` and returns its value (cached per VM).
-- `ALL_TOOLS`: `{ name, description }` for every callable tool.
-- `search_tools(query, { limit?, namespace? })`: the callable tools that best match the query (default limit 8), as `ALL_TOOLS` entries.
-- `describe_tool(name)`: a tool's description and Luau signature, or `nil`.
-- `describe_namespace(name)`: `{ name, description, instructions, tools }` for a namespace such as an MCP server, or `nil`.
-- `tools.infer({ task = string, context = any, schema = any?, depth = number?, model = string? })` or `tools.infer({ batch = { { task, context, schema?, depth?, model? }, ... }, concurrency = number?, model = string? })`: asks an isolated model (single call or concurrent batch in input order). Leaf calls (`depth = 0`) have no tools and default to the fast tier when configured; recursive calls (`depth = 1..3`) run an isolated `codemode`-only loop with `depth - 1` and no filesystem, shell, or `spawn` tools. Single calls return `{ ok, value, trace_id, usage, error, warning? }`; batch calls return `{ ok, results, usage, error }`. Prefer `batch` over many sequential small leaf calls. Attempts share a hierarchical per-run budget and cancellation tree.
-- `json.null` is JSON null; `array({})` is an empty JSON array.
-- `json.encode(value)` returns compact JSON; `json.decode(text)` parses JSON. Each text is at most 1 MiB. Decode refuses integer literals outside ±2^53 instead of rounding them. Failures raise string errors.
-- `return value` appends the value like `text`."#;
+- `parallel(f1, f2, ...)` / `parallel_settled(...)`: run functions concurrently in order (`parallel_settled` returns `{ ok, value | error }`).
+- `map(items, fn, concurrency?)`: concurrent array map (default 4, range 1..32, max 10000 items) returning `{ ok, value | error }` records.
+- `store(key, value)` / `load(key)`: persist JSON values across `codemode` turns (large values spill to `heiko-artifacts`; `nil` deletes; kept only on success).
+- `artifacts.write(data, label?)`: write string/JSON to `heiko-artifacts`, returning `{ handle = "art:<id>", id, digest, size_bytes, lines }`.
+- `artifacts.read_range(handle, offset?, limit?, encoding?)`: read a bounded `utf8`/`base64` byte slice from an authorized `art:<id>`.
+- `final_artifact(handle)`: designate an authorized `art:<id>` as the script's symbolic final output without regenerating its bytes inline.
+- `require(name)`: load `<workspace>/.heiko/lib/<name>.luau` (cached per VM; path traversal and cycles rejected).
+- `tools.infer({ task, context, schema?, depth?, model? })` or `tools.infer({ batch = { ... }, concurrency?, model? })`: isolated inference (single or concurrent batch). `depth = 0` is a fast-tier leaf call; `depth = 1..3` runs an isolated `codemode`-only loop (`depth - 1`, no filesystem/shell/`spawn`). Prefer `batch` over sequential small calls.
+- `ALL_TOOLS`, `search_tools(query, { limit?, namespace? })`, `describe_tool(name)`, `describe_namespace(name)`.
+- `text(v)`, `print(...)`, `image(item)`, `exit()`, `json.encode(v)`, `json.decode(s)` (max 1 MiB), `json.null`, `array({})`."#;
 
 /// The `Decide:` section, when the plugin has a decider.
 pub const DECIDE: &str = r#"Decide:

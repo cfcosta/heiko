@@ -941,7 +941,7 @@ end)
 
 t.case("the start prompt teaches the tools there are", function()
 	local prompt = t.run({}):start({ input = "work" }).instructions
-	for _, name in ipairs({ "issue_ready", "issue_create", "issue_check", "issue_propose", "issue_dispatch" }) do
+	for _, name in ipairs({ "issue_show", "issue_propose" }) do
 		t.contains(prompt, name)
 	end
 	for _, gone in ipairs({ "issue_claim", "issue_close", "issue_defer", "claim" }) do

@@ -180,7 +180,7 @@ end)
 t.case("a message keeps a list with steps left", function()
 	local run = t.run({ state = { steps = { { text = "read", status = "done" }, { text = "fix", status = "pending" } } } })
 	local started = run:start({ input = "go on" })
-	t.contains(started.instructions, "todo_write", started.instructions)
+	t.equal(started.instructions, json.null)
 	t.equal(#run:view().band.children, 2)
 end)
 

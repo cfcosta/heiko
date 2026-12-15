@@ -166,7 +166,7 @@ local function atomic(f)
 end
 
 -- What a run is told of the issues, as it starts.
-local PROMPT = [[This project keeps persistent issues managed with the issue_* tools. A run started on an issue works on it from the start; issue_show (with no id) reads this run's issue, or says it has none. Use issue_open (with title and description, or with id to join an existing issue from issue_ready or issue_search) when tracking non-trivial code work, issue_check for criteria, issue_link_github to link external GitHub issues for pull requests, and issue_create to file out-of-scope follow-ups (ready issues start a run automatically, unless blocked or capped). Moves are confirmed by the person: propose them with issue_propose (in_review, done, or blocked), and use issue_dispatch to ask the person to start a ready issue in its own run.]]
+local PROMPT = [[Persistent project issues use the issue_* tools: call issue_show (no id) to check this run's issue, and propose status moves with issue_propose (the user confirms moves).]]
 
 -- One line of an issue, for the model.
 local function brief(all, issue)
