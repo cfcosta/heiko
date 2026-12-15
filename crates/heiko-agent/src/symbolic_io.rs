@@ -225,6 +225,18 @@ pub async fn externalize_user_content(
     content: UserContent,
     cancel: &CancellationToken,
 ) -> (UserContent, Vec<ExternalizedHandle>) {
+    externalize_user_content_skipping(config, content, 0, cancel).await
+}
+
+/// Like [`externalize_user_content`], but leaves the first `skip_leading_blocks`
+/// entries of `UserContent::Blocks` untouched (used to preserve plugin-injected
+/// run context such as the `codemode` tool catalog).
+pub async fn externalize_user_content_skipping(
+    config: &SymbolicIoConfig,
+    content: UserContent,
+    skip_leading_blocks: usize,
+    cancel: &CancellationToken,
+) -> (UserContent, Vec<ExternalizedHandle>) {
     let mut handles = Vec::new();
     match content {
         UserContent::Text(text) => {
@@ -241,7 +253,11 @@ pub async fn externalize_user_content(
         }
         UserContent::Blocks(blocks) => {
             let mut out = Vec::with_capacity(blocks.len());
-            for block in blocks {
+            for (index, block) in blocks.into_iter().enumerate() {
+                if index < skip_leading_blocks {
+                    out.push(block);
+                    continue;
+                }
                 match block {
                     InputBlock::Text(TextContent {
                         text,

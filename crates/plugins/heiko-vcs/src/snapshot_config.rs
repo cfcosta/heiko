@@ -143,6 +143,13 @@ fn base_ignores(
         ignores = ignores
             .chain_with_file(RepoPath::root(), git_dir.join("info/exclude"))?;
     }
+    // Live context mirror files written by heiko-agent are ephemeral runtime
+    // state and must never be snapshotted as uncommitted repository changes.
+    ignores = ignores.chain(
+        RepoPath::root(),
+        Path::new(""),
+        b"/.heiko/context.md\n/.heiko/crew/\n",
+    )?;
     Ok(ignores)
 }
 

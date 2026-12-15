@@ -897,6 +897,7 @@ impl Resumed {
             context_window: agent.0.context_window,
             context_mirror: None,
             symbolic_io: agent.0.symbolic_io.clone(),
+            context_blocks: 0,
         };
         Ok(agent
             .0
@@ -1394,6 +1395,7 @@ async fn run_task(
             );
         }
     };
+    let context_blocks = plan.context.len();
     let first = first_message(plan.context, plan.input, plan.images);
     let result = Runner {
         record: record.clone(),
@@ -1433,6 +1435,7 @@ async fn run_task(
             }
         }),
         symbolic_io: agent.0.symbolic_io.clone(),
+        context_blocks,
     };
     let result = match agent
         .0

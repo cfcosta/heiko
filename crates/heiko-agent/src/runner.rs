@@ -199,6 +199,9 @@ pub(crate) struct Runner {
     /// Optional automatic externalization of oversized user inputs and
     /// top-level tool outputs into `heiko-artifacts`.
     pub symbolic_io: Option<crate::symbolic_io::SymbolicIoConfig>,
+    /// Number of leading plugin-injected context blocks in the first user
+    /// message that must stay inline (never externalized as user input).
+    pub context_blocks: usize,
 }
 
 /// How a run ended: only [`driver::BegunRun::end`] makes one.
@@ -295,9 +298,10 @@ impl Runner {
         let started_at = (self.clock)();
         let (input, symbolic_handles) = match &self.symbolic_io {
             Some(config) => {
-                crate::symbolic_io::externalize_user_content(
+                crate::symbolic_io::externalize_user_content_skipping(
                     config,
                     input,
+                    self.context_blocks,
                     &self.cancel,
                 )
                 .await
