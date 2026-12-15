@@ -227,6 +227,15 @@ cmd.files = {
 	list = function(path)
 		return command("files_list", { path = tostring(path) })
 	end,
+	count = function(path, opts)
+		opts = opts or {}
+		return command("files_count", {
+			path = tostring(path),
+			max_depth = opts.max_depth,
+			max_dirs = opts.max_dirs,
+			max_files = opts.max_files,
+		})
+	end,
 	image = function(path)
 		return command("files_image", { path = tostring(path) })
 	end,

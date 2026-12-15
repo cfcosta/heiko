@@ -74,41 +74,18 @@ local function why_of(raised)
 	return string.match(text, "^Cannot read .-: (.*)$") or text
 end
 
--- The files under `folder`, counted up to `FILES_LIMIT`, bounded by
--- `MAX_DEPTH` and `DIRS_LIMIT` so symlink cycles cannot loop forever.
+-- The files under `folder`, counted natively in Rust up to `FILES_LIMIT`,
+-- bounded by `MAX_DEPTH` and `DIRS_LIMIT` so symlink cycles cannot loop.
 local function count_files(folder)
-	local count = 0
-	local dirs = 0
-	local todo = { { path = folder, depth = 0 } }
-	while #todo > 0 and dirs < scan.DIRS_LIMIT do
-		local batch = {}
-		local items = {}
-		while #todo > 0 and dirs < scan.DIRS_LIMIT do
-			local item = table.remove(todo)
-			dirs += 1
-			table.insert(items, item)
-			table.insert(batch, cmd.files.list(item.path))
-		end
-		local answers = heiko.all(batch)
-		for i, ans in ipairs(answers) do
-			if ans.ok then
-				local item = items[i]
-				for _, entry in ipairs(ans.values[1] or {}) do
-					if entry.dir then
-						if item.depth < scan.MAX_DEPTH then
-							table.insert(todo, { path = item.path .. "/" .. entry.name, depth = item.depth + 1 })
-						end
-					else
-						count += 1
-						if count >= scan.FILES_LIMIT then
-							return count
-						end
-					end
-				end
-			end
-		end
-	end
-	return count
+	local ok, count = pcall(
+		heiko.await,
+		cmd.files.count(folder, {
+			max_depth = scan.MAX_DEPTH,
+			max_dirs = scan.DIRS_LIMIT,
+			max_files = scan.FILES_LIMIT,
+		})
+	)
+	return ok and tonumber(count) or 0
 end
 
 -- Parses one skill's folder from a pre-fetched `frontmatter` answer `{ ok, front, err }`.

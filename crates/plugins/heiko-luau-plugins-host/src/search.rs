@@ -507,18 +507,22 @@ impl SearchIndex {
         let tokenizer_name = self.body_tokenizer_name();
         let tokens =
             tokenize_query(self.index.tokenizers(), &tokenizer_name, text);
-        if tokens.is_empty() {
+        let has_filter = opts.filter.is_some_and(|f| !f.is_empty());
+        if tokens.is_empty() && !has_filter {
             return Ok(Vec::new());
         }
 
-        // Build the text-matching clause (either across `body` or specific
-        // `fields` subpaths inside the JSON field).
-        let text_query = build_text_query(self.schema, &tokens, opts.fields);
-        let snippet_query = build_body_query(self.schema, &tokens);
-
-        // Combine text query with optional namespace and metadata filters.
-        let mut clauses: Vec<(Occur, Box<dyn Query>)> =
-            vec![(Occur::Must, text_query)];
+        // Build the text-matching clause (when text tokens are present) and
+        // combine with optional namespace and metadata filters.
+        let mut clauses: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+        let snippet_query = if !tokens.is_empty() {
+            let text_query =
+                build_text_query(self.schema, &tokens, opts.fields);
+            clauses.push((Occur::Must, text_query));
+            Some(build_body_query(self.schema, &tokens))
+        } else {
+            None
+        };
 
         if let Some(ns) = ns_filter {
             clauses.push((
@@ -550,12 +554,9 @@ impl SearchIndex {
             .search(&final_query, &TopDocs::with_limit(limit).order_by_score())
             .map_err(|error| format!("search query failed: {error}"))?;
 
-        let snippet_gen = SnippetGenerator::create(
-            &searcher,
-            &*snippet_query,
-            self.schema.body,
-        )
-        .ok();
+        let snippet_gen = snippet_query.as_deref().and_then(|q| {
+            SnippetGenerator::create(&searcher, q, self.schema.body).ok()
+        });
 
         let mut hits = Vec::with_capacity(top_docs.len());
         for (score, address) in top_docs {
@@ -1471,5 +1472,36 @@ mod tests {
             assert_eq!(hits.len(), 1, "expected match for query `{q}`");
             assert_eq!(hits[0].id, "d1");
         }
+    }
+
+    #[test]
+    fn filter_only_query_with_empty_text_returns_matching_docs() {
+        let idx = SearchIndex::in_memory().unwrap();
+        idx.upsert(
+            "m1",
+            &json!({ "headline": "one", "files": ["src/a.rs", "src/b.rs"] }),
+            Some("log"),
+        )
+        .unwrap();
+        idx.upsert(
+            "m2",
+            &json!({ "headline": "two", "files": ["src/c.rs"] }),
+            Some("log"),
+        )
+        .unwrap();
+        let mut filter = Map::new();
+        filter.insert("files".into(), json!("src/b.rs"));
+        let hits = idx
+            .query(
+                "",
+                QueryOpts {
+                    namespace: Some("log"),
+                    filter: Some(&filter),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, "m1");
     }
 }

@@ -202,6 +202,7 @@ impl Files {
             name,
             "files_read"
                 | "files_list"
+                | "files_count"
                 | "files_image"
                 | "files_frontmatter"
                 | "files_roots"
@@ -328,6 +329,10 @@ impl Files {
             "files_list" => {
                 let roots = self.canonical_roots().await;
                 list(input, &path, &roots).await?
+            }
+            "files_count" => {
+                let roots = self.canonical_roots().await;
+                count_tree(input, &path, &roots, args).await?
             }
             "files_image" => image(input, &path).await?,
             "files_frontmatter" => frontmatter(input, &path).await?,
@@ -859,6 +864,74 @@ async fn read(input: &str, path: &Path, args: &Value) -> Result<Value, String> {
 
 /// What the folder at `path` holds, by name, confined to `roots` and capped
 /// at [`MAX_LIST_ENTRIES`].
+/// Recursively counts non-directory files under `path` within `roots`, bounded
+/// by `max_depth`, `max_dirs`, and `max_files` so symlink cycles cannot loop.
+async fn count_tree(
+    input: &str,
+    path: &Path,
+    roots: &[PathBuf],
+    args: &Value,
+) -> Result<Value, String> {
+    let max_depth = args["max_depth"]
+        .as_u64()
+        .map(|n| n as usize)
+        .unwrap_or(16)
+        .min(64);
+    let max_dirs = args["max_dirs"]
+        .as_u64()
+        .map(|n| n as usize)
+        .unwrap_or(500)
+        .clamp(1, 5_000);
+    let max_files = args["max_files"]
+        .as_u64()
+        .map(|n| n as usize)
+        .unwrap_or(1_000)
+        .clamp(1, 50_000);
+
+    let mut count = 0usize;
+    let mut dirs = 0usize;
+    let mut stack: Vec<(PathBuf, usize)> = vec![(path.to_path_buf(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        if dirs >= max_dirs || count >= max_files {
+            break;
+        }
+        dirs += 1;
+        let Ok(mut entries) = tokio::fs::read_dir(&dir).await else {
+            if depth == 0 {
+                return Err(format!("Cannot list {input}"));
+            }
+            continue;
+        };
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let entry_path = entry.path();
+            let Ok(ft) = entry.file_type().await else {
+                continue;
+            };
+            let is_dir = if ft.is_symlink() {
+                match tokio::fs::canonicalize(&entry_path).await {
+                    Ok(real) if roots.iter().any(|r| real.starts_with(r)) => {
+                        real.is_dir()
+                    }
+                    _ => continue,
+                }
+            } else {
+                ft.is_dir()
+            };
+            if is_dir {
+                if depth < max_depth {
+                    stack.push((entry_path, depth + 1));
+                }
+            } else {
+                count += 1;
+                if count >= max_files {
+                    return Ok(json!(count));
+                }
+            }
+        }
+    }
+    Ok(json!(count))
+}
+
 async fn list(
     input: &str,
     path: &Path,

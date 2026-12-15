@@ -921,6 +921,28 @@ function test.run(spec)
 			end)
 			return array(names)
 		end
+		fakes.files_count = function(args)
+			local prefix = args.path == "." and "" or (string.gsub(args.path, "/$", "") .. "/")
+			local max_files = tonumber(args.max_files) or 1000
+			local max_depth = tonumber(args.max_depth) or 16
+			local count = 0
+			for path, _ in pairs(files) do
+				if string.sub(path, 1, #prefix) == prefix then
+					local rest = string.sub(path, #prefix + 1)
+					local depth = 0
+					for _ in string.gmatch(rest, "/") do
+						depth += 1
+					end
+					if depth <= max_depth then
+						count += 1
+						if count >= max_files then
+							return count
+						end
+					end
+				end
+			end
+			return count
+		end
 		-- A file's own `frontmatter`, else its text split at `---` lines
 		-- with each `key: value` line a string: enough for a test's files.
 		fakes.files_frontmatter = function(args)

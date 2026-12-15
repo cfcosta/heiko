@@ -94,6 +94,7 @@ pub(crate) fn needs_journal(command: &crate::actor::Command) -> bool {
         command.op.as_str(),
         "files_read"
             | "files_list"
+            | "files_count"
             | "files_image"
             | "files_frontmatter"
             | "files_roots"
