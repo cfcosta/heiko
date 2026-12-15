@@ -28,7 +28,7 @@ use heiko_ui_state::{
     route::Route,
 };
 use rune::{El, TextEdit, col, edit_access, row, text, text_input};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
@@ -283,14 +283,14 @@ pub(crate) const DIRENV_REVIEW_SLOT: &str = "native/direnv-review";
 const DIRENV_ACTIVE_REVIEW_KEY: &str = "active_review";
 const DIRENV_DECIDED_PREFIX: &str = "decided:";
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 struct ActiveDirenvReview {
     project_id: String,
     repo: String,
     content_digest: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 struct DecidedDirenvRecord {
     content_digest: String,
 }
@@ -454,12 +454,10 @@ impl DirenvReviewSlot {
 
 const NOTICE_STATE_PREFIX: &str = "notice_state:";
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 struct NoticeLocalState {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pending_request: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

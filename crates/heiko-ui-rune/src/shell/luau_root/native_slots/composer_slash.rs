@@ -1,126 +1,54 @@
-#![allow(dead_code, unused_imports)]
-pub(crate) mod types {
-    // Bounded read model and actions for composer slash suggestions, dismissal,
-    // and command consumption (issue #337).
-
-    use heiko_ui_client::common::bind_revision;
-    use serde::{Deserialize, Serialize};
-
-    /// Maximum number of slash command items exposed in one composer snapshot.
-    pub const MAX_ITEMS: usize = 64;
-
-    /// Named sealed child slot for a provider-owned command popover.
-    pub const PROVIDER_POPOVER_SLOT: &str = "native/composer-slash-popover";
-
-    /// Luau type definitions exported by `heiko-plugin` for composer slash props.
-
-    /// Identifies who owns a suggested slash command (built-in or plugin).
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct CommandOwner {
-        pub package: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub plugin: Option<String>,
-    }
-
-    /// One slash command suggestion presented by the composer popover.
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct CommandItem {
-        pub name: String,
-        pub hint: String,
-        pub summary: String,
-        pub owner: CommandOwner,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub popover_mount: Option<String>,
-    }
-
-    /// Public read-only snapshot of slash suggestions and provider popover state.
-    #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct View {
-        pub revision: String,
-        pub open: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub active_index: Option<usize>,
-        pub items: Vec<CommandItem>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub provider_popover_mount: Option<String>,
-    }
-}
-// Host projection, guards, keyboard traversal, and command consumption for
-// composer slash suggestions (issue #337).
-use std::{collections::BTreeMap, sync::Arc};
+// Keyboard traversal and command consumption for composer slash suggestions.
+use std::collections::BTreeMap;
 
 use heiko_ui_plugin::{
     CommandsAt,
     PluginValue,
-    tree::Node as PluginNode,
     wire::{Built, Layout, View as WireView, ViewKey},
 };
 use heiko_ui_state::{
-    plugins::{Origin, intern, registry},
+    plugins::registry,
     workspace::headless::HeadlessWorkspace,
 };
 use rune::{Key, KeyEvent, Mods};
 use serde_json::json;
-pub(crate) use types::*;
 
-pub(crate) use self::types::{CommandItem, CommandOwner, MAX_ITEMS, View};
 use crate::{
     machines::ComposerPopover,
     plugins,
-    shell::luau_root::{
-        canonical_digest as digest,
-        display_capped as display,
-        plugin_helpers::emit_plugin_act,
-        scoped_plugin::Scope,
-    },
+    shell::luau_root::plugin_helpers::emit_plugin_act,
     state::{RuneShellState, SLASH_COMMANDS, ShellAction},
 };
 
-pub(crate) const BUILTIN_PACKAGE: &str = "heiko";
-pub(crate) const PROVIDER_POPOVER_SLOT: &str =
-    self::types::PROVIDER_POPOVER_SLOT;
 pub(crate) const FETCH_PREFIX: &str = "composer-slash/";
+
+const MAX_ITEMS: usize = 64;
 
 /// Ephemeral slash popover selection and dismissal state owned by the Luau root.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SlashCursor {
-    pub(crate) active_index: Option<usize>,
+    active_index: Option<usize>,
     dismissed_for: Option<(Option<String>, String)>,
 }
 
 impl SlashCursor {
-    pub(crate) fn is_dismissed(
-        &self,
-        draft_key: Option<&str>,
-        text: &str,
-    ) -> bool {
+    fn is_dismissed(&self, draft_key: Option<&str>, text: &str) -> bool {
         self.dismissed_for.as_ref().is_some_and(|(key, value)| {
             key.as_deref() == draft_key && value == text
         })
     }
 
-    pub(crate) fn mark_dismissed(
-        &mut self,
-        draft_key: Option<&str>,
-        text: &str,
-    ) {
+    fn mark_dismissed(&mut self, draft_key: Option<&str>, text: &str) {
         self.dismissed_for =
             Some((draft_key.map(str::to_owned), text.to_owned()));
         self.active_index = None;
     }
 
-    pub(crate) fn clear_dismissed(&mut self) {
+    fn clear_dismissed(&mut self) {
         self.dismissed_for = None;
     }
 
-    pub(crate) fn move_active(
-        &mut self,
-        delta: isize,
-        count: usize,
-    ) -> Option<usize> {
+    fn move_active(&mut self, delta: isize, count: usize) -> Option<usize> {
         if count == 0 {
             self.active_index = None;
             return None;
@@ -142,22 +70,14 @@ enum ResolvedCommand {
     },
 }
 
-/// Sealed provider-owned popover tree mounted under its originating plugin.
-#[derive(Clone, PartialEq)]
-pub(crate) struct ProviderPopover {
-    pub(crate) provider: &'static str,
-    pub(crate) command: String,
-    pub(crate) tree: Arc<PluginNode>,
-    pub(crate) origin: Origin,
-    pub(crate) scope: Scope,
-}
-
 #[derive(Clone, PartialEq)]
 pub(crate) struct ComposerSlash {
-    pub(crate) project: Option<String>,
-    pub(crate) draft_key: Option<String>,
-    pub(crate) view: View,
-    pub(crate) provider_popover: Option<ProviderPopover>,
+    project: Option<String>,
+    draft_key: Option<String>,
+    open: bool,
+    active_index: Option<usize>,
+    items: Vec<String>,
+    has_provider_popover: bool,
     command_meta: BTreeMap<String, ResolvedCommand>,
 }
 
@@ -237,21 +157,15 @@ fn collect_plugin_commands(
     out
 }
 
-fn resolve_provider_popover(
+fn has_provider_popover(
     state: &RuneShellState,
     workspace: &HeadlessWorkspace,
-    project: Option<&str>,
     compact: bool,
     plugin_name: &str,
     raw_name: &str,
     args: &str,
-) -> Option<ProviderPopover> {
+) -> bool {
     let run_id = workspace.composer_target_run();
-    let scope = Scope::new(state, workspace.route().clone(), project);
-    let origin = Origin {
-        run: run_id.clone(),
-        params: BTreeMap::new(),
-    };
     if state.remote_connection().is_some() {
         let key = ViewKey {
             view: WireView::Popover {
@@ -262,22 +176,15 @@ fn resolve_provider_popover(
             },
             layout: Layout::of(compact, state.screen_width()),
         };
-        let Some(Built::Tree { tree }) = workspace.views.get(&key) else {
-            return None;
-        };
-        return Some(ProviderPopover {
-            provider: intern(plugin_name),
-            command: raw_name.to_owned(),
-            tree: Arc::new(tree.clone()),
-            origin,
-            scope,
-        });
+        return matches!(workspace.views.get(&key), Some(Built::Tree { .. }));
     }
 
     if !plugin_allowed_in_catalog(workspace, plugin_name) {
-        return None;
+        return false;
     }
-    let plugin = registry().get(plugin_name)?;
+    let Some(plugin) = registry().get(plugin_name) else {
+        return false;
+    };
     let run_view = run_id
         .as_ref()
         .and_then(|id| workspace.synced.runs.iter().find(|run| &run.id == id));
@@ -289,14 +196,7 @@ fn resolve_provider_popover(
         &empty_params,
         |p, env| p.command_popover(raw_name, args, env),
     );
-    let tree = tree?;
-    Some(ProviderPopover {
-        provider: plugin.name(),
-        command: raw_name.to_owned(),
-        tree: Arc::new(tree),
-        origin,
-        scope,
-    })
+    tree.is_some()
 }
 
 fn verify_live_plugin_command(
@@ -330,8 +230,8 @@ fn verify_live_plugin_command(
 }
 
 impl ComposerSlash {
-    /// Captures the bounded, project-scoped slash suggestion view and any
-    /// active provider-owned popover for the current composer state.
+    /// Captures the bounded, project-scoped slash suggestion state for the
+    /// current composer input.
     pub(crate) fn capture(
         state: &RuneShellState,
         workspace: &HeadlessWorkspace,
@@ -343,7 +243,7 @@ impl ComposerSlash {
             .map(|id| id.as_str().to_owned());
         let draft_key = state.composer_draft_key.clone();
 
-        let mut all_items: Vec<CommandItem> = Vec::new();
+        let mut all_items: Vec<String> = Vec::new();
         let mut command_meta: BTreeMap<String, ResolvedCommand> =
             BTreeMap::new();
 
@@ -353,16 +253,7 @@ impl ComposerSlash {
             }
             let name = cmd.name.to_owned();
             command_meta.insert(name.clone(), ResolvedCommand::Builtin);
-            all_items.push(CommandItem {
-                name,
-                hint: cmd.hint.to_owned(),
-                summary: cmd.summary.to_owned(),
-                owner: CommandOwner {
-                    package: BUILTIN_PACKAGE.to_owned(),
-                    plugin: None,
-                },
-                popover_mount: None,
-            });
+            all_items.push(name);
         }
 
         for (plugin_name, info) in collect_plugin_commands(
@@ -378,32 +269,15 @@ impl ComposerSlash {
             if command_meta.contains_key(&name) {
                 continue;
             }
-            let hint = if info.args.is_empty() {
-                name.clone()
-            } else {
-                format!("{name} {}", display(&info.args, 80))
-            };
-            let summary = display(&info.hint, 160);
-            let popover_mount =
-                info.popover.then(|| PROVIDER_POPOVER_SLOT.to_owned());
             command_meta.insert(
                 name.clone(),
                 ResolvedCommand::Plugin {
-                    plugin: plugin_name.clone(),
+                    plugin: plugin_name,
                     raw_name: info.name,
                     has_popover: info.popover,
                 },
             );
-            all_items.push(CommandItem {
-                name,
-                hint,
-                summary,
-                owner: CommandOwner {
-                    package: plugin_name.clone(),
-                    plugin: Some(plugin_name),
-                },
-                popover_mount,
-            });
+            all_items.push(name);
         }
 
         let toolbar_open = state.composer_popover == ComposerPopover::Slash;
@@ -412,8 +286,8 @@ impl ComposerSlash {
         let trimmed = state.composer.text.trim_start();
         let builtin_active = !state.slash_suggestions().is_empty();
 
-        let (open, items, provider_popover) = if toolbar_open {
-            (!all_items.is_empty(), all_items, None)
+        let (open, items, has_popover) = if toolbar_open {
+            (!all_items.is_empty(), all_items, false)
         } else if !state.composer_popover.is_open()
             && !dismissed
             && trimmed.starts_with('/')
@@ -421,45 +295,45 @@ impl ComposerSlash {
             if let Some(split) = trimmed.find(char::is_whitespace) {
                 let token = &trimmed[..split];
                 let args = trimmed[split..].trim_start();
-                let popover =
-                    command_meta.get(token).and_then(
-                        |resolved| match resolved {
-                            ResolvedCommand::Plugin {
-                                plugin,
-                                raw_name,
-                                has_popover: true,
-                            } => resolve_provider_popover(
-                                state,
-                                workspace,
-                                project.as_deref(),
-                                compact,
-                                plugin,
-                                raw_name,
-                                args,
-                            ),
-                            _ => None,
-                        },
-                    );
+                let popover = matches!(
+                    command_meta.get(token),
+                    Some(ResolvedCommand::Plugin {
+                        plugin,
+                        raw_name,
+                        has_popover: true,
+                    }) if has_provider_popover(
+                        state,
+                        workspace,
+                        compact,
+                        plugin,
+                        raw_name,
+                        args,
+                    )
+                );
                 (false, Vec::new(), popover)
             } else {
                 let query = trimmed.to_ascii_lowercase();
-                let filtered: Vec<CommandItem> = all_items
+                let filtered: Vec<String> = all_items
                     .into_iter()
-                    .filter(|item| {
-                        item.name.to_ascii_lowercase().starts_with(&query)
+                    .filter(|name| {
+                        name.to_ascii_lowercase().starts_with(&query)
                     })
                     .collect();
-                let has_builtin_match =
-                    filtered.iter().any(|item| item.owner.plugin.is_none());
+                let has_builtin_match = filtered.iter().any(|name| {
+                    matches!(
+                        command_meta.get(name),
+                        Some(ResolvedCommand::Builtin)
+                    )
+                });
                 // Respect RuneShellState's native dismissal flag when built-ins match.
                 if has_builtin_match && !builtin_active {
-                    (false, Vec::new(), None)
+                    (false, Vec::new(), false)
                 } else {
-                    (!filtered.is_empty(), filtered, None)
+                    (!filtered.is_empty(), filtered, false)
                 }
             }
         } else {
-            (false, Vec::new(), None)
+            (false, Vec::new(), false)
         };
 
         let active_index = if open && !items.is_empty() {
@@ -467,48 +341,26 @@ impl ComposerSlash {
         } else {
             None
         };
-        let provider_popover_mount = provider_popover
-            .as_ref()
-            .map(|_| PROVIDER_POPOVER_SLOT.to_owned());
-
-        let revision = digest((
-            &project,
-            &draft_key,
-            open,
-            active_index,
-            &items,
-            &provider_popover_mount,
-        ));
-
-        let view = View {
-            revision,
-            open,
-            active_index,
-            items,
-            provider_popover_mount,
-        };
 
         Self {
             project,
             draft_key,
-            view,
-            provider_popover,
+            open,
+            active_index,
+            items,
+            has_provider_popover: has_popover,
             command_meta,
         }
     }
 
     /// Dismisses the slash popover without altering the draft text.
-    pub(crate) fn dismiss(
-        &self,
-        state: &mut RuneShellState,
-        cursor: &mut SlashCursor,
-    ) {
+    fn dismiss(&self, state: &mut RuneShellState, cursor: &mut SlashCursor) {
         let _ = state.dismiss_slash_suggestions();
         cursor.mark_dismissed(self.draft_key.as_deref(), &state.composer.text);
     }
 
     /// Consumes a selected slash command with exact built-in vs plugin rules.
-    pub(crate) fn apply_select(
+    fn apply_select(
         &self,
         state: &mut RuneShellState,
         name: &str,
@@ -609,7 +461,7 @@ impl ComposerSlash {
         if state.composer.is_composing() {
             return false;
         }
-        if !self.view.open && self.view.provider_popover_mount.is_none() {
+        if !self.open && !self.has_provider_popover {
             return false;
         }
         match event.key {
@@ -617,25 +469,22 @@ impl ComposerSlash {
                 self.dismiss(state, cursor);
                 true
             }
-            Key::Down if self.view.open && !self.view.items.is_empty() => {
-                cursor.move_active(1, self.view.items.len());
+            Key::Down if self.open && !self.items.is_empty() => {
+                cursor.move_active(1, self.items.len());
                 true
             }
-            Key::Up if self.view.open && !self.view.items.is_empty() => {
-                cursor.move_active(-1, self.view.items.len());
+            Key::Up if self.open && !self.items.is_empty() => {
+                cursor.move_active(-1, self.items.len());
                 true
             }
             Key::Enter
-                if self.view.open
-                    && !self.view.items.is_empty()
+                if self.open
+                    && !self.items.is_empty()
                     && event.mods == Mods::default() =>
             {
-                let index = self
-                    .view
-                    .active_index
-                    .unwrap_or(0)
-                    .min(self.view.items.len() - 1);
-                let name = self.view.items[index].name.clone();
+                let index =
+                    self.active_index.unwrap_or(0).min(self.items.len() - 1);
+                let name = self.items[index].clone();
                 self.apply_select(state, &name, cursor, compact)
             }
             _ => false,

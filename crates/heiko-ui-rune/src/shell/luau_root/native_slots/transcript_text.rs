@@ -1,105 +1,3 @@
-#![allow(dead_code, unused_imports)]
-pub(crate) mod types {
-    // Typed transcript message, notice, and anchor view around native rich text
-    // and scoped plugin mounts.
-
-    use heiko_ui_client::common::bind_run;
-    use serde::{Deserialize, Serialize};
-
-    pub const CONTEXT_SLOT: &str = "native/transcript-context";
-
-    heiko_ui_client::define_slot_prefix!(
-        user_slot(id) = "native/transcript-user/"
-    );
-    heiko_ui_client::define_slot_prefix!(
-        rich_slot(id) = "native/transcript-rich/"
-    );
-    heiko_ui_client::define_slot_prefix!(
-        anchor_slot(id) = "native/transcript-anchor/"
-    );
-
-    /// Returns `true` only for safe external URL schemes (`https://`, `http://`,
-    /// `mailto:`) without ASCII control characters. Rejects `javascript:`,
-    /// `file:`, `data:`, empty targets, and control characters.
-    pub fn is_permitted_url(url: &str) -> bool {
-        let trimmed = url.trim();
-        if trimmed.is_empty() || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f)
-        {
-            return false;
-        }
-        let Some((scheme, rest)) = trimmed.split_once(':') else {
-            return false;
-        };
-        match scheme.to_ascii_lowercase().as_str() {
-            "https" | "http" => {
-                rest.starts_with("//")
-                    && rest.len() > 2
-                    && !rest[2..].starts_with('/')
-                    && !rest[2..].chars().all(char::is_whitespace)
-            }
-            "mailto" => {
-                !rest.is_empty() && !rest.chars().all(char::is_whitespace)
-            }
-            _ => false,
-        }
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct Link {
-        pub id: String,
-        pub url: String,
-        pub permitted: bool,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-    pub enum TextRowKind {
-        User {
-            text: String,
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            mount_slot: Option<String>,
-        },
-        Assistant {
-            preview: String,
-            rich_slot: String,
-            links: Vec<Link>,
-        },
-        Notice {
-            label: String,
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            detail: Option<String>,
-            error: bool,
-            retry: bool,
-        },
-        Anchor {
-            plugin: String,
-            key: String,
-            source_label: String,
-            mount_slot: String,
-            anchor_revision: String,
-        },
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct TextRow {
-        pub id: String,
-        pub revision: String,
-        pub kind: TextRowKind,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct View {
-        pub run: String,
-        pub revision: String,
-        pub rows: Vec<TextRow>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub context_slot: Option<String>,
-        pub has_context: bool,
-    }
-}
 // Native rich-text and scoped plugin mounts for transcript message, notice,
 // and anchor rows.
 use std::collections::{BTreeMap, BTreeSet};
@@ -115,19 +13,13 @@ use heiko_ui_plugin::{
     points::{self, AtAnchor, AtMessage, AtRun},
     tree::Node,
 };
-use heiko_ui_state::{
-    plugins::Origin,
-    route::Route,
-    view::{Item, RunStatus as ViewRunStatus},
-};
+use heiko_ui_state::{plugins::Origin, route::Route, view::Item};
 use heiko_ui_tree_rune::prose::draw_markdown_prose_with_links;
 use rune::col;
-pub(crate) use types::*;
 
 use crate::{
     DesktopAction,
     RuneShellState,
-    bridge::{format_retry_label, format_stop_notice},
     plugins::{contributions_by, plugin_tree_scoped},
     shell::luau_root::{
         ActiveRoot,
@@ -141,17 +33,50 @@ use crate::{
 
 pub(crate) const FETCH_PREFIX: &str = "heiko-transcript-text/";
 
-const MAX_TEXT_BYTES: usize = 4096;
-const MAX_PREVIEW_BYTES: usize = 512;
-const MAX_LABEL_BYTES: usize = 256;
+const CONTEXT_SLOT: &str = "native/transcript-context";
 const MAX_URL_BYTES: usize = 2048;
 const MAX_ROWS: usize = 64;
+
+fn user_slot(id: &str) -> String {
+    format!("native/transcript-user/{id}")
+}
+
+fn rich_slot(id: &str) -> String {
+    format!("native/transcript-rich/{id}")
+}
+
+fn anchor_slot(id: &str) -> String {
+    format!("native/transcript-anchor/{id}")
+}
+
+/// Returns `true` only for safe external URL schemes (`https://`, `http://`,
+/// `mailto:`) without ASCII control characters. Rejects `javascript:`,
+/// `file:`, `data:`, empty targets, and control characters.
+fn is_permitted_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return false;
+    }
+    let Some((scheme, rest)) = trimmed.split_once(':') else {
+        return false;
+    };
+    match scheme.to_ascii_lowercase().as_str() {
+        "https" | "http" => {
+            rest.starts_with("//")
+                && rest.len() > 2
+                && !rest[2..].starts_with('/')
+                && !rest[2..].chars().all(char::is_whitespace)
+        }
+        "mailto" => !rest.is_empty() && !rest.chars().all(char::is_whitespace),
+        _ => false,
+    }
+}
 
 #[derive(PartialEq)]
 struct RichSlot {
     row_id: String,
-    row_revision: String,
     body: String,
+    permitted_links: BTreeSet<String>,
 }
 
 #[derive(PartialEq)]
@@ -163,7 +88,7 @@ struct PluginSlot {
 
 #[derive(PartialEq)]
 pub(crate) struct TranscriptText {
-    pub(crate) view: View,
+    revision: String,
     run_id: RunId,
     scope: scoped_plugin::Scope,
     rich_slots: BTreeMap<String, RichSlot>,
@@ -272,20 +197,21 @@ impl SlotMounts {
     }
 }
 
-fn collect_inline_links(inline: &[MdSpan], out: &mut Vec<String>) {
+fn collect_inline_links(inline: &[MdSpan], out: &mut BTreeSet<String>) {
     for part in inline {
         if let Some(url) = part.link.as_deref() {
             let trimmed = url.trim();
-            if !trimmed.is_empty()
-                && out.last().map(String::as_str) != Some(trimmed)
-            {
-                out.push(capped(trimmed, MAX_URL_BYTES));
+            if !trimmed.is_empty() {
+                let capped_url = capped(trimmed, MAX_URL_BYTES);
+                if is_permitted_url(&capped_url) {
+                    out.insert(capped_url);
+                }
             }
         }
     }
 }
 
-fn collect_block_links(blocks: &[Block], out: &mut Vec<String>) {
+fn collect_block_links(blocks: &[Block], out: &mut BTreeSet<String>) {
     for block in blocks {
         match block {
             Block::Paragraph(inline) | Block::Heading(_, inline) => {
@@ -312,112 +238,25 @@ fn collect_block_links(blocks: &[Block], out: &mut Vec<String>) {
     }
 }
 
-fn extract_links(blocks: &[Block], row_id: &str) -> Vec<Link> {
-    let mut urls = Vec::new();
-    collect_block_links(blocks, &mut urls);
-    urls.into_iter()
-        .enumerate()
-        .map(|(index, url)| {
-            let permitted = is_permitted_url(&url);
-            let id = digest((row_id, index, &url));
-            Link { id, url, permitted }
-        })
-        .collect()
-}
-
-fn push_preview_chunk(out: &mut String, raw: &str) {
-    let trimmed = raw.trim();
-    if !trimmed.is_empty() {
-        if !out.is_empty() {
-            out.push(' ');
-        }
-        out.push_str(trimmed);
-    }
-}
-
-fn collect_plain_preview(blocks: &[Block], out: &mut String) {
-    for block in blocks {
-        if out.len() >= MAX_PREVIEW_BYTES {
-            break;
-        }
-        match block {
-            Block::Paragraph(inline) | Block::Heading(_, inline) => {
-                push_preview_chunk(out, &markdown::plain(inline));
-            }
-            Block::Code { text, .. } => push_preview_chunk(out, text),
-            Block::List { items, .. } => {
-                for item in items {
-                    collect_plain_preview(item, out);
-                }
-            }
-            Block::Quote(quoted) => collect_plain_preview(quoted, out),
-            Block::Table { head, rows, .. } => {
-                for cell in head {
-                    push_preview_chunk(out, &markdown::plain(cell));
-                }
-                for row in rows {
-                    for cell in row {
-                        push_preview_chunk(out, &markdown::plain(cell));
-                    }
-                }
-            }
-            Block::Rule => {}
-        }
-    }
-}
-
-fn plain_preview(blocks: &[Block]) -> String {
-    let mut out = String::new();
-    collect_plain_preview(blocks, &mut out);
-    capped(&out, MAX_PREVIEW_BYTES)
-}
-
-fn source_label(raw: &str) -> String {
-    let stripped = raw.strip_prefix("heiko-").unwrap_or(raw).trim();
-    if stripped.is_empty() {
-        return "Plugin".to_owned();
-    }
-    let mut chars = stripped.chars();
-    let Some(first) = chars.next() else {
-        return "Plugin".to_owned();
-    };
-    let mut label = String::new();
-    for ch in first.to_uppercase() {
-        label.push(ch);
-    }
-    label.push_str(chars.as_str());
-    capped(&label, MAX_LABEL_BYTES)
-}
-
-fn push_assistant_row(
+fn push_assistant_slot(
     id: String,
     body: &str,
     row_digests: &mut Vec<String>,
     rich_slots: &mut BTreeMap<String, RichSlot>,
-    rows: &mut Vec<TextRow>,
 ) {
     let blocks = markdown::blocks(body);
-    let preview = plain_preview(&blocks);
-    let links = extract_links(&blocks, &id);
+    let mut permitted_links = BTreeSet::new();
+    collect_block_links(&blocks, &mut permitted_links);
     let slot = rich_slot(&id);
     row_digests.push(id.clone());
     rich_slots.insert(
-        slot.clone(),
+        slot,
         RichSlot {
-            row_id: id.clone(),
-            row_revision: String::new(),
+            row_id: id,
             body: body.to_owned(),
+            permitted_links,
         },
     );
-    rows.push(TextRow {
-        id,
-        revision: String::new(),
-        kind: TextRowKind::Assistant {
-            preview,
-            rich_slot: slot,
-            links,
-        },
-    });
 }
 
 impl TranscriptText {
@@ -441,7 +280,6 @@ impl TranscriptText {
         let run_info = run.info();
         let ended = run.ending.is_some();
 
-        let mut rows = Vec::new();
         let mut seen_ids = BTreeSet::new();
         let mut rich_slots = BTreeMap::new();
         let mut plugin_slots = BTreeMap::new();
@@ -459,13 +297,11 @@ impl TranscriptText {
                     };
                     let entries =
                         contributions_by(state, points::USER_MESSAGE, &at_msg);
-                    let mount_slot = if entries.is_empty() {
-                        None
-                    } else {
+                    if !entries.is_empty() {
                         let slot = user_slot(&id);
                         let slot_rev = digest((&id, idx, &entries));
                         plugin_slots.insert(
-                            slot.clone(),
+                            slot,
                             PluginSlot {
                                 revision: slot_rev.clone(),
                                 origin: Origin::at(&at_msg),
@@ -473,76 +309,24 @@ impl TranscriptText {
                             },
                         );
                         row_digests.push(slot_rev);
-                        Some(slot)
-                    };
-                    row_digests.push(id.clone());
-                    rows.push(TextRow {
-                        id,
-                        revision: String::new(),
-                        kind: TextRowKind::User {
-                            text: capped(body, MAX_TEXT_BYTES),
-                            mount_slot,
-                        },
-                    });
+                    }
+                    row_digests.push(id);
                 }
                 Item::Text(body) | Item::Heiko(body) => {
-                    push_assistant_row(
+                    push_assistant_slot(
                         id,
                         body,
                         &mut row_digests,
                         &mut rich_slots,
-                        &mut rows,
                     );
                 }
                 Item::Plugin(note) => {
-                    push_assistant_row(
+                    push_assistant_slot(
                         id,
                         &note.text,
                         &mut row_digests,
                         &mut rich_slots,
-                        &mut rows,
                     );
-                }
-                Item::Retry {
-                    attempt,
-                    delay,
-                    error,
-                } => {
-                    row_digests.push(id.clone());
-                    rows.push(TextRow {
-                        id,
-                        revision: String::new(),
-                        kind: TextRowKind::Notice {
-                            label: capped(
-                                &format_retry_label(*attempt, *delay),
-                                MAX_LABEL_BYTES,
-                            ),
-                            detail: (!error.trim().is_empty())
-                                .then(|| capped(error, MAX_TEXT_BYTES)),
-                            error: false,
-                            retry: true,
-                        },
-                    });
-                }
-                Item::Stop { stop, .. } => {
-                    if let Some((label, detail, is_error)) =
-                        format_stop_notice(stop)
-                    {
-                        let detail = detail
-                            .filter(|_| is_error || !ended)
-                            .map(|d| capped(&d, MAX_TEXT_BYTES));
-                        row_digests.push(id.clone());
-                        rows.push(TextRow {
-                            id,
-                            revision: String::new(),
-                            kind: TextRowKind::Notice {
-                                label: capped(&label, MAX_LABEL_BYTES),
-                                detail,
-                                error: is_error,
-                                retry: false,
-                            },
-                        });
-                    }
                 }
                 Item::Anchor { plugin, key, by } => {
                     let at_anchor = AtAnchor {
@@ -555,10 +339,9 @@ impl TranscriptText {
                     let anchor_revision =
                         digest((&id, idx, plugin, key, by, &entries));
                     let slot = anchor_slot(&id);
-                    let label = source_label(by.as_deref().unwrap_or(plugin));
                     if !entries.is_empty() {
                         plugin_slots.insert(
-                            slot.clone(),
+                            slot,
                             PluginSlot {
                                 revision: anchor_revision.clone(),
                                 origin: Origin::at(&at_anchor),
@@ -566,44 +349,16 @@ impl TranscriptText {
                             },
                         );
                     }
-                    row_digests.push(anchor_revision.clone());
-                    rows.push(TextRow {
-                        id,
-                        revision: String::new(),
-                        kind: TextRowKind::Anchor {
-                            plugin: capped(plugin, MAX_LABEL_BYTES),
-                            key: capped(key, MAX_LABEL_BYTES),
-                            source_label: label,
-                            mount_slot: slot,
-                            anchor_revision,
-                        },
-                    });
+                    row_digests.push(anchor_revision);
                 }
                 _ => {}
             }
         }
 
-        if matches!(run.status, ViewRunStatus::Interrupted)
-            && !matches!(run.items.last(), Some(Item::Stop { .. }))
-        {
-            let id = format!("notice:interrupted:{}", run.id.0);
-            row_digests.push(id.clone());
-            rows.push(TextRow {
-                id,
-                revision: String::new(),
-                kind: TextRowKind::Notice {
-                    label: "Run interrupted".to_owned(),
-                    detail: Some("Send a message to continue.".to_owned()),
-                    error: false,
-                    retry: false,
-                },
-            });
-        }
-
         let at_run = AtRun { run: run_info };
         let context_entries = contributions_by(state, points::CONTEXT, &at_run);
         let has_context = !context_entries.is_empty();
-        let context_slot = if has_context {
+        if has_context {
             let ctx_rev = digest((run.id.0.as_ref(), &context_entries));
             row_digests.push(ctx_rev.clone());
             plugin_slots.insert(
@@ -614,10 +369,7 @@ impl TranscriptText {
                     entries: context_entries,
                 },
             );
-            Some(CONTEXT_SLOT.to_owned())
-        } else {
-            None
-        };
+        }
 
         let revision = digest((
             project_id.as_deref(),
@@ -626,22 +378,10 @@ impl TranscriptText {
             &row_digests,
             has_context,
         ));
-        for row in &mut rows {
-            row.revision.clone_from(&revision);
-        }
-        for rich in rich_slots.values_mut() {
-            rich.row_revision.clone_from(&revision);
-        }
 
         Some(Self {
-            view: View {
-                run: run.id.0.to_string(),
-                revision,
-                rows,
-                context_slot,
-                has_context,
-            },
-            run_id: run.id.clone(),
+            revision,
+            run_id: run.id,
             scope,
             rich_slots,
             plugin_slots,
@@ -672,8 +412,8 @@ impl TranscriptText {
 
         if let Some(rich) = self.rich_slots.get(slot) {
             let expected_run = self.run_id.clone();
-            let expected_item = rich.row_id.clone();
-            let expected_revision = rich.row_revision.clone();
+            let expected_slot = slot.to_owned();
+            let expected_revision = self.revision.clone();
             let scope = self.scope.clone();
             let prose = draw_markdown_prose_with_links(
                 &rich.body,
@@ -694,20 +434,13 @@ impl TranscriptText {
                     let still_active = TranscriptText::capture(state)
                         .is_some_and(|live| {
                             live.run_id == expected_run
-                                && live.view.revision == expected_revision
-                                && live.view.rows.iter().any(|row| {
-                                    row.id == expected_item
-                                        && matches!(
-                                            &row.kind,
-                                            TextRowKind::Assistant {
-                                                links,
-                                                ..
-                                            } if links.iter().any(|link| {
-                                                link.permitted
-                                                    && link.url == trimmed
-                                            })
-                                        )
-                                })
+                                && live.revision == expected_revision
+                                && live
+                                    .rich_slots
+                                    .get(&expected_slot)
+                                    .is_some_and(|slot| {
+                                        slot.permitted_links.contains(trimmed)
+                                    })
                         });
                     if still_active {
                         state.push_desktop_action(DesktopAction::OpenUrl(

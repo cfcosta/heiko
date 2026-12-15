@@ -1,94 +1,6 @@
-#![allow(dead_code, unused_imports)]
-pub(crate) mod types {
-    // Typed transcript tool-step projection and expansion actions keyed by run,
-    // revision, and `call_id` while preserving plugin ownership of card slots.
-
-    use heiko_ui_client::common::bind_run;
-    use serde::{Deserialize, Serialize};
-
-    heiko_ui_client::define_slot_prefix!(
-        mark_slot(call_id) = "native/tool-mark/"
-    );
-    heiko_ui_client::define_slot_prefix!(
-        receipt_slot(call_id) = "native/tool-receipt/"
-    );
-    heiko_ui_client::define_slot_prefix!(
-        body_slot(call_id) = "native/tool-body/"
-    );
-    heiko_ui_client::define_slot_prefix!(
-        action_slot(call_id) = "native/tool-action/"
-    );
-
-    pub fn badge_slot(call_id: &str, index: usize) -> String {
-        format!("native/tool-badge/{call_id}/{index}")
-    }
-
-    pub fn card_body_slot(call_id: &str, index: usize) -> String {
-        format!("native/tool-card-body/{call_id}/{index}")
-    }
-
-    pub fn stat_slot(call_id: &str, index: usize) -> String {
-        format!("native/tool-stat/{call_id}/{index}")
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct FallbackSummary {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub args: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub output: Option<String>,
-        #[serde(default)]
-        pub output_is_error: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub error: Option<String>,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct ToolStepRow {
-        pub id: String,
-        pub call_id: String,
-        pub tool: String,
-        pub subject: String,
-        pub receipt: String,
-        pub mark: String,
-        pub loading: bool,
-        pub has_body: bool,
-        pub always_open: bool,
-        pub expanded: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub card_owner: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub mark_slot: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub receipt_slot: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub body_slot: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub action_slot: Option<String>,
-        #[serde(default)]
-        pub badge_slots: Vec<String>,
-        #[serde(default)]
-        pub card_body_slots: Vec<String>,
-        #[serde(default)]
-        pub stat_slots: Vec<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub fallback: Option<FallbackSummary>,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct View {
-        pub run: String,
-        pub revision: String,
-        pub rows: Vec<ToolStepRow>,
-    }
-}
-// Native projection, scoped plugin mounts, and expansion state for transcript
-// tool steps and background command rows while retaining plugin ownership of
-// `points::CARD`, `points::CARD_BADGE`, `points::CARD_BODY`, and
-// `points::CARD_STAT`.
+// Native projection and scoped plugin mounts for transcript tool steps while
+// retaining plugin ownership of `points::CARD`, `points::CARD_BADGE`,
+// `points::CARD_BODY`, and `points::CARD_STAT`.
 use std::{
     collections::{BTreeMap, BTreeSet},
     panic::{AssertUnwindSafe, catch_unwind},
@@ -123,18 +35,15 @@ use heiko_ui_state::{
     view::{Item, RunView, ToolCard, ToolState},
 };
 use rune::{El, col, row, text};
-pub(crate) use types::*;
 
 use crate::{
     RuneShellState,
     plugins::contributions_by,
     shell::luau_root::{
         ContentFrame,
-        canonical_digest as digest,
         display_capped as capped,
         plugin_helpers::draw_scoped_plugin_node,
         scoped_plugin,
-        ui_state::run::{logical_item_id, unique_item_id},
     },
 };
 
@@ -144,6 +53,42 @@ const MAX_LABEL_BYTES: usize = 256;
 const MAX_SUMMARY_BYTES: usize = 2048;
 const MAX_ROWS: usize = 128;
 const MAX_PLUGIN_SLOTS_PER_POINT: usize = 8;
+
+fn mark_slot(call_id: &str) -> String {
+    format!("native/tool-mark/{call_id}")
+}
+
+fn receipt_slot(call_id: &str) -> String {
+    format!("native/tool-receipt/{call_id}")
+}
+
+fn body_slot(call_id: &str) -> String {
+    format!("native/tool-body/{call_id}")
+}
+
+fn action_slot(call_id: &str) -> String {
+    format!("native/tool-action/{call_id}")
+}
+
+fn badge_slot(call_id: &str, index: usize) -> String {
+    format!("native/tool-badge/{call_id}/{index}")
+}
+
+fn card_body_slot(call_id: &str, index: usize) -> String {
+    format!("native/tool-card-body/{call_id}/{index}")
+}
+
+fn stat_slot(call_id: &str, index: usize) -> String {
+    format!("native/tool-stat/{call_id}/{index}")
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FallbackSummary {
+    args: Option<String>,
+    output: Option<String>,
+    output_is_error: bool,
+    error: Option<String>,
+}
 
 #[derive(PartialEq)]
 enum ToolSlot {
@@ -251,8 +196,7 @@ impl Mounts {
 
 #[derive(PartialEq)]
 pub(crate) struct TranscriptTools {
-    pub(crate) view: View,
-    pub(crate) run_id: RunId,
+    run_id: RunId,
     scope: scoped_plugin::Scope,
     slots: BTreeMap<String, ToolSlot>,
 }
@@ -273,13 +217,11 @@ impl TranscriptTools {
             project.as_ref().map(|id| id.as_str()),
         );
 
-        let mut rows = Vec::new();
         let mut slots = BTreeMap::new();
-        let mut seen_ids = BTreeSet::new();
         let mut seen_calls = BTreeSet::new();
 
         for item in &run.items {
-            if rows.len() >= MAX_ROWS {
+            if seen_calls.len() >= MAX_ROWS {
                 break;
             }
             let Item::Tool(card) = item else {
@@ -288,22 +230,11 @@ impl TranscriptTools {
             if !seen_calls.insert(card.call_id.clone()) {
                 continue;
             }
-            let base_id = logical_item_id(&run.id, item);
-            let id = unique_item_id(base_id, &mut seen_ids);
-            let row = project_tool_row(state, &run, card, id, &mut slots);
-            rows.push(row);
+            populate_tool_slots(state, &run, card, &mut slots);
         }
 
-        let run_str = run.id.0.to_string();
-        let revision =
-            digest((project.as_ref().map(|id| id.as_str()), &run_str, &rows));
         Some(Self {
-            view: View {
-                run: run_str,
-                revision,
-                rows,
-            },
-            run_id: run.id.clone(),
+            run_id: run.id,
             scope,
             slots,
         })
@@ -395,10 +326,9 @@ impl TranscriptTools {
                         frame,
                         &t,
                     )
-                } else if let Some(fb) = fallback.as_ref() {
-                    render_fallback_summary(fb, &t)
                 } else {
-                    return None;
+                    let fb = fallback.as_ref()?;
+                    render_fallback_summary(fb, &t)
                 };
                 Some(
                     col()
@@ -504,13 +434,12 @@ impl TranscriptTools {
     }
 }
 
-fn project_tool_row(
+fn populate_tool_slots(
     state: &RuneShellState,
     run: &RunView,
     card: &ToolCard,
-    id: String,
     slots: &mut BTreeMap<String, ToolSlot>,
-) -> ToolStepRow {
+) {
     let at = AtCard {
         run: run.info(),
         call_id: card.call_id.clone(),
@@ -550,12 +479,7 @@ fn project_tool_row(
         || "none".to_owned(),
         |st| format!("{st:?}").to_lowercase(),
     );
-    let loading = matches!(mark_state, Some(State::Working));
 
-    let subject = capped(
-        step.subject.as_deref().unwrap_or(card.summary.as_str()),
-        MAX_LABEL_BYTES,
-    );
     let said = step
         .receipt
         .iter()
@@ -591,72 +515,61 @@ fn project_tool_row(
             .expanded_cards
             .contains(&(run.id.0.to_string(), card.call_id.clone()));
 
-    let mark_slot_name = mark_slot(&card.call_id);
     slots.insert(
-        mark_slot_name.clone(),
+        mark_slot(&card.call_id),
         ToolSlot::Mark {
             call_id: card.call_id.clone(),
             tool: card.tool.clone(),
-            mark_text: mark.clone(),
+            mark_text: mark,
             kind: step.kind,
         },
     );
 
-    let receipt_slot_name = (!receipt.is_empty() || (has_body && !always_open))
-        .then(|| {
-            let name = receipt_slot(&card.call_id);
-            slots.insert(
-                name.clone(),
-                ToolSlot::Receipt {
-                    call_id: card.call_id.clone(),
-                    text: receipt.clone(),
-                    has_body,
-                    always_open,
-                    expanded,
-                },
-            );
-            name
-        });
-
-    let body_slot_name = (expanded && has_body).then(|| {
-        let name = body_slot(&card.call_id);
+    if !receipt.is_empty() || (has_body && !always_open) {
         slots.insert(
-            name.clone(),
+            receipt_slot(&card.call_id),
+            ToolSlot::Receipt {
+                call_id: card.call_id.clone(),
+                text: receipt,
+                has_body,
+                always_open,
+                expanded,
+            },
+        );
+    }
+
+    if expanded && has_body {
+        slots.insert(
+            body_slot(&card.call_id),
             ToolSlot::StepBody {
                 call_id: card.call_id.clone(),
                 card: card.clone(),
                 owner: card_owner,
-                body: step.body.clone(),
-                fallback: fallback.clone(),
+                body: step.body,
+                fallback,
             },
         );
-        name
-    });
+    }
 
-    let action_slot_name =
-        card_owner.zip(step.action.as_ref()).map(|(owner, node)| {
-            let name = action_slot(&card.call_id);
-            slots.insert(
-                name.clone(),
-                ToolSlot::StepAction {
-                    call_id: card.call_id.clone(),
-                    owner,
-                    node: node.clone(),
-                },
-            );
-            name
-        });
+    if let (Some(owner), Some(node)) = (card_owner, step.action) {
+        slots.insert(
+            action_slot(&card.call_id),
+            ToolSlot::StepAction {
+                call_id: card.call_id.clone(),
+                owner,
+                node,
+            },
+        );
+    }
 
-    let mut badge_slots = Vec::new();
     for (index, (owner, node)) in
         safe_contributions_by(state, points::CARD_BADGE, &at)
             .into_iter()
             .take(MAX_PLUGIN_SLOTS_PER_POINT)
             .enumerate()
     {
-        let name = badge_slot(&card.call_id, index);
         slots.insert(
-            name.clone(),
+            badge_slot(&card.call_id, index),
             ToolSlot::CardBadge {
                 call_id: card.call_id.clone(),
                 index,
@@ -664,19 +577,16 @@ fn project_tool_row(
                 node,
             },
         );
-        badge_slots.push(name);
     }
 
-    let mut card_body_slots = Vec::new();
     for (index, (owner, node)) in
         safe_contributions_by(state, points::CARD_BODY, &at)
             .into_iter()
             .take(MAX_PLUGIN_SLOTS_PER_POINT)
             .enumerate()
     {
-        let name = card_body_slot(&card.call_id, index);
         slots.insert(
-            name.clone(),
+            card_body_slot(&card.call_id, index),
             ToolSlot::CardBody {
                 call_id: card.call_id.clone(),
                 index,
@@ -684,19 +594,16 @@ fn project_tool_row(
                 node,
             },
         );
-        card_body_slots.push(name);
     }
 
-    let mut stat_slots = Vec::new();
     for (index, (owner, stat)) in
         safe_contributions_by(state, points::CARD_STAT, &at)
             .into_iter()
             .take(MAX_PLUGIN_SLOTS_PER_POINT)
             .enumerate()
     {
-        let name = stat_slot(&card.call_id, index);
         slots.insert(
-            name.clone(),
+            stat_slot(&card.call_id, index),
             ToolSlot::CardStat {
                 call_id: card.call_id.clone(),
                 index,
@@ -704,29 +611,6 @@ fn project_tool_row(
                 stat,
             },
         );
-        stat_slots.push(name);
-    }
-
-    ToolStepRow {
-        id,
-        call_id: card.call_id.clone(),
-        tool: capped(&card.tool, MAX_LABEL_BYTES),
-        subject,
-        receipt,
-        mark,
-        loading,
-        has_body,
-        always_open,
-        expanded,
-        card_owner: card_owner.map(str::to_owned),
-        mark_slot: Some(mark_slot_name),
-        receipt_slot: receipt_slot_name,
-        body_slot: body_slot_name,
-        action_slot: action_slot_name,
-        badge_slots,
-        card_body_slots,
-        stat_slots,
-        fallback,
     }
 }
 

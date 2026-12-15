@@ -1,54 +1,23 @@
-#![allow(dead_code, unused_imports)]
-pub(crate) mod types {
-    // Actions for one currently previewed inbox item.
-
-    use serde::{Deserialize, Serialize};
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct View {
-        pub revision: String,
-        pub title: String,
-        pub caption: String,
-        pub can_open_run: bool,
-        pub has_reply: bool,
-        pub can_send: bool,
-        pub answers: Vec<Answer>,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct Answer {
-        pub id: String,
-        pub label: String,
-        pub primary: bool,
-    }
-}
 // One preview, with its native transcript, reply editor and plugin detail.
 use std::rc::Rc;
 
 use heiko_ui_plugin::points::InboxItem as PluginItem;
 use heiko_ui_state::{plugins::Origin, route::Route};
-pub(crate) use types::*;
 
-pub(crate) use self::types::{Answer, View};
 use crate::{
     RuneShellState,
-    ShellAction,
-    ShellRoute,
-    shell::luau_root::{
-        ActiveRoot,
-        ContentFrame,
-        canonical_digest as digest,
-        display_capped as display,
-        scoped_plugin,
-    },
+    shell::luau_root::{ActiveRoot, ContentFrame, scoped_plugin},
     state::{InboxItem, ResolvedInboxItem, inbox_plugin_resolution_id},
 };
 
 pub(crate) const BODY: &str = "native/inbox-preview-body";
 pub(crate) const REPLY: &str = "native/inbox-preview-reply";
 pub(crate) const FETCH_PREFIX: &str = "heiko-inbox-preview/";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct View {
+    pub(crate) has_reply: bool,
+}
 
 #[derive(PartialEq)]
 pub(crate) struct Preview {
@@ -103,21 +72,14 @@ impl Preview {
         } else {
             Target::Waiting(state.inbox_preview_item()?.clone())
         };
-        let (id, run, title, caption) = match &target {
-            Target::Waiting(item) => {
-                (&item.id, Some(item.run_id.as_str()), &item.title, "")
+        let run = match &target {
+            Target::Waiting(item) => Some(item.run_id.as_str()),
+            Target::Done(item) => item.run_id.as_deref(),
+            Target::Plugin { item, .. } => {
+                item.run.as_ref().map(|id| id.0.as_ref())
             }
-            Target::Done(item) => {
-                (&item.id, item.run_id.as_deref(), &item.title, "")
-            }
-            Target::Plugin { item, .. } => (
-                &item.id,
-                item.run.as_ref().map(|id| id.0.as_ref()),
-                &item.title,
-                item.prompt.as_str(),
-            ),
         };
-        let (open_run, reply) = state.with_workspace(|workspace| {
+        let (open_run, has_reply) = state.with_workspace(|workspace| {
             let target_run = run.and_then(|id| {
                 workspace.synced.runs.iter().find(|entry| {
                     entry.id.0.as_ref() == id
@@ -132,45 +94,12 @@ impl Preview {
                 });
             (target_run.map(|run| run.id.0.to_string()), reply)
         });
-        let answers = match &target {
-            Target::Plugin { owner, item } => item
-                .actions
-                .iter()
-                .enumerate()
-                .map(|(index, action)| Answer {
-                    id: digest((owner, &item.id, index, action)),
-                    label: display(&action.label, 124),
-                    primary: action.primary,
-                })
-                .collect::<Vec<_>>(),
-            _ => Vec::new(),
-        };
-        let revision = digest((
-            *done,
-            item.as_deref(),
-            &project,
-            id,
-            run,
-            &answers,
-            compact,
-        ));
-        let view = View {
-            revision,
-            title: display(title, 156),
-            caption: display(caption, 190),
-            can_open_run: open_run.is_some(),
-            has_reply: reply,
-            can_send: reply
-                && (!state.composer_text().trim().is_empty()
-                    || !state.composer_images.is_empty()),
-            answers,
-        };
         Some(Self {
+            view: View { has_reply },
             scope,
             project,
             target,
             open_run,
-            view,
         })
     }
 

@@ -1,61 +1,9 @@
-#![allow(dead_code, unused_imports)]
-pub(crate) mod types {
-    // Bounded read model and actions for the computer's Phones management page (#366).
-    //
-    // Pairing secret material (`code.text`, `code.secret`, `code.certificate`, `code.lines`)
-    // is deliberately excluded from [`View`] and stays inside the trusted native pairing
-    // display slot ([`PAIRING_SLOT`]).
-
-    use serde::{Deserialize, Serialize};
-
-    pub const MAX_ADDRESSES: usize = 64;
-    pub const MAX_PAIRED: usize = 256;
-    pub const PAIRING_SLOT: &str = "native/phones-pairing";
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct AddressRow {
-        pub id: String,
-        pub label: String,
-        pub ip: String,
-        pub active: bool,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct PairedRow {
-        pub id: String,
-        pub revision: String,
-        pub name: String,
-        pub paired_at: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub last_seen: Option<String>,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct View {
-        pub revision: String,
-        pub allowed: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub listening: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub error: Option<String>,
-        pub addresses: Vec<AddressRow>,
-        pub paired: Vec<PairedRow>,
-        pub has_pairing_slot: bool,
-    }
-}
-// Host projection, trusted native pairing display, and actions for the
-// computer's Phones page (#366).
+// Trusted native pairing display slot for the computer's Phones page (#366).
 //
 // Only available on the computer itself (`is_computer_local`). Pairing code
 // material (`code.text`, `code.secret`, `code.certificate`, `code.lines`)
-// never enters [`View`] and is rendered exclusively inside [`PAIRING_SLOT`].
-use std::{
-    collections::BTreeMap,
-    time::{SystemTime, UNIX_EPOCH},
-};
+// is rendered exclusively inside [`PAIRING_SLOT`].
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use heiko_ui_data::ticker;
 use heiko_ui_kit_rune::{
@@ -76,20 +24,10 @@ use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
 use rune::{El, Shape, canvas_with, col, el, row, text};
 use serde::Deserialize;
 use serde_json::json;
-pub(crate) use types::*;
 
-pub(crate) use self::types::{
-    AddressRow,
-    MAX_ADDRESSES,
-    MAX_PAIRED,
-    PairedRow,
-    View,
-};
 use crate::{
     shell::luau_root::{
         ContentFrame,
-        canonical_digest as digest,
-        display_capped as display,
         plugin_helpers::{
             catalog_plugin_data,
             emit_plugin_act,
@@ -99,35 +37,30 @@ use crate::{
     state::RuneShellState,
 };
 
-pub(crate) const PLUGIN: &str = "heiko-phones";
-pub(crate) const PAGE: &str = "phones";
-pub(crate) const PAIRING_SLOT: &str = self::types::PAIRING_SLOT;
-pub(crate) const QR_KEY: &str = "phones-pairing-qr";
+pub(crate) const PAIRING_SLOT: &str = "native/phones-pairing";
 
+const PLUGIN: &str = "heiko-phones";
+const PAGE: &str = "phones";
+const QR_KEY: &str = "phones-pairing-qr";
 const QR_SIZE: f32 = 180.0;
 const CERTIFICATE_GROUPS: usize = 3;
 const SHOW_CODE_ACTION: &str = "show-code";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct View {
+    pub(crate) has_pairing_slot: bool,
+}
 
 #[derive(Debug, Clone, Default, Deserialize)]
 struct RawPhonesData {
     #[serde(default)]
     allowed: bool,
     #[serde(default)]
-    addresses: Vec<RawLocalAddress>,
-    #[serde(default)]
     listening: Option<String>,
     #[serde(default)]
     code: Option<RawShownCode>,
     #[serde(default)]
-    paired: Vec<RawPaired>,
-    #[serde(default)]
     error: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct RawLocalAddress {
-    ip: String,
-    label: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -139,15 +72,6 @@ struct RawShownCode {
     #[serde(default)]
     lines: Vec<String>,
     expires: i64,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct RawPaired {
-    id: String,
-    name: String,
-    paired_at: String,
-    #[serde(default)]
-    last_seen: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,12 +94,10 @@ struct PairingSurface {
 #[derive(PartialEq)]
 pub(crate) struct PhonesManagement {
     pub(crate) view: View,
-    address_ips: BTreeMap<String, String>,
-    paired_ids: BTreeMap<String, String>,
     pairing: Option<PairingSurface>,
 }
 
-pub(crate) fn is_computer_local(state: &RuneShellState) -> bool {
+fn is_computer_local(state: &RuneShellState) -> bool {
     is_desktop_local(state, false)
 }
 
@@ -185,25 +107,10 @@ fn current_time_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-/// Formats `2026-09-30T12:03:11Z` as `2026-09-30 12:03`.
-fn when(stamp: &str) -> String {
-    stamp
-        .get(..16)
-        .map_or_else(|| stamp.to_owned(), |minute| minute.replace('T', " "))
-}
-
 impl PhonesManagement {
     pub(crate) fn capture(
         state: &RuneShellState,
         workspace: &HeadlessWorkspace,
-    ) -> Option<Self> {
-        Self::capture_at(state, workspace, current_time_ms())
-    }
-
-    pub(crate) fn capture_at(
-        state: &RuneShellState,
-        workspace: &HeadlessWorkspace,
-        now_ms: i64,
     ) -> Option<Self> {
         let Route::Plugin { plugin, page, .. } = workspace.route() else {
             return None;
@@ -212,60 +119,9 @@ impl PhonesManagement {
             return None;
         }
 
+        let now_ms = current_time_ms();
         let raw: RawPhonesData =
             catalog_plugin_data(workspace, PLUGIN).unwrap_or_default();
-
-        let chosen = raw
-            .listening
-            .as_deref()
-            .and_then(|address| address.rsplit_once(':'))
-            .map(|(host, _)| host);
-
-        let mut addresses = Vec::new();
-        let mut address_ips = BTreeMap::new();
-        for addr in raw.addresses.into_iter().take(MAX_ADDRESSES) {
-            let id = digest(("phones-address", &addr.ip));
-            if address_ips.contains_key(&id) {
-                continue;
-            }
-            let active = chosen == Some(addr.ip.as_str());
-            addresses.push(AddressRow {
-                id: id.clone(),
-                label: display(&addr.label, 80),
-                ip: display(&addr.ip, 80),
-                active,
-            });
-            address_ips.insert(id, addr.ip);
-        }
-
-        let mut paired = Vec::new();
-        let mut paired_ids = BTreeMap::new();
-        for device in raw.paired.into_iter().take(MAX_PAIRED) {
-            let id = digest(("phones-device", &device.id));
-            if paired_ids.contains_key(&id) {
-                continue;
-            }
-            let row_revision = digest((
-                "phones-device-rev",
-                &device.id,
-                &device.name,
-                &device.paired_at,
-            ));
-            paired.push(PairedRow {
-                id: id.clone(),
-                revision: row_revision,
-                name: display(&device.name, 120),
-                paired_at: display(&when(&device.paired_at), 64),
-                last_seen: device
-                    .last_seen
-                    .as_deref()
-                    .map(|seen| display(&when(seen), 64)),
-            });
-            paired_ids.insert(id, device.id);
-        }
-
-        let listening = raw.listening.as_deref().map(|s| display(s, 120));
-        let error = raw.error.as_deref().map(|s| display(s, 240));
         let has_pairing_slot = raw.allowed;
 
         let pairing = has_pairing_slot.then(|| {
@@ -281,33 +137,14 @@ impl PhonesManagement {
                     }
                 });
             PairingSurface {
-                listening: listening.is_some(),
-                has_error: error.is_some(),
+                listening: raw.listening.is_some(),
+                has_error: raw.error.is_some(),
                 code,
             }
         });
 
-        let revision = digest((
-            raw.allowed,
-            &listening,
-            &error,
-            &addresses,
-            &paired,
-            has_pairing_slot,
-        ));
-
         Some(Self {
-            view: View {
-                revision,
-                allowed: raw.allowed,
-                listening,
-                error,
-                addresses,
-                paired,
-                has_pairing_slot,
-            },
-            address_ips,
-            paired_ids,
+            view: View { has_pairing_slot },
             pairing,
         })
     }
@@ -317,19 +154,11 @@ impl PhonesManagement {
         state: &RuneShellState,
         frame: &ContentFrame<'_>,
     ) -> Option<El> {
-        self.draw_at(state, frame, current_time_ms())
-    }
-
-    pub(crate) fn draw_at(
-        &self,
-        state: &RuneShellState,
-        frame: &ContentFrame<'_>,
-        now_ms: i64,
-    ) -> Option<El> {
         if !is_computer_local(state) {
             return None;
         }
         let surface = self.pairing.as_ref()?;
+        let now_ms = current_time_ms();
         let theme = frame.theme;
         let width = frame.viewport.0.max(220.0);
 
