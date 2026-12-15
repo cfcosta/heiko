@@ -1,17 +1,9 @@
 #![allow(dead_code)]
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::path::{Path, PathBuf};
 
-use heiko_luau_plugins_host::{
-    registry::{Registry, client_authority::Policy},
-    runtime::Loaded,
-    store::Stores,
-};
+use heiko_luau_plugins_host::registry::Registry;
 use heiko_ui::{accounts::Credentials, host::HostConfig};
-use heiko_ui_plugin::ProjectCtx;
 
 pub fn host_config(
     root: &Path,
@@ -46,25 +38,4 @@ pub fn current_thread_runtime(enable_all: bool) -> tokio::runtime::Runtime {
 
 pub fn registry_at(root: &Path, dir: &str) -> Registry {
     Registry::at(root.join(dir), root.join("allowed.json"), || {})
-}
-
-pub async fn open_service_registry(
-    root: &Path,
-    stores: Stores,
-    loaded: Loaded,
-    project_id: &str,
-    project_name: &str,
-    policy: Policy,
-) -> Registry {
-    let registry = registry_at(root, "plugins")
-        .with_stores(Arc::new(stores))
-        .with_built_in(vec![loaded]);
-    registry.load_built_in().await;
-    registry.lists_projects(&[ProjectCtx {
-        id: project_id.into(),
-        name: project_name.into(),
-        repos: Vec::new(),
-    }]);
-    registry.set_client_service_policy(policy);
-    registry
 }

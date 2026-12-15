@@ -21,14 +21,13 @@ use heiko_ui_client::{
 };
 use heiko_ui_plugin::{
     agents::{CreationEvidence, CreationGuard},
-    client_services::{EffectAuthority, Error},
+    client_services::{EffectAuthority, Error, Origin},
     registry::HostFuture,
 };
 
 use super::{
     Registry,
     Shared,
-    client_authority::{Caller, Grant as PolicyGrant, Operation},
     external_effects::{Grant, Handler, Resolution},
 };
 
@@ -97,7 +96,7 @@ impl Registry {
     pub(super) fn enable_bundled_agent_form(
         &self,
         host: &str,
-    ) -> Option<Caller> {
+    ) -> Option<Origin> {
         self.agents()?;
         if host.is_empty() {
             return None;
@@ -106,7 +105,7 @@ impl Registry {
             .0
             .bundled_agent_form
             .get_or_init(|| (host.to_owned(), GrantRevision::new()));
-        (current == host).then(|| Caller {
+        (current == host).then(|| Origin {
             host: host.to_owned(),
             principal: heiko_ui_plugin::client_services::INSTALLED_PRINCIPAL
                 .into(),
@@ -118,57 +117,30 @@ impl Registry {
 
     fn agent_creation_revision(
         &self,
-        caller: &Caller,
+        caller: &Origin,
     ) -> Result<GrantRevision, Error> {
         if caller.principal
-            == heiko_ui_plugin::client_services::INSTALLED_PRINCIPAL
-        {
-            return self
-                .0
-                .bundled_agent_form
-                .get()
-                .filter(|(host, _)| host == &caller.host)
-                .filter(|_| {
-                    caller.package.as_str()
-                        == heiko_ui_client::agent_form::BUNDLED_PACKAGE
-                })
-                .map(|(_, revision)| *revision)
-                .ok_or(Error::Denied);
-        }
-        let policy = self
-            .0
-            .client_service_policy
-            .read()
-            .expect("client service policy");
-        if policy.host.is_empty()
-            || policy.host != caller.host
-            || !policy
-                .approved_clients
-                .contains(&(caller.principal.clone(), caller.package.clone()))
-            || !policy.grants.contains(&PolicyGrant {
-                principal: caller.principal.clone(),
-                caller: caller.package.clone(),
-                // Host-scoped operations have no project.
-                project: String::new(),
-                provider: PackageId::new(PROVIDER),
-                service: SERVICE.to_owned(),
-                operation: Operation::Command(METHOD.to_owned()),
-            })
+            != heiko_ui_plugin::client_services::INSTALLED_PRINCIPAL
         {
             return Err(Error::Denied);
         }
-        Ok(*self
-            .0
-            .agent_creation_revision
-            .read()
-            .expect("creation policy revision"))
+        self.0
+            .bundled_agent_form
+            .get()
+            .filter(|(host, _)| host == &caller.host)
+            .filter(|_| {
+                caller.package.as_str()
+                    == heiko_ui_client::agent_form::BUNDLED_PACKAGE
+            })
+            .map(|(_, revision)| *revision)
+            .ok_or(Error::Denied)
     }
 }
 
 impl Handler for AgentEffects {
     fn authorize(
         &self,
-        caller: &Caller,
+        caller: &Origin,
         request: &Frozen,
     ) -> Result<Grant, Error> {
         let registry = self.registry()?;
@@ -198,7 +170,7 @@ impl Handler for AgentEffects {
 
     fn invoke<'a>(
         &'a self,
-        caller: &'a Caller,
+        caller: &'a Origin,
         request: &'a Frozen,
         current: CreationGuard,
     ) -> HostFuture<'a, Resolution> {
@@ -219,7 +191,7 @@ impl Handler for AgentEffects {
 
     fn reconcile<'a>(
         &'a self,
-        caller: &'a Caller,
+        caller: &'a Origin,
         request: &'a Frozen,
         current: CreationGuard,
     ) -> HostFuture<'a, Resolution> {

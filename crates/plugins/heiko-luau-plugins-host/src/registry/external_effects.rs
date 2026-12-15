@@ -11,16 +11,73 @@ use heiko_ui_client::operation::create::{
 };
 use heiko_ui_plugin::{
     agents::CreationGuard,
-    client_services::{EffectAuthority, Error},
+    client_services::{ClientServices, EffectAuthority, Error, Origin, Port},
     registry::HostFuture,
 };
 
-use super::{Registry, client_authority::Caller};
+use super::{Registry, WeakRegistry};
 pub use crate::store::client_effects::Resolution;
-use crate::store::{
-    client_effects::{Ledger, State},
-    client_receipts,
-};
+use crate::store::client_effects::{self, Ledger, State};
+
+struct Provider(WeakRegistry);
+
+impl Registry {
+    pub fn client_service_port(&self) -> Port {
+        Arc::new(Provider(self.downgrade()))
+    }
+}
+
+impl ClientServices for Provider {
+    fn enable_bundled_agent_form(
+        &self,
+        host: &str,
+    ) -> Option<(Origin, heiko_ui_client::resolve::PublicPin)> {
+        let registry = self.0.upgrade()?;
+        let origin = registry.enable_bundled_agent_form(host)?;
+        Some((origin, super::agent_effects::creation_pin().clone()))
+    }
+
+    fn effect_authority(
+        &self,
+        origin: &Origin,
+        request: &Frozen,
+    ) -> Result<EffectAuthority, Error> {
+        let registry = self.0.upgrade().ok_or(Error::Unavailable)?;
+        registry
+            .external_effects()
+            .ok_or(Error::Unavailable)?
+            .authority(origin, request)
+    }
+
+    fn create_approved(
+        &self,
+        approved: Approved,
+    ) -> HostFuture<'_, Result<Outcome, Error>> {
+        Box::pin(async move {
+            let registry = self.0.upgrade().ok_or(Error::Unavailable)?;
+            registry
+                .external_effects()
+                .ok_or(Error::Unavailable)?
+                .execute(&registry, approved)
+                .await
+        })
+    }
+
+    fn effect_status(
+        &self,
+        origin: Origin,
+        request: Frozen,
+    ) -> HostFuture<'_, Result<Status, Error>> {
+        Box::pin(async move {
+            let registry = self.0.upgrade().ok_or(Error::Unavailable)?;
+            registry
+                .external_effects()
+                .ok_or(Error::Unavailable)?
+                .status(&registry, &origin, &request)
+                .await
+        })
+    }
+}
 
 pub struct Grant {
     pub authority: EffectAuthority,
@@ -32,20 +89,20 @@ pub struct Grant {
 pub trait Handler: Send + Sync {
     fn authorize(
         &self,
-        caller: &Caller,
+        caller: &Origin,
         request: &Frozen,
     ) -> Result<Grant, Error>;
 
     fn invoke<'a>(
         &'a self,
-        caller: &'a Caller,
+        caller: &'a Origin,
         request: &'a Frozen,
         current: CreationGuard,
     ) -> HostFuture<'a, Resolution>;
 
     fn reconcile<'a>(
         &'a self,
-        caller: &'a Caller,
+        caller: &'a Origin,
         request: &'a Frozen,
         current: CreationGuard,
     ) -> HostFuture<'a, Resolution>;
@@ -66,13 +123,13 @@ impl Effects {
 
     pub(super) fn authority(
         &self,
-        caller: &Caller,
+        caller: &Origin,
         request: &Frozen,
     ) -> Result<EffectAuthority, Error> {
         Ok(self.grant(caller, request)?.authority)
     }
 
-    fn grant(&self, caller: &Caller, request: &Frozen) -> Result<Grant, Error> {
+    fn grant(&self, caller: &Origin, request: &Frozen) -> Result<Grant, Error> {
         let grant = self.handler.authorize(caller, request)?;
         if grant.authority.pin != request.request().pin
             || grant.provider_revision.is_empty()
@@ -91,7 +148,7 @@ impl Effects {
         let approved = Arc::new(approved);
         let context = approved.context();
         let request = approved.request();
-        let caller = Caller {
+        let caller = Origin {
             host: context.host.clone(),
             principal: context.principal.clone(),
             package: context.owner.package.clone(),
@@ -164,7 +221,7 @@ impl Effects {
 
     fn guard(
         &self,
-        caller: &Caller,
+        caller: &Origin,
         request: &Frozen,
         grant: &Grant,
     ) -> CreationGuard {
@@ -185,7 +242,7 @@ impl Effects {
     pub(super) async fn status(
         &self,
         registry: &Registry,
-        caller: &Caller,
+        caller: &Origin,
         request: &Frozen,
     ) -> Result<Status, Error> {
         let grant = self.grant(caller, request)?;
@@ -266,11 +323,11 @@ async fn open(registry: &Registry) -> Result<Arc<Ledger>, Error> {
     registry.stores().client_effects().await.map_err(storage)
 }
 
-fn storage(error: client_receipts::Error) -> Error {
+fn storage(error: client_effects::Error) -> Error {
     match error {
-        client_receipts::Error::ChangedPayload => Error::ChangedPayload,
-        client_receipts::Error::InvalidOrigin => Error::Denied,
-        client_receipts::Error::Busy | client_receipts::Error::Storage(_) => {
+        client_effects::Error::ChangedPayload => Error::ChangedPayload,
+        client_effects::Error::InvalidOrigin => Error::Denied,
+        client_effects::Error::Busy | client_effects::Error::Storage(_) => {
             Error::Storage
         }
     }

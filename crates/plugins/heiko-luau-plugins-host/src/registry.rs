@@ -42,18 +42,9 @@ use crate::{
 };
 
 pub mod agent_effects;
-pub mod client_authority;
-pub mod client_edit_base;
-pub mod client_graph;
-mod client_installed;
-pub mod client_operations;
-mod client_patch;
-mod client_publication;
-pub mod client_records;
 pub mod external_effects;
 mod title_policy;
 
-pub use client_publication::ClientPublication;
 pub use title_policy::{TitlePolicy, UnavailableTitlePolicy};
 
 /// How often trunk is read for a change.
@@ -64,10 +55,6 @@ const POLL: Duration = Duration::from_secs(2);
 struct Allowed {
     digest: String,
     declaration: Declaration,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    presentation: Option<BTreeMap<String, heiko_ui_client::resolve::PublicPin>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    client_archive: Option<String>,
 }
 
 /// The host's Luau plugins. Clones share them.
@@ -101,17 +88,11 @@ struct Shared {
     /// kept; one is let go as its run goes on again.
     idle: std::sync::Mutex<Vec<(RunPlugin, Arc<Idle>)>>,
     state: RwLock<State>,
-    client_service_policy: RwLock<client_authority::Policy>,
-    agent_creation_revision:
-        RwLock<heiko_ui_client::operation::create::confirmation::GrantRevision>,
     external_effects: OnceLock<external_effects::Effects>,
     bundled_agent_form: OnceLock<(
         String,
         heiko_ui_client::operation::create::confirmation::GrantRevision,
     )>,
-    bundled_issue_edit: OnceLock<Option<heiko_ui_client::resolve::PublicPin>>,
-    shared_client_graphs: RwLock<BTreeMap<String, client_graph::SharedEntry>>,
-    client_archive: std::sync::Mutex<Option<heiko_ui_client::bundle::Verified>>,
     title_policy: RwLock<Option<String>>,
     title_policy_settings: Option<heiko_ui_plugin::SavedSettings>,
     /// Versions read from runs' workspaces, by their files' digest: how
@@ -246,8 +227,6 @@ struct State {
     /// Versions not active, by plugin: waiting for the person, or
     /// failing their tests.
     waiting: BTreeMap<String, Held>,
-    presentations: BTreeMap<String, client_installed::Presentation>,
-    waiting_presentations: BTreeMap<String, client_installed::Presentation>,
     /// Each plugin's files on trunk, by their digest, whatever its
     /// standing: what a workspace's plugins are told apart from.
     trunk: BTreeMap<String, String>,
@@ -424,13 +403,8 @@ impl Registry {
             live: Default::default(),
             idle: Default::default(),
             state: RwLock::default(),
-            client_service_policy: RwLock::default(),
-            agent_creation_revision: RwLock::default(),
             external_effects: OnceLock::new(),
             bundled_agent_form: OnceLock::new(),
-            bundled_issue_edit: OnceLock::new(),
-            shared_client_graphs: RwLock::default(),
-            client_archive: std::sync::Mutex::default(),
             title_policy: RwLock::default(),
             title_policy_settings: None,
             tried: std::sync::Mutex::default(),
@@ -2052,14 +2026,6 @@ impl Registry {
         }
     }
 
-    fn client_data(&self) -> &Path {
-        self.0
-            .data
-            .as_deref()
-            .or_else(|| self.0.root.parent())
-            .unwrap_or(&self.0.root)
-    }
-
     /// Loads and tests every plugin at `trunk`, activates what may
     /// activate, and redraws the catalog.
     pub async fn reload(&self, repo: &dyn Repository, trunk: &str) {
@@ -2093,13 +2059,7 @@ impl Registry {
         let path = self.0.allowed_path.clone();
         let mut allowed = read_allowed(&path).await;
         let prefs = read_disabled(&self.0.disabled_path).await;
-        let (
-            before,
-            before_presentations,
-            prev_disabled,
-            prev_confirmed,
-            loaded_built_in,
-        ) = {
+        let (before, prev_disabled, prev_confirmed, loaded_built_in) = {
             let held = self.0.state.read().expect("not poisoned");
             let before = held
                 .active
@@ -2110,7 +2070,6 @@ impl Registry {
                 .collect::<BTreeMap<String, Active>>();
             (
                 before,
-                held.presentations.clone(),
                 held.disabled.clone(),
                 held.disabled_confirmed,
                 held.built_in.clone(),
@@ -2143,7 +2102,6 @@ impl Registry {
             .iter()
             .map(|built_in| built_in.declaration.name.as_str())
             .collect();
-        let mut layout_sources = Vec::new();
         for (name, paths) in folders {
             let is_built_in = built_in.contains(&name.as_str());
             if prefs_unconfirmed || disabled.contains(&name) {
@@ -2185,14 +2143,6 @@ impl Registry {
             {
                 Ok(files) => {
                     state.trunk.insert(name.clone(), files.digest());
-                    if files
-                        .client
-                        .as_ref()
-                        .is_some_and(|client| !client.has_host)
-                    {
-                        layout_sources.push((name, paths, files, is_built_in));
-                        continue;
-                    }
                     load(&name, files).await
                 }
                 Err(error) => Err(error),
@@ -2213,12 +2163,6 @@ impl Registry {
                         overrides_built_in: is_built_in,
                         app: None,
                     });
-                    if !is_built_in
-                        && let Some(presentation) =
-                            before_presentations.get(&name)
-                    {
-                        state.presentations.insert(name, presentation.clone());
-                    }
                     state.active.extend(earlier);
                     continue;
                 }
@@ -2255,8 +2199,6 @@ impl Registry {
                     Allowed {
                         digest: loaded.digest.clone(),
                         declaration,
-                        presentation: None,
-                        client_archive: None,
                     },
                 );
                 let settings = loaded.declaration.default_settings();
@@ -2270,123 +2212,6 @@ impl Registry {
                 state.waiting.insert(name, held);
                 state.active.extend(earlier);
             }
-        }
-        let selected = self
-            .0
-            .client_service_policy
-            .read()
-            .expect("not poisoned")
-            .selected_providers
-            .clone();
-        // Resolve against the same eligible providers an installed read sees.
-        // Presentation-only sources already claim their trunk names but do
-        // not start an actor or add services during the following pass.
-        merge_built_in(&mut state);
-        let providers = client_installed::inventory(&state, &selected);
-        for (name, paths, files, is_built_in) in layout_sources {
-            let data = self.client_data();
-            let tested =
-                crate::packages::passed_client_install(data, &paths).await;
-            let candidate = if files.manifest.name != name {
-                Err("the client package name differs from its installed folder"
-                    .to_owned())
-            } else if !tested {
-                Err("install this exact client source with heiko-plugin install to verify its tests".to_owned())
-            } else {
-                client_installed::prepare(
-                    files.clone(),
-                    &paths,
-                    &providers,
-                    &selected,
-                )
-            };
-            let previous = if is_built_in {
-                None
-            } else if let Some(existing) = before_presentations.get(&name) {
-                Some(existing.clone())
-            } else if let Some(approved) = allowed.get(&name) {
-                client_installed::Presentation::restore(data, &name, approved)
-                    .await
-            } else {
-                None
-            };
-            let mut keeps_earlier = false;
-            let standing = match candidate {
-                Ok(candidate) => {
-                    let grown = client_installed::new_reach(
-                        &candidate,
-                        allowed.get(&name),
-                        is_built_in,
-                    );
-                    if grown.is_empty() {
-                        match candidate.keep(data).await {
-                            Ok(()) => {
-                                let ceiling = allowed
-                                    .get(&name)
-                                    .and_then(|approved| {
-                                        approved.presentation.clone()
-                                    })
-                                    .unwrap_or_else(|| candidate.pins.clone());
-                                allowed.insert(
-                                    name.clone(),
-                                    Allowed {
-                                        digest: candidate.digest.clone(),
-                                        declaration: Declaration::default(),
-                                        presentation: Some(ceiling),
-                                        client_archive: Some(
-                                            candidate
-                                                .archive
-                                                .digest()
-                                                .to_owned(),
-                                        ),
-                                    },
-                                );
-                                state
-                                    .presentations
-                                    .insert(name.clone(), candidate);
-                                Standing::Active
-                            }
-                            Err(error) => {
-                                keeps_earlier = previous.is_some();
-                                Standing::Broken {
-                                    error: format!(
-                                        "could not preserve the approved layout: {error}"
-                                    ),
-                                }
-                            }
-                        }
-                    } else {
-                        state
-                            .waiting_presentations
-                            .insert(name.clone(), candidate);
-                        keeps_earlier = previous.is_some();
-                        Standing::Waiting { grown }
-                    }
-                }
-                Err(error) => {
-                    keeps_earlier = previous.is_some();
-                    Standing::Broken { error }
-                }
-            };
-            if keeps_earlier && let Some(previous) = previous {
-                state.presentations.insert(name.clone(), previous);
-            }
-            state.overview.plugins.push(Entry {
-                name: name.clone(),
-                description: files.manifest.description,
-                version: files.manifest.version,
-                approval_digest: state
-                    .waiting_presentations
-                    .get(&name)
-                    .map(|candidate| candidate.archive.digest().to_owned()),
-                standing,
-                declaration: None,
-                tests: Vec::new(),
-                keeps_earlier,
-                built_in: is_built_in,
-                overrides_built_in: is_built_in,
-                app: None,
-            });
         }
         write_allowed(&path, &allowed).await;
         let mut held = self.0.state.write().expect("not poisoned");
@@ -2809,73 +2634,6 @@ impl Registry {
                 "{plugin}'s waiting build changed. Review the current build."
             );
         }
-        let presentation = {
-            let state = self.0.state.read().expect("not poisoned");
-            state
-                .waiting_presentations
-                .get(plugin)
-                .map(|candidate| {
-                    let current =
-                        state.overview.plugins.iter().find_map(|entry| {
-                            match &entry.standing {
-                                Standing::Waiting { grown }
-                                    if entry.name == plugin =>
-                                {
-                                    Some(grown.as_slice())
-                                }
-                                _ => None,
-                            }
-                        });
-                    anyhow::ensure!(
-                        current == Some(shown),
-                        "{plugin}'s waiting version changed"
-                    );
-                    Ok::<_, anyhow::Error>(candidate.clone())
-                })
-                .transpose()?
-        };
-        if let Some(candidate) = presentation {
-            candidate.keep(self.client_data()).await?;
-            let path = self.0.allowed_path.clone();
-            let mut allowed = read_allowed(&path).await;
-            allowed.insert(
-                plugin.to_owned(),
-                Allowed {
-                    digest: candidate.digest.clone(),
-                    declaration: Declaration::default(),
-                    presentation: Some(candidate.pins.clone()),
-                    client_archive: Some(candidate.archive.digest().to_owned()),
-                },
-            );
-            write_allowed(&path, &allowed).await;
-            anyhow::ensure!(
-                read_allowed(&path)
-                    .await
-                    .get(plugin)
-                    .is_some_and(|approval| approval.client_archive.as_deref()
-                        == Some(candidate.archive.digest())),
-                "could not save the client layout approval"
-            );
-            {
-                let mut state = self.0.state.write().expect("not poisoned");
-                state.waiting_presentations.remove(plugin);
-                state
-                    .active
-                    .retain(|active| active.loaded.declaration.name != plugin);
-                state.presentations.insert(plugin.to_owned(), candidate);
-                for entry in &mut state.overview.plugins {
-                    if entry.name == plugin {
-                        entry.standing = Standing::Active;
-                        entry.approval_digest = None;
-                        entry.keeps_earlier = false;
-                    }
-                }
-                state.app = None;
-                state.project_data.clear();
-            }
-            (self.0.refresh)();
-            return Ok(());
-        }
         let loaded = {
             let state = self.0.state.read().expect("not poisoned");
             let asks = state.overview.plugins.iter().find_map(|entry| {
@@ -2907,8 +2665,6 @@ impl Registry {
             Allowed {
                 digest: loaded.digest.clone(),
                 declaration: loaded.declaration.clone(),
-                presentation: None,
-                client_archive: None,
             },
         );
         write_allowed(&path, &allowed).await;
@@ -3027,8 +2783,6 @@ impl Registry {
             Allowed {
                 digest: shipped.digest.clone(),
                 declaration: shipped.declaration.clone(),
-                presentation: None,
-                client_archive: None,
             },
         );
         write_allowed(&self.0.allowed_path, &allowed).await;

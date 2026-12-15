@@ -10,12 +10,26 @@ use heiko_ui_client::{
         create::{Frozen, RepositoryRef},
     },
 };
+use heiko_ui_plugin::client_services::Origin;
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, sqlite::SqliteRow};
 use uuid::Uuid;
 
-use super::{Kv, client_receipts::Error};
-use crate::registry::client_authority::Caller;
+use super::Kv;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    ChangedPayload,
+    InvalidOrigin,
+    Busy,
+    Storage(String),
+}
+
+impl From<sqlx::Error> for Error {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Storage(error.to_string())
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
@@ -41,7 +55,7 @@ pub struct Receipt {
 /// Only the ledger issues a lease. Both dispatch and reconciliation must
 /// finalize the exact started record they observed.
 pub struct Started {
-    origin: Caller,
+    origin: Origin,
     id: OperationId,
     lease: String,
     digest: [u8; 32],
@@ -84,7 +98,7 @@ impl Ledger {
 
     pub async fn reserve(
         &self,
-        origin: &Caller,
+        origin: &Origin,
         operation: &Frozen,
         provider_revision: &str,
     ) -> Result<Receipt, Error> {
@@ -129,7 +143,7 @@ impl Ledger {
 
     pub async fn read(
         &self,
-        origin: &Caller,
+        origin: &Origin,
         id: OperationId,
     ) -> Result<Option<Receipt>, Error> {
         validate_origin(origin)?;
@@ -148,7 +162,7 @@ impl Ledger {
 
     pub async fn start(
         &self,
-        origin: &Caller,
+        origin: &Origin,
         operation: &Frozen,
     ) -> Result<Option<Started>, Error> {
         let id = operation.request().id;
@@ -179,7 +193,7 @@ impl Ledger {
 
     pub async fn reject_reserved(
         &self,
-        origin: &Caller,
+        origin: &Origin,
         request: &Frozen,
     ) -> Result<(), Error> {
         sqlx::query(
@@ -224,7 +238,7 @@ impl Ledger {
     pub async fn recoverable(
         &self,
         host: &str,
-    ) -> Result<Vec<(Caller, Receipt, Option<Started>)>, Error> {
+    ) -> Result<Vec<(Origin, Receipt, Option<Started>)>, Error> {
         let rows = sqlx::query(
             "SELECT principal, package, operation, digest, payload, provider_revision, started, result
              FROM client_effects WHERE host = ? AND owner != ? AND result IS NULL
@@ -236,7 +250,7 @@ impl Ledger {
         .await?;
         rows.into_iter()
             .map(|row| {
-                let origin = Caller {
+                let origin = Origin {
                     host: host.to_owned(),
                     principal: row.get("principal"),
                     package: PackageId::new(
@@ -263,7 +277,7 @@ impl Ledger {
     }
 }
 
-fn validate_origin(origin: &Caller) -> Result<(), Error> {
+fn validate_origin(origin: &Origin) -> Result<(), Error> {
     if [
         origin.host.as_str(),
         origin.principal.as_str(),

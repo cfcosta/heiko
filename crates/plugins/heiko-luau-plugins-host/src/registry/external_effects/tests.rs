@@ -36,8 +36,8 @@ use tokio::sync::Notify;
 use super::*;
 use crate::store::Stores;
 
-fn caller() -> Caller {
-    Caller {
+fn caller() -> Origin {
+    Origin {
         host: "computer".into(),
         principal: "paired-phone".into(),
         package: PackageId::new("agent-layout"),
@@ -138,7 +138,7 @@ impl Resource {
 impl Handler for Resource {
     fn authorize(
         &self,
-        origin: &Caller,
+        origin: &Origin,
         request: &Frozen,
     ) -> Result<Grant, Error> {
         if origin != &caller()
@@ -163,7 +163,7 @@ impl Handler for Resource {
 
     fn invoke<'a>(
         &'a self,
-        _: &'a Caller,
+        _: &'a Origin,
         request: &'a Frozen,
         current: CreationGuard,
     ) -> HostFuture<'a, Resolution> {
@@ -184,7 +184,7 @@ impl Handler for Resource {
 
     fn reconcile<'a>(
         &'a self,
-        _: &'a Caller,
+        _: &'a Origin,
         request: &'a Frozen,
         current: CreationGuard,
     ) -> HostFuture<'a, Resolution> {

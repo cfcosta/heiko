@@ -10,14 +10,7 @@ pub use heiko_ui_client::bundle::MAX_BUNDLE_BYTES;
 use heiko_ui_client::{
     PackageId,
     bundle::{HEADER, Metadata, bundle_digest, normalized_path},
-    resolve::{
-        PublishedService,
-        Resolution,
-        Resolutions,
-        effective_imports,
-        exported_services,
-        resolve,
-    },
+    resolve::{Resolution, Resolutions, effective_imports, resolve},
 };
 use sha2::{Digest, Sha256};
 
@@ -41,7 +34,8 @@ pub fn pack(
     let entries = bundle_paths(files, assets)?;
     let manifest =
         files.manifest.client.as_ref().ok_or("no client manifest")?;
-    let (package, exports) = public_exports(files)?;
+    let package = PackageId::new(&files.manifest.name);
+    let exports = Vec::new();
     let imports =
         effective_imports(&package, &exports, manifest.imports.clone())
             .map_err(|error| error.to_string())?;
@@ -145,24 +139,12 @@ pub fn pack(
     })
 }
 
-/// Reads only the public contract exported by a package.
-pub fn public_exports(
-    files: &Files,
-) -> Result<(PackageId, Vec<PublishedService>), String> {
-    let package = PackageId::new(&files.manifest.name);
-    let contract =
-        files.public_contract().map_err(|error| error.to_string())?;
-    let exports = contract.as_ref().map_or_else(Vec::new, |contract| {
-        exported_services(&package, &contract.schema)
-    });
-    Ok((package, exports))
-}
-
 /// Resolves an archive that can be built from the package's own contracts.
 pub fn standalone_contracts(files: &Files) -> Result<Resolutions, String> {
     let manifest =
         files.manifest.client.as_ref().ok_or("no client manifest")?;
-    let (package, exports) = public_exports(files)?;
+    let package = PackageId::new(&files.manifest.name);
+    let exports = Vec::new();
     resolve(
         &package,
         &exports,
@@ -284,286 +266,6 @@ mod tests {
             &Resolutions::new(),
         )
         .unwrap()
-    }
-
-    #[test]
-    fn client_bundle_local_exports_preserve_implicit_and_explicit_schema_pins()
-    {
-        use heiko_ui_client::bundle::{Pin, Verified};
-
-        let fixture = |imports: &str,
-                       kind: &str,
-                       offline: &str,
-                       private: &str| {
-            Files::from_paths(&[
-                ("heiko.toml".into(), format!(r#"name = "garden-records"
-version = "0.1.0"
-description = "Garden records"
-contract = "src/contract.luau"
-[client]
-api = 1
-{imports}
-"#).into_bytes()),
-                ("src/contract.luau".into(), format!(r#"return {{
-    tasks = {{ version = 1, scope = "project",
-        row = {{ title = "string", done = "{kind}" }},
-        queries = {{ list = {{ returns = "rows", limit = 20 }} }},
-        commands = {{ finish = {{ target = "row", returns = "row", offline = "{offline}" }} }},
-    }},
-}}"#).into_bytes()),
-                ("src/client.luau".into(), b"return require('layout')".to_vec()),
-                ("src/layout.luau".into(), b"return {}".to_vec()),
-                ("src/plugin.luau".into(), format!("-- {private}\nreturn {{}}").into_bytes()),
-                ("tests/basic.luau".into(), format!("-- {private}\nreturn {{}}").into_bytes()),
-            ], PLUGIN).unwrap()
-        };
-        let implicit = fixture("", "boolean", "queue", "HOST-ONLY-CANARY");
-        let explicit = fixture(
-            r#"[client.imports.tasks]
-service = "garden-records.tasks"
-version = 1
-queries = ["list"]
-commands = ["finish"]"#,
-            "boolean",
-            "queue",
-            "DIFFERENT-HOST-ONLY-CANARY",
-        );
-        let approvals = standalone_contracts(&implicit).unwrap();
-        let archive = pack(&implicit, &approvals, &[], &[]).unwrap();
-        let equivalent = pack(
-            &explicit,
-            &standalone_contracts(&explicit).unwrap(),
-            &[],
-            &[],
-        )
-        .unwrap();
-        assert_eq!(archive, equivalent);
-        let checked =
-            Verified::verify(&archive.bytes, &archive.digest).unwrap();
-        let import = &checked.metadata().imports["tasks"];
-        assert_eq!(import.service, "garden-records.tasks");
-        assert_eq!(
-            import.queries.iter().cloned().collect::<Vec<_>>(),
-            ["list"]
-        );
-        assert_eq!(
-            import.commands.iter().cloned().collect::<Vec<_>>(),
-            ["finish"]
-        );
-        let Pin::Available(pin) = &checked.pins()["tasks"] else {
-            panic!("missing local schema pin")
-        };
-        assert_eq!(pin.provider.as_str(), "garden-records");
-        let Resolution::Available(approved) = &approvals["tasks"] else {
-            panic!("missing approved local service")
-        };
-        assert_eq!(pin.as_ref(), &approved.public);
-        assert_eq!(archive.files, ["src/client.luau", "src/layout.luau"]);
-        assert!(
-            !archive
-                .bytes
-                .windows(b"HOST-ONLY-CANARY".len())
-                .any(|part| part == b"HOST-ONLY-CANARY")
-        );
-
-        for changed in [
-            fixture("", "string", "queue", "HOST-ONLY-CANARY"),
-            fixture("", "boolean", "online_only", "HOST-ONLY-CANARY"),
-        ] {
-            assert!(
-                pack(&changed, &approvals, &[], &[])
-                    .unwrap_err()
-                    .contains("local service shape changed")
-            );
-            let updated = pack(
-                &changed,
-                &standalone_contracts(&changed).unwrap(),
-                &[],
-                &[],
-            )
-            .unwrap();
-            assert_ne!(updated.digest, archive.digest);
-            assert!(Verified::verify(&updated.bytes, &archive.digest).is_err());
-            let updated =
-                Verified::verify(&updated.bytes, &updated.digest).unwrap();
-            assert_ne!(updated.pins()["tasks"], checked.pins()["tasks"]);
-        }
-    }
-
-    #[test]
-    fn client_bundle_standalone_and_installed_share_the_local_contract() {
-        let manifest = |service: &str, version, query: &str, optional| {
-            format!(
-                r#"name = "layout"
-version = "1.0.0"
-description = "A layout with local and external service choices"
-contract = "src/contract.luau"
-[client]
-api = 1
-[client.imports.selected]
-service = "{service}"
-version = {version}
-queries = ["{query}"]
-optional = {optional}
-"#
-            )
-        };
-        for service in ["layout.tasks", "provider.tasks"] {
-            for version in [1, 2] {
-                for query in ["list", "private"] {
-                    for optional in [false, true] {
-                        let files = Files::from_paths(
-                            &[
-                                ("heiko.toml".into(), manifest(service, version, query, optional).into_bytes()),
-                                ("src/contract.luau".into(), br#"return {
-                                    tasks = { version = 1, scope = "project",
-                                        row = { title = "string" },
-                                        queries = { list = { returns = "rows", limit = 20 } },
-                                    },
-                                }"#.to_vec()),
-                                ("src/client.luau".into(), b"return {}".to_vec()),
-                                ("src/plugin.luau".into(), b"return {}".to_vec()),
-                            ],
-                            PLUGIN,
-                        )
-                        .unwrap();
-                        let (package, exports) =
-                            public_exports(&files).unwrap();
-                        let provider = PublishedService {
-                            provider: PackageId::new("provider"),
-                            name: "provider.tasks".into(),
-                            schema: exports[0].schema.clone(),
-                        };
-                        let imports =
-                            &files.manifest.client.as_ref().unwrap().imports;
-                        let standalone = standalone_contracts(&files);
-                        let installed = resolve(
-                            &package,
-                            &exports,
-                            &[provider],
-                            &BTreeMap::new(),
-                            imports.clone(),
-                            &Resolutions::new(),
-                        )
-                        .map_err(|error| error.to_string());
-                        let available =
-                            |result: &Result<Resolutions, String>| {
-                                result.as_ref().is_ok_and(|resolutions| {
-                                    matches!(
-                                        resolutions.get("selected"),
-                                        Some(Resolution::Available(_))
-                                    )
-                                })
-                            };
-                        assert_eq!(
-                            available(&installed),
-                            version == 1 && query == "list"
-                        );
-                        if service == "layout.tasks" {
-                            assert_eq!(standalone, installed);
-                        } else {
-                            assert!(!available(&standalone));
-                            assert_eq!(standalone.is_ok(), optional);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn client_issue_service_read_only_pin_round_trips_archive_release_and_lock()
-    {
-        use heiko_ui_client::{
-            bundle::{Pin, Verified},
-            release::{self, Notice, Release},
-        };
-
-        use crate::client_pins::SchemaPins;
-
-        let provider = crate::built_in::files("heiko-issues").unwrap();
-        let (_, services) = public_exports(&provider).unwrap();
-        let layout = Files::from_paths(
-            &[
-                (
-                    "heiko.toml".into(),
-                    br#"name = "layout"
-version = "1.0.0"
-description = "Read an issue"
-[client]
-api = 1
-[client.imports.issue]
-service = "heiko-issues.issue_edit"
-version = 1
-queries = ["read"]
-"#
-                    .to_vec(),
-                ),
-                ("src/client.luau".into(), b"return {}".to_vec()),
-            ],
-            PLUGIN,
-        )
-        .unwrap();
-        let package = PackageId::new("layout");
-        let imports = &layout.manifest.client.as_ref().unwrap().imports;
-        let approvals = resolve(
-            &package,
-            &[],
-            &services,
-            &BTreeMap::new(),
-            imports.clone(),
-            &Resolutions::new(),
-        )
-        .unwrap();
-        let Resolution::Available(approved) = &approvals["issue"] else {
-            panic!("authorized read must resolve");
-        };
-        assert!(approved.commands.is_empty());
-        let mut broken = provider.public_contract().unwrap().unwrap().schema;
-        broken.0.get_mut("issue_edit").unwrap().commands.clear();
-        assert!(
-            broken.validate().is_err(),
-            "the full provider must declare the edit"
-        );
-
-        let archive = pack(&layout, &approvals, &[], &[]).unwrap();
-        let checked =
-            Verified::verify(&archive.bytes, &archive.digest).unwrap();
-        let Pin::Available(pin) = &checked.pins()["issue"] else {
-            panic!("expected verified pin");
-        };
-        assert_eq!(pin.as_ref(), &approved.public);
-        assert!(pin.commands.is_empty());
-
-        let root = tempfile::tempdir().unwrap();
-        let lock = root.path().join("heiko.client.lock.json");
-        let pins = SchemaPins::from_resolutions(&approvals);
-        pins.save(&lock, imports).unwrap();
-        assert_eq!(SchemaPins::load(&lock, imports).unwrap(), pins);
-
-        let services =
-            BTreeMap::from([("issue".into(), approved.public.clone())]);
-        let grants = release::required_grants(&services);
-        assert_eq!(grants.len(), 1);
-        assert_eq!(
-            grants[0].operation,
-            release::Operation::Query("read".into())
-        );
-        let notice = Notice {
-            format: release::FORMAT,
-            host: "desk".into(),
-            generation: 1u64.try_into().unwrap(),
-            package,
-            publisher: "owner".into(),
-            release: Release::Published {
-                digest: archive.digest,
-                bytes: archive.bytes.len() as u64,
-                api: heiko_ui_client::ApiVersion::V1,
-                services,
-                grants,
-            },
-        };
-        notice.validate("desk").unwrap();
     }
 
     #[test]

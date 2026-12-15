@@ -72,11 +72,6 @@ fn project_event(event: &WorkspaceEvent) -> Result<Value, serde_json::Error> {
                 PairRequest::Name(name) => json!({"Name": name}),
                 PairRequest::Retry => json!("Retry"),
                 PairRequest::Discard(id) => json!({"Discard": id}),
-                PairRequest::Client {
-                    operation, action, ..
-                } => {
-                    json!({"Client": {"operation": operation, "action": format!("{action:?}")}})
-                }
                 PairRequest::Cancel => json!("Cancel"),
             };
             return Ok(json!({"Pair": request}));
@@ -322,13 +317,6 @@ impl ScreenRunner for DemoScreenRunner {
             let mut session = RuneSession::with_profile(profile)?;
             Ok(move |args| session.handle(args))
         })
-    }
-
-    fn for_client(
-        &self,
-        _package: Arc<heiko_luau_plugins_host::client_fixture::Package>,
-    ) -> Option<Arc<dyn ScreenRunner>> {
-        Some(screen_runner_with(self.0.clone()))
     }
 }
 

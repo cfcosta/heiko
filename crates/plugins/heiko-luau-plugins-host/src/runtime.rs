@@ -1122,7 +1122,6 @@ pub struct Loaded {
     /// [`Files::digest`].
     pub digest: String,
     pub declaration: Declaration,
-    pub services: crate::client_services::Registered,
     pub(crate) modules: Arc<Modules>,
 }
 
@@ -1154,7 +1153,6 @@ pub(crate) async fn layout_test_subject(
             ..Declaration::default()
         },
         files,
-        services: BTreeMap::new(),
         modules,
     })
 }
@@ -1168,47 +1166,19 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
             files.manifest.name
         ));
     }
-    let contract = files
-        .public_contract()
-        .map_err(|error| format!("{folder}/{error}"))?;
     let modules = Arc::new(files.modules_async().await?);
     let entry = files.entry().to_owned();
     let script = "local heiko = require(\"heiko\")\n\
                   local p = require(\"plugin\")\n\
                   return heiko._describe(p)\n";
-    let describe = if contract.is_some() {
-        crate::client_services::DESCRIBE
-    } else {
-        script
-    };
-    let result = evaluate(
+    let value = evaluate(
         folder,
         modules.clone(),
-        describe.into(),
+        script.into(),
         Duration::from_secs(2),
         CancellationToken::new(),
     )
-    .await;
-    let (value, services) = if let Some(contract) = contract {
-        let checked = |message| format!("{folder}/{entry}: {message}");
-        let description: crate::client_services::Description =
-            serde_json::from_value(result.map_err(checked)?)
-                .map_err(|error| checked(error.to_string()))?;
-        let services =
-            description.validate(&contract.schema).map_err(checked)?;
-        for (service, registered) in &services {
-            for (method, module) in &registered.transaction_modules {
-                if !files.libs.contains_key(module) {
-                    return Err(checked(format!(
-                        "services.{service}.commands.{method}: missing transaction module {module:?}"
-                    )));
-                }
-            }
-        }
-        (description.declaration, services)
-    } else {
-        (result?, BTreeMap::new())
-    };
+    .await?;
     let mut declaration: Declaration = serde_json::from_value(value)
         .map_err(|error| format!("{entry}: {error}"))?;
     declaration.name.clone_from(&files.manifest.name);
@@ -1365,7 +1335,6 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
         digest: files.digest(),
         files,
         declaration,
-        services,
         modules,
     })
 }
@@ -1717,14 +1686,6 @@ pub fn preview_digest(value: &impl Serialize) -> String {
 pub trait ScreenRunner: Send + Sync {
     /// Starts a fresh headless Rune session for one `t.screen` test.
     fn start(&self) -> Result<Box<dyn ScreenSession>, String>;
-
-    /// Gives an opted-in package an isolated client fixture runner.
-    fn for_client(
-        &self,
-        _package: Arc<crate::client_fixture::Package>,
-    ) -> Option<Arc<dyn ScreenRunner>> {
-        None
-    }
 }
 
 /// Options controlling which tests run and how Hegel properties are configured

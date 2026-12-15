@@ -298,7 +298,6 @@ impl HostHalf for LuauPluginsHost {
             .map(|project| project.id.0.clone())
             .collect();
         host.recover(&projects, cx.interrupted()).await;
-        host.start_receipt_cleanup(&cx.runtime);
         let Some(jobs) = cx.jobs().cloned() else {
             return;
         };

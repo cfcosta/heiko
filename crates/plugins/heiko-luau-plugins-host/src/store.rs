@@ -14,7 +14,6 @@ use std::{
     str::FromStr,
     sync::{
         Arc,
-        Mutex,
         RwLock,
         atomic::{AtomicI64, Ordering},
     },
@@ -32,11 +31,8 @@ use sqlx::{
         SqliteSynchronous,
     },
 };
-use tokio::sync::watch;
 
 pub(crate) mod client_effects;
-pub(crate) mod client_pages;
-pub mod client_receipts;
 
 /// Maximum bytes in a single KV key.
 pub const MAX_KEY_BYTES: usize = 4 * 1024;
@@ -109,47 +105,6 @@ impl Fuse {
 /// Hears that a store changed: what draws from it draws again.
 pub type Changed = Arc<dyn Fn() + Send + Sync>;
 
-type StoreScope = (String, String);
-type PrefixWatches = BTreeMap<String, watch::Sender<()>>;
-
-#[derive(Default)]
-struct WriteWatches(Mutex<BTreeMap<StoreScope, PrefixWatches>>);
-
-impl WriteWatches {
-    fn subscribe(
-        &self,
-        scope: StoreScope,
-        prefix: String,
-    ) -> watch::Receiver<()> {
-        let mut watches = self.0.lock().expect("store write watches");
-        watches.retain(|_, prefixes| {
-            prefixes.retain(|_, sender| sender.receiver_count() > 0);
-            !prefixes.is_empty()
-        });
-        watches
-            .entry(scope)
-            .or_default()
-            .entry(prefix)
-            .or_insert_with(|| watch::channel(()).0)
-            .subscribe()
-    }
-
-    fn notify<'a>(
-        &self,
-        scope: &StoreScope,
-        keys: impl Clone + Iterator<Item = &'a str>,
-    ) {
-        let watches = self.0.lock().expect("store write watches");
-        if let Some(prefixes) = watches.get(scope) {
-            for (prefix, sender) in prefixes {
-                if keys.clone().any(|key| key.starts_with(prefix.as_str())) {
-                    sender.send_replace(());
-                }
-            }
-        }
-    }
-}
-
 /// One plugin's store in one project.
 pub struct Kv {
     pool: SqlitePool,
@@ -157,7 +112,6 @@ pub struct Kv {
     turn: Arc<tokio::sync::Mutex<()>>,
     fuse: Arc<Fuse>,
     changed: Option<Changed>,
-    watches: Option<(Arc<WriteWatches>, StoreScope)>,
 }
 
 impl std::fmt::Debug for Kv {
@@ -228,7 +182,6 @@ impl Kv {
         .execute(&pool)
         .await
         .map_err(|error| error.to_string())?;
-        client_receipts::create(&pool).await?;
         let version: i64 = sqlx::query("PRAGMA user_version")
             .fetch_one(&pool)
             .await
@@ -273,7 +226,6 @@ impl Kv {
             turn: Arc::default(),
             fuse,
             changed: None,
-            watches: None,
         })
     }
 
@@ -283,10 +235,7 @@ impl Kv {
         self
     }
 
-    fn did_write<'a>(&self, keys: impl Clone + Iterator<Item = &'a str>) {
-        if let Some((watches, scope)) = &self.watches {
-            watches.notify(scope, keys);
-        }
+    fn did_write<'a>(&self, _keys: impl Clone + Iterator<Item = &'a str>) {
         if let Some(changed) = &self.changed {
             changed();
         }
@@ -986,7 +935,6 @@ type StoreCell = Arc<tokio::sync::OnceCell<Arc<Kv>>>;
 pub struct Stores {
     dir: Option<PathBuf>,
     open: RwLock<HashMap<(String, String), StoreCell>>,
-    client_operations: tokio::sync::OnceCell<Arc<Kv>>,
     client_effects: tokio::sync::OnceCell<Arc<client_effects::Ledger>>,
     /// By plugin, the projects its folder held when first looked at:
     /// what it gets since is opened here, so a job that asks each second
@@ -994,7 +942,6 @@ pub struct Stores {
     on_disk: RwLock<HashMap<String, Vec<String>>>,
     fuse: Option<Arc<Fuse>>,
     changed: Option<Changed>,
-    watches: Arc<WriteWatches>,
 }
 
 impl std::fmt::Debug for Stores {
@@ -1031,41 +978,14 @@ impl Stores {
         self
     }
 
-    pub(crate) fn watch_prefix(
-        &self,
-        provider: &str,
-        project: &str,
-        prefix: String,
-    ) -> watch::Receiver<()> {
-        self.watches
-            .subscribe((provider.to_owned(), project.to_owned()), prefix)
-    }
-
-    pub(crate) async fn client_operations(&self) -> Result<Arc<Kv>, String> {
-        self.client_operations
-            .get_or_try_init(|| async {
-                let fuse = self.fuse.clone().unwrap_or_else(Fuse::never);
-                let kv = match &self.dir {
-                    Some(dir) => {
-                        Kv::open(&dir.join(".client-operations.db"), fuse)
-                            .await?
-                    }
-                    None => Kv::memory(fuse).await?,
-                };
-                Ok(Arc::new(kv))
-            })
-            .await
-            .cloned()
-    }
-
     pub(crate) async fn client_effects(
         &self,
-    ) -> Result<Arc<client_effects::Ledger>, client_receipts::Error> {
+    ) -> Result<Arc<client_effects::Ledger>, client_effects::Error> {
         self.client_effects
             .get_or_try_init(|| async {
                 use heiko_ai::files::AccountLock;
 
-                let storage = client_receipts::Error::Storage;
+                let storage = client_effects::Error::Storage;
                 let fuse = self.fuse.clone().unwrap_or_else(Fuse::never);
                 let (kv, lock) = match &self.dir {
                     Some(dir) => {
@@ -1075,7 +995,7 @@ impl Stores {
                             AccountLock::acquire(&effects.join("owner.lock")),
                         )
                         .await
-                        .map_err(|_| client_receipts::Error::Busy)?
+                        .map_err(|_| client_effects::Error::Busy)?
                         .map_err(|error| storage(error.to_string()))?;
                         let kv = Kv::open_with_sync(
                             &effects.join("receipts.db"),
@@ -1094,36 +1014,6 @@ impl Stores {
             })
             .await
             .cloned()
-    }
-
-    pub(crate) async fn existing_client_project(
-        &self,
-        plugin: &str,
-        project: &str,
-    ) -> Result<Option<Arc<Kv>>, String> {
-        let key = (plugin.to_owned(), project.to_owned());
-        if let Some(store) = self
-            .open
-            .read()
-            .expect("not poisoned")
-            .get(&key)
-            .and_then(|cell| cell.get())
-            .cloned()
-        {
-            return Ok(Some(store));
-        }
-        let Some(dir) = &self.dir else {
-            return Ok(None);
-        };
-        let path = dir.join(plugin).join(format!("{}.db", safe(project)));
-        if tokio::fs::try_exists(path)
-            .await
-            .map_err(|error| error.to_string())?
-        {
-            self.of(plugin, project).await.map(Some)
-        } else {
-            Ok(None)
-        }
     }
 
     /// `plugin`'s store in the project with the id `project`: its own
@@ -1194,8 +1084,7 @@ impl Stores {
                     }
                     None => Kv::memory(fuse).await?,
                 };
-                let mut kv = kv.with_changed(self.changed.clone());
-                kv.watches = Some((self.watches.clone(), key.clone()));
+                let kv = kv.with_changed(self.changed.clone());
                 Ok::<Arc<Kv>, String>(Arc::new(kv))
             })
             .await

@@ -345,17 +345,7 @@ pub async fn test_with(
             load(&name, files).await
         }
         .map_err(|error| format!("{name} does not load: {error}"))?;
-    let mut screen_options = options.clone();
-    if let Some(runner) = &options.screen_runner
-        && loaded.files.client.is_some()
-        && !loaded.files.tests.is_empty()
-    {
-        let package = crate::client_fixture::Package::read(&loaded, folder)?;
-        if let Some(client) = runner.for_client(std::sync::Arc::new(package)) {
-            screen_options.screen_runner = Some(client);
-        }
-    }
-    let tested = loaded.tested_with(cancel, progress, &screen_options).await;
+    let tested = loaded.tested_with(cancel, progress, options).await;
     let mut results = tested.results;
     let mut made: Vec<(String, Value)> = tested
         .fixtures
@@ -623,13 +613,6 @@ pub async fn install_prepared(
         },
         built_in_names,
     ) = tokio::task::spawn_blocking(move || {
-        if prepared.files.client.is_some() {
-            crate::client_fixture::Package::preview(
-                prepared.files(),
-                prepared.folder(),
-            )?
-            .validate_descriptors()?;
-        }
         let built_in_names = packages::find()
             .ok()
             .and_then(|dir| crate::built_in::listed(&dir).ok())
@@ -645,8 +628,6 @@ pub async fn install_prepared(
             "{name} is one of heiko's own: name yours otherwise"
         ));
     }
-    let client_only =
-        files.client.as_ref().is_some_and(|client| !client.has_host);
     let cancel = CancellationToken::new();
     let progress = Progress::default();
     let install_options = crate::runtime::TestOptions {
@@ -680,14 +661,6 @@ pub async fn install_prepared(
             failed.join("\n  ")
         ));
     }
-    if client_only {
-        let receipt = client_test_receipt(data, &snapshot);
-        heiko_ai::files::write_private_async(&receipt, CLIENT_TEST_PASSED)
-            .await
-            .map_err(|error| {
-                format!("could not save the client test receipt: {error}")
-            })?;
-    }
     let repository = data.join(heiko_luau_plugins::repository::ROOT);
     let description = format!("install {name} {version}");
     let open = vcs
@@ -711,57 +684,11 @@ pub async fn install_prepared(
     })
 }
 
-const CLIENT_TEST_PASSED: &[u8] = b"heiko tested client package v1
-";
-
-fn client_test_receipt(data: &Path, paths: &[(String, Vec<u8>)]) -> PathBuf {
-    use sha2::{Digest, Sha256};
-
-    let mut hash = Sha256::new();
-    let mut sorted = paths.iter().collect::<Vec<_>>();
-    sorted.sort_by(|a, b| a.0.cmp(&b.0));
-    for (path, bytes) in sorted {
-        hash.update((path.len() as u64).to_be_bytes());
-        hash.update(path.as_bytes());
-        hash.update((bytes.len() as u64).to_be_bytes());
-        hash.update(bytes);
-    }
-    data.join("tested-client-packages").join(
-        hash.finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>(),
-    )
-}
-
-pub(crate) async fn passed_client_install(
-    data: &Path,
-    paths: &[(String, Vec<u8>)],
-) -> bool {
-    use tokio::io::AsyncReadExt;
-
-    let path = client_test_receipt(data, paths);
-    let Ok(file) = tokio::fs::File::open(path).await else {
-        return false;
-    };
-    let mut marker = Vec::new();
-    file.take(CLIENT_TEST_PASSED.len() as u64 + 1)
-        .read_to_end(&mut marker)
-        .await
-        .is_ok()
-        && marker == CLIENT_TEST_PASSED
-}
-
 /// A package's files, by their paths in it: `heiko.toml`, the README, and
 /// everything under `src/`, `tests/` and `fixtures/`. It blocks.
 fn package_files(folder: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut found = Vec::new();
-    for top in [
-        MANIFEST,
-        "README.md",
-        crate::client_fixture::PIN_FILE,
-        "client-assets.txt",
-    ] {
+    for top in [MANIFEST, "README.md", "client-assets.txt"] {
         if let Ok(bytes) = std::fs::read(folder.join(top)) {
             found.push((top.to_owned(), bytes));
         }

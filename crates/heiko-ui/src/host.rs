@@ -1250,7 +1250,7 @@ impl Host {
             .or_else(|| std::env::var("USER").ok())
             .or_else(|| std::env::var("LOGNAME").ok())
             .unwrap_or_default();
-        let mut catalog = Catalog {
+        Catalog {
             person,
             plugin_data,
             plugin_settings,
@@ -1283,16 +1283,7 @@ impl Host {
             update: last_update,
             models: self.models(),
             jobs: self.plugin_jobs.running(),
-        };
-        let host = self.replica_id().to_string();
-        let services = self.provided(Services::default());
-        let shared_graphs =
-            match heiko_ui_plugin::client_services::port(&services) {
-                Ok(port) => port.shared_graphs(host.clone()).await,
-                Err(_) => Vec::new(),
-            };
-        catalog.set_shared_client_graphs(&host, shared_graphs);
-        catalog
+        }
     }
 
     /// The agent for one run, with its tools on the run's workspace, and
