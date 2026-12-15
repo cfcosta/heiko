@@ -1357,12 +1357,12 @@ mod route_type_tests {
 local ui = require("heiko").ui
 return ui.root { id = "window", render = function(window, nav)
     assert(nav.nonexistent_slice == nil, "unknown nav key must be nil")
-    assert(type(nav.agents_overview) == "function", "absent registered slice stays callable")
+    assert(type(nav.issue_form) == "function", "absent registered slice stays callable")
     assert(type(nav.agent_form) == "function", "absent manual slice stays callable")
     assert(type(nav.project_picker) == "function", "absent custom slice stays callable")
     assert(type(nav.secret_entry) == "function", "absent secret_entry stays callable")
-    if window.call_absent == "agents_overview" then
-        nav.agents_overview({ kind = "open_settings" })
+    if window.call_absent == "issue_form" then
+        nav.issue_form({ kind = "cancel" })
     elseif window.call_absent == "agent_form" then
         nav.agent_form({ kind = "cancel" })
     elseif window.call_absent == "secret_entry" then
@@ -1389,7 +1389,7 @@ end }
         // Null slice values in view must not trigger serde deserialization errors,
         // and spoofed `secret_entry` in `view` must be stripped when `secret` is None.
         let view = json!({
-            "agents_overview": null,
+            "issue_form": null,
             "agent_form": null,
             "project_picker": null,
             "search": null,
@@ -1416,10 +1416,7 @@ end }
 
         // Calling absent slice actions still rejects with the slice's unavailable error.
         for (mode, expected) in [
-            (
-                "agents_overview",
-                "this Agents overview action is unavailable",
-            ),
+            ("issue_form", "this issue editor action is unavailable"),
             ("agent_form", "this Agent form action is unavailable"),
             (
                 "secret_entry",

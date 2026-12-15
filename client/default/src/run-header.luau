@@ -137,19 +137,20 @@ local function render(
 		)
 	end
 
-	if window.agent_panel ~= nil then
-		table.insert(items, agent_panel.render_banner(window.agent_panel, window, navigation))
+	local state: any = (window :: any).state
+	if state ~= nil and state.agent_panel ~= nil then
+		table.insert(items, agent_panel.render_banner(state.agent_panel, window, navigation))
 	end
 
-	if window.direnv_contributions ~= nil then
-		local direnv_banner = direnv_contributions.render_banner(window.direnv_contributions, navigation)
+	if state ~= nil and state.direnv_contributions ~= nil then
+		local direnv_banner = direnv_contributions.render_banner(state.direnv_contributions, navigation)
 		if direnv_banner ~= nil then
 			table.insert(items, direnv_banner)
 		end
 	end
 
-	if window.mcp_contributions ~= nil then
-		local mcp_status = mcp_contributions.render_status(window.mcp_contributions, navigation)
+	if state ~= nil and state.mcp_contributions ~= nil then
+		local mcp_status = mcp_contributions.render_status(state.mcp_contributions, navigation)
 		if mcp_status ~= nil then
 			table.insert(items, mcp_status)
 		end

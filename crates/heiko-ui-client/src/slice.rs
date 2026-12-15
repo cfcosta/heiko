@@ -158,17 +158,6 @@ macro_rules! client_slices {
 
 client_slices! {
     $;
-    DirenvContributions(direnv_contributions, "direnv-contributions", "this directory environment action is unavailable"),
-    DirenvSettings(direnv_settings, "direnv-settings", "this direnv settings action is unavailable"),
-    McpEditor(mcp_editor, "mcp-editor", "this MCP editor action is unavailable"),
-    McpActions(mcp_actions, "mcp-actions", "this MCP server action is unavailable"),
-    AgentsOverview(agents_overview, "agents-overview", "this Agents overview action is unavailable"),
-    AgentsNotices(agents_notices, "agents-notices", "this Agent notice action is unavailable"),
-    AgentPanel(agent_panel, "agent-panel", "this Agent panel action is unavailable"),
-    AgentWakes(agent_wakes, "agent-wakes", "this Agent wakes action is unavailable"),
-    AgentSettings(agent_settings, "agent-settings", "this Agents settings action is unavailable"),
-    PluginDetails(plugin_details, "plugin-details", "this Plugin details action is unavailable"),
-    McpContributions(mcp_contributions, "mcp-contributions", "this MCP contribution action is unavailable"),
     AgentForm(agent_form, "agent-form", "this Agent form action is unavailable", luau_types = "", emit_in_client = false),
     IssueForm(issue_form, "issue-form", "this issue editor action is unavailable", luau_types = "", emit_in_client = false),
 }

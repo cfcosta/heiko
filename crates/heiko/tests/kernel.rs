@@ -48,11 +48,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "Luau root ChatGPT account adapter binds heiko-chatgpt settings",
     ),
     (
-        "heiko-ui-rune/src/shell/luau_root/direnv_contributions.rs",
-        "heiko_direnv",
-        "Luau root direnv contributions adapter binds heiko-direnv state",
-    ),
-    (
         "heiko-ui-rune/src/shell/luau_root/google_account.rs",
         "heiko_google",
         "Luau root Google account adapter binds heiko-google settings",
@@ -66,16 +61,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "heiko-ui-rune/src/shell/luau_root/issue_detail.rs",
         "heiko_luau_plugins",
         "Luau root issue detail dispatches actions via heiko-luau-plugins",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/mcp_actions.rs",
-        "heiko_mcp",
-        "Luau root MCP actions adapter binds heiko-mcp server controls",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/mcp_editor.rs",
-        "heiko_mcp",
-        "Luau root MCP editor adapter saves settings to heiko-mcp",
     ),
     (
         "heiko-ui-rune/src/shell/luau_root/mirrors.rs",
@@ -111,11 +96,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "heiko-ui-rune/src/shell/luau_root/plugin_chats.rs",
         "heiko_luau_plugins",
         "Luau root plugin chats adapter binds heiko-luau-plugins",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/plugin_details.rs",
-        "heiko_luau_plugins",
-        "Luau root plugin details adapter binds heiko-luau-plugins",
     ),
     (
         "heiko-ui-rune/src/shell/luau_root/plugin_directory.rs",

@@ -27,8 +27,6 @@ pub mod composer;
 pub mod contributions;
 pub mod imports;
 pub mod list_page;
-pub mod record_patch;
-pub mod record_transaction;
 pub mod root;
 pub mod rows;
 pub mod status;
@@ -67,6 +65,7 @@ impl Program {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn with_sdk(
         package: PackageId,
         modules: BTreeMap<String, String>,

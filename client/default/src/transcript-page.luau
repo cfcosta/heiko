@@ -223,8 +223,8 @@ local function render(
 	if context ~= nil then
 		content = ui.with_header(context, content)
 	end
-	if window.agent_panel ~= nil and #window.agent_panel.latest_events > 0 then
-		content = ui.with_header(agent_panel.render_events(window.agent_panel, window), content)
+	if state ~= nil and state.agent_panel ~= nil and #state.agent_panel.latest_events > 0 then
+		content = ui.with_header(agent_panel.render_events(state.agent_panel, window), content)
 	end
 	local vcs_landed_view: any = (state and state.vcs_landed) or window.vcs_landed
 	if vcs_landed_view ~= nil and #vcs_landed_view.landings > 0 then
@@ -233,8 +233,8 @@ local function render(
 	content = ui.with_header(ui.style(ui.row(status_items), { spacing = "small" }), content)
 
 	local footer_parts: { heiko.Piece } = {}
-	if window.direnv_contributions ~= nil then
-		local direnv_composer = direnv_contributions.render_composer(window.direnv_contributions, nav, children)
+	if state ~= nil and state.direnv_contributions ~= nil then
+		local direnv_composer = direnv_contributions.render_composer(state.direnv_contributions, nav, children)
 		if direnv_composer ~= nil then
 			table.insert(footer_parts, direnv_composer)
 		end

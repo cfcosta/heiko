@@ -74,10 +74,11 @@ local function render_row(
 				return tool_output.render_card(card, nav, children)
 			end
 		end
-		if window.mcp_contributions ~= nil then
-			local card = mcp_contributions.find_card(window.mcp_contributions, row.call_id)
+		local mcp_contrib_view: any = state and state.mcp_contributions
+		if mcp_contrib_view ~= nil then
+			local card = mcp_contributions.find_card(mcp_contrib_view, row.call_id)
 			if card ~= nil then
-				return mcp_contributions.render_card(card, window.mcp_contributions, nav)
+				return mcp_contributions.render_card(card, mcp_contrib_view, nav)
 			end
 		end
 	end

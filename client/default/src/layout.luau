@@ -21,8 +21,8 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 	end
 	local mcp = window.mcp_summary
 	if mcp then
-		if window.mcp_editor and window.mcp_editor.mode ~= nil then
-			return require("mcp-editor").render(window.mcp_editor, navigation, children)
+		if state and state.mcp_editor and state.mcp_editor.mode ~= nil then
+			return require("mcp-editor").render(state.mcp_editor, navigation, children)
 		end
 		local route = window.navigation.route
 		local management: heiko.Piece? = nil
@@ -41,11 +41,11 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 		end
 		local mcp_view = require("mcp-summary").render(mcp, window.virtual_lists.mcp, management)
 		local extras: { heiko.Piece } = {}
-		if window.mcp_editor then
-			table.insert(extras, require("mcp-editor").render(window.mcp_editor, navigation, children))
+		if state and state.mcp_editor then
+			table.insert(extras, require("mcp-editor").render(state.mcp_editor, navigation, children))
 		end
-		if window.mcp_actions then
-			local actions_view = require("mcp-actions").render(window.mcp_actions, navigation)
+		if state and state.mcp_actions then
+			local actions_view = require("mcp-actions").render(state.mcp_actions, navigation)
 			if actions_view ~= nil then
 				table.insert(extras, actions_view)
 			end
@@ -103,26 +103,26 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 	if state and state.outputs_destination then
 		return require("outputs-destination").render(state.outputs_destination, window, navigation, children)
 	end
-	if window.direnv_settings then
-		return require("direnv-settings").render(window.direnv_settings, window, navigation, children)
+	if state and state.direnv_settings then
+		return require("direnv-settings").render(state.direnv_settings, window, navigation, children)
 	end
-	if window.agent_wakes and window.agent_wakes.placement == "full_page" then
-		return require("agent-wakes").render(window.agent_wakes, window, navigation)
+	if state and state.agent_wakes and state.agent_wakes.placement == "full_page" then
+		return require("agent-wakes").render(state.agent_wakes, window, navigation)
 	end
 	if state and state.agent_keys and state.agent_keys.placement == "full_page" then
 		return require("agent-keys").render(state.agent_keys, window, navigation, children)
 	end
-	if window.agents_overview then
-		local notices_piece = if window.agents_notices ~= nil and #window.agents_notices.notices > 0
-			then require("agents-notices").render(window.agents_notices, window, navigation, children)
+	if state and state.agents_overview then
+		local notices_piece = if state.agents_notices ~= nil and #state.agents_notices.notices > 0
+			then require("agents-notices").render(state.agents_notices, window, navigation, children)
 			else nil
-		return require("agents-overview").render(window.agents_overview, window, navigation, children, notices_piece)
+		return require("agents-overview").render(state.agents_overview, window, navigation, children, notices_piece)
 	end
-	if window.agent_settings then
-		return require("agent-settings").render(window.agent_settings, window, navigation)
+	if state and state.agent_settings then
+		return require("agent-settings").render(state.agent_settings, window, navigation)
 	end
-	if window.plugin_details then
-		return require("plugin-details").render(window.plugin_details, window, navigation, children)
+	if state and state.plugin_details then
+		return require("plugin-details").render(state.plugin_details, window, navigation, children)
 	end
 	if state and state.settings then
 		return require("settings").render(window, children)
@@ -198,9 +198,9 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body
 	local phone_drawer_data = state and state.phone_drawer
 	if sidebar_data then
 		local mcp_entry: heiko.Piece? = nil
-		if window.mcp_contributions ~= nil and window.mcp_contributions.sidebar ~= nil then
-			if not sidebar_has_link(sidebar_data, window.mcp_contributions.sidebar.label) then
-				mcp_entry = require("mcp-contributions").render_sidebar(window.mcp_contributions, navigation)
+		if state and state.mcp_contributions ~= nil and state.mcp_contributions.sidebar ~= nil then
+			if not sidebar_has_link(sidebar_data, state.mcp_contributions.sidebar.label) then
+				mcp_entry = require("mcp-contributions").render_sidebar(state.mcp_contributions, navigation)
 			end
 		end
 		content = heiko.ui.split(require("sidebar").render(sidebar_data, window.virtual_lists["desktop-sidebar"], navigation, children, picker, mcp_entry), content)

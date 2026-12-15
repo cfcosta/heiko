@@ -41,21 +41,10 @@ use super::{
 };
 use crate::RuneShellState;
 
-mod agent_panel;
-mod agent_settings;
-pub(crate) mod agent_wakes;
-pub(crate) mod agents_notices;
-mod agents_overview;
-pub(crate) mod direnv_contributions;
-mod direnv_settings;
-mod mcp_actions;
-mod mcp_contributions;
-pub(crate) mod mcp_editor;
 mod native_diff;
 mod native_slots;
 mod oauth_adapter;
 mod overlays;
-mod plugin_details;
 mod plugin_helpers;
 mod scoped_plugin;
 mod secret_slot;
@@ -227,8 +216,8 @@ const SCOPED_FETCH_PREFIXES: &[&str] = &[
     native_slots::widgets::COMPOSER_CONTEXT_FETCH_PREFIX,
     native_slots::transcript_text::FETCH_PREFIX,
     native_slots::transcript_tools::FETCH_PREFIX,
-    agents_overview::FETCH_PREFIX,
-    plugin_details::FETCH_PREFIX,
+    native_slots::agents::AGENTS_NEEDS_YOU_FETCH_PREFIX,
+    native_slots::agents::PLUGIN_DETAILS_FETCH_PREFIX,
 ];
 
 pub(crate) fn accepts_scoped_plugin_fetch(
@@ -381,7 +370,7 @@ pub(super) fn prepare_release_from_collection(
 struct SliceMounts {
     native: NativeMounts,
     review_draft: native_slots::review_draft::DraftMounts,
-    agents_notices: agents_notices::AnswerMounts,
+    agents_notices: native_slots::agents::NoticeAnswerMounts,
     transcript_text: native_slots::transcript_text::SlotMounts,
     transcript_tools: native_slots::transcript_tools::Mounts,
     tool_output: ui_state::cards::tool_output::Mounts,
@@ -395,7 +384,7 @@ impl Default for SliceMounts {
         Self {
             native: NativeMounts::default(),
             review_draft: native_slots::review_draft::DraftMounts::default(),
-            agents_notices: agents_notices::AnswerMounts::default(),
+            agents_notices: native_slots::agents::NoticeAnswerMounts::default(),
             transcript_text: native_slots::transcript_text::SlotMounts::new(),
             transcript_tools: native_slots::transcript_tools::Mounts::default(),
             tool_output: ui_state::cards::tool_output::Mounts::default(),
@@ -417,16 +406,12 @@ impl SliceMounts {
     }
 }
 
-#[inline]
-fn discard<T>(_: T) {}
-
 struct CaptureContext<'a> {
     inspector_drawer_open: bool,
     openrouter_signin:
         &'a Arc<Mutex<ui_state::models::openrouter_account::Tracker>>,
     google_signin: &'a Arc<Mutex<ui_state::models::google_account::Tracker>>,
     chatgpt_signin: &'a Arc<Mutex<ui_state::models::chatgpt_account::Tracker>>,
-    expanded_plugin_tests: &'a BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -466,18 +451,10 @@ struct Input {
     issues_graph: Option<Page>,
     run_header: Option<heiko_ui_client::common::RunHeaderRead>,
     // 11 unmigrated B8b slices:
-    direnv_contributions: Option<direnv_contributions::DirenvContributions>,
-    direnv_settings: Option<direnv_settings::DirenvSettings>,
-    mcp_editor: Option<mcp_editor::McpEditor>,
-    mcp_actions: Option<mcp_actions::McpActions>,
-    agents_overview: Option<agents_overview::AgentsOverview>,
-    agents_needs_you: Option<agents_overview::NeedsYou>,
-    agents_notices: Option<agents_notices::AgentsNotices>,
-    agent_panel: Option<agent_panel::AgentPanel>,
-    agent_wakes: Option<agent_wakes::AgentWakes>,
-    agent_settings: Option<agent_settings::AgentSettings>,
-    plugin_details: Option<plugin_details::PluginDetails>,
-    mcp_contributions: Option<mcp_contributions::McpContributions>,
+    direnv_review: Option<native_slots::agents::DirenvReviewSlot>,
+    agents_needs_you: Option<native_slots::agents::NeedsYouSlot>,
+    plugin_details_settings:
+        Option<native_slots::agents::PluginDetailsSettingsSlot>,
     // Core / non-migrated slices:
     workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
     workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
@@ -673,11 +650,7 @@ struct TypedWindowProps<'a> {
 }
 
 impl_typed_window_props!(
-    view: [
-        direnv_contributions, direnv_settings, mcp_editor, mcp_actions,
-        agents_overview, agents_notices, agent_panel, agent_wakes,
-        agent_settings, plugin_details, mcp_contributions,
-    ],
+    view: [],
     direct: [
         issues_graph, run_header, workspace_repositories, workspace_terminal,
         mcp_summary, agent_form,
@@ -718,13 +691,11 @@ impl Input {
         )>,
         ctx: Option<CaptureContext<'_>>,
     ) -> Self {
-        let empty_tests = BTreeSet::new();
         let ctx = ctx.unwrap_or(CaptureContext {
             inspector_drawer_open: false,
             openrouter_signin: &state.openrouter_signin,
             google_signin: &state.google_signin,
             chatgpt_signin: &state.chatgpt_signin,
-            expanded_plugin_tests: &empty_tests,
         });
         let viewport = if state.phone_preview {
             (390.0, 844.0)
@@ -811,10 +782,8 @@ impl Input {
                 issue_detail_slot = native_slots::issue_detail::IssueDetail,
                 transcript_text_slot = native_slots::transcript_text::TranscriptText,
                 transcript_tools_slot = native_slots::transcript_tools::TranscriptTools,
-                direnv_contributions = direnv_contributions::DirenvContributions,
-                agents_notices = agents_notices::AgentsNotices,
-                agent_panel = agent_panel::AgentPanel,
-                agent_wakes = agent_wakes::AgentWakes,
+                direnv_review = native_slots::agents::DirenvReviewSlot,
+                plugin_details_settings = native_slots::agents::PluginDetailsSettingsSlot,
                 tool_output_slot = ui_state::cards::tool_output::ToolOutput,
                 vcs_cards_slot = ui_state::cards::vcs_cards::VcsCards,
             ],
@@ -823,18 +792,11 @@ impl Input {
             ],
             ws: [
                 phones_pairing_slot = native_slots::phones_management::PhonesManagement,
-                direnv_settings = direnv_settings::DirenvSettings,
-                mcp_editor = mcp_editor::McpEditor,
-                mcp_actions = mcp_actions::McpActions,
-                agents_overview = agents_overview::AgentsOverview,
-                agents_needs_you = agents_overview::NeedsYou,
-                agent_settings = agent_settings::AgentSettings,
+                agents_needs_you = native_slots::agents::NeedsYouSlot,
                 tool_artifacts_slot = ui_state::cards::tool_artifacts::ToolArtifacts,
                 vcs_landed_slot = ui_state::cards::vcs_landed::VcsLanded,
             ],
-            selected_run: [
-                mcp_contributions = mcp_contributions::McpContributions,
-            ],
+            selected_run: [],
             oauth: [
                 openrouter_slot = (ui_state::models::openrouter_account::Index, ctx.openrouter_signin, "openrouter signin tracker"),
                 google_slot = (ui_state::models::google_account::Index, ctx.google_signin, "google signin tracker"),
@@ -845,10 +807,6 @@ impl Input {
             state,
             compact,
             viewport_for,
-        );
-        let plugin_details = plugin_details::PluginDetails::capture_from_state(
-            state,
-            ctx.expanded_plugin_tests,
         );
         let selected_inspector_section = state
             .inspector_selected
@@ -874,19 +832,20 @@ impl Input {
                 == Some("key_page")
             || ui_state.contains_key("outputs_read")
             || ui_state.contains_key("outputs_destination")
-            || direnv_settings.is_some()
-            || agent_wakes.as_ref().is_some_and(|w| {
-                w.view.placement
-                    == heiko_ui_client::agent_wakes::Placement::FullPage
-            })
+            || ui_state.contains_key("direnv_settings")
+            || ui_state
+                .get("agent_wakes")
+                .and_then(|w| w.get("placement"))
+                .and_then(serde_json::Value::as_str)
+                == Some("full_page")
             || ui_state
                 .get("agent_keys")
                 .and_then(|k| k.get("placement"))
                 .and_then(serde_json::Value::as_str)
                 == Some("full_page")
-            || agents_overview.is_some()
-            || agent_settings.is_some()
-            || plugin_details.is_some();
+            || ui_state.contains_key("agents_overview")
+            || ui_state.contains_key("agent_settings")
+            || ui_state.contains_key("plugin_details");
         let settings_slot = (!dedicated_plugin_route)
             .then(|| {
                 native_slots::settings::Page::capture(state, &route, project)
@@ -903,18 +862,9 @@ impl Input {
             navigation,
             issues_graph,
             run_header,
-            direnv_contributions,
-            direnv_settings,
-            mcp_editor,
-            mcp_actions,
-            agents_overview,
+            direnv_review,
             agents_needs_you,
-            agents_notices,
-            agent_panel,
-            agent_wakes,
-            agent_settings,
-            plugin_details,
-            mcp_contributions,
+            plugin_details_settings,
             workspace_repositories,
             workspace_terminal,
             mcp_summary,
@@ -1038,18 +988,21 @@ impl Input {
             mount(native_slots::widgets::TRANSCRIPT_FOOTER_SLOT);
         }
         if self
-            .mcp_editor
-            .as_ref()
-            .is_some_and(|editor| editor.view.mode.is_some())
+            .ui_state
+            .get("mcp_editor")
+            .and_then(|e| e.get("mode"))
+            .is_some_and(|m| !m.is_null())
         {
-            mount(mcp_editor::NAME_SLOT);
-            mount(mcp_editor::ENTRY_SLOT_NAME);
+            mount(native_slots::agents::MCP_NAME_SLOT);
+            mount(native_slots::agents::MCP_ENTRY_SLOT);
         }
         mount_if!(mount, self;
             some: [
                 model_accounts => ui_state::models::models_page::ACCOUNTS,
                 setup_provider_slot => native_slots::setup::SLOT,
-                agents_needs_you => agents_overview::SLOT,
+                agents_needs_you => native_slots::agents::AGENTS_NEEDS_YOU_SLOT,
+                direnv_review => native_slots::agents::DIRENV_REVIEW_SLOT,
+                plugin_details_settings => native_slots::agents::PLUGIN_DETAILS_SETTINGS_SLOT,
             ],
             view_flag: [
                 inbox_slot.has_plugin_rows => native_slots::inbox_list::PLUGIN_ROWS,
@@ -1059,11 +1012,9 @@ impl Input {
                 openrouter_slot.has_signin_slot => ui_state::models::openrouter_account::SIGNIN_SLOT,
                 google_slot.has_signin_slot => ui_state::models::google_account::SIGNIN_SLOT,
                 chatgpt_slot.has_signin_slot => ui_state::models::chatgpt_account::SIGNIN_SLOT,
-                direnv_contributions.has_review_slot => direnv_contributions::REVIEW_SLOT,
             ],
             pred: [
                 settings_slot => native_slots::settings::Page::native_child => native_slots::settings::SLOT,
-                plugin_details => plugin_details::PluginDetails::has_settings_slot => plugin_details::SETTINGS_SLOT,
             ],
         );
         mounts.extend(
@@ -1071,9 +1022,11 @@ impl Input {
                 .review_draft
                 .mounts_from_state(self.ui_state.get("review_draft")),
         );
-        if let Some(notices) = &self.agents_notices {
-            mounts.extend(notices.mounts(&mut slot_mounts.agents_notices));
-        }
+        mounts.extend(
+            slot_mounts
+                .agents_notices
+                .mounts_from_state(self.ui_state.get("agents_notices")),
+        );
         mounts.extend(
             slot_mounts
                 .transcript_text
@@ -1141,7 +1094,6 @@ pub(crate) struct Live {
     input: Option<Input>,
     native_diff: Option<native_diff::Mounted>,
     mounts: SliceMounts,
-    expanded_plugin_tests: BTreeSet<String>,
     openrouter_signin:
         Arc<Mutex<ui_state::models::openrouter_account::Tracker>>,
     google_signin: Arc<Mutex<ui_state::models::google_account::Tracker>>,
@@ -1196,7 +1148,6 @@ impl Live {
             input: None,
             native_diff: None,
             mounts: SliceMounts::default(),
-            expanded_plugin_tests: BTreeSet::new(),
             openrouter_signin: Arc::new(Mutex::new(
                 ui_state::models::openrouter_account::Tracker::default(),
             )),
@@ -1296,7 +1247,6 @@ impl Live {
                 openrouter_signin: &current.openrouter_signin,
                 google_signin: &current.google_signin,
                 chatgpt_signin: &current.chatgpt_signin,
-                expanded_plugin_tests: &current.expanded_plugin_tests,
             };
             let input = Input::capture_with_transcript(
                 state,
@@ -1473,26 +1423,26 @@ impl Live {
         reconcile_slot!(
             self,
             state,
-            agents_overview::SLOT,
+            native_slots::agents::AGENTS_NEEDS_YOU_SLOT,
             agents_needs_you,
             self.input
                 .as_ref()
                 .and_then(|i| i.agents_needs_you.as_ref()),
-            |n: &agents_overview::NeedsYou, m| n.matches(m),
-            |n: &agents_overview::NeedsYou, s, inst| n.mount(s, inst)
+            |n: &native_slots::agents::NeedsYouSlot, m| n.matches(m),
+            |n: &native_slots::agents::NeedsYouSlot, s, inst| n.mount(s, inst)
         );
         reconcile_slot!(
             self,
             state,
-            plugin_details::SETTINGS_SLOT,
+            native_slots::agents::PLUGIN_DETAILS_SETTINGS_SLOT,
             plugin_details_settings,
             self.input
                 .as_ref()
-                .and_then(|i| i.plugin_details.as_ref())
-                .filter(|d| d.has_settings_slot()),
-            |d: &plugin_details::PluginDetails, m| d.matches_settings(m),
-            |d: &plugin_details::PluginDetails, s, inst| d
-                .mount_settings(s, inst)
+                .and_then(|i| i.plugin_details_settings.as_ref()),
+            |d: &native_slots::agents::PluginDetailsSettingsSlot, m| d
+                .matches(m),
+            |d: &native_slots::agents::PluginDetailsSettingsSlot, s, inst| d
+                .mount(s, inst)
         );
         reconcile_slot!(
             self,
@@ -2195,23 +2145,27 @@ impl Live {
                                     &self.agent_keys_entry,
                                 )
                             }
-                            mcp_editor::NAME_SLOT => {
-                                input?.mcp_editor.as_ref().map(|editor| {
-                                    mcp_editor::draw_name_input(
-                                        state,
-                                        editor.scope(),
-                                        frame.theme,
-                                    )
-                                })
+                            native_slots::agents::MCP_NAME_SLOT => {
+                                input?.ui_state.get("mcp_editor").and_then(
+                                    |editor| {
+                                        native_slots::agents::draw_mcp_name_input(
+                                            state,
+                                            editor,
+                                            frame.theme,
+                                        )
+                                    },
+                                )
                             }
-                            mcp_editor::ENTRY_SLOT_NAME => {
-                                input?.mcp_editor.as_ref().map(|editor| {
-                                    mcp_editor::draw_entry_input(
-                                        state,
-                                        editor.scope(),
-                                        frame.theme,
-                                    )
-                                })
+                            native_slots::agents::MCP_ENTRY_SLOT => {
+                                input?.ui_state.get("mcp_editor").and_then(
+                                    |editor| {
+                                        native_slots::agents::draw_mcp_entry_input(
+                                            state,
+                                            editor,
+                                            frame.theme,
+                                        )
+                                    },
+                                )
                             }
                             native_slots::widgets::ISSUE_TRIAGE_REASON_SLOT => {
                                 let triage =
@@ -2334,9 +2288,9 @@ impl Live {
                                 ui_state::models::openrouter_account::SIGNIN_SLOT => openrouter_slot.draw(state, &child_frame, &self.openrouter_signin),
                                 ui_state::models::google_account::SIGNIN_SLOT => google_slot.draw(state, &child_frame, &self.google_signin),
                                 ui_state::models::chatgpt_account::SIGNIN_SLOT => chatgpt_slot.draw(state, &child_frame, &self.chatgpt_signin),
-                                agents_overview::SLOT => agents_needs_you.draw(state, &child_frame, self.agents_needs_you.as_ref()),
-                                plugin_details::SETTINGS_SLOT => plugin_details.draw_settings(state, &child_frame, self.plugin_details_settings.as_ref()),
-                                direnv_contributions::REVIEW_SLOT => direnv_contributions.draw_review(frame.theme),
+                                native_slots::agents::AGENTS_NEEDS_YOU_SLOT => agents_needs_you.draw(state, &child_frame, self.agents_needs_you.as_ref()),
+                                native_slots::agents::PLUGIN_DETAILS_SETTINGS_SLOT => plugin_details_settings.draw(state, &child_frame, self.plugin_details_settings.as_ref()),
+                                native_slots::agents::DIRENV_REVIEW_SLOT => direnv_review.draw(frame.theme),
                                 native_slots::issue_detail::TRIAGE_SLOT => issue_detail_slot.draw_triage(frame.theme),
                                 native_slots::inbox_preview::BODY => inbox_preview_slot.draw_body(state, &child_frame, self.inbox_preview_plugin.as_ref()),
                                 native_slots::issues_board::MOVES_SLOT => issues_board_slot.draw_moves(frame.theme),
@@ -2354,16 +2308,14 @@ impl Live {
                             frame.theme,
                         )
                         .or_else(|| {
-                            input
-                                .and_then(|i| i.agents_notices.as_ref())
-                                .and_then(|n| {
-                                    self.mounts.agents_notices.draw_mount(
-                                        *mount,
-                                        n,
-                                        state,
-                                        frame.theme,
-                                    )
-                                })
+                            self.mounts.agents_notices.draw_mount(
+                                *mount,
+                                input.and_then(|i| {
+                                    i.ui_state.get("agents_notices")
+                                }),
+                                state,
+                                frame.theme,
+                            )
                         })
                         .or_else(|| {
                             let slot = self
@@ -2960,23 +2912,6 @@ impl Live {
             .is_ok()
     }
 
-    fn activate_slice<H>(
-        &mut self,
-        owner: &Owner,
-        event: &Event,
-        effect: &Effect,
-        host: Option<H>,
-        admits: impl FnOnce(&H) -> bool,
-        apply: impl FnOnce(&mut Self, H),
-    ) {
-        if let Some(host) = host
-            && admits(&host)
-            && self.activate_direct(owner, event, effect)
-        {
-            apply(self, host);
-        }
-    }
-
     fn activate(
         &mut self,
         state: &mut RuneShellState,
@@ -3014,77 +2949,7 @@ impl Live {
         };
         let effect = effect.clone();
         let owner = current.owner.clone();
-        macro_rules! dispatch_slice_effects {
-            (
-                state: [$($sv:ident => $st:ty),* $(,)?],
-                ws: [$($wv:ident => $wt:ty),* $(,)?],
-                selected_run: [$($rv:ident => $rt:ty),* $(,)?],
-            ) => {
-                match &effect {
-                    $(Effect::$sv(b) => {
-                        let host = <$st>::capture(state);
-                        self.activate_slice(&owner, &event, &effect, host, |h| h.admits(b), |_, h| discard(h.apply(state, b)));
-                        return;
-                    })*
-                    $(Effect::$wv(b) => {
-                        let host = state.with_workspace(|ws| <$wt>::capture(state, ws));
-                        self.activate_slice(&owner, &event, &effect, host, |h| h.admits(b), |_, h| discard(h.apply(state, b)));
-                        return;
-                    })*
-                    $(Effect::$rv(b) => {
-                        let host = state.with_workspace(|ws| {
-                            let selected = ws.selected_client_run();
-                            <$rt>::capture(state, ws, &selected)
-                        });
-                        self.activate_slice(&owner, &event, &effect, host, |h| h.admits(b), |_, h| discard(h.apply(state, b)));
-                        return;
-                    })*
-                    _ => {}
-                }
-            };
-        }
-        dispatch_slice_effects!(
-            state: [
-                DirenvContributions => direnv_contributions::DirenvContributions,
-                AgentsNotices => agents_notices::AgentsNotices,
-                AgentPanel => agent_panel::AgentPanel,
-                AgentWakes => agent_wakes::AgentWakes,
-            ],
-            ws: [
-                DirenvSettings => direnv_settings::DirenvSettings,
-                McpEditor => mcp_editor::McpEditor,
-                McpActions => mcp_actions::McpActions,
-                AgentsOverview => agents_overview::AgentsOverview,
-                AgentSettings => agent_settings::AgentSettings,
-            ],
-            selected_run: [
-                McpContributions => mcp_contributions::McpContributions,
-            ],
-        );
         match &effect {
-            Effect::PluginDetails(binding) => {
-                let details = plugin_details::PluginDetails::capture_from_state(
-                    state,
-                    &self.expanded_plugin_tests,
-                );
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    details,
-                    |d| d.admits(binding),
-                    |live, d| {
-                        d.apply(state, binding, &mut live.expanded_plugin_tests);
-                        if matches!(
-                            binding.action,
-                            heiko_ui_client::plugin_details::Action::ToggleTest { .. }
-                        ) {
-                            live.input = None;
-                        }
-                    },
-                );
-                return;
-            }
             Effect::ProjectPicker(binding) => {
                 let valid = self
                     .overlays
@@ -4545,25 +4410,14 @@ end}
     }
 
     mod adapter_audit;
-    mod agent_panel;
-    mod agent_settings;
-    mod agent_wakes;
-    mod agents_notices;
-    mod agents_overview;
     mod direct_bridge;
-    mod direnv_contributions;
-    mod direnv_settings;
     mod harness;
     mod issues_ownership;
     mod management_ownership;
-    mod mcp_actions;
-    mod mcp_contributions;
-    mod mcp_editor;
     mod mcp_summary;
     mod native_surfaces;
     mod nav_ownership;
     mod overlay_focus;
-    mod plugin_details;
     mod project_picker;
     mod review_ownership;
     mod run_ownership;

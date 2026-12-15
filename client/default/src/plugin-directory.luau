@@ -268,8 +268,9 @@ local function render(
 	if is_desktop then
 		local left_rail = ui.with_header(rail_header(dir), ui.virtual_list(source, viewport))
 		local right_pane: heiko.Piece
-		if window ~= nil and window.plugin_details ~= nil and children ~= nil then
-			right_pane = require("plugin-details").render(window.plugin_details, window, nav, children)
+		local state: any = if window ~= nil then (window :: any).state else nil
+		if window ~= nil and state ~= nil and state.plugin_details ~= nil and children ~= nil then
+			right_pane = require("plugin-details").render(state.plugin_details, window, nav, children)
 		else
 			right_pane = right_pane_summary(dir)
 		end

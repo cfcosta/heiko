@@ -1329,13 +1329,13 @@ impl RuneShellState {
                 crate::shell::luau_root::ui_state::cards::outputs_destination::finish_save(
                     self, plugin, request, err,
                 );
-                crate::shell::luau_root::mcp_editor::finish_save(
+                crate::shell::luau_root::ui_dispatch::agents::finish_mcp_save(
                     self, plugin, request, err,
                 );
-                crate::shell::luau_root::agents_notices::finish_action(
+                crate::shell::luau_root::ui_dispatch::agents::finish_notice_action(
                     self, plugin, request, err,
                 );
-                crate::shell::luau_root::agent_wakes::finish_action(
+                crate::shell::luau_root::ui_dispatch::agents::finish_wake_action(
                     self, plugin, request, err,
                 );
             }

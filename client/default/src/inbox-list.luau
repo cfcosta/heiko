@@ -156,14 +156,15 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 		end,
 	}
 	local waiting = if not inbox_view.loaded then "Loading Inbox…" elseif inbox_view.showing_done then "No resolved items yet." else "All caught up."
-	local direnv_inbox = if window.direnv_contributions ~= nil
-		then direnv_contributions.render_inbox(window.direnv_contributions, nav, children)
+	local state: any = (window :: any).state
+	local direnv_inbox = if state ~= nil and state.direnv_contributions ~= nil
+		then direnv_contributions.render_inbox(state.direnv_contributions, nav, children)
 		else nil
-	local notices_inbox = if window.agents_notices ~= nil and #window.agents_notices.notices > 0
-		then agents_notices.render(window.agents_notices, window, nav, children)
+	local notices_inbox = if state ~= nil and state.agents_notices ~= nil and #state.agents_notices.notices > 0
+		then agents_notices.render(state.agents_notices, window, nav, children)
 		else nil
-	local mcp_inbox = if window.mcp_contributions ~= nil
-		then mcp_contributions.render_inbox(window.mcp_contributions, nav)
+	local mcp_inbox = if state ~= nil and state.mcp_contributions ~= nil
+		then mcp_contributions.render_inbox(state.mcp_contributions, nav)
 		else nil
 	local inbox_banners: { heiko.Piece } = {}
 	if notices_inbox ~= nil then

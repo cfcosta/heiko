@@ -2288,3 +2288,262 @@ fn apply_direnv_contrib_toggle_menu(
         Some(Uuid::new_v4().to_string()),
     );
 }
+
+// ---------------------------------------------------------------------------
+// Host completion callbacks & native slot helpers
+// ---------------------------------------------------------------------------
+
+pub(crate) fn bump_mcp_draft_version(
+    state: &mut RuneShellState,
+    scope: &McpScope,
+) {
+    let mut scoped = load_mcp_scoped(state, scope);
+    if scoped.mode.is_none() {
+        return;
+    }
+    scoped.draft_version = scoped.draft_version.saturating_add(1);
+    scoped.validation = McpValidationState::Unchecked;
+    scoped.validation_error = None;
+    scoped.request_token = None;
+    if matches!(
+        scoped.phase,
+        McpSavePhase::Rejected { .. } | McpSavePhase::Saved
+    ) {
+        scoped.phase = McpSavePhase::Idle;
+    }
+    store_mcp_scoped(state, scope, &scoped);
+}
+
+pub(crate) fn finish_mcp_save(
+    state: &mut RuneShellState,
+    plugin: &str,
+    request: &str,
+    error: Option<&str>,
+) -> bool {
+    if plugin != MCP_PLUGIN || request.is_empty() {
+        return false;
+    }
+    let window_id = state.with_workspace(|ws| ws.replica().to_string());
+    let found = state.local_plugin_ui.get(MCP_PLUGIN).and_then(|map| {
+        map.iter().find_map(|(key, value)| {
+            if !key.starts_with("client-mcp-editor.") {
+                return None;
+            }
+            let scoped =
+                serde_json::from_value::<McpScopedEditorState>(value.clone())
+                    .ok()?;
+            (scoped.pending_save.as_ref()?.correlation.request_id == request)
+                .then(|| (key.clone(), scoped))
+        })
+    });
+    let Some((key, mut scoped)) = found else {
+        return false;
+    };
+    let Some(pending) = scoped.pending_save.take() else {
+        return false;
+    };
+    let scope = pending.correlation.scope.clone();
+    let exact_match = !pending.abandoned
+        && pending.correlation.window_id == window_id
+        && pending.correlation.scope == scope
+        && pending.correlation.request_id == request
+        && pending.correlation.submitted_version == scoped.draft_version;
+
+    if exact_match {
+        match error {
+            Some(err) => {
+                scoped.phase = McpSavePhase::Rejected {
+                    message: redact_validation_error(err),
+                };
+            }
+            None => {
+                state.plugin_inputs.remove(&mcp_name_input_key(&scope));
+                state.plugin_inputs.remove(&mcp_entry_input_key(&scope));
+                scoped.mode = None;
+                scoped.phase = McpSavePhase::Saved;
+                scoped.validation = McpValidationState::Unchecked;
+                scoped.validation_error = None;
+                scoped.request_token = None;
+                scoped.initial_digest.clear();
+            }
+        }
+    } else if matches!(
+        &scoped.phase,
+        McpSavePhase::Saving { request_id, .. } if request_id == request
+    ) {
+        scoped.phase = McpSavePhase::Idle;
+    }
+
+    local_ui_set(state, MCP_PLUGIN, key, &scoped);
+    true
+}
+
+pub(crate) fn finish_notice_action(
+    state: &mut RuneShellState,
+    plugin: &str,
+    request: &str,
+    error: Option<&str>,
+) {
+    if plugin != AGENTS_PLUGIN || request.is_empty() {
+        return;
+    }
+    let key = format!("{PENDING_REQ_PREFIX}{request}");
+    let pending: Option<PendingNotice> = state
+        .local_plugin_ui
+        .get_mut(NOTICE_UI_NAMESPACE)
+        .and_then(|map| map.remove(&key))
+        .and_then(|value| serde_json::from_value(value).ok());
+    let Some(pending) = pending else {
+        return;
+    };
+
+    let state_key = notice_state_key(&pending.agent, &pending.notice_id);
+    let current: NoticeLocalState =
+        local_ui_get_or_default(state, NOTICE_UI_NAMESPACE, &state_key);
+    if current.pending_request.as_deref() != Some(request) {
+        return;
+    }
+
+    match error {
+        Some(message) => {
+            local_ui_set(
+                state,
+                NOTICE_UI_NAMESPACE,
+                state_key,
+                &NoticeLocalState {
+                    pending_request: None,
+                    error: Some(crate::shell::luau_root::display_capped(
+                        message, 240,
+                    )),
+                },
+            );
+        }
+        None => {
+            local_ui_remove(state, NOTICE_UI_NAMESPACE, &state_key);
+            if let Some(submitted) = pending.submitted_draft {
+                let input_key =
+                    answer_input_id(&pending.agent, &pending.notice_id);
+                let dkey = draft_key(&input_key);
+                let live_draft = state.with_workspace(|ws| {
+                    if let Some(edit) = state.plugin_inputs.get(&input_key) {
+                        return edit.text.clone();
+                    }
+                    if let Some(val) =
+                        local_ui_get_raw(state, AGENTS_PLUGIN, &dkey)
+                    {
+                        return val.as_str().unwrap_or_default().to_owned();
+                    }
+                    ws.synced
+                        .ui_state
+                        .of(AGENTS_PLUGIN)
+                        .get(&dkey)
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned()
+                });
+                if live_draft == submitted {
+                    state.plugin_inputs.remove(&input_key);
+                    local_ui_remove(state, AGENTS_PLUGIN, &dkey);
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn finish_wake_action(
+    state: &mut RuneShellState,
+    plugin: &str,
+    request: &str,
+    _error: Option<&str>,
+) {
+    if plugin != AGENTS_PLUGIN || request.is_empty() {
+        return;
+    }
+    let key = format!("{PENDING_REQ_PREFIX}{request}");
+    let pending: Option<WakePendingUnschedule> = state
+        .local_plugin_ui
+        .get_mut(WAKES_UI_NAMESPACE)
+        .and_then(|map| map.remove(&key))
+        .and_then(|value| serde_json::from_value(value).ok());
+    let Some(pending) = pending else {
+        return;
+    };
+
+    let item_key = format!(
+        "{PENDING_ITEM_PREFIX}{}\u{1f}{}",
+        pending.agent, pending.name
+    );
+    let current: Option<WakePendingItemState> =
+        local_ui_get(state, WAKES_UI_NAMESPACE, &item_key);
+    if current.as_ref().map(|item| item.pending_request.as_str())
+        != Some(request)
+    {
+        return;
+    }
+    local_ui_remove(state, WAKES_UI_NAMESPACE, &item_key);
+}
+
+pub(crate) fn submit_direnv_reviewed_decision(
+    state: &mut RuneShellState,
+    project_id: &str,
+    repo: &str,
+    content_digest: &str,
+    load: bool,
+) -> bool {
+    if project_id.is_empty() || repo.is_empty() || content_digest.is_empty() {
+        return false;
+    }
+    let decided_key =
+        format!("{DIRENV_DECIDED_PREFIX}{project_id}\u{1f}{repo}");
+    let already_decided =
+        local_ui_get::<Value>(state, DIRENV_UI_NAMESPACE, &decided_key)
+            .and_then(|v| {
+                v.get("content_digest")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .is_some_and(|d| d == content_digest);
+    if already_decided {
+        local_ui_remove(state, DIRENV_UI_NAMESPACE, DIRENV_ACTIVE_REVIEW_KEY);
+        return false;
+    }
+    let live_matches = state.with_workspace(|workspace| {
+        if workspace
+            .active_project_id()
+            .is_some_and(|active| active.as_str() != project_id)
+        {
+            return false;
+        }
+        workspace.synced.runs.iter().any(|run| {
+            run.status.is_live()
+                && run.project.as_str() == project_id
+                && matches!(
+                    read_direnv_run_record(run),
+                    Some(DirenvRecord::Asked {
+                        repo: ref live_repo,
+                        ref envrc,
+                    }) if live_repo == repo
+                        && envrc_content_digest(project_id, live_repo, envrc)
+                            == content_digest
+                )
+        })
+    });
+    if !live_matches {
+        local_ui_remove(state, DIRENV_UI_NAMESPACE, DIRENV_ACTIVE_REVIEW_KEY);
+        return false;
+    }
+    local_ui_remove(state, DIRENV_UI_NAMESPACE, DIRENV_ACTIVE_REVIEW_KEY);
+    local_ui_set(
+        state,
+        DIRENV_UI_NAMESPACE,
+        decided_key,
+        &json!({ "content_digest": content_digest, "load": load }),
+    );
+    emit_plugin_act_with_request(
+        state,
+        DIRENV_PLUGIN,
+        json!({ "act": "decide", "repo": repo, "load": load }),
+        Some(Uuid::new_v4().to_string()),
+    );
+    true
+}

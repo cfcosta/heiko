@@ -274,20 +274,20 @@ local function render_panel(
 			end,
 		}
 		body = ui.virtual_list(source, window.virtual_lists[DETAILS_LIST_KEY])
-		if window.agent_panel ~= nil then
-			local notices_piece = if window.agents_notices ~= nil and #window.agents_notices.notices > 0
-				then agents_notices.render(window.agents_notices, window, nav, children)
+		local state: any = (window :: any).state
+		if state ~= nil and state.agent_panel ~= nil then
+			local notices_piece = if state.agents_notices ~= nil and #state.agents_notices.notices > 0
+				then agents_notices.render(state.agents_notices, window, nav, children)
 				else nil
-			local wakes_piece = if window.agent_wakes ~= nil and window.agent_wakes.placement == "inspector_preview"
-				then agent_wakes.render(window.agent_wakes, window, nav)
+			local wakes_piece = if state.agent_wakes ~= nil and state.agent_wakes.placement == "inspector_preview"
+				then agent_wakes.render(state.agent_wakes, window, nav)
 				else nil
-			local state: any = (window :: any).state
 			local keys_view: any = (state and state.agent_keys) or window.agent_keys
 			local keys_piece = if keys_view ~= nil and keys_view.placement == "inspector_preview"
 				then agent_keys.render(keys_view, window, nav, children)
 				else nil
 			body = ui.with_header(
-				agent_panel.render_inspector(window.agent_panel, window, nav, children, {
+				agent_panel.render_inspector(state.agent_panel, window, nav, children, {
 					notices = notices_piece,
 					wakes = wakes_piece,
 					keys = keys_piece,

@@ -7,7 +7,7 @@ use serde::Deserialize;
 
 use crate::RuneShellState;
 
-mod agents;
+pub(crate) mod agents;
 mod cards;
 pub(crate) mod issues;
 mod models;

@@ -89,12 +89,6 @@ define_effect! {
         AgentForm => agent_form, IssueForm => issue_form,
         SecretEntry => secret_entry, ProjectPicker => project_picker,
         Search => search,
-        DirenvContributions => direnv_contributions,
-        DirenvSettings => direnv_settings, McpEditor => mcp_editor,
-        McpActions => mcp_actions, AgentsOverview => agents_overview,
-        AgentsNotices => agents_notices, AgentPanel => agent_panel,
-        AgentWakes => agent_wakes, AgentSettings => agent_settings,
-        PluginDetails => plugin_details, McpContributions => mcp_contributions,
     }
 }
 

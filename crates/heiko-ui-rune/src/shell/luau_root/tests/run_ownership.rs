@@ -6,11 +6,10 @@ use heiko_ui_client::{
     ClientContribution,
     ContributionId,
     PackageId,
-    direnv_settings::{
-        PLUGIN_NAME as DIRENV_PLUGIN,
-        SETTINGS_PAGE as DIRENV_SETTINGS_PAGE,
-    },
 };
+
+const DIRENV_PLUGIN: &str = "heiko-direnv";
+const DIRENV_SETTINGS_PAGE: &str = "settings";
 use heiko_ui_plugin::{PluginValue, ProjectId, RepoId};
 use heiko_ui_state::{
     catalog::{Catalog, Project, Repo},

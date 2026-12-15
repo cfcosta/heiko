@@ -43,6 +43,7 @@ pub(crate) struct BytecodeCache {
 }
 
 impl BytecodeCache {
+    #[cfg(test)]
     pub(crate) fn new() -> Self {
         Self::default()
     }
