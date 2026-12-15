@@ -292,6 +292,19 @@ impl ContextMirror {
     }
 }
 
+/// Renders `messages` and writes a read-only CLM crew mirror at
+/// `<parent_workspace>/.heiko/crew/<run_id>/context.md`.
+pub async fn write_crew_mirror(
+    parent_workspace: impl AsRef<Path>,
+    run_id: &str,
+    messages: &[Message],
+) -> Result<PathBuf, MirrorError> {
+    let path = crew_mirror_path(parent_workspace, run_id);
+    let rendered = render_transcript(messages);
+    write_mirror_file(&path, &rendered).await?;
+    Ok(path)
+}
+
 async fn write_mirror_file(
     path: &Path,
     content: &str,

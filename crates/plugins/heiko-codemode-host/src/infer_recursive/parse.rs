@@ -254,7 +254,8 @@ pub fn infer_output_schema() -> Value {
             "usage": {"type": "object"},
             "error": {"type": ["string", "null"]},
             "warning": {"type": ["string", "null"]},
-            "artifact": final_artifact_schema()
+            "artifact": final_artifact_schema(),
+            "crew_mirror": {"type": ["string", "null"]}
         },
         "required": ["ok", "usage"],
         "additionalProperties": false

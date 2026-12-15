@@ -69,6 +69,7 @@ pub struct Codemode {
     fast_model: Option<String>,
     keep_direct: Vec<String>,
     repo_tree: Option<Arc<dyn heiko_ui_plugin::vcs::RepoTreeReader>>,
+    workspace_dir: Option<PathBuf>,
 }
 
 impl Codemode {
@@ -82,6 +83,7 @@ impl Codemode {
             fast_model: None,
             keep_direct: Vec::new(),
             repo_tree: None,
+            workspace_dir: None,
         }
     }
 
@@ -125,11 +127,15 @@ impl Codemode {
         self
     }
 
-    /// Resolve `require(name)` from `<workspace>/.heiko/lib/<name>.luau`.
+    /// Resolve `require(name)` from `<workspace>/.heiko/lib/<name>.luau`, and
+    /// mirror recursive (`depth > 0`) `tools.infer` transcripts to
+    /// `<workspace>/.heiko/crew/<trace_id>/context.md`.
     pub fn with_workspace(mut self, path: impl Into<PathBuf>) -> Self {
+        let dir = path.into();
+        self.workspace_dir = Some(dir.clone());
         self.tool = Arc::new(CodemodeTool::new_with(
             self.tool.decide.clone(),
-            Some(WorkspaceModules::new(path)),
+            Some(WorkspaceModules::new(dir)),
             self.tool.artifacts.clone(),
             self.tool.store_inline_threshold,
         ));
@@ -207,6 +213,7 @@ impl Plugin for Codemode {
             plan.reasoning,
             self.tool.artifacts.clone(),
             self.repo_tree.clone(),
+            self.workspace_dir.clone(),
         ));
         plan.add_tool(infer);
         let tools: Vec<ToolEntry> = plan

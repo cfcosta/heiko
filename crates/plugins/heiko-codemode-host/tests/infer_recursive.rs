@@ -1087,3 +1087,53 @@ fn the_dag_recipe_stops_and_names_what_it_could_not_solve() {
         outer.assert_exhausted();
     });
 }
+
+#[test]
+fn recursive_worker_mirrors_transcript_to_crew_dir() {
+    block_on(async {
+        let ws = tempfile::tempdir().unwrap();
+        let parent_script = r#"
+local res = tools.infer({
+    task = "Inspect context and return done_answer",
+    context = { secret = "mirror_marker_42" },
+    depth = 1,
+})
+return {
+    ok = res.ok,
+    value = res.value,
+    trace_id = res.trace_id,
+    crew_mirror = res.crew_mirror,
+}
+"#;
+        let child_code = r#"
+local ctx = load("context")
+return { seen = ctx.secret }
+"#;
+        let model = ScriptedModel::new()
+            .turn(outer_call(parent_script))
+            .turn(move |t| {
+                t.tool_call("codemode", json!({ "code": child_code }))
+            })
+            .turn(|t| t.text("done_answer"))
+            .turn(|t| t.text("done"));
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let agent = Agent::new(model.clone())
+            .plugin(Codemode::new(None).with_workspace(ws.path()));
+        let outcome = agent.run("go", &store).await.unwrap();
+        let res = results(&store, &outcome.run.0).await;
+        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["value"], "done_answer");
+        let trace_id = body["trace_id"].as_str().unwrap();
+        let crew_mirror = body["crew_mirror"].as_str().unwrap();
+        assert_eq!(crew_mirror, format!(".heiko/crew/{trace_id}/context.md"));
+
+        let mirror_path = ws.path().join(crew_mirror);
+        let disk = std::fs::read_to_string(&mirror_path)
+            .expect("recursive worker crew mirror must exist on disk");
+        assert!(disk.contains("[[CTX_TURN "), "{disk}");
+        assert!(disk.contains("mirror_marker_42"), "{disk}");
+        assert!(disk.contains("done_answer"), "{disk}");
+        model.assert_exhausted();
+    });
+}

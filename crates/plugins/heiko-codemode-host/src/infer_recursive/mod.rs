@@ -227,6 +227,7 @@ struct SingleOutcome {
     /// answer reaches the caller without the worker writing it out again
     /// (RLM Choice #2).
     artifact: Option<FinalArtifact>,
+    crew_mirror: Option<String>,
     output_limit: bool,
     usage_complete: bool,
 }
@@ -247,6 +248,9 @@ impl SingleOutcome {
         }
         if let Some(artifact) = &self.artifact {
             map.insert("artifact".into(), json!(artifact));
+        }
+        if let Some(crew_mirror) = &self.crew_mirror {
+            map.insert("crew_mirror".into(), json!(crew_mirror));
         }
         Value::Object(map)
     }
@@ -283,6 +287,7 @@ struct InferEngine {
     guardrail: Arc<BatchGuardrail>,
     artifacts: Option<heiko_artifacts::Bytes>,
     repo_tree: Option<Arc<dyn heiko_ui_plugin::vcs::RepoTreeReader>>,
+    workspace_dir: Option<std::path::PathBuf>,
 }
 
 impl InferEngine {
@@ -312,6 +317,7 @@ impl InferEngine {
             guardrail: self.guardrail.clone(),
             artifacts: self.artifacts.clone(),
             repo_tree: self.repo_tree.clone(),
+            workspace_dir: self.workspace_dir.clone(),
         })
     }
 
@@ -386,6 +392,7 @@ impl InferEngine {
                 )),
                 warning: None,
                 artifact: None,
+                crew_mirror: None,
                 output_limit,
                 usage_complete: true,
             };
@@ -497,6 +504,7 @@ impl InferEngine {
                 )),
                 warning: None,
                 artifact: None,
+                crew_mirror: None,
                 output_limit,
                 usage_complete: false,
             };
@@ -522,6 +530,7 @@ impl InferEngine {
             error,
             warning,
             artifact: None,
+            crew_mirror: None,
             output_limit,
             usage_complete: complete,
         }
@@ -561,6 +570,7 @@ impl InferEngine {
                 )),
                 warning: None,
                 artifact: None,
+                crew_mirror: None,
                 output_limit,
                 usage_complete: true,
             };
@@ -602,6 +612,21 @@ impl InferEngine {
             content: UserContent::Text(recursive_input_text(&request)),
             timestamp: plugin.now(),
         })];
+        let crew_mirror = self.workspace_dir.as_ref().map(|_| {
+            format!(
+                "{}/{}/context.md",
+                heiko_agent::context_mirror::CREW_DIR_REL_PATH,
+                trace_id
+            )
+        });
+        if let Some(dir) = &self.workspace_dir {
+            let _ = heiko_agent::context_mirror::write_crew_mirror(
+                dir,
+                &trace_id,
+                &transcript,
+            )
+            .await;
+        }
         let mut local_store: BTreeMap<String, Value> = BTreeMap::new();
         local_store.insert("context".into(), request.context.clone());
 
@@ -684,6 +709,14 @@ impl InferEngine {
                         timestamp: plugin.now(),
                     }));
                 }
+                if let Some(dir) = &self.workspace_dir {
+                    let _ = heiko_agent::context_mirror::write_crew_mirror(
+                        dir,
+                        &trace_id,
+                        &transcript,
+                    )
+                    .await;
+                }
                 continue;
             }
 
@@ -699,11 +732,20 @@ impl InferEngine {
                         .into())
                 }
                 StopReason::Error | StopReason::Aborted => {
-                    Err(answer.error_message.unwrap_or_else(|| {
+                    Err(answer.error_message.clone().unwrap_or_else(|| {
                         format!("inference stopped: {:?}", answer.stop_reason)
                     }))
                 }
             };
+            transcript.push(Message::Assistant(answer));
+            if let Some(dir) = &self.workspace_dir {
+                let _ = heiko_agent::context_mirror::write_crew_mirror(
+                    dir,
+                    &trace_id,
+                    &transcript,
+                )
+                .await;
+            }
             break;
         }
 
@@ -753,6 +795,7 @@ impl InferEngine {
                 )),
                 warning: None,
                 artifact: None,
+                crew_mirror: None,
                 output_limit,
                 usage_complete: false,
             };
@@ -769,6 +812,7 @@ impl InferEngine {
             error,
             warning: None,
             artifact: final_artifact,
+            crew_mirror,
             output_limit,
             usage_complete: all_complete,
         }
@@ -827,6 +871,7 @@ impl InferEngine {
                             error: Some("inference cancelled".into()),
                             warning: None,
                             artifact: None,
+            crew_mirror: None,
                             output_limit: plugin.supports_output_token_limit(),
                             usage_complete: true,
                         });
@@ -839,6 +884,7 @@ impl InferEngine {
                             error: Some("inference deadline reached".into()),
                             warning: None,
                             artifact: None,
+            crew_mirror: None,
                             output_limit: plugin.supports_output_token_limit(),
                             usage_complete: true,
                         });
@@ -853,6 +899,7 @@ impl InferEngine {
                                 error: Some("batch semaphore closed".into()),
                                 warning: None,
                                 artifact: None,
+            crew_mirror: None,
                                 output_limit: plugin.supports_output_token_limit(),
                                 usage_complete: true,
                             });
@@ -894,6 +941,7 @@ impl InferEngine {
                 error: Some("batch item task did not complete".into()),
                 warning: None,
                 artifact: None,
+                crew_mirror: None,
                 output_limit,
                 usage_complete: false,
             });
@@ -1397,6 +1445,7 @@ impl Host for RecursiveHost {
                     error: Some(error),
                     warning: None,
                     artifact: None,
+                    crew_mirror: None,
                     output_limit: self.plugin.supports_output_token_limit(),
                     usage_complete: true,
                 }
@@ -1539,6 +1588,7 @@ impl InferTool {
         reasoning: Option<ReasoningEffort>,
         artifacts: Option<heiko_artifacts::Bytes>,
         repo_tree: Option<Arc<dyn heiko_ui_plugin::vcs::RepoTreeReader>>,
+        workspace_dir: Option<std::path::PathBuf>,
     ) -> Self {
         Self {
             engine: Arc::new(InferEngine {
@@ -1551,6 +1601,7 @@ impl InferTool {
                 guardrail: Arc::new(BatchGuardrail::default()),
                 artifacts,
                 repo_tree,
+                workspace_dir,
             }),
             parameters: infer_parameters(),
             output_schema: infer_output_schema(),
@@ -1594,6 +1645,7 @@ impl AgentTool for InferTool {
                 error: Some("infer requires its plugin context".into()),
                 warning: None,
                 artifact: None,
+                crew_mirror: None,
                 output_limit: false,
                 usage_complete: true,
             }
@@ -1637,6 +1689,7 @@ impl AgentTool for InferTool {
                         )),
                         warning: None,
                         artifact: None,
+            crew_mirror: None,
                         output_limit,
                         usage_complete: true,
                     }
@@ -1669,6 +1722,7 @@ impl AgentTool for InferTool {
                         )),
                         warning: None,
                         artifact: None,
+            crew_mirror: None,
                         output_limit,
                         usage_complete: false,
                     }
@@ -1682,6 +1736,7 @@ impl AgentTool for InferTool {
                     error: Some(error),
                     warning: None,
                     artifact: None,
+                    crew_mirror: None,
                     output_limit,
                     usage_complete: true,
                 }
