@@ -15,8 +15,7 @@ use crate::{
 };
 
 pub(crate) mod agent_form;
-pub(crate) mod client_children;
-pub(crate) mod issue_form;
+pub mod issue_form;
 pub use agent_form::{
     Connection as AgentFormConnection,
     Submission as AgentFormSubmission,
@@ -25,7 +24,6 @@ pub use issue_form::Connection as IssueFormConnection;
 pub(crate) mod create_confirmation;
 pub use create_confirmation::{Decision as EffectDecision, EffectWindow};
 pub(crate) mod client_fields;
-pub mod client_page;
 mod frame;
 pub(crate) mod luau_root;
 pub(crate) use luau_root::{

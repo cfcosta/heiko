@@ -18,10 +18,7 @@ use std::{
 #[cfg(test)]
 use heiko_agent::tool::RunId as AgentRunId;
 use heiko_remote::PairingCode;
-use heiko_ui_client::{
-    binding::MountId,
-    operation::{OperationId, Outcome},
-};
+use heiko_ui_client::operation::OperationId;
 use heiko_ui_kit_rune::assets::with_heiko_fonts;
 use heiko_ui_rune::{
     RuneShellState,
@@ -29,7 +26,6 @@ use heiko_ui_rune::{
     ShellLayout,
     ShellRoute,
     handle_key,
-    shell::client_page::CommandReport,
     view,
 };
 use heiko_ui_state::{
@@ -37,8 +33,6 @@ use heiko_ui_state::{
     pairing::{PairRequest, PairStep, PairingUpdate},
     phones::PhoneUp,
     remote::{
-        ClientReadInput,
-        ClientReadSelection,
         Platform,
         RemoteChannels,
         RemoteEventsTx,
@@ -73,7 +67,6 @@ struct PhoneBridge {
     last_scanned_code: Option<String>,
     last_alert: Option<(String, String)>,
     pending_ups: Vec<PhoneUp>,
-    client_read: Option<(MountId, ClientReadSelection)>,
     remote: Option<PhoneRemote>,
 }
 
@@ -86,7 +79,6 @@ impl PhoneBridge {
             last_scanned_code: None,
             last_alert: None,
             pending_ups: Vec::new(),
-            client_read: None,
             remote: None,
         }
     }
@@ -282,22 +274,8 @@ impl PhoneBridge {
                 self.last_alert = Some((title, message));
             }
             RemoteOut::ClientScopeChanged(scope) => {
-                if shell.client_scope != scope {
-                    for submission in shell.take_client_submissions() {
-                        shell.report_client_command(
-                            &submission.key(),
-                            CommandReport::Outcome(Outcome::Denied),
-                        );
-                    }
-                }
                 shell.client_scope = scope;
                 shell.client_operations.clear();
-                self.client_read = None;
-                shell.clear_client_reads();
-            }
-            RemoteOut::ClientRead { scope, notice } => {
-                return shell.client_scope.as_ref() == Some(&scope)
-                    && shell.apply_client_read(&scope, &notice);
             }
             RemoteOut::ClientOperation { origin, notice } => {
                 if !shell.client_scope.as_ref().is_some_and(|scope| {
@@ -306,7 +284,6 @@ impl PhoneBridge {
                 }) {
                     return false;
                 }
-                shell.report_paired_client_command(&origin, &notice);
                 shell.client_operations.insert(notice.id, notice);
             }
             RemoteOut::ClientOperationDiscarded { scope, operation } => {
@@ -389,55 +366,6 @@ impl PhoneBridge {
         };
         let ws_events = shell.take_workspace_events();
         let mut forwarded = false;
-        for submission in shell.take_client_submissions() {
-            let key = submission.key();
-            if let Some(scope) = shell.paired_submission_scope(&submission) {
-                if !remote.events_tx.submit_client(
-                    scope,
-                    submission.origin.package,
-                    submission.operation,
-                ) {
-                    shell.report_client_command(
-                        &key,
-                        CommandReport::Outcome(Outcome::Unsupported),
-                    );
-                }
-            } else {
-                shell.report_client_command(
-                    &key,
-                    CommandReport::Outcome(Outcome::Denied),
-                );
-            }
-            forwarded = true;
-        }
-        if let Some(scope) = &shell.client_scope {
-            let next = shell.active_client_read(scope);
-            if self.client_read != next {
-                if let Some((mount, _)) = &self.client_read
-                    && next.as_ref().is_none_or(|(new, _)| new != mount)
-                {
-                    shell.clear_client_read(*mount);
-                    remote.events_tx.client_read(
-                        scope.clone(),
-                        ClientReadInput::Select {
-                            mount: *mount,
-                            queries: Vec::new(),
-                        },
-                    );
-                }
-                if let Some((mount, selection)) = &next {
-                    remote.events_tx.client_read(
-                        scope.clone(),
-                        ClientReadInput::Select {
-                            mount: *mount,
-                            queries: vec![selection.clone()],
-                        },
-                    );
-                }
-                self.client_read = next;
-                forwarded = true;
-            }
-        }
         for ev in ws_events {
             send(&remote.events_tx, ev);
             forwarded = true;

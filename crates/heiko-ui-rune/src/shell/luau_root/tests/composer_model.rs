@@ -1,9 +1,5 @@
 use heiko_ai::responses::request::ReasoningEffort;
-use heiko_ui_client::{
-    ApiVersion,
-    composer_model::{Action, Binding, Menu, OpenMenu},
-};
-use heiko_ui_client_luau::bundle::Approval;
+use heiko_ui_client::composer_model::{Action, Binding, Menu, OpenMenu};
 use heiko_ui_state::{
     models::{
         Effort,
@@ -22,9 +18,6 @@ use heiko_ui_state::{
 use super::{harness::*, *};
 use crate::shell::luau_root::composer_model::ComposerModel;
 
-const BASELINE_COMPOSER: &str =
-    include_str!("../../../../../../client/default/src/composer.luau");
-
 const COMPOSER_ROOT: &str = r#"
 local ui = require("heiko").ui
 local new_run = require("new-run")
@@ -35,23 +28,6 @@ return ui.root { id = "window", render = function(window, nav, _, children)
     return children["native/run-footer"] or ui.stack({})
 end }
 "#;
-
-fn mount_baseline_composer(state: &mut RuneShellState) {
-    let source = format!(
-        "local composer = (function()\n{BASELINE_COMPOSER}\nend)()\nreturn composer.contribution"
-    );
-    let archive = verified_bundle(DEFAULT_ROOT_PACKAGE, &source);
-    state
-        .mount_client_child_package(
-            &archive,
-            &Approval {
-                package: &archive.metadata().package,
-                digest: archive.digest(),
-                pins: &BTreeMap::new(),
-            },
-        )
-        .unwrap();
-}
 
 fn catalog_option(
     id: &str,
@@ -118,7 +94,6 @@ fn seeded_runner(
     state.select_workspace_project(&"work".into());
     state.navigate_workspace(Route::NewRun);
     state.take_workspace_events();
-    mount_baseline_composer(&mut state);
     install_default_root_with(&mut state, COMPOSER_ROOT, &[]);
     desktop_runner(state)
 }
@@ -159,16 +134,6 @@ fn client_composer_model_owner_selection_submit_and_frozen_retry() {
             ),
         ],
         "gpt-6.2-sol",
-    );
-
-    // Active Point::Composer owner is the baseline client composer.
-    assert_eq!(
-        runner.state().active_composer_owner(),
-        Some(ClientContribution {
-            api: ApiVersion::V1,
-            package: PackageId::new("heiko-default-root"),
-            contribution: ContributionId::new("composer"),
-        })
     );
 
     // Select model, effort, and speed through ComposerModel host guards.

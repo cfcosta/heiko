@@ -27,14 +27,11 @@ use crate::{
     bridge::{luau_title_policy, plugin_roles},
     format::{format_tokens, run_state, status_display_label},
     plugins::{contributions_by, link_to_route},
-    shell::{
-        client_page::PageEntry,
-        luau_root::{
-            canonical_digest as digest,
-            display_capped as display,
-            phone_layout,
-            plugin_helpers::catalog_plugin_data_raw,
-        },
+    shell::luau_root::{
+        canonical_digest as digest,
+        display_capped as display,
+        phone_layout,
+        plugin_helpers::catalog_plugin_data_raw,
     },
     state::{
         InboxItem,
@@ -63,7 +60,6 @@ pub(super) fn populate(
 ) {
     let compact = phone_layout(state);
     let project = navigation.project.as_deref();
-    let project_pages = state.client_page_entries_for(project);
 
     let (active_work, history, plugin_chats, plugin_directory) = state
         .with_workspace(|ws| {
@@ -81,8 +77,7 @@ pub(super) fn populate(
     if let Some(v) = history {
         map.insert("history".into(), strip_nulls(v));
     }
-    let sidebar_val =
-        strip_nulls(capture_sidebar(state, project, &project_pages, compact));
+    let sidebar_val = strip_nulls(capture_sidebar(state, project, compact));
     if compact {
         map.insert("phone_drawer".into(), sidebar_val);
         map.insert(
@@ -302,7 +297,6 @@ fn capture_history(
 fn capture_sidebar(
     state: &RuneShellState,
     project: Option<&str>,
-    pages: &[PageEntry],
     compact: bool,
 ) -> Value {
     let mut rows = Vec::new();
@@ -579,22 +573,6 @@ fn capture_sidebar(
                 );
             }
         }
-    }
-
-    for entry in pages {
-        let selected = matches!(&route, Route::Plugin { plugin, page, params }
-            if plugin == entry.address.package.as_str()
-                && page == entry.address.page.as_str()
-                && params == &entry.address.params);
-        let id = address_id("nav-client-page", &entry.address);
-        push_row(
-            &mut rows,
-            &mut ids,
-            &mut identity,
-            id.clone(),
-            link(&id, &entry.title, None, selected),
-            Some(format!("{:?}", entry.mount)),
-        );
     }
 
     push_row(

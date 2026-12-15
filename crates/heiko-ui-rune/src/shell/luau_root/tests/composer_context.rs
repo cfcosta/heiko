@@ -1,11 +1,9 @@
 use std::sync::{LazyLock, Mutex};
 
 use heiko_ui_client::{
-    ApiVersion,
     composer::Mode,
     composer_context::Action as ContextAction,
 };
-use heiko_ui_client_luau::bundle::Approval;
 use heiko_ui_plugin::{
     Declaration,
     Manifest,
@@ -228,30 +226,6 @@ fn issue(id: &str, title: &str) -> IssueHead {
     }
 }
 
-fn mount_composer_package(
-    state: &mut RuneShellState,
-    package: &str,
-    contribution: &str,
-    source: &str,
-) -> ClientContribution {
-    let archive = verified_bundle(package, source);
-    state
-        .mount_client_child_package(
-            &archive,
-            &Approval {
-                package: &archive.metadata().package,
-                digest: archive.digest(),
-                pins: &BTreeMap::new(),
-            },
-        )
-        .unwrap();
-    ClientContribution {
-        api: ApiVersion::V1,
-        package: PackageId::new(package),
-        contribution: ContributionId::new(contribution),
-    }
-}
-
 #[test]
 fn client_composer_context_issue_pick_sets_new_run_issue_and_scopes_to_active_project()
  {
@@ -420,23 +394,8 @@ fn client_composer_context_goal_band_renders_on_desktop_and_phone_and_retains_ow
     });
 
     let mut state = workspace(1280.0);
-    let default_source = format!(
-        "local composer = (function()\n{}\nend)()\nreturn composer.contribution",
-        include_str!("../../../../../../client/default/src/composer.luau")
-    );
-    let default_composer = mount_composer_package(
-        &mut state,
-        "heiko-default-composer",
-        "composer",
-        &default_source,
-    );
-    state
-        .set_client_composer_override(Some(default_composer.clone()))
-        .unwrap();
     state.navigate_workspace(Route::Run(RunId("run-a".into())));
     state.take_workspace_events();
-
-    assert_eq!(state.active_composer_owner(), Some(default_composer));
 
     let ctx = ComposerContext::capture(&state, Mode::Run);
     assert_eq!(ctx.view.bands.len(), 2);
@@ -485,10 +444,6 @@ end }
             .any(|el| el.text.as_deref() == Some("Goal: keep tests green")),
         "goal band must render on phone"
     );
-    assert_eq!(
-        runner.state().active_composer_owner().map(|o| o.package),
-        Some(PackageId::new("heiko-default-composer"))
-    );
 
     // Clicking the goal band's button dispatches to heiko-goal (its owner).
     let clear_key = runner
@@ -529,30 +484,7 @@ fn client_composer_context_alternate_composer_repositions_mounts_without_child_p
     });
 
     let mut state = workspace(1280.0);
-    let alt_source = r#"
-local ui = require("heiko").ui
-return ui.replace.composer {
-    id = "alt-composer",
-    render = function(props, base)
-        if props.compact then
-            return base
-        end
-        return ui.stack({ base, ui.text("Alternate wrapper chrome") })
-    end,
-}
-"#;
-    let alt_owner = mount_composer_package(
-        &mut state,
-        "alt-composer-pkg",
-        "alt-composer",
-        alt_source,
-    );
-    state
-        .set_client_composer_override(Some(alt_owner.clone()))
-        .unwrap();
     state.navigate_workspace(Route::Run(RunId("run-a".into())));
-
-    assert_eq!(state.active_composer_owner(), Some(alt_owner));
 
     let ctx = ComposerContext::capture(&state, Mode::Run);
     assert_eq!(ctx.view.bands.len(), 1);

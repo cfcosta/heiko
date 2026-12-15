@@ -677,14 +677,7 @@ pub struct RuneShellState {
     pub pending_workspace_events: Vec<WorkspaceEvent>,
     /// Remote shell connection state: `None` on desktop, `Some(connected)` on phone.
     pub(crate) remote_connection: Option<bool>,
-    pub(crate) client_pages: BTreeMap<
-        (heiko_ui_client::PackageId, heiko_ui_client::ContributionId),
-        std::sync::Arc<crate::shell::client_page::Mounted>,
-    >,
-    pub(crate) release_project_pages:
-        Option<crate::shell::client_page::ReleasePages>,
-    pub(crate) public_children: crate::shell::client_children::Children,
-    pub(crate) client_submissions: Vec<crate::shell::client_page::Submission>,
+    pub(crate) client_submissions: Vec<crate::shell::issue_form::Submission>,
     /// Cached [`heiko_ui_plugin::tree::Node::Fetched`] subtrees keyed by
     /// `(plugin, key)`. `None` means a fetch is currently in flight.
     pub fetched_trees: FetchedTreeCache,
@@ -887,9 +880,6 @@ impl RuneShellState {
             workspace: Arc::new(Mutex::new(workspace)),
             pending_workspace_events: Vec::new(),
             remote_connection: None,
-            client_pages: BTreeMap::new(),
-            release_project_pages: None,
-            public_children: Default::default(),
             client_submissions: Vec::new(),
             fetched_trees: Arc::new(Mutex::new(HashMap::new())),
             pending_fetches: Arc::new(Mutex::new(Vec::new())),
@@ -1549,10 +1539,6 @@ impl RuneShellState {
         if ws.route() != &Route::Models {
             self.models_page_error = None;
         }
-        self.reconcile_client_page_editors(
-            ws.route(),
-            ws.active_project_id().as_ref().map(|id| id.as_str()),
-        );
         self.client_editors.reconcile(&ws.synced.crdt);
         if self.pending_open_fork.as_ref().is_some_and(
             |(source, project, _)| !matches_fork_scope(&ws, source, project),
@@ -1622,7 +1608,6 @@ impl RuneShellState {
             }
         }
         drop(ws);
-        self.refresh_release_project_pages();
         self.sync_issue_form();
         self.sync_agent_form();
         self.reconcile_secret_entry();

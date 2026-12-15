@@ -2,18 +2,12 @@
 
 use std::sync::Arc;
 
-use heiko_ui_client::points::Point;
 use heiko_ui_plugin::{ENTRY, tree::Node};
-use heiko_ui_state::{
-    plugins::Origin,
-    route::{PROJECT_PARAM, Route},
-};
+use heiko_ui_state::{plugins::Origin, route::Route};
 use rune::{El, col};
 
 use super::{
     ContentFrame,
-    PageEntry,
-    Slot,
     scoped_plugin::{Mounted, Scope},
 };
 use crate::{
@@ -54,8 +48,6 @@ impl Page {
         state: &RuneShellState,
         route: &Route,
         project: Option<&str>,
-        pages: &[PageEntry],
-        public_slots: &[Slot],
     ) -> Option<Self> {
         let Route::Plugin {
             plugin,
@@ -66,12 +58,6 @@ impl Page {
             return None;
         };
         let scope = Scope::new(state, route.clone(), project);
-        let entry = pages.iter().find(|entry| {
-            entry.address.package.as_str() == plugin
-                && entry.address.page.as_str() == page
-        });
-        let is_client_page =
-            entry.is_some() || state.declares_client_page(plugin, page);
         let is_settings = page == "settings"
             || (plugin == "heiko-luau-plugins"
                 && page == "luau-plugins"
@@ -88,31 +74,6 @@ impl Page {
             body,
         };
         let native_slot = || Some(SLOT.to_owned());
-        let expected_project = params.get(PROJECT_PARAM).map(String::as_str);
-        if is_client_page {
-            if expected_project.is_none_or(|expected| Some(expected) == project)
-                && let Some(entry) = entry
-                && let Some(slot) = public_slots.iter().find(|slot| {
-                    slot.point == Point::ProjectPage
-                        && slot.mount == entry.mount
-                })
-            {
-                return Some(panel(
-                    entry.title.clone(),
-                    false,
-                    Some(slot.name.clone()),
-                    None,
-                    None,
-                ));
-            }
-            return Some(panel(
-                plugin.clone(),
-                true,
-                None,
-                Some("This project page is unavailable.".into()),
-                None,
-            ));
-        }
         if state.remote_connection().is_some() {
             return Some(panel(
                 page.clone(),

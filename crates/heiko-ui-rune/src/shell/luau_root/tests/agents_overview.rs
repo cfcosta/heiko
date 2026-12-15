@@ -338,7 +338,7 @@ fn client_agents_overview_rejects_stale_catalog_removed_agent_and_redacts_keys()
     assert!(!view_json.contains(SECRET_CANARY));
     assert!(!view_json.contains("GITHUB_TOKEN"));
 
-    let (input, _) = Input::capture(
+    let input = Input::capture(
         runner.state(),
         runner.viewport(),
         None,

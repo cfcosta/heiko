@@ -24,12 +24,7 @@ use heiko_ui_client_luau::{
 use heiko_ui_state::pairing::ClientScope;
 use rune::El;
 
-use super::{
-    ContentFrame,
-    client_children::Children,
-    client_page::ReleasePages,
-    luau_root::Live,
-};
+use super::{ContentFrame, luau_root::Live};
 use crate::state::RuneShellState;
 
 pub type Render =
@@ -185,9 +180,7 @@ pub(crate) enum ActiveRoot {
 }
 
 pub(crate) struct ReleaseOwner {
-    pub(super) notice: Notice,
     pub(super) peer: Option<ClientScope>,
-    manages_children: bool,
 }
 
 impl ActiveRoot {
@@ -202,8 +195,6 @@ impl ActiveRoot {
 /// A root that has rendered its first frame without gaining live callbacks.
 pub struct StagedRelease {
     root: ActiveRoot,
-    children: Option<Children>,
-    pub(super) pages: Option<ReleasePages>,
 }
 
 pub(super) fn load_release_collection(
@@ -237,49 +228,13 @@ impl RuneShellState {
         notice: &Notice,
     ) -> Result<StagedRelease, String> {
         let collection = load_release_collection(verified, notice)?;
-        let mut children = self.public_children.clone();
-        if let Some(previous) = self.release_children_owner() {
-            children.unmount_release(&previous);
-        }
-        children.mount_release_collection(
-            verified,
-            notice,
-            self.client_scope.as_ref(),
-            collection.clone(),
-        )?;
-        let pages = self
-            .client_scope
-            .as_ref()
-            .map(|peer| {
-                let sources = children.release_pages_from_collection(
-                    notice,
-                    Some(peer),
-                    &collection,
-                )?;
-                ReleasePages::stage(self, peer.clone(), sources)
-            })
-            .transpose()?;
-        let mut staged = self.stage_release_root_from_collection(
-            verified,
-            notice,
-            collection,
-            &children,
-            pages.as_ref(),
-            true,
-        )?;
-        staged.children = Some(children);
-        staged.pages = pages;
-        Ok(staged)
+        self.stage_release_root_from_collection(verified, collection)
     }
 
     fn stage_release_root_from_collection(
         &self,
         verified: &heiko_ui_client::bundle::Verified,
-        notice: &Notice,
         collection: Collection,
-        children: &Children,
-        pages: Option<&ReleasePages>,
-        manages_children: bool,
     ) -> Result<StagedRelease, String> {
         let installation = NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
         let (id, Prepared { render, client }) =
@@ -288,24 +243,18 @@ impl RuneShellState {
                 collection,
                 &verified.metadata().package,
                 installation,
-                children,
-                pages,
             )?;
         Ok(StagedRelease {
             root: ActiveRoot::Installed {
                 id,
                 digest: Some(verified.digest().to_owned()),
                 release: Some(Arc::new(ReleaseOwner {
-                    notice: notice.clone(),
                     peer: self.client_scope.clone(),
-                    manages_children,
                 })),
                 render,
                 client,
                 installation,
             },
-            children: None,
-            pages: None,
         })
     }
 
@@ -314,16 +263,8 @@ impl RuneShellState {
     }
 
     pub fn publish_staged_root(&mut self, root: StagedRelease) {
-        if let Some(children) = root.children {
-            self.public_children = children;
-        }
         self.revoke_secret_entry();
         self.window_root = root.root;
-        if let Some(pages) = root.pages {
-            self.publish_release_project_pages(pages);
-        } else {
-            self.retire_release_project_pages();
-        }
         self.packaged_root_recovery = false;
         self.packaged_root_recovery_reason = None;
     }
@@ -335,34 +276,8 @@ impl RuneShellState {
         }
     }
 
-    fn release_children_owner(&self) -> Option<Notice> {
-        self.window_root
-            .release_owner()
-            .filter(|owner| owner.manages_children)
-            .map(|owner| owner.notice.clone())
-    }
-
-    fn unmount_packaged_default_children(&mut self) {
-        let default_id = super::packaged_root::identity();
-        if matches!(
-            &self.window_root,
-            ActiveRoot::Installed {
-                id,
-                release: None,
-                ..
-            } if *id == default_id
-        ) {
-            self.public_children.unmount_package(&default_id.package);
-        }
-    }
-
     /// Returns to the minimal crash-recovery banner and expires installed callbacks.
     pub fn recover_client_release(&mut self, failed: bool) {
-        self.retire_release_project_pages();
-        if let Some(owner) = self.release_children_owner() {
-            self.public_children.unmount_release(&owner);
-        }
-        self.unmount_packaged_default_children();
         self.revoke_secret_entry();
         self.window_root = ActiveRoot::Bundled;
         self.packaged_root_recovery = failed;
@@ -399,22 +314,13 @@ impl RuneShellState {
                 &Cancellation::default(),
             )
             .map_err(|error| error.safe_summary())?;
-        let mut staged_children = self.public_children.clone();
-        staged_children.mount_bundled_collection(
-            verified,
-            &approval,
-            self.client_scope.as_ref(),
-            collection.clone(),
-        )?;
         let Prepared { render, client } =
             super::luau_root::prepare_verified_from_collection(
                 self,
                 collection,
                 &id,
                 installation,
-                &staged_children,
             )?;
-        self.public_children = staged_children;
         self.revoke_secret_entry();
         self.window_root = ActiveRoot::Installed {
             id,
@@ -436,7 +342,6 @@ impl RuneShellState {
         let installation = NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
         let Prepared { render, client } =
             super::luau_root::prepare(self, root, installation)?;
-        self.unmount_packaged_default_children();
         self.revoke_secret_entry();
         self.window_root = ActiveRoot::Installed {
             id,
@@ -457,8 +362,6 @@ impl RuneShellState {
         choice: &Choice,
     ) -> Result<(), Error> {
         let root = catalog.resolve(choice, self)?;
-        self.retire_release_project_pages();
-        self.unmount_packaged_default_children();
         self.revoke_secret_entry();
         if matches!(root, ActiveRoot::Installed { .. }) {
             self.packaged_root_recovery = false;

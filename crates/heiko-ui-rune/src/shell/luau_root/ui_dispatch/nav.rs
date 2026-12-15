@@ -35,13 +35,10 @@ use crate::{
         plugin_roles,
     },
     plugins::{contributions_by, link_to_route},
-    shell::{
-        client_page::PageEntry,
-        luau_root::{
-            canonical_digest as digest,
-            phone_layout,
-            plugin_helpers::catalog_plugin_data_raw,
-        },
+    shell::luau_root::{
+        canonical_digest as digest,
+        phone_layout,
+        plugin_helpers::catalog_plugin_data_raw,
     },
     state::{RunSummary, inbox_plugin_resolution_id},
 };
@@ -399,7 +396,6 @@ fn apply_history_open(
 enum SidebarTarget {
     Shell(ShellRoute),
     Workspace(Route),
-    Listed(PageEntry),
     Run { id: String, grouped: bool },
     Search,
     Project(String),
@@ -419,9 +415,8 @@ fn apply_sidebar(
     }
     let project = state.with_workspace(|ws| ws.active_project_id());
     let project_str = project.as_ref().map(|p| p.as_str());
-    let pages = state.client_page_entries();
     let Some(target) =
-        resolve_sidebar_target(state, project_str, &pages, compact, row_id)
+        resolve_sidebar_target(state, project_str, compact, row_id)
     else {
         return;
     };
@@ -433,9 +428,6 @@ fn apply_sidebar(
             state.apply(ShellAction::Navigate(route));
         }
         SidebarTarget::Workspace(route) => state.navigate_workspace(route),
-        SidebarTarget::Listed(entry) => {
-            let _ = state.open_listed_client_page(entry);
-        }
         SidebarTarget::Run { id, .. } if toggle => {
             state.apply(ShellAction::ToggleRunTree(id));
         }
@@ -452,7 +444,6 @@ fn apply_sidebar(
 fn resolve_sidebar_target(
     state: &RuneShellState,
     project: Option<&str>,
-    pages: &[PageEntry],
     compact: bool,
     row_id: &str,
 ) -> Option<SidebarTarget> {
@@ -562,12 +553,6 @@ fn resolve_sidebar_target(
                     return Some(SidebarTarget::Workspace(target));
                 }
             }
-        }
-    }
-
-    for entry in pages {
-        if address_id("nav-client-page", &entry.address) == row_id {
-            return Some(SidebarTarget::Listed(entry.clone()));
         }
     }
 

@@ -43,9 +43,9 @@ use crate::{
     RuneShellState,
     ShellAction,
     ShellRoute,
+    composer::composer_mode,
     machines::ComposerPopover,
     plugins::{self, contributions_by},
-    shell::client_children::composer_mode,
     state::{SLASH_COMMANDS, SteeringDelivery},
 };
 
@@ -736,9 +736,7 @@ fn apply_composer_submit(
     draft_version: &str,
     is_send: bool,
 ) {
-    if state.composer_override_unavailable()
-        || state.remote_connection() == Some(false)
-        || ime_or_menu_owns_enter(state)
+    if state.remote_connection() == Some(false) || ime_or_menu_owns_enter(state)
     {
         return;
     }

@@ -9,7 +9,7 @@ use heiko_ui_state::{
     catalog::Repo,
     client_navigation::NavigationSnapshot,
     pairing::{PairStep, Progress as PairProgress},
-    route::{PROJECT_PARAM, Route},
+    route::Route,
     setup::{CloneState, ReposState, SetupStep, Stage},
     view::{Item, Origin, RunStatus, RunView},
     workspace::{
@@ -789,7 +789,7 @@ fn capture_repository_add(
 fn capture_settings(
     state: &RuneShellState,
     route: &Route,
-    project: Option<&str>,
+    _project: Option<&str>,
 ) -> Option<Value> {
     let Route::Plugin {
         plugin,
@@ -799,19 +799,11 @@ fn capture_settings(
     else {
         return None;
     };
-    let pages = state.client_page_entries_for(project);
-    let entry = pages.iter().find(|entry| {
-        entry.address.package.as_str() == plugin
-            && entry.address.page.as_str() == page
-    });
-    let is_client_page =
-        entry.is_some() || state.declares_client_page(plugin, page);
     let is_settings = page == "settings"
         || (plugin == "heiko-luau-plugins"
             && page == "luau-plugins"
             && params.contains_key(ENTRY)
             && params.get("page").is_none_or(|page| page == "settings"));
-    let expected_project = params.get(PROJECT_PARAM).map(String::as_str);
 
     let panel = |title: String,
                  framed: bool,
@@ -829,19 +821,6 @@ fn capture_settings(
         Value::Object(obj)
     };
 
-    if is_client_page {
-        if expected_project.is_none_or(|expected| Some(expected) == project)
-            && let Some(entry) = entry
-        {
-            return Some(panel(entry.title.clone(), false, Some("page"), None));
-        }
-        return Some(panel(
-            plugin.clone(),
-            true,
-            None,
-            Some("This project page is unavailable.".into()),
-        ));
-    }
     if state.remote_connection().is_some() {
         return Some(panel(
             page.clone(),

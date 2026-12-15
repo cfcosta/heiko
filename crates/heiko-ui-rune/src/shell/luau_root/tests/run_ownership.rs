@@ -14,7 +14,6 @@ use heiko_ui_client::{
     },
     outputs_destination::{Connection, SaveRowStatus},
 };
-use heiko_ui_client_luau::bundle::Approval;
 use heiko_ui_plugin::{PluginValue, ProjectId, RepoId};
 use heiko_ui_state::{
     catalog::{Catalog, Project, Repo},
@@ -38,17 +37,6 @@ use crate::shell::root::{Catalog as Roots, Choice};
 
 const LEGACY_BODY_PROHIBITION: &str =
     "inbox, new run, and run routes cannot fall back to the legacy body";
-
-const CUSTOM_COMPOSER_SOURCE: &str = r#"
-local ui = require("heiko").ui
-return ui.replace.composer({
-    id = "composer",
-    render = function(props, base)
-        local spacing = if props.compact or props.mode == "preview" then "small" else "normal"
-        return ui.style(ui.stack({ base }), { spacing = spacing })
-    end,
-})
-"#;
 
 fn seeded_run_state(width: f32, height: f32, phone: bool) -> RuneShellState {
     let mut state = workspace(width);
@@ -188,33 +176,11 @@ fn client_run_ownership_dual_root_inbox_new_run_and_run_reject_legacy_body() {
 }
 
 #[test]
-fn client_run_ownership_shared_composer_owner_single_dispatch_and_draft_isolation()
- {
+fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
     let mut roots = Roots::default();
     let installed = register_default_root(&mut roots);
 
     let mut state = seeded_run_state(1280.0, 800.0, false);
-    let custom_owner = ClientContribution {
-        api: ApiVersion::V1,
-        package: PackageId::new("custom-run-composer"),
-        contribution: ContributionId::new("composer"),
-    };
-    let archive =
-        verified_bundle("custom-run-composer", CUSTOM_COMPOSER_SOURCE);
-    let pins = BTreeMap::new();
-    state
-        .mount_client_child_package(
-            &archive,
-            &Approval {
-                package: &archive.metadata().package,
-                digest: archive.digest(),
-                pins: &pins,
-            },
-        )
-        .expect("mount custom ui.replace.composer child");
-    state
-        .set_client_composer_override(Some(custom_owner.clone()))
-        .expect("select custom ui.replace.composer child");
     state.navigate_workspace(Route::Run(RunId("run-b".into())));
     state.take_workspace_events();
 
@@ -224,15 +190,9 @@ fn client_run_ownership_shared_composer_owner_single_dispatch_and_draft_isolatio
         &roots,
         &Choice::Installed(installed),
     )
-    .expect("mount installed default root with custom composer");
+    .expect("mount installed default root");
     runner.settle();
 
-    // User ui.replace.composer child owns the shared composer without a hidden
-    // legacy body behind it.
-    assert_eq!(
-        runner.state().active_composer_owner(),
-        Some(custom_owner.clone())
-    );
     assert_no_legacy_body(&runner);
 
     // Type draft on run-b, resize desktop -> phone -> desktop, and submit once.
@@ -243,10 +203,6 @@ fn client_run_ownership_shared_composer_owner_single_dispatch_and_draft_isolatio
     runner.resize(390.0, 844.0);
     runner.settle();
     assert_eq!(runner.state().composer_text(), "Steer run B once");
-    assert_eq!(
-        runner.state().active_composer_owner(),
-        Some(custom_owner.clone())
-    );
 
     runner.resize(1280.0, 800.0);
     runner.settle();
@@ -289,12 +245,10 @@ fn client_run_ownership_shared_composer_owner_single_dispatch_and_draft_isolatio
         "1 submit on Run must emit exactly 1 Say targeting run-b"
     );
 
-    // Switch to NewRun: composer child owner stays active and Enter emits
-    // exactly 1 NewRun.
+    // Switch to NewRun: Enter emits exactly 1 NewRun.
     runner.state_mut().navigate_workspace(Route::NewRun);
     runner.invalidate();
     runner.settle();
-    assert_eq!(runner.state().active_composer_owner(), Some(custom_owner));
     runner
         .state_mut()
         .set_composer_text("Launch from shared composer");

@@ -74,7 +74,6 @@ fn snapshot(runner: &RuneScreenRunner) -> Input {
         &PackageId::new("mcp-summary"),
         None,
     )
-    .0
 }
 
 #[test]

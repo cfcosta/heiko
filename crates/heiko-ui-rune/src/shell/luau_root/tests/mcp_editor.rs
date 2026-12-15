@@ -93,7 +93,6 @@ fn snapshot_props(runner: &RuneScreenRunner) -> String {
         &PackageId::new("heiko-default-root"),
         None,
     )
-    .0
     .props()
     .to_string()
 }

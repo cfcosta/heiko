@@ -51,7 +51,7 @@ use heiko_ui_rune::{
     ShellLayout,
     ShellRoute,
     handle_key,
-    shell::client_page::{
+    shell::issue_form::{
         CommandAuthority,
         CommandKey,
         CommandReport,
@@ -515,8 +515,7 @@ impl LiveBridge {
         }
         let mut changed = false;
         while let Ok((key, report)) = self.client_reports_rx.try_recv() {
-            changed |= state.report_issue_form_command(&key, &report)
-                || state.report_client_command(&key, report);
+            changed |= state.report_issue_form_command(&key, &report);
         }
         changed
     }
@@ -573,8 +572,7 @@ impl LiveBridge {
             self.installed_reads_rx.try_recv()
         {
             if number == self.installed_read_generation {
-                changed |= state.apply_issue_form_read(mount, &state_of_read)
-                    || state.apply_desktop_client_read(mount, &state_of_read);
+                changed |= state.apply_issue_form_read(mount, &state_of_read);
             }
         }
         changed

@@ -3401,6 +3401,7 @@ dependencies = [
  "mlua",
  "serde",
  "serde_json",
+ "tantivy",
  "tempfile",
  "tokio",
  "tokio-util",

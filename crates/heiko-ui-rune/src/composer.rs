@@ -7,7 +7,11 @@ use heiko_ui_kit_rune::{
     theme::{Theme, Type, control, radius, size, sp, text_style},
 };
 use heiko_ui_plugin::points::{self, AtProject, AtRun};
-use heiko_ui_state::{route::Route, view::Ending};
+use heiko_ui_state::{
+    route::Route,
+    view::{Ending, RunView},
+    workspace::headless::HeadlessWorkspace,
+};
 use rune::{
     Cursor,
     El,
@@ -137,6 +141,34 @@ pub(crate) fn draw_inbox_reply(
     )
 }
 
+pub(crate) fn composer_mode(
+    workspace: &HeadlessWorkspace,
+    run: Option<&RunView>,
+) -> Option<heiko_ui_client::composer::Mode> {
+    match workspace.route() {
+        Route::NewRun if workspace.active_project_id().is_some() => {
+            Some(heiko_ui_client::composer::Mode::NewRun)
+        }
+        Route::Run(_) if run.is_some_and(|run| run.ending.is_none()) => {
+            Some(heiko_ui_client::composer::Mode::Run)
+        }
+        Route::Inbox { done: false, .. } => {
+            let target = workspace.composer_target_run()?;
+            workspace
+                .synced
+                .runs
+                .iter()
+                .any(|entry| {
+                    entry.id == target
+                        && entry.ending.is_none()
+                        && workspace.run_in_active_project(entry)
+                })
+                .then_some(heiko_ui_client::composer::Mode::Preview)
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn draw_scoped_composer(
     state: &RuneShellState,
     layout: ShellLayout,
@@ -144,10 +176,7 @@ pub(crate) fn draw_scoped_composer(
     permits: ComposerAuthority,
 ) -> Option<El> {
     let mode = state.with_workspace(|workspace| {
-        crate::shell::client_children::composer_mode(
-            workspace,
-            workspace.selected_client_run().run(),
-        )
+        composer_mode(workspace, workspace.selected_client_run().run())
     })?;
     let (verb, placeholder, look) = match mode {
         heiko_ui_client::composer::Mode::NewRun => {
@@ -607,39 +636,15 @@ fn draw_composer(
         container = container.child(picker);
     }
 
-    let field = if wrap_field {
-        let base_permits = permits.clone();
-        let submit_from_field = submit.clone();
-        s.wrap_composer_field(layout, mode, |authority| {
-            let combined: Option<ComposerAuthority> =
-                match (&base_permits, authority) {
-                    (Some(outer), Some(inner)) => {
-                        let outer = Rc::clone(outer);
-                        Some(Rc::new(move |state| outer(state) && inner(state)))
-                    }
-                    (Some(outer), None) => Some(Rc::clone(outer)),
-                    (None, Some(inner)) => Some(inner),
-                    (None, None) => None,
-                };
-            draw_composer_field(
-                s,
-                is_new,
-                placeholder,
-                t,
-                combined,
-                submit_from_field.clone(),
-            )
-        })
-    } else {
-        draw_composer_field(
-            s,
-            is_new,
-            placeholder,
-            t,
-            permits.clone(),
-            submit.clone(),
-        )
-    };
+    let _ = (wrap_field, mode);
+    let field = draw_composer_field(
+        s,
+        is_new,
+        placeholder,
+        t,
+        permits.clone(),
+        submit.clone(),
+    );
 
     let draft_key = s.active_draft_key();
     let draft_attachments = draft_key
@@ -807,9 +812,7 @@ fn draw_composer(
     .focusable(true)
     .motion(tok::motion::SNAPPY)
     .on_press(move |state: &mut RuneShellState| {
-        if !state.composer_override_unavailable()
-            && may_submit.as_ref().is_none_or(|allows| allows(state))
-        {
+        if may_submit.as_ref().is_none_or(|allows| allows(state)) {
             state.apply(ShellAction::SubmitPrompt);
         }
     });
@@ -831,16 +834,14 @@ fn draw_composer(
             pieces::btn(label, BtnKind::Secondary, BtnSize::Base, t)
                 .focusable(true)
                 .on_press(move |state: &mut RuneShellState| {
-                    if !state.composer_override_unavailable()
-                        && permits.as_ref().is_none_or(|allows| allows(state))
-                    {
+                    if permits.as_ref().is_none_or(|allows| allows(state)) {
                         state.apply(ShellAction::SaveForLater)
                     }
                 })
         };
         actions.push(save_button.key("composer-save-later"));
     }
-    if submit.is_none() && !s.composer_override_unavailable() {
+    if submit.is_none() {
         actions.push(submit_btn);
     }
 

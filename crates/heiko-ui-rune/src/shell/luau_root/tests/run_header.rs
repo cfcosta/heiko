@@ -1,5 +1,4 @@
 use heiko_agent::event::StopReason;
-use heiko_ui_client_luau::bundle::Approval;
 use heiko_ui_state::{
     pull_request::{PrCommit, PrState, PullRequest},
     view::{Item, Origin, RunStatus},
@@ -18,35 +17,6 @@ return ui.root { id = "window", render = function(window, nav, _, children)
     return ui.stack({})
 end }
 "#;
-
-const STATUS_PROVIDER: &str = r#"
-local ui = require("heiko").ui
-return ui.contributions({
-    ui.run_status {
-        id = "optional-status",
-        render = function(run)
-            if run.issue == "broken-status" then
-                error("optional status exploded")
-            end
-            return ui.status_line("CI green", run.issue or "clean")
-        end,
-    },
-})
-"#;
-
-fn mount_status_provider(state: &mut RuneShellState, package: &str) {
-    let archive = verified_bundle(package, STATUS_PROVIDER);
-    state
-        .mount_client_child_package(
-            &archive,
-            &Approval {
-                package: &archive.metadata().package,
-                digest: archive.digest(),
-                pins: &BTreeMap::new(),
-            },
-        )
-        .unwrap();
-}
 
 fn install_run_header_root(state: &mut RuneShellState) {
     install_default_root_with(state, ROOT, &["run-header"]);
@@ -288,10 +258,8 @@ fn client_run_header_updates_title_review_and_isolates_unrelated_runs() {
 }
 
 #[test]
-fn client_run_header_rejects_stale_review_and_preserves_back_on_missing_or_broken_status()
- {
+fn client_run_header_rejects_stale_review_and_preserves_back_on_missing_run() {
     let mut state = seeded_state();
-    mount_status_provider(&mut state, "status-ext");
     state.update_workspace(|ws| {
         let run = ws
             .synced
@@ -316,7 +284,6 @@ fn client_run_header_rejects_stale_review_and_preserves_back_on_missing_or_broke
 
     let mut runner = RuneScreenRunner::new(state, (1280.0, 844.0));
     assert!(has_text(&runner, "Forked from turn 4"));
-    assert!(has_text(&runner, "CI green"));
     assert!(has_text(&runner, "Push"));
     let stale_review = review_handle(&runner);
 
@@ -349,36 +316,6 @@ fn client_run_header_rejects_stale_review_and_preserves_back_on_missing_or_broke
     ));
     let back_key = button(&runner, "Back").key.unwrap();
     runner.click(&back_key).unwrap();
-    assert_eq!(route(runner.state()), Route::inbox());
-
-    // Broken optional status contribution isolates failure while keeping header and Back usable.
-    let mut broken = RunView::new(
-        RunId("run-broken".into()),
-        "Broken status run",
-        "coder",
-        "model",
-    )
-    .in_project("work", "work");
-    broken.issue = Some("broken-status".into());
-    broken.status = RunStatus::Finished(StopReason::Stop);
-    runner
-        .state_mut()
-        .apply_host_update(&HostUpdate::Run(Box::new(broken)), 10);
-    runner
-        .state_mut()
-        .navigate_workspace(Route::Run(RunId("run-broken".into())));
-    runner.invalidate();
-    runner.settle();
-
-    assert!(has_text(&runner, "Broken status run"));
-    assert!(has_text(&runner, "Push"));
-    assert!(runner.elements().iter().any(|el| {
-        el.text.as_deref().is_some_and(|message| {
-            message.contains("status-ext") && message.contains("(View)")
-        })
-    }));
-    // Back navigation still works even with a broken optional status contribution.
-    runner.state_mut().apply(crate::ShellAction::GoBack);
     assert_eq!(route(runner.state()), Route::inbox());
 }
 

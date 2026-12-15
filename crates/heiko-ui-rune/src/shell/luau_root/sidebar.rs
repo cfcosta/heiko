@@ -18,7 +18,6 @@ use super::canonical_digest as digest;
 use crate::{
     RuneShellState,
     plugins::{contributions_by, link_to_route},
-    shell::client_page::PageEntry,
     state::{RunSummary, ShellAction, ShellRoute},
 };
 
@@ -31,7 +30,6 @@ pub(super) const PICKER: &str = "native/project-picker";
 pub(super) enum Target {
     Shell(ShellRoute),
     Workspace(Route),
-    Listed(PageEntry),
     Run { id: String, grouped: bool },
     Search,
     Project(String),
@@ -42,9 +40,6 @@ impl Target {
         match self {
             Self::Shell(route) => state.apply(ShellAction::Navigate(route)),
             Self::Workspace(route) => state.navigate_workspace(route),
-            Self::Listed(entry) => {
-                let _ = state.open_listed_client_page(entry);
-            }
             Self::Run { id, .. } if toggle => {
                 state.apply(ShellAction::ToggleRunTree(id));
             }
@@ -77,7 +72,6 @@ impl Index {
     pub(super) fn capture(
         state: &RuneShellState,
         project: Option<&str>,
-        pages: &[PageEntry],
         compact: bool,
     ) -> Self {
         let mut index = Self::empty();
@@ -195,19 +189,6 @@ impl Index {
                 }
             }
         }
-        for entry in pages {
-            let selected = matches!(&route, Route::Plugin { plugin, page, params }
-                if plugin == entry.address.package.as_str() && page == entry.address.page.as_str()
-                    && params == &entry.address.params);
-            index.link(
-                &address_id("nav-client-page", &entry.address),
-                &entry.title,
-                None,
-                selected,
-                Target::Listed(entry.clone()),
-            );
-        }
-
         index.footer_shell(
             state,
             "nav-plugins",
@@ -275,7 +256,6 @@ impl Index {
         state: &RuneShellState,
         kind: ListKind,
         project: Option<&str>,
-        pages: &[PageEntry],
     ) -> Self {
         let mut index = Self::empty();
         match kind {
@@ -286,18 +266,13 @@ impl Index {
                     }
                 }
             }
-            ListKind::More => index.more_links(state, project, pages),
+            ListKind::More => index.more_links(state, project),
         }
         index.finish(kind.key(), project);
         index
     }
 
-    fn more_links(
-        &mut self,
-        state: &RuneShellState,
-        project: Option<&str>,
-        pages: &[PageEntry],
-    ) {
+    fn more_links(&mut self, state: &RuneShellState, project: Option<&str>) {
         for (label, route) in [
             ("Active work", Route::Active),
             ("Workspace", Route::Workspace),
@@ -311,16 +286,6 @@ impl Index {
                 label,
                 None,
                 Target::Workspace(route),
-            );
-        }
-        for entry in pages {
-            self.more_link(
-                ClientRoute::Plugin {
-                    address: entry.address.clone(),
-                },
-                &entry.title,
-                None,
-                Target::Listed(entry.clone()),
             );
         }
         if let Some(project) = project {
@@ -370,15 +335,7 @@ impl Index {
             .rows
             .iter()
             .chain(self.footer_rows.iter())
-            .map(|(row, target)| {
-                let install = match target {
-                    Some(Target::Listed(entry)) => {
-                        Some(format!("{:?}", entry.mount))
-                    }
-                    _ => None,
-                };
-                (&row.id, install)
-            })
+            .map(|(row, _)| (&row.id, None::<String>))
             .collect();
         self.revision = digest((source, project, identity));
     }

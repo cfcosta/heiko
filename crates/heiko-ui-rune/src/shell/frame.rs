@@ -640,7 +640,7 @@ return ui.root {{
     id = "root",
     render = function(_, nav, _, children)
         local nav = ui.button("Open run", nav.run("r-71"), "alternate-nav")
-        local composer = children.composer or ui.stack({{}})
+        local composer = children["native/run-footer"] or children["native/new-run-composer"] or ui.stack({{}})
         return ui.stack({order})
     end,
 }}

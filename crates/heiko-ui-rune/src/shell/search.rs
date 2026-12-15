@@ -15,7 +15,7 @@ use heiko_ui_plugin::points::{self, AtApp, AtProject};
 use heiko_ui_state::route::{IssuesView, Route};
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, edit_access, text_input};
 
-use super::{client_page, luau_root::Live};
+use super::luau_root::Live;
 use crate::{
     plugins::{contributions_by, link_to_route},
     state::{RuneShellState, ShellAction, ShellLayout, ShellRoute},
@@ -25,7 +25,6 @@ use crate::{
 pub(super) enum SearchTarget {
     Shell(ShellRoute),
     Workspace(Route),
-    ClientPage(client_page::PageEntry),
     Project(String),
     Repository(heiko_ui_plugin::RepoId),
 }
@@ -35,9 +34,6 @@ impl SearchTarget {
         match self {
             Self::Shell(route) => state.apply(ShellAction::Navigate(route)),
             Self::Workspace(route) => state.navigate_workspace(route),
-            Self::ClientPage(entry) => {
-                let _ = state.open_listed_client_page(entry);
-            }
             Self::Project(id) => {
                 state.apply(ShellAction::SelectProject(id));
                 state.apply(ShellAction::CloseSearch);
@@ -100,9 +96,6 @@ impl Snapshot {
                             "{:?}",
                             heiko_ui_client::route::Route::from(route)
                         )
-                    }
-                    SearchTarget::ClientPage(page) => {
-                        format!("{:?}/{:?}", page.address, page.mount)
                     }
                     target => format!("{target:?}"),
                 };
@@ -369,16 +362,6 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
                     SearchTarget::Workspace(link_to_route(s, plugin, entry.to)),
                 );
             }
-        }
-    }
-
-    for entry in s.client_page_entries() {
-        if matches(&entry.title) || matches(entry.address.package.as_str()) {
-            push_result(
-                entry.title.clone(),
-                entry.address.package.as_str(),
-                SearchTarget::ClientPage(entry.clone()),
-            );
         }
     }
 

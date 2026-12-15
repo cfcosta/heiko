@@ -32,7 +32,7 @@ use heiko_ui_rune::{
     RuneShellState,
     shell::{
         IssueFormConnection,
-        client_page::{CommandReport, Submission},
+        issue_form::{CommandReport, Submission},
     },
 };
 use heiko_ui_state::{

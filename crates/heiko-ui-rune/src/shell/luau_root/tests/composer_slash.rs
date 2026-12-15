@@ -1,13 +1,4 @@
-use std::collections::BTreeMap;
-
-use heiko_ui_client::{
-    ApiVersion,
-    ClientContribution,
-    ContributionId,
-    PackageId,
-    composer_slash::{Action, CommandOwner},
-};
-use heiko_ui_client_luau::bundle::Approval;
+use heiko_ui_client::composer_slash::{Action, CommandOwner};
 use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
     registry::CommandInfo,
@@ -38,42 +29,8 @@ return ui.root { id = "window", render = function(_, _, _, children)
 end }
 "#;
 
-const BASELINE_COMPOSER: &str = r#"
-local ui = require("heiko").ui
-return ui.replace.composer({
-    id = "composer",
-    render = function(props, base)
-        local spacing = if props.compact or props.mode == "preview" then "small" else "normal"
-        return ui.style(ui.stack({ base }), { spacing = spacing })
-    end,
-})
-"#;
-
-fn default_composer_identity() -> ClientContribution {
-    ClientContribution {
-        api: ApiVersion::V1,
-        package: PackageId::new("heiko-default-root"),
-        contribution: ContributionId::new("composer"),
-    }
-}
-
 fn install_composer_root(state: &mut RuneShellState) {
     install_default_root_with(state, COMPOSER_SLASH_ROOT, &[]);
-    let archive = verified_bundle(DEFAULT_ROOT_PACKAGE, BASELINE_COMPOSER);
-    let pins = BTreeMap::new();
-    state
-        .mount_client_child_package(
-            &archive,
-            &Approval {
-                package: &archive.metadata().package,
-                digest: archive.digest(),
-                pins: &pins,
-            },
-        )
-        .unwrap();
-    state
-        .set_client_composer_override(Some(default_composer_identity()))
-        .unwrap();
 }
 
 fn key_event(key: Key) -> KeyEvent {
@@ -99,11 +56,6 @@ fn client_composer_slash_unicode_draft_preserved_across_escape_tap_away_and_proj
     install_composer_root(&mut state);
     state.navigate_workspace(Route::NewRun);
     let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
-
-    assert_eq!(
-        runner.state().active_composer_owner(),
-        Some(default_composer_identity())
-    );
 
     let unicode_draft = "keep café 並行";
     runner.click("composer-input").unwrap();

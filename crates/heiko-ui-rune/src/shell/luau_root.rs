@@ -15,14 +15,10 @@ use heiko_ui_client::{
     binding::{Handle, LocalControl, MountId, Owner, Registry},
     phone_navigation::{DRAWER, List as PhoneList, ListKind},
     plan::{NodeKey, VirtualList, VirtualViewport},
-    points::Point,
     project_picker::{Action as PickerAction, Phase as PickerPhase},
     search as search_contract,
 };
-use heiko_ui_client_luau::{
-    root::{Frame, Root},
-    status::RunStatus,
-};
+use heiko_ui_client_luau::root::{Frame, Root};
 use heiko_ui_data::theme::Palette;
 use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
@@ -37,9 +33,7 @@ use rune::{El, Key, Tx, col, edit_access, row, text, text_input};
 
 use super::{
     ContentFrame,
-    client_children::{Children, Slot, StatusCache, StatusInput},
     client_fields::{self, Context, Control, Mounted},
-    client_page::{PageEntry, ReleasePages},
     navigation::KnownPages,
     project_picker,
     root::{ActiveRoot, Prepared, Render},
@@ -368,17 +362,6 @@ pub(crate) fn reconcile_account_slices(state: &mut RuneShellState) {
     }
 }
 
-#[cfg(test)]
-pub(super) fn status_renders(state: &RuneShellState) -> usize {
-    let ActiveRoot::Installed {
-        client: Some(live), ..
-    } = &state.window_root
-    else {
-        panic!("expected an installed Luau root");
-    };
-    live.lock().unwrap().status_cache.renders()
-}
-
 pub(super) fn prepare(
     state: &RuneShellState,
     root: Root,
@@ -386,7 +369,7 @@ pub(super) fn prepare(
 ) -> Result<Prepared, String> {
     let mut live = Live::new(root, installation);
     live.attach_account_trackers(state);
-    let (input, _) = Input::capture(
+    let input = Input::capture(
         state,
         state.window_size,
         Some((live.root.identity(), installation)),
@@ -402,15 +385,12 @@ pub(super) fn prepare_verified_from_collection(
     collection: heiko_ui_client_luau::contributions::Collection,
     identity: &heiko_ui_client::ClientContribution,
     installation: u64,
-    children: &Children,
 ) -> Result<Prepared, String> {
     let (declared, renderer) = prepare_release_from_collection(
         state,
         collection,
         &identity.package,
         installation,
-        children,
-        None,
     )?;
     if declared != *identity {
         return Err(
@@ -425,18 +405,8 @@ pub(super) fn prepare_release_from_collection(
     collection: heiko_ui_client_luau::contributions::Collection,
     package: &PackageId,
     installation: u64,
-    children: &Children,
-    pages: Option<&ReleasePages>,
 ) -> Result<(heiko_ui_client::ClientContribution, Prepared), String> {
-    let (input, _) = Input::capture_with_children(
-        state,
-        state.window_size,
-        None,
-        package,
-        children,
-        pages,
-        None,
-    );
+    let input = Input::capture(state, state.window_size, None, package, None);
     let native = input
         .native_diff
         .as_ref()
@@ -644,8 +614,6 @@ struct Input {
     issue_form: Option<heiko_ui_client::issue_form::View>,
     secret_entry: Option<heiko_ui_client::secret_entry::Offer>,
     native_diff: Option<native_diff::Projection>,
-    project_pages: Vec<PageEntry>,
-    public_slots: Vec<Slot>,
     viewport: (f32, f32),
     fields: Option<Context>,
     ui_state: serde_json::Map<String, serde_json::Value>,
@@ -709,39 +677,12 @@ impl Input {
             Option<&str>,
             &BTreeMap<NodeKey, VirtualViewport>,
         )>,
-    ) -> (Self, Option<StatusInput>) {
+    ) -> Self {
         Self::capture_with_transcript(
             state,
             viewport,
             mounting,
             selected,
-            &state.public_children,
-            None,
-            navigation_viewports,
-            None,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn capture_with_children(
-        state: &RuneShellState,
-        viewport: (f32, f32),
-        mounting: Option<(&heiko_ui_client::ClientContribution, u64)>,
-        selected: &PackageId,
-        children: &Children,
-        staged_pages: Option<&ReleasePages>,
-        navigation_viewports: Option<(
-            Option<&str>,
-            &BTreeMap<NodeKey, VirtualViewport>,
-        )>,
-    ) -> (Self, Option<StatusInput>) {
-        Self::capture_with_transcript(
-            state,
-            viewport,
-            mounting,
-            selected,
-            children,
-            staged_pages,
             navigation_viewports,
             None,
         )
@@ -753,14 +694,12 @@ impl Input {
         viewport: (f32, f32),
         mounting: Option<(&heiko_ui_client::ClientContribution, u64)>,
         selected: &PackageId,
-        children: &Children,
-        staged_pages: Option<&ReleasePages>,
         navigation_viewports: Option<(
             Option<&str>,
             &BTreeMap<NodeKey, VirtualViewport>,
         )>,
         ctx: Option<CaptureContext<'_>>,
-    ) -> (Self, Option<StatusInput>) {
+    ) -> Self {
         let empty_tests = BTreeSet::new();
         let default_extract = workspace_extract::Tracker::default();
         let default_confirm = compare_forks::PendingDropConfirm::default();
@@ -810,10 +749,7 @@ impl Input {
             review_merge,
             review_open,
             active_work,
-            project_pages,
-            public_slots,
             fields,
-            status_input,
         ) = state.with_workspace(|workspace| {
             let navigation = workspace
                 .client_navigation(
@@ -864,34 +800,6 @@ impl Input {
                 selected_item_for_run,
             );
             let selected_run_id = selected_run.run().map(|run| run.id.clone());
-            let project = navigation.project.as_deref();
-            let pages = match staged_pages {
-                Some(staged) => {
-                    state.staged_release_page_entries(project, staged)
-                }
-                None => state.client_page_entries_for(project),
-            };
-            let public_slots = children.selected_for_run(
-                state,
-                selected,
-                workspace,
-                selected_run.run(),
-                &pages,
-            );
-            let status_input = selected_run
-                .run()
-                .filter(|_| {
-                    public_slots
-                        .iter()
-                        .any(|slot| slot.point == Point::RunStatus)
-                })
-                .map(|run| StatusInput {
-                    project: navigation.project.clone(),
-                    run: run.id.clone(),
-                    view: RunStatus {
-                        issue: run.issue.clone(),
-                    },
-                });
             let native_diff =
                 native_diff::Projection::capture(state, workspace);
             let review_status = review_status::ReviewStatus::capture(
@@ -924,10 +832,7 @@ impl Input {
                 review_merge,
                 review_open,
                 active_work,
-                pages,
-                public_slots,
                 fields,
-                status_input,
             )
         });
         let project = navigation.project.as_deref();
@@ -1032,19 +937,13 @@ impl Input {
         } else {
             sidebar::KEY
         };
-        let rows =
-            sidebar::Index::capture(state, project, &project_pages, compact)
-                .view(viewport_for(key));
+        let rows = sidebar::Index::capture(state, project, compact)
+            .view(viewport_for(key));
         let phone_list =
             ListKind::for_route(&navigation.route).map(|kind| PhoneList {
                 kind,
-                page: sidebar::Index::phone_body(
-                    state,
-                    kind,
-                    project,
-                    &project_pages,
-                )
-                .view(viewport_for(kind.key())),
+                page: sidebar::Index::phone_body(state, kind, project)
+                    .view(viewport_for(kind.key())),
             });
         let (sidebar, phone_drawer) = if compact {
             (None, Some(rows))
@@ -1080,15 +979,7 @@ impl Input {
             || agent_settings.is_some()
             || plugin_details.is_some();
         let settings = (!dedicated_plugin_route)
-            .then(|| {
-                settings::Page::capture(
-                    state,
-                    &route,
-                    project,
-                    &project_pages,
-                    &public_slots,
-                )
-            })
+            .then(|| settings::Page::capture(state, &route, project))
             .flatten();
         let repository_add = state.with_workspace(|ws| {
             repository_add::Entry::capture(
@@ -1151,9 +1042,8 @@ impl Input {
                 .map(|index| index.view(viewport_for(setup_repos::KEY)))
         });
         let ui_state = ui_state::capture(state, &navigation, viewport);
-        (
-            Self {
-                navigation,
+        Self {
+            navigation,
                 issues_graph,
                 issues_board,
                 beads_page,
@@ -1243,14 +1133,10 @@ impl Input {
                         .then(|| state.secret_entry_offer().cloned()).flatten()
                 }),
                 native_diff,
-                project_pages,
-                public_slots,
                 viewport,
                 fields,
                 ui_state,
-            },
-            status_input,
-        )
+            }
     }
 
     fn mounts(
@@ -1259,11 +1145,6 @@ impl Input {
         slot_mounts: &mut SliceMounts,
     ) -> BTreeMap<String, MountId> {
         let mut mounts = BTreeMap::new();
-        mounts.extend(
-            self.public_slots
-                .iter()
-                .map(|slot| (slot.name.clone(), slot.mount)),
-        );
         if let Some(native) = native {
             mounts.insert(native_diff::SLOT.into(), native.id);
         }
@@ -1379,9 +1260,9 @@ impl Input {
         let (width, height) = self.viewport;
         let mut props = serde_json::json!({
             "navigation": self.navigation,
-            "project_pages": self.project_pages,
+            "project_pages": [],
             "project_picker": self.project_picker,
-            "slots": self.public_slots,
+            "slots": [],
             "viewport": { "width": width, "height": height },
             "state": self.ui_state,
         });
@@ -1466,7 +1347,6 @@ pub(crate) struct Live {
     review_selected_repo: Option<(heiko_agent::tool::RunId, String)>,
     history_selected: Option<(Option<String>, String)>,
     rendered: Option<Rendered>,
-    status_cache: StatusCache,
     failure: Option<String>,
     registry: Registry<Target>,
     dispatcher: Dispatcher,
@@ -1494,7 +1374,6 @@ struct Rendered {
     overlays: overlays::Stack,
     shortcuts: Vec<ShortcutBinding>,
     children: BTreeMap<MountId, Arc<()>>,
-    public_children: BTreeMap<MountId, Slot>,
     viewport_epoch: Arc<()>,
 }
 
@@ -1542,7 +1421,6 @@ impl Live {
             review_selected_repo: None,
             history_selected: None,
             rendered: None,
-            status_cache: StatusCache::default(),
             failure: None,
             registry: Registry::default(),
             dispatcher: Dispatcher::default(),
@@ -1669,20 +1547,18 @@ impl Live {
                 outputs_read_state: Some(&current.outputs_read_state),
                 expanded_plugin_tests: &current.expanded_plugin_tests,
             };
-            let (input, status_input) = Input::capture_with_transcript(
+            let input = Input::capture_with_transcript(
                 state,
                 frame.viewport,
                 Some((current.root.identity(), current.installation)),
                 &current.root.identity().package,
-                &state.public_children,
-                None,
                 current.input.as_ref().map(|input| {
                     (input.navigation.project.as_deref(), &current.viewports)
                 }),
                 Some(ctx),
             );
             let _ = current.refresh(state, input);
-            current.draw(state, frame, &live, status_input.as_ref())
+            current.draw(state, frame, &live)
         })
     }
 
@@ -1772,7 +1648,6 @@ impl Live {
         self.clear_ephemeral_plugins();
         self.mounts.clear_ephemeral();
         self.model_accounts.clear();
-        self.status_cache.clear();
         self.native_diff = None;
         self.viewports.clear();
         if let Some(current) = self.rendered.take() {
@@ -2075,24 +1950,6 @@ impl Live {
                 ));
             }
         }
-        let public_children = input
-            .public_slots
-            .iter()
-            .filter(|slot| {
-                frame.children.values().any(|mount| *mount == slot.mount)
-            })
-            .map(|slot| (slot.mount, slot.clone()))
-            .collect::<BTreeMap<_, _>>();
-        if frame.body.is_some()
-            && public_children.values().any(|slot| {
-                matches!(slot.point, Point::Composer | Point::ProjectPage)
-            })
-        {
-            return Err(format!(
-                "{} · the legacy body already contains this slot",
-                self.root.validation_summary()
-            ));
-        }
         if input.pair_flow.is_some()
             && !self
                 .mounts
@@ -2204,7 +2061,6 @@ impl Live {
                 (*mount, placement)
             })
             .collect();
-        self.status_cache.retain(&public_children);
         let mut lists = frame.plan.virtual_lists();
         for overlay in frame.overlays.values() {
             lists.extend(overlay.plan.virtual_lists());
@@ -2233,7 +2089,6 @@ impl Live {
             overlays: self.overlays.clone(),
             shortcuts,
             children,
-            public_children,
             viewport_epoch: Arc::new(()),
         });
         Ok(())
@@ -2244,7 +2099,6 @@ impl Live {
         state: &RuneShellState,
         frame: ContentFrame<'_>,
         live: &Arc<Mutex<Self>>,
-        status_input: Option<&StatusInput>,
     ) -> El {
         let Some(current) = &self.rendered else {
             return self.draw_recovery(frame.theme, live);
@@ -2460,7 +2314,7 @@ impl Live {
                     None
                 } else {
                     let mount = current.frame.children.get(&token)?;
-                    let placement = current.children.get(mount)?;
+                    let _placement = current.children.get(mount)?;
                     let input = self.input.as_ref();
                     if let Some(slot) = self.mounts.native.slot_of(*mount) {
                         macro_rules! draw_input_slot {
@@ -2772,16 +2626,6 @@ impl Live {
                         let projection =
                             self.input.as_ref()?.native_diff.as_ref()?;
                         return Some(native.render(projection, frame.theme));
-                    }
-                    if let Some(slot) = current.public_children.get(mount) {
-                        return Some(state.draw_public_child(
-                            slot,
-                            self.installation,
-                            placement,
-                            &child_frame,
-                            status_input,
-                            &self.status_cache,
-                        ));
                     }
                     None
                 }
@@ -3832,14 +3676,13 @@ impl Live {
                     )
                 });
                 let project = project.as_ref().map(|project| project.as_str());
-                let pages = state.client_page_entries();
                 let index = if matches!(effect, Effect::PhoneList(_)) {
                     let Some(kind) = ListKind::for_route(&route)
                         .filter(|_| current.overlays.top().is_none())
                     else {
                         return;
                     };
-                    sidebar::Index::phone_body(state, kind, project, &pages)
+                    sidebar::Index::phone_body(state, kind, project)
                 } else {
                     let was_compact = self
                         .input
@@ -3854,7 +3697,7 @@ impl Live {
                     {
                         return;
                     }
-                    sidebar::Index::capture(state, project, &pages, compact)
+                    sidebar::Index::capture(state, project, compact)
                 };
                 if let Some((target, toggle)) = index.resolve(binding)
                     && self.activate_direct(&owner, &event, &effect)
@@ -4063,11 +3906,7 @@ impl Live {
         }) {
             return;
         }
-        let pages = state
-            .client_page_entries()
-            .into_iter()
-            .map(|entry| (entry.address.package, entry.address.page))
-            .collect::<KnownPages>();
+        let pages = KnownPages::new();
         let _ = state.activate_navigation(
             &mut self.dispatcher,
             &self.registry,
@@ -5003,7 +4842,7 @@ end }
             Live::new(Root::load(program, "client".into()).unwrap(), 9001);
         old.refresh(
             &state,
-            Input::capture(&state, (390.0, 844.0), None, &id.package, None).0,
+            Input::capture(&state, (390.0, 844.0), None, &id.package, None),
         )
         .unwrap();
         let rendered = old.rendered.as_ref().unwrap();

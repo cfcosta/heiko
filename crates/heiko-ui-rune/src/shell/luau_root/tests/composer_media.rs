@@ -6,7 +6,6 @@ use heiko_ui_client::{
 use heiko_ui_client_luau::{
     Cancellation,
     Program,
-    bundle::Approval,
     composer::{Base, FieldProps, Mode, Wrapper},
     contributions::Collection,
 };
@@ -23,20 +22,9 @@ use super::{
         PasteTarget,
         sanitize_label,
     },
-    harness::*,
     *,
 };
 use crate::ComposerImage;
-
-const COMPOSER_PACKAGE_SOURCE: &str = r#"
-local ui = require("heiko").ui
-return ui.replace.composer {
-    id = "composer",
-    render = function(props, base)
-        return ui.stack({ base })
-    end,
-}
-"#;
 
 fn sample_png() -> ClipboardImage {
     ClipboardImage::from_rgba(
@@ -47,20 +35,6 @@ fn sample_png() -> ClipboardImage {
         ],
     )
     .expect("valid 2x2 PNG")
-}
-
-fn mount_composer_package(state: &mut RuneShellState, package: &str) {
-    let archive = verified_bundle(package, COMPOSER_PACKAGE_SOURCE);
-    state
-        .mount_client_child_package(
-            &archive,
-            &Approval {
-                package: &archive.metadata().package,
-                digest: archive.digest(),
-                pins: &BTreeMap::new(),
-            },
-        )
-        .unwrap();
 }
 
 fn seeded_state() -> RuneShellState {
@@ -77,14 +51,6 @@ fn seeded_state() -> RuneShellState {
     state.apply_host_update(&HostUpdate::Run(Box::new(run_a)), 1);
     state.apply_host_update(&HostUpdate::Run(Box::new(run_b)), 2);
     state.apply_host_update(&HostUpdate::Run(Box::new(run_home)), 3);
-    mount_composer_package(&mut state, "heiko-default-composer");
-    state
-        .set_client_composer_override(Some(ClientContribution {
-            api: ApiVersion::V1,
-            package: PackageId::new("heiko-default-composer"),
-            contribution: ContributionId::new("composer"),
-        }))
-        .unwrap();
     state.navigate_workspace(Route::Run(RunId("run-a".into())));
     state.take_workspace_events();
     state
@@ -93,11 +59,6 @@ fn seeded_state() -> RuneShellState {
 #[test]
 fn client_composer_media_owner_sanitized_plan_and_no_raw_bytes_or_paths() {
     let state = seeded_state();
-    let owner = state
-        .active_composer_owner()
-        .expect("active composer owner on run-a");
-    assert_eq!(owner.package.as_str(), "heiko-default-composer");
-    assert_eq!(owner.contribution.as_str(), "composer");
 
     let mut store = DraftMediaStore::default();
     let draft_key = state

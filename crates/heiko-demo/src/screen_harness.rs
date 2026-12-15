@@ -362,7 +362,6 @@ fn start_worker<S: FnMut(Value) -> Result<Value, String> + 'static>(
 }
 
 mod client_graph;
-pub mod preview;
 
 impl ScreenSession for ChannelSession {
     fn call(&mut self, args: Value) -> Result<Value, String> {

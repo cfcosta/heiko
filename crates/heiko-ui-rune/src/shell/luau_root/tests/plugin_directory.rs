@@ -60,7 +60,7 @@ end }
         0,
     );
     state.apply(ShellAction::Navigate(crate::ShellRoute::Plugins));
-    let (input, _) = Input::capture(
+    let input = Input::capture(
         &state,
         (1440.0, 900.0),
         None,

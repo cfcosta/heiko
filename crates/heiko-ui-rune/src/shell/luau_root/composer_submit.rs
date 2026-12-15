@@ -13,7 +13,7 @@ use crate::{
     ComposerImage,
     RuneShellState,
     ShellAction,
-    shell::client_children::composer_mode,
+    composer::composer_mode,
 };
 
 const MAX_ERROR_LEN: usize = 320;
@@ -135,11 +135,8 @@ impl ComposerSubmit {
         let offline_blocked = state.remote_connection() == Some(false);
         let enter_owned = ime_or_menu_owns_enter(state);
         let has_content = !text.trim().is_empty() || !images.is_empty();
-        let can_send = target_available
-            && has_content
-            && !state.composer_override_unavailable()
-            && !offline_blocked
-            && !enter_owned;
+        let can_send =
+            target_available && has_content && !offline_blocked && !enter_owned;
 
         let save_state = if mode != Mode::NewRun || compact {
             SaveState::Hidden
@@ -247,8 +244,7 @@ impl ComposerSubmit {
         let frozen = live.frozen_candidate.clone();
         let can_submit_draft =
             |state: &RuneShellState, draft_key: &str, draft_version: &str| {
-                !state.composer_override_unavailable()
-                    && !ime_or_menu_owns_enter(state)
+                !ime_or_menu_owns_enter(state)
                     && !live.view.offline_blocked
                     && draft_key == live.view.draft_key
                     && draft_version == live.view.draft_version

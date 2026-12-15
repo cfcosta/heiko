@@ -1,14 +1,7 @@
-use std::collections::BTreeMap;
-
 use heiko_ui_client::{
-    ApiVersion,
-    ClientContribution,
-    ContributionId,
-    PackageId,
     composer::Mode,
     composer_submit::{Action, SaveState},
 };
-use heiko_ui_client_luau::bundle::Approval;
 use heiko_ui_state::{
     route::Route,
     update::HostUpdate,
@@ -50,46 +43,12 @@ fn can_clear_draft_for_ack(
 const COMPOSER_SUBMIT_ROOT: &str = r#"
 local ui = require("heiko").ui
 return ui.root { id = "window", render = function(_, _, _, children)
-    return children.composer or ui.stack({})
+    return children["native/new-run-composer"] or children["native/run-footer"] or ui.stack({})
 end }
 "#;
 
-const BASELINE_COMPOSER: &str = r#"
-local ui = require("heiko").ui
-return ui.replace.composer({
-    id = "composer",
-    render = function(props, base)
-        local spacing = if props.compact or props.mode == "preview" then "small" else "normal"
-        return ui.style(ui.stack({ base }), { spacing = spacing })
-    end,
-})
-"#;
-
-fn default_composer_identity() -> ClientContribution {
-    ClientContribution {
-        api: ApiVersion::V1,
-        package: PackageId::new("heiko-default-root"),
-        contribution: ContributionId::new("composer"),
-    }
-}
-
 fn install_composer_root(state: &mut RuneShellState) {
     install_default_root_with(state, COMPOSER_SUBMIT_ROOT, &[]);
-    let archive = verified_bundle(DEFAULT_ROOT_PACKAGE, BASELINE_COMPOSER);
-    let pins = BTreeMap::new();
-    state
-        .mount_client_child_package(
-            &archive,
-            &Approval {
-                package: &archive.metadata().package,
-                digest: archive.digest(),
-                pins: &pins,
-            },
-        )
-        .unwrap();
-    state
-        .set_client_composer_override(Some(default_composer_identity()))
-        .unwrap();
 }
 
 #[test]
@@ -98,12 +57,6 @@ fn composer_submit_new_run_and_existing_run_bind_freeze_and_deduplicate() {
     install_composer_root(&mut state);
     state.navigate_workspace(Route::NewRun);
     let mut runner = RuneScreenRunner::new(state, (1440.0, 900.0));
-
-    // Public ui.replace.composer wrapper parity + active owner assertion.
-    assert_eq!(
-        runner.state().active_composer_owner(),
-        Some(default_composer_identity())
-    );
 
     // Empty draft cannot bind Send or Save.
     let empty = ComposerSubmit::capture(runner.state(), false).unwrap();

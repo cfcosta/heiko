@@ -402,7 +402,7 @@ pub(super) fn assert_no_legacy_body(runner: &RuneScreenRunner) {
 
 /// Asserts that `canary` does not appear in Luau props, accessibility JSON, or rendered elements.
 pub(super) fn assert_canary_absent(runner: &RuneScreenRunner, canary: &str) {
-    let (input, _) = Input::capture(
+    let input = Input::capture(
         runner.state(),
         runner.viewport(),
         None,

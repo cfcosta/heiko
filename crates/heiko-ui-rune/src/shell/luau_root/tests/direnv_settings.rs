@@ -154,7 +154,7 @@ fn has_native_settings_child(runner: &RuneScreenRunner) -> bool {
 }
 
 fn capture_view(runner: &RuneScreenRunner) -> Option<View> {
-    let (input, _) = Input::capture(
+    let input = Input::capture(
         runner.state(),
         runner.viewport(),
         None,

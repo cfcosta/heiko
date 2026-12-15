@@ -73,7 +73,6 @@ fn snapshot(runner: &RuneScreenRunner) -> Input {
         &PackageId::new("heiko-default-root"),
         None,
     )
-    .0
 }
 
 fn setup_phones_runner(

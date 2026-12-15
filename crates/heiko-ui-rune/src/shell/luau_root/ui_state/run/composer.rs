@@ -16,15 +16,13 @@ use super::{
 };
 use crate::{
     RuneShellState,
+    composer::composer_mode,
     machines::ComposerPopover,
     plugins::contributions_by,
-    shell::{
-        client_children::composer_mode,
-        luau_root::{
-            canonical_digest as digest,
-            composer_media::sanitize_label,
-            display_capped as capped,
-        },
+    shell::luau_root::{
+        canonical_digest as digest,
+        composer_media::sanitize_label,
+        display_capped as capped,
     },
     state::SLASH_COMMANDS,
 };
@@ -128,11 +126,8 @@ fn capture_composer_submit(
     let offline_blocked = state.remote_connection() == Some(false);
     let enter_owned = ime_or_menu_owns_enter(state);
     let has_content = !text.trim().is_empty() || !images.is_empty();
-    let can_send = target_available
-        && has_content
-        && !state.composer_override_unavailable()
-        && !offline_blocked
-        && !enter_owned;
+    let can_send =
+        target_available && has_content && !offline_blocked && !enter_owned;
 
     let save_state =
         if mode != heiko_ui_client::composer::Mode::NewRun || compact {

@@ -52,7 +52,7 @@ fn publish_decide_data(
 fn capture_view(
     runner: &RuneScreenRunner,
 ) -> Option<heiko_ui_client::decide_settings::View> {
-    let (input, _) = Input::capture(
+    let input = Input::capture(
         runner.state(),
         runner.viewport(),
         None,

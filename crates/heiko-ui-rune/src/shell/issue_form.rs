@@ -25,14 +25,67 @@ use heiko_ui_state::{
 };
 use serde_json::Value;
 
-use super::client_page::{
-    CommandAuthority,
-    CommandKey,
-    CommandReport,
-    DesktopRead,
-    Submission,
-};
 use crate::RuneShellState;
+
+pub type InstalledRead = (MountId, Origin, Read);
+pub type DesktopRead = (CommandAuthority, InstalledRead);
+pub type InstalledReadReply = (u64, MountId, ReadState);
+
+#[derive(Clone)]
+pub struct Submission {
+    pub origin: Origin,
+    pub operation: Frozen,
+    pub initiator: MountId,
+    pub authority: CommandAuthority,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandAuthority {
+    HostPolicy,
+    Installed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandKey {
+    pub initiator: MountId,
+    pub origin: Origin,
+    pub project: String,
+    pub operation: OperationId,
+}
+
+impl Submission {
+    pub fn key(&self) -> CommandKey {
+        CommandKey {
+            initiator: self.initiator,
+            origin: self.origin.clone(),
+            project: self.operation.request().project.clone(),
+            operation: self.operation.request().id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandReport {
+    Queued,
+    Admitted,
+    Refused,
+    Outcome(Outcome),
+    Unknown,
+}
+
+impl RuneShellState {
+    pub fn active_desktop_client_read(&self) -> Option<DesktopRead> {
+        self.issue_form_read()
+    }
+
+    pub fn take_client_submissions(&mut self) -> Vec<Submission> {
+        std::mem::take(&mut self.client_submissions)
+    }
+
+    pub fn pending_client_submissions(&self) -> &[Submission] {
+        &self.client_submissions
+    }
+}
 
 const FIELDS: [&str; 2] = ["title", "description"];
 

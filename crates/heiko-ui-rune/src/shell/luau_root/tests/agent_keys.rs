@@ -129,7 +129,7 @@ fn publish_agents(
 fn capture_view(
     runner: &RuneScreenRunner,
 ) -> Option<heiko_ui_client::agent_keys::View> {
-    let (input, _) = Input::capture(
+    let input = Input::capture(
         runner.state(),
         runner.viewport(),
         None,
