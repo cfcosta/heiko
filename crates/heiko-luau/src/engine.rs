@@ -1,26 +1,25 @@
-//! Runs one script: a fresh Luau VM, its globals, and the loop that
-//! drives it to the end, a timeout or a cancel.
+//! Runs one script: a fresh Luau VM, its globals, and a synchronous
+//! coroutine-yield scheduler driven by tokio for host I/O.
 //!
 //! - **The VM**: every safe library, the globals, then `sandbox(true)`,
 //!   with a 256 MiB memory limit.
 //! - **The interrupt** fails the script once the deadline passes, the
-//!   run is cancelled or `exit()` ran, and every [`YIELD_EVERY`] ticks
-//!   yields the threads the engine runs (the script's and those of
-//!   `parallel`), so a loop with no call in it neither holds a tokio
-//!   worker nor outlives a cancel. A coroutine the script made is never
-//!   yielded: its `resume` would see the yield as its own. Nor is mlua's
-//!   wrapper of an async call, which would lose the call's wake-up: the
-//!   yield waits for the next point outside it.
-//! - **Globals that reach out** are Rust functions that return
-//!   `(true, ...)` or `(false, message)`; a small Luau prelude turns the
-//!   second into a Lua error with a string message, so `pcall` gets the
-//!   message and not a userdata.
-//! - **At the end** the engine resets its suspended threads and collects
-//!   garbage, which drops the futures of calls still running: they are
-//!   cancelled, and their rows say so.
+//!   run is cancelled, or `exit()` ran. CPU-bound steps run on
+//!   `tokio::task::spawn_blocking`, so tight loops neither starve tokio
+//!   workers nor outlive cancellation.
+//! - **Globals that reach out** are synchronous Rust functions that return
+//!   `(true, ...)`, `(false, message)`, or `(tag, PendingOp)` when host I/O
+//!   or child threads are needed. A small Luau prelude yields on `tag` and
+//!   turns `(false, message)` into a Lua error with a string message, so
+//!   `pcall` gets the message and not a userdata.
+//! - **Host I/O** runs as pure-Rust tokio futures outside the VM (never
+//!   capturing `&Lua`), so dropping `in_flight` on exit/cancel/timeout
+//!   cancels all pending host calls cleanly with no reference cycles.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
+    future::Future,
+    pin::Pin,
     sync::{
         Arc,
         Mutex,
@@ -30,19 +29,23 @@ use std::{
     time::{Duration, Instant},
 };
 
-use futures_util::{StreamExt, stream};
+use futures_util::{FutureExt, StreamExt, stream::FuturesUnordered};
 use heiko_ai::message::Usage;
 use heiko_decide::Decider;
 use mlua::{
+    AnyUserData,
     Function,
     Lua,
     LuaSerdeExt,
     MultiValue,
+    RegistryKey,
     Table,
     Thread,
+    UserData,
     Value as LuaValue,
     VmState,
     chunk::ChunkMode,
+    thread::ThreadStatus,
 };
 use serde_json::{Value, json};
 use tokio::sync::{Notify, Semaphore};
@@ -86,9 +89,6 @@ use crate::{
 /// The VM's memory limit.
 pub const MEMORY_LIMIT: usize = crate::vm::DEFAULT_MEMORY_LIMIT;
 
-/// Interrupt ticks between yields of the engine's threads.
-pub const YIELD_EVERY: u64 = 4096;
-
 /// The most output text a script may make, in bytes. The VM's memory
 /// limit does not cover output, which lives outside it.
 pub const MAX_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
@@ -100,6 +100,108 @@ const RUNNING: u8 = 0;
 const TIMED_OUT: u8 = 1;
 const CANCELLED: u8 = 2;
 const EXITED: u8 = 3;
+
+/// Unforgeable userdata sentinel used by the Luau prelude to mark host-op yields.
+struct YieldTag;
+impl UserData for YieldTag {}
+
+/// Carries one pending host or scheduler operation across a Luau `coroutine.yield`.
+struct PendingOp(Mutex<Option<Op>>);
+impl UserData for PendingOp {}
+
+impl PendingOp {
+    fn new(op: Op) -> Self {
+        Self(Mutex::new(Some(op)))
+    }
+
+    fn take(&self) -> Option<Op> {
+        self.0.lock().expect("not poisoned").take()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ParallelMode {
+    Parallel,
+    ParallelSettled,
+    Map,
+}
+
+struct ThreadItem {
+    index: usize,
+    function: RegistryKey,
+    arg: Option<(RegistryKey, usize)>,
+}
+
+enum Op {
+    Tool {
+        index: usize,
+        args: Value,
+    },
+    Decide {
+        function: &'static str,
+        args: Value,
+    },
+    StoreSpill {
+        key: String,
+        bytes: Vec<u8>,
+    },
+    LoadArtifact {
+        meta_json: Value,
+    },
+    ArtifactWrite {
+        bytes: Vec<u8>,
+        source: String,
+    },
+    ArtifactReadRange {
+        handle: String,
+        offset: u64,
+        limit: u32,
+        encoding: String,
+    },
+    ArtifactSearch {
+        query: String,
+        handles: Option<Vec<String>>,
+        limit: usize,
+    },
+    FinalArtifact {
+        handle: String,
+    },
+    FetchWorkspaceModule {
+        name: String,
+    },
+    FetchModules {
+        name: String,
+        version: Option<String>,
+    },
+    RunThreads {
+        items: Vec<ThreadItem>,
+        concurrency: usize,
+        mode: ParallelMode,
+    },
+}
+
+type ResolvedModules = (String, Vec<String>, HashMap<String, Definition>);
+type OpFuture = Pin<Box<dyn Future<Output = (u64, OpResult)> + Send>>;
+
+enum OpResult {
+    Values(Result<Vec<Value>, String>),
+    WorkspaceModule {
+        name: String,
+        result: Result<String, String>,
+    },
+    RegisteredModules {
+        name: String,
+        version: Option<String>,
+        result: Result<ResolvedModules, String>,
+    },
+}
+
+fn yield_op(lua: &Lua, tag: &AnyUserData, op: Op) -> mlua::Result<MultiValue> {
+    let mut out = MultiValue::new();
+    out.push_back(LuaValue::UserData(tag.clone()));
+    out.push_back(LuaValue::UserData(lua.create_userdata(PendingOp::new(op))?));
+    Ok(out)
+}
 
 /// `http`, in a run that has the `http` tool (an agent's, ADR 0037):
 /// `http.request` calls it, `http.secret` names a secret for its headers
@@ -133,14 +235,19 @@ return {
 "#;
 
 const PRELUDE: &str = r#"
-local pack, unpack, error = table.pack, table.unpack, error
-return function(f, level)
-    return function(...)
-        local r = pack(f(...))
-        if r[1] then
-            return unpack(r, 2, r.n)
+local pack, unpack, error, yield = table.pack, table.unpack, error, coroutine.yield
+return function(tag)
+    return function(f, level)
+        return function(...)
+            local r = pack(f(...))
+            if r[1] == tag then
+                r = pack(yield(tag, r[2]))
+            end
+            if r[1] then
+                return unpack(r, 2, r.n)
+            end
+            error(r[2], level)
         end
-        error(r[2], level)
     end
 end
 "#;
@@ -215,18 +322,920 @@ fn rng_seed_for_call(call_id: &str) -> u64 {
     hash
 }
 
+const ROOT_TID: u64 = 0;
+
+enum ReadyArgs {
+    Empty,
+    Single(RegistryKey, usize),
+    Multi(MultiValue),
+}
+
+enum ThreadKind {
+    Root,
+    ParallelChild {
+        group_id: u64,
+        index: usize,
+    },
+    WorkspaceModule {
+        name: String,
+        parent_tid: u64,
+    },
+    RegisteredModule {
+        parent_tid: u64,
+        key: String,
+        name: String,
+        version: Option<String>,
+        current_version: String,
+        remaining: VecDeque<String>,
+        definitions: HashMap<String, Definition>,
+    },
+}
+
+struct ThreadEntry {
+    thread: Thread,
+    kind: ThreadKind,
+}
+
+struct ParallelGroup {
+    parent_tid: u64,
+    mode: ParallelMode,
+    queued: VecDeque<ThreadItem>,
+    results: Vec<Option<Result<Vec<RegistryKey>, String>>>,
+    remaining: usize,
+}
+
+enum Turn {
+    Finished(Result<Vec<Item>, Failure>),
+    Pending(Vec<(u64, Op)>),
+}
+
+struct Scheduler {
+    lua: Lua,
+    state: Arc<State>,
+    tag: AnyUserData,
+    next_tid: u64,
+    next_group: u64,
+    threads: HashMap<u64, ThreadEntry>,
+    groups: HashMap<u64, ParallelGroup>,
+    ready: VecDeque<(u64, ReadyArgs)>,
+    aliases: HashMap<String, String>,
+}
+
+impl Scheduler {
+    fn new(
+        lua: Lua,
+        state: Arc<State>,
+        tag: AnyUserData,
+        root_thread: Thread,
+    ) -> Self {
+        let mut threads = HashMap::new();
+        threads.insert(
+            ROOT_TID,
+            ThreadEntry {
+                thread: root_thread,
+                kind: ThreadKind::Root,
+            },
+        );
+        let mut ready = VecDeque::new();
+        ready.push_back((ROOT_TID, ReadyArgs::Empty));
+        Self {
+            lua,
+            state,
+            tag,
+            next_tid: 1,
+            next_group: 1,
+            threads,
+            groups: HashMap::new(),
+            ready,
+            aliases: HashMap::new(),
+        }
+    }
+
+    fn alloc_tid(&mut self) -> u64 {
+        let id = self.next_tid;
+        self.next_tid += 1;
+        id
+    }
+
+    fn resume_args(&self, args: ReadyArgs) -> mlua::Result<MultiValue> {
+        match args {
+            ReadyArgs::Empty => Ok(MultiValue::new()),
+            ReadyArgs::Single(item_key, one_based_index) => {
+                let item: LuaValue = self.lua.registry_value(&item_key)?;
+                let _ = self.lua.remove_registry_value(item_key);
+                let mut mv = MultiValue::new();
+                mv.push_back(item);
+                mv.push_back(LuaValue::Integer(one_based_index as i64));
+                Ok(mv)
+            }
+            ReadyArgs::Multi(mv) => Ok(mv),
+        }
+    }
+
+    fn push_fail(&mut self, tid: u64, message: impl AsRef<str>) {
+        if let Ok(mv) = fail(&self.lua, message) {
+            self.ready.push_back((tid, ReadyArgs::Multi(mv)));
+        }
+    }
+
+    fn push_ok(
+        &mut self,
+        tid: u64,
+        values: impl IntoIterator<Item = LuaValue>,
+    ) {
+        self.ready.push_back((tid, ReadyArgs::Multi(ok(values))));
+    }
+
+    fn spawn_parallel_item(&mut self, group_id: u64, item: ThreadItem) {
+        let fn_res: mlua::Result<Function> =
+            self.lua.registry_value(&item.function);
+        let _ = self.lua.remove_registry_value(item.function);
+        let thread = match fn_res.and_then(|f| self.lua.create_thread(f)) {
+            Ok(thread) => thread,
+            Err(error) => {
+                if let Some((arg_key, _)) = item.arg {
+                    let _ = self.lua.remove_registry_value(arg_key);
+                }
+                self.finish_parallel_child(
+                    group_id,
+                    item.index,
+                    Err(error_text(&error)),
+                );
+                return;
+            }
+        };
+        let tid = self.alloc_tid();
+        self.threads.insert(
+            tid,
+            ThreadEntry {
+                thread,
+                kind: ThreadKind::ParallelChild {
+                    group_id,
+                    index: item.index,
+                },
+            },
+        );
+        let args = match item.arg {
+            Some((key, idx)) => ReadyArgs::Single(key, idx),
+            None => ReadyArgs::Empty,
+        };
+        self.ready.push_back((tid, args));
+    }
+
+    fn start_parallel_group(
+        &mut self,
+        parent_tid: u64,
+        items: Vec<ThreadItem>,
+        concurrency: usize,
+        mode: ParallelMode,
+    ) {
+        let count = items.len();
+        if count == 0 {
+            match mode {
+                ParallelMode::Parallel => self.push_ok(parent_tid, []),
+                ParallelMode::ParallelSettled | ParallelMode::Map => {
+                    match self.lua.create_table() {
+                        Ok(list) => {
+                            let _ = list.set_metatable(Some(
+                                self.lua.array_metatable(),
+                            ));
+                            self.push_ok(parent_tid, [LuaValue::Table(list)]);
+                        }
+                        Err(e) => self.push_fail(parent_tid, error_text(&e)),
+                    }
+                }
+            }
+            return;
+        }
+        let group_id = self.next_group;
+        self.next_group += 1;
+        let mut queued: VecDeque<ThreadItem> = items.into();
+        let initial = concurrency.max(1).min(count);
+        let mut to_spawn = Vec::with_capacity(initial);
+        for _ in 0..initial {
+            if let Some(item) = queued.pop_front() {
+                to_spawn.push(item);
+            }
+        }
+        self.groups.insert(
+            group_id,
+            ParallelGroup {
+                parent_tid,
+                mode,
+                queued,
+                results: (0..count).map(|_| None).collect(),
+                remaining: count,
+            },
+        );
+        for item in to_spawn {
+            self.spawn_parallel_item(group_id, item);
+        }
+    }
+
+    fn finish_parallel_child(
+        &mut self,
+        group_id: u64,
+        index: usize,
+        result: Result<MultiValue, String>,
+    ) {
+        let stored = match result {
+            Ok(values) => {
+                let mut keys = Vec::with_capacity(values.len());
+                for val in values {
+                    match self.lua.create_registry_value(val) {
+                        Ok(key) => keys.push(key),
+                        Err(e) => {
+                            for k in keys {
+                                let _ = self.lua.remove_registry_value(k);
+                            }
+                            return self.finish_parallel_child(
+                                group_id,
+                                index,
+                                Err(error_text(&e)),
+                            );
+                        }
+                    }
+                }
+                Ok(keys)
+            }
+            Err(err) => Err(err),
+        };
+        let next_item = {
+            let Some(group) = self.groups.get_mut(&group_id) else {
+                if let Ok(keys) = stored {
+                    for k in keys {
+                        let _ = self.lua.remove_registry_value(k);
+                    }
+                }
+                return;
+            };
+            group.results[index] = Some(stored);
+            group.remaining -= 1;
+            group.queued.pop_front()
+        };
+        if let Some(item) = next_item {
+            self.spawn_parallel_item(group_id, item);
+            return;
+        }
+        let done = self
+            .groups
+            .get(&group_id)
+            .is_some_and(|group| group.remaining == 0);
+        if !done {
+            return;
+        }
+        let Some(group) = self.groups.remove(&group_id) else {
+            return;
+        };
+        let mut unpacked: Vec<Result<MultiValue, String>> =
+            Vec::with_capacity(group.results.len());
+        for slot in group.results.into_iter().flatten() {
+            match slot {
+                Ok(keys) => {
+                    let mut mv = MultiValue::new();
+                    for k in keys {
+                        if let Ok(v) = self.lua.registry_value::<LuaValue>(&k) {
+                            mv.push_back(v);
+                        }
+                        let _ = self.lua.remove_registry_value(k);
+                    }
+                    unpacked.push(Ok(mv));
+                }
+                Err(err) => unpacked.push(Err(err)),
+            }
+        }
+        match group.mode {
+            ParallelMode::Parallel => {
+                let mut values = Vec::with_capacity(unpacked.len());
+                for res in unpacked {
+                    match res {
+                        Ok(mut mv) => {
+                            values.push(mv.pop_front().unwrap_or(LuaValue::Nil))
+                        }
+                        Err(err) => {
+                            self.push_fail(group.parent_tid, err);
+                            return;
+                        }
+                    }
+                }
+                self.push_ok(group.parent_tid, values);
+            }
+            ParallelMode::ParallelSettled => {
+                match settled_table(&self.lua, unpacked, false) {
+                    Ok(list) => {
+                        self.push_ok(group.parent_tid, [LuaValue::Table(list)])
+                    }
+                    Err(e) => self.push_fail(group.parent_tid, error_text(&e)),
+                }
+            }
+            ParallelMode::Map => match settled_table(&self.lua, unpacked, true)
+            {
+                Ok(list) => {
+                    self.push_ok(group.parent_tid, [LuaValue::Table(list)])
+                }
+                Err(e) => self.push_fail(group.parent_tid, error_text(&e)),
+            },
+        }
+    }
+
+    fn start_next_registered_module(
+        &mut self,
+        parent_tid: u64,
+        key: String,
+        name: String,
+        version: Option<String>,
+        mut remaining: VecDeque<String>,
+        definitions: HashMap<String, Definition>,
+    ) {
+        while let Some(ver) = remaining.pop_front() {
+            if self
+                .state
+                .modules
+                .lock()
+                .expect("not poisoned")
+                .contains_key(&ver)
+            {
+                continue;
+            }
+            let Some(definition) = definitions.get(&ver) else {
+                self.push_fail(
+                    parent_tid,
+                    format!("missing definition for {ver}"),
+                );
+                return;
+            };
+            match build_registered_module_thread(
+                &self.lua,
+                &self.state,
+                &self.tag,
+                definition,
+            ) {
+                Ok(thread) => {
+                    let tid = self.alloc_tid();
+                    self.threads.insert(
+                        tid,
+                        ThreadEntry {
+                            thread,
+                            kind: ThreadKind::RegisteredModule {
+                                parent_tid,
+                                key,
+                                name,
+                                version,
+                                current_version: ver,
+                                remaining,
+                                definitions,
+                            },
+                        },
+                    );
+                    self.ready.push_back((tid, ReadyArgs::Empty));
+                    return;
+                }
+                Err(err) => {
+                    self.push_fail(parent_tid, err);
+                    return;
+                }
+            }
+        }
+        if version.is_none() {
+            self.aliases.insert(name, key.clone());
+        }
+        let cached = self
+            .state
+            .modules
+            .lock()
+            .expect("not poisoned")
+            .get(&key)
+            .cloned();
+        match cached {
+            Some(val) => self.push_ok(parent_tid, [val]),
+            None => self
+                .push_fail(parent_tid, format!("module {key} failed to cache")),
+        }
+    }
+
+    fn deliver_op_result(&mut self, tid: u64, result: OpResult) {
+        match result {
+            OpResult::Values(Ok(values)) => {
+                let mut lua_vals = Vec::with_capacity(values.len());
+                for val in values {
+                    match to_lua(&self.lua, &val) {
+                        Ok(v) => lua_vals.push(v),
+                        Err(e) => {
+                            self.push_fail(tid, error_text(&e));
+                            return;
+                        }
+                    }
+                }
+                self.push_ok(tid, lua_vals);
+            }
+            OpResult::Values(Err(error)) => self.push_fail(tid, error),
+            OpResult::WorkspaceModule { name, result } => {
+                let source = match result {
+                    Ok(source) => source,
+                    Err(error) => {
+                        pop_workspace_loading(&self.state, &name);
+                        self.push_fail(tid, error);
+                        return;
+                    }
+                };
+                if let Some(message) = stopped(&self.state) {
+                    pop_workspace_loading(&self.state, &name);
+                    self.push_fail(tid, message);
+                    return;
+                }
+                match build_workspace_module_thread(&self.lua, &name, &source) {
+                    Ok(thread) => {
+                        let child_tid = self.alloc_tid();
+                        self.threads.insert(
+                            child_tid,
+                            ThreadEntry {
+                                thread,
+                                kind: ThreadKind::WorkspaceModule {
+                                    name,
+                                    parent_tid: tid,
+                                },
+                            },
+                        );
+                        self.ready.push_back((child_tid, ReadyArgs::Empty));
+                    }
+                    Err(error) => {
+                        pop_workspace_loading(&self.state, &name);
+                        self.push_fail(tid, error);
+                    }
+                }
+            }
+            OpResult::RegisteredModules {
+                name,
+                version,
+                result,
+            } => match result {
+                Ok((key, order, definitions)) => {
+                    self.start_next_registered_module(
+                        tid,
+                        key,
+                        name,
+                        version,
+                        order.into(),
+                        definitions,
+                    );
+                }
+                Err(error) => self.push_fail(tid, error),
+            },
+        }
+    }
+
+    fn drain_ready(&mut self) -> Turn {
+        let mut pending_ops = Vec::new();
+        while let Some((tid, args)) = self.ready.pop_front() {
+            if self.state.stop.load(Ordering::SeqCst) != RUNNING {
+                break;
+            }
+            let Some(thread) =
+                self.threads.get(&tid).map(|entry| entry.thread.clone())
+            else {
+                continue;
+            };
+            let resume_args = match self.resume_args(args) {
+                Ok(mv) => mv,
+                Err(error) => {
+                    if let Some(done) = self.finish_thread(tid, Err(error)) {
+                        return Turn::Finished(done);
+                    }
+                    continue;
+                }
+            };
+            let result = thread.resume::<MultiValue>(resume_args);
+            if thread.status() == ThreadStatus::Resumable
+                && let Ok(mut values) = result
+            {
+                let first = values.pop_front();
+                let second = values.pop_front();
+                if let (
+                    Some(LuaValue::UserData(tag)),
+                    Some(LuaValue::UserData(op_ud)),
+                ) = (first, second)
+                    && tag == self.tag
+                    && let Ok(pending) = op_ud.borrow::<PendingOp>()
+                    && let Some(op) = pending.take()
+                {
+                    match op {
+                        Op::RunThreads {
+                            items,
+                            concurrency,
+                            mode,
+                        } => {
+                            self.start_parallel_group(
+                                tid,
+                                items,
+                                concurrency,
+                                mode,
+                            );
+                        }
+                        Op::FetchModules { name, version }
+                            if version.is_none()
+                                && self.aliases.contains_key(&name) =>
+                        {
+                            let pin = self.aliases[&name].clone();
+                            let cached = self
+                                .state
+                                .modules
+                                .lock()
+                                .expect("not poisoned")
+                                .get(&pin)
+                                .cloned();
+                            if let Some(val) = cached {
+                                self.push_ok(tid, [val]);
+                            } else {
+                                pending_ops.push((
+                                    tid,
+                                    Op::FetchModules { name, version },
+                                ));
+                            }
+                        }
+                        other => pending_ops.push((tid, other)),
+                    }
+                    continue;
+                }
+                let err = mlua::Error::runtime(
+                    "cannot yield across top-level script boundary",
+                );
+                if let Some(done) = self.finish_thread(tid, Err(err)) {
+                    return Turn::Finished(done);
+                }
+                continue;
+            }
+            if let Some(done) = self.finish_thread(tid, result) {
+                return Turn::Finished(done);
+            }
+        }
+        Turn::Pending(pending_ops)
+    }
+
+    fn finish_thread(
+        &mut self,
+        tid: u64,
+        result: mlua::Result<MultiValue>,
+    ) -> Option<Result<Vec<Item>, Failure>> {
+        let entry = self.threads.remove(&tid)?;
+        match entry.kind {
+            ThreadKind::Root => {
+                let outcome = match result {
+                    Ok(values) => returned(&self.lua, values),
+                    Err(error) => Err(Failure::Error(error_text(&error))),
+                };
+                Some(outcome)
+            }
+            ThreadKind::ParallelChild { group_id, index } => {
+                let mapped = result.map_err(|error| error_text(&error));
+                self.finish_parallel_child(group_id, index, mapped);
+                None
+            }
+            ThreadKind::WorkspaceModule { name, parent_tid } => {
+                pop_workspace_loading(&self.state, &name);
+                match result {
+                    Ok(values) => {
+                        if values.len() != 1 {
+                            self.push_fail(
+                                parent_tid,
+                                format!(
+                                    "module `{name}` must return exactly one value"
+                                ),
+                            );
+                        } else {
+                            let value =
+                                values.into_iter().next().expect("one value");
+                            if matches!(value, LuaValue::Nil) {
+                                self.push_fail(
+                                    parent_tid,
+                                    format!(
+                                        "module `{name}` must return a non-nil value"
+                                    ),
+                                );
+                            } else {
+                                self.state
+                                    .modules
+                                    .lock()
+                                    .expect("not poisoned")
+                                    .insert(name, value.clone());
+                                self.push_ok(parent_tid, [value]);
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        self.push_fail(parent_tid, error_text(&error));
+                    }
+                }
+                None
+            }
+            ThreadKind::RegisteredModule {
+                parent_tid,
+                key,
+                name,
+                version,
+                current_version,
+                remaining,
+                definitions,
+            } => {
+                let def_name = definitions
+                    .get(&current_version)
+                    .map(|d| d.name().to_owned())
+                    .unwrap_or_else(|| name.clone());
+                match result {
+                    Ok(values) => {
+                        if values.len() != 1 {
+                            self.push_fail(
+                                parent_tid,
+                                format!(
+                                    "module {def_name} must return exactly one value"
+                                ),
+                            );
+                            return None;
+                        }
+                        let value =
+                            values.into_iter().next().expect("one value");
+                        if !matches!(
+                            value,
+                            LuaValue::Function(_) | LuaValue::Table(_)
+                        ) {
+                            self.push_fail(
+                                parent_tid,
+                                format!(
+                                    "module {def_name} must return a function or table"
+                                ),
+                            );
+                            return None;
+                        }
+                        self.state
+                            .modules
+                            .lock()
+                            .expect("not poisoned")
+                            .insert(current_version, value);
+                        self.start_next_registered_module(
+                            parent_tid,
+                            key,
+                            name,
+                            version,
+                            remaining,
+                            definitions,
+                        );
+                    }
+                    Err(error) => {
+                        self.push_fail(parent_tid, error_text(&error));
+                    }
+                }
+                None
+            }
+        }
+    }
+}
+
+async fn execute_op(state: Arc<State>, op: Op) -> OpResult {
+    match op {
+        Op::Tool { index, args } => {
+            let tool = &state.tools[index];
+            if let Some(message) = stopped(&state) {
+                return OpResult::Values(Err(message.to_owned()));
+            }
+            let _turn = if tool.sequential {
+                Some(state.sequential.lock().await)
+            } else {
+                None
+            };
+            let guard = state.begin(&tool.name, &args, false);
+            let call = ToolCall {
+                id: guard.id.clone(),
+                name: tool.name.clone(),
+                args,
+            };
+            match state.host.call_tool(call).await {
+                Ok(reply) => {
+                    let status = if reply.error.is_some() {
+                        CallStatus::Error
+                    } else {
+                        CallStatus::Ok
+                    };
+                    if let Some(usage) =
+                        reply.usage.as_ref().filter(|_| tool.name == "infer")
+                    {
+                        *state.usage.lock().expect("not poisoned") += usage;
+                    }
+                    let cost = (tool.name == "infer")
+                        .then_some(reply.usage.as_ref())
+                        .flatten()
+                        .map(|usage| usage.cost.total);
+                    guard.returned(
+                        status,
+                        reply.error.as_deref(),
+                        cost,
+                        tool.name == "infer"
+                            && reply.usage_complete == Some(false),
+                        reply.returned.clone(),
+                    );
+                    OpResult::Values(Ok(vec![reply.value]))
+                }
+                Err(error) => {
+                    guard.end(CallStatus::Error, Some(&error), None, false);
+                    OpResult::Values(Err(error))
+                }
+            }
+        }
+        Op::Decide { function, args } => {
+            let Some(client) = state.decide.clone() else {
+                return OpResult::Values(Err(
+                    "The decider is not available in this run".to_owned(),
+                ));
+            };
+            let (request, shape) = match decide::request(function, &args) {
+                Ok(parsed) => parsed,
+                Err(error) => return OpResult::Values(Err(error)),
+            };
+            if let Some(message) = stopped(&state) {
+                return OpResult::Values(Err(message.to_owned()));
+            }
+            let Ok(_slot) = state.decide_slots.acquire().await else {
+                return OpResult::Values(Err(
+                    "The decider is closed".to_owned()
+                ));
+            };
+            let guard = state.begin(&format!("decide.{function}"), &args, true);
+            let answer = match client.ask(&request).await {
+                Ok(response) => {
+                    let usage = response.usage();
+                    state.host.charge(&usage);
+                    *state.usage.lock().expect("not poisoned") += &usage;
+                    let cost = usage.cost.total;
+                    decide::answer(&shape, &response)
+                        .map(|value| (value, cost))
+                        .map_err(|error| (error, Some(cost)))
+                }
+                Err(error) => Err((error, None)),
+            };
+            match answer {
+                Ok((value, cost)) => {
+                    guard.end(CallStatus::Ok, None, Some(cost), false);
+                    OpResult::Values(Ok(vec![value, json!(cost)]))
+                }
+                Err((error, cost)) => {
+                    let text = error.to_string();
+                    guard.end(CallStatus::Error, Some(&text), cost, false);
+                    OpResult::Values(Err(text))
+                }
+            }
+        }
+        Op::StoreSpill { key, bytes } => {
+            let handle = match state
+                .host
+                .write_artifact(bytes, &format!("store:{key}"))
+                .await
+            {
+                Ok(handle) => handle,
+                Err(error) => {
+                    return OpResult::Values(Err(format!("store(): {error}")));
+                }
+            };
+            let meta = crate::store::ArtifactMeta {
+                id: handle.id,
+                digest: handle.digest,
+                size_bytes: handle.size_bytes,
+            };
+            let ref_val = crate::store::make_artifact_ref(&meta);
+            state
+                .store
+                .lock()
+                .expect("not poisoned")
+                .store_artifact_ref(&key, ref_val);
+            OpResult::Values(Ok(Vec::new()))
+        }
+        Op::LoadArtifact { meta_json } => {
+            let bytes = match state.host.read_artifact_bytes(&meta_json).await {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    return OpResult::Values(Err(format!("load(): {error}")));
+                }
+            };
+            match serde_json::from_slice(&bytes) {
+                Ok(parsed) => OpResult::Values(Ok(vec![parsed])),
+                Err(error) => OpResult::Values(Err(format!(
+                    "load(): stored artifact is not valid JSON: {error}"
+                ))),
+            }
+        }
+        Op::ArtifactWrite { bytes, source } => {
+            match state.host.write_artifact(bytes, &source).await {
+                Ok(handle) => OpResult::Values(Ok(vec![json!({
+                    "handle": handle.handle,
+                    "id": handle.id,
+                    "digest": handle.digest,
+                    "size_bytes": handle.size_bytes,
+                    "lines": handle.lines,
+                })])),
+                Err(error) => {
+                    OpResult::Values(Err(format!("artifacts.write(): {error}")))
+                }
+            }
+        }
+        Op::ArtifactReadRange {
+            handle,
+            offset,
+            limit,
+            encoding,
+        } => match state
+            .host
+            .read_artifact_range(&handle, offset, limit, &encoding)
+            .await
+        {
+            Ok(range) => OpResult::Values(Ok(vec![range])),
+            Err(error) => OpResult::Values(Err(format!(
+                "artifacts.read_range(): {error}"
+            ))),
+        },
+        Op::ArtifactSearch {
+            query,
+            handles,
+            limit,
+        } => match state.host.search_artifacts(&query, handles, limit).await {
+            Ok(hits) => OpResult::Values(Ok(vec![hits])),
+            Err(error) => {
+                OpResult::Values(Err(format!("artifacts.search(): {error}")))
+            }
+        },
+        Op::FinalArtifact { handle } => {
+            let resolved = match state.host.resolve_artifact(&handle).await {
+                Ok(resolved) => resolved,
+                Err(error) => {
+                    return OpResult::Values(Err(format!(
+                        "final_artifact(): {error}"
+                    )));
+                }
+            };
+            let final_art = FinalArtifact {
+                handle: resolved.handle.clone(),
+                id: resolved.id.clone(),
+                digest: resolved.digest.clone(),
+                size_bytes: resolved.size_bytes,
+            };
+            *state.final_artifact.lock().expect("not poisoned") =
+                Some(final_art.clone());
+            OpResult::Values(Ok(vec![json!({
+                "handle": final_art.handle,
+                "id": final_art.id,
+                "digest": final_art.digest,
+                "size_bytes": final_art.size_bytes,
+            })]))
+        }
+        Op::FetchWorkspaceModule { name } => {
+            let result = match state.host.workspace_module(&name).await {
+                Ok(Some(source)) => Ok(source),
+                Ok(None) => {
+                    Err(format!("module `{name}` not found in .heiko/lib"))
+                }
+                Err(error) => Err(error),
+            };
+            OpResult::WorkspaceModule { name, result }
+        }
+        Op::FetchModules { name, version } => {
+            let mut definitions = HashMap::new();
+            let mut order = Vec::new();
+            let result = visit_module(
+                &state,
+                &name,
+                version.as_deref(),
+                &mut Vec::new(),
+                &mut definitions,
+                &mut order,
+            )
+            .await
+            .map(|key| (key, order, definitions));
+            OpResult::RegisteredModules {
+                name,
+                version,
+                result,
+            }
+        }
+        Op::RunThreads { .. } => {
+            unreachable!("RunThreads is handled synchronously in Scheduler")
+        }
+    }
+}
+
 /// Runs the script; `Ok` holds the items its return values make.
 async fn drive(
     state: &Arc<State>,
     code: &str,
     inputs: &[(String, Value)],
 ) -> Result<Vec<Item>, Failure> {
+    let mut tag_slot: Option<AnyUserData> = None;
     let lua = VmConfig::new()
         .with_clock(Arc::new(MonotonicClock::new()))
         .with_rng_seed(rng_seed_for_call(&state.call_id))
         .with_memory_limit(None)
-        .build_with(|lua| install(lua, state))
+        .build_with(|lua| {
+            let tag = lua.create_userdata(YieldTag)?;
+            tag_slot = Some(tag.clone());
+            install(lua, state, &tag)
+        })
         .map_err(|error| Failure::Sandbox(error_text(&error)))?;
+    let tag = tag_slot.expect("install ran");
     let setup = (|| -> mlua::Result<Thread> {
         // After the sandbox, which freezes the tables it finds among the
         // globals: an input is the script's to change.
@@ -241,9 +1250,7 @@ async fn drive(
             .set_name(format!("={CHUNK}"))
             .set_mode(ChunkMode::Text)
             .into_function()?;
-        let thread = lua.create_thread(function)?;
-        state.own(&thread);
-        Ok(thread)
+        lua.create_thread(function)
     })();
     let thread = match setup {
         Ok(thread) => thread,
@@ -255,43 +1262,86 @@ async fn drive(
         }
         Err(error) => return Err(Failure::Sandbox(error_text(&error))),
     };
-    // Always reset suspended threads and break Lua <-> Rust future cycles on
-    // any exit path, including dropping this future on abort or timeout.
-    struct CloseGuard<'a> {
-        lua: &'a Lua,
-        state: &'a State,
-        thread: Thread,
-    }
-    impl Drop for CloseGuard<'_> {
-        fn drop(&mut self) {
-            close(self.lua, self.state, &self.thread);
+
+    let mut sched = Some(Scheduler::new(lua, Arc::clone(state), tag, thread));
+    let mut in_flight: FuturesUnordered<OpFuture> = FuturesUnordered::new();
+    let mut completed_ops: Vec<(u64, OpResult)> = Vec::new();
+    let deadline = state.deadline;
+    let timer = async move {
+        match deadline {
+            Some(at) => tokio::time::sleep_until(at.into()).await,
+            None => std::future::pending().await,
         }
-    }
-    let guard = CloseGuard {
-        lua: &lua,
-        state,
-        thread,
     };
-    let ended = {
-        let script = match guard.thread.clone().into_async::<MultiValue>(()) {
-            Ok(script) => script,
-            Err(error) => return Err(Failure::Sandbox(error_text(&error))),
-        };
-        let deadline = state.deadline;
-        let timer = async move {
-            match deadline {
-                Some(at) => tokio::time::sleep_until(at.into()).await,
-                None => std::future::pending().await,
+    tokio::pin!(timer);
+
+    let ended = loop {
+        let mut s = sched.take().expect("scheduler present");
+        let batch = std::mem::take(&mut completed_ops);
+        let mut step_task = tokio::task::spawn_blocking(move || {
+            for (tid, op_res) in batch {
+                s.deliver_op_result(tid, op_res);
+            }
+            let turn = s.drain_ready();
+            (s, turn)
+        });
+        let (s, turn) = tokio::select! {
+            biased;
+            res = &mut step_task => match res {
+                Ok(pair) => pair,
+                Err(join_err) => break Ended::Finished(Err(Failure::Sandbox(join_err.to_string()))),
+            },
+            () = state.exit.notified() => {
+                state
+                    .stop
+                    .compare_exchange(RUNNING, EXITED, Ordering::SeqCst, Ordering::SeqCst)
+                    .ok();
+                let _ = step_task.await;
+                break Ended::Exited;
+            }
+            () = state.cancel.cancelled() => {
+                state.stop.store(CANCELLED, Ordering::SeqCst);
+                state.budget.trip(TripReason::Cancelled);
+                let _ = step_task.await;
+                break Ended::Cancelled;
+            }
+            () = &mut timer => {
+                state.stop.store(TIMED_OUT, Ordering::SeqCst);
+                state.budget.trip(TripReason::Timeout);
+                let _ = step_task.await;
+                break Ended::TimedOut;
             }
         };
+        sched = Some(s);
+        match turn {
+            Turn::Finished(result) => break Ended::Finished(result),
+            Turn::Pending(ops) => {
+                for (tid, op) in ops {
+                    let st = Arc::clone(state);
+                    in_flight.push(Box::pin(async move {
+                        let res = execute_op(st, op).await;
+                        (tid, res)
+                    }));
+                }
+            }
+        }
+        if in_flight.is_empty() {
+            break Ended::Exited;
+        }
         tokio::select! {
             biased;
-            result = script => Ended::Finished(result),
-            () = state.exit.notified() => Ended::Exited,
-            () = state.cancel.cancelled() => Ended::Cancelled,
-            () = timer => Ended::TimedOut,
+            Some(done) = in_flight.next() => {
+                completed_ops.push(done);
+                while let Some(Some(done)) = in_flight.next().now_or_never() {
+                    completed_ops.push(done);
+                }
+            }
+            () = state.exit.notified() => break Ended::Exited,
+            () = state.cancel.cancelled() => break Ended::Cancelled,
+            () = &mut timer => break Ended::TimedOut,
         }
     };
+
     if matches!(ended, Ended::Cancelled) {
         state.stop.store(CANCELLED, Ordering::SeqCst);
         state.budget.trip(TripReason::Cancelled);
@@ -300,22 +1350,26 @@ async fn drive(
         state.stop.store(TIMED_OUT, Ordering::SeqCst);
         state.budget.trip(TripReason::Timeout);
     }
-    let outcome = match (state.stop.load(Ordering::SeqCst), ended) {
+    drop(in_flight);
+    state.budget.disarm();
+    state
+        .modules
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+    drop(sched);
+
+    match (state.stop.load(Ordering::SeqCst), ended) {
         (TIMED_OUT, _) => Err(Failure::TimedOut { timeout_ms: 0 }),
         (CANCELLED, _) => Err(Failure::Cancelled),
         (EXITED, _) | (_, Ended::Exited) => Ok(Vec::new()),
-        (_, Ended::Finished(Ok(values))) => returned(&lua, values),
-        (_, Ended::Finished(Err(error))) => {
-            Err(Failure::Error(error_text(&error)))
-        }
+        (_, Ended::Finished(result)) => result,
         (_, Ended::Cancelled | Ended::TimedOut) => unreachable!("stop is set"),
-    };
-    drop(guard);
-    outcome
+    }
 }
 
 enum Ended {
-    Finished(mlua::Result<MultiValue>),
+    Finished(Result<Vec<Item>, Failure>),
     Exited,
     Cancelled,
     TimedOut,
@@ -333,41 +1387,6 @@ fn returned(lua: &Lua, values: MultiValue) -> Result<Vec<Item>, Failure> {
         })?);
     }
     Ok(items)
-}
-
-/// Resets the engine's suspended threads and collects garbage, so the
-/// futures of unfinished calls drop now. They hold the VM, so without
-/// this the VM and they would keep each other alive.
-fn close(lua: &Lua, state: &State, main: &Thread) {
-    state
-        .stop
-        .compare_exchange(RUNNING, EXITED, Ordering::SeqCst, Ordering::SeqCst)
-        .ok();
-    state.budget.disarm();
-    let threads: Vec<Thread> = state
-        .threads
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .drain()
-        .map(|(_, thread)| thread)
-        .chain(std::iter::once(main.clone()))
-        .collect();
-    // Cached tables/functions can refer to require closures, so break that
-    // Lua -> Rust -> Lua ownership path before collecting the VM.
-    state
-        .modules
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clear();
-    lua.remove_interrupt();
-    if let Ok(noop) = lua.create_function(|_, ()| Ok(())) {
-        for thread in &threads {
-            let _ = thread.reset(noop.clone());
-        }
-    }
-    drop(threads);
-    let _ = lua.gc_collect();
-    let _ = lua.gc_collect();
 }
 
 /// The text of a Lua error, without its traceback. A message with no
@@ -470,12 +1489,7 @@ struct State {
     cancel: CancellationToken,
     deadline: Option<Instant>,
     budget: Arc<BudgetGuard>,
-    /// A yield of the engine's threads is due at the next point one may
-    /// be taken ([`set_interrupt`]).
-    yield_owed: AtomicBool,
-    threads: Mutex<HashMap<usize, Thread>>,
     modules: Mutex<HashMap<String, LuaValue>>,
-    module_load: tokio::sync::Mutex<HashMap<String, String>>,
     workspace_loading: Mutex<Vec<String>>,
 }
 
@@ -540,34 +1554,9 @@ impl State {
             cancel,
             deadline,
             budget,
-            yield_owed: AtomicBool::new(false),
-            threads: Mutex::default(),
             modules: Mutex::default(),
-            module_load: tokio::sync::Mutex::new(HashMap::new()),
             workspace_loading: Mutex::default(),
         }
-    }
-
-    fn own(&self, thread: &Thread) {
-        self.threads
-            .lock()
-            .expect("not poisoned")
-            .insert(thread.to_pointer() as usize, thread.clone());
-    }
-
-    fn disown(&self, thread: &Thread) {
-        self.threads
-            .lock()
-            .expect("not poisoned")
-            .remove(&(thread.to_pointer() as usize));
-    }
-
-    fn owns_current(&self, lua: &Lua) -> bool {
-        let current = lua.current_thread().to_pointer() as usize;
-        self.threads
-            .lock()
-            .expect("not poisoned")
-            .contains_key(&current)
     }
 
     fn push(&self, item: Item) -> Result<(), String> {
@@ -788,7 +1777,7 @@ impl Drop for CallGuard<'_> {
 
 fn set_interrupt(lua: &Lua, state: &Arc<State>) {
     let state = Arc::clone(state);
-    lua.set_interrupt(move |lua| {
+    lua.set_interrupt(move |_| {
         match state.stop.load(Ordering::Relaxed) {
             RUNNING => {}
             TIMED_OUT => return Err(mlua::Error::runtime("Script timed out")),
@@ -807,36 +1796,8 @@ fn set_interrupt(lua: &Lua, state: &Arc<State>) {
                 }
             };
         }
-        let tick = state.budget.ticks().saturating_sub(1);
-        if tick % YIELD_EVERY == YIELD_EVERY - 1 {
-            state.yield_owed.store(true, Ordering::Relaxed);
-        }
-        // A yield owed waits for a point outside mlua's wrapper of an
-        // async call: one there, between a poll that left the call
-        // pending and the wrapper's own yield, is taken for a yield of no
-        // call, so the engine wakes itself at once and the next resume
-        // reaches the wrapper's yield without polling the call. A wake-up
-        // the call sent in between is spent on that resume, and the
-        // script sleeps until its deadline.
-        if state.yield_owed.load(Ordering::Relaxed)
-            && state.owns_current(lua)
-            && !in_async_wrapper(lua)
-        {
-            state.yield_owed.store(false, Ordering::Relaxed);
-            return Ok(VmState::Yield);
-        }
         Ok(VmState::Continue)
     });
-}
-
-/// Whether the running function is mlua's wrapper of an async
-/// function, which polls the call's future and yields while it is
-/// pending.
-fn in_async_wrapper(lua: &Lua) -> bool {
-    lua.inspect_stack(0, |debug| {
-        debug.source().source.as_deref() == Some("=__mlua_async_poll")
-    })
-    .unwrap_or(false)
 }
 
 /// `(true, values...)`.
@@ -860,15 +1821,21 @@ fn fail(lua: &Lua, message: impl AsRef<str>) -> mlua::Result<MultiValue> {
 const AS_IS: u32 = 0;
 const AT_CALLER: u32 = 2;
 
-fn load_lifter(lua: &Lua) -> mlua::Result<Function> {
-    lua.load(prelude_bytecode())
+fn load_lifter(lua: &Lua, tag: &AnyUserData) -> mlua::Result<Function> {
+    let factory: Function = lua
+        .load(prelude_bytecode())
         .set_name("=prelude")
         .set_mode(ChunkMode::Binary)
-        .call(())
+        .call(())?;
+    factory.call(tag.clone())
 }
 
-fn install(lua: &Lua, state: &Arc<State>) -> mlua::Result<()> {
-    let lift = load_lifter(lua)?;
+fn install(
+    lua: &Lua,
+    state: &Arc<State>,
+    tag: &AnyUserData,
+) -> mlua::Result<()> {
+    let lift = load_lifter(lua, tag)?;
     let lifted = |f: Function, level: u32| -> mlua::Result<Function> {
         lift.call((f, level))
     };
@@ -876,34 +1843,57 @@ fn install(lua: &Lua, state: &Arc<State>) -> mlua::Result<()> {
     // mlua's `require` loads modules from files.
     globals.raw_remove("require")?;
     let s = Arc::clone(state);
+    let t = tag.clone();
     globals.set(
         "require",
         lifted(
-            lua.create_async_function(move |lua, args: MultiValue| {
-                let s = Arc::clone(&s);
-                async move {
-                    if s.host.has_workspace_modules() {
-                        let name = match workspace_require_arg(args) {
-                            Ok(name) => name,
-                            Err(message) => return fail(&lua, message),
-                        };
-                        return match load_workspace_module(&lua, &s, &name)
-                            .await
-                        {
-                            Ok(value) => Ok(ok([value])),
-                            Err(message) => fail(&lua, message),
-                        };
-                    }
-                    let (name, version) = match require_args(args) {
-                        Ok(args) => args,
-                        Err(message) => return fail(&lua, message),
-                    };
-                    match load_module(&lua, &s, &name, version.as_deref()).await
-                    {
-                        Ok(value) => Ok(ok([value])),
-                        Err(message) => fail(&lua, message),
-                    }
+            lua.create_function(move |lua, args: MultiValue| {
+                if let Some(message) = stopped(&s) {
+                    return fail(lua, message);
                 }
+                if s.host.has_workspace_modules() {
+                    let name = match workspace_require_arg(args) {
+                        Ok(name) => name,
+                        Err(message) => return fail(lua, message),
+                    };
+                    if let Some(cached) = s
+                        .modules
+                        .lock()
+                        .expect("not poisoned")
+                        .get(&name)
+                        .cloned()
+                    {
+                        return Ok(ok([cached]));
+                    }
+                    {
+                        let mut loading =
+                            s.workspace_loading.lock().expect("not poisoned");
+                        if let Some(pos) =
+                            loading.iter().position(|item| item == &name)
+                        {
+                            let mut chain = loading[pos..].to_vec();
+                            chain.push(name);
+                            return fail(
+                                lua,
+                                format!(
+                                    "circular require: {}",
+                                    chain.join(" -> ")
+                                ),
+                            );
+                        }
+                        loading.push(name.clone());
+                    }
+                    return yield_op(
+                        lua,
+                        &t,
+                        Op::FetchWorkspaceModule { name },
+                    );
+                }
+                let (name, version) = match require_args(args) {
+                    Ok(args) => args,
+                    Err(message) => return fail(lua, message),
+                };
+                yield_op(lua, &t, Op::FetchModules { name, version })
             })?,
             AT_CALLER,
         )?,
@@ -990,99 +1980,65 @@ fn install(lua: &Lua, state: &Arc<State>) -> mlua::Result<()> {
 
     // The store (artifact-backed spill for large values when configured).
     let s = Arc::clone(state);
+    let t = tag.clone();
     globals.set(
         "store",
         lifted(
-            lua.create_async_function(
+            lua.create_function(
                 move |lua, (key, value): (LuaValue, LuaValue)| {
-                    let s = Arc::clone(&s);
-                    async move {
-                        let LuaValue::String(key) = key else {
-                            return fail(
-                                &lua,
-                                "store(): the key must be a string",
-                            );
-                        };
-                        let key = key.to_string_lossy();
-                        let value = match value {
-                            LuaValue::Nil => None,
-                            other => match from_lua(&lua, &other) {
-                                Ok(json) => Some(json),
-                                Err(error) => {
-                                    return fail(
-                                        &lua,
-                                        format!("store(): {error}"),
-                                    );
-                                }
-                            },
-                        };
-                        let Some(json) = value else {
-                            return match s
-                                .store
-                                .lock()
-                                .expect("not poisoned")
-                                .store(&key, None)
-                            {
-                                Ok(()) => Ok(ok([])),
-                                Err(error) => fail(&lua, error),
-                            };
-                        };
-                        if s.host.has_artifact_store() {
-                            let bytes = match serde_json::to_vec(&json) {
-                                Ok(bytes) => bytes,
-                                Err(error) => {
-                                    return fail(
-                                        &lua,
-                                        format!("store(): {error}"),
-                                    );
-                                }
-                            };
-                            let should_spill = bytes.len()
-                                > s.host.store_inline_threshold()
-                                || s.store
-                                    .lock()
-                                    .expect("not poisoned")
-                                    .would_exceed_total(&key, bytes.len());
-                            if should_spill {
-                                let handle = match s
-                                    .host
-                                    .write_artifact(
-                                        bytes,
-                                        &format!("store:{key}"),
-                                    )
-                                    .await
-                                {
-                                    Ok(handle) => handle,
-                                    Err(error) => {
-                                        return fail(
-                                            &lua,
-                                            format!("store(): {error}"),
-                                        );
-                                    }
-                                };
-                                let meta = crate::store::ArtifactMeta {
-                                    id: handle.id,
-                                    digest: handle.digest,
-                                    size_bytes: handle.size_bytes,
-                                };
-                                let ref_val =
-                                    crate::store::make_artifact_ref(&meta);
-                                s.store
-                                    .lock()
-                                    .expect("not poisoned")
-                                    .store_artifact_ref(&key, ref_val);
-                                return Ok(ok([]));
+                    let LuaValue::String(key) = key else {
+                        return fail(lua, "store(): the key must be a string");
+                    };
+                    let key = key.to_string_lossy();
+                    let value = match value {
+                        LuaValue::Nil => None,
+                        other => match from_lua(lua, &other) {
+                            Ok(json) => Some(json),
+                            Err(error) => {
+                                return fail(lua, format!("store(): {error}"));
                             }
-                        }
-                        match s
+                        },
+                    };
+                    let Some(json) = value else {
+                        return match s
                             .store
                             .lock()
                             .expect("not poisoned")
-                            .store(&key, Some(json))
+                            .store(&key, None)
                         {
                             Ok(()) => Ok(ok([])),
-                            Err(error) => fail(&lua, error),
+                            Err(error) => fail(lua, error),
+                        };
+                    };
+                    if s.host.has_artifact_store() {
+                        let bytes = match serde_json::to_vec(&json) {
+                            Ok(bytes) => bytes,
+                            Err(error) => {
+                                return fail(lua, format!("store(): {error}"));
+                            }
+                        };
+                        let should_spill = bytes.len()
+                            > s.host.store_inline_threshold()
+                            || s.store
+                                .lock()
+                                .expect("not poisoned")
+                                .would_exceed_total(&key, bytes.len());
+                        if should_spill {
+                            return yield_op(
+                                lua,
+                                &t,
+                                Op::StoreSpill { key, bytes },
+                            );
                         }
+                    }
+                    match s
+                        .store
+                        .lock()
+                        .expect("not poisoned")
+                        .store(&key, Some(json))
+                    {
+                        Ok(()) => Ok(ok([])),
+                        Err(error) => fail(lua, error),
                     }
                 },
             )?,
@@ -1090,59 +2046,34 @@ fn install(lua: &Lua, state: &Arc<State>) -> mlua::Result<()> {
         )?,
     )?;
     let s = Arc::clone(state);
+    let t = tag.clone();
     globals.set(
         "load",
         lifted(
-            lua.create_async_function(move |lua, key: LuaValue| {
-                let s = Arc::clone(&s);
-                async move {
-                    let LuaValue::String(key) = key else {
-                        return fail(&lua, "load(): the key must be a string");
+            lua.create_function(move |lua, key: LuaValue| {
+                let LuaValue::String(key) = key else {
+                    return fail(lua, "load(): the key must be a string");
+                };
+                let key_str = key.to_string_lossy();
+                let value = s
+                    .store
+                    .lock()
+                    .expect("not poisoned")
+                    .load(&key_str)
+                    .cloned();
+                let Some(value) = value else {
+                    return Ok(ok([LuaValue::Nil]));
+                };
+                if let Some(meta) = crate::store::parse_artifact_ref(&value) {
+                    let meta_json = match serde_json::to_value(&meta) {
+                        Ok(v) => v,
+                        Err(error) => {
+                            return fail(lua, format!("load(): {error}"));
+                        }
                     };
-                    let key_str = key.to_string_lossy();
-                    let value = s
-                        .store
-                        .lock()
-                        .expect("not poisoned")
-                        .load(&key_str)
-                        .cloned();
-                    let Some(value) = value else {
-                        return Ok(ok([LuaValue::Nil]));
-                    };
-                    if let Some(meta) = crate::store::parse_artifact_ref(&value)
-                    {
-                        let meta_json = match serde_json::to_value(&meta) {
-                            Ok(v) => v,
-                            Err(error) => {
-                                return fail(&lua, format!("load(): {error}"));
-                            }
-                        };
-                        let bytes = match s
-                            .host
-                            .read_artifact_bytes(&meta_json)
-                            .await
-                        {
-                            Ok(bytes) => bytes,
-                            Err(error) => {
-                                return fail(&lua, format!("load(): {error}"));
-                            }
-                        };
-                        let parsed: Value = match serde_json::from_slice(&bytes)
-                        {
-                            Ok(v) => v,
-                            Err(error) => {
-                                return fail(
-                                    &lua,
-                                    format!(
-                                        "load(): stored artifact is not valid JSON: {error}"
-                                    ),
-                                );
-                            }
-                        };
-                        return Ok(ok([to_lua(&lua, &parsed)?]));
-                    }
-                    Ok(ok([to_lua(&lua, &value)?]))
+                    return yield_op(lua, &t, Op::LoadArtifact { meta_json });
                 }
+                Ok(ok([to_lua(lua, &value)?]))
             })?,
             AT_CALLER,
         )?,
@@ -1150,75 +2081,53 @@ fn install(lua: &Lua, state: &Arc<State>) -> mlua::Result<()> {
 
     // Artifacts (`artifacts.write`, `artifacts.read_range`) and `final_artifact`.
     let artifacts_table = lua.create_table()?;
-    let s = Arc::clone(state);
+    let t = tag.clone();
     artifacts_table.set(
         "write",
         lifted(
-            lua.create_async_function(
+            lua.create_function(
                 move |lua, (data, label): (LuaValue, LuaValue)| {
-                    let s = Arc::clone(&s);
-                    async move {
-                        let bytes = match data {
-                            LuaValue::String(text) => text.as_bytes().to_vec(),
-                            other => match from_lua(&lua, &other) {
-                                Ok(json) => match serde_json::to_vec(&json) {
-                                    Ok(bytes) => bytes,
-                                    Err(error) => {
-                                        return fail(
-                                            &lua,
-                                            format!(
-                                                "artifacts.write(): {error}"
-                                            ),
-                                        );
-                                    }
-                                },
+                    let bytes = match data {
+                        LuaValue::String(text) => text.as_bytes().to_vec(),
+                        other => match from_lua(lua, &other) {
+                            Ok(json) => match serde_json::to_vec(&json) {
+                                Ok(bytes) => bytes,
                                 Err(error) => {
                                     return fail(
-                                        &lua,
+                                        lua,
                                         format!("artifacts.write(): {error}"),
                                     );
                                 }
                             },
-                        };
-                        let source = match label {
-                            LuaValue::Nil => "codemode_script".to_owned(),
-                            LuaValue::String(text) => text.to_string_lossy(),
-                            _ => {
+                            Err(error) => {
                                 return fail(
-                                    &lua,
-                                    "artifacts.write(): label must be a string",
+                                    lua,
+                                    format!("artifacts.write(): {error}"),
                                 );
                             }
-                        };
-                        let handle =
-                            match s.host.write_artifact(bytes, &source).await {
-                                Ok(handle) => handle,
-                                Err(error) => {
-                                    return fail(
-                                        &lua,
-                                        format!("artifacts.write(): {error}"),
-                                    );
-                                }
-                            };
-                        let out = json!({
-                            "handle": handle.handle,
-                            "id": handle.id,
-                            "digest": handle.digest,
-                            "size_bytes": handle.size_bytes,
-                            "lines": handle.lines,
-                        });
-                        Ok(ok([to_lua(&lua, &out)?]))
-                    }
+                        },
+                    };
+                    let source = match label {
+                        LuaValue::Nil => "codemode_script".to_owned(),
+                        LuaValue::String(text) => text.to_string_lossy(),
+                        _ => {
+                            return fail(
+                                lua,
+                                "artifacts.write(): label must be a string",
+                            );
+                        }
+                    };
+                    yield_op(lua, &t, Op::ArtifactWrite { bytes, source })
                 },
             )?,
             AT_CALLER,
         )?,
     )?;
-    let s = Arc::clone(state);
+    let t = tag.clone();
     artifacts_table.set(
         "read_range",
         lifted(
-            lua.create_async_function(
+            lua.create_function(
                 move |lua,
                       (handle, offset, limit, encoding): (
                     LuaValue,
@@ -1226,188 +2135,174 @@ fn install(lua: &Lua, state: &Arc<State>) -> mlua::Result<()> {
                     LuaValue,
                     LuaValue,
                 )| {
-                    let s = Arc::clone(&s);
-                    async move {
-                        let handle = match extract_artifact_handle(&handle) {
-                            Ok(h) => h,
-                            Err(msg) => {
-                                return fail(
-                                    &lua,
-                                    format!("artifacts.read_range(): {msg}"),
-                                );
-                            }
-                        };
-                        let offset = match offset {
-                            LuaValue::Nil => 0_u64,
-                            LuaValue::Integer(n) if n >= 0 => n as u64,
-                            LuaValue::Number(n)
-                                if n.is_finite()
-                                    && n >= 0.0
-                                    && n.fract() == 0.0 =>
-                            {
-                                n as u64
-                            }
-                            _ => {
-                                return fail(
-                                    &lua,
-                                    "artifacts.read_range(): offset must be a non-negative integer",
-                                );
-                            }
-                        };
-                        let limit = match limit {
-                            LuaValue::Nil => 32_768_u32,
-                            LuaValue::Integer(n)
-                                if n > 0 && n <= u32::MAX as i64 =>
-                            {
-                                n as u32
-                            }
-                            LuaValue::Number(n)
-                                if n.is_finite()
-                                    && n >= 1.0
-                                    && n <= f64::from(u32::MAX)
-                                    && n.fract() == 0.0 =>
-                            {
-                                n as u32
-                            }
-                            _ => {
-                                return fail(
-                                    &lua,
-                                    "artifacts.read_range(): limit must be a positive integer",
-                                );
-                            }
-                        };
-                        let encoding = match encoding {
-                            LuaValue::Nil => "utf8".to_owned(),
-                            LuaValue::String(text) => {
-                                text.to_string_lossy()
-                            }
-                            _ => {
-                                return fail(
-                                    &lua,
-                                    "artifacts.read_range(): encoding must be \"utf8\" or \"base64\"",
-                                );
-                            }
-                        };
-                        match s
-                            .host
-                            .read_artifact_range(
-                                &handle, offset, limit, &encoding,
-                            )
-                            .await
-                        {
-                            Ok(range) => Ok(ok([to_lua(&lua, &range)?])),
-                            Err(error) => fail(
-                                &lua,
-                                format!("artifacts.read_range(): {error}"),
-                            ),
+                    let handle = match extract_artifact_handle(&handle) {
+                        Ok(h) => h,
+                        Err(msg) => {
+                            return fail(
+                                lua,
+                                format!("artifacts.read_range(): {msg}"),
+                            );
                         }
-                    }
+                    };
+                    let offset = match offset {
+                        LuaValue::Nil => 0_u64,
+                        LuaValue::Integer(n) if n >= 0 => n as u64,
+                        LuaValue::Number(n)
+                            if n.is_finite()
+                                && n >= 0.0
+                                && n.fract() == 0.0 =>
+                        {
+                            n as u64
+                        }
+                        _ => {
+                            return fail(
+                                lua,
+                                "artifacts.read_range(): offset must be a non-negative integer",
+                            );
+                        }
+                    };
+                    let limit = match limit {
+                        LuaValue::Nil => 32_768_u32,
+                        LuaValue::Integer(n)
+                            if n > 0 && n <= u32::MAX as i64 =>
+                        {
+                            n as u32
+                        }
+                        LuaValue::Number(n)
+                            if n.is_finite()
+                                && n >= 1.0
+                                && n <= f64::from(u32::MAX)
+                                && n.fract() == 0.0 =>
+                        {
+                            n as u32
+                        }
+                        _ => {
+                            return fail(
+                                lua,
+                                "artifacts.read_range(): limit must be a positive integer",
+                            );
+                        }
+                    };
+                    let encoding = match encoding {
+                        LuaValue::Nil => "utf8".to_owned(),
+                        LuaValue::String(text) => text.to_string_lossy(),
+                        _ => {
+                            return fail(
+                                lua,
+                                "artifacts.read_range(): encoding must be \"utf8\" or \"base64\"",
+                            );
+                        }
+                    };
+                    yield_op(
+                        lua,
+                        &t,
+                        Op::ArtifactReadRange {
+                            handle,
+                            offset,
+                            limit,
+                            encoding,
+                        },
+                    )
                 },
             )?,
             AT_CALLER,
         )?,
     )?;
-    let s = Arc::clone(state);
+    let t = tag.clone();
     artifacts_table.set(
         "search",
         lifted(
-            lua.create_async_function(
+            lua.create_function(
                 move |lua, (query, opts): (LuaValue, LuaValue)| {
-                    let s = Arc::clone(&s);
-                    async move {
-                        let query = match query {
-                            LuaValue::String(text) => text.to_string_lossy(),
-                            _ => {
-                                return fail(
-                                    &lua,
-                                    "artifacts.search(): query must be a string",
-                                );
-                            }
-                        };
-                        let mut handles: Option<Vec<String>> = None;
-                        let mut limit: usize = 10;
-                        match opts {
-                            LuaValue::Nil => {}
-                            LuaValue::Table(tbl) => {
-                                if let Ok(raw_handles) =
-                                    tbl.get::<LuaValue>("handles")
-                                    && !matches!(raw_handles, LuaValue::Nil)
-                                {
-                                    match raw_handles {
-                                        LuaValue::Table(list) => {
-                                            let mut parsed = Vec::new();
-                                            for item in
-                                                list.sequence_values::<LuaValue>()
+                    let query = match query {
+                        LuaValue::String(text) => text.to_string_lossy(),
+                        _ => {
+                            return fail(
+                                lua,
+                                "artifacts.search(): query must be a string",
+                            );
+                        }
+                    };
+                    let mut handles: Option<Vec<String>> = None;
+                    let mut limit: usize = 10;
+                    match opts {
+                        LuaValue::Nil => {}
+                        LuaValue::Table(tbl) => {
+                            if let Ok(raw_handles) =
+                                tbl.get::<LuaValue>("handles")
+                                && !matches!(raw_handles, LuaValue::Nil)
+                            {
+                                match raw_handles {
+                                    LuaValue::Table(list) => {
+                                        let mut parsed = Vec::new();
+                                        for item in
+                                            list.sequence_values::<LuaValue>()
+                                        {
+                                            let item = item.map_err(|e| {
+                                                mlua::Error::external(e)
+                                            })?;
+                                            match extract_artifact_handle(&item)
                                             {
-                                                let item = item.map_err(|e| {
-                                                    mlua::Error::external(e)
-                                                })?;
-                                                match extract_artifact_handle(
-                                                    &item,
-                                                ) {
-                                                    Ok(h) => parsed.push(h),
-                                                    Err(msg) => {
-                                                        return fail(
-                                                            &lua,
-                                                            format!(
-                                                                "artifacts.search(): {msg}"
-                                                            ),
-                                                        );
-                                                    }
+                                                Ok(h) => parsed.push(h),
+                                                Err(msg) => {
+                                                    return fail(
+                                                        lua,
+                                                        format!(
+                                                            "artifacts.search(): {msg}"
+                                                        ),
+                                                    );
                                                 }
                                             }
-                                            handles = Some(parsed);
                                         }
-                                        _ => {
-                                            return fail(
-                                                &lua,
-                                                "artifacts.search(): opts.handles must be an array of handles",
-                                            );
-                                        }
+                                        handles = Some(parsed);
                                     }
-                                }
-                                if let Ok(raw_limit) =
-                                    tbl.get::<LuaValue>("limit")
-                                    && !matches!(raw_limit, LuaValue::Nil)
-                                {
-                                    match raw_limit {
-                                        LuaValue::Integer(n) if n > 0 => {
-                                            limit = n as usize;
-                                        }
-                                        LuaValue::Number(n)
-                                            if n.is_finite()
-                                                && n >= 1.0
-                                                && n.fract() == 0.0 =>
-                                        {
-                                            limit = n as usize;
-                                        }
-                                        _ => {
-                                            return fail(
-                                                &lua,
-                                                "artifacts.search(): opts.limit must be a positive integer",
-                                            );
-                                        }
+                                    _ => {
+                                        return fail(
+                                            lua,
+                                            "artifacts.search(): opts.handles must be an array of handles",
+                                        );
                                     }
                                 }
                             }
-                            _ => {
-                                return fail(
-                                    &lua,
-                                    "artifacts.search(): opts must be a table or nil",
-                                );
+                            if let Ok(raw_limit) = tbl.get::<LuaValue>("limit")
+                                && !matches!(raw_limit, LuaValue::Nil)
+                            {
+                                match raw_limit {
+                                    LuaValue::Integer(n) if n > 0 => {
+                                        limit = n as usize;
+                                    }
+                                    LuaValue::Number(n)
+                                        if n.is_finite()
+                                            && n >= 1.0
+                                            && n.fract() == 0.0 =>
+                                    {
+                                        limit = n as usize;
+                                    }
+                                    _ => {
+                                        return fail(
+                                            lua,
+                                            "artifacts.search(): opts.limit must be a positive integer",
+                                        );
+                                    }
+                                }
                             }
                         }
-                        match s
-                            .host
-                            .search_artifacts(&query, handles, limit)
-                            .await
-                        {
-                            Ok(hits) => Ok(ok([to_lua(&lua, &hits)?])),
-                            Err(error) => {
-                                fail(&lua, format!("artifacts.search(): {error}"))
-                            }
+                        _ => {
+                            return fail(
+                                lua,
+                                "artifacts.search(): opts must be a table or nil",
+                            );
                         }
                     }
+                    yield_op(
+                        lua,
+                        &t,
+                        Op::ArtifactSearch {
+                            query,
+                            handles,
+                            limit,
+                        },
+                    )
                 },
             )?,
             AT_CALLER,
@@ -1416,48 +2311,18 @@ fn install(lua: &Lua, state: &Arc<State>) -> mlua::Result<()> {
     artifacts_table.set_readonly(true);
     globals.set("artifacts", artifacts_table)?;
 
-    let s = Arc::clone(state);
+    let t = tag.clone();
     globals.set(
         "final_artifact",
         lifted(
-            lua.create_async_function(move |lua, handle: LuaValue| {
-                let s = Arc::clone(&s);
-                async move {
-                    let handle = match extract_artifact_handle(&handle) {
-                        Ok(h) => h,
-                        Err(msg) => {
-                            return fail(
-                                &lua,
-                                format!("final_artifact(): {msg}"),
-                            );
-                        }
-                    };
-                    let resolved = match s.host.resolve_artifact(&handle).await
-                    {
-                        Ok(resolved) => resolved,
-                        Err(error) => {
-                            return fail(
-                                &lua,
-                                format!("final_artifact(): {error}"),
-                            );
-                        }
-                    };
-                    let final_art = FinalArtifact {
-                        handle: resolved.handle.clone(),
-                        id: resolved.id.clone(),
-                        digest: resolved.digest.clone(),
-                        size_bytes: resolved.size_bytes,
-                    };
-                    *s.final_artifact.lock().expect("not poisoned") =
-                        Some(final_art.clone());
-                    let out = json!({
-                        "handle": final_art.handle,
-                        "id": final_art.id,
-                        "digest": final_art.digest,
-                        "size_bytes": final_art.size_bytes,
-                    });
-                    Ok(ok([to_lua(&lua, &out)?]))
-                }
+            lua.create_function(move |lua, handle: LuaValue| {
+                let handle = match extract_artifact_handle(&handle) {
+                    Ok(h) => h,
+                    Err(msg) => {
+                        return fail(lua, format!("final_artifact(): {msg}"));
+                    }
+                };
+                yield_op(lua, &t, Op::FinalArtifact { handle })
             })?,
             AT_CALLER,
         )?,
@@ -1468,7 +2333,7 @@ fn install(lua: &Lua, state: &Arc<State>) -> mlua::Result<()> {
     for (i, tool) in state.tools.iter().enumerate() {
         tools.set(
             tool.name.as_str(),
-            lifted(tool_function(lua, state, i)?, AS_IS)?,
+            lifted(tool_function(lua, state, tag, i)?, AS_IS)?,
         )?;
     }
     globals.set("tools", tools)?;
@@ -1481,71 +2346,66 @@ fn install(lua: &Lua, state: &Arc<State>) -> mlua::Result<()> {
         http.set_readonly(true);
         globals.set("http", http)?;
     }
-    let s = Arc::clone(state);
+    let t = tag.clone();
     globals.set(
         "parallel",
         lifted(
-            lua.create_async_function(move |lua, functions: MultiValue| {
-                let s = Arc::clone(&s);
-                async move {
-                    let results =
-                        match run_parallel(&lua, &s, functions).await? {
-                            Ok(results) => results,
-                            Err(message) => return fail(&lua, message),
-                        };
-                    let mut values = Vec::with_capacity(results.len());
-                    for result in results {
-                        match result {
-                            Ok(mut returned) => {
-                                values.push(
-                                    returned
-                                        .pop_front()
-                                        .unwrap_or(LuaValue::Nil),
-                                );
-                            }
-                            Err(error) => {
-                                return fail(&lua, error_text(&error));
-                            }
-                        }
-                    }
-                    Ok(ok(values))
+            lua.create_function(move |lua, functions: MultiValue| {
+                match prepare_parallel(lua, functions)? {
+                    Ok(items) => yield_op(
+                        lua,
+                        &t,
+                        Op::RunThreads {
+                            items,
+                            concurrency: MAX_PARALLEL_CONCURRENCY,
+                            mode: ParallelMode::Parallel,
+                        },
+                    ),
+                    Err(message) => fail(lua, message),
                 }
             })?,
             AS_IS,
         )?,
     )?;
-    let s = Arc::clone(state);
+    let t = tag.clone();
     globals.set(
         "parallel_settled",
         lifted(
-            lua.create_async_function(move |lua, functions: MultiValue| {
-                let s = Arc::clone(&s);
-                async move {
-                    let results =
-                        match run_parallel(&lua, &s, functions).await? {
-                            Ok(results) => results,
-                            Err(message) => return fail(&lua, message),
-                        };
-                    let list = settled_table(&lua, results, false)?;
-                    Ok(ok([LuaValue::Table(list)]))
+            lua.create_function(move |lua, functions: MultiValue| {
+                match prepare_parallel(lua, functions)? {
+                    Ok(items) => yield_op(
+                        lua,
+                        &t,
+                        Op::RunThreads {
+                            items,
+                            concurrency: MAX_PARALLEL_CONCURRENCY,
+                            mode: ParallelMode::ParallelSettled,
+                        },
+                    ),
+                    Err(message) => fail(lua, message),
                 }
             })?,
             AS_IS,
         )?,
     )?;
-    let s = Arc::clone(state);
+    let t = tag.clone();
     globals.set(
         "map",
         lifted(
-            lua.create_async_function(move |lua, args: MultiValue| {
-                let s = Arc::clone(&s);
-                async move {
-                    match run_map(&lua, &s, args).await? {
-                        Ok(results) => Ok(ok([LuaValue::Table(results)])),
-                        Err(message) => fail(&lua, message),
-                    }
-                }
-            })?,
+            lua.create_function(
+                move |lua, args: MultiValue| match prepare_map(lua, args)? {
+                    Ok((items, concurrency)) => yield_op(
+                        lua,
+                        &t,
+                        Op::RunThreads {
+                            items,
+                            concurrency,
+                            mode: ParallelMode::Map,
+                        },
+                    ),
+                    Err(message) => fail(lua, message),
+                },
+            )?,
             AS_IS,
         )?,
     )?;
@@ -1643,7 +2503,7 @@ fn install(lua: &Lua, state: &Arc<State>) -> mlua::Result<()> {
         for function in ["predicate", "choice", "score", "ask"] {
             table.set(
                 function,
-                lifted(decide_function(lua, state, function)?, AS_IS)?,
+                lifted(decide_function(lua, state, tag, function)?, AS_IS)?,
             )?;
         }
         globals.set("decide", table)?;
@@ -1750,7 +2610,8 @@ pub fn install_pure(
 
 /// [`install_pure`] on a VM of its own, with the engine's error lifting.
 pub fn install_pure_globals(lua: &Lua) -> mlua::Result<()> {
-    let lift = load_lifter(lua)?;
+    let tag = lua.create_userdata(YieldTag)?;
+    let lift = load_lifter(lua, &tag)?;
     let lifted = |f: Function, level: u32| -> mlua::Result<Function> {
         lift.call((f, level))
     };
@@ -2249,74 +3110,29 @@ fn search_options(
 fn tool_function(
     lua: &Lua,
     state: &Arc<State>,
+    tag: &AnyUserData,
     i: usize,
 ) -> mlua::Result<Function> {
     let state = Arc::clone(state);
-    lua.create_async_function(move |lua, args: LuaValue| {
-        let state = Arc::clone(&state);
-        async move {
-            let tool = &state.tools[i];
-            let args = match args {
-                LuaValue::Nil => json!({}),
-                other => match from_lua(&lua, &other) {
-                    Ok(json) => json,
-                    Err(error) => {
-                        return fail(
-                            &lua,
-                            format!(
-                                "tools.{}: the arguments: {error}",
-                                tool.name
-                            ),
-                        );
-                    }
-                },
-            };
-            if let Some(message) = stopped(&state) {
-                return fail(&lua, message);
-            }
-            let _turn = if tool.sequential {
-                Some(state.sequential.lock().await)
-            } else {
-                None
-            };
-            let guard = state.begin(&tool.name, &args, false);
-            let call = ToolCall {
-                id: guard.id.clone(),
-                name: tool.name.clone(),
-                args,
-            };
-            match state.host.call_tool(call).await {
-                Ok(reply) => {
-                    let status = if reply.error.is_some() {
-                        CallStatus::Error
-                    } else {
-                        CallStatus::Ok
-                    };
-                    if let Some(usage) =
-                        reply.usage.as_ref().filter(|_| tool.name == "infer")
-                    {
-                        *state.usage.lock().expect("not poisoned") += usage;
-                    }
-                    let cost = (tool.name == "infer")
-                        .then_some(reply.usage.as_ref())
-                        .flatten()
-                        .map(|usage| usage.cost.total);
-                    guard.returned(
-                        status,
-                        reply.error.as_deref(),
-                        cost,
-                        tool.name == "infer"
-                            && reply.usage_complete == Some(false),
-                        reply.returned.clone(),
-                    );
-                    Ok(ok([to_lua(&lua, &reply.value)?]))
-                }
+    let tag = tag.clone();
+    lua.create_function(move |lua, args: LuaValue| {
+        let tool = &state.tools[i];
+        let args = match args {
+            LuaValue::Nil => json!({}),
+            other => match from_lua(lua, &other) {
+                Ok(json) => json,
                 Err(error) => {
-                    guard.end(CallStatus::Error, Some(&error), None, false);
-                    fail(&lua, error)
+                    return fail(
+                        lua,
+                        format!("tools.{}: the arguments: {error}", tool.name),
+                    );
                 }
-            }
+            },
+        };
+        if let Some(message) = stopped(&state) {
+            return fail(lua, message);
         }
+        yield_op(lua, &tag, Op::Tool { index: i, args })
     })
 }
 
@@ -2342,61 +3158,21 @@ fn workspace_require_arg(args: MultiValue) -> Result<String, String> {
         .map_err(|_| "require(): invalid UTF-8 name".into())
 }
 
-struct WorkspaceLoadGuard<'a> {
-    state: &'a State,
-    name: String,
-}
-
-impl Drop for WorkspaceLoadGuard<'_> {
-    fn drop(&mut self) {
-        let mut loading = self
-            .state
-            .workspace_loading
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if let Some(pos) = loading.iter().rposition(|item| item == &self.name) {
-            loading.remove(pos);
-        }
-    }
-}
-
-async fn load_workspace_module(
-    lua: &Lua,
-    state: &Arc<State>,
-    name: &str,
-) -> Result<LuaValue, String> {
-    if let Some(message) = stopped(state) {
-        return Err(message.into());
-    }
-    if let Some(cached) = state
-        .modules
+fn pop_workspace_loading(state: &State, name: &str) {
+    let mut loading = state
+        .workspace_loading
         .lock()
-        .expect("not poisoned")
-        .get(name)
-        .cloned()
-    {
-        return Ok(cached);
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(pos) = loading.iter().rposition(|item| item == name) {
+        loading.remove(pos);
     }
-    {
-        let mut loading = state.workspace_loading.lock().expect("not poisoned");
-        if let Some(pos) = loading.iter().position(|item| item == name) {
-            let mut chain = loading[pos..].to_vec();
-            chain.push(name.to_owned());
-            return Err(format!("circular require: {}", chain.join(" -> ")));
-        }
-        loading.push(name.to_owned());
-    }
-    let _guard = WorkspaceLoadGuard {
-        state,
-        name: name.to_owned(),
-    };
-    let source =
-        state.host.workspace_module(name).await?.ok_or_else(|| {
-            format!("module `{name}` not found in .heiko/lib")
-        })?;
-    if let Some(message) = stopped(state) {
-        return Err(message.into());
-    }
+}
+
+fn build_workspace_module_thread(
+    lua: &Lua,
+    name: &str,
+    source: &str,
+) -> Result<Thread, String> {
     let environment = lua.create_table().map_err(|e| e.to_string())?;
     let meta = lua.create_table().map_err(|e| e.to_string())?;
     let globals = lua.globals();
@@ -2416,34 +3192,13 @@ async fn load_workspace_module(
         .map_err(|e| e.to_string())?;
     let chunk_name = format!("=@.heiko/lib/{name}.luau");
     let function = lua
-        .load(&source)
+        .load(source)
         .set_name(chunk_name)
         .set_mode(ChunkMode::Text)
         .set_environment(environment)
         .into_function()
         .map_err(|error| error_text(&error))?;
-    let thread = lua.create_thread(function).map_err(|e| e.to_string())?;
-    state.own(&thread);
-    let result = thread
-        .clone()
-        .into_async::<MultiValue>(())
-        .map_err(|error| error_text(&error))?
-        .await;
-    state.disown(&thread);
-    let values = result.map_err(|error| error_text(&error))?;
-    if values.len() != 1 {
-        return Err(format!("module `{name}` must return exactly one value"));
-    }
-    let value = values.into_iter().next().expect("one value");
-    if matches!(value, LuaValue::Nil) {
-        return Err(format!("module `{name}` must return a non-nil value"));
-    }
-    state
-        .modules
-        .lock()
-        .expect("not poisoned")
-        .insert(name.to_owned(), value.clone());
-    Ok(value)
+    lua.create_thread(function).map_err(|e| e.to_string())
 }
 
 fn require_args(args: MultiValue) -> Result<(String, Option<String>), String> {
@@ -2536,63 +3291,12 @@ async fn visit_module(
     Ok(key)
 }
 
-async fn load_module(
+fn build_registered_module_thread(
     lua: &Lua,
     state: &Arc<State>,
-    name: &str,
-    version: Option<&str>,
-) -> Result<LuaValue, String> {
-    let mut aliases = state.module_load.lock().await;
-    if version.is_none()
-        && let Some(pin) = aliases.get(name)
-    {
-        return Ok(state.modules.lock().expect("not poisoned")[pin].clone());
-    }
-    let mut definitions = HashMap::new();
-    let mut order = Vec::new();
-    let key = visit_module(
-        state,
-        name,
-        version,
-        &mut Vec::new(),
-        &mut definitions,
-        &mut order,
-    )
-    .await?;
-    let mut loaded_key: Option<LuaValue> = None;
-    for version in order {
-        if state
-            .modules
-            .lock()
-            .expect("not poisoned")
-            .contains_key(&version)
-        {
-            continue;
-        }
-        let definition = &definitions[&version];
-        let value = evaluate_module(lua, state, definition).await?;
-        if version == key {
-            loaded_key = Some(value.clone());
-        }
-        state
-            .modules
-            .lock()
-            .expect("not poisoned")
-            .insert(version, value);
-    }
-    if version.is_none() {
-        aliases.insert(name.to_owned(), key.clone());
-    }
-    Ok(loaded_key.unwrap_or_else(|| {
-        state.modules.lock().expect("not poisoned")[&key].clone()
-    }))
-}
-
-async fn evaluate_module(
-    lua: &Lua,
-    state: &Arc<State>,
+    tag: &AnyUserData,
     definition: &Definition,
-) -> Result<LuaValue, String> {
+) -> Result<Thread, String> {
     if let Some(message) = stopped(state) {
         return Err(message.into());
     }
@@ -2664,7 +3368,7 @@ async fn evaluate_module(
         })
         .map_err(|e| e.to_string())?;
     // Keep the same string-error contract as top-level require.
-    let lift = load_lifter(lua).map_err(|e| e.to_string())?;
+    let lift = load_lifter(lua, tag).map_err(|e| e.to_string())?;
     let dependency_require: Function = lift
         .call((dependency_require, AT_CALLER))
         .map_err(|e| e.to_string())?;
@@ -2685,86 +3389,32 @@ async fn evaluate_module(
         Some(environment),
     )
     .map_err(|error| error_text(&error))?;
-    let thread = lua.create_thread(function).map_err(|e| e.to_string())?;
-    state.own(&thread);
-    let result = thread
-        .clone()
-        .into_async::<MultiValue>(())
-        .map_err(|error| error_text(&error))?
-        .await;
-    state.disown(&thread);
-    let values = result.map_err(|error| error_text(&error))?;
-    if values.len() != 1 {
-        return Err(format!(
-            "module {} must return exactly one value",
-            definition.name()
-        ));
-    }
-    let value = values.into_iter().next().expect("one value");
-    if !matches!(value, LuaValue::Function(_) | LuaValue::Table(_)) {
-        return Err(format!(
-            "module {} must return a function or table",
-            definition.name()
-        ));
-    }
-    Ok(value)
+    lua.create_thread(function).map_err(|e| e.to_string())
 }
 
 /// `decide.<function>`.
 fn decide_function(
     lua: &Lua,
     state: &Arc<State>,
+    tag: &AnyUserData,
     function: &'static str,
 ) -> mlua::Result<Function> {
     let state = Arc::clone(state);
-    lua.create_async_function(move |lua, args: LuaValue| {
-        let state = Arc::clone(&state);
-        async move {
-            let Some(client) = state.decide.clone() else {
-                return fail(&lua, "The decider is not available in this run");
-            };
-            let args = match from_lua(&lua, &args) {
-                Ok(json) => json,
-                Err(error) => {
-                    return fail(&lua, format!("decide.{function}: {error}"));
-                }
-            };
-            let (request, shape) = match decide::request(function, &args) {
-                Ok(parsed) => parsed,
-                Err(error) => return fail(&lua, error),
-            };
-            if let Some(message) = stopped(&state) {
-                return fail(&lua, message);
-            }
-            let Ok(_slot) = state.decide_slots.acquire().await else {
-                return fail(&lua, "The decider is closed");
-            };
-            let guard = state.begin(&format!("decide.{function}"), &args, true);
-            let answer = match client.ask(&request).await {
-                Ok(response) => {
-                    let usage = response.usage();
-                    state.host.charge(&usage);
-                    *state.usage.lock().expect("not poisoned") += &usage;
-                    let cost = usage.cost.total;
-                    decide::answer(&shape, &response)
-                        .map(|value| (value, cost))
-                        .map_err(|error| (error, Some(cost)))
-                }
-                Err(error) => Err((error, None)),
-            };
-            match answer {
-                Ok((value, cost)) => {
-                    guard.end(CallStatus::Ok, None, Some(cost), false);
-                    // The answer, and what it cost in US dollars.
-                    Ok(ok([to_lua(&lua, &value)?, LuaValue::Number(cost)]))
-                }
-                Err((error, cost)) => {
-                    let text = error.to_string();
-                    guard.end(CallStatus::Error, Some(&text), cost, false);
-                    fail(&lua, text)
-                }
-            }
+    let tag = tag.clone();
+    lua.create_function(move |lua, args: LuaValue| {
+        if state.decide.is_none() {
+            return fail(lua, "The decider is not available in this run");
         }
+        let args = match from_lua(lua, &args) {
+            Ok(json) => json,
+            Err(error) => {
+                return fail(lua, format!("decide.{function}: {error}"));
+            }
+        };
+        if let Some(message) = stopped(&state) {
+            return fail(lua, message);
+        }
+        yield_op(lua, &tag, Op::Decide { function, args })
     })
 }
 
@@ -2785,7 +3435,7 @@ const MAX_PARALLEL_CONCURRENCY: usize = 32;
 
 fn settled_table(
     lua: &Lua,
-    results: Vec<mlua::Result<MultiValue>>,
+    results: Vec<Result<MultiValue, String>>,
     nil_as_null: bool,
 ) -> mlua::Result<Table> {
     let list = lua.create_table_with_capacity(results.len(), 0)?;
@@ -2803,7 +3453,7 @@ fn settled_table(
             }
             Err(error) => {
                 entry.set("ok", false)?;
-                entry.set("error", error_text(&error))?;
+                entry.set("error", error)?;
             }
         }
         list.push(entry)?;
@@ -2812,84 +3462,45 @@ fn settled_table(
     Ok(list)
 }
 
-/// Runs `items` as concurrent Luau threads bounded by `concurrency`, returning
-/// each thread's result in original input order.
-async fn run_threads<T>(
+/// Validates `parallel(...)` / `parallel_settled(...)` arguments and registers
+/// their callbacks for the scheduler.
+fn prepare_parallel(
     lua: &Lua,
-    state: &Arc<State>,
-    items: Vec<(usize, Function, T)>,
-    concurrency: usize,
-) -> mlua::Result<Vec<mlua::Result<MultiValue>>>
-where
-    T: mlua::IntoLuaMulti,
-{
-    let count = items.len();
-    let tasks =
-        stream::iter(items.into_iter().map(|(index, function, args)| {
-            let lua = lua.clone();
-            let state = Arc::clone(state);
-            async move {
-                let thread = lua.create_thread(function)?;
-                state.own(&thread);
-                let result =
-                    thread.clone().into_async::<MultiValue>(args)?.await;
-                state.disown(&thread);
-                Ok::<_, mlua::Error>((index, result))
-            }
-        }))
-        .buffer_unordered(concurrency);
-    futures_util::pin_mut!(tasks);
-    let mut settled: Vec<Option<mlua::Result<MultiValue>>> =
-        (0..count).map(|_| None).collect();
-    while let Some(step) = tasks.next().await {
-        let (index, result) = step?;
-        settled[index] = Some(result);
-    }
-    Ok(settled.into_iter().flatten().collect())
-}
-
-/// Runs `functions` as threads with bounded concurrency and waits for all of
-/// them, preserving argument order. `Ok(Err(message))` when an argument is
-/// not a function or the count exceeds [`MAX_PARALLEL`].
-async fn run_parallel(
-    lua: &Lua,
-    state: &Arc<State>,
     functions: MultiValue,
-) -> mlua::Result<Result<Vec<mlua::Result<MultiValue>>, String>> {
+) -> mlua::Result<Result<Vec<ThreadItem>, String>> {
     let count = functions.len();
     if count > MAX_PARALLEL {
         return Ok(Err(format!(
             "parallel: at most {MAX_PARALLEL} functions (got {count})"
         )));
     }
-    let mut callbacks = Vec::with_capacity(count);
+    let mut items: Vec<ThreadItem> = Vec::with_capacity(count);
     for (i, value) in functions.into_iter().enumerate() {
         let LuaValue::Function(function) = value else {
+            for item in items {
+                let _ = lua.remove_registry_value(item.function);
+            }
             return Ok(Err(format!(
                 "parallel: argument {} is a {}, not a function",
                 i + 1,
                 type_name(&value)
             )));
         };
-        callbacks.push((i, function, ()));
+        items.push(ThreadItem {
+            index: i,
+            function: lua.create_registry_value(function)?,
+            arg: None,
+        });
     }
-    Ok(Ok(run_threads(
-        lua,
-        state,
-        callbacks,
-        MAX_PARALLEL_CONCURRENCY,
-    )
-    .await?))
+    Ok(Ok(items))
 }
 
-/// Maps a dense array (plain Luau list or marked `array(...)`) with at
-/// most `concurrency` running callbacks. Each callback thread is created
-/// only when its buffered future is polled.
-async fn run_map(
+/// Validates `map(items, fn, concurrency?)` arguments and registers the items
+/// and callback for the scheduler.
+fn prepare_map(
     lua: &Lua,
-    state: &Arc<State>,
     args: MultiValue,
-) -> mlua::Result<Result<Table, String>> {
+) -> mlua::Result<Result<(Vec<ThreadItem>, usize), String>> {
     let mut args = args.into_iter();
     let Some(LuaValue::Table(items)) = args.next() else {
         return Ok(Err("map: items must be an array".into()));
@@ -2938,24 +3549,25 @@ async fn run_map(
             return Ok(Err("map: items must be a dense array".into()));
         }
     }
-    // `count` keys all within 1..=count proves there are no holes or
-    // mixed keys; Lua tables cannot hold duplicate keys.
-    let mut values = Vec::with_capacity(count);
+    let mut out: Vec<ThreadItem> = Vec::with_capacity(count);
     for index in 1..=count {
         let item = items.raw_get::<LuaValue>(index)?;
         if item.is_nil() {
+            for entry in out {
+                let _ = lua.remove_registry_value(entry.function);
+                if let Some((k, _)) = entry.arg {
+                    let _ = lua.remove_registry_value(k);
+                }
+            }
             return Ok(Err("map: items must be a dense array".into()));
         }
-        values.push(item);
+        out.push(ThreadItem {
+            index: index - 1,
+            function: lua.create_registry_value(callback.clone())?,
+            arg: Some((lua.create_registry_value(item)?, index)),
+        });
     }
-
-    let items: Vec<_> = values
-        .into_iter()
-        .enumerate()
-        .map(|(index, item)| (index, callback.clone(), (item, index + 1)))
-        .collect();
-    let settled = run_threads(lua, state, items, concurrency).await?;
-    Ok(Ok(settled_table(lua, settled, true)?))
+    Ok(Ok((out, concurrency)))
 }
 
 fn extract_artifact_handle(value: &LuaValue) -> Result<String, &'static str> {

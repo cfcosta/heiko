@@ -41,7 +41,6 @@ pub use heiko_luau::{
     ToolCall,
     ToolEntry,
     ToolReply,
-    YIELD_EVERY,
     decide,
     describe,
     error_text,

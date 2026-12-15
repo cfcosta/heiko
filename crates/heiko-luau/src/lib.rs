@@ -25,7 +25,6 @@ pub use engine::{
     MAX_OUTPUT_BYTES,
     MEMORY_LIMIT,
     Request,
-    YIELD_EVERY,
     error_text,
     install_pure_globals,
     run,
