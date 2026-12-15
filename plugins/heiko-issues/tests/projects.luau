@@ -110,7 +110,7 @@ local function own_only(w, project)
 	for _, move in ipairs(data.issues.moves) do
 		t.equal(w.filed[project][move.issue] ~= nil, true, "a move of " .. project .. " is of its issue")
 	end
-	for _, view in ipairs({ "graph", "beads" }) do
+	for _, view in ipairs({ "graph" }) do
 		for of in string.gmatch(json.encode(r:page("board", { view = view })), "tag:([%w%-]+):%d+") do
 			t.equal(of, project, "the " .. view .. " of " .. project)
 		end

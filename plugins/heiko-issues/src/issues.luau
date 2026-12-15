@@ -1125,7 +1125,6 @@ function issues.book(store, now)
 		filters = filters,
 		views = array({
 			{ label = "Graph", page = "board", params = { view = "graph" } },
-			{ label = "Beads", page = "board", params = { view = "beads" } },
 		}),
 		save = "save",
 		edit = "edit",

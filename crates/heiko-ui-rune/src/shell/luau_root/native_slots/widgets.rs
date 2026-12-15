@@ -26,7 +26,6 @@ pub(crate) const NEW_RUN_COMPOSER_SLOT: &str = "native/new-run-composer";
 pub(crate) const RUN_BANNERS_SLOT: &str = "native/run-banners";
 pub(crate) const WORKSPACE_COMMIT_TITLE_SLOT: &str =
     "native/workspace-commit-title";
-pub(crate) const BEADS_INPUT_SLOT: &str = "native/beads-import-input";
 pub(crate) const ISSUE_TRIAGE_REASON_SLOT: &str = "native/issue-triage-reason";
 pub(crate) const PAIR_FLOW_CONTROLS_SLOT: &str = "native/pairing-controls";
 pub(crate) const SETUP_READY_TASK_SLOT: &str = "native/setup-first-task";
@@ -68,48 +67,6 @@ pub(crate) fn draw_commit_title(state: &RuneShellState, theme: &Theme) -> El {
             .on_edit(edit_access(|state: &mut RuneShellState| {
                 &mut state.workspace_commit_title.edit
             })),
-        )
-}
-
-pub(crate) fn draw_beads_import_input(
-    state: &RuneShellState,
-    project: &str,
-    theme: &Theme,
-) -> El {
-    let field_key = format!("heiko-beads:import:{project}");
-    let fallback = TextEdit::new("");
-    let edit_ref = state.plugin_inputs.get(&field_key).unwrap_or(&fallback);
-    let edit_key = field_key.clone();
-    let expected_project = project.to_owned();
-    col()
-        .w_full()
-        .min_w(0.0)
-        .px(sp(3.0))
-        .py(sp(2.0))
-        .fill(theme.card)
-        .border(size::LINE, theme.border_strong)
-        .radius(radius::CONTROL)
-        .child(
-            text_input(edit_ref, text_style(Type::BODY))
-                .key("beads-import-input")
-                .label("Beads JSONL import")
-                .w_full()
-                .min_w(0.0)
-                .color(theme.text)
-                .placeholder(
-                    "Paste Beads JSONL (one issue per line)",
-                    theme.dim,
-                )
-                .on_edit(edit_access(move |s: &mut RuneShellState| {
-                    let active_matches = s.with_workspace(|ws| {
-                        ws.active_project_id()
-                            .is_some_and(|id| id.0 == expected_project)
-                    });
-                    if !active_matches {
-                        return s.client_editors.ignore();
-                    }
-                    s.plugin_inputs.entry(edit_key.clone()).or_default()
-                })),
         )
 }
 

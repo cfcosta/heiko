@@ -571,7 +571,6 @@
   "actions": [
     "confirm",
     "edit",
-    "import",
     "link_github",
     "refuse",
     "save",

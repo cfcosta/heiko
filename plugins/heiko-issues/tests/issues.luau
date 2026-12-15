@@ -7,7 +7,6 @@ local g = t.gen
 local issues = require("issues")
 local H = require("test_helpers")
 
-local beads_text = H.beads_text
 local ids = H.ids
 local book = H.book
 local listed = H.listed
@@ -890,7 +889,7 @@ t.case("the band shows the issue the run works on; the row its id", function()
 	t.equal(run:view().row.line, id)
 end)
 
-t.case("the plugin's page draws the graph and the beads export, the graph first", function()
+t.case("the plugin's page draws the graph", function()
 	local run = t.run({})
 	local epic = run:tool("issue_create", { title = "the board", type = "epic" }).issue.id
 	run:tool("issue_create", { title = "columns", parent = epic })
@@ -899,11 +898,6 @@ t.case("the plugin's page draws the graph and the beads export, the graph first"
 	t.equal(#t.ui.find(page, "graph"), 1, "the graph is the view it opens on")
 	t.equal(#t.ui.find(run:page("board", { view = "board" }), "graph"), 1, "a view it no longer draws is the graph")
 	t.equal(#t.ui.find(page, "board"), 0, "heiko draws the board")
-	local exported = run:page("board", { view = "beads" })
-	t.equal(string.find(json.encode(exported), "issue_type", 1, true) ~= nil, true)
-	local other = t.run({})
-	t.equal(other:action("import", { text = beads_text(run) }), "Imported 2 issues.")
-	t.equal(book(other).issues, book(run).issues)
 end)
 
 t.case("the book names its columns, filters and views, and how to save", function()
@@ -919,7 +913,6 @@ t.case("the book names its columns, filters and views, and how to save", functio
 	t.equal(b.filters, { { id = "p0", label = "P0" }, { id = "bugs", label = "Bugs" }, { id = "done", label = "All done" } })
 	t.equal(b.views, {
 		{ label = "Graph", page = "board", params = { view = "graph" } },
-		{ label = "Beads", page = "board", params = { view = "beads" } },
 	})
 	t.equal({ b.save, b.link_github, b.issues, b.moves }, { "save", "link_github", {}, {} })
 	local data = run:project_data()
@@ -1108,10 +1101,6 @@ t.property("the book is the same from any run on the project's store", function(
 	local restarted = t.run({ id = "restarted", store = copy, now = "2026-11-05T09:00:00Z" })
 	restarted:recover({ runs = {} })
 	t.equal(restarted:project_data(), data, "from the store read back")
-	-- And the beads export carries it whole to another project.
-	local imported = t.run({ id = "elsewhere", now = "2026-11-05T09:00:00Z" })
-	imported:action("import", { text = beads_text(run) })
-	t.equal(book(imported).issues, data.issues.issues, "from the export")
 end, { cases = 100 })
 
 -- The book of a small scripted world, for heiko's own tests to read

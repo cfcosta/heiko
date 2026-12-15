@@ -864,7 +864,6 @@ impl Input {
         let ui_state = ui_state::capture(state, &navigation, viewport);
         let dedicated_plugin_route = mcp_summary.is_some()
             || state.agent_form_view(selected).is_some()
-            || ui_state.contains_key("beads_page")
             || ui_state.contains_key("issues_board")
             || issues_graph.is_some()
             || ui_state.contains_key("phones_management")
@@ -1004,17 +1003,6 @@ impl Input {
         }
         if state_flag("pair_flow", "has_native_controls") {
             mount(native_slots::widgets::PAIR_FLOW_CONTROLS_SLOT);
-        }
-        if self.ui_state.get("beads_page").is_some_and(|bp| {
-            bp.get("can_import")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false)
-                && !bp
-                    .get("offline")
-                    .and_then(serde_json::Value::as_bool)
-                    .unwrap_or(false)
-        }) {
-            mount(native_slots::widgets::BEADS_INPUT_SLOT);
         }
         if state_flag("decide_settings", "has_key_slot") {
             mount(ui_state::models::decide_settings::SLOT);
@@ -2224,20 +2212,6 @@ impl Live {
                                         frame.theme,
                                     )
                                 })
-                            }
-                            native_slots::widgets::BEADS_INPUT_SLOT => {
-                                let project = input?
-                                    .ui_state
-                                    .get("beads_page")
-                                    .and_then(|v| v.get("project"))
-                                    .and_then(serde_json::Value::as_str)?;
-                                Some(
-                                    native_slots::widgets::draw_beads_import_input(
-                                        state,
-                                        project,
-                                        frame.theme,
-                                    ),
-                                )
                             }
                             native_slots::widgets::ISSUE_TRIAGE_REASON_SLOT => {
                                 let triage =

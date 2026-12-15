@@ -1,7 +1,6 @@
 -- Shared test harness helpers and fixture builders for heiko-issues tests.
 -- Not required by src/plugin.luau, so it is never loaded at runtime.
 local heiko = require("heiko")
-local beads = require("beads")
 
 local H = {}
 
@@ -100,16 +99,6 @@ function H.auto_start_run(id, store, next_run)
 			end,
 		},
 	})
-end
-
-function H.beads_text(run)
-	local all = {}
-	for key, value in pairs(run.store) do
-		if string.sub(key, 1, 6) == "issue/" then
-			all[value.id] = value
-		end
-	end
-	return beads.export(all)
 end
 
 function H.clone_json(value)

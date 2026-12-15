@@ -4,13 +4,11 @@
 -- and an issue keeps the runs that worked on it. A run has beads' tool set but moves
 -- no issue: it proposes a move, and the person confirms it. heiko draws
 -- the board, the list and an issue's page from the book this gives as
--- `project_data().issues`; the plugin draws the graph, the beads export
--- and the band over a run's composer.
+-- `project_data().issues`; the plugin draws the graph and the band over a run's composer.
 local heiko = require("heiko")
 local ui = heiko.ui
 local graph = require("graph")
 local issues = require("issues")
-local beads = require("beads")
 local time = require("time")
 local views = require("views")
 
@@ -1003,12 +1001,6 @@ local actions = {
 			end
 		end
 		store.bump()
-	end,
-	-- Beads' JSONL the person pasted, into this project.
-	import = function(args, model, env, store)
-		local n = issues.import(store, heiko.now(env), beads.import(args.text or ""))
-		store.bump()
-		return "Imported " .. heiko.count.plural(n, "issue") .. "."
 	end,
 	-- Links or removes an external GitHub issue (`owner/repo#number`) on an issue.
 	link_github = function(args, model, env, store)

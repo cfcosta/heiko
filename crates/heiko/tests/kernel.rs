@@ -43,16 +43,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "agent form server picker reads configured servers from heiko-mcp",
     ),
     (
-        "heiko-ui-rune/src/shell/luau_root/beads_page.rs",
-        "heiko_issues",
-        "Luau root beads page projects issues from heiko-issues",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/beads_page.rs",
-        "heiko_luau_plugins",
-        "Luau root beads page bridges heiko-luau-plugins issue pages",
-    ),
-    (
         "heiko-ui-rune/src/shell/luau_root/chatgpt_account.rs",
         "heiko_chatgpt",
         "Luau root ChatGPT account adapter binds heiko-chatgpt settings",

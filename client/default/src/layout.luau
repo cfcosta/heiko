@@ -62,9 +62,6 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 			select = navigation.agent_form,
 		})
 	end
-	if state and state.beads_page then
-		return require("beads-page").render(state.beads_page, window, navigation, children)
-	end
 	if state and state.issues_board then
 		return require("issues-board").render(state.issues_board, window, navigation, children)
 	end

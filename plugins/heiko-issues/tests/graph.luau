@@ -5,7 +5,6 @@ local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
 local graph = require("graph")
-local beads = require("beads")
 local H = require("test_helpers")
 
 local COLUMNS = { "ready", "in_progress", "in_review", "blocked", "done" }
@@ -293,20 +292,3 @@ local function full(all)
 		return out
 	end)
 end
-
--- Read back, an export is every field it had, the column, the maker
--- and the runs among them; written again, the same bytes, sorted by id.
-t.property("an export round trips", function(draw)
-	local all = draw(full(draw(issues(6))))
-	local text = beads.export(all)
-	local back = beads.import(text)
-	t.equal(beads.export(back), text, "the same bytes")
-	t.equal(back, all, "every field")
-	local lines = {}
-	for line in string.gmatch(text, "[^\n]+") do
-		table.insert(lines, line)
-	end
-	local sorted = table.clone(lines)
-	table.sort(sorted)
-	t.equal(lines, sorted, "sorted by id")
-end, { cases = 150 })

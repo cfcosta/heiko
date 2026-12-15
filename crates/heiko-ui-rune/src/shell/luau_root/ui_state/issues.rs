@@ -1,19 +1,13 @@
-//! Direct-bridge `window.state` projections for the Issues & Beads screens:
-//! `issues_board`, `beads_page`, `issue_detail`, and `issue_triage`.
+//! Direct-bridge `window.state` projections for the Issues screens:
+//! `issues_board`, `issue_detail`, and `issue_triage`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_agent::event::StopReason;
-use heiko_ui_client::graph::GraphResult;
 use heiko_ui_kit_rune::assets::State;
-use heiko_ui_plugin::{
-    ProjectId,
-    points::{self, AtProject, IssueHead},
-    tree::Node,
-};
+use heiko_ui_plugin::points::{self, AtProject, IssueHead};
 use heiko_ui_state::{
     attention::Attention,
-    client_graph_replica::PageState,
     launch::LaunchState,
     route::{IssuesView, PROJECT_PARAM, Route},
     view::{RunStatus as ViewRunStatus, RunView},
@@ -25,25 +19,17 @@ use serde_json::{Map, Value, json};
 use super::super::{
     canonical_digest as digest,
     display_capped as display,
-    plugin_helpers::{local_ui_get, local_ui_str},
+    plugin_helpers::local_ui_get,
 };
 use crate::{RuneShellState, format::run_state, plugins::contributions_by};
 
-const BEADS_UI_NAMESPACE: &str = "heiko-beads-page";
 const TRIAGE_UI_NAMESPACE: &str = "heiko-issue-triage";
-const LUAU_PLUGINS: &str = "heiko-luau-plugins";
-const ISSUES_PLUGIN: &str = "heiko-issues";
-const BEADS_IMPORT_INPUT_SLOT: &str = "native/beads-import-input";
-const MAX_EXPORT_BYTES: usize = 512 * 1024;
 const PRIORITIES: &[&str] = &["P0", "P1", "P2", "P3"];
 
-/// Populates `window.state` with Issues & Beads projections for the active route.
+/// Populates `window.state` with Issues projections for the active route.
 pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
     if let Some(board) = capture_issues_board(state) {
         map.insert("issues_board".into(), board);
-    }
-    if let Some(beads) = capture_beads_page(state) {
-        map.insert("beads_page".into(), beads);
     }
     if let Some(detail) = capture_issue_detail(state) {
         map.insert("issue_detail".into(), detail);
@@ -428,316 +414,6 @@ fn capture_issues_board(state: &RuneShellState) -> Option<Value> {
         "filters": filters,
         "views": views,
         "issues": issues,
-    }))
-}
-
-fn export_fetch_key(project: &str) -> String {
-    format!("beads-export/{project}")
-}
-
-fn export_ui_key(project: &str) -> String {
-    format!("export:{project}")
-}
-
-fn phase_ui_key(project: &str) -> String {
-    format!("phase:{project}")
-}
-
-fn extract_code_text(node: &Node) -> Option<&str> {
-    match node {
-        Node::Code { text, .. } => Some(text.as_str()),
-        Node::Stack { children } | Node::Row { children } => {
-            children.iter().find_map(extract_code_text)
-        }
-        _ => None,
-    }
-}
-
-fn read_host_export(
-    state: &RuneShellState,
-    project: &str,
-    plugin_export: Option<String>,
-) -> Option<String> {
-    if let Some(jsonl) =
-        local_ui_str(state, BEADS_UI_NAMESPACE, &export_ui_key(project))
-    {
-        return Some(jsonl.to_owned());
-    }
-
-    if let Ok(cache) = state.fetched_trees.lock()
-        && let Some(Some(Ok(node))) =
-            cache.get(&(LUAU_PLUGINS.to_owned(), export_fetch_key(project)))
-        && let Some(text) = extract_code_text(node)
-    {
-        return Some(text.to_owned());
-    }
-
-    plugin_export
-}
-
-fn is_beads_plugin_route(
-    plugin: &str,
-    page: &str,
-    params: &BTreeMap<String, String>,
-) -> bool {
-    let get = |key: &str| params.get(key).map(String::as_str);
-    (plugin == LUAU_PLUGINS
-        && page == "luau-plugins"
-        && get("entry") == Some(ISSUES_PLUGIN)
-        && get("page") == Some("board")
-        && get("view") == Some("beads"))
-        || (plugin == ISSUES_PLUGIN
-            && page == "board"
-            && get("view") == Some("beads"))
-}
-
-fn is_beads_issues_page(state: &RuneShellState, index: usize) -> bool {
-    let Some(project) =
-        state.with_workspace(|ws| ws.active_project_id().map(|id| id.0))
-    else {
-        return false;
-    };
-    let at = AtProject::new(project);
-    let Some((_, book)) = contributions_by(state, points::ISSUES, &at)
-        .into_iter()
-        .next()
-    else {
-        return false;
-    };
-    let Some(entry) = book.views.get(index) else {
-        return false;
-    };
-    let get = |key: &str| entry.link.params.get(key).map(String::as_str);
-    get("view") == Some("beads")
-        && (get("entry") == Some(ISSUES_PLUGIN)
-            || entry.link.plugin.as_deref() == Some(ISSUES_PLUGIN))
-}
-
-fn bound_export_jsonl(
-    raw: &str,
-    max_bytes: usize,
-) -> (String, usize, bool, usize) {
-    let byte_len = raw.len();
-    let issue_count =
-        raw.lines().filter(|line| !line.trim().is_empty()).count();
-    if byte_len <= max_bytes {
-        return (raw.to_owned(), issue_count, false, byte_len);
-    }
-    let mut out = String::new();
-    for line in raw.split_inclusive('\n') {
-        if out.len() + line.len() > max_bytes {
-            break;
-        }
-        out.push_str(line);
-    }
-    (out, issue_count, true, byte_len)
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum BeadsImportPhase {
-    Idle,
-    Confirming {
-        target_project: String,
-        line_count: usize,
-    },
-    Submitting,
-    Succeeded {
-        summary: String,
-    },
-    Failed {
-        message: String,
-    },
-}
-
-fn capture_beads_page(state: &RuneShellState) -> Option<Value> {
-    let route_project = state.with_workspace(|ws| match ws.route() {
-        Route::Plugin {
-            plugin,
-            page,
-            params,
-        } if is_beads_plugin_route(plugin, page, params) => {
-            let project = params
-                .get(PROJECT_PARAM)
-                .cloned()
-                .or_else(|| ws.active_project_id().map(|id| id.0))
-                .unwrap_or_default();
-            Some(project)
-        }
-        Route::Issues {
-            view: IssuesView::Page(index),
-            ..
-        } => Some(format!("__issues_page__:{index}")),
-        _ => None,
-    })?;
-
-    let project =
-        if let Some(rest) = route_project.strip_prefix("__issues_page__:") {
-            let index: usize = rest.parse().ok()?;
-            if !is_beads_issues_page(state, index) {
-                return None;
-            }
-            state
-                .with_workspace(|ws| ws.active_project_id().map(|id| id.0))
-                .unwrap_or_default()
-        } else {
-            route_project
-        };
-
-    let remote_conn = state.remote_connection();
-    let offline = remote_conn == Some(false);
-
-    let (
-        active_matches,
-        project_label,
-        plugin_export,
-        graph_state,
-        graph_record_count,
-    ) = state.with_workspace(|ws| {
-        let active_id = ws.active_project_id().map(|id| id.0);
-        let active_matches =
-            !project.is_empty() && active_id.as_deref() == Some(&project);
-        let catalog_project = ws
-            .synced
-            .catalog
-            .project(&ProjectId(project.clone()))
-            .filter(|p| !p.hidden);
-        let label = catalog_project
-            .map(|p| {
-                if p.name.is_empty() {
-                    p.id.0.clone()
-                } else {
-                    display(&p.name, 80)
-                }
-            })
-            .unwrap_or_else(|| display(&project, 80));
-        let plugin_export = catalog_project.and_then(|p| {
-            p.plugins
-                .get(ISSUES_PLUGIN)
-                .and_then(|v| v.json().get("beads_export"))
-                .and_then(Value::as_str)
-                .or_else(|| {
-                    p.plugins
-                        .get(LUAU_PLUGINS)
-                        .and_then(|v| v.json().get(ISSUES_PLUGIN))
-                        .and_then(|v| v.get("beads_export"))
-                        .and_then(Value::as_str)
-                })
-                .map(str::to_owned)
-        });
-        let graph = ws.client_graph_page(&project, None, remote_conn);
-        let record_count = match &graph.projection {
-            Some(GraphResult::Complete { records, .. }) => Some(records.len()),
-            _ => None,
-        };
-        (
-            active_matches && catalog_project.is_some(),
-            label,
-            plugin_export,
-            graph.state,
-            record_count,
-        )
-    });
-
-    let book_count = if active_matches {
-        let at = AtProject::new(project.clone());
-        contributions_by(state, points::ISSUES, &at)
-            .into_iter()
-            .next()
-            .map(|(_, book)| book.issues.len())
-    } else {
-        None
-    };
-
-    let denied = !active_matches
-        || (remote_conn.is_some()
-            && (graph_state == PageState::Denied
-                || (state.client_scope.is_some()
-                    && book_count.is_none()
-                    && graph_record_count.is_none())));
-
-    let (can_export, can_import, export) = if denied {
-        (
-            false,
-            false,
-            json!({
-                "kind": "unavailable",
-                "reason": "Project access is unavailable.",
-            }),
-        )
-    } else if offline {
-        let export = match graph_record_count.or(book_count) {
-            Some(count) => json!({
-                "kind": "partial_graph_only",
-                "count": count,
-            }),
-            None => json!({
-                "kind": "unavailable",
-                "reason": "Offline: connect to your computer to export or import Beads JSONL.",
-            }),
-        };
-        (false, false, export)
-    } else if let Some(raw) = read_host_export(state, &project, plugin_export) {
-        let (jsonl, issue_count, truncated, byte_len) =
-            bound_export_jsonl(&raw, MAX_EXPORT_BYTES);
-        let (preview_jsonl, _, _, _) = bound_export_jsonl(&jsonl, 32 * 1024);
-        (
-            true,
-            true,
-            json!({
-                "kind": "ready",
-                "jsonl": preview_jsonl,
-                "issue_count": issue_count,
-                "truncated": truncated,
-                "byte_len": byte_len,
-            }),
-        )
-    } else if let Some(count) = graph_record_count {
-        (
-            true,
-            true,
-            json!({
-                "kind": "partial_graph_only",
-                "count": count,
-            }),
-        )
-    } else {
-        (
-            true,
-            true,
-            json!({
-                "kind": "unavailable",
-                "reason": "No Beads export loaded yet. Refresh to read from your computer.",
-            }),
-        )
-    };
-
-    let import_phase: BeadsImportPhase = if denied || offline {
-        BeadsImportPhase::Idle
-    } else {
-        local_ui_get(state, BEADS_UI_NAMESPACE, &phase_ui_key(&project))
-            .unwrap_or(BeadsImportPhase::Idle)
-    };
-
-    let revision = digest((
-        &project,
-        offline,
-        can_export,
-        can_import,
-        &export,
-        &import_phase,
-    ));
-
-    Some(json!({
-        "project": project,
-        "project_label": project_label,
-        "revision": revision,
-        "offline": offline,
-        "can_export": can_export,
-        "can_import": can_import,
-        "export": export,
-        "import_phase": import_phase,
-        "import_input_slot": BEADS_IMPORT_INPUT_SLOT,
     }))
 }
 

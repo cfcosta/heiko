@@ -1,19 +1,14 @@
-//! Direct-bridge action dispatch for the Issues & Beads screens:
-//! `issues_board`, `beads_page`, `issue_detail`, and `issue_triage`.
+//! Direct-bridge action dispatch for the Issues screens:
+//! `issues_board`, `issue_detail`, and `issue_triage`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use heiko_ui_client::operation::OperationId;
-use heiko_ui_plugin::{
-    ProjectId,
-    points::{self, AtProject, IssueHead},
-};
+use heiko_ui_plugin::points::{self, AtProject, IssueHead};
 use heiko_ui_state::{
-    client_graph_replica::PageState,
     launch::LaunchState,
     plugins::Origin,
     route::{IssuesView, PROJECT_PARAM, Route},
-    workspace::WorkspaceEvent,
 };
 use rune::Tx;
 use serde::{Deserialize, Serialize};
@@ -22,14 +17,7 @@ use serde_json::{Value, json};
 use super::super::{
     canonical_digest as digest,
     display_capped as display,
-    plugin_helpers::{
-        emit_plugin_act_with_request,
-        local_ui_get,
-        local_ui_set,
-        local_ui_set_raw,
-        local_ui_str,
-        plugin_input_text,
-    },
+    plugin_helpers::{local_ui_get, local_ui_set, plugin_input_text},
 };
 use crate::{
     RuneShellState,
@@ -40,11 +28,7 @@ use crate::{
     },
 };
 
-const BEADS_UI_NAMESPACE: &str = "heiko-beads-page";
 const TRIAGE_UI_NAMESPACE: &str = "heiko-issue-triage";
-const LUAU_PLUGINS: &str = "heiko-luau-plugins";
-const ISSUES_PLUGIN: &str = "heiko-issues";
-const MAX_IMPORT_BYTES: usize = 512 * 1024;
 const PRIORITIES: &[&str] = &["P0", "P1", "P2", "P3"];
 
 #[derive(Debug, Clone, Deserialize)]
@@ -70,21 +54,6 @@ enum IssuesDispatchEvent {
         id: String,
     },
     IssuesBoardNewIssue,
-
-    // Beads page
-    BeadsRefreshExport {
-        project: String,
-        revision: String,
-    },
-    BeadsRequestImport {
-        project: String,
-    },
-    BeadsConfirmImport {
-        project: String,
-    },
-    BeadsCancelImport {
-        project: String,
-    },
 
     // Issue detail
     IssueDetailBack,
@@ -135,7 +104,7 @@ enum IssuesDispatchEvent {
     },
 }
 
-/// Attempts to handle an Issues or Beads dispatch payload against live shell state.
+/// Attempts to handle an Issues dispatch payload against live shell state.
 pub(super) fn try_apply(
     state: &mut RuneShellState,
     _tx: Option<&mut Tx>,
@@ -167,18 +136,6 @@ pub(super) fn try_apply(
         }
         IssuesDispatchEvent::IssuesBoardNewIssue => {
             apply_board_new_issue(state);
-        }
-        IssuesDispatchEvent::BeadsRefreshExport { project, revision } => {
-            apply_beads_refresh_export(state, &project, &revision);
-        }
-        IssuesDispatchEvent::BeadsRequestImport { project } => {
-            apply_beads_request_import(state, &project);
-        }
-        IssuesDispatchEvent::BeadsConfirmImport { project } => {
-            apply_beads_confirm_import(state, &project);
-        }
-        IssuesDispatchEvent::BeadsCancelImport { project } => {
-            apply_beads_cancel_import(state, &project);
         }
         IssuesDispatchEvent::IssueDetailBack => {
             apply_detail_back(state);
@@ -535,319 +492,6 @@ fn apply_board_new_issue(state: &mut RuneShellState) {
         return;
     }
     state.navigate_workspace(Route::NewRun);
-}
-
-// ---------------------------------------------------------------------------
-// Beads Page
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum BeadsImportPhase {
-    Idle,
-    Confirming {
-        target_project: String,
-        line_count: usize,
-    },
-    Submitting,
-    Succeeded {
-        summary: String,
-    },
-    Failed {
-        message: String,
-    },
-}
-
-fn beads_import_input_key(project: &str) -> String {
-    format!("{ISSUES_PLUGIN}:beads-import:{project}")
-}
-
-fn beads_export_fetch_key(project: &str) -> String {
-    format!("beads-export/{project}")
-}
-
-fn beads_phase_ui_key(project: &str) -> String {
-    format!("phase:{project}")
-}
-
-fn beads_refresh_ui_key(project: &str) -> String {
-    format!("refresh:{project}")
-}
-
-fn read_beads_import_phase(
-    state: &RuneShellState,
-    project: &str,
-) -> BeadsImportPhase {
-    local_ui_get(state, BEADS_UI_NAMESPACE, &beads_phase_ui_key(project))
-        .unwrap_or(BeadsImportPhase::Idle)
-}
-
-fn set_beads_import_phase(
-    state: &mut RuneShellState,
-    project: &str,
-    phase: &BeadsImportPhase,
-) {
-    local_ui_set(
-        state,
-        BEADS_UI_NAMESPACE,
-        beads_phase_ui_key(project),
-        phase,
-    );
-}
-
-fn is_beads_plugin_route(
-    plugin: &str,
-    page: &str,
-    params: &BTreeMap<String, String>,
-) -> bool {
-    let get = |key: &str| params.get(key).map(String::as_str);
-    (plugin == LUAU_PLUGINS
-        && page == "luau-plugins"
-        && get("entry") == Some(ISSUES_PLUGIN)
-        && get("page") == Some("board")
-        && get("view") == Some("beads"))
-        || (plugin == ISSUES_PLUGIN
-            && page == "board"
-            && get("view") == Some("beads"))
-}
-
-fn is_beads_issues_page(state: &RuneShellState, index: usize) -> bool {
-    let Some(project) =
-        state.with_workspace(|ws| ws.active_project_id().map(|id| id.0))
-    else {
-        return false;
-    };
-    let at = AtProject::new(project);
-    let Some((_, book)) = contributions_by(state, points::ISSUES, &at)
-        .into_iter()
-        .next()
-    else {
-        return false;
-    };
-    let Some(entry) = book.views.get(index) else {
-        return false;
-    };
-    let get = |key: &str| entry.link.params.get(key).map(String::as_str);
-    get("view") == Some("beads")
-        && (get("entry") == Some(ISSUES_PLUGIN)
-            || entry.link.plugin.as_deref() == Some(ISSUES_PLUGIN))
-}
-
-/// Validates that the shell is currently on the Beads page for `project`,
-/// online, and authorized for `project`.
-fn live_beads_project_authorized(
-    state: &RuneShellState,
-    project: &str,
-) -> bool {
-    let Some(route_project) = state.with_workspace(|ws| match ws.route() {
-        Route::Plugin {
-            plugin,
-            page,
-            params,
-        } if is_beads_plugin_route(plugin, page, params) => {
-            let p = params
-                .get(PROJECT_PARAM)
-                .cloned()
-                .or_else(|| ws.active_project_id().map(|id| id.0))
-                .unwrap_or_default();
-            Some(p)
-        }
-        Route::Issues {
-            view: IssuesView::Page(index),
-            ..
-        } => Some(format!("__issues_page__:{index}")),
-        _ => None,
-    }) else {
-        return false;
-    };
-
-    let current_project =
-        if let Some(rest) = route_project.strip_prefix("__issues_page__:") {
-            let Ok(index) = rest.parse::<usize>() else {
-                return false;
-            };
-            if !is_beads_issues_page(state, index) {
-                return false;
-            }
-            state
-                .with_workspace(|ws| ws.active_project_id().map(|id| id.0))
-                .unwrap_or_default()
-        } else {
-            route_project
-        };
-
-    if current_project.is_empty() || current_project != project {
-        return false;
-    }
-
-    let remote_conn = state.remote_connection();
-    if remote_conn == Some(false) {
-        return false;
-    }
-
-    let (active_matches, graph_state, has_graph) = state.with_workspace(|ws| {
-        let active_matches =
-            ws.active_project_id().is_some_and(|id| id.0 == project)
-                && ws
-                    .synced
-                    .catalog
-                    .project(&ProjectId(project.to_owned()))
-                    .is_some_and(|p| !p.hidden);
-        let graph = ws.client_graph_page(project, None, remote_conn);
-        let has_graph = matches!(
-            graph.projection,
-            Some(heiko_ui_client::graph::GraphResult::Complete { .. })
-        );
-        (active_matches, graph.state, has_graph)
-    });
-
-    if !active_matches {
-        return false;
-    }
-
-    let has_book = live_issue_book(state, project).is_some();
-    let denied = remote_conn.is_some()
-        && (graph_state == PageState::Denied
-            || (state.client_scope.is_some() && !has_book && !has_graph));
-    !denied
-}
-
-fn apply_beads_refresh_export(
-    state: &mut RuneShellState,
-    project: &str,
-    revision: &str,
-) {
-    if !live_beads_project_authorized(state, project) {
-        return;
-    }
-    let key = beads_refresh_ui_key(project);
-    if local_ui_str(state, BEADS_UI_NAMESPACE, &key) == Some(revision) {
-        return;
-    }
-    local_ui_set_raw(
-        state,
-        BEADS_UI_NAMESPACE,
-        key,
-        Value::String(revision.to_owned()),
-    );
-    state
-        .pending_workspace_events
-        .push(WorkspaceEvent::PluginFetch {
-            plugin: LUAU_PLUGINS.to_owned(),
-            key: beads_export_fetch_key(project),
-            action: json!({
-                "act": "page",
-                "plugin": ISSUES_PLUGIN,
-                "page": "board",
-                "params": {
-                    "project": project,
-                    "view": "beads",
-                },
-            }),
-        });
-}
-
-fn apply_beads_request_import(state: &mut RuneShellState, project: &str) {
-    if !live_beads_project_authorized(state, project) {
-        return;
-    }
-    if matches!(
-        read_beads_import_phase(state, project),
-        BeadsImportPhase::Confirming { .. } | BeadsImportPhase::Submitting
-    ) {
-        return;
-    }
-    let text = plugin_input_text(state, &beads_import_input_key(project));
-    let line_count =
-        text.lines().filter(|line| !line.trim().is_empty()).count();
-    if line_count == 0 {
-        set_beads_import_phase(
-            state,
-            project,
-            &BeadsImportPhase::Failed {
-                message: "Paste Beads JSONL before importing.".to_owned(),
-            },
-        );
-        return;
-    }
-    if text.len() > MAX_IMPORT_BYTES {
-        set_beads_import_phase(
-            state,
-            project,
-            &BeadsImportPhase::Failed {
-                message: format!(
-                    "Import exceeds the {} KiB limit ({} bytes).",
-                    MAX_IMPORT_BYTES / 1024,
-                    text.len()
-                ),
-            },
-        );
-        return;
-    }
-    set_beads_import_phase(
-        state,
-        project,
-        &BeadsImportPhase::Confirming {
-            target_project: project.to_owned(),
-            line_count,
-        },
-    );
-}
-
-fn apply_beads_confirm_import(state: &mut RuneShellState, project: &str) {
-    if !live_beads_project_authorized(state, project) {
-        return;
-    }
-    let current_phase = read_beads_import_phase(state, project);
-    let BeadsImportPhase::Confirming { target_project, .. } = current_phase
-    else {
-        return;
-    };
-    if target_project != project {
-        set_beads_import_phase(state, project, &BeadsImportPhase::Idle);
-        return;
-    }
-    let text = plugin_input_text(state, &beads_import_input_key(project));
-    if text.trim().is_empty() || text.len() > MAX_IMPORT_BYTES {
-        set_beads_import_phase(
-            state,
-            project,
-            &BeadsImportPhase::Failed {
-                message:
-                    "Import payload is empty or exceeds the 512 KiB limit."
-                        .to_owned(),
-            },
-        );
-        return;
-    }
-
-    set_beads_import_phase(state, project, &BeadsImportPhase::Submitting);
-    let request_id = uuid::Uuid::new_v4().to_string();
-    emit_plugin_act_with_request(
-        state,
-        LUAU_PLUGINS,
-        json!({
-            "act": "project_action",
-            "plugin": ISSUES_PLUGIN,
-            "project": project,
-            "action": "import",
-            "args": { "text": text },
-        }),
-        Some(request_id),
-    );
-}
-
-fn apply_beads_cancel_import(state: &mut RuneShellState, project: &str) {
-    if !live_beads_project_authorized(state, project) {
-        return;
-    }
-    if !matches!(
-        read_beads_import_phase(state, project),
-        BeadsImportPhase::Confirming { .. }
-    ) {
-        return;
-    }
-    set_beads_import_phase(state, project, &BeadsImportPhase::Idle);
 }
 
 // ---------------------------------------------------------------------------

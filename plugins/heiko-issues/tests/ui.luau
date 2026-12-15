@@ -1,5 +1,5 @@
 -- What heiko-issues draws, in a real window at the desktop's and a
--- phone's size: its own pages (the graph and the beads export), and the
+-- phone's size: its own pages (the graph), and the
 -- demo's screens of issues that heiko draws from the book.
 local heiko = require("heiko")
 local t = heiko.test
@@ -30,12 +30,12 @@ local function screen_set(app)
 	return has
 end
 
-t.screen("the graph and the beads export lay out cleanly on the desktop and a phone", function(app)
+t.screen("the graph lays out cleanly on the desktop and a phone", function(app)
 	local run = world()
 	local empty = t.run({})
 	for _, size in ipairs(SIZES) do
 		app[size](app)
-		for _, view in ipairs({ "graph", "beads" }) do
+		for _, view in ipairs({ "graph" }) do
 			app:render_tree(run:page("board", { view = view }))
 			app:assert_layout_clean()
 			app:render_tree(empty:page("board", { view = view }))
@@ -107,7 +107,7 @@ t.screen_property("the graph lays out cleanly for any epic at any width", functi
 			blocked_by = blocked_by,
 		}).issue.id)
 	end
-	local view = draw(g.sampled_from({ "graph", "beads" }))
+	local view = draw(g.sampled_from({ "graph" }))
 	app:resize(draw(g.integers({ min = 360, max = 1440 })), 900)
 	app:render_tree(run:page("board", { view = view }))
 	app:assert_layout_clean()
