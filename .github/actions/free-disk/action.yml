@@ -12,6 +12,8 @@ runs:
     - shell: bash
       run: |
         df -h /
+        # Disable Azure SSD TRIM before bulk deletion for much faster rm -rf.
+        sudo mount -o remount,nodiscard / || true
         for dir in \
           /usr/share/dotnet \
           /usr/local/lib/android \
