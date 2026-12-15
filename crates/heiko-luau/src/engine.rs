@@ -2548,12 +2548,14 @@ fn set_encode_fn(
     })
 }
 
+type DecodeLuaFn = fn(&Lua, &[u8]) -> mlua::Result<Result<LuaValue, String>>;
+
 fn set_decode_lua_fn(
     lua: &Lua,
     table: &Table,
     lifted: &dyn Fn(Function, u32) -> mlua::Result<Function>,
     label: &'static str,
-    decode: fn(&Lua, &[u8]) -> mlua::Result<Result<LuaValue, String>>,
+    decode: DecodeLuaFn,
 ) -> mlua::Result<()> {
     set_lifted(lua, table, lifted, "decode", move |lua, text: LuaValue| {
         let LuaValue::String(text) = text else {

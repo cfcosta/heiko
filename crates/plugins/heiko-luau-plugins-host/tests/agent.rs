@@ -744,7 +744,7 @@ fn a_plugin_sets_a_turns_effort() {
     let store = memory_store();
     let plugins = main_plugin("think-later", THINK_LATER);
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
-    run_with_events(&agent, "look", &store).0;
+    run_with_events(&agent, "look", &store);
     let efforts: Vec<Option<ReasoningEffort>> = llm
         .requests()
         .iter()
@@ -1059,7 +1059,7 @@ fn a_plugin_adds_to_what_a_run_starts_with() {
     let store = memory_store();
     let plugins = main_plugin("house-rules", HOUSE_RULES);
     let agent = Agent::new(llm.clone()).plugin(plugins);
-    run_with_events(&agent, "build it", &store).0;
+    run_with_events(&agent, "build it", &store);
     let request = &llm.requests()[0];
     let instructions =
         request.settings.instructions.clone().unwrap_or_default();

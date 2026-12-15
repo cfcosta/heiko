@@ -542,8 +542,8 @@ fn luau_built_ins(
                 description: declaration.description.clone(),
                 version: plugin.files.manifest.version.clone(),
                 state: EntryState::Active {
-                    declaration: declaration.clone(),
-                    app,
+                    declaration: Box::new(declaration.clone()),
+                    app: app.map(Box::new),
                     origin: PluginOrigin::BuiltIn {
                         setup,
                         overridden: false,

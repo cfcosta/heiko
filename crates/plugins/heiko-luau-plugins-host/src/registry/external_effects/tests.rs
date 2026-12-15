@@ -247,52 +247,110 @@ fn approve(
     (gate, approval)
 }
 
-#[tokio::test]
-async fn client_external_reservation_recovers_a_started_effect_once() {
-    for can_reconcile in [true, false] {
+#[test]
+fn client_external_reservation_recovers_a_started_effect_once() {
+    heiko_testing::block_on_io(async {
+        for can_reconcile in [true, false] {
+            let path = tempfile::tempdir().unwrap();
+            let resources = path.path().join("external");
+            std::fs::create_dir(&resources).unwrap();
+            let resource = Arc::new(Resource::new(resources, can_reconcile));
+            resource.hold.store(true, Ordering::SeqCst);
+            let registry = registry(path.path(), &resource);
+            let request =
+                request(&resource.pin, OperationId::new(), "Original");
+            let port = registry.client_service_port();
+            let (_first_gate, first) =
+                approve(&port, &request, 1, Instant::now());
+            let (_second_gate, second) =
+                approve(&port, &request, 2, Instant::now());
+            let first_port = registry.client_service_port();
+            let first =
+                tokio::spawn(
+                    async move { first_port.create_approved(first).await },
+                );
+            tokio::time::timeout(
+                Duration::from_secs(3),
+                resource.written.notified(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(resource.handoffs(), 1);
+            assert!(resource.file(&request).is_file());
+            assert!(matches!(
+                port.create_approved(second).await,
+                Err(Error::Unavailable)
+            ));
+            assert_eq!(resource.handoffs(), 1);
+            first.abort();
+            assert!(first.await.unwrap_err().is_cancelled());
+            let ledger = open(&registry).await.unwrap();
+            assert_eq!(
+                ledger
+                    .read(&caller(), request.request().id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .state,
+                State::Started
+            );
+            drop(ledger);
+            drop(port);
+            drop(registry);
+
+            let registry = self::registry(path.path(), &resource);
+            registry
+                .recover_external_effects(&caller().host)
+                .await
+                .unwrap();
+            let port = registry.client_service_port();
+            let (_gate, replay) = approve(&port, &request, 3, Instant::now());
+            let result = port.create_approved(replay).await.unwrap();
+            let expected = if can_reconcile {
+                Outcome::Created {
+                    repository: resource.repository(&request),
+                }
+            } else {
+                Outcome::NeedsReview
+            };
+            assert_eq!(result, expected);
+            assert_eq!(resource.handoffs(), 1);
+            assert_eq!(resource.lookups.load(Ordering::SeqCst), 1);
+            let changed =
+                self::request(&resource.pin, request.request().id, "Changed");
+            let (_gate, changed) = approve(&port, &changed, 4, Instant::now());
+            assert!(matches!(
+                port.create_approved(changed).await,
+                Err(Error::ChangedPayload)
+            ));
+            assert_eq!(resource.handoffs(), 1);
+        }
+    });
+}
+
+#[test]
+fn client_external_reservation_rejects_unstarted_and_revoked_attempts() {
+    heiko_testing::block_on_io(async {
         let path = tempfile::tempdir().unwrap();
         let resources = path.path().join("external");
         std::fs::create_dir(&resources).unwrap();
-        let resource = Arc::new(Resource::new(resources, can_reconcile));
-        resource.hold.store(true, Ordering::SeqCst);
+        let resource = Arc::new(Resource::new(resources, false));
         let registry = registry(path.path(), &resource);
-        let request = request(&resource.pin, OperationId::new(), "Original");
-        let port = registry.client_service_port();
-        let (_first_gate, first) = approve(&port, &request, 1, Instant::now());
-        let (_second_gate, second) =
-            approve(&port, &request, 2, Instant::now());
-        let first_port = registry.client_service_port();
-        let first =
-            tokio::spawn(
-                async move { first_port.create_approved(first).await },
-            );
-        tokio::time::timeout(
-            Duration::from_secs(3),
-            resource.written.notified(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(resource.handoffs(), 1);
-        assert!(resource.file(&request).is_file());
-        assert!(matches!(
-            port.create_approved(second).await,
-            Err(Error::Unavailable)
-        ));
-        assert_eq!(resource.handoffs(), 1);
-        first.abort();
-        assert!(first.await.unwrap_err().is_cancelled());
-        let ledger = open(&registry).await.unwrap();
-        assert_eq!(
-            ledger
-                .read(&caller(), request.request().id)
+        let original = request(&resource.pin, OperationId::new(), "Original");
+        let mut forged: serde_json::Value =
+            serde_json::from_slice(original.bytes()).unwrap();
+        forged["outcome"] =
+            json!({"status": "created", "repository": "forged"});
+        let forged = serde_json::to_vec(&forged).unwrap();
+        assert!(Frozen::decode(&forged).is_err());
+        {
+            let ledger = open(&registry).await.unwrap();
+            let receipt = ledger
+                .reserve(&caller(), &original, "provider-v1")
                 .await
-                .unwrap()
-                .unwrap()
-                .state,
-            State::Started
-        );
-        drop(ledger);
-        drop(port);
+                .unwrap();
+            assert_eq!(receipt.state, State::Reserved);
+        }
         drop(registry);
 
         let registry = self::registry(path.path(), &resource);
@@ -301,100 +359,49 @@ async fn client_external_reservation_recovers_a_started_effect_once() {
             .await
             .unwrap();
         let port = registry.client_service_port();
-        let (_gate, replay) = approve(&port, &request, 3, Instant::now());
-        let result = port.create_approved(replay).await.unwrap();
-        let expected = if can_reconcile {
-            Outcome::Created {
-                repository: resource.repository(&request),
-            }
-        } else {
-            Outcome::NeedsReview
-        };
-        assert_eq!(result, expected);
-        assert_eq!(resource.handoffs(), 1);
-        assert_eq!(resource.lookups.load(Ordering::SeqCst), 1);
-        let changed =
-            self::request(&resource.pin, request.request().id, "Changed");
-        let (_gate, changed) = approve(&port, &changed, 4, Instant::now());
+        let (_gate, old) = approve(&port, &original, 1, Instant::now());
+        assert_eq!(port.create_approved(old).await.unwrap(), Outcome::Rejected);
+
+        let attempt = request(&resource.pin, OperationId::new(), "Retry");
+        let (_gate, stale) = approve(
+            &port,
+            &attempt,
+            1,
+            Instant::now() - Duration::from_secs(121),
+        );
         assert!(matches!(
-            port.create_approved(changed).await,
-            Err(Error::ChangedPayload)
+            port.create_approved(stale).await,
+            Err(Error::Denied)
         ));
+        let (mut gate, offline) = approve(&port, &attempt, 1, Instant::now());
+        gate.disconnect();
+        assert!(matches!(
+            port.create_approved(offline).await,
+            Err(Error::Denied)
+        ));
+        let (_gate, revoked) = approve(&port, &attempt, 1, Instant::now());
+        *resource.revision.lock().unwrap() = GrantRevision::new();
+        assert!(matches!(
+            port.create_approved(revoked).await,
+            Err(Error::Denied)
+        ));
+        let (_gate, revoked) = approve(&port, &attempt, 1, Instant::now());
+        resource.allowed.store(false, Ordering::SeqCst);
+        assert!(matches!(
+            port.create_approved(revoked).await,
+            Err(Error::Denied)
+        ));
+        assert_eq!(resource.handoffs(), 0);
+        assert_eq!(resource.lookups.load(Ordering::SeqCst), 0);
+
+        resource.allowed.store(true, Ordering::SeqCst);
+        let (_gate, retry) = approve(&port, &attempt, 2, Instant::now());
+        assert_eq!(
+            port.create_approved(retry).await.unwrap(),
+            Outcome::Created {
+                repository: resource.repository(&attempt),
+            }
+        );
         assert_eq!(resource.handoffs(), 1);
-    }
-}
-
-#[tokio::test]
-async fn client_external_reservation_rejects_unstarted_and_revoked_attempts() {
-    let path = tempfile::tempdir().unwrap();
-    let resources = path.path().join("external");
-    std::fs::create_dir(&resources).unwrap();
-    let resource = Arc::new(Resource::new(resources, false));
-    let registry = registry(path.path(), &resource);
-    let original = request(&resource.pin, OperationId::new(), "Original");
-    let mut forged: serde_json::Value =
-        serde_json::from_slice(original.bytes()).unwrap();
-    forged["outcome"] = json!({"status": "created", "repository": "forged"});
-    let forged = serde_json::to_vec(&forged).unwrap();
-    assert!(Frozen::decode(&forged).is_err());
-    {
-        let ledger = open(&registry).await.unwrap();
-        let receipt = ledger
-            .reserve(&caller(), &original, "provider-v1")
-            .await
-            .unwrap();
-        assert_eq!(receipt.state, State::Reserved);
-    }
-    drop(registry);
-
-    let registry = self::registry(path.path(), &resource);
-    registry
-        .recover_external_effects(&caller().host)
-        .await
-        .unwrap();
-    let port = registry.client_service_port();
-    let (_gate, old) = approve(&port, &original, 1, Instant::now());
-    assert_eq!(port.create_approved(old).await.unwrap(), Outcome::Rejected);
-
-    let attempt = request(&resource.pin, OperationId::new(), "Retry");
-    let (_gate, stale) = approve(
-        &port,
-        &attempt,
-        1,
-        Instant::now() - Duration::from_secs(121),
-    );
-    assert!(matches!(
-        port.create_approved(stale).await,
-        Err(Error::Denied)
-    ));
-    let (mut gate, offline) = approve(&port, &attempt, 1, Instant::now());
-    gate.disconnect();
-    assert!(matches!(
-        port.create_approved(offline).await,
-        Err(Error::Denied)
-    ));
-    let (_gate, revoked) = approve(&port, &attempt, 1, Instant::now());
-    *resource.revision.lock().unwrap() = GrantRevision::new();
-    assert!(matches!(
-        port.create_approved(revoked).await,
-        Err(Error::Denied)
-    ));
-    let (_gate, revoked) = approve(&port, &attempt, 1, Instant::now());
-    resource.allowed.store(false, Ordering::SeqCst);
-    assert!(matches!(
-        port.create_approved(revoked).await,
-        Err(Error::Denied)
-    ));
-    assert_eq!(resource.handoffs(), 0);
-    assert_eq!(resource.lookups.load(Ordering::SeqCst), 0);
-
-    resource.allowed.store(true, Ordering::SeqCst);
-    let (_gate, retry) = approve(&port, &attempt, 2, Instant::now());
-    assert_eq!(
-        port.create_approved(retry).await.unwrap(),
-        Outcome::Created {
-            repository: resource.repository(&attempt),
-        }
-    );
-    assert_eq!(resource.handoffs(), 1);
+    });
 }

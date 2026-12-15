@@ -786,16 +786,12 @@ mod tests {
 
         // Run the suite to confirm require("shared") resolves in the VM.
         let modules = std::sync::Arc::new(ui_pkg.files.modules().unwrap());
-        let results = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(crate::runtime::run_tests(
-                "ui",
-                modules,
-                &ui_pkg.files,
-                tokio_util::sync::CancellationToken::new(),
-            ));
+        let results = heiko_testing::block_on_io(crate::runtime::run_tests(
+            "ui",
+            modules,
+            &ui_pkg.files,
+            tokio_util::sync::CancellationToken::new(),
+        ));
         assert_eq!(results.len(), 1);
         assert!(results[0].passed, "{:?}", results[0].error);
 

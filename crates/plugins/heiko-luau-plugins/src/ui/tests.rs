@@ -392,7 +392,7 @@ fn what_app_keeps_lists_commands_and_marks_the_sidebar() {
             description: String::new(),
             version: String::new(),
             state: EntryState::Active {
-                declaration: Declaration {
+                declaration: Box::new(Declaration {
                     nav: Some(crate::Nav {
                         label: "Skills".into(),
                         icon: "skill".into(),
@@ -400,8 +400,8 @@ fn what_app_keeps_lists_commands_and_marks_the_sidebar() {
                     }),
                     listed_commands: true,
                     ..Declaration::named("heiko-skills")
-                },
-                app: Some(app),
+                }),
+                app: Some(Box::new(app)),
                 origin: PluginOrigin::BuiltIn {
                     setup: None,
                     overridden: false,
@@ -439,13 +439,13 @@ fn what_a_plugin_keeps_as_inbox_is_its_items_there() {
         version: String::new(),
         state: if active {
             EntryState::Active {
-                declaration: Declaration::named(name),
+                declaration: Box::new(Declaration::named(name)),
                 app: None,
                 origin: PluginOrigin::User,
             }
         } else {
             EntryState::Failing {
-                declaration: Declaration::named(name),
+                declaration: Box::new(Declaration::named(name)),
                 keeps_earlier: false,
                 built_in: false,
                 overrides_built_in: false,
@@ -556,10 +556,12 @@ fn what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_projects() {
         description: String::new(),
         version: String::new(),
         state: EntryState::Active {
-            declaration: Declaration::named(name),
-            app: app.map(|value| crate::AppView {
-                value,
-                ..crate::AppView::default()
+            declaration: Box::new(Declaration::named(name)),
+            app: app.map(|value| {
+                Box::new(crate::AppView {
+                    value,
+                    ..crate::AppView::default()
+                })
             }),
             origin: PluginOrigin::User,
         },
@@ -642,13 +644,13 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
         version: String::new(),
         state: if active {
             EntryState::Active {
-                declaration: Declaration::named(name),
+                declaration: Box::new(Declaration::named(name)),
                 app: None,
                 origin: PluginOrigin::User,
             }
         } else {
             EntryState::Failing {
-                declaration: Declaration::named(name),
+                declaration: Box::new(Declaration::named(name)),
                 keeps_earlier: false,
                 built_in: false,
                 overrides_built_in: false,
@@ -807,13 +809,13 @@ fn the_composer_hint_is_the_first_active_plugins_composer() {
         version: String::new(),
         state: if active {
             EntryState::Active {
-                declaration: Declaration::named(name),
+                declaration: Box::new(Declaration::named(name)),
                 app: None,
                 origin: PluginOrigin::User,
             }
         } else {
             EntryState::Failing {
-                declaration: Declaration::named(name),
+                declaration: Box::new(Declaration::named(name)),
                 keeps_earlier: false,
                 built_in: false,
                 overrides_built_in: false,
@@ -1171,7 +1173,7 @@ fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
             description: String::new(),
             version: String::new(),
             state: EntryState::Active {
-                declaration: Declaration {
+                declaration: Box::new(Declaration {
                     nav: Some(crate::Nav {
                         label: "Your notes".into(),
                         icon: "memory".into(),
@@ -1184,8 +1186,8 @@ fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
                     }),
                     pages: vec!["notes".into()],
                     ..Declaration::named("heiko-memory")
-                },
-                app: Some(app),
+                }),
+                app: Some(Box::new(app)),
                 origin: PluginOrigin::BuiltIn {
                     setup,
                     overridden: false,
@@ -1584,8 +1586,8 @@ fn adr_0071_app_points_and_ago_node_project_cleanly() {
             description: "Agents".into(),
             version: "0.1.0".into(),
             state: EntryState::Active {
-                declaration: Declaration::named("demo-agents"),
-                app: Some(crate::AppView {
+                declaration: Box::new(Declaration::named("demo-agents")),
+                app: Some(Box::new(crate::AppView {
                     value: json!({
                         "repo_kind": {
                             "kind": "agent",
@@ -1614,7 +1616,7 @@ fn adr_0071_app_points_and_ago_node_project_cleanly() {
                         }
                     }),
                     ..crate::AppView::default()
-                }),
+                })),
                 origin: PluginOrigin::BuiltIn {
                     setup: None,
                     overridden: false,

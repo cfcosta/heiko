@@ -220,8 +220,14 @@ struct Running {
 
 /// What failed, to tell again at the end.
 enum Failure {
-    Test { package: String, test: TestResult },
-    Load { package: String, why: String },
+    Test {
+        package: String,
+        test: Box<TestResult>,
+    },
+    Load {
+        package: String,
+        why: String,
+    },
 }
 
 impl State {
@@ -314,7 +320,7 @@ impl State {
                         self.failed += 1;
                         self.failures.push(Failure::Test {
                             package: block.name.clone(),
-                            test: test.clone(),
+                            test: Box::new(test.clone()),
                         });
                     }
                     if matches!(

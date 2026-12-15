@@ -47,7 +47,8 @@ fn the_host_draws_its_commands_page_and_folders() {
     };
     let view = block_on_io(heiko_luau_plugins_host::registry::app_view(
         &active, files, &context,
-    ));
+    ))
+    .view;
     assert_eq!(view.error, None);
     let names: Vec<&str> = view
         .commands

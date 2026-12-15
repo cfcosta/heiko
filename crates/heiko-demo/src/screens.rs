@@ -752,14 +752,14 @@ fn yours(ws: &mut HeadlessWorkspace, host: &DemoHost, entry: Option<&str>) {
             description: description.into(),
             version: "0.1.0".into(),
             state: EntryState::Active {
-                declaration: Declaration {
+                declaration: Box::new(Declaration {
                     name: name.into(),
                     description: description.into(),
                     uses: Uses::default(),
                     settings: None,
                     hooks: Hooks::default(),
                     ..Default::default()
-                },
+                }),
                 app: None,
                 origin: PluginOrigin::User,
             },

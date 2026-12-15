@@ -975,7 +975,7 @@ impl Registry {
                     description: declaration.description.clone(),
                     version: plugin.files.manifest.version.clone(),
                     state: EntryState::Active {
-                        declaration,
+                        declaration: Box::new(declaration),
                         app: None,
                         origin: PluginOrigin::BuiltIn {
                             setup: None,
@@ -1125,7 +1125,7 @@ impl Registry {
             if let EntryState::Active { app, origin, .. } = &mut entry.state
                 && let Some(drawn) = views.get(&entry.name)
             {
-                *app = Some(drawn.view.clone());
+                *app = Some(Box::new(drawn.view.clone()));
                 if let PluginOrigin::BuiltIn { setup, .. } = origin {
                     *setup = drawn.setup.clone();
                 }
@@ -2069,7 +2069,7 @@ impl Registry {
             let active = !tests.iter().any(|test| !test.passed);
             let entry_state = if active {
                 EntryState::Active {
-                    declaration: declaration.clone(),
+                    declaration: Box::new(declaration.clone()),
                     app: None,
                     origin: if is_built_in {
                         PluginOrigin::BuiltIn {
@@ -2082,7 +2082,7 @@ impl Registry {
                 }
             } else {
                 EntryState::Failing {
-                    declaration: declaration.clone(),
+                    declaration: Box::new(declaration.clone()),
                     keeps_earlier: earlier.is_some(),
                     built_in: is_built_in,
                     overrides_built_in: is_built_in,

@@ -69,92 +69,96 @@ mod tests {
         runtime::{Files, PLUGIN, load},
     };
 
-    #[tokio::test]
-    async fn client_source_roles_are_identical_across_readers_and_discovery() {
-        let root = tempfile::tempdir().unwrap();
-        let fixtures = [
-            (
-                "legacy",
-                "",
-                vec![
-                    ("src/plugin.luau", "return {}"),
-                    ("src/client.luau", "-- ordinary helper"),
-                ],
-                None,
-                None,
-            ),
-            (
-                "front",
-                "[client]\napi = 1\n",
-                vec![("src/client.luau", "error('client evaluated')")],
-                Some(false),
-                None,
-            ),
-            (
-                "both",
-                "entry = \"src/core.luau\"\ncontract = \"src/api.luau\"\n[client]\napi = 1\nentry = \"src/front.luau\"\n",
-                vec![
-                    ("src/core.luau", "return {}"),
-                    ("src/front.luau", "error('client evaluated')"),
-                    ("src/api.luau", "return {}"),
-                    ("src/helper.luau", "return {}"),
-                ],
-                Some(true),
-                Some("return {}"),
-            ),
-        ];
-        for (name, manifest, entries, host, contract) in fixtures {
-            let folder = root.path().join(name);
-            std::fs::create_dir_all(folder.join("src")).unwrap();
-            let base = format!(
-                "name = \"{name}\"\nversion = \"0.1.0\"\ndescription = \"fixture\"\n{manifest}"
-            );
-            let mut paths = vec![("heiko.toml".to_owned(), base.into_bytes())];
-            paths.extend(entries.into_iter().map(|(path, content)| {
-                (path.to_owned(), content.as_bytes().to_vec())
-            }));
-            for (path, bytes) in &paths {
-                std::fs::write(folder.join(path), bytes).unwrap();
-            }
-            let memory = Files::from_paths(&paths, PLUGIN).unwrap();
-            assert_eq!(
-                memory.client.as_ref().map(|client| client.has_host),
-                host
-            );
-            assert_eq!(memory.contract.as_deref(), contract);
-            assert_eq!(
-                memory.to_paths(),
-                packages::read(&folder).unwrap().to_paths()
-            );
-            assert_eq!(
-                Files::from_paths(&memory.to_paths(), PLUGIN)
-                    .unwrap()
-                    .to_paths(),
-                memory.to_paths()
-            );
-            let discovered =
-                packages::chosen(&[root.path().to_owned()], root.path())
+    #[test]
+    fn client_source_roles_are_identical_across_readers_and_discovery() {
+        heiko_testing::block_on_io(async {
+            let root = tempfile::tempdir().unwrap();
+            let fixtures = [
+                (
+                    "legacy",
+                    "",
+                    vec![
+                        ("src/plugin.luau", "return {}"),
+                        ("src/client.luau", "-- ordinary helper"),
+                    ],
+                    None,
+                    None,
+                ),
+                (
+                    "front",
+                    "[client]\napi = 1\n",
+                    vec![("src/client.luau", "error('client evaluated')")],
+                    Some(false),
+                    None,
+                ),
+                (
+                    "both",
+                    "entry = \"src/core.luau\"\ncontract = \"src/api.luau\"\n[client]\napi = 1\nentry = \"src/front.luau\"\n",
+                    vec![
+                        ("src/core.luau", "return {}"),
+                        ("src/front.luau", "error('client evaluated')"),
+                        ("src/api.luau", "return {}"),
+                        ("src/helper.luau", "return {}"),
+                    ],
+                    Some(true),
+                    Some("return {}"),
+                ),
+            ];
+            for (name, manifest, entries, host, contract) in fixtures {
+                let folder = root.path().join(name);
+                std::fs::create_dir_all(folder.join("src")).unwrap();
+                let base = format!(
+                    "name = \"{name}\"\nversion = \"0.1.0\"\ndescription = \"fixture\"\n{manifest}"
+                );
+                let mut paths =
+                    vec![("heiko.toml".to_owned(), base.into_bytes())];
+                paths.extend(entries.into_iter().map(|(path, content)| {
+                    (path.to_owned(), content.as_bytes().to_vec())
+                }));
+                for (path, bytes) in &paths {
+                    std::fs::write(folder.join(path), bytes).unwrap();
+                }
+                let memory = Files::from_paths(&paths, PLUGIN).unwrap();
+                assert_eq!(
+                    memory.client.as_ref().map(|client| client.has_host),
+                    host
+                );
+                assert_eq!(memory.contract.as_deref(), contract);
+                assert_eq!(
+                    memory.to_paths(),
+                    packages::read(&folder).unwrap().to_paths()
+                );
+                assert_eq!(
+                    Files::from_paths(&memory.to_paths(), PLUGIN)
+                        .unwrap()
+                        .to_paths(),
+                    memory.to_paths()
+                );
+                let discovered =
+                    packages::chosen(&[root.path().to_owned()], root.path())
+                        .unwrap();
+                let package = discovered
+                    .iter()
+                    .find(|package| package.files.manifest.name == name)
                     .unwrap();
-            let package = discovered
-                .iter()
-                .find(|package| package.files.manifest.name == name)
-                .unwrap();
-            assert_eq!(package.files.to_paths(), memory.to_paths());
-            if name == "legacy" {
-                assert_eq!(memory.libs["client"], "-- ordinary helper");
-            } else {
-                assert!(!memory.libs.contains_key("client"));
-                assert!(!memory.libs.contains_key("front"));
-                assert!(!memory.libs.contains_key("api"));
-                if host == Some(false) {
-                    let error = load(name, memory).await.err().unwrap();
-                    assert!(
-                        error.contains("client activation is not supported"),
-                        "{error}"
-                    );
+                assert_eq!(package.files.to_paths(), memory.to_paths());
+                if name == "legacy" {
+                    assert_eq!(memory.libs["client"], "-- ordinary helper");
+                } else {
+                    assert!(!memory.libs.contains_key("client"));
+                    assert!(!memory.libs.contains_key("front"));
+                    assert!(!memory.libs.contains_key("api"));
+                    if host == Some(false) {
+                        let error = load(name, memory).await.err().unwrap();
+                        assert!(
+                            error
+                                .contains("client activation is not supported"),
+                            "{error}"
+                        );
+                    }
                 }
             }
-        }
+        });
     }
 
     #[test]

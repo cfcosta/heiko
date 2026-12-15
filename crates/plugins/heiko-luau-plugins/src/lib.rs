@@ -796,8 +796,8 @@ pub enum EntryState {
     /// Its version at trunk is active and supplies declarations, app views,
     /// and (for built-ins) setup steps.
     Active {
-        declaration: Declaration,
-        app: Option<AppView>,
+        declaration: Box<Declaration>,
+        app: Option<Box<AppView>>,
         origin: PluginOrigin,
     },
     /// Explicitly disabled by the person: neither shipped nor overridden
@@ -809,7 +809,7 @@ pub enum EntryState {
     /// Its tests fail at trunk: the version before stays active if
     /// `keeps_earlier` is true.
     Failing {
-        declaration: Declaration,
+        declaration: Box<Declaration>,
         keeps_earlier: bool,
         built_in: bool,
         overrides_built_in: bool,
@@ -861,7 +861,7 @@ impl Entry {
     /// App view, when active and holding one.
     pub fn app(&self) -> Option<&AppView> {
         match &self.state {
-            EntryState::Active { app, .. } => app.as_ref(),
+            EntryState::Active { app, .. } => app.as_deref(),
             _ => None,
         }
     }
@@ -1004,7 +1004,7 @@ impl Serialize for Entry {
                 };
                 (
                     Standing::Active,
-                    Some(declaration.clone()),
+                    Some((**declaration).clone()),
                     false,
                     built_in,
                     overrides_built_in,
@@ -1029,7 +1029,7 @@ impl Serialize for Entry {
                 overrides_built_in,
             } => (
                 Standing::Failing,
-                Some(declaration.clone()),
+                Some((**declaration).clone()),
                 *keeps_earlier,
                 *built_in,
                 *overrides_built_in,
@@ -1100,8 +1100,8 @@ impl<'de> Deserialize<'de> for Entry {
                     PluginOrigin::User
                 };
                 EntryState::Active {
-                    declaration,
-                    app,
+                    declaration: Box::new(declaration),
+                    app: app.map(Box::new),
                     origin,
                 }
             }
@@ -1110,9 +1110,10 @@ impl<'de> Deserialize<'de> for Entry {
                 overrides_built_in: wire.overrides_built_in,
             },
             Standing::Failing => EntryState::Failing {
-                declaration: wire
-                    .declaration
-                    .unwrap_or_else(|| Declaration::named(&wire.name)),
+                declaration: Box::new(
+                    wire.declaration
+                        .unwrap_or_else(|| Declaration::named(&wire.name)),
+                ),
                 keeps_earlier: wire.keeps_earlier,
                 built_in: wire.built_in,
                 overrides_built_in: wire.overrides_built_in,

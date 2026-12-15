@@ -23,7 +23,7 @@ pub(super) fn commands(overview: &Overview) -> Vec<ListedCommand> {
             else {
                 return None;
             };
-            Some((entry.name.as_str(), declaration, app.as_ref()))
+            Some((entry.name.as_str(), declaration, app.as_deref()))
         })
         .flat_map(|(name, declaration, app)| {
             let declared = declaration.commands.iter();

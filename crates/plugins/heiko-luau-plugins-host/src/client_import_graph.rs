@@ -207,18 +207,21 @@ mod tests {
         assert_eq!(graph.shared, BTreeSet::from(["src/common.luau".into()]));
     }
 
-    #[tokio::test]
-    async fn client_import_graph_host_load_ignores_unreachable_sources() {
-        let mut files = package("error('client must not execute')", &[]);
-        files.source = "local heiko = require('heiko')\nlocal common = require('common')\nreturn heiko.plugin(common)".to_owned();
-        let with_unused =
-            crate::runtime::load("demo", files.clone()).await.unwrap();
-        files.libs.remove("host_only");
-        let without_unused = crate::runtime::load("demo", files).await.unwrap();
-        assert_eq!(
-            serde_json::to_value(with_unused.declaration).unwrap(),
-            serde_json::to_value(without_unused.declaration).unwrap()
-        );
+    #[test]
+    fn client_import_graph_host_load_ignores_unreachable_sources() {
+        heiko_testing::block_on_io(async {
+            let mut files = package("error('client must not execute')", &[]);
+            files.source = "local heiko = require('heiko')\nlocal common = require('common')\nreturn heiko.plugin(common)".to_owned();
+            let with_unused =
+                crate::runtime::load("demo", files.clone()).await.unwrap();
+            files.libs.remove("host_only");
+            let without_unused =
+                crate::runtime::load("demo", files).await.unwrap();
+            assert_eq!(
+                serde_json::to_value(with_unused.declaration).unwrap(),
+                serde_json::to_value(without_unused.declaration).unwrap()
+            );
+        });
     }
 
     #[test]

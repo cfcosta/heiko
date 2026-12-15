@@ -1818,7 +1818,7 @@ pub async fn run_all_with(
     // What each file came to, in order: its cases' results, then the
     // properties and loops it registered, each a job of the pool.
     enum Slot {
-        Done(TestResult),
+        Done(Box<TestResult>),
         Pending(usize),
     }
     let mut slots = Vec::new();
@@ -1827,14 +1827,14 @@ pub async fn run_all_with(
     for ((file, source), (value, error)) in files.tests.iter().zip(ran) {
         let whole = format!("tests/{file}.luau");
         if let Some(failed) = error {
-            slots.push(Slot::Done(progress.ended(TestResult {
+            slots.push(Slot::Done(Box::new(progress.ended(TestResult {
                 file: file.clone(),
                 name: whole,
                 passed: false,
                 error: Some(failed.why),
                 kind: TestKind::File,
                 ..TestResult::default()
-            })));
+            }))));
             continue;
         }
         for case in value["cases"].as_array().into_iter().flatten() {
@@ -1843,7 +1843,7 @@ pub async fn run_all_with(
             if !options.matches(file, &case_name) {
                 continue;
             }
-            slots.push(Slot::Done(progress.ended(TestResult {
+            slots.push(Slot::Done(Box::new(progress.ended(TestResult {
                 file: file.clone(),
                 name: case_name,
                 passed: case["passed"] == true,
@@ -1851,7 +1851,7 @@ pub async fn run_all_with(
                 millis: case["millis"].as_u64(),
                 kind: TestKind::Case,
                 ..TestResult::default()
-            })));
+            }))));
         }
         for fixture in value["fixtures"].as_array().into_iter().flatten() {
             let name = fixture["name"].as_str().unwrap_or_default().to_owned();
@@ -1865,14 +1865,16 @@ pub async fn run_all_with(
             match error {
                 Some(error) => {
                     if options.matches(file, &format!("fixture {name}")) {
-                        slots.push(Slot::Done(progress.ended(TestResult {
-                            file: file.clone(),
-                            name: format!("fixture {name}"),
-                            passed: false,
-                            error: Some(error),
-                            kind: TestKind::Fixture,
-                            ..TestResult::default()
-                        })));
+                        slots.push(Slot::Done(Box::new(progress.ended(
+                            TestResult {
+                                file: file.clone(),
+                                name: format!("fixture {name}"),
+                                passed: false,
+                                error: Some(error),
+                                kind: TestKind::Fixture,
+                                ..TestResult::default()
+                            },
+                        ))));
                     }
                 }
                 None => fixtures.push(Made {
@@ -1995,7 +1997,7 @@ pub async fn run_all_with(
                 continue;
             }
             let Some(runner) = options.screen_runner.clone() else {
-                slots.push(Slot::Done(
+                slots.push(Slot::Done(Box::new(
                     progress.ended(TestResult {
                         file: file.clone(),
                         name: screen_name,
@@ -2008,7 +2010,7 @@ pub async fn run_all_with(
                         kind: TestKind::Screen,
                         ..TestResult::default()
                     }),
-                ));
+                )));
                 continue;
             };
             let cost =
@@ -2061,7 +2063,7 @@ pub async fn run_all_with(
     let results = slots
         .into_iter()
         .map(|slot| match slot {
-            Slot::Done(result) => result,
+            Slot::Done(result) => *result,
             Slot::Pending(at) => done[at].take().expect("each job ends once"),
         })
         .collect();
