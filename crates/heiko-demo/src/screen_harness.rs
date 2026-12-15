@@ -2,11 +2,10 @@
 //!
 //! Runs directly on [`heiko_ui_rune::RuneScreenRunner`],
 //! [`heiko_ui_state::workspace::headless::HeadlessWorkspace`], and
-//! [`heiko_ui_tree_rune::Draw`] with zero display-server dependencies.
+//! [`heiko_ui_tree_rune::client::Draw`] with zero display-server dependencies.
 
 use std::{
     fmt::Write as _,
-    rc::Rc,
     sync::{Arc, Once, mpsc},
 };
 
@@ -18,12 +17,8 @@ use heiko_ui_client::{
     bundle::{Pin, Verified},
     release::{FORMAT, Notice, Release, required_grants},
 };
-use heiko_ui_data::{
-    probe::{ProbeRect, ProbedBox, SCROLLER, runs_out_rect},
-    theme::Palette,
-};
+use heiko_ui_data::probe::{ProbeRect, ProbedBox, SCROLLER, runs_out_rect};
 use heiko_ui_kit_rune::assets::register_fonts;
-use heiko_ui_plugin::tree::{Act as TreeAct, Node};
 use heiko_ui_rune::{
     RuneScreenRunner,
     RuneShellState,
@@ -36,20 +31,7 @@ use heiko_ui_state::{
     update::HostUpdate,
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
-use heiko_ui_tree_rune::Draw;
-use rune::{
-    Cx,
-    El,
-    ElementInfo,
-    Env,
-    Key,
-    KeyEvent,
-    Mods,
-    Runtime,
-    ScrollSpec,
-    col,
-    el,
-};
+use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
 
 mod agent_form;
@@ -58,6 +40,9 @@ mod phone_lists;
 mod phone_navigation;
 mod project_picker;
 mod sidebar;
+mod tree_sandbox;
+
+use self::tree_sandbox::{SandboxAction, TreeSandboxState, tree_sandbox_view};
 
 /// Observe the test queue independently of the transport's CBOR schema.
 fn project_event(event: &WorkspaceEvent) -> Result<Value, serde_json::Error> {
@@ -383,36 +368,6 @@ impl ScreenSession for ChannelSession {
     }
 }
 
-struct TreeSandboxState {
-    node: Node,
-    width: f32,
-    height: f32,
-    acted: Vec<TreeAct>,
-}
-
-fn tree_sandbox_view(
-    s: &TreeSandboxState,
-    _cx: &mut Cx<TreeSandboxState>,
-) -> El {
-    let palette = &Palette::HEIKO;
-    let on_act = Rc::new(|state: &mut TreeSandboxState, act: TreeAct| {
-        state.acted.push(act);
-    });
-    let drawn = Draw::<TreeSandboxState>::new(palette, "plugin-test")
-        .width(s.width)
-        .window((s.width, s.height))
-        .on_act(on_act)
-        .draw(&s.node);
-    col()
-        .key("tree-sandbox")
-        .w_full()
-        .h_full()
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .child(el().w(s.width).child(drawn))
-}
-
 fn build_runner(
     profile: &ScreenProfile,
     ws: HeadlessWorkspace,
@@ -550,14 +505,7 @@ impl RuneSession {
 
     fn ensure_tree(&mut self) -> &mut Runtime<TreeSandboxState> {
         if self.tree.is_none() {
-            let state = TreeSandboxState {
-                node: Node::Empty {
-                    text: String::new(),
-                },
-                width: self.width,
-                height: self.height,
-                acted: Vec::new(),
-            };
+            let state = TreeSandboxState::new(self.width, self.height);
             let mut rt = Runtime::new(
                 state,
                 tree_sandbox_view,
@@ -1072,42 +1020,24 @@ impl RuneSession {
             "root" => self.inspect_root(),
             "render_tree" => {
                 let piece = &args["node"];
-                let parsed = heiko_luau_plugins::ui::embed(piece, "plugin");
                 let (w, h) = (self.width, self.height);
                 let tree = self.ensure_tree();
-                tree.state.node = parsed;
                 tree.state.width = w;
                 tree.state.height = h;
+                tree.state.set_piece(piece);
                 tree.set_viewport((w, h), 1.0);
                 self.in_tree = true;
                 self.settle();
                 Ok(Value::Null)
             }
             "take_tree_actions" => {
-                let drained: Vec<TreeAct> = self
+                let drained: Vec<SandboxAction> = self
                     .tree
                     .as_mut()
                     .map(|tree| std::mem::take(&mut tree.state.acted))
                     .unwrap_or_default();
-                let list: Vec<Value> = drained
-                    .into_iter()
-                    .map(|act| match act {
-                        TreeAct::Plugin { action, args } => json!({
-                            "kind": "plugin",
-                            "action": action,
-                            "args": args,
-                        }),
-                        TreeAct::Navigate(link) => json!({
-                            "kind": "navigate",
-                            "link": format!("{link:?}"),
-                        }),
-                        TreeAct::Ui { key, value } => json!({
-                            "kind": "ui",
-                            "key": key,
-                            "value": value,
-                        }),
-                    })
-                    .collect();
+                let list: Vec<Value> =
+                    drained.into_iter().map(SandboxAction::into_json).collect();
                 Ok(Value::Array(list))
             }
             "resize" => {
@@ -1122,8 +1052,7 @@ impl RuneSession {
                 self.screen = (0.0, width);
                 if self.in_tree {
                     let tree = self.ensure_tree();
-                    tree.state.width = width;
-                    tree.state.height = height;
+                    tree.state.resize(width, height);
                     tree.set_viewport((width, height), 1.0);
                 } else {
                     self.runner.state_mut().phone_preview = false;

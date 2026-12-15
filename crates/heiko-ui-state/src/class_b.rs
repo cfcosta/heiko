@@ -1346,9 +1346,7 @@ mod tests {
             Built::Outs {
                 outs: vec![Contributed {
                     plugin: "plugin-a".into(),
-                    out: heiko_ui_plugin::wire::WireOut::Node(Box::new(
-                        heiko_ui_plugin::tree::Node::text("banner"),
-                    )),
+                    out: heiko_ui_plugin::wire::WireOut::Text("banner".into()),
                 }],
             },
         );

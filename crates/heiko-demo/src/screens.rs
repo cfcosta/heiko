@@ -1070,9 +1070,7 @@ fn open_vcs_card(ws: &mut HeadlessWorkspace, call: &str, file: &str) {
     set_ui_state(
         ws,
         heiko_vcs::ui::NAME,
-        heiko_ui_plugin::tree::open_key(&heiko_vcs::ui::file_id(
-            &run, call, file,
-        )),
+        format!("{}.open", heiko_vcs::ui::file_id(&run, call, file)),
         json!(true),
     );
     let _ = ws.navigate(Route::Run(run));
@@ -1277,9 +1275,7 @@ fn open_codemode(ws: &mut HeadlessWorkspace) {
         set_ui_state(
             ws,
             heiko_codemode::PLUGIN,
-            heiko_ui_plugin::tree::open_key(&heiko_codemode::ui::calls_key(
-                call,
-            )),
+            format!("{}.open", heiko_codemode::ui::calls_key(call)),
             json!(true),
         );
         let _ = ws.navigate(Route::Run(run));
@@ -1500,7 +1496,7 @@ fn open_codemode(ws: &mut HeadlessWorkspace) {
     set_ui_state(
         ws,
         heiko_codemode::PLUGIN,
-        heiko_ui_plugin::tree::open_key(&heiko_codemode::ui::calls_key(call)),
+        format!("{}.open", heiko_codemode::ui::calls_key(call)),
         json!(true),
     );
     let _ = ws.navigate(Route::Run(run));

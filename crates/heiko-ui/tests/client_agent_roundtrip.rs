@@ -256,7 +256,7 @@ fn form(
     workspace.apply(&HostUpdate::catalog(catalog), 0);
     workspace.synced.ui_state.apply(&UiEvent {
         plugin: "heiko-agents".into(),
-        key: heiko_ui_plugin::tree::draft_key("new-agent-purpose"),
+        key: "new-agent-purpose.draft".into(),
         value: Some(json!(PURPOSE)),
     });
     let mut state = RuneShellState::from_workspace(workspace, 1440.);

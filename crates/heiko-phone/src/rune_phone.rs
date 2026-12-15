@@ -1385,9 +1385,7 @@ mod tests {
         heiko_ui_plugin::wire::Built::Outs {
             outs: vec![heiko_ui_plugin::wire::Contributed {
                 plugin: plugin.to_owned(),
-                out: heiko_ui_plugin::wire::WireOut::Node(Box::new(
-                    heiko_ui_plugin::tree::Node::text(text),
-                )),
+                out: heiko_ui_plugin::wire::WireOut::Text(text.to_owned()),
             }],
         }
     }
