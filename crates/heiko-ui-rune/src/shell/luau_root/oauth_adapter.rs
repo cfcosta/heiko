@@ -1,22 +1,26 @@
-//! Shared computer-local OAuth account adapter primitives for
-//! `openrouter_account`, `google_account`, and `chatgpt_account`.
+//! Unified computer-local OAuth account adapter for OpenRouter, Google AI
+//! Ultra, and ChatGPT.
 //!
-//! Keeps attempt tracking, late-callback rejection, paste buffer clearing,
-//! plugin action dispatch, and the trusted native sign-in slot in one place
-//! while letting each provider supply its own view projection and extra
-//! actions.
+//! Projects allowlisted account metadata and sign-in phase to the Luau client
+//! while keeping attempt tracking, late-callback rejection, paste buffer
+//! clearing, browser launch, pasted OAuth callbacks, and external links in a
+//! single table-driven adapter parameterized by [`OAuthProvider`].
 
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex},
+    fmt::Debug,
+    marker::PhantomData,
+    sync::{Arc, Mutex, MutexGuard},
 };
 
+pub(crate) use heiko_ui_client::oauth_account::Placement;
 use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
     theme::{Theme, Type, sp, text_style},
 };
 use heiko_ui_state::{route::Route, setup::SetupStep};
 use rune::{El, TextEdit, col, edit_access, row, text_input};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::{
@@ -31,98 +35,303 @@ use super::{
 };
 use crate::state::{DesktopAction, RuneShellState};
 
+/// Identifies which OAuth provider's projection rules apply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OAuthProviderKind {
+    OpenRouter,
+    Google,
+    ChatGpt,
+}
+
 /// Static button descriptor for external account-management links rendered
 /// inside a provider's native sign-in slot.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct OAuthExternalLink {
-    pub(super) label: &'static str,
-    pub(super) key: &'static str,
-    pub(super) url: &'static str,
+pub(crate) struct OAuthExternalLink {
+    pub(crate) label: &'static str,
+    pub(crate) key: &'static str,
+    pub(crate) url: &'static str,
 }
 
 /// Provider-specific configuration parameterizing [`OAuthTracker`],
-/// [`OAuthAccountAdapter`], and [`draw_signin_slot`].
+/// [`ProviderIndex`], and [`draw_signin_slot`].
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OAuthProviderConfig {
-    pub(super) plugin: &'static str,
-    pub(super) step: &'static str,
-    pub(super) slot_dom_key: &'static str,
-    pub(super) paste_input_id: &'static str,
-    pub(super) paste_buffer_key: &'static str,
-    pub(super) paste_placeholder: &'static str,
-    pub(super) open_browser_label: &'static str,
-    pub(super) open_browser_key: &'static str,
-    pub(super) open_browser_before_paste: bool,
-    pub(super) checks_phone_preview: bool,
-    pub(super) tracks_active_account: bool,
-    pub(super) default_account_label: &'static str,
-    pub(super) default_error_message: &'static str,
-    pub(super) sensitive_tokens: &'static [&'static str],
+    pub(crate) kind: OAuthProviderKind,
+    pub(crate) plugin: &'static str,
+    pub(crate) step: &'static str,
+    pub(crate) signin_slot: &'static str,
+    pub(crate) slot_dom_key: &'static str,
+    pub(crate) paste_input_id: &'static str,
+    pub(crate) paste_buffer_key: &'static str,
+    pub(crate) paste_placeholder: &'static str,
+    pub(crate) open_browser_label: &'static str,
+    pub(crate) open_browser_key: &'static str,
+    pub(crate) open_browser_before_paste: bool,
+    pub(crate) checks_phone_preview: bool,
+    pub(crate) tracks_active_account: bool,
+    pub(crate) default_account_label: &'static str,
+    pub(crate) default_error_message: &'static str,
+    pub(crate) sensitive_tokens: &'static [&'static str],
+}
+
+/// Marker trait binding a zero-sized provider tag to its static
+/// [`OAuthProviderConfig`].
+pub(crate) trait OAuthProvider:
+    Copy + Clone + Debug + Default + PartialEq + Eq + Send + 'static
+{
+    const CONFIG: &'static OAuthProviderConfig;
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct OpenRouter;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Google;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ChatGpt;
+
+impl OAuthProvider for OpenRouter {
+    const CONFIG: &'static OAuthProviderConfig = &OPENROUTER_CONFIG;
+}
+
+impl OAuthProvider for Google {
+    const CONFIG: &'static OAuthProviderConfig = &GOOGLE_CONFIG;
+}
+
+impl OAuthProvider for ChatGpt {
+    const CONFIG: &'static OAuthProviderConfig = &CHATGPT_CONFIG;
+}
+
+pub(crate) const OPENROUTER_CONFIG: OAuthProviderConfig = OAuthProviderConfig {
+    kind: OAuthProviderKind::OpenRouter,
+    plugin: "heiko-openrouter",
+    step: "sign-in",
+    signin_slot: "native/openrouter-signin",
+    slot_dom_key: "openrouter-signin-slot",
+    paste_input_id: "openrouter-paste",
+    paste_buffer_key: "openrouter-signin/paste",
+    paste_placeholder: "Paste http://127.0.0.1:8788/oauth2callback?code=…",
+    open_browser_label: "Open browser again",
+    open_browser_key: "openrouter-open-browser",
+    open_browser_before_paste: false,
+    checks_phone_preview: false,
+    tracks_active_account: false,
+    default_account_label: "OpenRouter account",
+    default_error_message: "OpenRouter sign-in did not finish. Try again.",
+    sensitive_tokens: &[
+        "sk-or-",
+        "oauth2callback",
+        "code=",
+        "token=",
+        "access_token",
+        "api_key",
+        "http://",
+        "https://",
+    ],
+};
+
+pub(crate) const GOOGLE_CONFIG: OAuthProviderConfig = OAuthProviderConfig {
+    kind: OAuthProviderKind::Google,
+    plugin: "heiko-google",
+    step: "sign-in",
+    signin_slot: "native/google-signin",
+    slot_dom_key: "google-signin-slot",
+    paste_input_id: "google-paste",
+    paste_buffer_key: "google-signin/paste",
+    paste_placeholder: "Paste http://127.0.0.1:8787/oauth2callback?code=…",
+    open_browser_label: "Open browser again",
+    open_browser_key: "google-open-browser",
+    open_browser_before_paste: false,
+    checks_phone_preview: true,
+    tracks_active_account: false,
+    default_account_label: "Google account",
+    default_error_message: "Google sign-in did not finish. Try again.",
+    sensitive_tokens: &[
+        "ya29.",
+        "1//",
+        "gocspx-",
+        "oauth2callback",
+        "code=",
+        "token=",
+        "access_token",
+        "refresh_token",
+        "client_secret",
+        "api_key",
+        "dpop",
+        "http://",
+        "https://",
+    ],
+};
+
+pub(crate) const CHATGPT_CONFIG: OAuthProviderConfig = OAuthProviderConfig {
+    kind: OAuthProviderKind::ChatGpt,
+    plugin: "heiko-chatgpt",
+    step: "sign-in",
+    signin_slot: "native/chatgpt-signin",
+    slot_dom_key: "chatgpt-signin-slot",
+    paste_input_id: "chatgpt-callback",
+    paste_buffer_key: "chatgpt-signin/paste",
+    paste_placeholder: "http://localhost:1455/auth/callback?…",
+    open_browser_label: "Open the page again",
+    open_browser_key: "chatgpt-open-browser",
+    open_browser_before_paste: true,
+    checks_phone_preview: false,
+    tracks_active_account: true,
+    default_account_label: "ChatGPT account",
+    default_error_message: "ChatGPT sign-in did not finish. Try again.",
+    sensitive_tokens: &[
+        "sk-",
+        "auth/callback",
+        "oauth2callback",
+        "code=",
+        "token=",
+        "access_token",
+        "refresh_token",
+        "id_token",
+        "api_key",
+        "bearer ",
+        "http://",
+        "https://",
+    ],
+};
+
+const OPENROUTER_MODELS_LINKS: &[OAuthExternalLink] = &[
+    OAuthExternalLink {
+        label: "Manage keys",
+        key: "openrouter-manage-keys",
+        url: heiko_ai::openrouter::KEYS_URL,
+    },
+    OAuthExternalLink {
+        label: "Add credits",
+        key: "openrouter-add-credits",
+        url: heiko_ai::openrouter::CREDITS_URL,
+    },
+];
+
+const GOOGLE_MODELS_LINKS: &[OAuthExternalLink] = &[OAuthExternalLink {
+    label: "Manage connections",
+    key: "google-manage-connections",
+    url: heiko_ai::google::CONNECTIONS_URL,
+}];
+
+const CHATGPT_CONNECTED_LINKS: &[OAuthExternalLink] = &[OAuthExternalLink {
+    label: "Manage usage",
+    key: "chatgpt-manage-usage",
+    url: heiko_ai::chatgpt::USAGE_SETTINGS_URL,
+}];
+
+const CHATGPT_NOT_ELIGIBLE_LINKS: &[OAuthExternalLink] = &[OAuthExternalLink {
+    label: "Learn more",
+    key: "chatgpt-plan-help",
+    url: "https://help.openai.com",
+}];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SignInPhase {
+    Unconfigured,
+    Idle,
+    Waiting,
+    Connected,
+    PlanDisabled,
+    NotEligible,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AccountState {
+    Plan,
+    PlanDisabled,
+    SignedOut,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct AccountRow {
+    pub(crate) id: String,
+    pub(crate) label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) state: Option<AccountState>,
+    pub(crate) active: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) signed_in: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct View {
+    pub(crate) placement: Placement,
+    pub(crate) attempt: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) configured: Option<bool>,
+    pub(crate) phase: SignInPhase,
+    pub(crate) summary: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) active_account: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) ineligible_detail: Option<String>,
+    pub(crate) accounts: Vec<AccountRow>,
+    pub(crate) can_sign_in: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) can_retry_force_consent: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) can_enable_plan_use: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) can_reauth: Option<bool>,
+    pub(crate) can_cancel: bool,
+    pub(crate) can_sign_out: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) can_continue: Option<bool>,
+    pub(crate) has_signin_slot: bool,
 }
 
 /// Native-only attempt anchor that drops late or wrong-provider callbacks
 /// after cancel, retry, active-account switches, or provider/placement
 /// switches.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct OAuthTracker<P> {
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct OAuthTracker {
     next_attempt: u64,
     active_attempt: Option<u64>,
-    active_placement: Option<P>,
+    active_placement: Option<Placement>,
     active_account: Option<String>,
     suppressed_waiting: Option<String>,
 }
 
-impl<P> Default for OAuthTracker<P> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<P> OAuthTracker<P> {
-    pub(super) fn new() -> Self {
-        Self {
-            next_attempt: 0,
-            active_attempt: None,
-            active_placement: None,
-            active_account: None,
-            suppressed_waiting: None,
-        }
-    }
-
-    pub(super) fn attempt(&self) -> u64 {
+impl OAuthTracker {
+    fn attempt(&self) -> u64 {
         self.active_attempt.unwrap_or(self.next_attempt)
     }
 
-    pub(super) fn waiting_attempt(&self) -> u64 {
+    fn waiting_attempt(&self) -> u64 {
         self.active_attempt
             .unwrap_or_else(|| self.next_attempt.saturating_add(1))
     }
 
-    pub(super) fn accepts_callback(
+    fn accepts_callback(
         &self,
         config: &OAuthProviderConfig,
-        provider: &str,
         attempt: u64,
         active_account: Option<&str>,
     ) -> bool {
-        provider == config.plugin
-            && self.active_attempt == Some(attempt)
+        self.active_attempt == Some(attempt)
             && (!config.tracks_active_account
                 || self.active_account.as_deref() == active_account)
     }
 
-    pub(super) fn is_suppressed(&self, waiting_digest: &str) -> bool {
+    fn is_suppressed(&self, waiting_digest: &str) -> bool {
         self.suppressed_waiting.as_deref() == Some(waiting_digest)
     }
-}
 
-impl<P: Copy + PartialEq + Eq> OAuthTracker<P> {
     /// Synchronizes attempt/placement/account state from the latest projected
     /// index. Returns `true` when the caller should clear the paste buffer.
-    pub(super) fn sync_without_clearing(
+    fn sync_without_clearing(
         &mut self,
         config: &OAuthProviderConfig,
-        next_placement: Option<P>,
+        next_placement: Option<Placement>,
         is_waiting: bool,
         waiting_digest: Option<&str>,
         next_account: Option<String>,
@@ -173,7 +382,7 @@ impl<P: Copy + PartialEq + Eq> OAuthTracker<P> {
         clear
     }
 
-    pub(super) fn on_sign_in(
+    fn on_sign_in(
         &mut self,
         config: &OAuthProviderConfig,
         state: &mut RuneShellState,
@@ -185,11 +394,11 @@ impl<P: Copy + PartialEq + Eq> OAuthTracker<P> {
             self.active_account = active_account;
         }
         self.suppressed_waiting = None;
-        clear_paste(config, state);
+        config.clear_paste(state);
         self.next_attempt
     }
 
-    pub(super) fn on_cancel(
+    fn on_cancel(
         &mut self,
         config: &OAuthProviderConfig,
         state: &mut RuneShellState,
@@ -202,217 +411,276 @@ impl<P: Copy + PartialEq + Eq> OAuthTracker<P> {
         self.active_attempt = None;
         self.next_attempt = self.next_attempt.saturating_add(1);
         self.suppressed_waiting = waiting_digest;
-        clear_paste(config, state);
+        config.clear_paste(state);
         true
     }
 
-    pub(super) fn on_switch(
+    fn cancel_active_attempt(
+        &mut self,
+        config: &OAuthProviderConfig,
+        state: &mut RuneShellState,
+        waiting_digest: Option<String>,
+    ) {
+        if self.active_attempt.take().is_some() {
+            self.next_attempt = self.next_attempt.saturating_add(1);
+        }
+        self.suppressed_waiting = waiting_digest;
+        config.clear_paste(state);
+    }
+
+    fn on_switch(
         &mut self,
         config: &OAuthProviderConfig,
         state: &mut RuneShellState,
         target_account: Option<String>,
         waiting_digest: Option<String>,
     ) {
-        if self.active_attempt.take().is_some() {
-            self.next_attempt = self.next_attempt.saturating_add(1);
-        }
         if config.tracks_active_account {
             self.active_account = target_account;
         }
-        self.suppressed_waiting = waiting_digest;
-        clear_paste(config, state);
+        self.cancel_active_attempt(config, state, waiting_digest);
     }
 
-    pub(super) fn on_sign_out(
+    fn on_sign_out(
         &mut self,
         config: &OAuthProviderConfig,
         state: &mut RuneShellState,
         waiting_digest: Option<String>,
     ) {
-        if self.active_attempt.take().is_some() {
-            self.next_attempt = self.next_attempt.saturating_add(1);
-        }
-        self.suppressed_waiting = waiting_digest;
-        clear_paste(config, state);
+        self.cancel_active_attempt(config, state, waiting_digest);
     }
 
-    pub(super) fn on_leave(
+    fn on_leave(
         &mut self,
         config: &OAuthProviderConfig,
         state: &mut RuneShellState,
     ) {
-        if self.active_attempt.take().is_some() {
-            self.next_attempt = self.next_attempt.saturating_add(1);
-        }
         self.active_placement = None;
         self.active_account = None;
-        self.suppressed_waiting = None;
-        clear_paste(config, state);
+        self.cancel_active_attempt(config, state, None);
     }
 }
 
-/// Thin wrapper binding a static [`OAuthProviderConfig`] to the shared
-/// lifecycle, dispatch, sanitization, and slot-drawing helpers.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct OAuthAccountAdapter {
-    pub(super) config: &'static OAuthProviderConfig,
+/// Typed per-provider handle wrapping a shared [`OAuthTracker`].
+#[derive(Debug)]
+pub(crate) struct ProviderTracker<P: OAuthProvider> {
+    inner: Arc<Mutex<OAuthTracker>>,
+    _provider: PhantomData<P>,
 }
 
-impl OAuthAccountAdapter {
-    pub(super) const fn new(config: &'static OAuthProviderConfig) -> Self {
-        Self { config }
+impl<P: OAuthProvider> Default for ProviderTracker<P> {
+    fn default() -> Self {
+        Self {
+            inner: Arc::default(),
+            _provider: PhantomData,
+        }
+    }
+}
+
+impl<P: OAuthProvider> ProviderTracker<P> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, OAuthTracker> {
+        self.inner.lock().expect("oauth tracker")
     }
 
-    pub(super) fn clear_paste(&self, state: &mut RuneShellState) {
-        clear_paste(self.config, state);
+    pub(crate) fn sync_without_clearing(
+        &mut self,
+        index: Option<&ProviderIndex<P>>,
+    ) -> bool {
+        self.lock().sync_without_clearing(
+            P::CONFIG,
+            index.map(|entry| entry.view.placement),
+            index.is_some_and(|entry| entry.view.phase == SignInPhase::Waiting),
+            index.and_then(|entry| entry.waiting_digest.as_deref()),
+            index.and_then(|entry| entry.active_account_key.clone()),
+        )
     }
 
-    pub(super) fn computer_local(&self, state: &RuneShellState) -> bool {
-        computer_local(self.config, state)
+    pub(crate) fn sync(
+        &mut self,
+        state: &mut RuneShellState,
+        index: Option<&ProviderIndex<P>>,
+    ) {
+        if self.sync_without_clearing(index) {
+            P::CONFIG.clear_paste(state);
+        }
     }
 
-    pub(super) fn placement<P>(
+    pub(crate) fn on_sign_in(
+        &mut self,
+        state: &mut RuneShellState,
+        active_account: Option<String>,
+    ) -> u64 {
+        self.lock().on_sign_in(P::CONFIG, state, active_account)
+    }
+
+    pub(crate) fn on_switch(
+        &mut self,
+        state: &mut RuneShellState,
+        target_account: Option<String>,
+        waiting_digest: Option<String>,
+    ) {
+        self.lock()
+            .on_switch(P::CONFIG, state, target_account, waiting_digest);
+    }
+
+    pub(crate) fn on_sign_out(
+        &mut self,
+        state: &mut RuneShellState,
+        waiting_digest: Option<String>,
+    ) {
+        self.lock().on_sign_out(P::CONFIG, state, waiting_digest);
+    }
+
+    pub(crate) fn on_leave(&mut self, state: &mut RuneShellState) {
+        self.lock().on_leave(P::CONFIG, state);
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProviderIndex<P: OAuthProvider> {
+    pub(crate) view: View,
+    pub(crate) account_ids: BTreeMap<String, String>,
+    pub(crate) active_account_key: Option<String>,
+    waiting_url: Option<String>,
+    pub(crate) waiting_digest: Option<String>,
+    _provider: PhantomData<P>,
+}
+
+impl<P: OAuthProvider> ProviderIndex<P> {
+    pub(crate) fn capture(
+        state: &RuneShellState,
+        tracker: &ProviderTracker<P>,
+    ) -> Option<Self> {
+        if !P::CONFIG.computer_local(state) {
+            return None;
+        }
+        state.with_workspace(|workspace| {
+            let placement = P::CONFIG.placement(workspace.route())?;
+            let raw = catalog_plugin_data_raw(workspace, P::CONFIG.plugin);
+            Some(project(P::CONFIG, placement, raw, tracker))
+        })
+    }
+
+    pub(crate) fn draw(
         &self,
-        route: &Route,
-        setup: P,
-        models: P,
-    ) -> Option<P> {
-        route_placement(self.config, route, setup, models)
+        state: &RuneShellState,
+        frame: &ContentFrame<'_>,
+        tracker: &Arc<Mutex<ProviderTracker<P>>>,
+    ) -> Option<El> {
+        let inner = Arc::clone(&tracker.lock().expect("oauth tracker").inner);
+        let external_links = match P::CONFIG.kind {
+            OAuthProviderKind::OpenRouter
+                if self.view.placement == Placement::Models
+                    && self.view.can_sign_out =>
+            {
+                OPENROUTER_MODELS_LINKS
+            }
+            OAuthProviderKind::Google
+                if self.view.placement == Placement::Models
+                    && self.view.can_sign_out =>
+            {
+                GOOGLE_MODELS_LINKS
+            }
+            OAuthProviderKind::ChatGpt => match self.view.phase {
+                SignInPhase::Connected => CHATGPT_CONNECTED_LINKS,
+                SignInPhase::NotEligible => CHATGPT_NOT_ELIGIBLE_LINKS,
+                _ => &[],
+            },
+            _ => &[],
+        };
+        draw_signin_slot(
+            P::CONFIG,
+            state,
+            frame,
+            &inner,
+            &self.view,
+            self.waiting_url.as_deref(),
+            self.active_account_key.as_deref(),
+            external_links,
+        )
+    }
+}
+
+impl OAuthProviderConfig {
+    pub(crate) fn clear_paste(&self, state: &mut RuneShellState) {
+        state.plugin_inputs.remove(self.paste_buffer_key);
     }
 
-    pub(super) fn emit_plugin_act(
+    pub(crate) fn computer_local(&self, state: &RuneShellState) -> bool {
+        is_desktop_local(state, self.checks_phone_preview)
+            && !state
+                .plugins
+                .iter()
+                .any(|plugin| plugin.name == self.plugin && !plugin.enabled)
+    }
+
+    fn placement(&self, route: &Route) -> Option<Placement> {
+        match route {
+            Route::Setup(SetupStep::Plugin { plugin, step })
+                if *plugin == self.plugin && *step == self.step =>
+            {
+                Some(Placement::Setup)
+            }
+            Route::Models => Some(Placement::Models),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn emit_plugin_act(
         &self,
         state: &mut RuneShellState,
         action: Value,
     ) {
-        emit_plugin_act(self.config, state, action);
+        emit_act(state, self.plugin, action);
     }
 
-    #[cfg(test)]
-    #[allow(dead_code)]
-    pub(super) fn submit_callback<P: Copy + PartialEq + Eq>(
+    pub(crate) fn emit_cancel(
         &self,
         state: &mut RuneShellState,
-        tracker: &mut OAuthTracker<P>,
-        provider: &str,
+        tracker: &mut OAuthTracker,
         attempt: u64,
-        expected_account: Option<&str>,
-        url: &str,
-    ) -> bool {
-        submit_callback(
-            self.config,
-            state,
-            tracker,
-            provider,
-            attempt,
-            expected_account,
-            url,
-        )
-    }
-
-    pub(super) fn draw_signin_slot<
-        P: Copy + PartialEq + Eq + Send + 'static,
-    >(
-        &self,
-        state: &RuneShellState,
-        frame: &ContentFrame<'_>,
-        tracker: &Arc<Mutex<OAuthTracker<P>>>,
-        params: &SignInSlotParams<'_>,
-    ) -> Option<El> {
-        draw_signin_slot(self.config, state, frame, tracker, params)
-    }
-
-    pub(super) fn sanitize_label(&self, raw: &str) -> String {
-        sanitize_label(self.config, raw)
-    }
-
-    pub(super) fn sanitize_error(&self, raw: &str) -> String {
-        sanitize_error(self.config, raw)
-    }
-
-    pub(super) fn sanitize_detail(&self, raw: &str) -> String {
-        sanitize_detail(self.config, raw)
-    }
-}
-
-fn clear_paste(config: &OAuthProviderConfig, state: &mut RuneShellState) {
-    state.plugin_inputs.remove(config.paste_buffer_key);
-}
-
-fn computer_local(
-    config: &OAuthProviderConfig,
-    state: &RuneShellState,
-) -> bool {
-    is_desktop_local(state, config.checks_phone_preview)
-        && !state
-            .plugins
-            .iter()
-            .any(|plugin| plugin.name == config.plugin && !plugin.enabled)
-}
-
-fn route_placement<P>(
-    config: &OAuthProviderConfig,
-    route: &Route,
-    setup: P,
-    models: P,
-) -> Option<P> {
-    match route {
-        Route::Setup(SetupStep::Plugin { plugin, step })
-            if *plugin == config.plugin && *step == config.step =>
-        {
-            Some(setup)
+        waiting_digest: Option<String>,
+    ) {
+        if tracker.on_cancel(self, state, attempt, waiting_digest) {
+            self.emit_plugin_act(state, json!({ "do": "cancel" }));
         }
-        Route::Models => Some(models),
-        _ => None,
+    }
+
+    fn contains_sensitive_material(&self, text: &str) -> bool {
+        let lower = text.to_ascii_lowercase();
+        self.sensitive_tokens
+            .iter()
+            .any(|token| lower.contains(token))
+    }
+
+    fn sanitize_field(
+        &self,
+        raw: &str,
+        limit: usize,
+        fallback: &str,
+    ) -> String {
+        let cleaned = capped(raw.trim(), limit);
+        if cleaned.is_empty() || self.contains_sensitive_material(&cleaned) {
+            fallback.to_owned()
+        } else {
+            cleaned
+        }
+    }
+
+    fn sanitize_label(&self, raw: &str) -> String {
+        self.sanitize_field(raw, 96, self.default_account_label)
+    }
+
+    fn sanitize_error(&self, raw: &str) -> String {
+        self.sanitize_field(raw, 200, self.default_error_message)
+    }
+
+    fn sanitize_detail(&self, raw: &str) -> String {
+        self.sanitize_field(raw, 240, "")
     }
 }
 
-fn emit_plugin_act(
-    config: &OAuthProviderConfig,
-    state: &mut RuneShellState,
-    action: Value,
-) {
-    emit_act(state, config.plugin, action);
-}
-
-pub(super) fn emit_cancel<P: Copy + PartialEq + Eq>(
-    config: &OAuthProviderConfig,
-    state: &mut RuneShellState,
-    tracker: &mut OAuthTracker<P>,
-    attempt: u64,
-    waiting_digest: Option<String>,
-) {
-    if tracker.on_cancel(config, state, attempt, waiting_digest) {
-        emit_plugin_act(config, state, json!({ "do": "cancel" }));
-    }
-}
-
-pub(super) fn emit_switch(
-    config: &OAuthProviderConfig,
-    state: &mut RuneShellState,
-    account_ids: &BTreeMap<String, String>,
-    id: &str,
-) -> bool {
-    let Some(raw_id) = account_ids.get(id) else {
-        return false;
-    };
-    emit_plugin_act(
-        config,
-        state,
-        json!({ "do": "switch", "account": raw_id }),
-    );
-    true
-}
-
-pub(super) fn emit_sign_out(
-    config: &OAuthProviderConfig,
-    state: &mut RuneShellState,
-) {
-    clear_paste(config, state);
-    emit_plugin_act(config, state, json!({ "do": "sign_out" }));
-}
-
-pub(super) fn live_active_account_key(raw: Option<&Value>) -> Option<String> {
+fn live_active_account_key(raw: Option<&Value>) -> Option<String> {
     raw.and_then(|value| value.get("accounts"))
         .and_then(Value::as_array)
         .and_then(|list| {
@@ -434,30 +702,24 @@ pub(super) fn live_active_account_key(raw: Option<&Value>) -> Option<String> {
 }
 
 /// Validates and dispatches a pasted OAuth callback against
-/// `(provider, attempt[, expected_account])`. Returns `true` only when the
-/// attempt is still active on a computer-local surface for this provider.
-pub(super) fn submit_callback<P: Copy + PartialEq + Eq>(
+/// `(attempt[, expected_account])`. Returns `true` only when the attempt is
+/// still active on a computer-local surface for this provider.
+fn submit_callback(
     config: &OAuthProviderConfig,
     state: &mut RuneShellState,
-    tracker: &mut OAuthTracker<P>,
-    provider: &str,
+    tracker: &mut OAuthTracker,
     attempt: u64,
     expected_account: Option<&str>,
     url: &str,
 ) -> bool {
-    clear_paste(config, state);
-    if !computer_local(config, state)
-        || !tracker.accepts_callback(
-            config,
-            provider,
-            attempt,
-            expected_account,
-        )
+    config.clear_paste(state);
+    if !config.computer_local(state)
+        || !tracker.accepts_callback(config, attempt, expected_account)
     {
         return false;
     }
     let (active_surface, live_account) = state.with_workspace(|ws| {
-        let on_surface = route_placement(config, ws.route(), (), ()).is_some();
+        let on_surface = config.placement(ws.route()).is_some();
         let live_account = if config.tracks_active_account {
             live_active_account_key(catalog_plugin_data_raw(ws, config.plugin))
         } else {
@@ -477,28 +739,22 @@ pub(super) fn submit_callback<P: Copy + PartialEq + Eq>(
     if trimmed.is_empty() {
         return false;
     }
-    emit_plugin_act(config, state, json!({ "do": "callback", "url": trimmed }));
+    config.emit_plugin_act(state, json!({ "do": "callback", "url": trimmed }));
     true
 }
 
-/// Per-frame parameters for [`draw_signin_slot`].
-pub(super) struct SignInSlotParams<'a> {
-    pub(super) has_signin_slot: bool,
-    pub(super) is_waiting: bool,
-    pub(super) attempt: u64,
-    pub(super) waiting_url: Option<&'a str>,
-    pub(super) expected_account: Option<&'a str>,
-    pub(super) external_links: &'a [OAuthExternalLink],
-}
-
-pub(super) fn draw_signin_slot<P: Copy + PartialEq + Eq + Send + 'static>(
+#[allow(clippy::too_many_arguments)]
+fn draw_signin_slot(
     config: &'static OAuthProviderConfig,
     state: &RuneShellState,
     frame: &ContentFrame<'_>,
-    tracker: &Arc<Mutex<OAuthTracker<P>>>,
-    params: &SignInSlotParams<'_>,
+    tracker: &Arc<Mutex<OAuthTracker>>,
+    view: &View,
+    waiting_url: Option<&str>,
+    expected_account: Option<&str>,
+    external_links: &[OAuthExternalLink],
 ) -> Option<El> {
-    if !params.has_signin_slot || !computer_local(config, state) {
+    if !view.has_signin_slot || !config.computer_local(state) {
         return None;
     }
     let t = Theme::heiko();
@@ -509,9 +765,9 @@ pub(super) fn draw_signin_slot<P: Copy + PartialEq + Eq + Send + 'static>(
     };
     let mut children: Vec<El> = Vec::new();
 
-    if params.is_waiting {
-        let attempt = params.attempt;
-        let expected_account = params.expected_account.map(str::to_owned);
+    if view.phase == SignInPhase::Waiting {
+        let attempt = view.attempt;
+        let expected_account = expected_account.map(str::to_owned);
         let fallback = TextEdit::new("").secure();
         let edit_ref = state
             .plugin_inputs
@@ -530,13 +786,12 @@ pub(super) fn draw_signin_slot<P: Copy + PartialEq + Eq + Send + 'static>(
             .min_w(0.0)
             .single_line()
             .on_edit(edit_access(move |s: &mut RuneShellState| {
-                let allowed = computer_local(config, s)
+                let allowed = config.computer_local(s)
                     && tracker_for_edit
                         .lock()
                         .expect("oauth tracker")
                         .accepts_callback(
                             config,
-                            config.plugin,
                             attempt,
                             account_for_edit.as_deref(),
                         );
@@ -559,27 +814,25 @@ pub(super) fn draw_signin_slot<P: Copy + PartialEq + Eq + Send + 'static>(
                     config,
                     s,
                     &mut guard,
-                    config.plugin,
                     attempt,
                     account_for_submit.as_deref(),
                     &submitted,
                 );
             });
 
-        let open_btn = params.waiting_url.map(|url| {
+        let open_btn = waiting_url.map(|url| {
             let url = url.to_owned();
             let tracker_for_open = Arc::clone(tracker);
             let account_for_open = expected_account;
             pieces::btn(config.open_browser_label, BtnKind::Secondary, sz, &t)
                 .key(config.open_browser_key)
                 .on_press(move |s: &mut RuneShellState| {
-                    let allowed = computer_local(config, s)
+                    let allowed = config.computer_local(s)
                         && tracker_for_open
                             .lock()
                             .expect("oauth tracker")
                             .accepts_callback(
                                 config,
-                                config.plugin,
                                 attempt,
                                 account_for_open.as_deref(),
                             );
@@ -604,16 +857,15 @@ pub(super) fn draw_signin_slot<P: Copy + PartialEq + Eq + Send + 'static>(
         }
     }
 
-    if !params.external_links.is_empty() {
-        let mut buttons: Vec<El> = params
-            .external_links
+    if !external_links.is_empty() {
+        let mut buttons: Vec<El> = external_links
             .iter()
             .map(|link| {
                 let url = link.url;
                 pieces::btn(link.label, BtnKind::Secondary, sz, &t)
                     .key(link.key)
                     .on_press(move |s: &mut RuneShellState| {
-                        if computer_local(config, s) {
+                        if config.computer_local(s) {
                             s.push_desktop_action(DesktopAction::OpenUrl(
                                 url.to_owned(),
                             ));
@@ -638,83 +890,30 @@ pub(super) fn draw_signin_slot<P: Copy + PartialEq + Eq + Send + 'static>(
     })
 }
 
-/// Parsed `"waiting"` sign-in payload checked against [`OAuthTracker::is_suppressed`].
-pub(super) struct ParsedSignInWaiting {
-    pub(super) waiting_url: Option<String>,
-    pub(super) waiting_digest: String,
-    pub(super) suppressed: bool,
-}
-
-pub(super) fn parse_waiting<P>(
-    sign_in: Option<&Value>,
-    tracker: &OAuthTracker<P>,
-) -> ParsedSignInWaiting {
-    let url = sign_in
-        .and_then(|value| value.get("url"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|url| !url.is_empty())
-        .map(str::to_owned);
-    let waiting_digest = digest(("waiting", url.as_deref().unwrap_or("")));
-    let suppressed = tracker.is_suppressed(&waiting_digest);
-    ParsedSignInWaiting {
-        waiting_url: if suppressed { None } else { url },
-        waiting_digest,
-        suppressed,
+fn parse_account_state(raw: Option<&str>) -> AccountState {
+    match raw {
+        Some("Plan" | "plan") => AccountState::Plan,
+        Some("PlanDisabled" | "plan_disabled") => AccountState::PlanDisabled,
+        _ => AccountState::SignedOut,
     }
 }
 
-fn contains_sensitive_material(
+fn project<P: OAuthProvider>(
     config: &OAuthProviderConfig,
-    text: &str,
-) -> bool {
-    let lower = text.to_ascii_lowercase();
-    config
-        .sensitive_tokens
-        .iter()
-        .any(|token| lower.contains(token))
-}
-
-fn sanitize_field(
-    config: &OAuthProviderConfig,
-    raw: &str,
-    limit: usize,
-    fallback: &str,
-) -> String {
-    let cleaned = capped(raw.trim(), limit);
-    if cleaned.is_empty() || contains_sensitive_material(config, &cleaned) {
-        fallback.to_owned()
-    } else {
-        cleaned
-    }
-}
-
-fn sanitize_label(config: &OAuthProviderConfig, raw: &str) -> String {
-    sanitize_field(config, raw, 96, config.default_account_label)
-}
-
-fn sanitize_error(config: &OAuthProviderConfig, raw: &str) -> String {
-    sanitize_field(config, raw, 200, config.default_error_message)
-}
-
-fn sanitize_detail(config: &OAuthProviderConfig, raw: &str) -> String {
-    sanitize_field(config, raw, 240, "")
-}
-
-pub(super) struct SimpleAccount {
-    pub(super) id: String,
-    pub(super) label: String,
-    pub(super) active: bool,
-    pub(super) signed_in: bool,
-}
-
-pub(super) fn parse_simple_accounts(
-    adapter: &OAuthAccountAdapter,
+    placement: Placement,
     raw: Option<&Value>,
-) -> (BTreeMap<String, String>, Vec<SimpleAccount>, Option<String>) {
+    tracker: &ProviderTracker<P>,
+) -> ProviderIndex<P> {
+    let configured = raw
+        .and_then(|value| value.get("configured"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
     let mut account_ids = BTreeMap::new();
     let mut accounts = Vec::new();
-    let mut active_label: Option<String> = None;
+    let mut active_account_key: Option<String> = None;
+    let mut active_account_label: Option<String> = None;
+    let mut active_account_state: Option<AccountState> = None;
 
     if let Some(list) = raw
         .and_then(|value| value.get("accounts"))
@@ -731,57 +930,68 @@ pub(super) fn parse_simple_accounts(
             let raw_label = entry
                 .get("label")
                 .and_then(Value::as_str)
-                .unwrap_or(adapter.config.default_account_label);
-            let label = adapter.sanitize_label(raw_label);
+                .unwrap_or(config.default_account_label);
+            let label = config.sanitize_label(raw_label);
             let active = entry
                 .get("active")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let signed_in = entry
-                .get("signed_in")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             let id = digest(raw_id);
             if account_ids.contains_key(&id) {
                 continue;
             }
-            if active && signed_in && active_label.is_none() {
-                active_label = Some(label.clone());
-            }
             account_ids.insert(id.clone(), raw_id.to_owned());
-            accounts.push(SimpleAccount {
-                id,
-                label,
-                active,
-                signed_in,
-            });
+
+            match config.kind {
+                OAuthProviderKind::ChatGpt => {
+                    let state = parse_account_state(
+                        entry.get("state").and_then(Value::as_str),
+                    );
+                    if active && active_account_key.is_none() {
+                        active_account_key = Some(id.clone());
+                        active_account_label = Some(label.clone());
+                        active_account_state = Some(state);
+                    }
+                    accounts.push(AccountRow {
+                        id,
+                        label,
+                        detail: None,
+                        state: Some(state),
+                        active,
+                        signed_in: None,
+                    });
+                }
+                OAuthProviderKind::OpenRouter | OAuthProviderKind::Google => {
+                    let signed_in = entry
+                        .get("signed_in")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    if active && signed_in && active_account_label.is_none() {
+                        active_account_label = Some(label.clone());
+                    }
+                    let detail = (config.kind == OAuthProviderKind::OpenRouter)
+                        .then(|| {
+                            if active && signed_in {
+                                "Active".to_owned()
+                            } else if signed_in {
+                                "Signed in".to_owned()
+                            } else {
+                                "Signed out".to_owned()
+                            }
+                        });
+                    accounts.push(AccountRow {
+                        id,
+                        label,
+                        detail,
+                        state: None,
+                        active,
+                        signed_in: Some(signed_in),
+                    });
+                }
+            }
         }
     }
 
-    (account_ids, accounts, active_label)
-}
-
-pub(super) enum SimpleSignInPhase {
-    Waiting,
-    Connected,
-    Failed,
-    IdleOrActive,
-}
-
-pub(super) struct ParsedSimpleSignIn {
-    pub(super) phase: SimpleSignInPhase,
-    pub(super) attempt: u64,
-    pub(super) waiting_url: Option<String>,
-    pub(super) waiting_digest: Option<String>,
-    pub(super) error: Option<String>,
-    pub(super) connected_account: Option<String>,
-}
-
-pub(super) fn parse_simple_sign_in<P>(
-    adapter: &OAuthAccountAdapter,
-    raw: Option<&Value>,
-    tracker: &OAuthTracker<P>,
-) -> ParsedSimpleSignIn {
     let sign_in = raw.and_then(|value| value.get("sign_in"));
     let raw_state = sign_in
         .and_then(|value| value.get("state"))
@@ -791,51 +1001,351 @@ pub(super) fn parse_simple_sign_in<P>(
     let mut waiting_url = None;
     let mut waiting_digest = None;
     let mut error = None;
-    let mut connected_account = None;
+    let mut ineligible_detail = None;
+    let mut sign_in_account = None;
 
+    let idle_or_active_phase = || match config.kind {
+        OAuthProviderKind::OpenRouter => {
+            if active_account_label.is_some() {
+                SignInPhase::Connected
+            } else {
+                SignInPhase::Idle
+            }
+        }
+        OAuthProviderKind::Google => {
+            if active_account_label.is_some() {
+                SignInPhase::Connected
+            } else if configured {
+                SignInPhase::Idle
+            } else {
+                SignInPhase::Unconfigured
+            }
+        }
+        OAuthProviderKind::ChatGpt => match active_account_state {
+            Some(AccountState::Plan) => SignInPhase::Connected,
+            Some(AccountState::PlanDisabled) => SignInPhase::PlanDisabled,
+            Some(AccountState::SignedOut) | None => SignInPhase::Idle,
+        },
+    };
+
+    let guard = tracker.lock();
     let phase = match raw_state {
         "waiting" => {
-            let parsed = parse_waiting(sign_in, tracker);
-            waiting_digest = Some(parsed.waiting_digest);
-            if parsed.suppressed {
-                SimpleSignInPhase::IdleOrActive
+            let url = sign_in
+                .and_then(|value| value.get("url"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|url| !url.is_empty())
+                .map(str::to_owned);
+            let digest_str = digest(("waiting", url.as_deref().unwrap_or("")));
+            let suppressed = guard.is_suppressed(&digest_str);
+            waiting_digest = Some(digest_str);
+            if suppressed {
+                idle_or_active_phase()
             } else {
-                waiting_url = parsed.waiting_url;
-                SimpleSignInPhase::Waiting
+                waiting_url = url;
+                SignInPhase::Waiting
             }
         }
         "connected" => {
-            connected_account = sign_in
+            sign_in_account = sign_in
                 .and_then(|value| value.get("account"))
                 .and_then(Value::as_str)
-                .map(|raw| adapter.sanitize_label(raw));
-            SimpleSignInPhase::Connected
+                .map(|raw| config.sanitize_label(raw));
+            if config.kind == OAuthProviderKind::ChatGpt
+                && placement == Placement::Models
+                && active_account_state.is_some()
+            {
+                idle_or_active_phase()
+            } else {
+                SignInPhase::Connected
+            }
+        }
+        "plan_disabled" if config.kind == OAuthProviderKind::ChatGpt => {
+            sign_in_account = sign_in
+                .and_then(|value| value.get("account"))
+                .and_then(Value::as_str)
+                .map(|raw| config.sanitize_label(raw));
+            if placement == Placement::Models && active_account_state.is_some()
+            {
+                idle_or_active_phase()
+            } else {
+                SignInPhase::PlanDisabled
+            }
+        }
+        "not_eligible" if config.kind == OAuthProviderKind::ChatGpt => {
+            sign_in_account = sign_in
+                .and_then(|value| value.get("account"))
+                .and_then(Value::as_str)
+                .map(|raw| config.sanitize_label(raw));
+            ineligible_detail = sign_in
+                .and_then(|value| value.get("detail"))
+                .and_then(Value::as_str)
+                .map(|raw| config.sanitize_detail(raw))
+                .filter(|detail| !detail.is_empty());
+            SignInPhase::NotEligible
         }
         "failed" => {
             error = Some(
-                adapter.sanitize_error(
+                config.sanitize_error(
                     sign_in
                         .and_then(|value| value.get("error"))
                         .and_then(Value::as_str)
                         .unwrap_or(""),
                 ),
             );
-            SimpleSignInPhase::Failed
+            SignInPhase::Failed
         }
-        _ => SimpleSignInPhase::IdleOrActive,
+        _ => idle_or_active_phase(),
     };
 
     let attempt = match phase {
-        SimpleSignInPhase::Waiting => tracker.waiting_attempt(),
-        _ => tracker.attempt(),
+        SignInPhase::Waiting => guard.waiting_attempt(),
+        _ => guard.attempt(),
+    };
+    drop(guard);
+
+    let display_account = active_account_label
+        .as_deref()
+        .or(sign_in_account.as_deref());
+    let summary = build_summary(
+        config.kind,
+        placement,
+        phase,
+        display_account,
+        active_account_state,
+    );
+
+    let is_chatgpt = config.kind == OAuthProviderKind::ChatGpt;
+    let is_google = config.kind == OAuthProviderKind::Google;
+    let can_cancel = phase == SignInPhase::Waiting;
+    let can_sign_out = if is_chatgpt {
+        placement == Placement::Models && active_account_key.is_some()
+    } else {
+        active_account_label.is_some()
+    };
+    let can_sign_in = match config.kind {
+        OAuthProviderKind::OpenRouter => phase != SignInPhase::Waiting,
+        OAuthProviderKind::Google => {
+            configured
+                && !matches!(
+                    phase,
+                    SignInPhase::Unconfigured | SignInPhase::Waiting
+                )
+                && !(placement == Placement::Setup
+                    && phase == SignInPhase::Failed)
+        }
+        OAuthProviderKind::ChatGpt => match placement {
+            Placement::Setup => matches!(
+                phase,
+                SignInPhase::Idle
+                    | SignInPhase::Failed
+                    | SignInPhase::PlanDisabled
+                    | SignInPhase::NotEligible
+            ),
+            Placement::Models => phase != SignInPhase::Waiting,
+        },
+    };
+    let has_signin_slot = if is_chatgpt {
+        matches!(
+            phase,
+            SignInPhase::Waiting
+                | SignInPhase::Connected
+                | SignInPhase::NotEligible
+        )
+    } else {
+        phase == SignInPhase::Waiting
+            || (placement == Placement::Models && can_sign_out)
     };
 
-    ParsedSimpleSignIn {
-        phase,
+    let view = View {
+        placement,
         attempt,
+        configured: is_google.then_some(configured),
+        phase,
+        summary,
+        active_account: is_chatgpt
+            .then(|| active_account_label.or(sign_in_account))
+            .flatten(),
+        error,
+        ineligible_detail,
+        accounts,
+        can_sign_in,
+        can_retry_force_consent: is_google
+            .then_some(configured && phase == SignInPhase::Failed),
+        can_enable_plan_use: is_chatgpt
+            .then_some(phase == SignInPhase::PlanDisabled),
+        can_reauth: is_chatgpt.then_some(
+            placement == Placement::Models
+                && phase == SignInPhase::Idle
+                && active_account_state == Some(AccountState::SignedOut),
+        ),
+        can_cancel,
+        can_sign_out,
+        can_continue: is_chatgpt.then_some(
+            placement == Placement::Setup && phase == SignInPhase::Connected,
+        ),
+        has_signin_slot,
+    };
+
+    ProviderIndex {
+        view,
+        account_ids,
+        active_account_key,
         waiting_url,
         waiting_digest,
-        error,
-        connected_account,
+        _provider: PhantomData,
+    }
+}
+
+fn build_summary(
+    kind: OAuthProviderKind,
+    placement: Placement,
+    phase: SignInPhase,
+    display_account: Option<&str>,
+    active_account_state: Option<AccountState>,
+) -> String {
+    match kind {
+        OAuthProviderKind::OpenRouter => match (
+            placement,
+            phase,
+            display_account,
+        ) {
+            (Placement::Setup, SignInPhase::Idle, _) => {
+                "Sign in with OpenRouter in your browser to run Claude, \
+                 Gemini, GPT, DeepSeek, and more through one account."
+                    .to_owned()
+            }
+            (Placement::Setup, SignInPhase::Waiting, _) => {
+                "Approve access on OpenRouter. If the redirect page does not \
+                 load, copy its full URL and paste it below."
+                    .to_owned()
+            }
+            (Placement::Setup, SignInPhase::Connected, Some(account)) => {
+                format!(
+                    "Runs can now use Claude, Gemini, GPT, and other models \
+                     through OpenRouter ({account})."
+                )
+            }
+            (Placement::Setup, SignInPhase::Connected, None) => {
+                "Runs can now use Claude, Gemini, GPT, and other models \
+                 through OpenRouter."
+                    .to_owned()
+            }
+            (Placement::Setup, SignInPhase::Failed, _) => {
+                "Try signing in again, or check your OpenRouter account \
+                 credits and keys."
+                    .to_owned()
+            }
+            (Placement::Models, SignInPhase::Waiting, _) => {
+                "Waiting for OpenRouter sign-in in your browser…".to_owned()
+            }
+            (Placement::Models, _, Some(account)) => {
+                format!("Runs use OpenRouter ({account})")
+            }
+            (Placement::Models, SignInPhase::Failed, None) => {
+                "OpenRouter sign-in failed.".to_owned()
+            }
+            _ => "Not signed in to OpenRouter".to_owned(),
+        },
+        OAuthProviderKind::Google => match (placement, phase, display_account) {
+            (Placement::Setup, SignInPhase::Unconfigured, _) => {
+                "Coming soon — pending Google OAuth approval.".to_owned()
+            }
+            (Placement::Setup, SignInPhase::Idle, _) => {
+                "Sign in with your Google AI Ultra account to run Gemini \
+                 models on your plan."
+                    .to_owned()
+            }
+            (Placement::Setup, SignInPhase::Waiting, _) => {
+                "Approve Google AI Ultra access in the browser. If the \
+                 redirect page does not load, copy its full URL and paste it \
+                 below."
+                    .to_owned()
+            }
+            (Placement::Setup, SignInPhase::Connected, Some(account)) => {
+                format!(
+                    "Runs can now use Gemini models on your Google AI Ultra \
+                     plan ({account})."
+                )
+            }
+            (Placement::Setup, SignInPhase::Connected, None) => {
+                "Runs can now use Gemini models on your Google AI Ultra plan."
+                    .to_owned()
+            }
+            (Placement::Setup, SignInPhase::Failed, _) => {
+                "Try signing in again, or check that your Google account is \
+                 enabled for Google AI Ultra."
+                    .to_owned()
+            }
+            (Placement::Models, SignInPhase::Waiting, _) => {
+                "Waiting for Google AI Ultra sign-in in your browser…"
+                    .to_owned()
+            }
+            (Placement::Models, _, Some(account)) => {
+                format!("Runs use Google AI Ultra ({account})")
+            }
+            (Placement::Models, SignInPhase::Failed, None) => {
+                "Google AI Ultra sign-in failed.".to_owned()
+            }
+            (Placement::Models, SignInPhase::Unconfigured, None) => {
+                "Coming soon — pending Google OAuth approval".to_owned()
+            }
+            _ => "Not signed in to Google AI Ultra".to_owned(),
+        },
+        OAuthProviderKind::ChatGpt => {
+            match (placement, phase, active_account_state) {
+                (
+                    Placement::Setup,
+                    SignInPhase::Idle | SignInPhase::Failed,
+                    _,
+                ) => "Sign in with your ChatGPT Plus or Pro account in the \
+                     browser."
+                    .to_owned(),
+                (Placement::Setup, SignInPhase::Waiting, _) => {
+                    "A ChatGPT page just opened. Allow plan use there and this \
+                     screen moves on by itself."
+                        .to_owned()
+                }
+                (Placement::Setup, SignInPhase::Connected, _) => {
+                    "Eligible usage in heiko now counts toward your plan. Pick \
+                     the model runs start with on the Models screen; you can \
+                     change it per run."
+                        .to_owned()
+                }
+                (Placement::Setup, SignInPhase::PlanDisabled, _) => {
+                    "You're signed in, but plan use wasn't allowed. heiko runs \
+                     only on your ChatGPT plan, so it can't start a run \
+                     without it."
+                        .to_owned()
+                }
+                (Placement::Setup, SignInPhase::NotEligible, _) => {
+                    "OpenAI says ChatGPT plan use isn't available for this \
+                     account or workspace."
+                        .to_owned()
+                }
+                (Placement::Models, SignInPhase::Waiting, _) => {
+                    "Waiting for ChatGPT sign-in in your browser…".to_owned()
+                }
+                (Placement::Models, SignInPhase::Connected, _) => {
+                    "Runs use your ChatGPT plan".to_owned()
+                }
+                (Placement::Models, SignInPhase::PlanDisabled, _) => {
+                    "Plan use isn't enabled. Enable it to run tasks.".to_owned()
+                }
+                (Placement::Models, SignInPhase::NotEligible, _) => {
+                    "This account can't share its ChatGPT plan.".to_owned()
+                }
+                (Placement::Models, SignInPhase::Failed, _) => {
+                    "ChatGPT sign-in did not finish.".to_owned()
+                }
+                (
+                    Placement::Models,
+                    SignInPhase::Idle,
+                    Some(AccountState::SignedOut),
+                ) => "Sign in again to run tasks.".to_owned(),
+                _ => "Sign in to run on your ChatGPT plan.".to_owned(),
+            }
+        }
     }
 }

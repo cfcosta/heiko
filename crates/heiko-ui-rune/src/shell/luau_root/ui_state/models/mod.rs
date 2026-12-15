@@ -1,17 +1,69 @@
 //! Direct Luau bridge state projection for Models, Accounts, Decide, and
 //! Agent Keys screens.
 
+use std::sync::Mutex;
+
 use heiko_ui_state::client_navigation::NavigationSnapshot;
 use serde_json::{Map, Value};
 
-use crate::RuneShellState;
+use crate::{
+    RuneShellState,
+    shell::luau_root::oauth_adapter::{
+        OAuthProvider,
+        ProviderIndex,
+        ProviderTracker,
+    },
+};
 
 pub(crate) mod agent_keys;
-pub(crate) mod chatgpt_account;
 pub(crate) mod decide_settings;
-pub(crate) mod google_account;
 pub(crate) mod models_page;
-pub(crate) mod openrouter_account;
+
+macro_rules! oauth_provider_module {
+    ($mod_name:ident, $marker:ident, $config:ident) => {
+        pub(crate) mod $mod_name {
+            use crate::{
+                shell::luau_root::oauth_adapter::{
+                    ProviderIndex,
+                    ProviderTracker,
+                    $config,
+                    $marker,
+                },
+                state::RuneShellState,
+            };
+
+            pub(crate) const PLUGIN: &str = $config.plugin;
+            pub(crate) const SIGNIN_SLOT: &str = $config.signin_slot;
+            pub(crate) type Tracker = ProviderTracker<$marker>;
+            pub(crate) type Index = ProviderIndex<$marker>;
+
+            pub(crate) fn computer_local(state: &RuneShellState) -> bool {
+                $config.computer_local(state)
+            }
+        }
+    };
+}
+
+oauth_provider_module!(openrouter_account, OpenRouter, OPENROUTER_CONFIG);
+oauth_provider_module!(google_account, Google, GOOGLE_CONFIG);
+oauth_provider_module!(chatgpt_account, ChatGpt, CHATGPT_CONFIG);
+
+fn populate_oauth<P: OAuthProvider>(
+    map: &mut Map<String, Value>,
+    state: &RuneShellState,
+    tracker_arc: &Mutex<ProviderTracker<P>>,
+    key: &str,
+) {
+    let mut tracker = tracker_arc.lock().expect("oauth signin tracker");
+    let first = ProviderIndex::<P>::capture(state, &tracker);
+    tracker.sync_without_clearing(first.as_ref());
+    if let Some(index) = ProviderIndex::<P>::capture(state, &tracker) {
+        map.insert(
+            key.into(),
+            serde_json::to_value(index.view).expect("ui_state oauth account"),
+        );
+    }
+}
 
 /// Populates `window.state` entries for the Models, Accounts, Decide, and
 /// Agent Keys screens.
@@ -35,50 +87,9 @@ pub(super) fn populate(
         );
     }
 
-    {
-        let mut tracker = state
-            .openrouter_signin
-            .lock()
-            .expect("openrouter signin tracker");
-        let first = openrouter_account::Index::capture(state, &tracker);
-        tracker.sync_without_clearing(first.as_ref());
-        if let Some(index) = openrouter_account::Index::capture(state, &tracker)
-        {
-            map.insert(
-                "openrouter_account".into(),
-                serde_json::to_value(index.view)
-                    .expect("ui_state openrouter_account"),
-            );
-        }
-    }
-
-    {
-        let mut tracker =
-            state.google_signin.lock().expect("google signin tracker");
-        let first = google_account::Index::capture(state, &tracker);
-        tracker.sync_without_clearing(first.as_ref());
-        if let Some(index) = google_account::Index::capture(state, &tracker) {
-            map.insert(
-                "google_account".into(),
-                serde_json::to_value(index.view)
-                    .expect("ui_state google_account"),
-            );
-        }
-    }
-
-    {
-        let mut tracker =
-            state.chatgpt_signin.lock().expect("chatgpt signin tracker");
-        let first = chatgpt_account::Index::capture(state, &tracker);
-        tracker.sync_without_clearing(first.as_ref());
-        if let Some(index) = chatgpt_account::Index::capture(state, &tracker) {
-            map.insert(
-                "chatgpt_account".into(),
-                serde_json::to_value(index.view)
-                    .expect("ui_state chatgpt_account"),
-            );
-        }
-    }
+    populate_oauth(map, state, &state.openrouter_signin, "openrouter_account");
+    populate_oauth(map, state, &state.google_signin, "google_account");
+    populate_oauth(map, state, &state.chatgpt_signin, "chatgpt_account");
 
     if let Some(index) = state.with_workspace(|ws| {
         decide_settings::Index::capture(
