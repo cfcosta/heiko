@@ -1370,8 +1370,9 @@ impl Host {
             record
                 .repos
                 .extend(others.iter().map(|other| other.id.clone()));
-            let symbolic_io =
-                heiko_agent::symbolic_io::SymbolicIoConfig::new(artifacts);
+            let symbolic_io = heiko_agent::symbolic_io::SymbolicIoConfig::new(
+                artifacts.clone(),
+            );
             move |choice: &ModelChoice,
                   workspace: &dyn RunWorkspace,
                   finding: Option<issues::Finding>| {
@@ -1473,6 +1474,7 @@ impl Host {
                         names::WORKSPACE_DIR,
                         heiko_ui_plugin::WorkspaceDir(workspace.dir()),
                     )
+                    .offer(names::ARTIFACTS, artifacts.clone())
                     .offer(names::RUN_REPOS, repos)
                     .offer(names::RUN_COMMANDS, commands.clone());
                 if agent_repo {

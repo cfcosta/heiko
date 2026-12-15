@@ -2,6 +2,9 @@
 //! true recursive RLM (`depth > 0`), hierarchical budgets, and a batching
 //! guardrail warning.
 
+mod budget;
+mod parse;
+
 use std::{
     collections::BTreeMap,
     sync::{
@@ -13,6 +16,13 @@ use std::{
 };
 
 use async_trait::async_trait;
+pub use budget::{
+    BatchGuardrail,
+    HierarchicalBudget,
+    HierarchicalPermit,
+    SEQUENTIAL_UNBATCHED_WARN_THRESHOLD,
+    TINY_LEAF_CONTEXT_BYTES,
+};
 use heiko_agent::{
     error::ToolError,
     plugin::{AskAttemptEnd, AskObserver, AskPermit, PluginCtx},
@@ -31,6 +41,17 @@ use heiko_ai::{
     responses::request::{ReasoningEffort, Settings, ToolDefinition},
 };
 use heiko_decide::Decider;
+pub use parse::{
+    BatchInferRequest,
+    InferInput,
+    MAX_BATCH_CONCURRENCY,
+    MAX_BATCH_ITEMS,
+    MAX_DEPTH,
+    SingleInferRequest,
+    infer_output_schema,
+    infer_parameters,
+    parse_infer_input,
+};
 use serde_json::{Map, Value, json};
 use tokio::{
     sync::Semaphore,
@@ -47,34 +68,16 @@ use crate::{
     ToolCall,
     ToolEntry,
     ToolReply,
-    inference::{InferRequest, parse_effort, parse_model_choice},
-    inference_budget::{Budget, Limits, Permit, Snapshot},
+    inference::InferRequest,
+    inference_budget::Budget,
     inference_trace::{self, Attempt, AttemptOutcome, UsageProvenance},
     options,
     run,
     store,
 };
 
-/// Maximum recursion depth for `tools.infer({ depth = ... })`.
-pub const MAX_DEPTH: u8 = 3;
-
-/// Maximum number of items in a single `tools.infer({ batch = { ... } })` call.
-pub const MAX_BATCH_ITEMS: usize = 256;
-
-/// Maximum concurrency allowed for a single batch call before applying the
-/// shared admission semaphore.
-pub const MAX_BATCH_CONCURRENCY: usize = 64;
-
 /// Maximum turns a recursive (`depth > 0`) codemode loop may take.
 pub const MAX_RECURSIVE_TURNS: usize = 12;
-
-/// Maximum serialized JSON byte length of `context` considered "tiny" for the
-/// sequential unbatched leaf call guardrail.
-pub const TINY_LEAF_CONTEXT_BYTES: usize = 512;
-
-/// Number of consecutive tiny sequential unbatched leaf calls before emitting
-/// a batching guardrail warning.
-pub const SEQUENTIAL_UNBATCHED_WARN_THRESHOLD: usize = 4;
 
 /// Maximum output tokens rendered per nested recursive codemode script.
 const RECURSIVE_SCRIPT_OUTPUT_TOKENS: u64 = 4000;
@@ -84,383 +87,6 @@ const RECURSIVE_SCRIPT_OUTPUT_TOKENS: u64 = 4000;
 /// inlining the full `context` JSON (RLM Choice #1). The full value is always
 /// preloaded in `load("context")`.
 pub const RECURSIVE_INLINE_CONTEXT_BYTES: usize = 2048;
-
-/// Hierarchical budget tree sharing total calls, concurrency, tokens,
-/// reported USD cost, wall-time deadline, and incomplete-attempt state across
-/// nested recursive inference calls.
-#[derive(Debug)]
-pub struct HierarchicalBudget {
-    budget: Arc<Budget>,
-    parent: Option<Arc<HierarchicalBudget>>,
-}
-
-impl HierarchicalBudget {
-    /// Creates the root budget node for a run.
-    pub fn root(budget: Arc<Budget>) -> Arc<Self> {
-        Arc::new(Self {
-            budget,
-            parent: None,
-        })
-    }
-
-    /// Creates a child budget node with additional local `limits`, still
-    /// strictly bounded by this node and all of its ancestors.
-    pub fn child(
-        self: &Arc<Self>,
-        limits: Limits,
-    ) -> Result<Arc<Self>, String> {
-        let budget = Budget::new(limits)?;
-        Ok(Arc::new(Self {
-            budget,
-            parent: Some(self.clone()),
-        }))
-    }
-
-    /// Admits one provider attempt from root to leaf so every ancestor enforces
-    /// its own concurrency, call, token, cost, deadline, and incomplete-attempt
-    /// limits without deadlock.
-    pub async fn admit(
-        self: &Arc<Self>,
-        cancel: &CancellationToken,
-    ) -> Result<HierarchicalPermit, String> {
-        let mut chain = Vec::new();
-        let mut cursor = Some(self.clone());
-        while let Some(node) = cursor {
-            chain.push(node.budget.clone());
-            cursor = node.parent.clone();
-        }
-        chain.reverse();
-        let mut permits = Vec::with_capacity(chain.len());
-        for budget in chain {
-            permits.push(budget.admit(cancel).await?);
-        }
-        Ok(HierarchicalPermit { permits })
-    }
-
-    /// Earliest deadline across this node and all ancestors.
-    pub fn deadline(&self) -> Instant {
-        let own = self.budget.deadline();
-        match &self.parent {
-            Some(parent) => own.min(parent.deadline()),
-            None => own,
-        }
-    }
-
-    /// Effective concurrency ceiling across this node and all ancestors.
-    pub fn max_concurrency(&self) -> usize {
-        let own = self.budget.limits().max_concurrency;
-        match &self.parent {
-            Some(parent) => own.min(parent.max_concurrency()),
-            None => own,
-        }
-    }
-
-    /// Blocks further admissions at this node and all ancestors.
-    pub fn block_incomplete(&self) {
-        self.budget.block_incomplete();
-        if let Some(parent) = &self.parent {
-            parent.block_incomplete();
-        }
-    }
-
-    /// Point-in-time snapshot of this node's budget.
-    pub fn snapshot(&self) -> Snapshot {
-        self.budget.snapshot()
-    }
-}
-
-/// One admitted attempt across the entire ancestor chain of a
-/// [`HierarchicalBudget`].
-#[derive(Debug)]
-pub struct HierarchicalPermit {
-    permits: Vec<Permit>,
-}
-
-impl HierarchicalPermit {
-    /// Reports usage once across every ancestor permit in the tree.
-    pub fn report(&mut self, usage: &Usage) {
-        for permit in &mut self.permits {
-            permit.report(usage);
-        }
-    }
-
-    /// Marks every ancestor budget incomplete.
-    pub fn block_incomplete(&self) {
-        for permit in &self.permits {
-            permit.block_incomplete();
-        }
-    }
-}
-
-/// Tracks consecutive small sequential unbatched leaf calls to warn scripts
-/// that should batch with `tools.infer({ batch = { ... } })` or aggregate in
-/// Luau first (the `heiko-rlm-eval` lesson).
-#[derive(Debug, Default)]
-pub struct BatchGuardrail {
-    consecutive_tiny_sequential: Mutex<usize>,
-}
-
-impl BatchGuardrail {
-    /// Records an unbatched leaf call and returns a warning once the
-    /// consecutive small sequential streak reaches
-    /// [`SEQUENTIAL_UNBATCHED_WARN_THRESHOLD`].
-    pub fn record_unbatched_leaf(
-        &self,
-        context_bytes: usize,
-        in_flight: usize,
-    ) -> Option<String> {
-        let mut streak = self.consecutive_tiny_sequential.lock().unwrap();
-        if in_flight <= 1 && context_bytes <= TINY_LEAF_CONTEXT_BYTES {
-            *streak += 1;
-            if *streak >= SEQUENTIAL_UNBATCHED_WARN_THRESHOLD {
-                return Some(format!(
-                    "Detected {} consecutive small sequential unbatched \
-                     tools.infer calls; prefer tools.infer({{ batch = {{ ... }} }}) \
-                     or aggregate in Luau before calling infer.",
-                    *streak
-                ));
-            }
-        } else {
-            *streak = 0;
-        }
-        None
-    }
-
-    /// Resets the sequential unbatched streak when a script uses `batch`.
-    pub fn record_batch(&self) {
-        *self.consecutive_tiny_sequential.lock().unwrap() = 0;
-    }
-}
-
-/// One validated inference request with optional recursion depth.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SingleInferRequest {
-    pub request: InferRequest,
-    pub depth: u8,
-}
-
-/// Validated batch of concurrent inference requests.
-#[derive(Debug, Clone, PartialEq)]
-pub struct BatchInferRequest {
-    pub items: Vec<SingleInferRequest>,
-    pub concurrency: Option<usize>,
-}
-
-/// Parsed input to `tools.infer`: either a single request or a parallel batch.
-#[derive(Debug, Clone, PartialEq)]
-pub enum InferInput {
-    Single(SingleInferRequest),
-    Batch(BatchInferRequest),
-}
-
-fn parse_depth(value: Option<Value>) -> Result<Option<u8>, String> {
-    match value {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Number(num)) => {
-            let Some(n) = num.as_u64() else {
-                return Err("depth must be a non-negative integer".into());
-            };
-            Ok(Some(n.min(u64::from(u8::MAX)) as u8))
-        }
-        Some(_) => Err("depth must be a non-negative integer".into()),
-    }
-}
-
-fn parse_concurrency(value: Option<Value>) -> Result<Option<usize>, String> {
-    match value {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::Number(num)) => {
-            let Some(n) = num.as_u64() else {
-                return Err("concurrency must be a positive integer".into());
-            };
-            if n == 0 || n as usize > MAX_BATCH_CONCURRENCY {
-                return Err(format!(
-                    "concurrency must be between 1 and {MAX_BATCH_CONCURRENCY}"
-                ));
-            }
-            Ok(Some(n as usize))
-        }
-        Some(_) => Err("concurrency must be a positive integer".into()),
-    }
-}
-
-fn parse_single_object(
-    mut fields: Map<String, Value>,
-    default_depth: u8,
-    default_model: Option<&str>,
-    default_effort: Option<ReasoningEffort>,
-) -> Result<SingleInferRequest, String> {
-    if let Some(key) = fields.keys().find(|key| {
-        !matches!(
-            key.as_str(),
-            "task" | "context" | "schema" | "effort" | "model" | "depth"
-        )
-    }) {
-        return Err(format!("unknown infer argument: {key}"));
-    }
-    let depth = parse_depth(fields.remove("depth"))?.unwrap_or(default_depth);
-    let mut request = InferRequest::parse(Value::Object(fields))?;
-    if request.model.is_none() {
-        request.model = default_model.map(str::to_owned);
-    }
-    if request.effort.is_none() {
-        request.effort = default_effort;
-    }
-    Ok(SingleInferRequest { request, depth })
-}
-
-/// Parses either a single `tools.infer` request or a `batch` request.
-pub fn parse_infer_input(args: Value) -> Result<InferInput, String> {
-    let Value::Object(mut fields) = args else {
-        return Err("infer arguments must be an object".into());
-    };
-    let has_batch = fields.get("batch").is_some_and(|value| !value.is_null());
-    if has_batch {
-        if fields.contains_key("task")
-            || fields.contains_key("context")
-            || fields.contains_key("schema")
-        {
-            return Err(
-                "cannot combine `batch` with single-request fields (`task`, `context`, `schema`)"
-                    .into(),
-            );
-        }
-        if let Some(key) = fields.keys().find(|key| {
-            !matches!(
-                key.as_str(),
-                "batch" | "concurrency" | "model" | "effort" | "depth"
-            )
-        }) {
-            return Err(format!("unknown infer argument: {key}"));
-        }
-        let concurrency = parse_concurrency(fields.remove("concurrency"))?;
-        let default_model = parse_model_choice(fields.remove("model"))
-            .map_err(str::to_owned)?;
-        let default_effort =
-            parse_effort(fields.remove("effort")).map_err(str::to_owned)?;
-        let default_depth = parse_depth(fields.remove("depth"))?.unwrap_or(0);
-        let Value::Array(raw_items) = fields.remove("batch").unwrap() else {
-            return Err("batch must be an array of infer requests".into());
-        };
-        if raw_items.len() > MAX_BATCH_ITEMS {
-            return Err(format!(
-                "batch exceeds maximum of {MAX_BATCH_ITEMS} items"
-            ));
-        }
-        let mut items = Vec::with_capacity(raw_items.len());
-        for (idx, item) in raw_items.into_iter().enumerate() {
-            let Value::Object(item_fields) = item else {
-                return Err(format!("batch item {idx} must be an object"));
-            };
-            let parsed = parse_single_object(
-                item_fields,
-                default_depth,
-                default_model.as_deref(),
-                default_effort,
-            )
-            .map_err(|error| format!("batch item {idx}: {error}"))?;
-            items.push(parsed);
-        }
-        Ok(InferInput::Batch(BatchInferRequest { items, concurrency }))
-    } else {
-        fields.remove("batch");
-        let single = parse_single_object(fields, 0, None, None)?;
-        Ok(InferInput::Single(single))
-    }
-}
-
-/// Parameter schema for the unified `tools.infer` tool.
-pub fn infer_parameters() -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "task": {
-                "type": "string",
-                "description": "The independent task for single-request inference."
-            },
-            "context": {
-                "description": "Explicit JSON context for single-request inference; null is allowed."
-            },
-            "schema": {
-                "description": "Optional JSON Schema for the answer, or null."
-            },
-            "depth": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": MAX_DEPTH,
-                "description": "Optional recursion depth (0 = stateless leaf call, 1..=3 = nested codemode-only RLM loop)."
-            },
-            "effort": {
-                "type": "string",
-                "description": "Optional reasoning effort: none, minimal, low, medium, high, xhigh or max."
-            },
-            "model": {
-                "type": "string",
-                "description": "Optional model override by id or family."
-            },
-            "batch": {
-                "type": "array",
-                "description": "Batch of independent inference requests executed concurrently in input order.",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "task": {"type": "string"},
-                        "context": {},
-                        "schema": {},
-                        "depth": {
-                            "type": "integer",
-                            "minimum": 0,
-                            "maximum": MAX_DEPTH
-                        },
-                        "effort": {"type": "string"},
-                        "model": {"type": "string"}
-                    },
-                    "required": ["task", "context"],
-                    "additionalProperties": false
-                }
-            },
-            "concurrency": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": MAX_BATCH_CONCURRENCY,
-                "description": "Optional maximum concurrent batch items (bounded by the shared admission semaphore)."
-            }
-        },
-        "additionalProperties": false
-    })
-}
-
-/// Output schema for `tools.infer`, covering both single and batch envelopes.
-pub fn infer_output_schema() -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "ok": {"type": "boolean"},
-            "value": {},
-            "results": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "ok": {"type": "boolean"},
-                        "value": {},
-                        "trace_id": {"type": "string"},
-                        "usage": {"type": "object"},
-                        "error": {"type": ["string", "null"]},
-                        "warning": {"type": ["string", "null"]}
-                    },
-                    "required": ["ok", "value", "trace_id", "usage", "error"]
-                }
-            },
-            "trace_id": {"type": "string"},
-            "usage": {"type": "object"},
-            "error": {"type": ["string", "null"]},
-            "warning": {"type": ["string", "null"]}
-        },
-        "required": ["ok", "usage"],
-        "additionalProperties": false
-    })
-}
 
 /// Store before reporting so a failed write never looks terminal in the UI.
 async fn publish_inference(

@@ -92,6 +92,8 @@ impl UiPlugin for CodemodeUi {
             .services(&[
                 heiko_decide::SERVICE,
                 heiko_ui_plugin::services::names::MODEL,
+                heiko_ui_plugin::services::names::WORKSPACE_DIR,
+                heiko_ui_plugin::services::names::ARTIFACTS,
             ])
     }
 

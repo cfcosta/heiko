@@ -60,9 +60,11 @@ pub mod names {
     /// Autonomous agent runtime control bridge
     /// (`Arc<dyn crate::agents::AgentsControl>`, ADR 0071).
     pub const AGENTS: &str = "heiko.agents";
+    /// Shared per-repository artifact byte store (`heiko_artifacts::Bytes`).
+    pub const ARTIFACTS: &str = "heiko.artifacts";
 
     /// Every service the host offers by name.
-    pub const ALL: [&str; 20] = [
+    pub const ALL: [&str; 21] = [
         WORKSPACE_DIR,
         RUN_REPOS,
         SKILLS_DIR,
@@ -83,6 +85,7 @@ pub mod names {
         CLIENT_SERVICES,
         AGENT_POLICY,
         AGENTS,
+        ARTIFACTS,
     ];
 }
 
