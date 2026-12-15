@@ -4,10 +4,9 @@ local heiko = require("heiko")
 local ui = heiko.ui
 
 local function render_launch_row(
-	launch: heiko.NewRunLaunchRow,
+	launch: any,
 	revision: string,
-	compact: boolean,
-	nav: heiko.Navigation
+	compact: boolean
 ): heiko.Piece
 	local is_failed = launch.status.kind == "failed"
 	local state_word = if is_failed then "Not started" else "Starting…"
@@ -17,7 +16,7 @@ local function render_launch_row(
 		ui.text(launch.headline),
 		ui.style(ui.text(state_word), { text = "caption", tone = state_tone }),
 	}
-	if launch.model ~= "" then
+	if type(launch.model) == "string" and #launch.model > 0 then
 		table.insert(head_parts, ui.style(ui.text(launch.model), { text = "caption" }))
 	end
 	local head = if compact
@@ -27,35 +26,35 @@ local function render_launch_row(
 	local items: { heiko.Piece } = { head }
 
 	if launch.status.kind == "failed" then
-		if launch.status.reason ~= "" then
+		if type(launch.status.reason) == "string" and #launch.status.reason > 0 then
 			table.insert(items, ui.style(ui.text(launch.status.reason), { text = "caption", tone = "bad" }))
 		end
 		local actions: { heiko.Piece } = {
 			ui.button(
 				"Retry",
-				nav.new_run({
-					kind = "retry_launch",
+				{
+					kind = "new_run_retry_launch",
 					request = launch.request,
 					revision = revision,
-				}),
+				},
 				"launch-retry-" .. launch.request
 			),
 			ui.button(
 				"Edit",
-				nav.new_run({
-					kind = "edit_launch",
+				{
+					kind = "new_run_edit_launch",
 					request = launch.request,
 					revision = revision,
-				}),
+				},
 				"launch-edit-" .. launch.request
 			),
 			ui.button(
 				"Dismiss",
-				nav.new_run({
-					kind = "dismiss_launch",
+				{
+					kind = "new_run_dismiss_launch",
 					request = launch.request,
 					revision = revision,
-				}),
+				},
 				"launch-dismiss-" .. launch.request
 			),
 		}
@@ -70,19 +69,18 @@ local function render_launch_row(
 end
 
 local function render_recent_row(
-	recent: heiko.NewRunRecentRow,
+	recent: any,
 	revision: string,
-	compact: boolean,
-	nav: heiko.Navigation
+	compact: boolean
 ): heiko.Piece
 	local open_btn = ui.style(
 		ui.button(
 			recent.title,
-			nav.new_run({
-				kind = "open_recent_run",
+			{
+				kind = "new_run_open_recent_run",
 				run = recent.run,
 				revision = revision,
-			}),
+			},
 			"recent-run-" .. recent.run
 		),
 		{ variant = "ghost" }
@@ -95,15 +93,18 @@ local function render_recent_row(
 end
 
 local function render(
-	view: heiko.NewRun,
-	window: heiko.Window,
-	nav: heiko.Navigation,
+	view_arg: any,
+	window: any,
+	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
+	local view = if window and window.state and window.state.new_run ~= nil
+		then window.state.new_run
+		else view_arg
 	local compact = window.viewport.width < 720
 
 	local top_parts: { heiko.Piece } = {}
-	if view.project ~= "" then
+	if type(view.project) == "string" and #view.project > 0 then
 		table.insert(top_parts, ui.style(ui.text(view.project), { text = "caption" }))
 		table.insert(top_parts, ui.style(ui.text("/"), { text = "caption" }))
 	end
@@ -124,7 +125,7 @@ local function render(
 	if #view.launches > 0 then
 		local launch_items: { heiko.Piece } = {}
 		for _, launch in view.launches do
-			table.insert(launch_items, render_launch_row(launch, view.revision, compact, nav))
+			table.insert(launch_items, render_launch_row(launch, view.revision, compact))
 		end
 		table.insert(body_items, ui.style(ui.stack(launch_items), { spacing = "small" }))
 	end
@@ -132,7 +133,7 @@ local function render(
 	if #view.recent_runs > 0 then
 		local recent_rows: { heiko.Piece } = {}
 		for _, recent in view.recent_runs do
-			table.insert(recent_rows, render_recent_row(recent, view.revision, compact, nav))
+			table.insert(recent_rows, render_recent_row(recent, view.revision, compact))
 		end
 		table.insert(
 			body_items,

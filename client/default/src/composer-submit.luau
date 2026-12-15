@@ -29,39 +29,7 @@ export type ComposerSubmit = {
 	save_state: ComposerSubmitSaveState,
 }
 
-export type ComposerSubmitAction =
-	{
-		kind: "send",
-		draft_key: string,
-		draft_version: string,
-		revision: string,
-	}
-	| {
-		kind: "save",
-		draft_key: string,
-		draft_version: string,
-		revision: string,
-	}
-	| {
-		kind: "retry_save",
-		draft_key: string,
-		draft_version: string,
-		revision: string,
-	}
-	| {
-		kind: "restore_saved_draft",
-		draft_key: string,
-		revision: string,
-	}
-	| {
-		kind: "dismiss_save",
-		draft_key: string,
-		revision: string,
-	}
-
-type BindAction = (action: ComposerSubmitAction) -> heiko.Action
-
-local function render_save_button(view: ComposerSubmit, bind: BindAction): heiko.Piece?
+local function render_save_button(view: any, _bind: any?): heiko.Piece?
 	local save = view.save_state
 	if save.kind == "hidden" then
 		return nil
@@ -88,12 +56,11 @@ local function render_save_button(view: ComposerSubmit, bind: BindAction): heiko
 		return ui.style(
 			ui.button(
 				"Retry save",
-				bind({
-					kind = "retry_save",
+				{
+					kind = "composer_submit_retry_save",
 					draft_key = view.draft_key,
 					draft_version = view.draft_version,
-					revision = view.revision,
-				}),
+				},
 				"composer-save-later"
 			),
 			{
@@ -114,12 +81,11 @@ local function render_save_button(view: ComposerSubmit, bind: BindAction): heiko
 	return ui.style(
 		ui.button(
 			"Save for later",
-			bind({
-				kind = "save",
+			{
+				kind = "composer_submit_save",
 				draft_key = view.draft_key,
 				draft_version = view.draft_version,
-				revision = view.revision,
-			}),
+			},
 			"composer-save-later"
 		),
 		{
@@ -128,17 +94,16 @@ local function render_save_button(view: ComposerSubmit, bind: BindAction): heiko
 	)
 end
 
-local function render_send_button(view: ComposerSubmit, bind: BindAction): heiko.Piece
+local function render_send_button(view: any, _bind: any?): heiko.Piece
 	if view.can_send and not view.offline_blocked and not view.ime_or_menu_owns_enter then
 		return ui.style(
 			ui.button(
 				view.send_label,
-				bind({
-					kind = "send",
+				{
+					kind = "composer_submit_send",
 					draft_key = view.draft_key,
 					draft_version = view.draft_version,
-					revision = view.revision,
-				}),
+				},
 				"composer-submit"
 			),
 			{
@@ -155,7 +120,7 @@ local function render_send_button(view: ComposerSubmit, bind: BindAction): heiko
 	})
 end
 
-local function render_save_recovery(view: ComposerSubmit, bind: BindAction): heiko.Piece?
+local function render_save_recovery(view: any, _bind: any?): heiko.Piece?
 	local save = view.save_state
 	if save.kind ~= "failed" then
 		return nil
@@ -171,11 +136,10 @@ local function render_save_recovery(view: ComposerSubmit, bind: BindAction): hei
 			ui.style(
 				ui.button(
 					"Restore submitted draft",
-					bind({
-						kind = "restore_saved_draft",
+					{
+						kind = "composer_submit_restore_saved_draft",
 						draft_key = view.draft_key,
-						revision = view.revision,
-					}),
+					},
 					"composer-save-restore"
 				),
 				{
@@ -189,11 +153,10 @@ local function render_save_recovery(view: ComposerSubmit, bind: BindAction): hei
 		ui.style(
 			ui.button(
 				"Dismiss",
-				bind({
-					kind = "dismiss_save",
+				{
+					kind = "composer_submit_dismiss_save",
 					draft_key = view.draft_key,
-					revision = view.revision,
-				}),
+				},
 				"composer-save-dismiss"
 			),
 			{
@@ -204,7 +167,10 @@ local function render_save_recovery(view: ComposerSubmit, bind: BindAction): hei
 	return ui.style(ui.row(items), { spacing = "small" })
 end
 
-local function render(view: ComposerSubmit, bind: BindAction, compact: boolean): heiko.Piece
+local function render(view_arg: any, bind: any?, compact: boolean, window: any?): heiko.Piece
+	local view = if window and window.state and window.state.composer_submit ~= nil
+		then window.state.composer_submit
+		else view_arg
 	local spacing: "small" | "normal" = if compact or view.mode == "preview" then "small" else "normal"
 	local controls: { heiko.Piece } = {}
 	local save_btn = render_save_button(view, bind)

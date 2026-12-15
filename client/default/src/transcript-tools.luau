@@ -19,19 +19,19 @@ local function tone_for_mark(mark: string): "neutral" | "good" | "warn" | "bad" 
 	return "neutral"
 end
 
-local function render_fallback(fallback: heiko.FallbackSummary): heiko.Piece
+local function render_fallback(fallback: any): heiko.Piece
 	local sections: { heiko.Piece } = {}
-	if fallback.args ~= nil and fallback.args ~= "" then
+	if type(fallback.args) == "string" and #fallback.args > 0 then
 		table.insert(sections, ui.style(ui.text("Arguments"), { text = "caption" }))
 		table.insert(sections, ui.style(ui.text(fallback.args), { text = "caption" }))
 	end
-	if fallback.output ~= nil and fallback.output ~= "" then
+	if type(fallback.output) == "string" and #fallback.output > 0 then
 		local heading = if fallback.output_is_error then "Error" else "Output"
 		local tone: "neutral" | "bad" = if fallback.output_is_error then "bad" else "neutral"
 		table.insert(sections, ui.style(ui.text(heading), { text = "caption", tone = tone }))
 		table.insert(sections, ui.style(ui.text(fallback.output), { text = "caption", tone = tone }))
 	end
-	if fallback.error ~= nil and fallback.error ~= "" then
+	if type(fallback.error) == "string" and #fallback.error > 0 then
 		table.insert(sections, ui.style(ui.text("Error"), { text = "caption", tone = "bad" }))
 		table.insert(sections, ui.style(ui.text(fallback.error), { text = "caption", tone = "bad" }))
 	end
@@ -39,10 +39,10 @@ local function render_fallback(fallback: heiko.FallbackSummary): heiko.Piece
 end
 
 local function render_row(
-	row: heiko.ToolStepRow,
+	row: any,
 	nav: heiko.Navigation,
 	children: heiko.RootChildren,
-	window: heiko.Window?
+	window: any?
 ): heiko.Piece
 	if window ~= nil then
 		if window.tool_artifacts ~= nil then
@@ -78,21 +78,25 @@ local function render_row(
 	end
 	local header_parts: { heiko.Piece } = {}
 
-	local mark_mount: heiko.Piece? = if row.mark_slot ~= nil then children[row.mark_slot] else nil
+	local mark_mount: heiko.Piece? = if type(row.mark_slot) == "string" and #row.mark_slot > 0
+		then children[row.mark_slot]
+		else nil
 	if mark_mount ~= nil then
 		table.insert(header_parts, mark_mount)
-	elseif row.mark ~= "none" and row.mark ~= "" then
+	elseif type(row.mark) == "string" and row.mark ~= "none" and #row.mark > 0 then
 		table.insert(header_parts, ui.style(ui.badge(row.mark), { tone = tone_for_mark(row.mark) }))
 	end
 
-	local title = if row.subject ~= "" then row.tool .. " " .. row.subject else row.tool
+	local title = if type(row.subject) == "string" and #row.subject > 0
+		then row.tool .. " " .. row.subject
+		else row.tool
 	if row.has_body and not row.always_open then
 		table.insert(
 			header_parts,
 			ui.style(
 				ui.button(
 					title,
-					nav.transcript_tools({ kind = "toggle_expand", call_id = row.call_id }),
+					{ kind = "transcript_toggle_tool", call_id = row.call_id },
 					"tool-toggle-" .. row.call_id
 				),
 				{ selected = row.expanded, accessible_name = title }
@@ -102,14 +106,18 @@ local function render_row(
 		table.insert(header_parts, ui.style(ui.text(title), { text = "body" }))
 	end
 
-	local receipt_mount: heiko.Piece? = if row.receipt_slot ~= nil then children[row.receipt_slot] else nil
+	local receipt_mount: heiko.Piece? = if type(row.receipt_slot) == "string" and #row.receipt_slot > 0
+		then children[row.receipt_slot]
+		else nil
 	if receipt_mount ~= nil then
 		table.insert(header_parts, receipt_mount)
-	elseif row.receipt ~= "" then
+	elseif type(row.receipt) == "string" and #row.receipt > 0 then
 		table.insert(header_parts, ui.style(ui.text(row.receipt), { text = "caption" }))
 	end
 
-	local action_mount: heiko.Piece? = if row.action_slot ~= nil then children[row.action_slot] else nil
+	local action_mount: heiko.Piece? = if type(row.action_slot) == "string" and #row.action_slot > 0
+		then children[row.action_slot]
+		else nil
 	if action_mount ~= nil then
 		table.insert(header_parts, action_mount)
 	end
@@ -145,7 +153,9 @@ local function render_row(
 	end
 
 	if row.expanded then
-		local body_mount: heiko.Piece? = if row.body_slot ~= nil then children[row.body_slot] else nil
+		local body_mount: heiko.Piece? = if type(row.body_slot) == "string" and #row.body_slot > 0
+			then children[row.body_slot]
+			else nil
 		if body_mount ~= nil then
 			table.insert(sections, body_mount)
 		elseif row.fallback ~= nil then
@@ -165,7 +175,7 @@ local function render_row(
 	return ui.style(ui.stack(sections), { spacing = "none" })
 end
 
-local function find_row(tools: heiko.TranscriptTools?, call_id: string): heiko.ToolStepRow?
+local function find_row(tools: any?, call_id: string): any?
 	if tools == nil then
 		return nil
 	end
@@ -178,11 +188,14 @@ local function find_row(tools: heiko.TranscriptTools?, call_id: string): heiko.T
 end
 
 local function render(
-	tools: heiko.TranscriptTools,
+	tools_arg: any,
 	nav: heiko.Navigation,
 	children: heiko.RootChildren,
-	window: heiko.Window?
+	window: any?
 ): heiko.Piece
+	local tools = if window and window.state and window.state.transcript_tools ~= nil
+		then window.state.transcript_tools
+		else tools_arg
 	local items: { heiko.Piece } = {}
 	for _, row in tools.rows do
 		table.insert(items, render_row(row, nav, children, window))

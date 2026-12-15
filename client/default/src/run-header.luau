@@ -6,13 +6,16 @@ local agent_panel = require("agent-panel")
 local mcp_contributions = require("mcp-contributions")
 
 local function render(
-	chrome: heiko.RunChrome,
-	window: heiko.Window,
+	chrome_arg: any,
+	window: any,
 	navigation: heiko.Navigation,
 	body: heiko.Piece,
 	children: heiko.RootChildren,
 	details_toggle: heiko.Piece?
 ): heiko.Piece
+	local chrome = if window and window.state and window.state.run_chrome ~= nil
+		then window.state.run_chrome
+		else chrome_arg
 	if not chrome.available then
 		return {
 			piece = "stack",
@@ -20,16 +23,16 @@ local function render(
 			children = {
 				ui.style(ui.text("Run not found"), { text = "heading" }),
 				ui.style(ui.text("Select a run from the sidebar or start a new run."), { text = "body" }),
-				ui.button("Back", navigation.back(), "run-missing-back"),
+				ui.button("Back", { kind = "back" }, "run-missing-back"),
 			},
 		}
 	end
 
-	local breadcrumb = if chrome.project ~= nil and chrome.project ~= ""
+	local breadcrumb = if type(chrome.project) == "string" and #chrome.project > 0
 		then chrome.project
 		else chrome.branch
 	local title_parts: { heiko.Piece } = {}
-	if breadcrumb ~= "" then
+	if type(breadcrumb) == "string" and #breadcrumb > 0 then
 		table.insert(title_parts, ui.style(ui.text(breadcrumb), { text = "caption" }))
 		table.insert(title_parts, ui.style(ui.text("/"), { text = "caption" }))
 	end
@@ -45,13 +48,13 @@ local function render(
 		local push_style: heiko.Style = { variant = "primary" }
 		if review.unpushed ~= nil and review.unpushed > 0 then
 			push_style.badge = tostring(review.unpushed)
-		elseif review.stage ~= "" then
+		elseif type(review.stage) == "string" and #review.stage > 0 then
 			push_style.badge = review.stage
 		end
 		table.insert(
 			action_parts,
 			ui.style(
-				ui.button("Push", navigation.run_header({ kind = "open_review" }), "run-review-ship"),
+				ui.button("Push", { kind = "run_header_open_review" }, "run-review-ship"),
 				push_style
 			)
 		)
@@ -59,7 +62,7 @@ local function render(
 	table.insert(
 		action_parts,
 		ui.style(
-			ui.button("Fork", navigation.run_header({ kind = "fork" }), "btn-fork"),
+			ui.button("Fork", { kind = "run_header_fork" }, "btn-fork"),
 			{ variant = "ghost" }
 		)
 	)
@@ -73,7 +76,7 @@ local function render(
 			table.insert(
 				action_parts,
 				ui.style(
-					ui.button("Cancel the run", navigation.run_header({ kind = "cancel" }), "run-stop-btn"),
+					ui.button("Cancel the run", { kind = "run_header_cancel" }, "run-stop-btn"),
 					{ variant = "ghost" }
 				)
 			)
@@ -123,7 +126,7 @@ local function render(
 					ui.style(
 						ui.row({
 							ui.style(ui.text(alert.title), { text = "body", tone = "bad" }),
-							ui.button("Dismiss", navigation.run_header({ kind = "dismiss_alert" }), "run-alert-dismiss-btn"),
+							ui.button("Dismiss", { kind = "run_header_dismiss_alert" }, "run-alert-dismiss-btn"),
 						}),
 						{ spacing = "normal" }
 					),
@@ -154,26 +157,29 @@ local function render(
 
 	local plugin_banners = children["native/run-banners"]
 
+	local fork_state = if window and window.state and window.state.run_fork ~= nil
+		then window.state.run_fork
+		else window.run_fork
 	local fork_failure = chrome.fork_failure
-	if window.run_fork ~= nil then
-		if window.run_fork.failure ~= nil then
-			table.insert(items, run_fork.render_failure(window.run_fork.failure, navigation))
+	if fork_state ~= nil then
+		if fork_state.failure ~= nil then
+			table.insert(items, run_fork.render_failure(fork_state.failure, navigation))
 		end
 	elseif fork_failure ~= nil then
 		local detail: { heiko.Piece } = {
 			ui.style(ui.text("Could not fork the run"), { text = "body", tone = "bad" }),
 			ui.style(ui.text(fork_failure.error), { text = "caption" }),
 		}
-		if fork_failure.prompt ~= "" then
+		if type(fork_failure.prompt) == "string" and #fork_failure.prompt > 0 then
 			table.insert(detail, ui.style(ui.text(fork_failure.prompt), { text = "caption" }))
 		end
 		local controls: { heiko.Piece } = {
-			ui.button("Retry", navigation.run_header({ kind = "retry_fork" }), "fork-retry-btn"),
+			ui.button("Retry", { kind = "run_header_retry_fork" }, "fork-retry-btn"),
 		}
 		if fork_failure.can_edit then
-			table.insert(controls, ui.button("Edit draft", navigation.run_header({ kind = "edit_fork" }), "fork-edit-btn"))
+			table.insert(controls, ui.button("Edit draft", { kind = "run_header_edit_fork" }, "fork-edit-btn"))
 		end
-		table.insert(controls, ui.button("Dismiss", navigation.run_header({ kind = "dismiss_fork" }), "fork-dismiss-btn"))
+		table.insert(controls, ui.button("Dismiss", { kind = "run_header_dismiss_fork" }, "fork-dismiss-btn"))
 		table.insert(detail, ui.style(ui.row(controls), { spacing = "small" }))
 		table.insert(items, ui.style(ui.stack(detail), { spacing = "small" }))
 	end

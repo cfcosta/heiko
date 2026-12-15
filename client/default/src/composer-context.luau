@@ -38,15 +38,6 @@ export type ContextView = {
 	answer: Answer?,
 }
 
-export type ContextAction =
-	{ kind: "toggle_issue_picker" }
-	| { kind: "select_issue", id: string? }
-	| { kind: "apply_hint" }
-
-export type ContextActions = {
-	composer_context: (ContextAction) -> heiko.Action,
-}
-
 export type ContextChildren = {
 	[string]: heiko.Piece?,
 }
@@ -57,7 +48,7 @@ export type Props = {
 	context: ContextView?,
 }
 
-local function render_bands(context: ContextView, children: ContextChildren?): { heiko.Piece }
+local function render_bands(context: any, children: ContextChildren?): { heiko.Piece }
 	local out: { heiko.Piece } = {}
 	if children == nil then
 		return out
@@ -71,7 +62,7 @@ local function render_bands(context: ContextView, children: ContextChildren?): {
 	return out
 end
 
-local function render_issue_popover(context: ContextView, actions: ContextActions): heiko.Piece?
+local function render_issue_popover(context: any, _actions: any?): heiko.Piece?
 	if not context.show_issue_picker or not context.issue_picker_open then
 		return nil
 	end
@@ -84,7 +75,7 @@ local function render_issue_popover(context: ContextView, actions: ContextAction
 	end
 	local rows: { heiko.Piece } = {
 		ui.style(
-			ui.button("No issue", actions.composer_context({ kind = "select_issue" }), "pick-issue-none"),
+			ui.button("No issue", { kind = "composer_context_select_issue" }, "pick-issue-none"),
 			{
 				accessible_name = "No issue",
 				selected = not has_active,
@@ -97,7 +88,7 @@ local function render_issue_popover(context: ContextView, actions: ContextAction
 			ui.style(
 				ui.button(
 					issue.title,
-					actions.composer_context({ kind = "select_issue", id = issue.id }),
+					{ kind = "composer_context_select_issue", id = issue.id },
 					"pick-issue-" .. issue.id
 				),
 				{
@@ -116,14 +107,14 @@ local function render_issue_popover(context: ContextView, actions: ContextAction
 	})
 end
 
-local function render_issue_trigger(context: ContextView, actions: ContextActions): heiko.Piece?
+local function render_issue_trigger(context: any, _actions: any?): heiko.Piece?
 	if not context.show_issue_picker then
 		return nil
 	end
 	return ui.style(
 		ui.button(
 			context.selected_issue_label,
-			actions.composer_context({ kind = "toggle_issue_picker" }),
+			{ kind = "composer_context_toggle_issue_picker" },
 			"composer-issue-picker"
 		),
 		{
@@ -133,14 +124,14 @@ local function render_issue_trigger(context: ContextView, actions: ContextAction
 	)
 end
 
-local function render_hint(context: ContextView, actions: ContextActions?): heiko.Piece?
+local function render_hint(context: any, _actions: any?): heiko.Piece?
 	local hint = context.hint
-	if hint == nil or hint.placeholder == "" then
+	if hint == nil or type(hint.placeholder) ~= "string" or #hint.placeholder == 0 then
 		return nil
 	end
-	if hint.has_prompt and actions ~= nil then
+	if hint.has_prompt then
 		return ui.style(
-			ui.button(hint.placeholder, actions.composer_context({ kind = "apply_hint" }), "composer-hint-apply"),
+			ui.button(hint.placeholder, { kind = "composer_context_apply_hint" }, "composer-hint-apply"),
 			{
 				accessible_name = hint.placeholder,
 			}
@@ -149,9 +140,9 @@ local function render_hint(context: ContextView, actions: ContextActions?): heik
 	return ui.style(ui.text(hint.placeholder), { text = "caption" })
 end
 
-local function render_answer_notice(context: ContextView): heiko.Piece?
+local function render_answer_notice(context: any): heiko.Piece?
 	local answer = context.answer
-	if answer == nil or answer.placeholder == "" then
+	if answer == nil or type(answer.placeholder) ~= "string" or #answer.placeholder == 0 then
 		return nil
 	end
 	return ui.style({
@@ -166,11 +157,14 @@ end
 local function render(
 	props: Props,
 	base: heiko.ComposerBase,
-	actions: ContextActions?,
-	children: ContextChildren?
+	actions: any?,
+	children: ContextChildren?,
+	window: any?
 ): heiko.Piece
 	local spacing: "small" | "normal" = if props.compact or props.mode == "preview" then "small" else "normal"
-	local context = props.context
+	local context = if window and window.state and window.state.composer_context ~= nil
+		then window.state.composer_context
+		else props.context
 	if context == nil then
 		return ui.style(ui.stack({ base }), {
 			spacing = spacing,
@@ -190,11 +184,9 @@ local function render(
 		})
 	end
 
-	if actions ~= nil then
-		local popover = render_issue_popover(context, actions)
-		if popover ~= nil then
-			table.insert(items, popover)
-		end
+	local popover = render_issue_popover(context, actions)
+	if popover ~= nil then
+		table.insert(items, popover)
 	end
 
 	local answer_notice = render_answer_notice(context)
@@ -205,11 +197,9 @@ local function render(
 	table.insert(items, base)
 
 	local footer: { heiko.Piece } = {}
-	if actions ~= nil then
-		local trigger = render_issue_trigger(context, actions)
-		if trigger ~= nil then
-			table.insert(footer, trigger)
-		end
+	local trigger = render_issue_trigger(context, actions)
+	if trigger ~= nil then
+		table.insert(footer, trigger)
 	end
 	local hint = render_hint(context, actions)
 	if hint ~= nil then

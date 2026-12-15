@@ -723,6 +723,20 @@ pub struct RuneShellState {
     pub selected_speed: Speed,
     /// Whether the Inspector's Events section is expanded.
     pub inspector_events_open: bool,
+    /// Selected transcript item `(run_id, item_id)` for direct-bridge state.
+    pub(crate) transcript_selected: Option<(heiko_agent::tool::RunId, String)>,
+    /// Whether the transcript list is following the tail.
+    pub(crate) transcript_follow_tail: bool,
+    /// Pending jump-to-latest request from direct Luau dispatch.
+    pub(crate) transcript_jump_to_latest: bool,
+    /// Selected inspector panel tab `(run_id, section_id)` for direct-bridge state.
+    pub(crate) inspector_selected: Option<(heiko_agent::tool::RunId, String)>,
+    /// Whether the narrow-viewport inspector drawer overlay is currently open.
+    pub(crate) inspector_drawer_open: bool,
+    /// Active suggestion index in the composer slash popover.
+    pub(crate) slash_active_index: Option<usize>,
+    /// Dismissed slash query `(draft_key, composer_text)`.
+    pub(crate) slash_dismissed: Option<(Option<String>, String)>,
     /// Expanded tool cards `(run_id, call_id)` on run/inbox screens.
     pub expanded_cards: HashSet<(String, String)>,
     /// Selected repository on the Review & ship screen (`(run_id, repo)`).
@@ -897,6 +911,13 @@ impl RuneShellState {
             selected_effort: heiko_ui_state::models::Effort::Medium,
             selected_speed: Speed::Standard,
             inspector_events_open: false,
+            transcript_selected: None,
+            transcript_follow_tail: true,
+            transcript_jump_to_latest: false,
+            inspector_selected: None,
+            inspector_drawer_open: false,
+            slash_active_index: None,
+            slash_dismissed: None,
             expanded_cards: HashSet::new(),
             review_selected_repo: None,
             compare_drop_confirm: None,

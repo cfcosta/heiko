@@ -553,12 +553,13 @@ fn client_inspector_removed_panel_run_switch_and_broken_panel_recovery() {
             .targets
             .iter()
             .find_map(|(control, effect)| match effect {
-                Effect::Inspector(binding)
-                    if matches!(
-                        &binding.action,
-                        heiko_ui_client::inspector::Action::Select { section }
-                            if section == &format!("inspector:{INSPECTOR_PLUGIN}")
-                    ) =>
+                Effect::Dispatch(value)
+                    if value.get("kind").and_then(|v| v.as_str())
+                        == Some("inspector_select")
+                        && value.get("section").and_then(|v| v.as_str())
+                            == Some(&format!(
+                                "inspector:{INSPECTOR_PLUGIN}"
+                            )) =>
                 {
                     Some(control.clone())
                 }

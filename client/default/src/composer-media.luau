@@ -19,33 +19,27 @@ export type MediaView = {
 	attachments: { [number]: AttachmentSummary },
 }
 
-export type MediaAction =
-	{ kind: "remove", id: string }
-	| { kind: "preview", id: string }
-
-export type BindMedia = (action: MediaAction) -> heiko.Action
-
 local function render_chip(
-	item: AttachmentSummary,
+	item: any,
 	supported: boolean,
-	bind: BindMedia?,
+	can_act: boolean,
 	children: { [string]: heiko.Piece }?
 ): heiko.Piece
 	local parts: { heiko.Piece } = {}
 
-	if item.preview_mount ~= nil and children ~= nil then
+	if type(item.preview_mount) == "string" and #item.preview_mount > 0 and children ~= nil then
 		local preview = children[item.preview_mount]
 		if preview ~= nil then
 			table.insert(parts, preview)
 		end
 	end
 
-	if bind ~= nil and supported then
+	if can_act and supported then
 		table.insert(
 			parts,
 			ui.button(
 				item.label,
-				bind({ kind = "preview", id = item.id }),
+				{ kind = "composer_media_preview", id = item.id },
 				"composer-attachment-preview-" .. item.id
 			)
 		)
@@ -53,16 +47,16 @@ local function render_chip(
 		table.insert(parts, ui.style(ui.text(item.label), { text = "body" }))
 	end
 
-	if item.size_label ~= "" then
+	if type(item.size_label) == "string" and #item.size_label > 0 then
 		table.insert(parts, ui.style(ui.text(item.size_label), { text = "caption" }))
 	end
 
-	if bind ~= nil then
+	if can_act then
 		table.insert(
 			parts,
 			ui.button(
 				"×",
-				bind({ kind = "remove", id = item.id }),
+				{ kind = "composer_media_remove", id = item.id },
 				"composer-attachment-remove-" .. item.id
 			)
 		)
@@ -76,18 +70,23 @@ local function render_chip(
 end
 
 local function render(
-	media: MediaView?,
+	media_arg: any?,
 	compact: boolean,
-	bind: BindMedia?,
-	children: { [string]: heiko.Piece }?
+	bind: any?,
+	children: { [string]: heiko.Piece }?,
+	window: any?
 ): heiko.Piece?
+	local media = if window and window.state and window.state.composer_media ~= nil
+		then window.state.composer_media
+		else media_arg
 	if media == nil or #media.attachments == 0 then
 		return nil
 	end
 
+	local can_act = bind ~= nil or (window ~= nil and window.state ~= nil)
 	local chips: { heiko.Piece } = {}
 	for _, item in ipairs(media.attachments) do
-		table.insert(chips, render_chip(item, media.supported, bind, children))
+		table.insert(chips, render_chip(item, media.supported, can_act, children))
 	end
 
 	local container: heiko.Piece = if compact

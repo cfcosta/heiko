@@ -303,8 +303,15 @@ fn client_run_fork_rejects_reordered_checkpoints_dismissed_replies_and_out_of_or
             .targets
             .iter()
             .find_map(|(control, effect)| {
-                matches!(effect, Effect::RunFork(b) if b == &binding)
-                    .then_some(control)
+                matches!(
+                    effect,
+                    Effect::Dispatch(value)
+                        if value.get("kind").and_then(|v| v.as_str())
+                            == Some("run_fork_at")
+                            && value.get("turn").and_then(|v| v.as_u64())
+                                == Some(1)
+                )
+                .then_some(control)
             })
             .expect("turn 1 control");
         (
@@ -374,8 +381,15 @@ fn client_run_fork_rejects_reordered_checkpoints_dismissed_replies_and_out_of_or
             .targets
             .iter()
             .find_map(|(control, effect)| {
-                matches!(effect, Effect::RunFork(b) if b == &binding)
-                    .then_some(control)
+                matches!(
+                    effect,
+                    Effect::Dispatch(value)
+                        if value.get("kind").and_then(|v| v.as_str())
+                            == Some("run_fork_retry")
+                            && value.get("request").and_then(|v| v.as_str())
+                                == Some(req_dismissed.as_str())
+                )
+                .then_some(control)
             })
             .expect("retry control");
         (

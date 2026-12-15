@@ -12,6 +12,7 @@ mod issues;
 mod models;
 pub(super) mod nav;
 mod review;
+mod run;
 mod setup;
 mod workspace;
 
@@ -53,6 +54,9 @@ pub(super) fn apply(
         return;
     }
     if cards::try_apply(state, tx.as_deref_mut(), &value) {
+        return;
+    }
+    if run::try_apply(state, tx.as_deref_mut(), &value) {
         return;
     }
     let Ok(event) = serde_json::from_value::<UiDispatchEvent>(value) else {

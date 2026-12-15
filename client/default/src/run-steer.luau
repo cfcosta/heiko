@@ -4,12 +4,11 @@ local heiko = require("heiko")
 local ui = heiko.ui
 
 local function render_pending_row(
-	steer: heiko.RunSteer,
-	row: heiko.PendingSteerRow,
-	nav: heiko.Navigation
+	steer: any,
+	row: any
 ): heiko.Piece
 	local items: { heiko.Piece } = {}
-	if row.text ~= "" then
+	if type(row.text) == "string" and #row.text > 0 then
 		table.insert(items, ui.style(ui.text(row.text), { text = "body" }))
 	end
 	for _, label in row.image_labels do
@@ -34,12 +33,11 @@ local function render_pending_row(
 			meta,
 			ui.button(
 				"Restore to composer",
-				nav.run_steer({
-					kind = "recover_steer",
+				{
+					kind = "run_steer_recover",
 					run = steer.run,
 					steer_id = row.id,
-					revision = steer.revision,
-				}),
+				},
 				"steer-recover-" .. id_str
 			)
 		)
@@ -47,12 +45,11 @@ local function render_pending_row(
 			meta,
 			ui.button(
 				"Dismiss",
-				nav.run_steer({
-					kind = "dismiss_steer",
+				{
+					kind = "run_steer_dismiss",
 					run = steer.run,
 					steer_id = row.id,
-					revision = steer.revision,
-				}),
+				},
 				"steer-dismiss-" .. id_str
 			)
 		)
@@ -70,15 +67,15 @@ local function render_pending_row(
 	)
 end
 
-local function render_pending(steer: heiko.RunSteer, nav: heiko.Navigation): { heiko.Piece }
+local function render_pending(steer: any, _nav: heiko.Navigation?): { heiko.Piece }
 	local rows: { heiko.Piece } = {}
 	for _, row in steer.pending do
-		table.insert(rows, render_pending_row(steer, row, nav))
+		table.insert(rows, render_pending_row(steer, row))
 	end
 	return rows
 end
 
-local function render_cancel(steer: heiko.RunSteer, nav: heiko.Navigation): heiko.Piece?
+local function render_cancel(steer: any, _nav: heiko.Navigation?): heiko.Piece?
 	if steer.ended ~= nil then
 		return nil
 	end
@@ -114,11 +111,10 @@ local function render_cancel(steer: heiko.RunSteer, nav: heiko.Navigation): heik
 			ui.style(
 				ui.button(
 					"Stop run",
-					nav.run_steer({
-						kind = "cancel_run",
+					{
+						kind = "run_steer_cancel_run",
 						run = steer.run,
-						revision = steer.revision,
-					}),
+					},
 					"run-steer-cancel"
 				),
 				{ variant = "danger", accessible_name = "Cancel run" }
@@ -128,24 +124,23 @@ local function render_cancel(steer: heiko.RunSteer, nav: heiko.Navigation): heik
 	)
 end
 
-local function render_ended(steer: heiko.RunSteer, nav: heiko.Navigation): heiko.Piece?
+local function render_ended(steer: any, _nav: heiko.Navigation?): heiko.Piece?
 	local ended = steer.ended
 	if ended == nil then
 		return nil
 	end
 
 	local actions: { heiko.Piece } = {}
-	if ended.parent_run ~= nil then
+	if type(ended.parent_run) == "string" and #ended.parent_run > 0 then
 		table.insert(
 			actions,
 			ui.style(
 				ui.button(
 					"Open parent run",
-					nav.run_steer({
-						kind = "open_parent_run",
+					{
+						kind = "run_steer_open_parent",
 						run = ended.parent_run,
-						revision = steer.revision,
-					}),
+					},
 					"run-ended-open-parent-btn"
 				),
 				{ variant = "secondary" }
@@ -157,10 +152,9 @@ local function render_ended(steer: heiko.RunSteer, nav: heiko.Navigation): heiko
 		ui.style(
 			ui.button(
 				"New run",
-				nav.run_steer({
-					kind = "start_new_run",
-					revision = steer.revision,
-				}),
+				{
+					kind = "run_steer_start_new_run",
+				},
 				"run-ended-new-run-btn"
 			),
 			{ variant = "primary", selected = true }
@@ -180,7 +174,10 @@ local function render_ended(steer: heiko.RunSteer, nav: heiko.Navigation): heiko
 	)
 end
 
-local function render(steer: heiko.RunSteer, nav: heiko.Navigation): heiko.Piece?
+local function render(steer_arg: any, nav: heiko.Navigation?, window: any?): heiko.Piece?
+	local steer = if window and window.state and window.state.run_steer ~= nil
+		then window.state.run_steer
+		else steer_arg
 	local items = render_pending(steer, nav)
 	local cancel_control = render_cancel(steer, nav)
 	if cancel_control ~= nil then

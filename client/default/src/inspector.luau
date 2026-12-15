@@ -73,12 +73,14 @@ local function meta_row(label: string, value: string, value_style: heiko.Style?)
 end
 
 local function detail_rows(
-	insp: heiko.Inspector,
-	window: heiko.Window,
-	nav: heiko.Navigation
+	insp: any,
+	window: any
 ): { heiko.VirtualRow }
 	local rows: { heiko.VirtualRow } = {}
 	local details = insp.details
+	local chrome = if window and window.state and window.state.run_chrome ~= nil
+		then window.state.run_chrome
+		else window.run_chrome
 	if details ~= nil then
 		local mark = status_mark(details.status)
 		local status_style: heiko.Style = if mark ~= nil
@@ -89,7 +91,7 @@ local function detail_rows(
 		table.insert(rows, { id = "model", content = meta_row("Model", details.model, { text = "mono" }) })
 		table.insert(rows, { id = "mode", content = meta_row("Mode", details.mode, { text = "mono" }) })
 		table.insert(rows, { id = "agent", content = meta_row("Agent", details.agent) })
-		if details.error ~= nil then
+		if type(details.error) == "string" and #details.error > 0 then
 			table.insert(rows, {
 				id = "error",
 				content = ui.style(ui.text("Error · " .. details.error), { text = "caption", tone = "bad" }),
@@ -112,10 +114,10 @@ local function detail_rows(
 				})
 			end
 		end
-		if window.run_chrome ~= nil and window.run_chrome.available and window.run_chrome.branch ~= "" then
+		if chrome ~= nil and chrome.available and type(chrome.branch) == "string" and #chrome.branch > 0 then
 			table.insert(rows, {
 				id = "branch",
-				content = meta_row("Branch", window.run_chrome.branch, { text = "mono" }),
+				content = meta_row("Branch", chrome.branch, { text = "mono" }),
 			})
 		end
 		table.insert(rows, {
@@ -151,7 +153,7 @@ local function detail_rows(
 		content = ui.style(
 			ui.button(
 				string.format("Events (%d)", insp.event_count),
-				nav.inspector({ kind = "toggle_events" }),
+				{ kind = "inspector_toggle_events" },
 				"inspector-events-toggle"
 			),
 			{ selected = insp.events_open, variant = "ghost" }
@@ -178,11 +180,14 @@ local function detail_rows(
 end
 
 local function render_panel(
-	insp: heiko.Inspector,
-	window: heiko.Window,
+	insp_arg: any,
+	window: any,
 	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
+	local insp = if window and window.state and window.state.inspector ~= nil
+		then window.state.inspector
+		else insp_arg
 	if not insp.open then
 		return ui.style(ui.text("Details"), { text = "caption" })
 	end
@@ -202,7 +207,7 @@ local function render_panel(
 		table.insert(
 			header_controls,
 			ui.style(
-				ui.button("Hide", nav.inspector({ kind = "toggle" }), "inspector-hide-btn"),
+				ui.button("Hide", { kind = "inspector_toggle" }, "inspector-hide-btn"),
 				{ variant = "ghost" }
 			)
 		)
@@ -215,7 +220,7 @@ local function render_panel(
 			ui.style(
 				ui.button(
 					"Details",
-					nav.inspector({ kind = "select", section = "details" }),
+					{ kind = "inspector_select", section = "details" },
 					"inspector-tab-details"
 				),
 				{ selected = insp.selected == "details", accessible_name = "Details", variant = "tab" }
@@ -227,7 +232,7 @@ local function render_panel(
 				ui.style(
 					ui.button(
 						tab.title,
-						nav.inspector({ kind = "select", section = tab.id }),
+						{ kind = "inspector_select", section = tab.id },
 						"inspector-tab-" .. tab.id
 					),
 					{ selected = insp.selected == tab.id, accessible_name = tab.title, variant = "tab" }
@@ -248,7 +253,7 @@ local function render_panel(
 
 	local body: heiko.Piece
 	if insp.selected == "details" then
-		local rows = detail_rows(insp, window, nav)
+		local rows = detail_rows(insp, window)
 		local source: heiko.VirtualSource = {
 			key = DETAILS_LIST_KEY,
 			count = #rows,
@@ -308,8 +313,8 @@ local function render_panel(
 end
 
 local function render_drawer(
-	insp: heiko.Inspector,
-	window: heiko.Window,
+	insp: any,
+	window: any,
 	nav: heiko.Navigation,
 	children: heiko.RootChildren,
 	anchor: string
@@ -323,10 +328,13 @@ local function render_drawer(
 	})
 end
 
-local function render_toggle(insp: heiko.Inspector, nav: heiko.Navigation): heiko.Piece
-	local action = if insp.placement == "drawer"
+local function render_toggle(insp_arg: any, nav: heiko.Navigation, window: any?): heiko.Piece
+	local insp = if window and window.state and window.state.inspector ~= nil
+		then window.state.inspector
+		else insp_arg
+	local action: any = if insp.placement == "drawer"
 		then nav.open_overlay(DRAWER)
-		else nav.inspector({ kind = "toggle" })
+		else { kind = "inspector_toggle" }
 	return ui.style(ui.button("Details", action, "inspector-toggle"), {
 		selected = insp.open,
 		accessible_name = "Details",

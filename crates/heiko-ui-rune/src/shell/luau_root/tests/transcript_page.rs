@@ -422,8 +422,15 @@ fn client_transcript_page_rejects_old_run_page_index_mutation_incomplete_history
             .targets
             .iter()
             .find_map(|(control, effect)| {
-                matches!(effect, Effect::TranscriptPage(b) if b == &binding)
-                    .then_some(control)
+                matches!(
+                    effect,
+                    Effect::Dispatch(value)
+                        if value.get("kind").and_then(|v| v.as_str())
+                            == Some("transcript_select")
+                            && value.get("item").and_then(|v| v.as_str())
+                                == Some(row_1_id.as_str())
+                )
+                .then_some(control)
             })
             .expect("run-a row 1 control");
         (
@@ -481,18 +488,20 @@ fn client_transcript_page_rejects_old_run_page_index_mutation_incomplete_history
             .unwrap()
             .page;
         let row_1_id = page.rows[1].id.clone();
-        let binding = page
-            .bind(heiko_ui_client::transcript_page::Action::Select {
-                item: row_1_id,
-            })
-            .unwrap();
         let control = rendered
             .frame
             .targets
             .iter()
             .find_map(|(control, effect)| {
-                matches!(effect, Effect::TranscriptPage(b) if b == &binding)
-                    .then_some(control)
+                matches!(
+                    effect,
+                    Effect::Dispatch(value)
+                        if value.get("kind").and_then(|v| v.as_str())
+                            == Some("transcript_select")
+                            && value.get("item").and_then(|v| v.as_str())
+                                == Some(row_1_id.as_str())
+                )
+                .then_some(control)
             })
             .unwrap();
         live.registry.handle(rendered.mount, control).unwrap()

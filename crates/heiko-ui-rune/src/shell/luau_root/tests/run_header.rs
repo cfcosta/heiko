@@ -130,10 +130,9 @@ fn review_handle(runner: &RuneScreenRunner) -> Handle {
         .find_map(|(control, effect)| {
             matches!(
                 effect,
-                Effect::RunHeader(heiko_ui_client::run_header::Binding {
-                    action: heiko_ui_client::run_header::Action::OpenReview {},
-                    ..
-                })
+                Effect::Dispatch(value)
+                    if value.get("kind").and_then(|v| v.as_str())
+                        == Some("run_header_open_review")
             )
             .then_some(control)
         })

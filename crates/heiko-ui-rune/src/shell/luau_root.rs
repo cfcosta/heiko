@@ -1638,16 +1638,18 @@ impl Live {
             }
             let ctx = CaptureContext {
                 transcript_follow_tail: follow_tail,
-                transcript_selected: current
+                transcript_selected: state
                     .transcript_selected
                     .as_ref()
+                    .or(current.transcript_selected.as_ref())
                     .map(|(run, item)| (run, item.as_str())),
                 inspector_drawer_open: current
                     .overlays
                     .contains(inspector::DRAWER),
-                inspector_selected: current
+                inspector_selected: state
                     .inspector_selected
                     .as_ref()
+                    .or(current.inspector_selected.as_ref())
                     .map(|(run, section)| (run, section.as_str())),
                 review_selected_repo: current
                     .review_selected_repo
@@ -4017,6 +4019,8 @@ impl Live {
                         anchor,
                         restore_field,
                     );
+                    state.inspector_drawer_open =
+                        self.overlays.contains(inspector::DRAWER);
                     self.overlay_changed = true;
                 }
                 return;
@@ -4039,6 +4043,16 @@ impl Live {
                     }
                     ui_dispatch::apply(state, tx, value.clone());
                     self.sync_account_trackers(state);
+                    if state.transcript_jump_to_latest {
+                        let mut scroll = self
+                            .transcript_scroll
+                            .lock()
+                            .expect("transcript scroll");
+                        scroll.follow_tail = true;
+                        scroll.pending_jump_tail = true;
+                        state.transcript_jump_to_latest = false;
+                        self.viewport_changed = true;
+                    }
                 }
                 return;
             }
@@ -4156,6 +4170,7 @@ impl Live {
         if let Some(field) = self.overlays.pop() {
             state.client_editors.focus_suspended_editor(field);
         }
+        state.inspector_drawer_open = self.overlays.contains(inspector::DRAWER);
         self.overlay_changed = true;
     }
 }

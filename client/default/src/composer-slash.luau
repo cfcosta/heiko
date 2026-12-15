@@ -26,11 +26,6 @@ export type SlashView = {
 	provider_popover_mount: string?,
 }
 
-export type SlashAction =
-	{ kind: "toggle" }
-	| { kind: "dismiss" }
-	| { kind: "select", name: string }
-
 export type Rendered = {
 	trigger: heiko.Piece,
 	popover: heiko.Piece?,
@@ -41,20 +36,20 @@ local function command_key(name: string): string
 	return "slash-" .. stripped
 end
 
-local function render_trigger(view: SlashView, bind: (SlashAction) -> heiko.Action): heiko.Piece
-	return ui.style(ui.button("/", bind({ kind = "toggle" }), "composer-slash-btn"), {
+local function render_trigger(view: any, _bind: any?): heiko.Piece
+	return ui.style(ui.button("/", { kind = "composer_slash_toggle" }, "composer-slash-btn"), {
 		accessible_name = "Slash commands",
 		selected = view.open,
 	})
 end
 
 local function render_popover(
-	view: SlashView,
-	bind: (SlashAction) -> heiko.Action,
+	view: any,
+	_bind: any?,
 	children: { [string]: heiko.Piece }?
 ): heiko.Piece?
 	-- Keep provider-owned popovers under their original plugin owner via the sealed mount.
-	if view.provider_popover_mount ~= nil and children ~= nil then
+	if type(view.provider_popover_mount) == "string" and #view.provider_popover_mount > 0 and children ~= nil then
 		local mounted = children[view.provider_popover_mount]
 		if mounted ~= nil then
 			return ui.style(ui.stack({ mounted }), {
@@ -71,7 +66,7 @@ local function render_popover(
 	for i, item in view.items do
 		local is_active = if view.active_index ~= nil then (i - 1) == view.active_index else i == 1
 		local btn = ui.style(
-			ui.button(item.hint, bind({ kind = "select", name = item.name }), command_key(item.name)),
+			ui.button(item.hint, { kind = "composer_slash_select", name = item.name }, command_key(item.name)),
 			{
 				accessible_name = item.name,
 				selected = is_active,
@@ -89,10 +84,14 @@ local function render_popover(
 end
 
 local function render(
-	view: SlashView,
-	bind: (SlashAction) -> heiko.Action,
-	children: { [string]: heiko.Piece }?
+	view_arg: any,
+	bind: any?,
+	children: { [string]: heiko.Piece }?,
+	window: any?
 ): Rendered
+	local view = if window and window.state and window.state.composer_slash ~= nil
+		then window.state.composer_slash
+		else view_arg
 	return {
 		trigger = render_trigger(view, bind),
 		popover = render_popover(view, bind, children),

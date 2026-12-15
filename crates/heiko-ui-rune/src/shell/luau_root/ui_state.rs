@@ -13,6 +13,7 @@ mod issues;
 mod models;
 pub(super) mod nav;
 pub(super) mod review;
+pub(super) mod run;
 mod setup;
 mod workspace;
 
@@ -55,5 +56,6 @@ pub(super) fn capture(
     setup::populate(state, navigation, &mut map);
     nav::populate(&mut map, state, navigation);
     cards::populate(state, &mut map);
+    run::insert(&mut map, state, viewport);
     map
 }

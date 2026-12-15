@@ -3,7 +3,7 @@
 local heiko = require("heiko")
 local ui = heiko.ui
 
-local function find_row(view: heiko.TranscriptTextView?, id: string): heiko.TranscriptTextRow?
+local function find_row(view: any?, id: string): any?
 	if view == nil then
 		return nil
 	end
@@ -16,19 +16,19 @@ local function find_row(view: heiko.TranscriptTextView?, id: string): heiko.Tran
 end
 
 local function render_row(
-	row: heiko.TranscriptTextRow,
-	nav: heiko.Navigation,
+	row: any,
+	_nav: heiko.Navigation?,
 	children: heiko.RootChildren
 ): heiko.Piece
 	local kind = row.kind
 	if kind.kind == "user" then
-		if kind.mount_slot ~= nil then
+		if type(kind.mount_slot) == "string" and #kind.mount_slot > 0 then
 			local mounted = children[kind.mount_slot]
 			if mounted ~= nil then
 				return mounted
 			end
 		end
-		local label = if kind.text ~= "" then kind.text else "Message"
+		local label = if type(kind.text) == "string" and #kind.text > 0 then kind.text else "Message"
 		return {
 			piece = "stack",
 			key = "transcript-user-" .. row.id,
@@ -43,7 +43,7 @@ local function render_row(
 		end
 		local parts: { heiko.Piece } = {
 			ui.style(
-				ui.text(if kind.preview ~= "" then kind.preview else "Assistant"),
+				ui.text(if type(kind.preview) == "string" and #kind.preview > 0 then kind.preview else "Assistant"),
 				{ text = "body" }
 			),
 		}
@@ -53,12 +53,12 @@ local function render_row(
 					parts,
 					ui.button(
 						link.url,
-						nav.transcript_text({
-							kind = "open_link",
+						{
+							kind = "transcript_open_link",
 							item = row.id,
 							link_id = link.id,
 							url = link.url,
-						}),
+						},
 						"transcript-link-" .. row.id .. "-" .. tostring(index)
 					)
 				)
@@ -77,7 +77,7 @@ local function render_row(
 		local lines: { heiko.Piece } = {
 			ui.style(ui.text(kind.label), { text = "body", tone = tone }),
 		}
-		if kind.detail ~= nil and kind.detail ~= "" then
+		if type(kind.detail) == "string" and #kind.detail > 0 then
 			table.insert(lines, ui.style(ui.text(kind.detail), { text = "caption" }))
 		end
 		return {
@@ -101,20 +101,24 @@ local function render_row(
 end
 
 local function render_context(
-	view: heiko.TranscriptTextView?,
+	view: any?,
 	children: heiko.RootChildren
 ): heiko.Piece?
-	if view == nil or not view.has_context or view.context_slot == nil then
+	if view == nil or not view.has_context or type(view.context_slot) ~= "string" or #view.context_slot == 0 then
 		return nil
 	end
 	return children[view.context_slot]
 end
 
 local function render(
-	view: heiko.TranscriptTextView,
-	nav: heiko.Navigation,
-	children: heiko.RootChildren
+	view_arg: any,
+	nav: heiko.Navigation?,
+	children: heiko.RootChildren,
+	window: any?
 ): heiko.Piece
+	local view = if window and window.state and window.state.transcript_text ~= nil
+		then window.state.transcript_text
+		else view_arg
 	local items: { heiko.Piece } = {}
 	local context = render_context(view, children)
 	if context ~= nil then

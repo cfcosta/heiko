@@ -4,10 +4,10 @@ local heiko = require("heiko")
 local ui = heiko.ui
 
 local function checkpoint_for_turn(
-	fork: heiko.RunFork?,
+	fork: any?,
 	item_id: string,
 	turn: number
-): heiko.TurnCheckpoint?
+): any?
 	if fork == nil then
 		return nil
 	end
@@ -24,14 +24,19 @@ local function checkpoint_for_turn(
 	return nil
 end
 
-local function render_checkpoint(checkpoint: heiko.TurnCheckpoint, nav: heiko.Navigation): heiko.Piece
+local function render_checkpoint(checkpoint: any, _nav: heiko.Navigation?, revision: string?): heiko.Piece
 	local turn_key = tostring(checkpoint.turn)
 	local fork_control: heiko.Piece
 	if checkpoint.can_fork then
 		fork_control = ui.style(
 			ui.button(
 				checkpoint.label,
-				nav.run_fork({ kind = "fork_at", item = checkpoint.id, turn = checkpoint.turn }),
+				{
+					kind = "run_fork_at",
+					item = checkpoint.id,
+					turn = checkpoint.turn,
+					revision = checkpoint.revision or revision,
+				},
 				"fork-turn-" .. turn_key
 			),
 			{ accessible_name = "Fork from turn " .. turn_key }
@@ -59,27 +64,27 @@ local function render_checkpoint(checkpoint: heiko.TurnCheckpoint, nav: heiko.Na
 	)
 end
 
-local function render_failure(failure: heiko.FailedForkBanner, nav: heiko.Navigation): heiko.Piece
+local function render_failure(failure: any, _nav: heiko.Navigation?): heiko.Piece
 	local detail: { heiko.Piece } = {
 		ui.style(ui.text("Could not fork the run"), { text = "body", tone = "bad" }),
 		ui.style(ui.text(failure.error), { text = "caption" }),
 	}
-	if failure.prompt ~= "" then
+	if type(failure.prompt) == "string" and #failure.prompt > 0 then
 		table.insert(detail, ui.style(ui.text(failure.prompt), { text = "caption" }))
 	end
 
 	local controls: { heiko.Piece } = {
-		ui.button("Retry", nav.run_fork({ kind = "retry", request = failure.request }), "fork-retry-btn"),
+		ui.button("Retry", { kind = "run_fork_retry", request = failure.request }, "fork-retry-btn"),
 	}
 	if failure.can_edit then
 		table.insert(
 			controls,
-			ui.button("Edit draft", nav.run_fork({ kind = "edit_draft", request = failure.request }), "fork-edit-btn")
+			ui.button("Edit draft", { kind = "run_fork_edit_draft", request = failure.request }, "fork-edit-btn")
 		)
 	end
 	table.insert(
 		controls,
-		ui.button("Dismiss", nav.run_fork({ kind = "dismiss", request = failure.request }), "fork-dismiss-btn")
+		ui.button("Dismiss", { kind = "run_fork_dismiss", request = failure.request }, "fork-dismiss-btn")
 	)
 	table.insert(detail, ui.style(ui.row(controls), { spacing = "small" }))
 
@@ -93,15 +98,18 @@ local function render_failure(failure: heiko.FailedForkBanner, nav: heiko.Naviga
 	)
 end
 
-local function render_checkpoints(fork: heiko.RunFork, nav: heiko.Navigation): { heiko.Piece }
+local function render_checkpoints(fork: any, nav: heiko.Navigation?): { heiko.Piece }
 	local items: { heiko.Piece } = {}
 	for _, checkpoint in fork.checkpoints do
-		table.insert(items, render_checkpoint(checkpoint, nav))
+		table.insert(items, render_checkpoint(checkpoint, nav, fork.revision))
 	end
 	return items
 end
 
-local function render(fork: heiko.RunFork, nav: heiko.Navigation): heiko.Piece?
+local function render(fork_arg: any, nav: heiko.Navigation?, window: any?): heiko.Piece?
+	local fork = if window and window.state and window.state.run_fork ~= nil
+		then window.state.run_fork
+		else fork_arg
 	local items = render_checkpoints(fork, nav)
 	if fork.failure ~= nil then
 		table.insert(items, render_failure(fork.failure, nav))
