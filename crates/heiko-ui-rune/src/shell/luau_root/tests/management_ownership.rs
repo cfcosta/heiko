@@ -50,15 +50,13 @@ fn management_catalog(digest: &str) -> Catalog {
         PluginValue::from_json(json!({
             "plugins": [
                 {
-                    "name": "waiting-plugin",
-                    "version": "1.0.0",
-                    "approval_digest": digest,
-                    "standing": { "state": "waiting", "grown": ["ui"] }
+                    "name": "failing-plugin",
+                    "version": digest,
+                    "standing": { "state": "failing" }
                 },
                 {
                     "name": "alpha",
-                    "version": "1.0.0",
-                    "approval_digest": digest,
+                    "version": digest,
                     "standing": { "state": "active" }
                 }
             ]

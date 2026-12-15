@@ -1173,7 +1173,6 @@ fn capture_plugin_directory(
                 entry.get("name")?.as_str()?,
                 (
                     entry.get("version").and_then(Value::as_str),
-                    entry.get("approval_digest").and_then(Value::as_str),
                     entry.get("built_in").and_then(Value::as_bool),
                     entry.get("overrides_built_in").and_then(Value::as_bool),
                 ),
@@ -1448,7 +1447,7 @@ fn directory_heading_row(label: &str) -> (String, Value) {
 
 fn plugin_entry_id(entry: &Value) -> String {
     let field = |k| entry.get(k).and_then(Value::as_str).unwrap_or_default();
-    digest((field("name"), field("version"), field("approval_digest")))
+    digest((field("name"), field("version")))
 }
 
 fn count_opt(n: usize) -> Option<String> {

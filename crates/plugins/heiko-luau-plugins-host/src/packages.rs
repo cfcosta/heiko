@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use heiko_luau_plugins::{Declaration, TestKind, TestResult, Uses, packages};
+use heiko_luau_plugins::{Declaration, TestKind, TestResult, packages};
 use serde::Serialize;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -289,7 +289,7 @@ pub async fn summary(files: Files) -> Result<Summary, String> {
         } else {
             Role::Host
         },
-        reaches: loaded.declaration.uses.grown_from(&Uses::default(), &name),
+        reaches: loaded.declaration.uses.describe(&name),
         name,
         version,
         digest: loaded.digest,

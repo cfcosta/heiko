@@ -115,7 +115,6 @@ impl GitHub {
             name: NAME.into(),
             description: self.active.loaded.declaration.description.clone(),
             version: self.active.loaded.files.manifest.version.clone(),
-            approval_digest: None,
             standing: heiko_luau_plugins::Standing::Active,
             declaration: Some(self.active.loaded.declaration.clone()),
             tests: Vec::new(),

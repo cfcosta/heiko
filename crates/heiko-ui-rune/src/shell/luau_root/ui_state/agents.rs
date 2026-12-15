@@ -1353,18 +1353,7 @@ pub(crate) fn plugin_entry_id(entry: &Value) -> String {
     digest((
         json_str(entry, "name").unwrap_or_default(),
         json_str(entry, "version").unwrap_or_default(),
-        json_str(entry, "approval_digest").unwrap_or_default(),
     ))
-}
-
-pub(crate) fn standing_grown(standing: Option<&Value>) -> Vec<String> {
-    standing
-        .and_then(|s| s.get("grown"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|v| v.as_str().map(str::to_owned))
-        .collect()
 }
 
 fn is_private_path(token: &str) -> bool {
@@ -1673,28 +1662,15 @@ fn project_package_summary(
         .map(str::trim)
         .filter(|v| !v.is_empty())
         .map(|v| display(v, 64));
-    let approval_digest =
-        json_str(entry, "approval_digest").filter(|d| !d.is_empty());
 
     let standing_obj = entry.get("standing");
     let (standing, standing_label) =
         match standing_obj.and_then(|s| json_str(s, "state")) {
             Some("active") => ("active", "active"),
-            Some("waiting") => ("waiting", "waiting for you"),
             Some("failing") => ("failing", "tests failing"),
             Some("disabled") => ("disabled", "disabled"),
             _ => ("broken", "does not load"),
         };
-
-    let grown: Vec<String> = if standing == "waiting" {
-        standing_grown(standing_obj)
-            .into_iter()
-            .take(MAX_ITEMS)
-            .map(|item| sanitize_plugin_diagnostic(&item, 160))
-            .collect()
-    } else {
-        Vec::new()
-    };
 
     let keeps_earlier = json_bool(entry, "keeps_earlier");
     let built_in = json_bool(entry, "built_in");
@@ -1710,7 +1686,6 @@ fn project_package_summary(
     let failed_tests = total_tests.saturating_sub(passed_tests);
 
     let id = plugin_entry_id(entry);
-    let has_approval = standing == "waiting" && approval_digest.is_some();
     let revision = digest((
         &id,
         name,
@@ -1722,8 +1697,6 @@ fn project_package_summary(
         built_in,
         passed_tests,
         failed_tests,
-        &grown,
-        has_approval,
     ));
 
     let summary = json!({
@@ -1740,8 +1713,6 @@ fn project_package_summary(
         "passed_tests": passed_tests,
         "failed_tests": failed_tests,
         "total_tests": total_tests,
-        "grown": grown,
-        "has_approval": has_approval,
     });
     Some((summary, name.to_owned(), standing))
 }
@@ -1798,7 +1769,6 @@ fn capture_plugin_details(state: &RuneShellState) -> Option<Value> {
 
         let mut packages = Vec::new();
         let mut active_count = 0usize;
-        let mut waiting_count = 0usize;
         let mut failing_count = 0usize;
         let mut disabled_count = 0usize;
         let mut matched_raw: Option<(&Value, Value, String)> = None;
@@ -1812,7 +1782,6 @@ fn capture_plugin_details(state: &RuneShellState) -> Option<Value> {
                 };
                 match standing {
                     "active" => active_count += 1,
-                    "waiting" => waiting_count += 1,
                     "failing" | "broken" => failing_count += 1,
                     "disabled" => disabled_count += 1,
                     _ => {}
@@ -1944,7 +1913,6 @@ fn capture_plugin_details(state: &RuneShellState) -> Option<Value> {
             "overview_error": overview_error,
             "total": total,
             "active_count": active_count,
-            "waiting_count": waiting_count,
             "failing_count": failing_count,
             "disabled_count": disabled_count,
             "packages": packages,

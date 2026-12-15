@@ -52,7 +52,7 @@ fn an_installed_package_is_a_version_on_trunk() {
     );
 
     // It reaches nothing past its state, so it is active by itself.
-    let registry = Registry::at(root, home.path().join("allowed.json"), || {});
+    let registry = Registry::at(root, home.path().join("disabled.json"), || {});
     let repo = JjRepository::new(checkout.clone(), Identity::default());
     block_on_io(registry.reload(&repo, &trunk));
     assert_eq!(standing_of(&registry, "greeter"), Standing::Active);

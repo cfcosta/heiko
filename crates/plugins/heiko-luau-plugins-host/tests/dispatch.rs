@@ -24,7 +24,6 @@ use serde_json::{Value, json};
 
 use crate::common::{
     FakeChats as Chats,
-    allow_waiting,
     first_tool_end,
     loaded_registry,
     memory_store,
@@ -80,7 +79,6 @@ return heiko.plugin { uses = { store = true, chats = true },
 
 fn registry(home: &std::path::Path) -> Registry {
     let registry = loaded_registry(home, "greet", "A plugin.", HAND_OFF, None);
-    allow_waiting(&registry, "greet").unwrap();
     // The project `home`, of the one repository `home`.
     registry.lists_projects(&[heiko_ui_plugin::testing::project_ctx(
         "home",

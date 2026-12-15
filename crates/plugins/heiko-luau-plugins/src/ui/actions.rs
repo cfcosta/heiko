@@ -13,12 +13,11 @@ use super::{
 };
 use crate::{Act, Declaration};
 
-/// The page's own actions: write a plugin, allow a waiting version
-/// (`{ plugin }`), toggle enabled (`{ plugin, enabled }`), fork or revert a
-/// built-in (`{ plugin }`), open a chat (`{ run }`), show an entry's
-/// settings for a scope (`{ entry, value }`, a project's id or empty).
+/// The page's own actions: write a plugin, toggle enabled
+/// (`{ plugin, enabled }`), fork or revert a built-in (`{ plugin }`), open a
+/// chat (`{ run }`), show an entry's settings for a scope (`{ entry, value }`,
+/// a project's id or empty).
 pub(super) const WRITE: &str = "write";
-pub(super) const ALLOW: &str = "allow";
 pub(super) const SET_ENABLED: &str = "set-enabled";
 pub(super) const FORK_BUILT_IN: &str = "fork-built-in";
 pub(super) const REVERT_BUILT_IN: &str = "revert-built-in";
@@ -296,24 +295,6 @@ pub(super) fn reveal(
 pub(super) fn page_action(handle: &Handle, action: &str, args: &Value) {
     match action {
         WRITE => handle.composer(format!("/{COMMAND} ")),
-        ALLOW => {
-            if let (Some(plugin), Some(digest)) =
-                (args["plugin"].as_str(), args["digest"].as_str())
-                && !digest.is_empty()
-            {
-                let grown = args["grown"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|word| word.as_str().map(str::to_owned))
-                    .collect();
-                handle.act(Act::Allow {
-                    plugin: plugin.to_owned(),
-                    digest: digest.to_owned(),
-                    grown,
-                });
-            }
-        }
         SET_ENABLED => {
             if let (Some(plugin), Some(enabled)) =
                 (args["plugin"].as_str(), args["enabled"].as_bool())

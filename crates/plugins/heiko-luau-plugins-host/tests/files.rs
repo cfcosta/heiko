@@ -250,25 +250,19 @@ fn a_projects_blobs_are_a_folder_of_their_own() {
     );
 }
 
-/// A new folder is new reach: the person allows it before a version
-/// that reads it is active.
+/// `Uses::describe` formats declared file folders in plain words.
 #[test]
-fn a_new_folder_waits_for_an_allow() {
-    let before = heiko_luau_plugins::Uses {
-        files: vec!["workspace".into()],
-        ..Default::default()
-    };
-    let after = heiko_luau_plugins::Uses {
+fn describe_lists_declared_file_folders() {
+    let uses = heiko_luau_plugins::Uses {
         files: vec!["workspace".into(), "~/Pictures".into()],
         ..Default::default()
     };
     assert_eq!(
-        after.grown_from(&before, "p"),
-        ["reading files in `~/Pictures`"]
-    );
-    assert_eq!(
-        before.grown_from(&Default::default(), "p"),
-        ["reading the run's workspace"]
+        uses.describe("p"),
+        [
+            "reading the run's workspace",
+            "reading files in `~/Pictures`",
+        ]
     );
 }
 

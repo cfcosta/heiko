@@ -6,7 +6,7 @@ use std::{
 };
 
 use heiko_crdt::dot::ReplicaId;
-use heiko_luau_plugins::{LuauPluginsUi, NAME, Standing};
+use heiko_luau_plugins::{LuauPluginsUi, NAME};
 use heiko_luau_plugins_host::{
     LuauPluginsHost,
     client_bundle::{pack_from_directory, standalone_contracts},
@@ -150,28 +150,6 @@ fn exercise(dir: &Path) {
     let (host, _) =
         Host::new(crate::common::host_config(dir, None, None)).unwrap();
     wait_for_checkout(&host);
-    let pending = overview(&host);
-    for name in ["beta", "alpha"] {
-        let entry = pending
-            .plugins
-            .iter()
-            .find(|entry| entry.name == name)
-            .unwrap();
-        let Standing::Waiting { grown } = &entry.standing else {
-            panic!("the host should wait before approving {entry:?}");
-        };
-        let digest = entry.approval_digest.as_deref().unwrap_or("");
-        act(
-            &host,
-            json!({
-                "act": "allow",
-                "plugin": name,
-                "digest": digest,
-                "grown": grown,
-            }),
-        )
-        .unwrap();
-    }
     let initial = policy(&host);
     assert_eq!(initial.candidates, ["alpha", "beta"]);
     assert_eq!(initial.preferred, None);

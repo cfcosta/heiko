@@ -18,15 +18,13 @@ local function publish(app, entries, choices)
 	}})
 end
 
-local function entry(name, state, digest)
+local function entry(name, state, version)
 	local standing = {state = state}
-	if state == "waiting" then standing.grown = {"ui"} end
 	if state == "broken" then standing.error = "Fixture error" end
 	return {
-		name = name, description = name .. " summary", version = "1.0.0",
+		name = name, description = name .. " summary", version = version or "1.0.0",
 		standing = standing, tests = json.decode("[]"), keeps_earlier = false,
 		built_in = name == "disabled-override", overrides_built_in = name == "disabled-override",
-		approval_digest = digest,
 	}
 end
 

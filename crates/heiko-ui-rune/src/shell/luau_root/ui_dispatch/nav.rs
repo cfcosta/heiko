@@ -997,7 +997,6 @@ fn resolve_directory_package(
                     entry.get("name")?.as_str()?,
                     (
                         entry.get("version").and_then(Value::as_str),
-                        entry.get("approval_digest").and_then(Value::as_str),
                         entry.get("built_in").and_then(Value::as_bool),
                         entry
                             .get("overrides_built_in")
@@ -1167,7 +1166,7 @@ fn directory_plugin_route(plugin: &PluginEntry) -> Option<Route> {
 
 fn plugin_entry_id(entry: &Value) -> String {
     let field = |k| entry.get(k).and_then(Value::as_str).unwrap_or_default();
-    digest((field("name"), field("version"), field("approval_digest")))
+    digest((field("name"), field("version")))
 }
 
 fn address_id(namespace: &str, value: impl serde::Serialize) -> String {

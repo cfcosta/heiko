@@ -29,11 +29,9 @@ use heiko_ui_plugin::{
     PluginHost,
     vcs::{Open, Repository, Vcs},
 };
-use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    Declaration,
     Entry,
     Overview,
     Standing,
@@ -50,13 +48,6 @@ pub use title_policy::{TitlePolicy, UnavailableTitlePolicy};
 /// How often trunk is read for a change.
 const POLL: Duration = Duration::from_secs(2);
 
-/// The version of a plugin the person allowed: what it declared.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Allowed {
-    digest: String,
-    declaration: Declaration,
-}
-
 /// The host's Luau plugins. Clones share them.
 #[derive(Clone)]
 pub struct Registry(Arc<Shared>);
@@ -65,14 +56,10 @@ struct Shared {
     root: PathBuf,
     /// Repository operations provided via `heiko.vcs` (ADR 0069).
     vcs: std::sync::OnceLock<Arc<dyn Vcs>>,
-    /// Where what the person allowed is kept.
-    allowed_path: PathBuf,
     /// Where the plugins the person disabled are kept (ADR 0066).
     disabled_path: PathBuf,
-    /// Held while trunk's plugins are read again or one is allowed: each
-    /// reads what was allowed and writes it, so one never loses the
-    /// other's.
-    allowing: tokio::sync::Mutex<()>,
+    /// Held while trunk's plugins are read again or preferences are updated.
+    reloading: tokio::sync::Mutex<()>,
     /// The mailbox of each plugin in each run going on, by run and plugin
     /// (ADR 0056): where an interface's action goes.
     live: std::sync::Mutex<
@@ -203,30 +190,12 @@ enum Tried {
     Passed(Box<Loaded>),
 }
 
-/// A version of trunk's that is not active.
-#[derive(Clone)]
-enum Held {
-    /// It reaches further than the person allowed: they may allow it.
-    Waiting(Loaded),
-    /// Its tests fail: nothing allows it.
-    Failing(Loaded),
-}
-
-impl Held {
-    fn loaded(&self) -> &Loaded {
-        match self {
-            Self::Waiting(loaded) | Self::Failing(loaded) => loaded,
-        }
-    }
-}
-
 #[derive(Default)]
 struct State {
     overview: Overview,
     active: Vec<Active>,
-    /// Versions not active, by plugin: waiting for the person, or
-    /// failing their tests.
-    waiting: BTreeMap<String, Held>,
+    /// Versions on trunk whose tests fail, kept so settings pages still render.
+    failing: BTreeMap<String, Loaded>,
     /// Each plugin's files on trunk, by their digest, whatever its
     /// standing: what a workspace's plugins are told apart from.
     trunk: BTreeMap<String, String>,
@@ -301,7 +270,7 @@ impl PluginHost for Registry {
             cx.services.get::<heiko_ui_plugin::SavedSettings>().cloned();
         let mut registry = Self::at(
             cx.dir.join(ROOT),
-            cx.plugin_dir(crate::NAME).join("allowed.json"),
+            cx.plugin_dir(crate::NAME).join("disabled.json"),
             move || refresher(),
         );
         Arc::get_mut(&mut registry.0)
@@ -383,23 +352,21 @@ impl PluginHost for Registry {
 }
 
 impl Registry {
-    /// A registry of the plugins repository at `root`, keeping what the
-    /// person allowed at `allowed`; `refresh` redraws the catalog.
+    /// A registry of the plugins repository at `root`, keeping disabled plugin
+    /// preferences at `disabled_path`; `refresh` redraws the catalog.
     /// Empty until it reads trunk via the bound [`Vcs`] service.
     pub fn at(
         root: PathBuf,
-        allowed: PathBuf,
+        disabled_path: PathBuf,
         refresh: impl Fn() + Send + Sync + 'static,
     ) -> Self {
-        let disabled_path = allowed.with_file_name("disabled.json");
         let project_data_gen = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let bump = project_data_gen.clone();
         Self(Arc::new(Shared {
             root,
             vcs: std::sync::OnceLock::new(),
-            allowed_path: allowed,
             disabled_path,
-            allowing: tokio::sync::Mutex::new(()),
+            reloading: tokio::sync::Mutex::new(()),
             live: Default::default(),
             idle: Default::default(),
             state: RwLock::default(),
@@ -1014,7 +981,7 @@ impl Registry {
 
     /// Makes the Luau plugins heiko comes with active (unless disabled).
     pub async fn load_built_in(&self) {
-        let _allowing = self.0.allowing.lock().await;
+        let _reloading = self.0.reloading.lock().await;
         let prefs = read_disabled(&self.0.disabled_path).await;
         let loaded = self
             .0
@@ -1027,7 +994,6 @@ impl Registry {
                     name: declaration.name.clone(),
                     description: declaration.description.clone(),
                     version: plugin.files.manifest.version.clone(),
-                    approval_digest: None,
                     standing: Standing::Active,
                     declaration: Some(declaration),
                     tests: Vec::new(),
@@ -1847,15 +1813,11 @@ impl Registry {
             .iter()
             .map(|built_in| built_in.declaration.name.as_str())
             .collect();
-        let allowed = read_allowed(&self.0.allowed_path).await;
         for (name, files) in folders {
             if disabled.contains(&name) {
                 continue;
             }
             let is_built_in = built_in.contains(&name.as_str());
-            if is_built_in && !allowed.contains_key(&name) {
-                continue;
-            }
             let digest = files.digest();
             let at = active
                 .iter()
@@ -1863,9 +1825,7 @@ impl Registry {
             if at.is_some_and(|at| active[at].loaded.digest == digest) {
                 continue;
             }
-            let Some(loaded) =
-                self.try_version(&name, files, &allowed, is_built_in).await
-            else {
+            let Some(loaded) = self.try_version(&name, files).await else {
                 if is_built_in && let Some(at) = at {
                     active.remove(at);
                 }
@@ -1886,8 +1846,8 @@ impl Registry {
 
     /// Whether what `dir`, a workspace of the plugins repository,
     /// changes in its plugins may land on trunk as it is: each plugin
-    /// whose files differ from trunk's loads, passes its tests and
-    /// reaches no further than the person allowed (ADR 0034, ADR 0066).
+    /// whose files differ from trunk's loads and passes its tests
+    /// (ADR 0034, ADR 0066).
     /// One that is the same as trunk's does not count, even when trunk's
     /// fails.
     pub async fn ready(&self, dir: &Path) -> bool {
@@ -1896,38 +1856,19 @@ impl Registry {
         let folders = tokio::task::spawn_blocking(move || plugin_folders(&dir))
             .await
             .unwrap_or_default();
-        let built_in: Vec<&str> = self
-            .0
-            .built_in
-            .iter()
-            .map(|built_in| built_in.declaration.name.as_str())
-            .collect();
-        let allowed = read_allowed(&self.0.allowed_path).await;
         for (name, files) in folders {
             if trunk.get(&name) == Some(&files.digest()) {
                 continue;
             }
-            let is_built_in = built_in.contains(&name.as_str());
-            if self
-                .try_version(&name, files, &allowed, is_built_in)
-                .await
-                .is_none()
-            {
+            if self.try_version(&name, files).await.is_none() {
                 return false;
             }
         }
         true
     }
 
-    /// `name` in `files`, when it may be active: it loads, its tests
-    /// pass, and it reaches no further than `allowed` lets it.
-    async fn try_version(
-        &self,
-        name: &str,
-        files: Files,
-        allowed: &BTreeMap<String, Allowed>,
-        is_built_in: bool,
-    ) -> Option<Loaded> {
+    /// `name` in `files`, when it may be active: it loads and its tests pass.
+    async fn try_version(&self, name: &str, files: Files) -> Option<Loaded> {
         const MAX_TRIED: usize = 64;
         let digest = files.digest();
         let cached = self
@@ -1962,11 +1903,10 @@ impl Registry {
                 known
             }
         };
-        let Tried::Passed(loaded) = tried else {
-            return None;
-        };
-        let grown = grown_for(name, &loaded, allowed, is_built_in);
-        grown.is_empty().then_some(*loaded)
+        match tried {
+            Tried::Passed(loaded) => Some(*loaded),
+            Tried::Broken => None,
+        }
     }
 
     /// The repository as last read, for the Plugins screen.
@@ -2029,11 +1969,11 @@ impl Registry {
     /// Loads and tests every plugin at `trunk`, activates what may
     /// activate, and redraws the catalog.
     pub async fn reload(&self, repo: &dyn Repository, trunk: &str) {
-        let _allowing = self.0.allowing.lock().await;
+        let _reloading = self.0.reloading.lock().await;
         self.reload_inner(repo, trunk).await;
     }
 
-    /// Loads and tests trunk's plugins while the caller holds `allowing`.
+    /// Loads and tests trunk's plugins while the caller holds `reloading`.
     async fn reload_inner(&self, repo: &dyn Repository, trunk: &str) {
         let read = repo.files_under(trunk, "").await;
         let files = match read {
@@ -2056,8 +1996,6 @@ impl Registry {
                     .push((rest.to_owned(), bytes));
             }
         }
-        let path = self.0.allowed_path.clone();
-        let mut allowed = read_allowed(&path).await;
         let prefs = read_disabled(&self.0.disabled_path).await;
         let (before, prev_disabled, prev_confirmed, loaded_built_in) = {
             let held = self.0.state.read().expect("not poisoned");
@@ -2120,7 +2058,6 @@ impl Registry {
                     name,
                     description,
                     version,
-                    approval_digest: None,
                     standing: Standing::Disabled,
                     declaration: None,
                     tests: Vec::new(),
@@ -2131,9 +2068,9 @@ impl Registry {
                 });
                 continue;
             }
-            // A built-in override fails closed: if it breaks, fails tests,
-            // or waits for approval, neither the shipped built-in nor an
-            // earlier version runs silently (ADR 0066).
+            // A built-in override fails closed: if it breaks or fails tests,
+            // neither the shipped built-in nor an earlier version runs
+            // silently (ADR 0066).
             let earlier = if is_built_in {
                 None
             } else {
@@ -2154,7 +2091,6 @@ impl Registry {
                         name: name.clone(),
                         description: String::new(),
                         version: String::new(),
-                        approval_digest: None,
                         standing: Standing::Broken { error },
                         declaration: None,
                         tests: Vec::new(),
@@ -2169,24 +2105,18 @@ impl Registry {
             };
             let tests = loaded.test(CancellationToken::new()).await;
             let declaration = loaded.declaration.clone();
-            let grown = grown_for(&name, &loaded, &allowed, is_built_in);
             let standing = if tests.iter().any(|test| !test.passed) {
                 Standing::Failing
-            } else if !grown.is_empty() {
-                Standing::Waiting { grown }
             } else {
                 Standing::Active
             };
             let active = matches!(standing, Standing::Active);
-            let failing = matches!(standing, Standing::Failing);
             state.overview.plugins.push(Entry {
                 name: name.clone(),
                 description: declaration.description.clone(),
                 version: loaded.files.manifest.version.clone(),
-                approval_digest: matches!(&standing, Standing::Waiting { .. })
-                    .then(|| loaded.digest.clone()),
                 standing,
-                declaration: Some(declaration.clone()),
+                declaration: Some(declaration),
                 tests,
                 keeps_earlier: !active && earlier.is_some(),
                 built_in: is_built_in,
@@ -2194,26 +2124,13 @@ impl Registry {
                 app: None,
             });
             if active {
-                allowed.insert(
-                    name,
-                    Allowed {
-                        digest: loaded.digest.clone(),
-                        declaration,
-                    },
-                );
                 let settings = loaded.declaration.default_settings();
                 state.active.push(Active { loaded, settings });
             } else {
-                let held = if failing {
-                    Held::Failing(loaded)
-                } else {
-                    Held::Waiting(loaded)
-                };
-                state.waiting.insert(name, held);
+                state.failing.insert(name, loaded);
                 state.active.extend(earlier);
             }
         }
-        write_allowed(&path, &allowed).await;
         let mut held = self.0.state.write().expect("not poisoned");
         state.app = None;
         state.project_data.clear();
@@ -2223,8 +2140,8 @@ impl Registry {
         (self.0.refresh)();
     }
 
-    /// Draws `plugin`'s settings page of `settings`: the version waiting
-    /// for the person, else the active one.
+    /// Draws `plugin`'s settings page of `settings`: the failing version on
+    /// trunk if present, else the active one.
     pub async fn settings_page(
         &self,
         plugin: &str,
@@ -2232,17 +2149,13 @@ impl Registry {
     ) -> crate::SettingsPage {
         let loaded = {
             let state = self.0.state.read().expect("not poisoned");
-            state
-                .waiting
-                .get(plugin)
-                .map(|held| held.loaded().clone())
-                .or_else(|| {
-                    state
-                        .active
-                        .iter()
-                        .find(|active| active.loaded.declaration.name == plugin)
-                        .map(|active| active.loaded.clone())
-                })
+            state.failing.get(plugin).cloned().or_else(|| {
+                state
+                    .active
+                    .iter()
+                    .find(|active| active.loaded.declaration.name == plugin)
+                    .map(|active| active.loaded.clone())
+            })
         };
         let page = match loaded {
             None => Err(format!("{plugin} is not loaded")),
@@ -2592,112 +2505,6 @@ impl Registry {
 
     /// The person allows `plugin`'s waiting version, which they saw ask
     /// for `shown`: it activates, and what it reaches becomes what that
-    /// plugin may reach. A version that fails its tests, or that asks for
-    /// something else now (trunk moved since the page was drawn), is not
-    /// allowed.
-    pub async fn allow(
-        &self,
-        plugin: &str,
-        shown: &[String],
-    ) -> anyhow::Result<()> {
-        self.allow_build(plugin, None, shown).await
-    }
-
-    pub async fn allow_reviewed(
-        &self,
-        plugin: &str,
-        digest: &str,
-        shown: &[String],
-    ) -> anyhow::Result<()> {
-        self.allow_build(plugin, Some(digest), shown).await
-    }
-
-    async fn allow_build(
-        &self,
-        plugin: &str,
-        digest: Option<&str>,
-        shown: &[String],
-    ) -> anyhow::Result<()> {
-        let _allowing = self.0.allowing.lock().await;
-        if let Some(digest) = digest {
-            let state = self.0.state.read().expect("not poisoned");
-            anyhow::ensure!(
-                !digest.is_empty()
-                    && state.overview.plugins.iter().any(|entry| {
-                        entry.name == plugin
-                            && matches!(
-                                entry.standing,
-                                Standing::Waiting { .. }
-                            )
-                            && entry.approval_digest.as_deref() == Some(digest)
-                    }),
-                "{plugin}'s waiting build changed. Review the current build."
-            );
-        }
-        let loaded = {
-            let state = self.0.state.read().expect("not poisoned");
-            let asks = state.overview.plugins.iter().find_map(|entry| {
-                match &entry.standing {
-                    Standing::Waiting { grown } if entry.name == plugin => {
-                        Some(grown.clone())
-                    }
-                    _ => None,
-                }
-            });
-            if asks.as_deref().is_some_and(|asks| asks != shown) {
-                anyhow::bail!(
-                    "{plugin}'s waiting version asks for more than was shown: \
-                     look at it again"
-                );
-            }
-            match state.waiting.get(plugin) {
-                Some(Held::Waiting(loaded)) => loaded.clone(),
-                Some(Held::Failing(_)) => {
-                    anyhow::bail!("{plugin}'s waiting version fails its tests");
-                }
-                None => anyhow::bail!("{plugin} has no version waiting"),
-            }
-        };
-        let path = self.0.allowed_path.clone();
-        let mut allowed = read_allowed(&path).await;
-        allowed.insert(
-            plugin.to_owned(),
-            Allowed {
-                digest: loaded.digest.clone(),
-                declaration: loaded.declaration.clone(),
-            },
-        );
-        write_allowed(&path, &allowed).await;
-        {
-            let mut state = self.0.state.write().expect("not poisoned");
-            state.waiting.remove(plugin);
-            state
-                .active
-                .retain(|active| active.loaded.declaration.name != plugin);
-            let settings = loaded.declaration.default_settings();
-            state.active.push(Active { loaded, settings });
-            for entry in &mut state.overview.plugins {
-                if entry.name == plugin {
-                    entry.standing = Standing::Active;
-                    entry.approval_digest = None;
-                    entry.keeps_earlier = false;
-                }
-            }
-            state.app = None;
-            state.project_data.clear();
-            merge_built_in(&mut state);
-        }
-        if let Some(vcs) = self.0.vcs.get()
-            && let Ok(repo) = vcs.open(&self.0.root, Open::Existing).await
-            && let Ok(trunk) = repo.trunk().await
-        {
-            self.reload_inner(repo.as_ref(), &trunk).await;
-        } else {
-            (self.0.refresh)();
-        }
-        Ok(())
-    }
-
     /// Disables or re-enables `plugin` (built-in or user), persisting the
     /// choice in `disabled.json` before publishing the updated active plugins
     /// (ADR 0066). Returns an error and leaves the last confirmed preferences
@@ -2707,7 +2514,7 @@ impl Registry {
         plugin: &str,
         enabled: bool,
     ) -> anyhow::Result<()> {
-        let _allowing = self.0.allowing.lock().await;
+        let _reloading = self.0.reloading.lock().await;
         let mut disabled = match read_disabled(&self.0.disabled_path).await {
             DisabledPrefs::Missing => self.0.default_disabled.clone(),
             DisabledPrefs::Loaded(set) => set,
@@ -2746,11 +2553,10 @@ impl Registry {
         Ok(())
     }
 
-    /// Copies the shipped built-in `plugin` into `heiko-plugins` on trunk
-    /// and seeds its approval entry so edits without new capabilities
-    /// activate once tests pass (ADR 0066).
+    /// Copies the shipped built-in `plugin` into `heiko-plugins` on trunk so
+    /// edits activate once tests pass (ADR 0066).
     pub async fn fork_built_in(&self, plugin: &str) -> anyhow::Result<()> {
-        let _allowing = self.0.allowing.lock().await;
+        let _reloading = self.0.reloading.lock().await;
         let vcs = self
             .0
             .vcs
@@ -2777,23 +2583,14 @@ impl Registry {
         let repo = vcs.open(&self.0.root, Open::OrInit(first_files())).await?;
         let desc = format!("Fork built-in {plugin}");
         let trunk = repo.commit_folder_on_trunk(plugin, &paths, &desc).await?;
-        let mut allowed = read_allowed(&self.0.allowed_path).await;
-        allowed.insert(
-            plugin.to_owned(),
-            Allowed {
-                digest: shipped.digest.clone(),
-                declaration: shipped.declaration.clone(),
-            },
-        );
-        write_allowed(&self.0.allowed_path, &allowed).await;
         self.reload_inner(repo.as_ref(), &trunk).await;
         Ok(())
     }
 
-    /// Removes a built-in override from `heiko-plugins` on trunk, clears
-    /// its approval entry, and restores the shipped built-in (ADR 0066).
+    /// Removes a built-in override from `heiko-plugins` on trunk and restores
+    /// the shipped built-in (ADR 0066).
     pub async fn revert_built_in(&self, plugin: &str) -> anyhow::Result<()> {
-        let _allowing = self.0.allowing.lock().await;
+        let _reloading = self.0.reloading.lock().await;
         let vcs = self
             .0
             .vcs
@@ -2808,9 +2605,6 @@ impl Registry {
         let repo = vcs.open(&self.0.root, Open::Existing).await?;
         let desc = format!("Revert {plugin} to built-in");
         let trunk = repo.commit_folder_on_trunk(plugin, &[], &desc).await?;
-        let mut allowed = read_allowed(&self.0.allowed_path).await;
-        allowed.remove(plugin);
-        write_allowed(&self.0.allowed_path, &allowed).await;
         self.reload_inner(repo.as_ref(), &trunk).await;
         Ok(())
     }
@@ -2845,23 +2639,6 @@ fn plugin_folders(dir: &Path) -> Vec<(String, Files)> {
         .collect();
     folders.sort_by(|a, b| a.0.cmp(&b.0));
     folders
-}
-
-async fn read_allowed(path: &Path) -> BTreeMap<String, Allowed> {
-    tokio::fs::read_to_string(path)
-        .await
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
-}
-
-async fn write_allowed(path: &Path, allowed: &BTreeMap<String, Allowed>) {
-    let text = serde_json::to_string_pretty(allowed).unwrap_or_default();
-    if let Err(error) =
-        heiko_ai::files::write_private_async(path, text.as_bytes()).await
-    {
-        eprintln!("{}: cannot keep what was allowed: {error}", crate::NAME);
-    }
 }
 
 enum DisabledPrefs {
@@ -2923,30 +2700,6 @@ async fn write_disabled(
                 path.display()
             )
         })
-}
-
-/// Capabilities `loaded` adds beyond `allowed`. Overriding a built-in
-/// without an existing approval entry always asks the person first, even
-/// when the override declares no capabilities (ADR 0066).
-fn grown_for(
-    name: &str,
-    loaded: &Loaded,
-    allowed: &BTreeMap<String, Allowed>,
-    is_built_in: bool,
-) -> Vec<String> {
-    match allowed.get(name) {
-        Some(allowed) if allowed.digest == loaded.digest => Vec::new(),
-        Some(allowed) => loaded.declaration.grown_from(&allowed.declaration),
-        None => {
-            let mut grown = Vec::new();
-            if is_built_in {
-                grown.push(format!("overriding the built-in `{name}`"));
-            }
-            grown
-                .extend(loaded.declaration.grown_from(&Declaration::default()));
-            grown
-        }
-    }
 }
 
 /// Inserts an active built-in override at its shipped slot order in `active`.

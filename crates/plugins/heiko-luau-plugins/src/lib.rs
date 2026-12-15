@@ -226,66 +226,51 @@ pub fn folder_words(folder: &str) -> String {
 }
 
 impl Uses {
-    /// What `self` reaches that `before` did not, in words: what the
-    /// person allows before a version of `plugin` that reaches it
-    /// activates. Writing its own folders is no new reach (ADR 0050, gap
-    /// L).
-    pub fn grown_from(&self, before: &Uses, plugin: &str) -> Vec<String> {
-        let mut grown: Vec<String> = self
+    /// What `self` reaches, in words, for package summaries. Writing its own
+    /// folders is omitted (ADR 0050, gap L).
+    pub fn describe(&self, plugin: &str) -> Vec<String> {
+        let mut reaches: Vec<String> = self
             .tools
             .iter()
-            .filter(|tool| !before.tools.contains(tool))
             .map(|tool| format!("the `{tool}` tool"))
             .collect();
-        if self.decide && !before.decide {
-            grown.push("The decider".into());
+        if self.decide {
+            reaches.push("The decider".into());
         }
-        if self.infer && !before.infer {
-            grown.push("`infer`".into());
+        if self.infer {
+            reaches.push("`infer`".into());
         }
-        if self.store && !before.store {
-            grown.push("a store of its own".into());
+        if self.store {
+            reaches.push("a store of its own".into());
         }
-        if self.search && !before.search {
-            grown.push("a full-text search index of its own".into());
+        if self.search {
+            reaches.push("a full-text search index of its own".into());
         }
-        if self.transcript && !before.transcript {
-            grown.push("reading the run's conversation".into());
+        if self.transcript {
+            reaches.push("reading the run's conversation".into());
         }
-        grown.extend(
-            self.files
-                .iter()
-                .filter(|folder| !before.files.contains(folder))
-                .map(|folder| folder_words(folder)),
-        );
-        grown.extend(
+        reaches.extend(self.files.iter().map(|folder| folder_words(folder)));
+        reaches.extend(
             self.writes
                 .iter()
-                .filter(|folder| {
-                    !before.writes.contains(folder)
-                        && !is_own_folder(plugin, folder)
-                })
+                .filter(|folder| !is_own_folder(plugin, folder))
                 .map(|folder| write_words(folder)),
         );
-        if self.chats && !before.chats {
-            grown.push("waking chats".into());
+        if self.chats {
+            reaches.push("waking chats".into());
         }
-        if self.agents && !before.agents {
-            grown.push("reaching autonomous agents".into());
+        if self.agents {
+            reaches.push("reaching autonomous agents".into());
         }
-        grown.extend(
-            self.network
-                .iter()
-                .filter(|host| !before.network.contains(host))
-                .map(|host| format!("reaching `{host}`")),
+        reaches.extend(
+            self.network.iter().map(|host| format!("reaching `{host}`")),
         );
-        grown.extend(
+        reaches.extend(
             self.secrets
                 .iter()
-                .filter(|secret| !before.secrets.contains(secret))
                 .map(|secret| format!("the secret `{secret}`")),
         );
-        grown
+        reaches
     }
 }
 
@@ -401,48 +386,6 @@ pub struct Hooks {
     /// keeps.
     #[serde(default)]
     pub models: bool,
-}
-
-impl Hooks {
-    /// The seams `self` has that `before` did not: any hook that intercepts,
-    /// alters, or observes runs or app-wide state reaches further.
-    pub fn grown_from(&self, before: &Hooks) -> Vec<String> {
-        let mut grown = Vec::new();
-        for (now, was, name) in [
-            (self.before_tool, before.before_tool, "`before_tool`"),
-            (self.before_stop, before.before_stop, "`before_stop`"),
-            (
-                self.after_tool_result,
-                before.after_tool_result,
-                "`after_tool_result`",
-            ),
-            (self.start, before.start, "`start`"),
-            (
-                self.rewrite_context,
-                before.rewrite_context,
-                "`rewrite_context`",
-            ),
-            (
-                self.before_request,
-                before.before_request,
-                "`before_request`",
-            ),
-            (self.rewritten, before.rewritten, "`rewritten`"),
-            (self.turn_end, before.turn_end, "`turn_end`"),
-            (self.on_event, before.on_event, "`on_event`"),
-            (self.run_end, before.run_end, "`run_end`"),
-            (self.app, before.app, "`app`"),
-            (self.models, before.models, "`models`"),
-            (self.recover, before.recover, "`recover`"),
-            (self.run_started, before.run_started, "`run_started`"),
-            (self.run_landed, before.run_landed, "`run_landed`"),
-        ] {
-            if now && !was {
-                grown.push(name.into());
-            }
-        }
-        grown
-    }
 }
 
 /// The run's events `on_event` may hear, as `events` names them.
@@ -653,48 +596,6 @@ pub struct PickerAuto {
 }
 
 impl Declaration {
-    /// What `self` reaches that `before` did not: its new capabilities, hooks,
-    /// commands, keybindings, jobs, and slot fills. Empty when a version may
-    /// activate by itself.
-    pub fn grown_from(&self, before: &Declaration) -> Vec<String> {
-        let mut grown = self.uses.grown_from(&before.uses, &self.name);
-        grown.extend(self.hooks.grown_from(&before.hooks));
-        // A job works with no one watching: always new reach.
-        grown.extend(
-            self.jobs
-                .iter()
-                .filter(|job| !before.jobs.iter().any(|b| b.name == job.name))
-                .map(|job| format!("the job `{}`", job.name)),
-        );
-        // Filling a slot is always new reach.
-        grown.extend(
-            self.fills
-                .iter()
-                .filter(|slot| !before.fills.contains(slot))
-                .map(|slot| format!("filling `{slot}`")),
-        );
-        // Slash commands intercept composer input.
-        grown.extend(
-            self.commands
-                .iter()
-                .filter(|cmd| {
-                    !before.commands.iter().any(|b| b.name == cmd.name)
-                })
-                .map(|cmd| format!("the `/{}` command", cmd.name)),
-        );
-        if self.listed_commands && !before.listed_commands {
-            grown.push("listing slash commands".into());
-        }
-        // Keybindings capture global shortcuts.
-        grown.extend(
-            self.keys
-                .keys()
-                .filter(|key| !before.keys.contains_key(*key))
-                .map(|key| format!("the `{key}` key")),
-        );
-        grown
-    }
-
     /// The seams its tools and hooks step in at, as the Plugins screen
     /// lists them.
     pub fn seams(&self) -> Vec<Seam> {
@@ -744,9 +645,6 @@ pub use heiko_ui_plugin::luau::{TestKind, TestResult};
 pub enum Standing {
     /// Its version at trunk is the one runs get.
     Active,
-    /// It reaches further than the version the person allowed: it waits
-    /// for them, and the version before stays active, if there is one.
-    Waiting { grown: Vec<String> },
     /// Its tests fail at trunk: the version before stays active.
     Failing,
     /// It does not load at trunk: the version before stays active.
@@ -765,9 +663,6 @@ pub struct Entry {
     /// The version declared in its manifest.
     #[serde(default)]
     pub version: String,
-    /// The exact build available for approval when this entry is waiting.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub approval_digest: Option<String>,
     pub standing: Standing,
     /// What it declares at trunk, when it loads.
     pub declaration: Option<Declaration>,
@@ -867,13 +762,6 @@ impl Overview {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case")]
 pub enum Act {
-    /// Lets the reviewed build reach what the page showed and activates it.
-    Allow {
-        plugin: String,
-        #[serde(default)]
-        digest: String,
-        grown: Vec<String>,
-    },
     /// Enables or disables `plugin` (built-in or user plugin, ADR 0066).
     SetEnabled { plugin: String, enabled: bool },
     /// Changes the host's preference among already approved title policies.
@@ -1397,20 +1285,6 @@ mod tests {
         }
     }
 
-    /// A version reaches further when it calls a new tool, asks the decider, or
-    /// gains a seam that blocks; dropping any of them is not growth.
-    #[test]
-    fn growth_is_what_a_version_newly_reaches() {
-        let before = declaring(&["exec_command"], false, false);
-        assert!(before.grown_from(&before).is_empty());
-        let after = declaring(&["exec_command", "read"], true, true);
-        assert_eq!(
-            after.grown_from(&before),
-            ["the `read` tool", "The decider", "`before_tool`"]
-        );
-        assert!(before.grown_from(&after).is_empty());
-    }
-
     /// Each hook is the seam it steps in at, and a plugin's tools are
     /// `Tools`: `turn_end` hears the run's events.
     #[test]
@@ -1458,105 +1332,6 @@ mod tests {
                 Seam::Finish
             ]
         );
-    }
-
-    /// Property: `Declaration::grown_from` is reflexive (identical declarations
-    /// report zero growth) and detects every newly added hook, command,
-    /// keybinding, slot fill, job, or capability.
-    #[hegel::test(test_cases = 100)]
-    fn declaration_grown_from_detects_every_new_capability_or_hook(
-        tc: hegel::TestCase,
-    ) {
-        use hegel::generators as gs;
-
-        let draw_decl = |tc: &hegel::TestCase| -> Declaration {
-            let mut d = Declaration {
-                name: "demo".into(),
-                ..Declaration::default()
-            };
-            d.uses.decide = tc.draw(gs::booleans());
-            d.uses.infer = tc.draw(gs::booleans());
-            d.uses.store = tc.draw(gs::booleans());
-            d.uses.search = tc.draw(gs::booleans());
-            d.uses.chats = tc.draw(gs::booleans());
-            d.uses.transcript = tc.draw(gs::booleans());
-            if tc.draw(gs::booleans()) {
-                d.uses.network.push("example.com".into());
-            }
-            if tc.draw(gs::booleans()) {
-                d.uses.secrets.push("token".into());
-            }
-            if tc.draw(gs::booleans()) {
-                d.uses.files.push("workspace".into());
-            }
-            if tc.draw(gs::booleans()) {
-                d.uses.writes.push("workspace".into());
-            }
-            d.hooks.start = tc.draw(gs::booleans());
-            d.hooks.before_tool = tc.draw(gs::booleans());
-            d.hooks.before_request = tc.draw(gs::booleans());
-            d.hooks.after_tool_result = tc.draw(gs::booleans());
-            d.hooks.rewrite_context = tc.draw(gs::booleans());
-            d.hooks.rewritten = tc.draw(gs::booleans());
-            d.hooks.before_stop = tc.draw(gs::booleans());
-            d.hooks.turn_end = tc.draw(gs::booleans());
-            d.hooks.on_event = tc.draw(gs::booleans());
-            d.hooks.run_end = tc.draw(gs::booleans());
-            d.hooks.app = tc.draw(gs::booleans());
-            d.hooks.models = tc.draw(gs::booleans());
-            d.hooks.recover = tc.draw(gs::booleans());
-            d.hooks.run_started = tc.draw(gs::booleans());
-            d.hooks.run_landed = tc.draw(gs::booleans());
-            d.listed_commands = tc.draw(gs::booleans());
-            if tc.draw(gs::booleans()) {
-                d.commands.push(CommandSpec {
-                    name: "run".into(),
-                    ..CommandSpec::default()
-                });
-            }
-            if tc.draw(gs::booleans()) {
-                d.keys.insert("ctrl-2".into(), "notes".into());
-            }
-            if tc.draw(gs::booleans()) {
-                d.fills.push("heiko.title".into());
-            }
-            if tc.draw(gs::booleans()) {
-                d.jobs.push(JobSpec {
-                    name: "tick".into(),
-                    every: 60,
-                    label: String::new(),
-                });
-            }
-            d
-        };
-
-        let before = draw_decl(&tc);
-        let after = draw_decl(&tc);
-        assert!(before.grown_from(&before).is_empty());
-        assert!(after.grown_from(&after).is_empty());
-
-        let grown = after.grown_from(&before);
-        let has_new_hook = (after.hooks.before_request
-            && !before.hooks.before_request)
-            || (after.hooks.rewritten && !before.hooks.rewritten)
-            || (after.hooks.turn_end && !before.hooks.turn_end)
-            || (after.hooks.on_event && !before.hooks.on_event)
-            || (after.hooks.run_end && !before.hooks.run_end)
-            || (after.hooks.app && !before.hooks.app)
-            || (after.hooks.models && !before.hooks.models)
-            || (after.hooks.recover && !before.hooks.recover)
-            || (after.hooks.run_started && !before.hooks.run_started)
-            || (after.hooks.run_landed && !before.hooks.run_landed);
-        let has_new_surface = has_new_hook
-            || (after.listed_commands && !before.listed_commands)
-            || (!after.commands.is_empty() && before.commands.is_empty())
-            || (!after.keys.is_empty() && before.keys.is_empty());
-        if has_new_surface {
-            assert!(
-                !grown.is_empty(),
-                "new hook/command/key must require Allow: before={before:?}, after={after:?}"
-            );
-        }
     }
 
     /// Pin: zero-capability plugins cannot invoke privileged kernel actions

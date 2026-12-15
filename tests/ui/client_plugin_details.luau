@@ -50,7 +50,7 @@ local function visible_text(app)
 end
 
 t.screen(
-	"client_plugin_details_opens_equal_label_package_expands_failing_test_and_approves_candidate",
+	"client_plugin_details_opens_equal_label_package_and_expands_failing_test",
 	function(app)
 		local overview = {
 			plugins = {
@@ -58,7 +58,6 @@ t.screen(
 					name = "push-helper",
 					description = "Shared package label",
 					version = "1.0.0",
-					approval_digest = "digest-push-1",
 					standing = { state = "active" },
 					keeps_earlier = false,
 					built_in = false,
@@ -71,7 +70,6 @@ t.screen(
 					name = "push-helper",
 					description = "Shared package label",
 					version = "2.0.0",
-					approval_digest = "digest-push-2",
 					standing = { state = "failing" },
 					keeps_earlier = true,
 					built_in = false,
@@ -84,19 +82,6 @@ t.screen(
 							passed = false,
 							error = "expected force push to be blocked",
 						},
-					},
-				},
-				{
-					name = "net-reporter",
-					description = "Posts build summaries",
-					version = "1.2.0",
-					approval_digest = "digest-net-valid",
-					standing = { state = "waiting", grown = { "reaching `api.example`" } },
-					keeps_earlier = true,
-					built_in = false,
-					overrides_built_in = false,
-					tests = {
-						{ file = "tests/net.luau", name = "formats summary", passed = true },
 					},
 				},
 			},
@@ -121,22 +106,6 @@ t.screen(
 
 			app:click(button(app, "Your plugins"))
 			app:assert_layout_clean()
-
-			app:click(button(app, "Open net-reporter 1.2.0"))
-			app:assert_layout_clean()
-			app:assert_text("Its new version wants reaching `api.example`.")
-
-			app:take_events()
-			app:click(button(app, "Allow"))
-			local events = app:take_events()
-			t.equal(#events, 1)
-			t.equal(events[1].PluginAct.plugin, "heiko-luau-plugins")
-			t.equal(events[1].PluginAct.action, {
-				act = "allow",
-				plugin = "net-reporter",
-				digest = "digest-net-valid",
-				grown = { "reaching `api.example`" },
-			})
 		end
 	end
 )

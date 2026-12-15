@@ -37,5 +37,5 @@ pub fn current_thread_runtime(enable_all: bool) -> tokio::runtime::Runtime {
 }
 
 pub fn registry_at(root: &Path, dir: &str) -> Registry {
-    Registry::at(root.join(dir), root.join("allowed.json"), || {})
+    Registry::at(root.join(dir), root.join("disabled.json"), || {})
 }

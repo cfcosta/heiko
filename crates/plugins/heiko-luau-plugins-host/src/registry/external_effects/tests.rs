@@ -205,7 +205,7 @@ impl Handler for Resource {
 }
 
 fn registry(path: &Path, resource: &Arc<Resource>) -> Registry {
-    Registry::at(path.join("plugins"), path.join("allowed.json"), || {})
+    Registry::at(path.join("plugins"), path.join("disabled.json"), || {})
         .with_stores(Arc::new(Stores::at(path.join("stores"))))
         .with_external_effects(resource.clone())
 }

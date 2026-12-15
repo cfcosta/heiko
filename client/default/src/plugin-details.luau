@@ -10,8 +10,6 @@ local SETTINGS_SLOT = "native/plugin-details-settings"
 local function standing_tone(standing: heiko.PluginStandingKind): "neutral" | "good" | "warn" | "bad" | "info"
 	if standing == "active" then
 		return "good"
-	elseif standing == "waiting" then
-		return "warn"
 	elseif standing == "failing" or standing == "broken" then
 		return "bad"
 	end
@@ -134,15 +132,6 @@ local function package_row(
 		table.insert(lines, ui.style(ui.text(pkg.description), { text = "caption" }))
 	end
 	table.insert(lines, tests_piece)
-	if pkg.standing == "waiting" and #pkg.grown > 0 then
-		table.insert(
-			lines,
-			ui.style(
-				ui.text("Wants: " .. table.concat(pkg.grown, ", ")),
-				{ text = "caption", tone = "warn" }
-			)
-		)
-	end
 	return ui.style(ui.stack(lines), { surface = "inset", spacing = "none" })
 end
 
@@ -157,9 +146,6 @@ local function render_overview(
 		table.insert(meta_parts, string.format("%d %s", view.total, if view.total == 1 then "plugin" else "plugins"))
 		if view.active_count > 0 then
 			table.insert(meta_parts, string.format("%d active", view.active_count))
-		end
-		if view.waiting_count > 0 then
-			table.insert(meta_parts, string.format("%d waiting for you", view.waiting_count))
 		end
 		if view.failing_count > 0 then
 			table.insert(meta_parts, string.format("%d failing", view.failing_count))
@@ -342,37 +328,6 @@ local function render_detail(
 		local scopes = render_scope_selector(chats, compact, nav)
 		if scopes ~= nil then
 			table.insert(body_items, scopes)
-		end
-	end
-
-	if pkg.standing == "waiting" then
-		if pkg.has_approval then
-			local reaches_text = if #pkg.grown == 0
-				then "This build is waiting for your approval."
-				else "Its new version wants " .. table.concat(pkg.grown, ", ") .. "."
-			local approval_items: { heiko.Piece } = {
-				kit.body(reaches_text),
-			}
-			if pkg.keeps_earlier then
-				table.insert(approval_items, kit.caption("Runs keep the version before."))
-			end
-			table.insert(
-				approval_items,
-				kit.action_row({
-					kit.button(
-						"Allow",
-						{ kind = "plugin_details_approve", id = pkg.id } :: any,
-						"plugin-details-allow",
-						"primary"
-					),
-				})
-			)
-			table.insert(body_items, kit.card(approval_items, "small"))
-		else
-			table.insert(
-				body_items,
-				kit.caption("Refresh the plugin details to review this build.", "warn")
-			)
 		end
 	end
 

@@ -85,7 +85,6 @@ use crate::{
             plugin_entry_id,
             read_direnv_run_record,
             scheduled_row_revision,
-            standing_grown,
             valid_server_name,
             wakes_active_placement,
         },
@@ -200,9 +199,6 @@ enum AgentsDispatchEvent {
         id: String,
     },
     PluginDetailsRevertBuiltIn {
-        id: String,
-    },
-    PluginDetailsApprove {
         id: String,
     },
     PluginDetailsWritePlugin,
@@ -415,9 +411,6 @@ pub(super) fn try_apply(
         }
         AgentsDispatchEvent::PluginDetailsRevertBuiltIn { id } => {
             apply_plugin_details_builtin_act(state, &id, "revert_built_in");
-        }
-        AgentsDispatchEvent::PluginDetailsApprove { id } => {
-            apply_plugin_details_approve(state, &id);
         }
         AgentsDispatchEvent::PluginDetailsWritePlugin => {
             state.put_plugin_composer_text("/plugin ".to_owned());
@@ -1251,69 +1244,6 @@ fn apply_plugin_details_builtin_act(
         LUAU_PLUGINS_MANAGER,
         json!({ "act": act, "plugin": name }),
     );
-}
-
-fn apply_plugin_details_approve(state: &mut RuneShellState, id: &str) {
-    let target = state.with_workspace(|ws| {
-        let Route::Plugin {
-            plugin,
-            page,
-            params,
-        } = ws.route()
-        else {
-            return None;
-        };
-        if plugin != LUAU_PLUGINS_MANAGER
-            || page != LUAU_PLUGINS_PAGE
-            || params.contains_key("page")
-        {
-            return None;
-        }
-        let requested_entry = params.get(ENTRY).map(String::as_str)?;
-        let requested_id = params.get(PACKAGE_ID_PARAM).map(String::as_str);
-        let entries = catalog_plugin_data_raw(ws, LUAU_PLUGINS_MANAGER)?
-            .get("plugins")?
-            .as_array()?;
-        entries.iter().find_map(|entry| {
-            let entry_id = plugin_entry_id(entry);
-            if entry_id != id
-                || requested_id.is_some_and(|wanted| wanted != entry_id)
-            {
-                return None;
-            }
-            let name = entry.get("name")?.as_str()?;
-            if name != requested_entry {
-                return None;
-            }
-            let standing = entry.get("standing")?;
-            if standing.get("state").and_then(Value::as_str) != Some("waiting")
-            {
-                return None;
-            }
-            let approval_digest = entry
-                .get("approval_digest")
-                .and_then(Value::as_str)
-                .filter(|d| !d.is_empty())?;
-            Some((
-                name.to_owned(),
-                approval_digest.to_owned(),
-                standing_grown(Some(standing)),
-            ))
-        })
-    });
-
-    if let Some((plugin_name, approval_digest, grown)) = target {
-        emit_plugin_act(
-            state,
-            LUAU_PLUGINS_MANAGER,
-            json!({
-                "act": "allow",
-                "plugin": plugin_name,
-                "digest": approval_digest,
-                "grown": grown,
-            }),
-        );
-    }
 }
 
 // ---------------------------------------------------------------------------

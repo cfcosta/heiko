@@ -777,8 +777,6 @@ fn yours(ws: &mut HeadlessWorkspace, host: &DemoHost, entry: Option<&str>) {
         name: name.into(),
         description: description.into(),
         version: "0.1.0".into(),
-        approval_digest: matches!(&standing, Standing::Waiting { .. })
-            .then(|| format!("fixture-{name}")),
         keeps_earlier: !matches!(standing, Standing::Active),
         standing,
         declaration: Some(Declaration {

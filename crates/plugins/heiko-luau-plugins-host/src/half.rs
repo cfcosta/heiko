@@ -717,11 +717,6 @@ impl HostHalf for LuauPluginsHost {
                     }
                 }));
             }
-            Act::Allow {
-                plugin,
-                digest,
-                grown,
-            } => host.allow_reviewed(&plugin, &digest, &grown).await?,
             Act::SetEnabled { plugin, enabled } => {
                 host.set_enabled(&plugin, enabled).await?;
             }
@@ -864,9 +859,6 @@ fn entry_row(entry: &crate::Entry) -> heiko_ui_plugin::CatalogEntry {
     let note = match &entry.standing {
         Standing::Active => None,
         Standing::Disabled => Some(Note::new("disabled", Tone::Quiet)),
-        Standing::Waiting { .. } => {
-            Some(Note::new("waits for you", Tone::Warn))
-        }
         Standing::Failing => Some(Note::new("tests fail", Tone::Danger)),
         Standing::Broken { .. } => {
             Some(Note::new("does not load", Tone::Danger))

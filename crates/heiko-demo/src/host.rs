@@ -528,7 +528,6 @@ fn luau_built_ins(
                 name: declaration.name.clone(),
                 description: declaration.description.clone(),
                 version: plugin.files.manifest.version.clone(),
-                approval_digest: None,
                 standing: Standing::Active,
                 declaration: Some(declaration.clone()),
                 tests: Vec::new(),

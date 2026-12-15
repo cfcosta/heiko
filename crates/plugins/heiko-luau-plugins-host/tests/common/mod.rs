@@ -212,9 +212,9 @@ pub fn plugin_records(store: &Store, run: &RunId) -> Vec<Record> {
         .collect()
 }
 
-/// Open a `Registry` under `home/plugins` with `home/allowed.json` and a no-op callback.
+/// Open a `Registry` under `home/plugins` with `home/disabled.json` and a no-op callback.
 pub fn open_registry(home: &Path) -> Registry {
-    Registry::at(home.join("plugins"), home.join("allowed.json"), || {})
+    Registry::at(home.join("plugins"), home.join("disabled.json"), || {})
 }
 
 /// Open a `Registry` loaded with the given built-in `(name, source)` plugins.
@@ -264,19 +264,6 @@ pub fn single_plugin_checkout(
         files.push((format!("{name}/tests/basic.luau"), test.to_owned()));
     }
     init_checkout(path, &files)
-}
-
-/// Extract the `grown` capabilities of the first plugin if it is `Standing::Waiting`.
-pub fn waiting_grown(registry: &Registry) -> Vec<String> {
-    match block_on_io(registry.overview()).plugins[0].standing.clone() {
-        Standing::Waiting { grown } => grown,
-        _ => Vec::new(),
-    }
-}
-
-/// Allow the waiting plugin `name` with its currently grown capabilities.
-pub fn allow_waiting(registry: &Registry, name: &str) -> anyhow::Result<()> {
-    block_on_io(registry.allow(name, &waiting_grown(registry)))
 }
 
 /// Fake `Conversations` recording started chats, steered runs, and issues.

@@ -349,31 +349,27 @@ fn outside_a_repository_its_folder_is_each_repositorys() {
     assert!(error.contains("needs `repository`"), "{error}");
 }
 
-/// Writing its own folders in heiko's is no new reach; any other folder it
-/// writes waits for an Allow of its own, apart from reading it.
+/// Writing its own folders in heiko's is omitted from `Uses::describe`; any
+/// other folder it writes is listed.
 #[test]
-fn only_a_folder_not_its_own_waits_to_be_written() {
-    let read = heiko_luau_plugins::Uses {
-        files: vec!["~/notes".into(), "data/p".into(), "repository/p/x".into()],
+fn only_a_folder_not_its_own_is_listed_in_writes() {
+    let written = heiko_luau_plugins::Uses {
+        writes: vec![
+            "~/notes".into(),
+            "data/p".into(),
+            "repository/p/x".into(),
+        ],
         ..Default::default()
     };
-    let written = heiko_luau_plugins::Uses {
-        writes: read.files.clone(),
-        ..read.clone()
-    };
+    assert_eq!(written.describe("p"), ["writing files in `~/notes`"]);
     assert_eq!(
-        written.grown_from(&read, "p"),
-        ["writing files in `~/notes`"]
-    );
-    assert_eq!(
-        written.grown_from(&read, "q"),
+        written.describe("q"),
         [
             "writing files in `~/notes`",
             "writing `p` in heiko's data folder",
             "writing `p/x` in heiko's folder for the repository",
         ]
     );
-    assert!(written.grown_from(&written, "q").is_empty());
     assert!(heiko_luau_plugins::is_own_folder("p", "data/p"));
     assert!(heiko_luau_plugins::is_own_folder("p", "repository/p/notes"));
     assert!(!heiko_luau_plugins::is_own_folder("p", "data/pq"));

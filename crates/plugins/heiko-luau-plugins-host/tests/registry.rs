@@ -23,7 +23,6 @@ use heiko_vcs::{Checkout, Identity, JjRepository};
 
 use crate::common::{
     active_names,
-    allow_waiting,
     first_standing as standing,
     init_checkout,
     jj_vcs,
@@ -31,7 +30,6 @@ use crate::common::{
     load_plugin,
     open_registry,
     single_plugin_checkout,
-    waiting_grown as shown,
     write_plugin_folder,
 };
 
@@ -105,24 +103,15 @@ fn reload_greet(
     trunk
 }
 
-/// Open a registry under `home`, reload it with `greet`, and optionally allow it.
+/// Open a registry under `home` and reload it with `greet`.
 fn greet_registry(
     home: &std::path::Path,
     plugin: &str,
     test: Option<&str>,
-    approved: bool,
 ) -> Registry {
     let registry = open_registry(home);
     reload_greet(home, &registry, 1, plugin, test);
-    if approved {
-        allow(&registry).unwrap();
-    }
     registry
-}
-
-/// The person allows `greet` from its page, as drawn now.
-fn allow(registry: &Registry) -> anyhow::Result<()> {
-    allow_waiting(registry, "greet")
 }
 
 fn active_description(registry: &Registry) -> Option<String> {
@@ -132,51 +121,19 @@ fn active_description(registry: &Registry) -> Option<String> {
 }
 
 #[test]
-fn waiting_build_replacement_requires_a_fresh_review_with_the_same_reach() {
-    let home = tempfile::tempdir().unwrap();
-    let registry = greet_registry(home.path(), BLOCKING, Some(PASSING), false);
-    let before = block_on_io(registry.overview()).plugins.remove(0);
-    let shown = shown(&registry);
-    assert!(!shown.is_empty());
-    let old = before.approval_digest.unwrap();
-
-    let modified =
-        format!("{BLOCKING}\n-- a different build requiring the same access\n");
-    reload_greet(home.path(), &registry, 2, &modified, Some(PASSING));
-    let after = block_on_io(registry.overview()).plugins.remove(0);
-    let current = after.approval_digest.unwrap();
-    assert_eq!(after.version, before.version);
-    assert_eq!(
-        after.standing,
-        Standing::Waiting {
-            grown: shown.clone()
-        }
-    );
-    assert_ne!(current, old);
-
-    assert!(
-        block_on_io(registry.allow_reviewed("greet", &old, &shown)).is_err()
-    );
-    assert!(block_on_io(registry.allow_reviewed("greet", "", &shown)).is_err());
-    assert!(block_on_io(registry.active()).is_empty());
-    block_on_io(registry.allow_reviewed("greet", &current, &shown)).unwrap();
-    assert_eq!(standing(&registry), Standing::Active);
-}
-
-#[test]
-fn versions_activate_wait_or_keep_the_one_before() {
+fn versions_activate_or_keep_the_one_before() {
     let home = tempfile::tempdir().unwrap();
     let refreshed = Arc::new(AtomicUsize::new(0));
     let seen = refreshed.clone();
     let registry = Registry::at(
         home.path().join("x"),
-        home.path().join("allowed.json"),
+        home.path().join("disabled.json"),
         move || {
             seen.fetch_add(1, Ordering::SeqCst);
         },
     );
 
-    // A tool, reaching nothing: it activates by itself.
+    // A tool: it activates immediately.
     let (v1, trunk) = checkout(home.path(), 1, TOOL_ONLY, Some(PASSING));
     block_on_io(registry.reload(&v1, &trunk));
     assert_eq!(standing(&registry), Standing::Active);
@@ -189,25 +146,9 @@ fn versions_activate_wait_or_keep_the_one_before() {
     assert!(overview.plugins[0].tests.iter().all(|test| test.passed));
     assert_eq!(refreshed.load(Ordering::SeqCst), 1);
 
-    // It gains `before_tool`: it waits, and the version before stays.
+    // It gains `before_tool`: it activates immediately once its tests pass.
     let (v2, trunk) = checkout(home.path(), 2, BLOCKING, Some(PASSING));
     block_on_io(registry.reload(&v2, &trunk));
-    match standing(&registry) {
-        Standing::Waiting { grown } => assert_eq!(grown, ["`before_tool`"]),
-        other => panic!("{other:?}"),
-    }
-    assert!(block_on_io(registry.overview()).plugins[0].keeps_earlier);
-    assert_eq!(
-        active_description(&registry).as_deref(),
-        Some("Says hello.")
-    );
-
-    // Allowed from a page drawn before it asked for more: not allowed.
-    assert!(block_on_io(registry.allow("greet", &[])).is_err());
-    assert!(matches!(standing(&registry), Standing::Waiting { .. }));
-
-    // Allowed, it activates; read again, it stays active.
-    allow(&registry).unwrap();
     assert_eq!(standing(&registry), Standing::Active);
     assert_eq!(
         active_description(&registry).as_deref(),
@@ -215,18 +156,12 @@ fn versions_activate_wait_or_keep_the_one_before() {
     );
     block_on_io(registry.reload(&v2, &trunk));
     assert_eq!(standing(&registry), Standing::Active);
-    assert!(allow(&registry).is_err(), "nothing waits");
 
-    // Its tests fail: the version before stays, and it cannot be
-    // allowed, as from a page that still showed it waiting.
+    // Its tests fail: the version before stays active.
     let (v3, trunk) = checkout(home.path(), 3, BLOCKING, Some(FAILING));
     block_on_io(registry.reload(&v3, &trunk));
     assert_eq!(standing(&registry), Standing::Failing);
-    assert!(
-        allow(&registry).is_err(),
-        "a version whose tests fail is never allowed"
-    );
-    assert_eq!(standing(&registry), Standing::Failing);
+    assert!(block_on_io(registry.overview()).plugins[0].keeps_earlier);
     assert_eq!(
         active_description(&registry).as_deref(),
         Some("Says hello, and blocks rm.")
@@ -237,23 +172,6 @@ fn versions_activate_wait_or_keep_the_one_before() {
     block_on_io(registry.reload(&v4, &trunk));
     assert!(matches!(standing(&registry), Standing::Broken { .. }));
     assert_eq!(block_on_io(registry.active()).len(), 1);
-}
-
-/// What the person allowed outlives the registry: a new one reading the
-/// same version activates it.
-#[test]
-fn what_was_allowed_is_kept() {
-    let home = tempfile::tempdir().unwrap();
-    let allowed = home.path().join("allowed.json");
-    let (v1, trunk) = checkout(home.path(), 1, BLOCKING, None);
-    let first = Registry::at(home.path().join("x"), allowed.clone(), || {});
-    block_on_io(first.reload(&v1, &trunk));
-    assert!(matches!(standing(&first), Standing::Waiting { .. }));
-    allow(&first).unwrap();
-
-    let second = Registry::at(home.path().join("x"), allowed, || {});
-    block_on_io(second.reload(&v1, &trunk));
-    assert_eq!(standing(&second), Standing::Active);
 }
 
 /// A plugin's own settings page is drawn on the host, of the settings it
@@ -274,7 +192,7 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
 }
 "#;
     let home = tempfile::tempdir().unwrap();
-    let registry = greet_registry(home.path(), PAGED, None, false);
+    let registry = greet_registry(home.path(), PAGED, None);
     assert_eq!(standing(&registry), Standing::Active);
     let page = block_on_io(
         registry.settings_page("greet", serde_json::json!({ "loud": true })),
@@ -326,10 +244,9 @@ fn a_workspace_runs_its_own_passing_versions() {
     write_greet(workspace.path(), TOOL_ONLY, Some(FAILING));
     assert!(names(&registry).is_empty(), "a failing version does not");
 
-    // A version that reaches further than allowed waits for the person,
-    // as on trunk.
+    // A version with hooks runs as soon as its tests pass.
     write_greet(workspace.path(), BLOCKING, None);
-    assert!(names(&registry).is_empty(), "nor one that reaches further");
+    assert_eq!(names(&registry), ["Says hello, and blocks rm."]);
 
     // Other runs go by trunk alone.
     write_greet(workspace.path(), TOOL_ONLY, Some(PASSING));
@@ -354,14 +271,7 @@ fn a_workspace_is_ready_when_what_it_changes_passes() {
     write_greet(workspace.path(), TOOL_ONLY, Some(FAILING));
     assert!(!ready(), "one whose tests fail");
     write_greet(workspace.path(), BLOCKING, Some(PASSING));
-    assert!(!ready(), "one that reaches further than allowed");
-    // Once the person allows that reach, for trunk's version, the same
-    // workspace version, unchanged, may land.
-    reload_greet(home.path(), &registry, 9, BLOCKING, Some(PASSING));
-    allow(&registry).unwrap();
-    assert!(ready(), "it reaches only what is allowed now");
-    // Trunk goes back to the version that reaches nothing.
-    reload_greet(home.path(), &registry, 10, TOOL_ONLY, Some(PASSING));
+    assert!(ready(), "one with hooks whose tests pass");
 
     // Trunk's failing version, unchanged in the workspace.
     reload_greet(home.path(), &registry, 1, TOOL_ONLY, Some(FAILING));
@@ -396,7 +306,7 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
 }
 "#;
     let home = tempfile::tempdir().unwrap();
-    let registry = greet_registry(home.path(), COUNTER, None, false);
+    let registry = greet_registry(home.path(), COUNTER, None);
     assert_eq!(standing(&registry), Standing::Active);
     let act = |action: &str, state: serde_json::Value| {
         block_on_io(registry.action(
@@ -453,27 +363,14 @@ return heiko.plugin {
 #[test]
 fn a_plugin_fills_the_title_and_sub_agent_policy_slots() {
     use heiko_luau_plugins_host::slots::{LuauSubAgentPolicy, LuauTitle};
-    use heiko_ui_plugin::{
-        sub_agent_policy::{SubAgentConfig, SubAgentPolicy},
-        title::Title,
-    };
+    use heiko_ui_plugin::{sub_agent_policy::SubAgentPolicy, title::Title};
     let home = tempfile::tempdir().unwrap();
     let registry = open_registry(home.path());
     let title = LuauTitle(registry.clone());
     let sub_agent = LuauSubAgentPolicy(registry.clone());
     let (v1, trunk) = checkout(home.path(), 1, TITLES, None);
     block_on_io(registry.reload(&v1, &trunk));
-    match standing(&registry) {
-        Standing::Waiting { grown } => assert_eq!(
-            grown,
-            ["filling `heiko.title`", "filling `heiko.sub-agent-policy`"]
-        ),
-        other => panic!("{other:?}"),
-    }
-    assert_eq!(block_on_io(title.write("fix it", "m")).unwrap(), None);
-    assert_eq!(sub_agent.config(), SubAgentConfig::default());
-
-    allow(&registry).unwrap();
+    assert_eq!(standing(&registry), Standing::Active);
     assert_eq!(
         block_on_io(title.write("fix it", "m")).unwrap().as_deref(),
         Some("Asked: fix it")
@@ -518,19 +415,6 @@ fn title_checkout(
         })
         .collect::<Vec<_>>();
     init_checkout(root, &files)
-}
-
-fn approve_title(registry: &Registry, name: &str) {
-    let overview = block_on_io(registry.overview());
-    let entry = overview
-        .plugins
-        .iter()
-        .find(|entry| entry.name == name)
-        .unwrap();
-    let Standing::Waiting { grown } = &entry.standing else {
-        panic!("{entry:?}")
-    };
-    block_on_io(registry.allow(name, grown)).unwrap();
 }
 
 fn check_title_policy(
@@ -584,47 +468,41 @@ fn title_policy_choice_keeps_both_packages_and_the_other_slot_active() {
     use heiko_luau_plugins_host::slots::LuauSubAgentPolicy;
     use heiko_ui_plugin::sub_agent_policy::SubAgentPolicy;
 
-    for order in [TITLE_CHOICES, ["beta", "alpha"]] {
-        let home = tempfile::tempdir().unwrap();
-        let (repo, trunk) = title_checkout(
-            &home.path().join("versions"),
-            title_package("alpha", ""),
-            title_package("beta", ""),
+    let home = tempfile::tempdir().unwrap();
+    let (repo, trunk) = title_checkout(
+        &home.path().join("versions"),
+        title_package("alpha", ""),
+        title_package("beta", ""),
+    );
+    let registry = open_registry(home.path());
+    block_on_io(registry.reload(&repo, &trunk));
+    let all = [("alpha", "alpha"), ("beta", "beta")];
+    check_title_policy(&registry, &all, None);
+    let sub_agent = LuauSubAgentPolicy(registry.clone());
+    let config = sub_agent.config();
+    for preferred in [Some("beta"), Some("alpha"), None] {
+        registry.set_title_policy(preferred.map(str::to_owned));
+        check_title_policy(&registry, &all, preferred);
+        assert_eq!(sub_agent.config(), config);
+        assert_eq!(
+            registry
+                .filler_now(
+                    heiko_ui_plugin::sub_agent_policy::SUB_AGENT_POLICY.name()
+                )
+                .unwrap()
+                .loaded
+                .declaration
+                .name,
+            "alpha",
         );
-        let registry = open_registry(home.path());
-        block_on_io(registry.reload(&repo, &trunk));
-        for name in order {
-            approve_title(&registry, name);
-        }
-        let all = [("alpha", "alpha"), ("beta", "beta")];
-        check_title_policy(&registry, &all, None);
-        let sub_agent = LuauSubAgentPolicy(registry.clone());
-        let config = sub_agent.config();
-        for preferred in [Some("beta"), Some("alpha"), None] {
-            registry.set_title_policy(preferred.map(str::to_owned));
-            check_title_policy(&registry, &all, preferred);
-            assert_eq!(sub_agent.config(), config);
-            assert_eq!(
-                registry
-                    .filler_now(
-                        heiko_ui_plugin::sub_agent_policy::SUB_AGENT_POLICY
-                            .name()
-                    )
-                    .unwrap()
-                    .loaded
-                    .declaration
-                    .name,
-                "alpha",
-            );
-        }
-        registry.set_title_policy(Some("beta".into()));
-        block_on_io(registry.reload(&repo, &trunk));
-        check_title_policy(&registry, &all, Some("beta"));
     }
+    registry.set_title_policy(Some("beta".into()));
+    block_on_io(registry.reload(&repo, &trunk));
+    check_title_policy(&registry, &all, Some("beta"));
 }
 
 #[hegel::test(test_cases = 24)]
-fn title_policy_choice_models_approval_failure_and_reload(tc: hegel::TestCase) {
+fn title_policy_choice_models_failure_and_reload(tc: hegel::TestCase) {
     use hegel::generators as gs;
 
     let home = tempfile::tempdir().unwrap();
@@ -643,15 +521,6 @@ fn title_policy_choice_models_approval_failure_and_reload(tc: hegel::TestCase) {
         &[None, Some("alpha"), Some("beta"), Some("missing")][..],
     ));
     registry.set_title_policy(preference.map(str::to_owned));
-    check_title_policy(&registry, &[], preference);
-    let order = if tc.draw(gs::booleans()) {
-        ["alpha", "beta"]
-    } else {
-        ["beta", "alpha"]
-    };
-    approve_title(&registry, order[0]);
-    check_title_policy(&registry, &[(order[0], order[0])], preference);
-    approve_title(&registry, order[1]);
     let all = [("alpha", "alpha"), ("beta", "beta")];
     check_title_policy(&registry, &all, preference);
 
@@ -756,7 +625,6 @@ return heiko.plugin {{
         open_registry(home.path()).with_runtime(runtime.handle().clone());
     let (v1, trunk) = checkout(home.path(), 1, &source, None);
     block_on_io(registry.reload(&v1, &trunk));
-    allow(&registry).unwrap();
     LuauNotify(registry).show(
         Notice {
             title: "Ready to land".into(),
@@ -803,7 +671,6 @@ fn a_plugin_fills_the_forge_slot() {
         open_registry(home.path()).with_config(home.path().join("config"));
     let (v1, trunk) = checkout(home.path(), 1, FORGE, None);
     block_on_io(registry.reload(&v1, &trunk));
-    allow(&registry).unwrap();
     let forge = LuauForge(registry.clone());
     assert_eq!((forge.name(), forge.id()), ("Gitea at home", "home"));
     assert_eq!(
@@ -923,7 +790,6 @@ fn a_title_hook_asks_the_persons_model() {
     let registry = open_registry(home.path()).with_model(model);
     let (v1, trunk) = checkout(home.path(), 1, ASKS_THE_MODEL, None);
     block_on_io(registry.reload(&v1, &trunk));
-    allow(&registry).unwrap();
     let title =
         block_on_io(LuauTitle(registry).write("fix the login bug", "m-run"))
             .unwrap();
@@ -952,12 +818,8 @@ return heiko.plugin { jobs = {
 fn a_plugins_job_runs_when_due_and_keeps_its_state() {
     use heiko_luau_plugins_host::jobs;
     let home = tempfile::tempdir().unwrap();
-    let registry = greet_registry(home.path(), COUNTS, None, false);
-    match standing(&registry) {
-        Standing::Waiting { grown } => assert_eq!(grown, ["the job `count`"]),
-        other => panic!("{other:?}"),
-    }
-    allow(&registry).unwrap();
+    let registry = greet_registry(home.path(), COUNTS, None);
+    assert_eq!(standing(&registry), Standing::Active);
     let dir = home.path().join("jobs");
     let ran = || std::collections::HashMap::new();
     let due = block_on_io(jobs::due_now(&registry, &dir, &mut ran()));
@@ -1050,7 +912,7 @@ return heiko.plugin { uses = { store = true },
 fn a_job_shares_its_plugins_store_with_its_actions() {
     use heiko_luau_plugins_host::jobs;
     let home = tempfile::tempdir().unwrap();
-    let registry = greet_registry(home.path(), STEPS, None, true);
+    let registry = greet_registry(home.path(), STEPS, None);
     block_on_io(registry.app_action(
         "greet",
         "begin",
@@ -1118,7 +980,6 @@ return heiko.plugin {
 "#;
     let (v1, trunk) = checkout(home.path(), 1, source_v1, None);
     block_on_io(registry.reload(&v1, &trunk));
-    allow(&registry).unwrap();
     let dir = home.path().join("jobs");
     let ticks = jobs::Ticks::default();
     let job_ref = || heiko_luau_plugins_host::runtime::JobRef {
@@ -1207,17 +1068,16 @@ fn shipped() -> Loaded {
 
 /// A plugin heiko comes with is active once loaded, with no Allow, even
 /// A built-in plugin starts active without approval; a trunk folder with
-/// its name asks to override it, fails closed until allowed, and once
-/// allowed takes the built-in's slot order (ADR 0066).
+/// A folder with a built-in's name overrides it and takes the built-in's slot
+/// order (ADR 0066).
 #[test]
-fn a_built_in_override_waits_fails_closed_and_keeps_slot_order() {
+fn a_built_in_override_activates_and_keeps_slot_order() {
     let home = tempfile::tempdir().unwrap();
     let registry = open_registry(home.path()).with_built_in(vec![shipped()]);
     block_on_io(registry.load_built_in());
     assert_eq!(active_names(&registry), ["shipped"]);
-    // The repository's `greet` loads beside it; an unapproved folder named
-    // `shipped` waits for approval and fails closed (neither shipped nor
-    // override is active until allowed).
+    // The repository's `greet` loads beside it; a folder named `shipped`
+    // overrides the built-in in-place ahead of user plugins.
     let (jj, trunk) = init_checkout(
         home.path().join("v1"),
         &[
@@ -1237,7 +1097,7 @@ fn a_built_in_override_waits_fails_closed_and_keeps_slot_order() {
         ],
     );
     block_on_io(registry.reload(&jj, &trunk));
-    assert_eq!(active_names(&registry), ["greet"]);
+    assert_eq!(active_names(&registry), ["shipped", "greet"]);
     let overview = block_on_io(registry.overview());
     let entries: Vec<(&str, bool, bool)> = overview
         .plugins
@@ -1251,16 +1111,8 @@ fn a_built_in_override_waits_fails_closed_and_keeps_slot_order() {
         })
         .collect();
     assert_eq!(entries, [("shipped", true, true), ("greet", false, false)]);
-    let grown = match &overview.plugins[0].standing {
-        Standing::Waiting { grown } => grown.clone(),
-        other => panic!("expected Waiting, got {other:?}"),
-    };
-    assert_eq!(grown, ["overriding the built-in `shipped`"]);
+    assert_eq!(overview.plugins[0].standing, Standing::Active);
     assert!(!overview.plugins[0].keeps_earlier);
-
-    // Allowing the override activates it in-place ahead of user plugins.
-    block_on_io(registry.allow("shipped", &grown)).unwrap();
-    assert_eq!(active_names(&registry), ["shipped", "greet"]);
     let active = block_on_io(registry.active());
     assert_eq!(active[0].loaded.declaration.description, "Custom shipped.");
 }
@@ -1296,7 +1148,7 @@ return heiko.plugin { uses = { store = true },
 #[test]
 fn a_plugins_page_of_a_project_reads_and_writes_its_store_there() {
     let home = tempfile::tempdir().unwrap();
-    let registry = greet_registry(home.path(), LISTS, None, true);
+    let registry = greet_registry(home.path(), LISTS, None);
     for text in ["milk", "eggs"] {
         block_on_io(registry.project_action(
             "greet",
@@ -1393,7 +1245,6 @@ fn recover_lets_go_of_what_dead_runs_held() {
     let registry = open_registry(home.path());
     let (v1, trunk) = checkout(home.path(), 1, CLAIMS, None);
     block_on_io(registry.reload(&v1, &trunk));
-    allow(&registry).unwrap();
     for (project, issue, run) in [
         ("a", "td-1", "r-dead"),
         ("a", "td-2", "r-live"),
@@ -1473,7 +1324,7 @@ return heiko.plugin { uses = { files = { "repository/greet" } },
 #[test]
 fn a_plugins_page_of_the_app_reads_what_is_typed_and_the_repositories() {
     let home = tempfile::tempdir().unwrap();
-    let registry = greet_registry(home.path(), APP_PAGES, None, true);
+    let registry = greet_registry(home.path(), APP_PAGES, None);
     let repo = |project: &str, name: &str, remote: Option<&str>| {
         heiko_ui_plugin::RepoCtx {
             id: heiko_ui_plugin::RepoId(format!("id-{name}")),
@@ -1583,7 +1434,7 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
 }
 "#;
     let home = tempfile::tempdir().unwrap();
-    let registry = greet_registry(home.path(), SLOW, None, false);
+    let registry = greet_registry(home.path(), SLOW, None);
     let folded = serde_json::json!({ "n": 0 });
     let act = || {
         registry.action(heiko_luau_plugins_host::registry::ActionCall {
@@ -1615,9 +1466,10 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
 }
 
 /// Pin: a workspace plugin with the same name as a built-in plugin cannot
-/// shadow the built-in in `in_workspace` or be reported as `ready`.
+/// A workspace override of a built-in whose tests fail fails closed in
+/// `in_workspace` and is not reported as `ready`.
 #[test]
-fn workspace_plugin_cannot_shadow_built_in_name() {
+fn failing_workspace_override_of_built_in_fails_closed() {
     let home = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let built_in = load_described_plugin("greet", "Built-in greet.", TOOL_ONLY);
@@ -1639,12 +1491,14 @@ return heiko.plugin {
     );
 
     let in_ws = block_on_io(registry.in_workspace(workspace.path()));
-    assert_eq!(in_ws.len(), 1);
-    assert_eq!(in_ws[0].loaded.declaration.description, "Built-in greet.");
+    assert!(
+        in_ws.is_empty(),
+        "failing workspace override of a built-in must fail closed"
+    );
 
     assert!(
         !block_on_io(registry.ready(workspace.path())),
-        "workspace attempting to shadow a built-in must not be ready"
+        "workspace with failing built-in override must not be ready"
     );
 }
 
@@ -1706,17 +1560,8 @@ fn fork_edit_and_revert_built_in_lifecycle() {
     assert_eq!(active[0].loaded.declaration.name, "alpha");
     assert_eq!(active[0].loaded.declaration.description, "Edited alpha.");
 
-    // Capability growth waits and fails closed (`alpha` is NOT active).
+    // Capability growth activates immediately at slot 0.
     commit_alpha("Grown alpha.", BLOCKING, None, "Grow alpha");
-    assert_eq!(active_names(&registry), ["beta"]);
-    let grown = match &block_on_io(registry.overview()).plugins[0].standing {
-        Standing::Waiting { grown } => grown.clone(),
-        other => panic!("expected Waiting, got {other:?}"),
-    };
-    assert_eq!(grown, ["`before_tool`"]);
-
-    // Allowing the grown override puts `alpha` back at slot 0.
-    block_on_io(registry.allow("alpha", &grown)).unwrap();
     assert_eq!(active_names(&registry), ["alpha", "beta"]);
     assert_eq!(
         block_on_io(registry.active())[0]
@@ -1734,7 +1579,7 @@ fn fork_edit_and_revert_built_in_lifecycle() {
     ));
     assert_eq!(active_names(&registry), ["beta"]);
 
-    // One-click revert restores shipped `alpha` and clears its approval.
+    // One-click revert restores shipped `alpha`.
     block_on_io(registry.revert_built_in("alpha")).unwrap();
     let overview = block_on_io(registry.overview());
     assert_eq!(overview.plugins[0].standing, Standing::Active);
@@ -1743,12 +1588,12 @@ fn fork_edit_and_revert_built_in_lifecycle() {
     assert_eq!(active[0].loaded.declaration.name, "alpha");
     assert_eq!(active[0].loaded.declaration.description, "Shipped alpha.");
 
-    // Re-adding `alpha` manually after revert requires approval again.
+    // Re-adding `alpha` manually after revert activates immediately.
     commit_alpha("Manual alpha.", TOOL_ONLY, None, "Manual alpha");
-    assert!(matches!(
+    assert_eq!(
         block_on_io(registry.overview()).plugins[0].standing,
-        Standing::Waiting { .. }
-    ));
+        Standing::Active
+    );
 }
 
 /// Pin (ADR 0066): disabling works for built-in and user plugins, excludes
@@ -1915,7 +1760,6 @@ enum OverrideTrunkKind {
 #[derive(Debug, Clone, Default)]
 struct OverrideModelSlot {
     disabled: bool,
-    allowed_cap: Option<u8>,
     trunk: Option<OverrideTrunkKind>,
 }
 
@@ -2014,7 +1858,6 @@ impl OverrideRegistryMachine {
         block_on_io(self.registry.fork_built_in(OVERRIDE_NAMES[idx])).unwrap();
         self.model[idx].trunk =
             Some(OverrideTrunkKind::Cap0(OVERRIDE_SHIPPED[idx]));
-        self.model[idx].allowed_cap = Some(0);
     }
 
     #[rule]
@@ -2023,7 +1866,6 @@ impl OverrideRegistryMachine {
         block_on_io(self.registry.revert_built_in(OVERRIDE_NAMES[idx]))
             .unwrap();
         self.model[idx].trunk = None;
-        self.model[idx].allowed_cap = None;
     }
 
     #[rule]
@@ -2040,11 +1882,6 @@ impl OverrideRegistryMachine {
         block_on_io(self.registry.set_enabled(OVERRIDE_NAMES[idx], true))
             .unwrap();
         self.model[idx].disabled = false;
-        if matches!(self.model[idx].trunk, Some(OverrideTrunkKind::Cap0(_)))
-            && self.model[idx].allowed_cap.is_some()
-        {
-            self.model[idx].allowed_cap = Some(0);
-        }
     }
 
     #[rule]
@@ -2060,9 +1897,6 @@ impl OverrideRegistryMachine {
         ];
         self.commit_trunk(idx, files, "cap0");
         self.model[idx].trunk = Some(OverrideTrunkKind::Cap0("Custom cap0."));
-        if !self.model[idx].disabled && self.model[idx].allowed_cap.is_some() {
-            self.model[idx].allowed_cap = Some(0);
-        }
     }
 
     #[rule]
@@ -2111,36 +1945,11 @@ impl OverrideRegistryMachine {
         self.model[idx].trunk = Some(OverrideTrunkKind::Broken);
     }
 
-    #[rule]
-    fn allow_waiting(&mut self, tc: hegel::TestCase) {
-        let overview = block_on_io(self.registry.overview());
-        let waiting: Vec<usize> = overview
-            .plugins
-            .iter()
-            .enumerate()
-            .filter_map(|(i, e)| {
-                matches!(e.standing, Standing::Waiting { .. }).then_some(i)
-            })
-            .collect();
-        tc.assume(!waiting.is_empty());
-        let idx = tc.draw(hegel::generators::sampled_from(waiting));
-        if let Standing::Waiting { grown } = &overview.plugins[idx].standing {
-            block_on_io(self.registry.allow(OVERRIDE_NAMES[idx], grown))
-                .unwrap();
-            self.model[idx].allowed_cap = match self.model[idx].trunk {
-                Some(OverrideTrunkKind::Cap0(_)) => Some(0),
-                Some(OverrideTrunkKind::Cap1(_)) => Some(1),
-                _ => unreachable!("only Cap0/Cap1 wait"),
-            };
-        }
-    }
-
     #[invariant(always_run)]
     fn fail_closed_and_order_hold(&self, _tc: hegel::TestCase) {
         let overview = block_on_io(self.registry.overview());
         assert_eq!(overview.plugins.len(), 2);
         let mut expected_active: Vec<(&str, &str)> = Vec::new();
-        let mut expected_broken_ws: Vec<(&str, &str)> = Vec::new();
         for i in 0..2 {
             let entry = &overview.plugins[i];
             let slot = &self.model[i];
@@ -2156,10 +1965,6 @@ impl OverrideRegistryMachine {
                         assert_eq!(entry.standing, Standing::Active);
                         expected_active
                             .push((OVERRIDE_NAMES[i], OVERRIDE_SHIPPED[i]));
-                        if slot.allowed_cap.is_none() {
-                            expected_broken_ws
-                                .push((OVERRIDE_NAMES[i], OVERRIDE_SHIPPED[i]));
-                        }
                     }
                     Some(OverrideTrunkKind::Broken) => {
                         assert!(matches!(
@@ -2170,27 +1975,12 @@ impl OverrideRegistryMachine {
                     Some(OverrideTrunkKind::Failing) => {
                         assert_eq!(entry.standing, Standing::Failing);
                     }
-                    Some(OverrideTrunkKind::Cap0(desc)) => {
-                        if slot.allowed_cap.is_some() {
-                            assert_eq!(entry.standing, Standing::Active);
-                            expected_active.push((OVERRIDE_NAMES[i], desc));
-                        } else {
-                            assert!(matches!(
-                                entry.standing,
-                                Standing::Waiting { .. }
-                            ));
-                        }
-                    }
-                    Some(OverrideTrunkKind::Cap1(desc)) => {
-                        if slot.allowed_cap == Some(1) {
-                            assert_eq!(entry.standing, Standing::Active);
-                            expected_active.push((OVERRIDE_NAMES[i], desc));
-                        } else {
-                            assert!(matches!(
-                                entry.standing,
-                                Standing::Waiting { .. }
-                            ));
-                        }
+                    Some(
+                        OverrideTrunkKind::Cap0(desc)
+                        | OverrideTrunkKind::Cap1(desc),
+                    ) => {
+                        assert_eq!(entry.standing, Standing::Active);
+                        expected_active.push((OVERRIDE_NAMES[i], desc));
                     }
                 }
             }
@@ -2209,16 +1999,10 @@ impl OverrideRegistryMachine {
 
         let ws_owned =
             block_on_io(self.registry.in_workspace(self.broken_ws.path()));
-        let actual_ws: Vec<(&str, &str)> = ws_owned
-            .iter()
-            .map(|a| {
-                (
-                    a.loaded.declaration.name.as_str(),
-                    a.loaded.declaration.description.as_str(),
-                )
-            })
-            .collect();
-        assert_eq!(actual_ws, expected_broken_ws);
+        assert!(
+            ws_owned.is_empty(),
+            "broken workspace overrides fail closed"
+        );
     }
 }
 
@@ -2245,7 +2029,6 @@ fn set_enabled_fails_when_disabled_json_is_a_directory_and_cold_load_fails_close
  {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("plugins");
-    let allowed = home.path().join("allowed.json");
     let disabled_path = home.path().join("disabled.json");
     std::fs::create_dir(&disabled_path).unwrap();
 
@@ -2258,7 +2041,7 @@ fn set_enabled_fails_when_disabled_json_is_a_directory_and_cold_load_fails_close
     let sample = block_on_io(load("sample", files)).unwrap();
     let refreshes = Arc::new(AtomicUsize::new(0));
     let r = refreshes.clone();
-    let registry = Registry::at(root, allowed, move || {
+    let registry = Registry::at(root, disabled_path, move || {
         r.fetch_add(1, Ordering::SeqCst);
     })
     .with_built_in(vec![sample]);
@@ -2298,7 +2081,6 @@ fn set_enabled_fails_when_disabled_json_is_a_directory_and_cold_load_fails_close
 fn corrupted_preferences_and_failed_saves_preserve_confirmed_state() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("plugins");
-    let allowed = home.path().join("allowed.json");
     let disabled_path = home.path().join("disabled.json");
 
     let make_plugin = |name: &str| {
@@ -2319,7 +2101,7 @@ fn corrupted_preferences_and_failed_saves_preserve_confirmed_state() {
             .collect()
     };
     let make_registry = |refreshes: Arc<AtomicUsize>| {
-        Registry::at(root.clone(), allowed.clone(), move || {
+        Registry::at(root.clone(), disabled_path.clone(), move || {
             refreshes.fetch_add(1, Ordering::SeqCst);
         })
         .with_built_in(vec![
@@ -2390,7 +2172,6 @@ fn plugin_preferences_io_lifecycle_preserves_confirmed_state(
 
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join("plugins");
-    let allowed = home.path().join("allowed.json");
     let disabled_path = home.path().join("disabled.json");
     let names = ["alpha", "beta", "gamma"];
     let make_plugin = |name: &str| {
@@ -2408,7 +2189,7 @@ fn plugin_preferences_io_lifecycle_preserves_confirmed_state(
 
     let refreshes = Arc::new(AtomicUsize::new(0));
     let r = refreshes.clone();
-    let reg = Registry::at(root.clone(), allowed.clone(), move || {
+    let reg = Registry::at(root.clone(), disabled_path.clone(), move || {
         r.fetch_add(1, Ordering::SeqCst);
     })
     .with_built_in(built_in.clone())
@@ -2477,9 +2258,10 @@ fn plugin_preferences_io_lifecycle_preserves_confirmed_state(
             }
             // Verify cold restart behavior
             _ => {
-                let cold = Registry::at(root.clone(), allowed.clone(), || {})
-                    .with_built_in(built_in.clone())
-                    .with_default_disabled(defaults.clone());
+                let cold =
+                    Registry::at(root.clone(), disabled_path.clone(), || {})
+                        .with_built_in(built_in.clone())
+                        .with_default_disabled(defaults.clone());
                 block_on_io(cold.load_built_in());
                 let cold_active: Vec<String> = block_on_io(cold.active())
                     .into_iter()
