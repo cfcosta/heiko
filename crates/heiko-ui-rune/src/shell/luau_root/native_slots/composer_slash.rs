@@ -123,13 +123,15 @@ fn collect_plugin_commands(
         };
     }
 
-    let no_data = PluginValue::default();
     let mut out = Vec::new();
     for plugin in registry().plugins() {
         let plugin_name = plugin.name();
         if !plugin_allowed_in_catalog(workspace, plugin_name) {
             continue;
         }
+        // Fresh per-plugin default: PluginValue memoizes its first concrete type
+        // in a OnceLock, so sharing one across plugins panics on downcast.
+        let no_data = PluginValue::default();
         let data = workspace
             .synced
             .catalog

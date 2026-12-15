@@ -72,7 +72,7 @@ local function render_dependency_prompt(
 			{ accessible_name = "Dismiss dependency" }
 		),
 	}
-	local per_row = if compact then 2 else math.clamp(math.floor(available / 160), 2, 3)
+	local per_row = if available < 420 then 1 elseif compact then 2 else math.clamp(math.floor(available / 160), 2, 3)
 	for _, line in chunk_rows(actions, per_row, "small") do
 		table.insert(items, line)
 	end
@@ -84,49 +84,60 @@ local function render_dirty_file(
 	project: string,
 	snapshot_revision: number,
 	file: any,
-	multi_repo: boolean
+	multi_repo: boolean,
+	compact: boolean
 ): heiko.Piece
 	local display_path = if multi_repo and file.repo ~= "" then (file.repo .. "/" .. file.path) else file.path
+	local visible_path = if compact then truncate_label(display_path, 28) else display_path
 	local identity = if file.repo ~= "" then (file.repo .. "/" .. file.path) else file.path
 	local letter = if file.kind == "added" then "A" elseif file.kind == "removed" then "D" else "M"
-	local parts: { heiko.Piece } = {
-		ui.style(
+	local select_btn = ui.style(
+		ui.button(
+			letter .. " " .. visible_path,
+			dispatch({
+				kind = "workspace_move_select_dirty_file",
+				project = project,
+				snapshot_revision = snapshot_revision,
+				repo = file.repo,
+				path = file.path,
+			}),
+			"ws-dirty-select-" .. identity
+		),
+		{
+			selected = file.selected,
+			accessible_name = display_path,
+		}
+	)
+	local stats = ui.style(ui.text(string.format("+%d -%d", file.added, file.removed)), { text = "caption" })
+	local open_btn: heiko.Piece? = if file.can_open_editor
+		then ui.style(
 			ui.button(
-				letter .. " " .. display_path,
+				"Open in editor",
 				dispatch({
-					kind = "workspace_move_select_dirty_file",
+					kind = "workspace_move_open_dirty_in_editor",
 					project = project,
 					snapshot_revision = snapshot_revision,
 					repo = file.repo,
 					path = file.path,
 				}),
-				"ws-dirty-select-" .. identity
+				"ws-dirty-open-" .. identity
 			),
-			{
-				selected = file.selected,
-				accessible_name = display_path,
-			}
-		),
-		ui.style(ui.text(string.format("+%d -%d", file.added, file.removed)), { text = "caption" }),
-	}
-	if file.can_open_editor then
-		table.insert(
-			parts,
-			ui.style(
-				ui.button(
-					"Open in editor",
-					dispatch({
-						kind = "workspace_move_open_dirty_in_editor",
-						project = project,
-						snapshot_revision = snapshot_revision,
-						repo = file.repo,
-						path = file.path,
-					}),
-					"ws-dirty-open-" .. identity
-				),
-				{ accessible_name = "Open " .. display_path .. " in editor" }
-			)
+			{ accessible_name = "Open " .. display_path .. " in editor" }
 		)
+		else nil
+	if compact then
+		local meta_parts: { heiko.Piece } = { stats }
+		if open_btn then
+			table.insert(meta_parts, open_btn)
+		end
+		return ui.style(
+			ui.stack({ select_btn, ui.style(ui.row(meta_parts), { spacing = "small", align = "center" }) }),
+			{ spacing = "none" }
+		)
+	end
+	local parts: { heiko.Piece } = { select_btn, stats }
+	if open_btn then
+		table.insert(parts, open_btn)
 	end
 	return ui.style(ui.row(parts), { spacing = "small" })
 end
@@ -284,7 +295,7 @@ local function render(
 		end
 	end
 
-	local action_per_row = if compact then 2 else 3
+	local action_per_row = if available < 420 then 1 elseif compact then 2 else 3
 	for _, line in chunk_rows(action_items, action_per_row, "small") do
 		table.insert(sections, line)
 	end
@@ -363,7 +374,7 @@ local function render(
 	if #move.dirty_files > 0 then
 		local file_items: { heiko.Piece } = {}
 		for _, file in move.dirty_files do
-			table.insert(file_items, render_dirty_file(move.project, move.snapshot_revision, file, move.multi_repo))
+			table.insert(file_items, render_dirty_file(move.project, move.snapshot_revision, file, move.multi_repo, compact))
 		end
 		table.insert(sections, ui.style(ui.stack(file_items), { spacing = "small" }))
 	end

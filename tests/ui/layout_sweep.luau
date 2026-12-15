@@ -17,8 +17,14 @@ t.screen("demo screens stay within viewport width on desktop, phone, and phone p
 		{ name = "1440x900", set = function()
 			app:resize(1440, 900)
 		end },
+		{ name = "1024x1024", set = function()
+			app:resize(1024, 1024)
+		end },
 		{ name = "390x844", set = function()
 			app:resize(390, 844)
+		end },
+		{ name = "360x600", set = function()
+			app:resize(360, 600)
 		end },
 		{ name = "phone preview", set = function()
 			app:preview()

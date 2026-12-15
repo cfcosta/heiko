@@ -150,6 +150,15 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 	end
 end
 
+t.screen("workspace filter workflow on phone opens the last file row after collapsing row 1", function(app)
+	local m = start(app, "phone")
+	verify(m)
+	openRow(m, 1) -- collapse row 1
+	verify(m)
+	openRow(m, 4) -- row 4 must remain within the 390x844 viewport and hittable
+	verify(m)
+end)
+
 t.screen_machine("workspace filter workflow retains a visible selection by path across resize", {
 	init = function(draw, app) return start(app, draw(g.sampled_from({ "desktop", "phone" }))) end,
 	steps = 12,

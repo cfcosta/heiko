@@ -32,7 +32,8 @@ end
 local function repository_row(
 	repo: any,
 	selected_id: string,
-	compact: boolean
+	compact: boolean,
+	available: number
 ): heiko.Piece
 	local unpushed: number = repo.unpushed or 0
 	local err = kit.non_empty(repo.error)
@@ -52,7 +53,7 @@ local function repository_row(
 	local run_items: { heiko.Piece } = {}
 	local runs: { { title: string, status: string } }? = repo.runs
 	if runs then
-		local max_runs = 5
+		local max_runs = if compact then 5 else math.clamp(math.floor((available - 470) / 145), 2, 5)
 		for i, run in runs do
 			if i > max_runs then
 				table.insert(run_items, kit.caption("+" .. tostring(#runs - max_runs)))
@@ -101,7 +102,8 @@ end
 local function repository_list(
 	page: any,
 	window: heiko.Window,
-	compact: boolean
+	compact: boolean,
+	available: number
 ): heiko.Piece
 	local selected = page.selected
 	local selected_id = if selected then selected.id else ""
@@ -123,7 +125,7 @@ local function repository_list(
 		viewport = window.virtual_lists["repository-rows"],
 		empty = "No repositories.",
 		render_row = function(repo: any)
-			return { id = repo.id, content = repository_row(repo, selected_id, compact) }
+			return { id = repo.id, content = repository_row(repo, selected_id, compact, available) }
 		end,
 	})
 end
@@ -206,7 +208,9 @@ end
 local function render(page: heiko.RepositoryRows, window: heiko.Window, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local state: any = (window :: any).state
 	local data: any = if state and state.repository_rows then state.repository_rows else page
-	local compact = window.viewport.width < 900
+	local sidebar_open = (state and state.sidebar) or window.sidebar
+	local available = math.max(200, window.viewport.width - (if sidebar_open then 244 else 0))
+	local compact = available < 900
 	local head = render_header(window, children, compact)
 	local repo = data.selected
 	local destinations = data.destinations
@@ -222,7 +226,7 @@ local function render(page: heiko.RepositoryRows, window: heiko.Window, _nav: he
 		})
 		return ui.with_header(picker_head, destination_list(repo, destinations, window))
 	end
-	local body = repository_list(data, window, compact)
+	local body = repository_list(data, window, compact, available)
 	if not compact then
 		body = ui.with_header(table_header(), body)
 	end

@@ -6,15 +6,15 @@ local families = {
 	Inbox = "inbox agents-home inbox-ask inbox-stopped inbox-move inbox-land inbox-pr inbox-issues inbox-server inbox-rule inbox-done",
 	More = "more",
 	Runs = "runs",
-	Run = "run crew land land-repositories agent background-commands ask ask-note ask-review outputs outputs-saved "
-		.. "run-investigating land-queue land-queued "
-		.. "status log show diff commit push pushed uploads scheduled scheduled-composing codemode scheduled-rescheduling envrc-consent "
-		.. "skill skill-missing todo",
+	Run = "run land land-repositories agent background-commands ask ask-note ask-review outputs outputs-saved "
+		.. "run-investigating "
+		.. "status log show diff commit push pushed uploads scheduled scheduled-composing codemode scheduled-rescheduling "
+		.. "skill todo",
 	Repositories = "repositories repository-open",
 	Active = "active",
 	Workspace = "workspace workspace-clean workspace-dirty workspace-conflict workspace-queued",
 	History = "history",
-	Plugin = "plugins-memory plugins-compaction memory memory-you memory-note memory-block mcp-add memory-import-banner "
+	Plugin = "plugins-memory plugins-compaction memory memory-you memory-note mcp-add memory-import-banner "
 		.. "suggestions skills mcp plugins-yours plugins-yours-entry agents agent-new outputs-page phones",
 	Plugins = "plugins",
 	Models = "models",

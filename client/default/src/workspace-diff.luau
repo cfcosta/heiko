@@ -107,7 +107,9 @@ local function render_filters(diff: any, compact: boolean, available: number): {
 		end
 	end
 
-	local per_row = if compact then 2 else math.clamp(math.floor(available / 140), 2, 6)
+	local per_row = if compact
+		then (if available >= 380 then 3 else 2)
+		else math.clamp(math.floor(available / 140), 2, 6)
 	return chunk_rows(pills, per_row, "small")
 end
 
@@ -137,7 +139,7 @@ local function render_empty_state(diff: any, compact: boolean): heiko.Piece
 			)
 		end
 		if compact then
-			return ui.style(ui.stack(items), { spacing = "small" })
+			return ui.style(ui.stack(items), { spacing = if compact then "none" else "small" })
 		end
 		return ui.style(ui.row(items), { spacing = "small" })
 	end
@@ -232,10 +234,11 @@ local function render_file_row(
 		then string.format("%s/%s", file.repo, file.path)
 		else file.path
 	local row_key = string.format("ws-combined-file-%s/%s", file.repo, file.path)
+	local visible_path = if compact then truncate_label(display_path, 30) else display_path
 	local label = string.format(
 		"%s %s (+%d -%d)",
 		change_kind_letter(file.kind),
-		display_path,
+		visible_path,
 		file.added,
 		file.removed
 	)
@@ -278,13 +281,14 @@ local function render_file_row(
 			)
 		)
 	else
+		local card_items: { heiko.Piece } = { file_btn }
+		if touched_caption then
+			table.insert(card_items, touched_caption)
+		end
 		table.insert(
 			row_items,
-			ui.style(ui.row({ file_btn }), { surface = "inset", spacing = "small", align = "center" })
+			ui.style(ui.stack(card_items), { surface = "inset", spacing = "none" })
 		)
-		if touched_caption then
-			table.insert(row_items, touched_caption)
-		end
 	end
 
 	if file.selected then
@@ -294,7 +298,7 @@ local function render_file_row(
 		table.insert(row_items, render_selected_diff(diff, file, selected_state, compact, children))
 	end
 
-	return ui.style(ui.stack(row_items), { spacing = "small" })
+	return ui.style(ui.stack(row_items), { spacing = if compact then "none" else "small" })
 end
 
 local function render(
@@ -337,7 +341,7 @@ local function render(
 
 	if count == 0 then
 		table.insert(items, render_empty_state(diff, compact))
-		return ui.style(ui.stack(items), { spacing = "small" })
+		return ui.style(ui.stack(items), { spacing = if compact then "none" else "small" })
 	end
 
 	local show_repo_prefix = #diff.repo_names > 1 and kit.non_empty(diff.repo_filter) == nil
@@ -355,7 +359,7 @@ local function render(
 		)
 	end
 
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return ui.style(ui.stack(items), { spacing = if compact then "none" else "small" })
 end
 
 return table.freeze({ render = render })
