@@ -4,8 +4,6 @@
 //! control lookup helpers, element interaction utilities, and ownership /
 //! canary assertions used across the `luau_root/tests/` modules.
 
-#![allow(dead_code)]
-
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
@@ -18,7 +16,6 @@ use heiko_ui_client::{
     ContributionId,
     PackageId,
     binding::{Handle, LocalControl},
-    bundle::{HEADER, Metadata, Verified, bundle_digest},
     plan::NodeKey,
 };
 use heiko_ui_client_luau::root::Root;
@@ -27,23 +24,16 @@ use rune::{ElementInfo, Key, KeyEvent, Mods};
 
 use super::{ActiveRoot, Input, Live, Roots, RuneScreenRunner, RuneShellState};
 
-pub(super) const DEFAULT_ROOT_PACKAGE: &str = "heiko-default-root";
+const DEFAULT_ROOT_PACKAGE: &str = "heiko-default-root";
 pub(super) const DESKTOP_VIEWPORT: (f32, f32) = (1280.0, 860.0);
 pub(super) const PHONE_VIEWPORT: (f32, f32) = (390.0, 844.0);
-
-const BODY_FALLBACK_ROOT: &str = r#"
-local ui = require("heiko").ui
-return ui.root { id = "window", render = function(_, _, body)
-    return ui.stack({ body })
-end }
-"#;
 
 fn default_root_src_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../client/default/src")
 }
 
 /// Reads one `.luau` module by stem (e.g. `"workspace-rail"`) from `client/default/src/`.
-pub(super) fn read_default_module(name: &str) -> String {
+fn read_default_module(name: &str) -> String {
     let path = default_root_src_dir().join(format!("{name}.luau"));
     std::fs::read_to_string(&path).unwrap_or_else(|err| {
         panic!(
@@ -54,7 +44,7 @@ pub(super) fn read_default_module(name: &str) -> String {
 }
 
 /// Loads every `.luau` module in `client/default/src/` keyed by file stem.
-pub(super) fn default_root_modules() -> BTreeMap<String, String> {
+fn default_root_modules() -> BTreeMap<String, String> {
     let src_dir = default_root_src_dir();
     let mut modules = BTreeMap::new();
     for entry in std::fs::read_dir(&src_dir)
@@ -74,19 +64,6 @@ pub(super) fn default_root_modules() -> BTreeMap<String, String> {
         }
     }
     modules
-}
-
-/// Installs the full `client/default/src/` bundle locally under `"heiko-default-root"`.
-pub(super) fn install_default_root(state: &mut RuneShellState) {
-    let root = Root::load(
-        heiko_ui_client_luau::Program::v1(
-            PackageId::new(DEFAULT_ROOT_PACKAGE),
-            default_root_modules(),
-        ),
-        "client".into(),
-    )
-    .unwrap();
-    state.install_local_root(root).unwrap();
 }
 
 /// Installs a focused Luau root under `"heiko-default-root"` using `entry_source`
@@ -139,56 +116,6 @@ pub(super) fn register_default_root(roots: &mut Roots) -> ClientContribution {
         .register_luau(id.clone(), 1, default_root_modules(), "client".into())
         .expect("register heiko-default-root");
     id
-}
-
-/// Registers a minimal root that returns `ui.stack({ body })` for legacy-fallback rejection tests.
-pub(super) fn register_body_fallback_root(
-    roots: &mut Roots,
-    package: &str,
-) -> ClientContribution {
-    let id = ClientContribution {
-        api: ApiVersion::V1,
-        package: PackageId::new(package),
-        contribution: ContributionId::new("window"),
-    };
-    roots
-        .register_luau(
-            id.clone(),
-            1,
-            BTreeMap::from([("client".into(), BODY_FALLBACK_ROOT.into())]),
-            "client".into(),
-        )
-        .expect("register body-fallback root");
-    id
-}
-
-/// Builds a verified single-file Luau child bundle for `mount_client_child_package`.
-pub(super) fn verified_bundle(package: &str, source: &str) -> Verified {
-    let metadata = Metadata {
-        package: PackageId::new(package),
-        api: ApiVersion::V1,
-        version: "0.1.0".into(),
-        entry: "src/client.luau".into(),
-        imports: BTreeMap::new(),
-    };
-    let digest = bundle_digest(source.as_bytes());
-    let digest = (0..digest.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&digest[i..i + 2], 16).unwrap())
-        .collect::<Vec<_>>();
-    let mut bytes = HEADER.to_vec();
-    for field in [
-        serde_json::to_vec(&metadata).unwrap().as_slice(),
-        b"{}",
-        &1u64.to_be_bytes(),
-        metadata.entry.as_bytes(),
-        &digest,
-        source.as_bytes(),
-    ] {
-        bytes.extend((field.len() as u64).to_be_bytes());
-        bytes.extend(field);
-    }
-    Verified::verify(&bytes, &bundle_digest(&bytes)).unwrap()
 }
 
 /// Creates a desktop `RuneScreenRunner` at [`DESKTOP_VIEWPORT`].
@@ -264,25 +191,6 @@ pub(super) fn control_handle(live: &Mutex<Live>, key: &str) -> Handle {
         .unwrap_or_else(|| panic!("missing Luau control {key:?}"))
 }
 
-/// Reports whether a Luau control key is registered in the current rendered frame.
-pub(super) fn has_control(live: &Mutex<Live>, key: &str) -> bool {
-    let live = live.lock().unwrap();
-    let Some(current) = live.rendered.as_ref() else {
-        return false;
-    };
-    let direct = LocalControl {
-        entity: None,
-        key: NodeKey(key.to_owned()),
-    };
-    if live.registry.handle(current.mount, &direct).is_some() {
-        return true;
-    }
-    current.frame.bindings.values().any(|local| {
-        local.key.0 == key
-            && live.registry.handle(current.mount, local).is_some()
-    })
-}
-
 /// Reports whether any non-exiting element has exact text or label `needle`.
 pub(super) fn has_text(runner: &RuneScreenRunner, needle: &str) -> bool {
     runner.elements().into_iter().any(|el| {
@@ -324,21 +232,6 @@ pub(super) fn button_by_label(
     })
 }
 
-/// Clicks the non-exiting button with exact `label`.
-pub(super) fn click_label(runner: &mut RuneScreenRunner, label: &str) {
-    let el = button_by_label(runner, label)
-        .unwrap_or_else(|| panic!("missing button {label:?}"));
-    let key = el.key.expect("button key");
-    runner.click(&key).unwrap();
-}
-
-/// Clicks a Luau control by its logical key (falling back to a raw Rune key).
-pub(super) fn click_control(runner: &mut RuneScreenRunner, key: &str) {
-    let target =
-        client_control_id(runner, key).unwrap_or_else(|| key.to_owned());
-    runner.click(&target).unwrap();
-}
-
 /// Sends `text` as character `Key::Text` events without modifiers.
 pub(super) fn type_text(runner: &mut RuneScreenRunner, text: &str) {
     for ch in text.chars() {
@@ -349,16 +242,7 @@ pub(super) fn type_text(runner: &mut RuneScreenRunner, text: &str) {
     }
 }
 
-/// Clicks `key`, types `text`, and settles the runner.
-pub(super) fn type_into(runner: &mut RuneScreenRunner, key: &str, text: &str) {
-    let target =
-        client_control_id(runner, key).unwrap_or_else(|| key.to_owned());
-    runner.click(&target).unwrap();
-    type_text(runner, text);
-    runner.settle();
-}
-
-/// Asserts that `luau-window-root` is mounted and `legacy-root-body` is absent.
+/// Asserts that `luau-window-root` is mounted.
 pub(super) fn assert_luau_owned(runner: &RuneScreenRunner) {
     let keys: BTreeSet<String> = runner
         .elements()
@@ -369,34 +253,6 @@ pub(super) fn assert_luau_owned(runner: &RuneScreenRunner) {
     assert!(
         keys.contains("luau-window-root"),
         "expected luau-window-root to be mounted"
-    );
-    assert!(
-        !keys.contains("legacy-root-body"),
-        "unexpected fallback to legacy-root-body"
-    );
-}
-
-/// Asserts that `package` owns the active `"window"` root and no legacy body is mounted.
-pub(super) fn assert_luau_owner(runner: &RuneScreenRunner, package: &str) {
-    assert!(
-        matches!(
-            &runner.state().window_root,
-            ActiveRoot::Installed { id, .. }
-                if id.package.as_str() == package
-                    && id.contribution.as_str() == "window"
-        ),
-        "expected active Luau window owner {package:?}"
-    );
-    assert_luau_owned(runner);
-}
-
-/// Asserts that no non-exiting element has key `"legacy-root-body"`.
-pub(super) fn assert_no_legacy_body(runner: &RuneScreenRunner) {
-    assert!(
-        runner.elements().iter().all(|el| {
-            el.exiting || el.key.as_deref() != Some("legacy-root-body")
-        }),
-        "unexpected fallback to legacy-root-body"
     );
 }
 

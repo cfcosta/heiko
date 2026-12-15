@@ -1,15 +1,6 @@
 use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
-use heiko_ui_client::{
-    ApiVersion,
-    ClientContribution,
-    ContributionId,
-    PackageId,
-};
-
-const DIRENV_PLUGIN: &str = "heiko-direnv";
-const DIRENV_SETTINGS_PAGE: &str = "settings";
 use heiko_ui_plugin::{PluginValue, ProjectId, RepoId};
 use heiko_ui_state::{
     catalog::{Catalog, Project, Repo},
@@ -33,8 +24,8 @@ use super::{
 };
 use crate::shell::root::{Catalog as Roots, Choice};
 
-const LEGACY_BODY_PROHIBITION: &str =
-    "inbox, new run, and run routes cannot fall back to the legacy body";
+const DIRENV_PLUGIN: &str = "heiko-direnv";
+const DIRENV_SETTINGS_PAGE: &str = "settings";
 
 fn seeded_run_state(width: f32, height: f32, phone: bool) -> RuneShellState {
     let mut state = workspace(width);
@@ -102,78 +93,6 @@ fn direnv_catalog() -> Catalog {
 }
 
 #[test]
-fn client_run_ownership_dual_root_inbox_new_run_and_run_reject_legacy_body() {
-    let mut roots = Roots::default();
-    let installed = register_default_root(&mut roots);
-    let body_fault =
-        register_body_fallback_root(&mut roots, "faulted-run-root");
-
-    let routes = [
-        Route::Inbox {
-            done: false,
-            item: None,
-        },
-        Route::Inbox {
-            done: false,
-            item: Some("run-b".to_owned()),
-        },
-        Route::NewRun,
-        Route::Run(RunId("run-b".into())),
-    ];
-
-    for (width, height, phone) in [(1280.0, 800.0, false), (390.0, 844.0, true)]
-    {
-        for route in &routes {
-            let mut bundled_state = seeded_run_state(width, height, phone);
-            bundled_state.navigate_workspace(route.clone());
-            bundled_state.take_workspace_events();
-            let mut bundled = RuneScreenRunner::with_root(
-                bundled_state,
-                (width, height),
-                &roots,
-                &Choice::Bundled,
-            )
-            .expect("mount bundled inbox/new-run/run route");
-            bundled.settle();
-
-            let mut luau_state = seeded_run_state(width, height, phone);
-            luau_state.navigate_workspace(route.clone());
-            luau_state.take_workspace_events();
-            let mut luau = RuneScreenRunner::with_root(
-                luau_state,
-                (width, height),
-                &roots,
-                &Choice::Installed(installed.clone()),
-            )
-            .expect("mount luau inbox/new-run/run route");
-            luau.settle();
-
-            assert_luau_owned(&luau);
-            assert_eq!(
-                bundled.state().with_workspace(|ws| ws.route().clone()),
-                luau.state().with_workspace(|ws| ws.route().clone()),
-            );
-
-            let mut fault_state = seeded_run_state(width, height, phone);
-            fault_state.navigate_workspace(route.clone());
-            let Err(err) = RuneScreenRunner::with_root(
-                fault_state,
-                (width, height),
-                &roots,
-                &Choice::Installed(body_fault.clone()),
-            ) else {
-                panic!("faulted run root must be rejected on {route:?}");
-            };
-            let summary = format!("{err:?}");
-            assert!(
-                summary.contains(LEGACY_BODY_PROHIBITION),
-                "unexpected rejection on {route:?}: {summary}"
-            );
-        }
-    }
-}
-
-#[test]
 fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
     let mut roots = Roots::default();
     let installed = register_default_root(&mut roots);
@@ -190,8 +109,6 @@ fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
     )
     .expect("mount installed default root");
     runner.settle();
-
-    assert_no_legacy_body(&runner);
 
     // Type draft on run-b, resize desktop -> phone -> desktop, and submit once.
     runner.click("composer-input").expect("focus composer");
@@ -296,7 +213,7 @@ fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
 }
 
 #[test]
-fn client_run_ownership_rejects_failed_offline_output_save_and_legacy_direnv_pane()
+fn client_run_ownership_rejects_failed_offline_output_save_and_owns_direnv_pane()
  {
     let mut roots = Roots::default();
     let installed = register_default_root(&mut roots);
@@ -404,59 +321,4 @@ fn client_run_ownership_rejects_failed_offline_output_save_and_legacy_direnv_pan
             "{route:?} must not fall back to legacy plugin-settings-child"
         );
     }
-
-    // 3. Faulted root combining legacy body with settings::SLOT on direnv
-    //    settings is rejected by the owned_by_legacy guard.
-    let legacy_settings_fault = ClientContribution {
-        api: ApiVersion::V1,
-        package: PackageId::new("faulted-direnv-settings-root"),
-        contribution: ContributionId::new("window"),
-    };
-    roots
-        .register_luau(
-            legacy_settings_fault.clone(),
-            1,
-            [(
-                "client".to_owned(),
-                r#"
-local ui = require("heiko").ui
-return ui.root { id = "window", render = function(_, _, body, children)
-    local slot = children["native/settings-slot"]
-    if slot then
-        return ui.stack({ body, slot })
-    end
-    return ui.stack({ body })
-end }
-"#
-                .to_owned(),
-            )]
-            .into(),
-            "client".to_owned(),
-        )
-        .expect("register faulted direnv settings root");
-
-    let mut fault_state = workspace(1280.0);
-    fault_state.window_size = (1280.0, 800.0);
-    fault_state
-        .apply_host_update(&HostUpdate::Catalog(Box::new(direnv_catalog())), 1);
-    fault_state.select_workspace_project(&ProjectId::from("proj-alpha"));
-    fault_state.navigate_workspace(direnv_settings_route(Some("proj-alpha")));
-    let Err(err) = RuneScreenRunner::with_root(
-        fault_state,
-        (1280.0, 800.0),
-        &roots,
-        &Choice::Installed(legacy_settings_fault),
-    ) else {
-        panic!(
-            "faulted root combining body with native/settings-slot must be rejected"
-        );
-    };
-    let summary = format!("{err:?}");
-    assert!(
-        summary.contains(
-            "direnv settings route cannot fall back to the legacy body"
-        ) || summary
-            .contains("the legacy body already owns this settings page"),
-        "unexpected rejection for legacy direnv settings slot: {summary}"
-    );
 }

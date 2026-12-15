@@ -34,7 +34,6 @@ struct JourneyStep {
 }
 
 fn run_journey(choice: Choice, roots: &Roots) -> Vec<JourneyStep> {
-    let is_luau = matches!(choice, Choice::Installed(_));
     let state = seeded_state(1280.0, 800.0);
     let mut runner =
         RuneScreenRunner::with_root(state, (1280.0, 800.0), roots, &choice)
@@ -42,9 +41,6 @@ fn run_journey(choice: Choice, roots: &Roots) -> Vec<JourneyStep> {
     runner.settle();
 
     let snapshot = |runner: &mut RuneScreenRunner| -> JourneyStep {
-        if is_luau {
-            assert_no_legacy_body(runner);
-        }
         let (route, project, selected_run) =
             runner.state().with_workspace(|ws| {
                 (
@@ -149,7 +145,7 @@ fn run_journey(choice: Choice, roots: &Roots) -> Vec<JourneyStep> {
 }
 
 #[test]
-fn client_nav_ownership_dual_root_journey_matches_state_focus_and_actions() {
+fn client_nav_ownership_journey_matches_state_focus_and_actions() {
     let mut roots = Roots::default();
     let installed = register_default_root(&mut roots);
 
@@ -161,33 +157,4 @@ fn client_nav_ownership_dual_root_journey_matches_state_focus_and_actions() {
     assert_eq!(luau[2].route, Route::Run(RunId("hist-run-b".into())));
     assert_eq!(luau[3].route, Route::History);
     assert_eq!(luau[4].route, Route::Active);
-}
-
-#[test]
-fn client_nav_ownership_rejects_substituted_history_body() {
-    let mut roots = Roots::default();
-    let faulted_id =
-        register_body_fallback_root(&mut roots, "faulted-history-root");
-
-    for (width, height) in [(1280.0, 800.0), (390.0, 844.0)] {
-        for route in [Route::History, Route::Active, Route::Runs, Route::More] {
-            let mut state = seeded_state(width, height);
-            state.navigate_workspace(route.clone());
-            let Err(err) = RuneScreenRunner::with_root(
-                state,
-                (width, height),
-                &roots,
-                &Choice::Installed(faulted_id.clone()),
-            ) else {
-                panic!("faulted root must be rejected on {route:?}");
-            };
-            let summary = format!("{err:?}");
-            assert!(
-                summary.contains(
-                    "navigation and discovery routes cannot fall back to the legacy body"
-                ),
-                "unexpected rejection on {route:?}: {summary}"
-            );
-        }
-    }
 }

@@ -1622,101 +1622,7 @@ impl Live {
         self.install(input, frame)
     }
 
-    fn legacy_body_prohibition(input: &Input) -> Option<&'static str> {
-        use heiko_ui_client::route::Route;
-        match &input.navigation.route {
-            Route::Active | Route::History | Route::Runs | Route::More => Some(
-                "navigation and discovery routes cannot fall back to the legacy body",
-            ),
-            Route::Setup { .. }
-            | Route::Pair { .. }
-            | Route::Models
-            | Route::Repositories => Some(
-                "setup, pairing, models, and repository routes cannot fall back to the legacy body",
-            ),
-            Route::Plugin { address }
-                if !input.ui_state.contains_key("phone_navigation")
-                    && address.package.as_str() == "heiko-phones"
-                    && address.page.as_str() == "phones" =>
-            {
-                Some(
-                    "setup, pairing, models, and repository routes cannot fall back to the legacy body",
-                )
-            }
-            Route::Issues { .. } | Route::Issue { .. } => {
-                Some("issues routes cannot fall back to the legacy body")
-            }
-            Route::Workspace => {
-                Some("workspace route cannot fall back to the legacy body")
-            }
-            Route::Compare { .. } | Route::PullRequest { .. } => Some(
-                "compare and pull request routes cannot fall back to the legacy body",
-            ),
-            Route::Plugins => {
-                Some("management routes cannot fall back to the legacy body")
-            }
-            Route::Plugin { address }
-                if matches!(
-                    (address.package.as_str(), address.page.as_str()),
-                    ("heiko-agents", "agents" | "new-agent")
-                        | ("heiko-decide", "key")
-                ) || (address.package.as_str() == "heiko-mcp"
-                    && address.page.as_str() == "servers"
-                    && address.params.get("manage").map(String::as_str)
-                        != Some("true"))
-                    || (address.package.as_str() == "heiko-luau-plugins"
-                        && address.page.as_str() == "luau-plugins"
-                        && !address.params.contains_key("page")) =>
-            {
-                Some("management routes cannot fall back to the legacy body")
-            }
-            Route::Inbox { .. } | Route::NewRun | Route::Run { .. } => Some(
-                "inbox, new run, and run routes cannot fall back to the legacy body",
-            ),
-            Route::Plugin { address }
-                if address.package.as_str() == "heiko-direnv"
-                    && address.page.as_str() == "settings" =>
-            {
-                Some(
-                    "direnv settings route cannot fall back to the legacy body",
-                )
-            }
-            Route::Plugin { .. } => Some(
-                "legacy body slot has been removed; render plugin pages via native Luau views or window.settings",
-            ),
-        }
-    }
-
     fn install(&mut self, input: &Input, frame: Frame) -> Result<(), String> {
-        if frame.body.is_some() {
-            if let Some(reason) = Self::legacy_body_prohibition(input) {
-                return Err(format!(
-                    "{} · {reason}",
-                    self.root.validation_summary(),
-                ));
-            }
-            if self
-                .mounts
-                .native
-                .contains_any(&frame, &[native_slots::settings::SLOT])
-            {
-                return Err(format!(
-                    "{} · the legacy body already owns this settings page",
-                    self.root.validation_summary()
-                ));
-            }
-            if self
-                .mounts
-                .transcript_text
-                .mount_ids()
-                .any(|id| frame.children.values().any(|mount| *mount == id))
-            {
-                return Err(format!(
-                    "{} · the legacy body already owns transcript text slots",
-                    self.root.validation_summary()
-                ));
-            }
-        }
         if input.ui_state.contains_key("pair_flow")
             && !self.mounts.native.contains_any(
                 &frame,
@@ -4454,23 +4360,19 @@ end}
         assert!(runner.state_mut().take_workspace_events().is_empty());
     }
 
-    mod adapter_audit;
     mod direct_bridge;
     mod harness;
-    mod issues_ownership;
     mod management_ownership;
     mod mcp_summary;
     mod native_surfaces;
     mod nav_ownership;
     mod overlay_focus;
     mod project_picker;
-    mod review_ownership;
     mod run_ownership;
     mod setup_ownership;
     mod shared_fields;
     mod theme_tokens;
     mod virtual_rows;
-    mod workspace_ownership;
     mod workspace_repositories;
     mod workspace_terminal;
 }

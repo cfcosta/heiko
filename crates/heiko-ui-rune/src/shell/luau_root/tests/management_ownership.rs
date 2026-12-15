@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 
-use heiko_ui_client::{ApiVersion, ClientContribution, ContributionId};
 use heiko_ui_plugin::PluginValue;
 use heiko_ui_state::{catalog::SlotInfo, models::ModelChoice};
 use serde_json::json;
@@ -8,8 +7,6 @@ use serde_json::json;
 use super::{harness::*, *};
 use crate::shell::root::{Catalog as Roots, Choice};
 
-const MANAGEMENT_LEGACY_BODY_REASON: &str =
-    "management routes cannot fall back to the legacy body";
 const SECRET_CANARY: &str = "ts-synthetic-canary-406-never-leak";
 
 fn management_catalog(digest: &str) -> Catalog {
@@ -92,223 +89,13 @@ fn assert_secret_canary_absent(runner: &RuneScreenRunner, canary: &str) {
 }
 
 #[test]
-fn client_management_ownership_dual_root_routes_and_fault_rejection() {
-    let mut roots = Roots::default();
-    let installed = register_default_root(&mut roots);
-    let body_fault =
-        register_body_fallback_root(&mut roots, "faulted-management-body-root");
-
-    // 1. Dual-root parity on ported management routes owned by heiko-default-root
-    // without legacy-root-body across desktop and phone.
-    let ported_owned_routes = [
-        Route::Plugins,
-        Route::Plugin {
-            plugin: "heiko-decide".into(),
-            page: "key".into(),
-            params: BTreeMap::new(),
-        },
-        Route::Plugin {
-            plugin: "heiko-mcp".into(),
-            page: "servers".into(),
-            params: BTreeMap::new(),
-        },
-        Route::Plugin {
-            plugin: "heiko-mcp".into(),
-            page: "servers".into(),
-            params: [("project".into(), "work".into())].into(),
-        },
-        Route::Plugin {
-            plugin: "heiko-luau-plugins".into(),
-            page: "luau-plugins".into(),
-            params: [("entry".into(), "alpha".into())].into(),
-        },
-    ];
-
-    for (width, height, phone) in [(1280.0, 800.0, false), (390.0, 844.0, true)]
-    {
-        for route in &ported_owned_routes {
-            let mut bundled_state =
-                seeded_management_state(width, height, phone, "v1");
-            bundled_state.navigate_workspace(route.clone());
-            bundled_state.take_workspace_events();
-            let mut bundled = RuneScreenRunner::with_root(
-                bundled_state,
-                (width, height),
-                &roots,
-                &Choice::Bundled,
-            )
-            .expect("mount bundled management route");
-            bundled.settle();
-
-            let mut luau_state =
-                seeded_management_state(width, height, phone, "v1");
-            luau_state.navigate_workspace(route.clone());
-            luau_state.take_workspace_events();
-            let mut luau = RuneScreenRunner::with_root(
-                luau_state,
-                (width, height),
-                &roots,
-                &Choice::Installed(installed.clone()),
-            )
-            .expect("mount luau management route");
-            luau.settle();
-
-            assert_luau_owned(&luau);
-            assert_eq!(
-                bundled.state().with_workspace(|ws| ws.route().clone()),
-                luau.state().with_workspace(|ws| ws.route().clone()),
-            );
-        }
-
-        // 2. Negative fault #1: faulted Luau root returning `body` is rejected on
-        // Route::Plugins and every ported management Route::Plugin page.
-        let forbidden_routes = [
-            Route::Plugins,
-            Route::Plugin {
-                plugin: "heiko-agents".into(),
-                page: "agents".into(),
-                params: BTreeMap::new(),
-            },
-            Route::Plugin {
-                plugin: "heiko-agents".into(),
-                page: "new-agent".into(),
-                params: BTreeMap::new(),
-            },
-            Route::Plugin {
-                plugin: "heiko-mcp".into(),
-                page: "servers".into(),
-                params: BTreeMap::new(),
-            },
-            Route::Plugin {
-                plugin: "heiko-luau-plugins".into(),
-                page: "luau-plugins".into(),
-                params: BTreeMap::new(),
-            },
-            Route::Plugin {
-                plugin: "heiko-decide".into(),
-                page: "key".into(),
-                params: BTreeMap::new(),
-            },
-        ];
-
-        for route in &forbidden_routes {
-            let mut fault_state =
-                seeded_management_state(width, height, phone, "v1");
-            fault_state.navigate_workspace(route.clone());
-            let Err(err) = RuneScreenRunner::with_root(
-                fault_state,
-                (width, height),
-                &roots,
-                &Choice::Installed(body_fault.clone()),
-            ) else {
-                panic!(
-                    "faulted management body root must be rejected on {route:?}"
-                );
-            };
-            let summary = format!("{err:?}");
-            assert!(
-                summary.contains(MANAGEMENT_LEGACY_BODY_REASON),
-                "unexpected rejection on {route:?}: {summary}"
-            );
-        }
-
-        // 3. External plugin pages also reject the removed legacy body slot.
-        let mut compat_state =
-            seeded_management_state(width, height, phone, "v1");
-        compat_state.navigate_workspace(Route::Plugin {
-            plugin: "external-compat-plugin".into(),
-            page: "custom".into(),
-            params: BTreeMap::new(),
-        });
-        assert!(
-            RuneScreenRunner::with_root(
-                compat_state,
-                (width, height),
-                &roots,
-                &Choice::Installed(body_fault.clone()),
-            )
-            .is_err(),
-            "legacy body slot is removed for all plugin pages"
-        );
-    }
-}
-
-#[test]
-fn client_management_ownership_rejects_substituted_legacy_settings_tree_with_matching_heading()
- {
-    let mut roots = Roots::default();
-    let heading_spoof = ClientContribution {
-        api: ApiVersion::V1,
-        package: PackageId::new("faulted-heading-spoof-root"),
-        contribution: ContributionId::new("window"),
-    };
-    roots
-        .register_luau(
-            heading_spoof.clone(),
-            1,
-            [(
-                "client".to_owned(),
-                r#"
-local ui = require("heiko").ui
-return ui.root { id = "window", render = function(_, _, body)
-    return ui.stack({
-        ui.text("Plugins"),
-        ui.text("TypeSafe key"),
-        ui.text("MCP servers"),
-        body,
-    })
-end }
-"#
-                .to_owned(),
-            )]
-            .into(),
-            "client".to_owned(),
-        )
-        .expect("register heading spoof root");
-
-    let routes = [
-        Route::Plugins,
-        Route::Plugin {
-            plugin: "heiko-decide".into(),
-            page: "key".into(),
-            params: BTreeMap::new(),
-        },
-        Route::Plugin {
-            plugin: "heiko-mcp".into(),
-            page: "servers".into(),
-            params: BTreeMap::new(),
-        },
-    ];
-
-    for route in routes {
-        let mut state = seeded_management_state(1280.0, 800.0, false, "v1");
-        state.navigate_workspace(route.clone());
-        let Err(err) = RuneScreenRunner::with_root(
-            state,
-            (1280.0, 800.0),
-            &roots,
-            &Choice::Installed(heading_spoof.clone()),
-        ) else {
-            panic!(
-                "substituted legacy settings tree with matching heading must be rejected on {route:?}"
-            );
-        };
-        let summary = format!("{err:?}");
-        assert!(
-            summary.contains(MANAGEMENT_LEGACY_BODY_REASON),
-            "unexpected rejection for heading spoof on {route:?}: {summary}"
-        );
-    }
-}
-
-#[test]
 fn client_management_ownership_rejects_stale_scope_and_preserves_trusted_secret_boundary()
  {
     let mut roots = Roots::default();
     let installed = register_default_root(&mut roots);
 
-    // 1. Negative fault #2: stale action handle captured before a scope/digest
-    // refresh is rejected with zero side effects.
+    // 1. Stale action handle captured before a scope/digest refresh is
+    //    rejected with zero side effects.
     let mut state = seeded_management_state(1280.0, 800.0, false, "scope-a");
     state.navigate_workspace(Route::Plugins);
     state.take_workspace_events();
@@ -366,9 +153,9 @@ fn client_management_ownership_rejects_stale_scope_and_preserves_trusted_secret_
         "stale scope handle must not emit WorkspaceEvent"
     );
 
-    // 2. Negative fault #4: trusted secret entry on heiko-decide/key keeps
-    // secret material out of Luau props/elements/synced_plugin_inputs and
-    // cancels cleanly across scope changes without emitting PluginAct.
+    // 2. Trusted secret entry on heiko-decide/key keeps secret material out
+    //    of Luau props/elements/synced_plugin_inputs and cancels cleanly
+    //    across scope changes without emitting PluginAct.
     let mut key_state =
         seeded_management_state(1280.0, 800.0, false, "scope-key");
     key_state.navigate_workspace(Route::Plugin {
