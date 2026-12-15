@@ -1066,14 +1066,13 @@ impl Host {
         let ws_root = self.config.project_workspace_dir(project);
         tokio::fs::create_dir_all(&ws_root).await?;
 
-        // For snapshot-only runs (e.g. from the debounced filesystem watcher),
-        // capture the disk fingerprint BEFORE `snapshot_megamerge` reads the
-        // working copy. Recording a post-snapshot fingerprint instead would
-        // swallow external edits that land between the jj snapshot and
-        // `build_and_publish_snapshot`, permanently blinding the watcher to
-        // those edits.
-        let pre_snapshot_fp = if snapshot_only
-            && repos.iter().all(|entry| entry.mm_dir.exists())
+        // Capture the disk fingerprint BEFORE `snapshot_megamerge` /
+        // `refresh_megamerge` reads the working copy whenever the megamerge
+        // directories already exist. Recording a post-snapshot fingerprint
+        // instead would swallow external edits that land between the jj
+        // snapshot and `build_and_publish_snapshot`, permanently blinding the
+        // watcher to those edits.
+        let pre_snapshot_fp = if repos.iter().all(|entry| entry.mm_dir.exists())
         {
             let prev_tracked_ignored = state
                 .tracked_ignored_paths

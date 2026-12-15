@@ -15,6 +15,7 @@ setup = "no-disk-syncs"
 # rather than on every push (`ci` profile). Keep the two filters exact
 # complements of each other.
 [profile.ci]
+slow-timeout = { period = "60s", terminate-after = 3 }
 default-filter = """
 not (test(/(^|::)[a-z0-9_]*_model::/)
   | (package(heiko-remote) & binary(=tests) & test(=crash_window::crash_window_model_preserves_durability_and_replay_invariants))

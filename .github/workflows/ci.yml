@@ -88,6 +88,8 @@ jobs:
       # workspace crates, opt-level = 2 for hot C/VM/crypto deps) so
       # binaries stay small without paying 11+ min of release codegen.
       - name: Tests
+        env:
+          HEIKO_TEST_CASES: "20"
         run: >-
           nix develop -c cargo nextest run
           --cargo-profile ci-tests

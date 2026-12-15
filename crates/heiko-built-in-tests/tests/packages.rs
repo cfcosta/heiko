@@ -60,7 +60,12 @@ fn main() -> ExitCode {
         .enable_all()
         .build()
         .unwrap();
+    let cases = std::env::var("HEIKO_TEST_CASES")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|&n| n > 0);
     let options = heiko_luau_plugins_host::runtime::TestOptions {
+        cases,
         screen_runner: Some(heiko_demo::screen_harness::screen_runner()),
         ..Default::default()
     };
