@@ -151,6 +151,16 @@ struct Inner {
     on_end: Option<OnEnd>,
 }
 
+/// Saved spawn context needed to resume a finished sub-agent in its
+/// existing workspace and model configuration.
+#[derive(Clone)]
+struct ChildResume {
+    workspace: Arc<dyn RunWorkspace>,
+    base: String,
+    land: bool,
+    model: ChildModel,
+}
+
 /// One sub-agent, from its spawn until someone takes its ending.
 struct Child {
     parent: RunId,
@@ -159,6 +169,7 @@ struct Child {
     task: String,
     control: RunControl,
     life: StateMachine<Life>,
+    resume: Option<ChildResume>,
 }
 
 /// Snapshot of a sibling sub-agent for [`IntercomTool`] `list`.
@@ -186,6 +197,8 @@ enum Event {
     Settled(Ending, Option<PathBuf>),
     /// Someone takes it, to land it or report it.
     Take,
+    /// The parent resumes a finished sub-agent for a follow-up turn.
+    Resume,
 }
 
 /// What a [`Life`] answers an [`Event`] with.
@@ -196,6 +209,8 @@ struct Answer {
     /// The run is to be cancelled.
     cancel: bool,
     taken: Option<Taken>,
+    /// Whether a resume transitioned an ended/taken child back to reading.
+    resumed: bool,
 }
 
 #[state_machine(initial = "State::reading(false)", state(derive(Debug, Clone)))]
@@ -274,6 +289,10 @@ impl Life {
                 context.taken = Some(Taken::Now(ending.clone()));
                 Transition(State::taken(ending.clone(), closed.clone()))
             }
+            Event::Resume => {
+                context.resumed = true;
+                Transition(State::reading(false))
+            }
             _ => Handled,
         }
     }
@@ -287,10 +306,17 @@ impl Life {
         event: &Event,
     ) -> Next<State> {
         let _ = closed;
-        if let Event::Take = event {
-            context.taken = Some(Taken::Before(ending.clone()));
+        match event {
+            Event::Take => {
+                context.taken = Some(Taken::Before(ending.clone()));
+                Handled
+            }
+            Event::Resume => {
+                context.resumed = true;
+                Transition(State::reading(false))
+            }
+            _ => Handled,
         }
-        Handled
     }
 }
 
@@ -578,15 +604,22 @@ impl SubAgents {
     fn follow(
         &self,
         parent: RunId,
-        mut run: Run,
+        run: Run,
         title: Option<String>,
         task: String,
         workspace: Arc<dyn RunWorkspace>,
         base: String,
         land: bool,
+        model: ChildModel,
         slot: OwnedSemaphorePermit,
     ) {
         let id = run.id();
+        let resume = ChildResume {
+            workspace: workspace.clone(),
+            base: base.clone(),
+            land,
+            model,
+        };
         self.with(|children| {
             children.push(Child {
                 parent,
@@ -595,8 +628,120 @@ impl SubAgents {
                 task,
                 control: run.control(),
                 life: Life.state_machine(),
+                resume: Some(resume),
             })
         });
+        self.spawn_follower(id, run, workspace, base, land, slot);
+    }
+
+    /// Transitions a finished child belonging to `parent` back to running
+    /// on the resumed `run` and follows its events and settlement.
+    fn follow_resumed(
+        &self,
+        parent: &RunId,
+        run: Run,
+        resume: ChildResume,
+        slot: OwnedSemaphorePermit,
+    ) -> Result<(), ResumeError> {
+        let id = run.id();
+        let control = run.control();
+        self.with(|children| {
+            let Some(child) = children.iter_mut().find(|c| c.run == id) else {
+                return Err(ResumeError::Unknown);
+            };
+            if child.parent != *parent {
+                return Err(ResumeError::WrongParent);
+            }
+            if child.life.state().is_running() {
+                return Err(ResumeError::StillRunning(
+                    child.life.state().status_label(),
+                ));
+            }
+            let mut answer = Answer::default();
+            child.life.handle_with_context(&Event::Resume, &mut answer);
+            if !answer.resumed {
+                return Err(ResumeError::StillRunning(
+                    child.life.state().status_label(),
+                ));
+            }
+            child.control = control;
+            child.resume = Some(resume.clone());
+            Ok(())
+        })?;
+        self.spawn_follower(
+            id,
+            run,
+            resume.workspace,
+            resume.base,
+            resume.land,
+            slot,
+        );
+        Ok(())
+    }
+
+    /// Validates parent ownership and delivers a live steering message to a
+    /// currently running child sub-agent.
+    fn steer_child(
+        &self,
+        parent: &RunId,
+        run: &RunId,
+        message: &str,
+    ) -> Result<(), SteerError> {
+        self.with(|children| {
+            let Some(child) = children.iter().find(|c| c.run == *run) else {
+                return Err(SteerError::Unknown);
+            };
+            if child.parent != *parent {
+                return Err(SteerError::WrongParent);
+            }
+            match child.life.state() {
+                State::Reading { .. } => {
+                    child.control.steer(message);
+                    Ok(())
+                }
+                State::Ending { .. } | State::Checking { .. } => {
+                    Err(SteerError::Ending)
+                }
+                state @ (State::Ended { .. } | State::Taken { .. }) => {
+                    Err(SteerError::Finished(state.status_label()))
+                }
+            }
+        })
+    }
+
+    /// Validates parent ownership and non-running state before resuming a
+    /// finished or stopped child sub-agent, returning its saved workspace
+    /// and model context.
+    fn prepare_resume(
+        &self,
+        parent: &RunId,
+        run: &RunId,
+    ) -> Result<ChildResume, ResumeError> {
+        self.with(|children| {
+            let Some(child) = children.iter().find(|c| c.run == *run) else {
+                return Err(ResumeError::Unknown);
+            };
+            if child.parent != *parent {
+                return Err(ResumeError::WrongParent);
+            }
+            if child.life.state().is_running() {
+                return Err(ResumeError::StillRunning(
+                    child.life.state().status_label(),
+                ));
+            }
+            child.resume.clone().ok_or(ResumeError::NotResumable)
+        })
+    }
+
+    fn spawn_follower(
+        &self,
+        id: RunId,
+        mut run: Run,
+        workspace: Arc<dyn RunWorkspace>,
+        base: String,
+        land: bool,
+        slot: OwnedSemaphorePermit,
+    ) {
         let agents = self.clone();
         tokio::spawn(async move {
             {
@@ -632,6 +777,112 @@ impl SubAgents {
                 on_end(&id, &ending);
             }
         });
+    }
+}
+
+enum SteerError {
+    Unknown,
+    WrongParent,
+    Ending,
+    Finished(&'static str),
+}
+
+impl SteerError {
+    fn into_tool_error(self, run_id: &str) -> ToolError {
+        let (code, status, message) = match self {
+            Self::Unknown => (
+                "unknown_run",
+                "unknown",
+                format!("Unknown sub-agent run `{run_id}`."),
+            ),
+            Self::WrongParent => (
+                "not_owner",
+                "forbidden",
+                format!(
+                    "Sub-agent `{run_id}` does not belong to this parent run."
+                ),
+            ),
+            Self::Ending => (
+                "ending",
+                "ending",
+                format!(
+                    "Sub-agent `{run_id}` is already ending and no longer \
+                     accepting steering; wait for it to finish and call \
+                     `resume_subagent` if you need a follow-up."
+                ),
+            ),
+            Self::Finished(status) => (
+                "already_finished",
+                status,
+                format!(
+                    "Sub-agent `{run_id}` is already finished ({status}); \
+                     use `resume_subagent` to continue it with a follow-up \
+                     message."
+                ),
+            ),
+        };
+        ToolError::output(ToolOutput {
+            structured: Some(json!({
+                "run_id": run_id,
+                "steered": false,
+                "error_code": code,
+                "status": status,
+                "error": message,
+            })),
+            ..ToolOutput::text(message)
+        })
+    }
+}
+
+enum ResumeError {
+    Unknown,
+    WrongParent,
+    StillRunning(&'static str),
+    NotResumable,
+}
+
+impl ResumeError {
+    fn into_tool_error(self, run_id: &str) -> ToolError {
+        let (code, status, message) = match self {
+            Self::Unknown => (
+                "unknown_run",
+                "unknown",
+                format!("Unknown sub-agent run `{run_id}`."),
+            ),
+            Self::WrongParent => (
+                "not_owner",
+                "forbidden",
+                format!(
+                    "Sub-agent `{run_id}` does not belong to this parent run."
+                ),
+            ),
+            Self::StillRunning(status) => (
+                "still_running",
+                status,
+                format!(
+                    "Sub-agent `{run_id}` is still running ({status}); use \
+                     `steer_subagent` to send it a live instruction instead."
+                ),
+            ),
+            Self::NotResumable => (
+                "not_resumable",
+                "unavailable",
+                format!(
+                    "Sub-agent `{run_id}` does not have a resumable workspace \
+                     attached."
+                ),
+            ),
+        };
+        ToolError::output(ToolOutput {
+            structured: Some(json!({
+                "run_id": run_id,
+                "resumed": false,
+                "error_code": code,
+                "status": status,
+                "error": message,
+            })),
+            ..ToolOutput::text(message)
+        })
     }
 }
 
@@ -918,6 +1169,7 @@ impl AgentTool for Spawn {
             child.workspace,
             child.base,
             land,
+            asked,
             slot,
         );
         let lands = if land {
@@ -1294,13 +1546,15 @@ pub const POLL_SUBAGENTS: &str = "poll_subagents";
 pub const STEER_SUBAGENT: &str = "steer_subagent";
 /// Tool name for early sub-agent cancellation inside `codemode`.
 pub const STOP_SUBAGENT: &str = "stop_subagent";
+/// Tool name for resuming a finished or stopped sub-agent inside `codemode`.
+pub const RESUME_SUBAGENT: &str = "resume_subagent";
 
 fn poll_subagents_description() -> &'static str {
     "Non-blocking status check for spawned sub-agents (`running`, `ending`, \
      `kept`, `done`, `failed`, `stopped`, `retained`, or `unknown`). Omit \
      `run_ids` to poll all known sub-agents. Does not take ownership; pair \
      with reading `.heiko/crew/<id>/context.md`, `tools.steer_subagent`, \
-     `tools.stop_subagent`, and `tools.await_subagents`."
+     `tools.resume_subagent`, `tools.stop_subagent`, and `tools.await_subagents`."
 }
 
 fn poll_subagents_parameters() -> Value {
@@ -1318,9 +1572,10 @@ fn poll_subagents_parameters() -> Value {
 }
 
 fn steer_subagent_description() -> &'static str {
-    "Send a mid-flight steering message to a running sub-agent. Returns \
-     `{ run_id, steered, reason }`. Fails softly (`steered = false`) if the \
-     sub-agent already finished or is unknown."
+    "Send a live steering instruction to a currently running sub-agent \
+     owned by this parent run without restarting it. Returns \
+     `{ run_id, steered }` on success, or errors if unknown, owned by \
+     another parent, or already finished (use `resume_subagent` instead)."
 }
 
 fn steer_subagent_parameters() -> Value {
@@ -1329,11 +1584,37 @@ fn steer_subagent_parameters() -> Value {
         "properties": {
             "run_id": {
                 "type": "string",
-                "description": "Sub-agent run ID returned by `tools.spawn`."
+                "description": "Running sub-agent run ID returned by `tools.spawn`."
             },
             "message": {
                 "type": "string",
-                "description": "Steering instruction to inject into the sub-agent's next turn."
+                "description": "Steering instruction to inject into the sub-agent's active run."
+            }
+        },
+        "required": ["run_id", "message"],
+        "additionalProperties": false
+    })
+}
+
+fn resume_subagent_description() -> &'static str {
+    "Continue a finished or stopped sub-agent owned by this parent run with \
+     a follow-up message, resuming its existing conversation and workspace. \
+     Returns `{ run_id, resumed, land, crew_mirror }` on success, or errors \
+     if unknown, owned by another parent, or still running (use \
+     `steer_subagent` instead)."
+}
+
+fn resume_subagent_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "run_id": {
+                "type": "string",
+                "description": "Finished or stopped sub-agent run ID returned by `tools.spawn`."
+            },
+            "message": {
+                "type": "string",
+                "description": "Follow-up task or instruction to continue the sub-agent's conversation."
             }
         },
         "required": ["run_id", "message"],
@@ -1580,7 +1861,7 @@ impl AgentTool for SteerSubAgent {
     async fn call(
         &self,
         args: Value,
-        _ctx: ToolCtx,
+        ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
         let run_id = args["run_id"]
             .as_str()
@@ -1597,32 +1878,136 @@ impl AgentTool for SteerSubAgent {
                 ToolError::from("message must be a non-empty string")
             })?;
         let id = RunId(run_id.into());
-        let (steered, reason) = match self.agents.control(&id) {
-            Some(control) => {
-                control.steer(message);
-                (true, Value::Null)
-            }
-            None => (
-                false,
-                json!(match self.agents.state(&id) {
-                    None => "unknown sub-agent run id",
-                    Some(_) => "sub-agent is no longer accepting steering",
-                }),
-            ),
-        };
+        self.agents
+            .steer_child(&ctx.run, &id, message)
+            .map_err(|err| err.into_tool_error(run_id))?;
         let body = json!({
             "run_id": run_id,
-            "steered": steered,
-            "reason": reason,
+            "steered": true,
         });
-        let text = if steered {
-            format!("Steered sub-agent {run_id}.")
-        } else {
-            format!("Could not steer sub-agent {run_id}.")
-        };
         Ok(ToolOutput {
             structured: Some(body),
-            ..ToolOutput::text(text)
+            ..ToolOutput::text(format!("Steered sub-agent {run_id}."))
+        })
+    }
+}
+
+/// Continues a finished or stopped sub-agent owned by the calling parent run
+/// with a follow-up prompt (`Exposure::Nested`).
+pub struct ResumeSubAgent {
+    agents: SubAgents,
+    child: ChildAgent,
+    parameters: Value,
+    max_running: usize,
+}
+
+impl ResumeSubAgent {
+    pub fn new(
+        agents: SubAgents,
+        child: impl Fn(Arc<dyn RunWorkspace>, &ChildModel) -> ChildFuture
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        Self::with_policy(agents, &SubAgentConfig::default(), child)
+    }
+
+    pub fn with_policy(
+        agents: SubAgents,
+        policy: &SubAgentConfig,
+        child: impl Fn(Arc<dyn RunWorkspace>, &ChildModel) -> ChildFuture
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        Self {
+            agents,
+            child: Arc::new(child),
+            parameters: resume_subagent_parameters(),
+            max_running: policy.effective_max_running(),
+        }
+    }
+}
+
+#[async_trait]
+impl AgentTool for ResumeSubAgent {
+    fn name(&self) -> &str {
+        RESUME_SUBAGENT
+    }
+
+    fn description(&self) -> &str {
+        resume_subagent_description()
+    }
+
+    fn parameters(&self) -> &Value {
+        &self.parameters
+    }
+
+    fn exposure(&self) -> heiko_agent::tool::Exposure {
+        heiko_agent::tool::Exposure::Nested
+    }
+
+    async fn call(
+        &self,
+        args: Value,
+        ctx: ToolCtx,
+    ) -> Result<ToolOutput, ToolError> {
+        let run_id = args["run_id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                ToolError::from("run_id must be a non-empty string")
+            })?;
+        let message = args["message"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                ToolError::from("message must be a non-empty string")
+            })?;
+        let id = RunId(run_id.into());
+        let resume_ctx = self
+            .agents
+            .prepare_resume(&ctx.run, &id)
+            .map_err(|err| err.into_tool_error(run_id))?;
+        let Some(slot) = self.agents.slot() else {
+            return Err(format!(
+                "{} sub-agents are running already, the most at \
+                 once: wait for one to finish before resuming `{run_id}`.",
+                self.max_running
+            )
+            .into());
+        };
+        let agent =
+            (self.child)(resume_ctx.workspace.clone(), &resume_ctx.model)
+                .await?;
+        let run = agent
+            .as_tool(RESUME_SUBAGENT, "")
+            .resume(&id, message.to_owned(), &ctx)
+            .map_err(|error| ToolError::from(error.to_string()))?;
+        let land = resume_ctx.land;
+        self.agents
+            .follow_resumed(&ctx.run, run, resume_ctx, slot)
+            .map_err(|err| err.into_tool_error(run_id))?;
+        let crew_mirror = crew_mirror_path(run_id);
+        let lands = if land {
+            "its commits land on yours"
+        } else {
+            "heiko reports its commits, kept beside yours"
+        };
+        Ok(ToolOutput {
+            details: Some(json!({ "run": run_id })),
+            structured: Some(json!({
+                "run_id": run_id,
+                "resumed": true,
+                "land": land,
+                "crew_mirror": crew_mirror,
+            })),
+            ..ToolOutput::text(format!(
+                "Resumed sub-agent {run_id}. When it finishes, {lands} and \
+                 heiko reports its updated result."
+            ))
         })
     }
 }
@@ -1726,6 +2111,105 @@ impl RefusingNestedSubAgentTool {
             parameters: stop_subagent_parameters(),
             refusal: policy.only_main_spawns.clone(),
         }
+    }
+
+    pub fn resume(policy: &SubAgentConfig) -> Self {
+        Self {
+            name: RESUME_SUBAGENT,
+            description: resume_subagent_description(),
+            parameters: resume_subagent_parameters(),
+            refusal: policy.only_main_spawns.clone(),
+        }
+    }
+}
+
+/// Refusing counterpart of [`SteerSubAgent`] on child sub-agents so their
+/// tool catalog stays byte-identical to their parent's (ADR 0022).
+pub struct RefusingSteerSubagent {
+    inner: RefusingNestedSubAgentTool,
+}
+
+impl RefusingSteerSubagent {
+    pub fn with_policy(policy: &SubAgentConfig) -> Self {
+        Self {
+            inner: RefusingNestedSubAgentTool::steer(policy),
+        }
+    }
+}
+
+#[async_trait]
+impl AgentTool for RefusingSteerSubagent {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+
+    fn description(&self) -> &str {
+        self.inner.description()
+    }
+
+    fn parameters(&self) -> &Value {
+        self.inner.parameters()
+    }
+
+    fn execution_mode(&self) -> ExecutionMode {
+        self.inner.execution_mode()
+    }
+
+    fn exposure(&self) -> heiko_agent::tool::Exposure {
+        self.inner.exposure()
+    }
+
+    async fn call(
+        &self,
+        args: Value,
+        ctx: ToolCtx,
+    ) -> Result<ToolOutput, ToolError> {
+        self.inner.call(args, ctx).await
+    }
+}
+
+/// Refusing counterpart of [`ResumeSubAgent`] on child sub-agents so their
+/// tool catalog stays byte-identical to their parent's (ADR 0022).
+pub struct RefusingResumeSubagent {
+    inner: RefusingNestedSubAgentTool,
+}
+
+impl RefusingResumeSubagent {
+    pub fn with_policy(policy: &SubAgentConfig) -> Self {
+        Self {
+            inner: RefusingNestedSubAgentTool::resume(policy),
+        }
+    }
+}
+
+#[async_trait]
+impl AgentTool for RefusingResumeSubagent {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+
+    fn description(&self) -> &str {
+        self.inner.description()
+    }
+
+    fn parameters(&self) -> &Value {
+        self.inner.parameters()
+    }
+
+    fn execution_mode(&self) -> ExecutionMode {
+        self.inner.execution_mode()
+    }
+
+    fn exposure(&self) -> heiko_agent::tool::Exposure {
+        self.inner.exposure()
+    }
+
+    async fn call(
+        &self,
+        args: Value,
+        ctx: ToolCtx,
+    ) -> Result<ToolOutput, ToolError> {
+        self.inner.call(args, ctx).await
     }
 }
 
@@ -1866,6 +2350,23 @@ mod tests {
             }
         }
 
+        /// The parent resumes it once it ended or was taken.
+        #[rule]
+        fn resume(&mut self, _tc: TestCase) {
+            let answer = self.tell(&Event::Resume);
+            let can_resume = matches!(self.phase, Phase::Ended | Phase::Taken);
+            assert_eq!(
+                answer.resumed, can_resume,
+                "resume at {:?}",
+                self.phase
+            );
+            if can_resume {
+                self.phase = Phase::Reading;
+                self.heard = false;
+                self.ending = None;
+            }
+        }
+
         #[invariant(always_run)]
         fn the_life_is_the_model(&self, _tc: TestCase) {
             let state = self.life.state();
@@ -1963,6 +2464,7 @@ mod tests {
                 task: format!("do {id}"),
                 control,
                 life: Life.state_machine(),
+                resume: None,
             });
         });
         run
@@ -2146,27 +2648,37 @@ mod tests {
         assert_eq!(polled["results"][1]["taken"], false);
         assert_eq!(agents.taken(&kept_id), Some(false));
 
-        // Steer running succeeds; steer ended returns steered=false.
+        // Steer running succeeds for owning parent; finished errors with
+        // structured output hinting `resume_subagent`.
         let steered = steer
             .call(
                 json!({ "run_id": "sub-run", "message": "focus on perf" }),
-                ToolCtx::detached(),
+                ctx_for("parent-main"),
             )
             .await
             .unwrap()
             .structured
             .unwrap();
         assert_eq!(steered["steered"], true);
-        let not_steered = steer
+        let not_steered_err = steer
             .call(
                 json!({ "run_id": "sub-kept", "message": "too late" }),
-                ToolCtx::detached(),
+                ctx_for("parent-main"),
             )
             .await
-            .unwrap()
-            .structured
-            .unwrap();
-        assert_eq!(not_steered["steered"], false);
+            .expect_err("steering finished child must error");
+        assert!(
+            not_steered_err.to_string().contains("resume_subagent"),
+            "error should hint resume_subagent: {not_steered_err}"
+        );
+        match not_steered_err {
+            ToolError::Output(out) => {
+                let body = out.structured.expect("structured error body");
+                assert_eq!(body["steered"], false);
+                assert_eq!(body["error_code"], "already_finished");
+            }
+            other => panic!("expected ToolError::Output, got {other:?}"),
+        }
 
         // Stop running succeeds; second stop on checking/ended returns false.
         let stopped = stop
@@ -2519,5 +3031,818 @@ mod tests {
         let body = read_long["messages"][0]["message"].as_str().unwrap();
         assert!(body.len() <= MAX_INTERCOM_MESSAGE_BYTES);
         assert!(!body.is_empty());
+    }
+
+    struct FakeWorkspace {
+        name: String,
+    }
+
+    impl FakeWorkspace {
+        fn new(name: impl Into<String>) -> Arc<Self> {
+            Arc::new(Self { name: name.into() })
+        }
+    }
+
+    type TestHostFuture<'a, T> =
+        std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
+    impl RunWorkspace for FakeWorkspace {
+        fn name(&self) -> &str {
+            &self.name
+        }
+
+        fn dir(&self) -> PathBuf {
+            PathBuf::from(format!("/tmp/fake-ws-{}", self.name))
+        }
+
+        fn turns(&self) -> heiko_ui_plugin::host::TurnHooks {
+            heiko_ui_plugin::host::TurnHooks::default()
+        }
+
+        fn agent_plugins(&self) -> Vec<Box<dyn heiko_agent::plugin::Plugin>> {
+            Vec::new()
+        }
+
+        fn enter<'a>(
+            &'a self,
+            _repo: &'a str,
+            _name: &'a str,
+            _other: Arc<dyn RunWorkspace>,
+        ) -> TestHostFuture<'a, anyhow::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+
+        fn conflicts(&self) -> TestHostFuture<'_, anyhow::Result<Vec<String>>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+
+        fn fork_child(
+            &self,
+            name: String,
+        ) -> TestHostFuture<
+            '_,
+            Result<heiko_ui_plugin::vcs::ChildWorkspace, String>,
+        > {
+            Box::pin(async move {
+                Ok(heiko_ui_plugin::vcs::ChildWorkspace {
+                    workspace: FakeWorkspace::new(name),
+                    base: "base0000".to_owned(),
+                })
+            })
+        }
+
+        fn unlandable(&self) -> TestHostFuture<'_, Option<String>> {
+            Box::pin(async { None })
+        }
+
+        fn keep_work<'a>(
+            &'a self,
+            _run: &'a RunId,
+            _base: &'a str,
+        ) -> TestHostFuture<'a, anyhow::Result<Vec<String>>> {
+            Box::pin(async { Ok(vec!["k1".to_owned()]) })
+        }
+
+        fn drop_work<'a>(
+            &'a self,
+            _run: &'a RunId,
+            _base: &'a str,
+        ) -> TestHostFuture<'a, anyhow::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[derive(Clone)]
+    enum MockReply {
+        Text(String),
+        ToolCall {
+            id: String,
+            name: String,
+            args: Value,
+        },
+    }
+
+    #[derive(Clone)]
+    struct MockLlm {
+        replies: Arc<Mutex<std::collections::VecDeque<MockReply>>>,
+        seen: Arc<Mutex<Vec<Vec<heiko_ai::message::Message>>>>,
+    }
+
+    impl MockLlm {
+        fn new(replies: Vec<MockReply>) -> Self {
+            Self {
+                replies: Arc::new(Mutex::new(replies.into())),
+                seen: Arc::new(Mutex::new(Vec::new())),
+            }
+        }
+    }
+
+    struct MockSession {
+        settings: heiko_ai::llm::Settings,
+        replies: Arc<Mutex<std::collections::VecDeque<MockReply>>>,
+        seen: Arc<Mutex<Vec<Vec<heiko_ai::message::Message>>>>,
+    }
+
+    impl heiko_ai::llm::Llm for MockLlm {
+        fn open(
+            &self,
+            settings: heiko_ai::llm::Settings,
+        ) -> futures_util::future::BoxFuture<
+            'static,
+            Result<Box<dyn heiko_ai::llm::LlmSession>, heiko_ai::llm::LlmError>,
+        > {
+            let replies = self.replies.clone();
+            let seen = self.seen.clone();
+            Box::pin(async move {
+                Ok(Box::new(MockSession {
+                    settings,
+                    replies,
+                    seen,
+                }) as Box<dyn heiko_ai::llm::LlmSession>)
+            })
+        }
+    }
+
+    impl heiko_ai::llm::LlmSession for MockSession {
+        fn settings(&self) -> &heiko_ai::llm::Settings {
+            &self.settings
+        }
+
+        fn set_reasoning(&mut self, _effort: Option<ReasoningEffort>) {}
+
+        fn respond(
+            &mut self,
+            transcript: &[heiko_ai::message::Message],
+            timestamp: heiko_ai::message::Timestamp,
+        ) -> heiko_ai::llm::EventStream {
+            use heiko_ai::{
+                event::{AssistantEvent, DoneReason},
+                message::{TextContent, ToolCall, Usage},
+            };
+            self.seen
+                .lock()
+                .expect("not poisoned")
+                .push(transcript.to_vec());
+            let reply = self
+                .replies
+                .lock()
+                .expect("not poisoned")
+                .pop_front()
+                .unwrap_or_else(|| MockReply::Text("ok".to_owned()));
+            let model = self.settings.model.clone();
+            let events = match reply {
+                MockReply::Text(text) => vec![
+                    AssistantEvent::Start {
+                        model,
+                        response_id: None,
+                        timestamp,
+                    },
+                    AssistantEvent::TextStart { index: 0 },
+                    AssistantEvent::TextDelta {
+                        index: 0,
+                        delta: text.clone(),
+                    },
+                    AssistantEvent::TextEnd {
+                        index: 0,
+                        content: TextContent {
+                            text,
+                            text_signature: None,
+                        },
+                    },
+                    AssistantEvent::Done {
+                        reason: DoneReason::Stop,
+                        usage: Usage::default(),
+                        response_id: None,
+                    },
+                ],
+                MockReply::ToolCall { id, name, args } => vec![
+                    AssistantEvent::Start {
+                        model,
+                        response_id: None,
+                        timestamp,
+                    },
+                    AssistantEvent::ToolCallStart {
+                        index: 0,
+                        id: id.clone(),
+                        name: name.clone(),
+                    },
+                    AssistantEvent::ToolCallEnd {
+                        index: 0,
+                        tool_call: ToolCall {
+                            id,
+                            name,
+                            arguments: args
+                                .as_object()
+                                .cloned()
+                                .unwrap_or_default(),
+                            arguments_error: None,
+                        },
+                    },
+                    AssistantEvent::Done {
+                        reason: DoneReason::ToolUse,
+                        usage: Usage::default(),
+                        response_id: None,
+                    },
+                ],
+            };
+            Box::pin(futures_util::stream::iter(events))
+        }
+    }
+
+    struct GateTool {
+        entered: Arc<tokio::sync::Notify>,
+        release: Arc<tokio::sync::Notify>,
+        parameters: Value,
+    }
+
+    #[async_trait]
+    impl AgentTool for GateTool {
+        fn name(&self) -> &str {
+            "gate"
+        }
+
+        fn description(&self) -> &str {
+            "Wait until test releases the gate."
+        }
+
+        fn parameters(&self) -> &Value {
+            &self.parameters
+        }
+
+        async fn call(
+            &self,
+            _args: Value,
+            _ctx: ToolCtx,
+        ) -> Result<ToolOutput, ToolError> {
+            self.entered.notify_one();
+            self.release.notified().await;
+            Ok(ToolOutput::text("gate released"))
+        }
+    }
+
+    type DriveFuture = std::pin::Pin<
+        Box<
+            dyn std::future::Future<Output = Result<ToolOutput, ToolError>>
+                + Send,
+        >,
+    >;
+    type DriveAction = Arc<dyn Fn(ToolCtx) -> DriveFuture + Send + Sync>;
+
+    struct DriveSubAgentsTool {
+        action: DriveAction,
+        parameters: Value,
+    }
+
+    #[async_trait]
+    impl AgentTool for DriveSubAgentsTool {
+        fn name(&self) -> &str {
+            "drive"
+        }
+
+        fn description(&self) -> &str {
+            "Run test assertions with a real parent ToolCtx."
+        }
+
+        fn parameters(&self) -> &Value {
+            &self.parameters
+        }
+
+        async fn call(
+            &self,
+            _args: Value,
+            ctx: ToolCtx,
+        ) -> Result<ToolOutput, ToolError> {
+            (self.action)(ctx).await
+        }
+    }
+
+    fn user_messages_in(
+        transcript: &[heiko_ai::message::Message],
+    ) -> Vec<String> {
+        transcript
+            .iter()
+            .filter_map(|m| match m {
+                heiko_ai::message::Message::User(u) => match &u.content {
+                    heiko_ai::message::UserContent::Text(t) => Some(t.clone()),
+                    heiko_ai::message::UserContent::Blocks(blocks) => {
+                        Some(heiko_ai::message::text_of(blocks))
+                    }
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test is a synchronous entry point (ADR 0028)"
+    )]
+    async fn steer_and_resume_refusing_counterparts_match_schema_and_exposure()
+    {
+        use heiko_agent::tool::{AgentTool as _, Exposure};
+        let agents = SubAgents::default();
+        let policy = SubAgentConfig::default();
+
+        let steer = SteerSubAgent::new(agents.clone());
+        let refused_steer = RefusingSteerSubagent::with_policy(&policy);
+        let refused_steer_nested = RefusingNestedSubAgentTool::steer(&policy);
+
+        for refused in [
+            &refused_steer as &dyn AgentTool,
+            &refused_steer_nested as &dyn AgentTool,
+        ] {
+            assert_eq!(steer.name(), STEER_SUBAGENT);
+            assert_eq!(steer.name(), refused.name());
+            assert_eq!(steer.description(), refused.description());
+            assert_eq!(steer.parameters(), refused.parameters());
+            assert_eq!(steer.execution_mode(), refused.execution_mode());
+            assert_eq!(steer.exposure(), Exposure::Nested);
+            assert_eq!(refused.exposure(), Exposure::Nested);
+            assert!(refused.call(json!({}), ctx_for("child-1")).await.is_err());
+        }
+
+        let resume =
+            ResumeSubAgent::with_policy(agents, &policy, |_ws, _model| {
+                Box::pin(async {
+                    Err(ToolError::from("unused in schema test"))
+                })
+            });
+        let refused_resume = RefusingResumeSubagent::with_policy(&policy);
+        let refused_resume_nested = RefusingNestedSubAgentTool::resume(&policy);
+
+        for refused in [
+            &refused_resume as &dyn AgentTool,
+            &refused_resume_nested as &dyn AgentTool,
+        ] {
+            assert_eq!(resume.name(), RESUME_SUBAGENT);
+            assert_eq!(resume.name(), refused.name());
+            assert_eq!(resume.description(), refused.description());
+            assert_eq!(resume.parameters(), refused.parameters());
+            assert_eq!(resume.execution_mode(), refused.execution_mode());
+            assert_eq!(resume.exposure(), Exposure::Nested);
+            assert_eq!(refused.exposure(), Exposure::Nested);
+            assert!(refused.call(json!({}), ctx_for("child-1")).await.is_err());
+        }
+    }
+
+    #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test is a synchronous entry point (ADR 0028)"
+    )]
+    async fn steer_subagent_enforces_ownership_and_delivers_live_message() {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let agents = SubAgents::default();
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+
+        let child_llm = MockLlm::new(vec![
+            MockReply::ToolCall {
+                id: "tc-gate".into(),
+                name: "gate".into(),
+                args: json!({}),
+            },
+            MockReply::Text("steered final answer".into()),
+        ]);
+        let child_seen = child_llm.seen.clone();
+
+        let entered_for_child = entered.clone();
+        let release_for_child = release.clone();
+        let child_factory: ChildAgent = Arc::new(move |_ws, _model| {
+            let llm = child_llm.clone();
+            let entered = entered_for_child.clone();
+            let release = release_for_child.clone();
+            Box::pin(async move {
+                Ok(Agent::new(llm).model("test-model").tool(GateTool {
+                    entered,
+                    release,
+                    parameters: json!({
+                        "type": "object",
+                        "properties": {},
+                        "additionalProperties": false
+                    }),
+                }))
+            })
+        });
+
+        let notes = SpawnNotes {
+            commit_first: "commit".into(),
+            kept: "kept".into(),
+        };
+        let spawn_factory = child_factory.clone();
+        let spawn_tool = Arc::new(Spawn::new(
+            FakeWorkspace::new("parent-ws"),
+            agents.clone(),
+            &notes,
+            &[],
+            move |ws, m| spawn_factory(ws, m),
+        ));
+        let steer_tool = Arc::new(SteerSubAgent::new(agents.clone()));
+
+        let drive_agents = agents.clone();
+        let drive = DriveSubAgentsTool {
+            parameters: json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }),
+            action: Arc::new(move |ctx| {
+                let spawn_tool = spawn_tool.clone();
+                let steer_tool = steer_tool.clone();
+                let agents = drive_agents.clone();
+                let entered = entered.clone();
+                let release = release.clone();
+                Box::pin(async move {
+                    let spawned = spawn_tool
+                        .call(
+                            json!({
+                                "task": "initial task",
+                                "fresh": true,
+                                "land": false,
+                            }),
+                            ctx.clone(),
+                        )
+                        .await?
+                        .structured
+                        .unwrap();
+                    let child_id =
+                        spawned["run_id"].as_str().unwrap().to_owned();
+                    let child_run = RunId(child_id.as_str().into());
+
+                    // Wait until child is mid-run inside GateTool.
+                    entered.notified().await;
+
+                    // Unknown run_id is rejected.
+                    let unknown_err = steer_tool
+                        .call(
+                            json!({ "run_id": "nonexistent", "message": "hi" }),
+                            ctx.clone(),
+                        )
+                        .await
+                        .expect_err("unknown run must error");
+                    match unknown_err {
+                        ToolError::Output(out) => {
+                            assert_eq!(
+                                out.structured.unwrap()["error_code"],
+                                "unknown_run"
+                            );
+                        }
+                        other => panic!("unexpected error: {other:?}"),
+                    }
+
+                    // Cross-parent call is rejected.
+                    let cross_err = steer_tool
+                        .call(
+                            json!({ "run_id": child_id, "message": "hijack" }),
+                            ctx_for("other-parent"),
+                        )
+                        .await
+                        .expect_err("cross-parent steer must error");
+                    match cross_err {
+                        ToolError::Output(out) => {
+                            assert_eq!(
+                                out.structured.unwrap()["error_code"],
+                                "not_owner"
+                            );
+                        }
+                        other => panic!("unexpected error: {other:?}"),
+                    }
+
+                    // Owning parent steers running child.
+                    let ok = steer_tool
+                        .call(
+                            json!({
+                                "run_id": child_id,
+                                "message": "pivot to edge cases"
+                            }),
+                            ctx.clone(),
+                        )
+                        .await?
+                        .structured
+                        .unwrap();
+                    assert_eq!(ok["steered"], true);
+
+                    // Release the gate and wait for child to finish.
+                    release.notify_one();
+                    let ending =
+                        agents.ended(&child_run).await.expect("child settles");
+                    assert!(matches!(ending, Ending::Kept { .. }));
+
+                    // Steering after finish errors and hints `resume_subagent`.
+                    let finished_err = steer_tool
+                        .call(
+                            json!({ "run_id": child_id, "message": "too late" }),
+                            ctx,
+                        )
+                        .await
+                        .expect_err("finished child must reject steer");
+                    assert!(
+                        finished_err.to_string().contains("resume_subagent"),
+                        "should hint resume_subagent: {finished_err}"
+                    );
+                    match finished_err {
+                        ToolError::Output(out) => {
+                            assert_eq!(
+                                out.structured.unwrap()["error_code"],
+                                "already_finished"
+                            );
+                        }
+                        other => panic!("unexpected error: {other:?}"),
+                    }
+
+                    Ok(ToolOutput::text("done"))
+                })
+            }),
+        };
+
+        let parent_llm = MockLlm::new(vec![
+            MockReply::ToolCall {
+                id: "tc-drive".into(),
+                name: "drive".into(),
+                args: json!({}),
+            },
+            MockReply::Text("parent done".into()),
+        ]);
+        let parent = Agent::new(parent_llm).model("test-model").tool(drive);
+        parent
+            .start("run test", &store)
+            .outcome()
+            .await
+            .expect("parent completes");
+
+        let seen = child_seen.lock().expect("not poisoned");
+        assert_eq!(seen.len(), 2, "child should have 2 LLM turns");
+        let turn2_users = user_messages_in(&seen[1]);
+        assert!(
+            turn2_users
+                .iter()
+                .any(|m| m.contains("pivot to edge cases")),
+            "steering message must arrive in child's transcript: {turn2_users:?}"
+        );
+    }
+
+    #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test is a synchronous entry point (ADR 0028)"
+    )]
+    async fn resume_subagent_continues_completed_child_and_enforces_ownership_and_state()
+     {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let agents = SubAgents::default();
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+
+        let child_llm = MockLlm::new(vec![
+            // First run: pause on gate, then answer.
+            MockReply::ToolCall {
+                id: "tc-gate-1".into(),
+                name: "gate".into(),
+                args: json!({}),
+            },
+            MockReply::Text("first pass complete".into()),
+            // Resumed run: answer follow-up.
+            MockReply::Text("second pass complete".into()),
+        ]);
+        let child_seen = child_llm.seen.clone();
+        let workspaces_seen: Arc<Mutex<Vec<String>>> = Arc::default();
+
+        let entered_for_child = entered.clone();
+        let release_for_child = release.clone();
+        let ws_seen_for_child = workspaces_seen.clone();
+        let child_factory: ChildAgent = Arc::new(move |ws, _model| {
+            ws_seen_for_child
+                .lock()
+                .expect("not poisoned")
+                .push(ws.name().to_owned());
+            let llm = child_llm.clone();
+            let entered = entered_for_child.clone();
+            let release = release_for_child.clone();
+            Box::pin(async move {
+                Ok(Agent::new(llm).model("test-model").tool(GateTool {
+                    entered,
+                    release,
+                    parameters: json!({
+                        "type": "object",
+                        "properties": {},
+                        "additionalProperties": false
+                    }),
+                }))
+            })
+        });
+
+        let notes = SpawnNotes {
+            commit_first: "commit".into(),
+            kept: "kept".into(),
+        };
+        let spawn_factory = child_factory.clone();
+        let spawn_tool = Arc::new(Spawn::new(
+            FakeWorkspace::new("parent-ws"),
+            agents.clone(),
+            &notes,
+            &[],
+            move |ws, m| spawn_factory(ws, m),
+        ));
+        let resume_factory = child_factory.clone();
+        let resume_tool =
+            Arc::new(ResumeSubAgent::new(agents.clone(), move |ws, m| {
+                resume_factory(ws, m)
+            }));
+
+        let drive_agents = agents.clone();
+        let drive = DriveSubAgentsTool {
+            parameters: json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }),
+            action: Arc::new(move |ctx| {
+                let spawn_tool = spawn_tool.clone();
+                let resume_tool = resume_tool.clone();
+                let agents = drive_agents.clone();
+                let entered = entered.clone();
+                let release = release.clone();
+                Box::pin(async move {
+                    let spawned = spawn_tool
+                        .call(
+                            json!({
+                                "task": "implement feature alpha",
+                                "fresh": true,
+                                "land": false,
+                            }),
+                            ctx.clone(),
+                        )
+                        .await?
+                        .structured
+                        .unwrap();
+                    let child_id =
+                        spawned["run_id"].as_str().unwrap().to_owned();
+                    let child_run = RunId(child_id.as_str().into());
+
+                    // Wait until child is running inside GateTool.
+                    entered.notified().await;
+
+                    // Resuming a still-running child errors and hints `steer_subagent`.
+                    let running_err = resume_tool
+                        .call(
+                            json!({
+                                "run_id": child_id,
+                                "message": "not yet"
+                            }),
+                            ctx.clone(),
+                        )
+                        .await
+                        .expect_err("resuming running child must error");
+                    assert!(
+                        running_err.to_string().contains("steer_subagent"),
+                        "should hint steer_subagent: {running_err}"
+                    );
+                    match running_err {
+                        ToolError::Output(out) => {
+                            assert_eq!(
+                                out.structured.unwrap()["error_code"],
+                                "still_running"
+                            );
+                        }
+                        other => panic!("unexpected error: {other:?}"),
+                    }
+
+                    // Release gate and wait for child to finish.
+                    release.notify_one();
+                    let first_ending = agents
+                        .ended(&child_run)
+                        .await
+                        .expect("first run settles");
+                    assert!(
+                        matches!(
+                            &first_ending,
+                            Ending::Kept { text, .. } if text == "first pass complete"
+                        ),
+                        "unexpected first ending: {first_ending:?}"
+                    );
+
+                    // Unknown run_id is rejected.
+                    let unknown_err = resume_tool
+                        .call(
+                            json!({
+                                "run_id": "missing-child",
+                                "message": "continue"
+                            }),
+                            ctx.clone(),
+                        )
+                        .await
+                        .expect_err("unknown child must error");
+                    match unknown_err {
+                        ToolError::Output(out) => {
+                            assert_eq!(
+                                out.structured.unwrap()["error_code"],
+                                "unknown_run"
+                            );
+                        }
+                        other => panic!("unexpected error: {other:?}"),
+                    }
+
+                    // Cross-parent resume is rejected.
+                    let cross_err = resume_tool
+                        .call(
+                            json!({
+                                "run_id": child_id,
+                                "message": "hijack"
+                            }),
+                            ctx_for("other-parent"),
+                        )
+                        .await
+                        .expect_err("cross-parent resume must error");
+                    match cross_err {
+                        ToolError::Output(out) => {
+                            assert_eq!(
+                                out.structured.unwrap()["error_code"],
+                                "not_owner"
+                            );
+                        }
+                        other => panic!("unexpected error: {other:?}"),
+                    }
+
+                    // Owning parent resumes completed child on same run_id.
+                    let resumed = resume_tool
+                        .call(
+                            json!({
+                                "run_id": child_id,
+                                "message": "now add error handling"
+                            }),
+                            ctx,
+                        )
+                        .await?
+                        .structured
+                        .unwrap();
+                    assert_eq!(resumed["resumed"], true);
+                    assert_eq!(resumed["run_id"], child_id);
+                    assert_eq!(resumed["land"], false);
+
+                    let second_ending = agents
+                        .ended(&child_run)
+                        .await
+                        .expect("resumed run settles");
+                    assert!(
+                        matches!(
+                            &second_ending,
+                            Ending::Kept { text, .. } if text == "second pass complete"
+                        ),
+                        "unexpected second ending: {second_ending:?}"
+                    );
+
+                    Ok(ToolOutput::text("done"))
+                })
+            }),
+        };
+
+        let parent_llm = MockLlm::new(vec![
+            MockReply::ToolCall {
+                id: "tc-drive".into(),
+                name: "drive".into(),
+                args: json!({}),
+            },
+            MockReply::Text("parent done".into()),
+        ]);
+        let parent = Agent::new(parent_llm).model("test-model").tool(drive);
+        parent
+            .start("run resume test", &store)
+            .outcome()
+            .await
+            .expect("parent completes");
+
+        // Workspace was reused (not forked anew).
+        let ws_seen = workspaces_seen.lock().expect("not poisoned");
+        assert_eq!(ws_seen.len(), 2);
+        assert_eq!(
+            ws_seen[0], ws_seen[1],
+            "resumed child must reuse workspace"
+        );
+
+        // Resumed turn sees both the original task and the follow-up prompt.
+        let seen = child_seen.lock().expect("not poisoned");
+        assert_eq!(
+            seen.len(),
+            3,
+            "child should have 2 initial + 1 resumed turn"
+        );
+        let resumed_users = user_messages_in(&seen[2]);
+        assert!(
+            resumed_users
+                .iter()
+                .any(|m| m.contains("implement feature alpha")),
+            "resumed transcript must keep original task: {resumed_users:?}"
+        );
+        assert!(
+            resumed_users
+                .iter()
+                .any(|m| m.contains("now add error handling")),
+            "resumed transcript must include follow-up message: {resumed_users:?}"
+        );
     }
 }

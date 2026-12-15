@@ -19,6 +19,8 @@ tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
 uuid.workspace = true
 
 [dev-dependencies]
+anyhow.workspace = true
 hegeltest.workspace = true
+heiko-store-sqlite.workspace = true
 heiko-testing.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "macros", "test-util"] }

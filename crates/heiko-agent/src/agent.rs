@@ -1015,6 +1015,31 @@ impl SubAgent {
         Ok(self.agent.launch(launch, Prompt::new(input), &scope.store))
     }
 
+    /// Resumes an existing finished sub-agent `run` on `input`, outliving
+    /// the call just like [`Self::spawn`]: it reopens `run` in the calling
+    /// run's store on its existing transcript, keeps its own events and
+    /// cancel token, and tags emitted events with the calling run as parent.
+    pub fn resume(
+        &self,
+        run: &RunId,
+        input: impl Into<String>,
+        ctx: &ToolCtx,
+    ) -> Result<Run, SubAgentError> {
+        let Some(scope) = &ctx.scope else {
+            return Err(SubAgentError::NotInRun);
+        };
+        let launch = Launch {
+            start: Start::Resume(run.clone()),
+            parent: Some(ctx.run.clone()),
+            workflow: scope.workflow.clone(),
+            cancel: CancellationToken::new(),
+            text_format: None,
+            events: Events::Own,
+            call: Some(scope.call.clone()),
+        };
+        Ok(self.agent.launch(launch, Prompt::new(input), &scope.store))
+    }
+
     /// Runs the child to its end, and answers with its last text.
     async fn ask(
         &self,

@@ -35,13 +35,17 @@ use heiko_ai::{message::Message, model::find};
 use heiko_store::{Entry, RunKind, Status, Store, TurnUsage};
 use heiko_sub_agents::{
     AwaitSubAgents,
+    ChildAgent,
     ChildModel,
     IntercomTool,
     PollSubAgents,
     RefusingAwaitSubAgents,
     RefusingIntercom,
     RefusingNestedSubAgentTool,
+    RefusingResumeSubagent,
     RefusingSpawn,
+    RefusingSteerSubagent,
+    ResumeSubAgent,
     Spawn,
     SteerSubAgent,
     StopSubAgent,
@@ -1504,56 +1508,66 @@ impl Host {
         let child_policy = sub_policy.clone();
         let child_project_note = entering::project_note(&repos);
         let parent_workspace_dir = workspace.dir();
+        let child_agent: ChildAgent = Arc::new(move |child, asked| {
+            let choice = match child_choice(&offered, &caller, asked) {
+                Ok(choice) => choice,
+                Err(error) => {
+                    return Box::pin(std::future::ready(Err(error)));
+                }
+            };
+            let agent = for_model(&choice, child.as_ref(), None)
+                .crew_mirror_dir(parent_workspace_dir.clone())
+                .tool(RefusingSpawn::with_policy(
+                    &child_notes,
+                    &refused,
+                    &child_policy,
+                ))
+                .tool(RefusingAwaitSubAgents::with_policy(&child_policy))
+                .tool(RefusingNestedSubAgentTool::poll(&child_policy))
+                .tool(RefusingSteerSubagent::with_policy(&child_policy))
+                .tool(RefusingNestedSubAgentTool::stop(&child_policy))
+                .tool(RefusingResumeSubagent::with_policy(&child_policy))
+                .tool(IntercomTool::new(
+                    child_agents.clone(),
+                    child_intercom.clone(),
+                ));
+            // A sub-agent is not woken: it ends and lands.
+            let services = child_services(child.as_ref(), None, None);
+            let registered = registered_for_spawn.clone();
+            let child_project_note = child_project_note.clone();
+            Box::pin(async move {
+                let kind = heiko_ui_plugin::RunKind::SubAgent;
+                let built = async {
+                    let run = registered.run(kind, &choice, services, &[]);
+                    let agent = registered
+                        .on_workspace(agent, child.as_ref(), &run)
+                        .await?;
+                    let agent = registered.with_context(agent, kind, None);
+                    let agent = match child_project_note {
+                        Some(note) => {
+                            agent.plugin(instructions::ExtraInstructions(note))
+                        }
+                        None => agent,
+                    };
+                    registered.agent_plugins(agent, &run).await
+                };
+                built.await.map_err(|error| format!("{error:#}").into())
+            })
+        });
+        let spawn_child = child_agent.clone();
         let spawn = Spawn::with_policy(
             workspace.clone(),
             agents.clone(),
             &notes,
             &models,
             &sub_policy,
-            move |child, asked| {
-                let choice = match child_choice(&offered, &caller, asked) {
-                    Ok(choice) => choice,
-                    Err(error) => {
-                        return Box::pin(std::future::ready(Err(error)));
-                    }
-                };
-                let agent = for_model(&choice, child.as_ref(), None)
-                    .crew_mirror_dir(parent_workspace_dir.clone())
-                    .tool(RefusingSpawn::with_policy(
-                        &child_notes,
-                        &refused,
-                        &child_policy,
-                    ))
-                    .tool(RefusingAwaitSubAgents::with_policy(&child_policy))
-                    .tool(RefusingNestedSubAgentTool::poll(&child_policy))
-                    .tool(RefusingNestedSubAgentTool::steer(&child_policy))
-                    .tool(RefusingNestedSubAgentTool::stop(&child_policy))
-                    .tool(IntercomTool::new(
-                        child_agents.clone(),
-                        child_intercom.clone(),
-                    ));
-                // A sub-agent is not woken: it ends and lands.
-                let services = child_services(child.as_ref(), None, None);
-                let registered = registered_for_spawn.clone();
-                let child_project_note = child_project_note.clone();
-                Box::pin(async move {
-                    let kind = heiko_ui_plugin::RunKind::SubAgent;
-                    let built = async {
-                        let run = registered.run(kind, &choice, services, &[]);
-                        let agent = registered
-                            .on_workspace(agent, child.as_ref(), &run)
-                            .await?;
-                        let agent = registered.with_context(agent, kind, None);
-                        let agent = match child_project_note {
-                            Some(note) => agent
-                                .plugin(instructions::ExtraInstructions(note)),
-                            None => agent,
-                        };
-                        registered.agent_plugins(agent, &run).await
-                    };
-                    built.await.map_err(|error| format!("{error:#}").into())
-                })
-            },
+            move |child, asked| spawn_child(child, asked),
+        );
+        let resume_child = child_agent;
+        let resume = ResumeSubAgent::with_policy(
+            agents.clone(),
+            &sub_policy,
+            move |child, asked| resume_child(child, asked),
         );
         let agent = agent
             .tool(spawn)
@@ -1561,6 +1575,7 @@ impl Host {
             .tool(PollSubAgents::new(agents.clone()))
             .tool(SteerSubAgent::new(agents.clone()))
             .tool(StopSubAgent::new(agents))
+            .tool(resume)
             .tool(RefusingIntercom::new());
         // heiko's turn resolving a landing's conflicts stops only once
         // they are resolved, or after one more try (ADR 0024).

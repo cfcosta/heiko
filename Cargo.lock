@@ -3822,11 +3822,13 @@ dependencies = [
 name = "heiko-sub-agents"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "async-trait",
  "futures-util",
  "hegeltest",
  "heiko-agent",
  "heiko-ai",
+ "heiko-store-sqlite",
  "heiko-testing",
  "heiko-ui-plugin",
  "serde_json",
