@@ -29,6 +29,10 @@ pub trait ClientSlice: 'static {
     /// Luau type definitions emitted before `Window` / `Navigation`.
     /// Leave empty if the slice's types are still inline in `CLIENT`.
     const LUAU_TYPES: &'static str = "";
+    /// Whether `heiko-plugin` should auto-emit `Window` / `Navigation`
+    /// declarations for this slice. False for slices whose declarations
+    /// remain inline in `client_types::CLIENT`.
+    const EMIT_IN_CLIENT: bool = true;
 
     type View: Serialize + DeserializeOwned + Clone + Send + Sync + 'static;
     type Action: DeserializeOwned
@@ -63,15 +67,22 @@ macro_rules! define_client_slice {
         $module:ident,
         $key_prefix:literal,
         $unavailable:literal
+        $(, prop = $prop:literal)?
+        $(, nav = $nav:literal)?
+        $(, view = $view_ident:ident)?
         $(, view_type = $view_type:literal)?
         $(, action_type = $action_type:literal)?
         $(, luau_types = $luau_types:expr)?
+        $(, emit_in_client = $emit_in_client:expr)?
         $(,)?
     ) => {
         pub struct $name;
 
         impl ClientSlice for $name {
-            const PROP: &'static str = stringify!($module);
+            const PROP: &'static str =
+                define_client_slice!(@or stringify!($module) $(, $prop)?);
+            const NAV: &'static str =
+                define_client_slice!(@or Self::PROP $(, $nav)?);
             const KEY_PREFIX: &'static str = $key_prefix;
             const VIEW_TYPE: &'static str =
                 define_client_slice!(@or stringify!($name) $(, $view_type)?);
@@ -82,8 +93,12 @@ macro_rules! define_client_slice {
             const LUAU_TYPES: &'static str = define_client_slice!(
                 @or crate::$module::LUAU_TYPES $(, $luau_types)?
             );
+            const EMIT_IN_CLIENT: bool =
+                define_client_slice!(@or true $(, $emit_in_client)?);
 
-            type View = crate::$module::View;
+            type View = define_client_slice!(
+                @view_ty $module $(, $view_ident)?
+            );
             type Action = crate::$module::Action;
             type Binding = crate::$module::Binding;
 
@@ -108,6 +123,12 @@ macro_rules! define_client_slice {
     };
     (@or $default:expr, $override:expr) => {
         $override
+    };
+    (@view_ty $module:ident) => {
+        crate::$module::View
+    };
+    (@view_ty $module:ident, $view_ident:ident) => {
+        crate::$module::$view_ident
     };
 }
 
@@ -188,4 +209,17 @@ client_slices! {
     VcsCards(vcs_cards, "vcs-cards", "this VCS card action is unavailable"),
     VcsLanded(vcs_landed, "vcs-landed", "this VCS landed changes action is unavailable"),
     CodemodeCard(codemode_card, "codemode-card", "this Codemode card action is unavailable"),
+    RepositoryAdd(repository_add, "repository-add", "this repository add action is unavailable", luau_types = "", emit_in_client = false),
+    RepositoryRows(repository_rows, "repository-rows", "this repository action is unavailable", luau_types = "", emit_in_client = false),
+    InboxList(inbox_list, "inbox", "this Inbox action is unavailable", prop = "inbox", nav = "inbox", luau_types = "", emit_in_client = false),
+    InboxPreview(inbox_preview, "inbox-preview", "this Inbox preview action is unavailable", luau_types = "", emit_in_client = false),
+    RunHeader(run_header, "run-header", "this run header action is unavailable", prop = "run_chrome", nav = "run_header", view = Chrome, luau_types = "", emit_in_client = false),
+    TranscriptPage(transcript_page, "transcript-page", "this transcript page action is unavailable", view = Page, luau_types = "", emit_in_client = false),
+    Inspector(inspector, "inspector", "this inspector action is unavailable", luau_types = "", emit_in_client = false),
+    Setup(setup, "setup", "this setup action is unavailable", luau_types = "", emit_in_client = false),
+    SetupRepos(setup_repos, "setup-repos", "this repository picker action is unavailable", luau_types = "", emit_in_client = false),
+    SetupReady(setup_ready, "setup-ready", "this first task action is unavailable", luau_types = "", emit_in_client = false),
+    AgentForm(agent_form, "agent-form", "this Agent form action is unavailable", luau_types = "", emit_in_client = false),
+    IssueForm(issue_form, "issue-form", "this issue editor action is unavailable", luau_types = "", emit_in_client = false),
+    PluginDirectory(plugin_directory, "plugin-directory", "this plugin directory action is unavailable", luau_types = "", emit_in_client = false),
 }

@@ -566,27 +566,32 @@ fn client(pins: std::collections::BTreeMap<&str, &PublicPin>) -> String {
     let mut slice_types = String::new();
     macro_rules! emit_client_slice {
         ($slice:ty) => {
-            if !<$slice as heiko_ui_client::slice::ClientSlice>::LUAU_TYPES
-                .is_empty()
+            if !<$slice as heiko_ui_client::slice::ClientSlice>::EMIT_IN_CLIENT
             {
-                slice_types.push_str(
-                    <$slice as heiko_ui_client::slice::ClientSlice>::LUAU_TYPES,
-                );
+                // Window/Navigation declarations remain inline in CLIENT.
+            } else {
+                if !<$slice as heiko_ui_client::slice::ClientSlice>::LUAU_TYPES
+                    .is_empty()
+                {
+                    slice_types.push_str(
+                        <$slice as heiko_ui_client::slice::ClientSlice>::LUAU_TYPES,
+                    );
+                }
+                writeln!(
+                    window_fields,
+                    "    read {}: {}?,",
+                    <$slice as heiko_ui_client::slice::ClientSlice>::PROP,
+                    <$slice as heiko_ui_client::slice::ClientSlice>::VIEW_TYPE,
+                )
+                .unwrap();
+                writeln!(
+                    nav_methods,
+                    "    read {}: ({}) -> Action,",
+                    <$slice as heiko_ui_client::slice::ClientSlice>::NAV,
+                    <$slice as heiko_ui_client::slice::ClientSlice>::ACTION_TYPE,
+                )
+                .unwrap();
             }
-            writeln!(
-                window_fields,
-                "    read {}: {}?,",
-                <$slice as heiko_ui_client::slice::ClientSlice>::PROP,
-                <$slice as heiko_ui_client::slice::ClientSlice>::VIEW_TYPE,
-            )
-            .unwrap();
-            writeln!(
-                nav_methods,
-                "    read {}: ({}) -> Action,",
-                <$slice as heiko_ui_client::slice::ClientSlice>::NAV,
-                <$slice as heiko_ui_client::slice::ClientSlice>::ACTION_TYPE,
-            )
-            .unwrap();
         };
     }
     heiko_ui_client::for_each_client_slice!(emit_client_slice);

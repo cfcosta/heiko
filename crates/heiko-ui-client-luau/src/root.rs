@@ -815,115 +815,6 @@ fn bind_slice<S: heiko_ui_client::slice::ClientSlice>(
     )
 }
 
-macro_rules! for_each_manual_prop_action {
-    ($cb:ident) => {
-        $cb!(
-            "repository_add",
-            "repository_add",
-            "repository-add",
-            "this repository add action is unavailable",
-            heiko_ui_client::repository_add::View,
-            Effect::RepositoryAdd
-        );
-        $cb!(
-            "repository_rows",
-            "repository_rows",
-            "repository-rows",
-            "this repository action is unavailable",
-            heiko_ui_client::repository_rows::View,
-            Effect::RepositoryRows
-        );
-        $cb!(
-            "inbox",
-            "inbox",
-            "inbox",
-            "this Inbox action is unavailable",
-            heiko_ui_client::inbox_list::View,
-            Effect::InboxList
-        );
-        $cb!(
-            "inbox_preview",
-            "inbox_preview",
-            "inbox-preview",
-            "this Inbox preview action is unavailable",
-            heiko_ui_client::inbox_preview::View,
-            Effect::InboxPreview
-        );
-        $cb!(
-            "run_chrome",
-            "run_header",
-            "run-header",
-            "this run header action is unavailable",
-            heiko_ui_client::run_header::Chrome,
-            Effect::RunHeader
-        );
-        $cb!(
-            "transcript_page",
-            "transcript_page",
-            "transcript-page",
-            "this transcript page action is unavailable",
-            heiko_ui_client::transcript_page::Page,
-            Effect::TranscriptPage
-        );
-        $cb!(
-            "inspector",
-            "inspector",
-            "inspector",
-            "this inspector action is unavailable",
-            heiko_ui_client::inspector::View,
-            Effect::Inspector
-        );
-        $cb!(
-            "setup",
-            "setup",
-            "setup",
-            "this setup action is unavailable",
-            heiko_ui_client::setup::View,
-            Effect::Setup
-        );
-        $cb!(
-            "setup_repos",
-            "setup_repos",
-            "setup-repos",
-            "this repository picker action is unavailable",
-            heiko_ui_client::setup_repos::View,
-            Effect::SetupRepos
-        );
-        $cb!(
-            "setup_ready",
-            "setup_ready",
-            "setup-ready",
-            "this first task action is unavailable",
-            heiko_ui_client::setup_ready::View,
-            Effect::SetupReady
-        );
-        $cb!(
-            "agent_form",
-            "agent_form",
-            "agent-form",
-            "this Agent form action is unavailable",
-            heiko_ui_client::agent_form::View,
-            Effect::AgentForm
-        );
-        $cb!(
-            "issue_form",
-            "issue_form",
-            "issue-form",
-            "this issue editor action is unavailable",
-            heiko_ui_client::issue_form::View,
-            Effect::IssueForm
-        );
-        $cb!(
-            "plugin_directory",
-            "plugin_directory",
-            "plugin-directory",
-            "this plugin directory action is unavailable",
-            heiko_ui_client::plugin_directory::View,
-            Effect::PluginDirectory
-        );
-    };
-}
-
 fn absent_nav_unavailable(name: &str) -> Option<&'static str> {
     macro_rules! check_registered_slice {
         ($slice:ty) => {
@@ -935,15 +826,6 @@ fn absent_nav_unavailable(name: &str) -> Option<&'static str> {
         };
     }
     heiko_ui_client::for_each_client_slice!(check_registered_slice);
-
-    macro_rules! check_manual_prop_action {
-        ($prop:expr, $nav:expr, $prefix:expr, $err:expr, $view_ty:ty, $effect:path) => {
-            if name == $nav {
-                return Some($err);
-            }
-        };
-    }
-    for_each_manual_prop_action!(check_manual_prop_action);
 
     match name {
         "workspace_repository" => {
@@ -1126,27 +1008,6 @@ fn navigation(
             Some((key, Effect::DesktopWorkspaceTerminal(binding)))
         },
     )?;
-
-    macro_rules! bind_prop_action {
-        ($prop:expr, $nav:expr, $prefix:expr, $err:expr, $view_ty:ty, $effect:path) => {
-            bind_view_action::<$view_ty, _>(
-                lua,
-                &nav,
-                frame,
-                parse_view_prop(view, $prop)?,
-                $nav,
-                $err,
-                |view, action| {
-                    let binding = view.bind(action)?;
-                    Some((
-                        format!("{}:{:?}", $prefix, binding.action),
-                        $effect(binding),
-                    ))
-                },
-            )?;
-        };
-    }
-    for_each_manual_prop_action!(bind_prop_action);
 
     if let Some(secret) = secret {
         let current = frame.clone();
