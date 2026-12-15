@@ -1,5 +1,5 @@
 //! What a plugin reaches on the machine that runs agents: the run it is
-//! built for ([`RunCtx`]), and the host's services ([`HostCx`]).
+//! built for ([`RunCtx`]), and the host's services ([`ScopedHostCx`]).
 
 use std::{
     path::{Path, PathBuf},
@@ -492,21 +492,21 @@ impl std::fmt::Debug for TurnHooks {
 
 /// The person's home directory, where the paths a plugin says it reads
 /// start (`~/.claude`, [`crate::Manifest::reads`]). A host service
-/// ([`HostCx::home`]): the app gives the real one; a host without it,
+/// ([`ScopedHostCx::home`]): the app gives the real one; a host without it,
 /// such as a test's, gives a plugin no home to read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HomeDir(pub PathBuf);
 
 /// The runs heiko found cut off as it started this time, by id: the last
 /// heiko closed while they ran, and none of them runs again by itself. A
-/// kernel value ([`HostCx::interrupted`]): what a plugin that holds
+/// kernel value ([`ScopedHostCx::interrupted`]): what a plugin that holds
 /// something for a run, such as a claim, lets go of.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Interrupted(pub Vec<String>);
 
 /// heiko's configuration directory, `~/.config/heiko`: files the user
 /// writes by hand, such as heiko-mcp's `mcp.json`. A host service
-/// ([`HostCx::config_dir`]).
+/// ([`ScopedHostCx::config_dir`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigDir(pub PathBuf);
 
@@ -524,7 +524,7 @@ type SaveSettings = Arc<
 
 /// The plugins' saved settings, as the host keeps them: what a plugin's
 /// host half reads and saves its own settings through, when an action
-/// changes them ([`HostCx::settings`], [`HostCx::save_settings`]). A
+/// changes them ([`ScopedHostCx::settings`], [`ScopedHostCx::save_settings`]). A
 /// host service.
 #[derive(Clone)]
 pub struct SavedSettings {
@@ -908,7 +908,7 @@ pub struct CreatedRepo {
 /// The host's conversations, which a plugin's host half may drive: an
 /// agent's repository and the chat it talks in, a conversation that
 /// never ends (ADR 0037), and any chat a plugin wakes later (ADR 0039). The host
-/// puts it in [`HostCx::services`] as an `Arc<dyn Conversations>`.
+/// puts it in [`ScopedHostCx::services`] as an `Arc<dyn Conversations>`.
 pub trait Conversations: Send + Sync {
     /// Makes the repository `name` of `kind`, one of those a plugin
     /// keeps one per folder ([`crate::kinds::KindList::Each`]), and lists
@@ -1031,7 +1031,7 @@ pub trait ToolSource: Send + Sync {
 }
 
 /// The tools a host half may call outside any run, from the plugins
-/// that offer them. The host puts one in [`HostCx::services`]; clones
+/// that offer them. The host puts one in [`ScopedHostCx::services`]; clones
 /// share it.
 #[derive(Clone, Default)]
 pub struct OutsideTools(Arc<std::sync::Mutex<Vec<Arc<dyn ToolSource>>>>);
@@ -1079,7 +1079,7 @@ pub trait UnattendedSource: Send + Sync {
 }
 
 /// The repositories no person attends, from the plugins that keep them.
-/// The host puts one in [`HostCx::services`]; clones share it.
+/// The host puts one in [`ScopedHostCx::services`]; clones share it.
 #[derive(Clone, Default)]
 pub struct Unattended(Arc<std::sync::Mutex<Vec<Arc<dyn UnattendedSource>>>>);
 
@@ -1197,7 +1197,7 @@ pub trait ResourceSource: Send + Sync {
 
 /// The MCP resources a host half may read and watch outside any run,
 /// from the plugins that offer them. The host puts one in
-/// [`HostCx::services`]; clones share it.
+/// [`ScopedHostCx::services`]; clones share it.
 #[derive(Clone, Default)]
 pub struct OutsideResources(
     Arc<std::sync::Mutex<Vec<Arc<dyn ResourceSource>>>>,
@@ -1276,9 +1276,10 @@ impl std::fmt::Debug for OutsideTools {
     }
 }
 
-/// The host's services, the only part of the host a plugin reaches.
+/// The host's services before entering a plugin: only the host holds one,
+/// and scopes it to one plugin at a time via [`Self::scoped`].
 #[derive(Clone)]
-pub struct HostCx {
+pub struct UnscopedHostCx {
     pub store: Store,
     /// The host's runtime, to spawn background work on. Nothing blocks
     /// on it (ADR 0028).
@@ -1294,7 +1295,7 @@ pub struct HostCx {
     push: Arc<dyn Fn(Push) + Send + Sync>,
 }
 
-impl HostCx {
+impl UnscopedHostCx {
     /// Where the plugin `plugin` keeps its own files, such as its
     /// database: a directory of its own under heiko's.
     pub fn plugin_dir(&self, plugin: &str) -> PathBuf {
@@ -1321,6 +1322,79 @@ impl HostCx {
             projects,
             push,
         }
+    }
+
+    /// The project with the id `id`.
+    pub fn project(&self, id: &str) -> Option<&ProjectCtx> {
+        self.projects.iter().find(|project| project.id.0 == id)
+    }
+
+    /// The repository listed as `name`.
+    pub fn repo(&self, name: &str) -> Option<&RepoCtx> {
+        self.repos.iter().find(|repo| repo.name == name)
+    }
+
+    /// The host's conversations, when it lets a host half drive them
+    /// (ADR 0037).
+    pub fn conversations(&self) -> Option<Arc<dyn Conversations>> {
+        self.services.get::<Arc<dyn Conversations>>().cloned()
+    }
+
+    /// Scopes this host context to `plugin`, exposing only the services
+    /// `names` it declared ([`Services::scoped`]).
+    pub fn scoped(
+        &self,
+        plugin: &'static str,
+        names: &[String],
+    ) -> ScopedHostCx {
+        ScopedHostCx {
+            plugin,
+            store: self.store.clone(),
+            runtime: self.runtime.clone(),
+            services: self.services.scoped(plugin, names),
+            dir: self.dir.clone(),
+            repos: self.repos.clone(),
+            projects: self.projects.clone(),
+            push: Arc::clone(&self.push),
+        }
+    }
+}
+
+/// The host's services, scoped to a single plugin: the only part of the
+/// host a plugin reaches.
+///
+/// Built exclusively via [`UnscopedHostCx::scoped`]; a plugin cannot
+/// re-scope it to another plugin, and [`Self::publish`] /
+/// [`Self::save_settings`] / [`Self::save_settings_in`] always act on
+/// behalf of the owning plugin.
+#[derive(Clone)]
+pub struct ScopedHostCx {
+    plugin: &'static str,
+    pub store: Store,
+    /// The host's runtime, to spawn background work on. Nothing blocks
+    /// on it (ADR 0028).
+    pub runtime: tokio::runtime::Handle,
+    /// Host-wide services, scoped to this plugin's declared names.
+    pub services: Services,
+    /// heiko's directory for data shared by every repository.
+    pub dir: PathBuf,
+    /// The repositories the host lists, of every project.
+    pub repos: Vec<RepoCtx>,
+    /// The projects the host lists, each with its repositories.
+    pub projects: Vec<ProjectCtx>,
+    push: Arc<dyn Fn(Push) + Send + Sync>,
+}
+
+impl ScopedHostCx {
+    /// The plugin this context is scoped to.
+    pub fn plugin(&self) -> &'static str {
+        self.plugin
+    }
+
+    /// Where the plugin `plugin` keeps its own files, such as its
+    /// database: a directory of its own under heiko's.
+    pub fn plugin_dir(&self, plugin: &str) -> PathBuf {
+        self.dir.join("plugins").join(plugin)
     }
 
     /// The project with the id `id`.
@@ -1397,20 +1471,13 @@ impl HostCx {
     /// Stores `body` as this plugin's record with `run`, and hands it to
     /// the interface, which folds it as if the run had published it: an
     /// interface's own change to a plugin's state (pause a goal).
-    ///
-    /// Uses the owning plugin stamped by [`HostCx::scoped`], so a plugin
-    /// cannot forge another plugin's records. Fails on an unscoped
-    /// [`HostCx`].
     pub async fn publish(
         &self,
         run: &RunId,
         body: &Value,
     ) -> anyhow::Result<()> {
-        let plugin = self.services.scope_plugin().ok_or_else(|| {
-            anyhow::anyhow!("HostCx::publish requires a plugin-scoped HostCx")
-        })?;
         let entry = Entry::Plugin {
-            plugin: plugin.to_owned(),
+            plugin: self.plugin.to_owned(),
             body: body.to_string(),
         };
         self.store
@@ -1418,19 +1485,10 @@ impl HostCx {
             .await?;
         (self.push)(Push::Record {
             run: run.clone(),
-            plugin: plugin.to_owned(),
+            plugin: self.plugin.to_owned(),
             body: body.clone(),
         });
         Ok(())
-    }
-
-    /// These services as `plugin`, which declared the services `names`,
-    /// is given them ([`Services::scoped`]).
-    pub fn scoped(&self, plugin: &'static str, names: &[String]) -> Self {
-        Self {
-            services: self.services.scoped(plugin, names),
-            ..self.clone()
-        }
     }
 
     /// The runs heiko found cut off as it started.
@@ -1478,47 +1536,38 @@ impl HostCx {
             .unwrap_or_default()
     }
 
-    /// Saves `settings` as `plugin`'s, as its page would, and asks the
+    /// Saves `settings` for this plugin, as its page would, and asks the
     /// interface to draw the catalog again, which carries them. Runs
     /// started from now on take them.
     pub async fn save_settings(
         &self,
-        plugin: &str,
         settings: &impl Serialize,
     ) -> anyhow::Result<()> {
-        self.write_settings(plugin, None, settings).await
+        self.write_settings(None, settings).await
     }
 
-    /// Saves `settings` as the repository `repo`'s copy of `plugin`'s
-    /// (ADR 0029), and asks the interface to draw the catalog again.
+    /// Saves `settings` as the repository `repo`'s copy of this plugin's
+    /// settings (ADR 0029), and asks the interface to draw the catalog
+    /// again.
     pub async fn save_settings_in(
         &self,
-        plugin: &str,
         repo: &str,
         settings: &impl Serialize,
     ) -> anyhow::Result<()> {
-        self.write_settings(plugin, Some(repo), settings).await
+        self.write_settings(Some(repo), settings).await
     }
 
     async fn write_settings(
         &self,
-        plugin: &str,
         repo: Option<&str>,
         settings: &impl Serialize,
     ) -> anyhow::Result<()> {
-        if let Some(owner) = self.services.scope_plugin()
-            && owner != plugin
-        {
-            anyhow::bail!(
-                "plugin `{owner}` cannot save settings for `{plugin}`"
-            );
-        }
         let saved = self
             .services
             .get::<SavedSettings>()
             .ok_or_else(|| anyhow::anyhow!("This host saves no settings"))?;
         saved
-            .save(plugin, repo, serde_json::to_value(settings)?)
+            .save(self.plugin, repo, serde_json::to_value(settings)?)
             .await?;
         self.refresh();
         Ok(())
@@ -1574,7 +1623,7 @@ impl HostCx {
     }
 
     /// A lightweight callback that asks the interface to draw the catalog
-    /// again, without holding [`HostCx`] (its store or services) alive.
+    /// again, without holding [`ScopedHostCx`] (its store or services) alive.
     pub fn refresher(&self) -> Arc<dyn Fn() + Send + Sync> {
         let push = self.push.clone();
         Arc::new(move || push(Push::Catalog))
@@ -1703,7 +1752,7 @@ mod tests {
     ) -> (
         tokio::runtime::Runtime,
         Store,
-        HostCx,
+        UnscopedHostCx,
         Arc<Mutex<Vec<Push>>>,
     ) {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -1713,7 +1762,7 @@ mod tests {
         let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
         let pushes: Arc<Mutex<Vec<Push>>> = Arc::default();
         let heard = pushes.clone();
-        let cx = HostCx::new(
+        let cx = UnscopedHostCx::new(
             store.clone(),
             runtime.handle().clone(),
             services,
@@ -1722,25 +1771,6 @@ mod tests {
             Arc::new(move |push| heard.lock().unwrap().push(push)),
         );
         (runtime, store, cx, pushes)
-    }
-
-    fn create_test_run(
-        runtime: &tokio::runtime::Runtime,
-        store: &Store,
-        id: &str,
-    ) -> RunId {
-        let run = RunId(id.into());
-        runtime
-            .block_on(store.create_run(&heiko_store::NewRun {
-                id: &run.0,
-                workflow_id: None,
-                agent: "test",
-                kind: heiko_store::RunKind::Root,
-                model: "test-model",
-                turns: 0,
-            }))
-            .unwrap();
-        run
     }
 
     /// A host half's settings come back as it saved them, by plugin; one
@@ -1756,186 +1786,44 @@ mod tests {
             ))
             .max_size(6),
         );
-        let (_runtime, _, cx, pushes) = test_host(
+        let (_runtime, _, base, pushes) = test_host(
             Services::default()
                 .with(SavedSettings::in_memory())
                 .with(ConfigDir(PathBuf::from("/config/heiko"))),
         );
+        let cx_a = base.scoped("a", &[]);
+        let cx_b = base.scoped("b", &[]);
+        let cx_c = base.scoped("c", &[]);
         let mut expected: [Vec<u32>; 2] = Default::default();
         for (second, value) in &saves {
-            let plugin = if *second { "b" } else { "a" };
-            cx.runtime
-                .block_on(cx.save_settings(plugin, value))
-                .unwrap();
+            let cx = if *second { &cx_b } else { &cx_a };
+            cx.runtime.block_on(cx.save_settings(value)).unwrap();
             expected[usize::from(*second)] = value.clone();
         }
-        assert_eq!(cx.settings::<Vec<u32>>("a"), expected[0]);
-        assert_eq!(cx.settings::<Vec<u32>>("b"), expected[1]);
-        assert_eq!(cx.settings::<Vec<u32>>("c"), Vec::<u32>::new());
+        assert_eq!(cx_a.settings::<Vec<u32>>("a"), expected[0]);
+        assert_eq!(cx_b.settings::<Vec<u32>>("b"), expected[1]);
+        assert_eq!(cx_c.settings::<Vec<u32>>("c"), Vec::<u32>::new());
         // Another shape is the default, not an error.
-        cx.runtime.block_on(cx.save_settings("c", &"text")).unwrap();
-        assert_eq!(cx.settings::<Vec<u32>>("c"), Vec::<u32>::new());
+        cx_c.runtime.block_on(cx_c.save_settings(&"text")).unwrap();
+        assert_eq!(cx_c.settings::<Vec<u32>>("c"), Vec::<u32>::new());
         assert_eq!(pushes.lock().unwrap().len(), saves.len() + 1);
-        assert_eq!(cx.config_dir(), Some(Path::new("/config/heiko")));
+        assert_eq!(cx_a.config_dir(), Some(Path::new("/config/heiko")));
     }
 
     /// A repository's copy of a plugin's settings is its own; one that
     /// keeps none reads the plugin's.
     #[test]
     fn a_repositorys_settings_fall_back_to_the_plugins() {
-        let (runtime, _, cx, _) =
+        let (runtime, _, base, _) =
             test_host(Services::default().with(SavedSettings::in_memory()));
-        runtime.block_on(cx.save_settings("a", &1u32)).unwrap();
-        runtime
-            .block_on(cx.save_settings_in("a", "x", &2u32))
-            .unwrap();
+        let cx = base.scoped("a", &[]);
+        runtime.block_on(cx.save_settings(&1u32)).unwrap();
+        runtime.block_on(cx.save_settings_in("x", &2u32)).unwrap();
         assert_eq!(cx.settings::<u32>("a"), 1);
         assert_eq!(cx.settings_in::<u32>("a", "x"), 2);
         assert_eq!(cx.settings_in::<u32>("a", "y"), 1);
         assert_eq!(cx.settings_in::<u32>("b", "x"), 0);
         assert!(cx.conversations().is_none());
-    }
-
-    #[test]
-    fn publish_enforces_scoped_plugin_ownership_and_rejects_unscoped() {
-        let (runtime, store, unscoped, pushes) = test_host(Services::default());
-        let run = create_test_run(&runtime, &store, "run-1");
-        let body = serde_json::json!({ "kind": "note", "n": 1 });
-
-        // Unscoped context cannot publish records.
-        assert!(runtime.block_on(unscoped.publish(&run, &body)).is_err());
-        assert!(pushes.lock().unwrap().is_empty());
-
-        // Scoped context always tags records with its own plugin name,
-        // even after an attempted re-scope to another plugin.
-        let scoped = unscoped.scoped("heiko-alpha", &[]);
-        let forged = scoped.scoped("heiko-tools", &[]);
-        runtime.block_on(forged.publish(&run, &body)).unwrap();
-
-        let tools_records = runtime
-            .block_on(store.records(&run.0, "heiko-tools"))
-            .unwrap();
-        assert!(tools_records.is_empty());
-        let alpha_records = runtime
-            .block_on(store.records(&run.0, "heiko-alpha"))
-            .unwrap();
-        assert_eq!(alpha_records.len(), 1);
-        let pushed = pushes.lock().unwrap();
-        assert_eq!(pushed.len(), 1);
-        match &pushed[0] {
-            Push::Record { plugin, .. } => assert_eq!(plugin, "heiko-alpha"),
-            other => panic!("expected Push::Record, got {other:?}"),
-        }
-    }
-
-    #[hegel::test(test_cases = 50)]
-    fn publish_always_tags_records_with_initial_owner(tc: hegel::TestCase) {
-        use hegel::generators as gs;
-        let owners = ["plugin-a", "plugin-b", "plugin-c"];
-        let owner = tc.draw(gs::sampled_from(owners.to_vec()));
-        let attempts: Vec<&'static str> =
-            tc.draw(gs::vecs(gs::sampled_from(owners.to_vec())).max_size(4));
-        let payload = tc.draw(gs::integers::<u32>());
-
-        let (runtime, store, base, pushes) = test_host(Services::default());
-        let run = create_test_run(&runtime, &store, "run-prop");
-        let mut cx = base.scoped(owner, &[]);
-        for target in attempts {
-            cx = cx.scoped(target, &[]);
-        }
-        let body = serde_json::json!({ "v": payload });
-        runtime.block_on(cx.publish(&run, &body)).unwrap();
-
-        for candidate in owners {
-            let stored =
-                runtime.block_on(store.records(&run.0, candidate)).unwrap();
-            if candidate == owner {
-                assert_eq!(stored.len(), 1);
-            } else {
-                assert!(stored.is_empty());
-            }
-        }
-        let pushed = pushes.lock().unwrap();
-        assert_eq!(pushed.len(), 1);
-        assert!(
-            matches!(&pushed[0], Push::Record { plugin, .. } if plugin == owner)
-        );
-    }
-
-    #[test]
-    fn save_settings_enforces_scoped_plugin_ownership() {
-        let saved = SavedSettings::in_memory();
-        let (runtime, _, base, _) =
-            test_host(Services::default().with(saved.clone()));
-        let scoped = base.scoped("plugin-a", &[]);
-
-        // Own settings succeed (both global and repo-scoped).
-        runtime
-            .block_on(
-                scoped.save_settings(
-                    "plugin-a",
-                    &serde_json::json!({ "ok": true }),
-                ),
-            )
-            .unwrap();
-        runtime
-            .block_on(scoped.save_settings_in(
-                "plugin-a",
-                "repo-1",
-                &serde_json::json!({ "ok": 2 }),
-            ))
-            .unwrap();
-
-        // Cross-plugin settings write is rejected cleanly.
-        assert!(
-            runtime
-                .block_on(scoped.save_settings(
-                    "plugin-b",
-                    &serde_json::json!({ "bad": true }),
-                ))
-                .is_err()
-        );
-        assert!(
-            runtime
-                .block_on(scoped.save_settings_in(
-                    "plugin-b",
-                    "repo-1",
-                    &serde_json::json!({ "bad": true }),
-                ))
-                .is_err()
-        );
-        assert_eq!(saved.read("plugin-b", None), None);
-        assert_eq!(saved.read("plugin-b", Some("repo-1")), None);
-    }
-
-    #[hegel::test(test_cases = 50)]
-    fn save_settings_allows_only_owning_plugin_under_rescope_attempts(
-        tc: hegel::TestCase,
-    ) {
-        use hegel::generators as gs;
-        let plugins = ["alpha", "beta", "gamma"];
-        let owner = tc.draw(gs::sampled_from(plugins.to_vec()));
-        let target = tc.draw(gs::sampled_from(plugins.to_vec()));
-        let rescopes: Vec<&'static str> =
-            tc.draw(gs::vecs(gs::sampled_from(plugins.to_vec())).max_size(3));
-        let repo_scoped: bool = tc.draw(gs::booleans());
-
-        let (runtime, _, base, _) =
-            test_host(Services::default().with(SavedSettings::in_memory()));
-        let mut cx = base.scoped(owner, &[]);
-        for attempt in rescopes {
-            cx = cx.scoped(attempt, &[]);
-        }
-        let outcome = if repo_scoped {
-            runtime.block_on(cx.save_settings_in(target, "r1", &1u32))
-        } else {
-            runtime.block_on(cx.save_settings(target, &1u32))
-        };
-        assert_eq!(
-            outcome.is_ok(),
-            owner == target,
-            "owner={owner} target={target} repo_scoped={repo_scoped}"
-        );
     }
 
     #[test]

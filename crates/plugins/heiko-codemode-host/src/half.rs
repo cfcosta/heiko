@@ -5,7 +5,13 @@ use std::sync::Arc;
 use heiko_agent::plugin::Plugin;
 use heiko_codemode::{CodemodeUi, ui::description};
 use heiko_decide::Decider;
-use heiko_ui_plugin::{HostCx, HostHalf, PluginInfo, RunCtx, WorkspaceDir};
+use heiko_ui_plugin::{
+    HostHalf,
+    PluginInfo,
+    RunCtx,
+    ScopedHostCx,
+    WorkspaceDir,
+};
 
 /// Read/search workspace tools kept declared as top-level JSON tools on
 /// [`heiko_ui_plugin::provider::ModelTier::Fast`] runs so smaller models
@@ -78,7 +84,7 @@ impl HostHalf for CodemodeHost {
     async fn catalog(
         &self,
         _host: &(),
-        cx: &HostCx,
+        cx: &ScopedHostCx,
         _settings: &(),
     ) -> PluginInfo {
         let decide = cx.services.get::<Arc<dyn Decider>>().is_some();

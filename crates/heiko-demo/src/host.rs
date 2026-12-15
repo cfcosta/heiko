@@ -23,12 +23,12 @@ use heiko_ui::hosted::{self, Hosted};
 use heiko_ui_plugin::{
     ConfigDir,
     ErasedPlugin,
-    HostCx,
     PluginValue,
     Push,
     RepoCtx,
     SavedSettings,
     Services,
+    UnscopedHostCx,
 };
 use heiko_ui_state::catalog::{Catalog, PluginInfo};
 use serde_json::Value;
@@ -40,7 +40,7 @@ const SCORES: [f64; 6] = [0.94, 0.41, 0.06, 0.12, 0.33, 0.71];
 
 /// The plugins' host halves for the demo.
 pub struct DemoHost {
-    cx: HostCx,
+    cx: UnscopedHostCx,
     hosted: Vec<Hosted>,
     built_in: Vec<heiko_luau_plugins_host::runtime::Loaded>,
     settings: Arc<Mutex<BTreeMap<String, Value>>>,
@@ -169,7 +169,7 @@ impl DemoHost {
             .with(heiko_decide::Upstream(decide.clone()))
             .with(decide);
         let (pushes, pushed) = mpsc::unbounded_channel();
-        let cx = HostCx::new(
+        let cx = UnscopedHostCx::new(
             store,
             runtime.handle().clone(),
             services,
@@ -726,11 +726,9 @@ mod tests {
 
         let scoped = host.cx.scoped("heiko-direnv", &[]);
         host.runtime
-            .block_on(scoped.save_settings_in(
-                "heiko-direnv",
-                "proj-a",
-                &json!({ "project": "a" }),
-            ))
+            .block_on(
+                scoped.save_settings_in("proj-a", &json!({ "project": "a" })),
+            )
             .unwrap();
         assert_eq!(
             saved.read("heiko-direnv", Some("proj-a")),

@@ -4,13 +4,13 @@ use std::sync::Arc;
 
 use heiko_agent::plugin::Plugin;
 use heiko_ui_plugin::{
-    HostCx,
     HostHalf,
     PluginInfo,
     Prompt,
     Provide,
     RunCtx,
     RunKind,
+    ScopedHostCx,
     slots::Fills,
     vcs::{self, VCS},
 };
@@ -47,7 +47,7 @@ impl HostHalf for VcsHost {
     async fn catalog(
         &self,
         _host: &JjVcs,
-        _cx: &HostCx,
+        _cx: &ScopedHostCx,
         _settings: &(),
     ) -> PluginInfo {
         PluginInfo {

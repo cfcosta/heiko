@@ -7,11 +7,11 @@ use heiko_agent::plugin::Plugin;
 use heiko_ui_plugin::{
     Declaration,
     Group,
-    HostCx,
     HostHalf,
     Manifest,
     PluginInfo,
     RunCtx,
+    ScopedHostCx,
     UiPlugin,
     slots::Fills,
     store::{OpenStore, Opened, STORE},
@@ -61,7 +61,7 @@ impl HostHalf for SqliteHost {
         Ok(Vec::new())
     }
 
-    async fn catalog(&self, _: &(), _: &HostCx, _: &()) -> PluginInfo {
+    async fn catalog(&self, _: &(), _: &ScopedHostCx, _: &()) -> PluginInfo {
         PluginInfo {
             description: "Stores chat history, run transcripts, and plugin \
                           data in a local SQLite database."

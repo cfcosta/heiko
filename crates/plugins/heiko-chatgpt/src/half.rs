@@ -21,11 +21,11 @@ use heiko_ai::{
     llm::Llm,
 };
 use heiko_ui_plugin::{
-    HostCx,
     HostHalf,
     PluginHost,
     PluginInfo,
     RunCtx,
+    ScopedHostCx,
     provider::{
         AccountClientCache,
         DEFAULT_REASONING_EFFORTS,
@@ -64,7 +64,7 @@ pub struct ChatGptHost;
 pub struct Host(OAuthHost<Plan, SignIn>);
 
 impl PluginHost for Host {
-    async fn new(cx: &HostCx) -> anyhow::Result<Self> {
+    async fn new(cx: &ScopedHostCx) -> anyhow::Result<Self> {
         let config = cx.config_dir().map(ToOwned::to_owned);
         let cache_path = config
             .as_ref()
@@ -278,7 +278,12 @@ impl HostHalf for ChatGptHost {
         Ok(Vec::new())
     }
 
-    async fn catalog(&self, host: &Host, _: &HostCx, _: &()) -> PluginInfo {
+    async fn catalog(
+        &self,
+        host: &Host,
+        _: &ScopedHostCx,
+        _: &(),
+    ) -> PluginInfo {
         provider_catalog_info(
             host.0.provider.account_async().await.is_some(),
             "Runs agents using your ChatGPT subscription",
@@ -289,7 +294,7 @@ impl HostHalf for ChatGptHost {
         host.0.fill_provider(fills);
     }
 
-    async fn data(&self, host: &Host, _: &HostCx) -> Data {
+    async fn data(&self, host: &Host, _: &ScopedHostCx) -> Data {
         let accounts = host.accounts().await;
         let active = host.0.provider.account_async().await;
         let sign_in = hydrate_connected_sign_in(
@@ -311,7 +316,7 @@ impl HostHalf for ChatGptHost {
         &self,
         host: &Host,
         action: Value,
-        cx: &HostCx,
+        cx: &ScopedHostCx,
     ) -> anyhow::Result<Option<Value>> {
         match serde_json::from_value(action)? {
             Act::SignIn { account, consent } => {

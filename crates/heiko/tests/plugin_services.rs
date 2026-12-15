@@ -23,12 +23,12 @@ use heiko_testing::scripted::ScriptedModel;
 use heiko_ui::host::Host;
 use heiko_ui_plugin::{
     AskSettings,
-    HostCx,
     HostHalf,
     JobInfo,
     Manifest,
     PluginInfo,
     RunCtx,
+    ScopedHostCx,
     UiPlugin,
     points::{SetupClone, SetupRepo},
 };
@@ -86,11 +86,16 @@ impl HostHalf for ResumerHost {
         Ok(Vec::new())
     }
 
-    async fn catalog(&self, _: &(), _: &HostCx, _: &()) -> PluginInfo {
+    async fn catalog(&self, _: &(), _: &ScopedHostCx, _: &()) -> PluginInfo {
         PluginInfo::default()
     }
 
-    async fn setup_finished(&self, _: &(), repos: &[SetupRepo], _: &HostCx) {
+    async fn setup_finished(
+        &self,
+        _: &(),
+        repos: &[SetupRepo],
+        _: &ScopedHostCx,
+    ) {
         FINISHED.lock().unwrap().push(repos.to_vec());
     }
 
@@ -100,14 +105,14 @@ impl HostHalf for ResumerHost {
         &self,
         _: &(),
         _: serde_json::Value,
-        cx: &HostCx,
+        cx: &ScopedHostCx,
     ) -> anyhow::Result<Option<serde_json::Value>> {
         Ok(Some(serde_json::json!(cx.model(NAME).is_some())))
     }
 
     /// Goes on counting when its checkpoint says it was: until it is
     /// cancelled, then it says so in the checkpoint.
-    async fn resume(&self, _: &(), cx: &HostCx) {
+    async fn resume(&self, _: &(), cx: &ScopedHostCx) {
         let checkpoint = cx.plugin_dir(NAME).join("checkpoint");
         let Ok(from) = tokio::fs::read_to_string(&checkpoint).await else {
             return;
@@ -138,7 +143,7 @@ fn install() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         heiko_ui_state::plugins::install(
-            heiko::plugins().with(Resumer).host(ResumerHost),
+            heiko::plugins().with_host(Resumer, ResumerHost),
         )
     });
 }
@@ -208,7 +213,7 @@ fn a_job_resumes_reports_reads_live_repositories_and_stops() {
         jobs.iter().any(|job| job.line == "from 3: later")
     });
 
-    let cx = host.host_cx();
+    let cx = host.host_cx().scoped(NAME, &[]);
     assert!(cx.jobs().unwrap().cancel(NAME, "count"));
     jobs_until(&host, <[JobInfo]>::is_empty);
     assert_eq!(
@@ -239,7 +244,11 @@ fn a_host_half_asks_the_model_and_the_plugin_pays() {
     let host = host
         .with_provider(std::sync::Arc::new(heiko_chatgpt::Over::new(client)));
 
-    let model = host.host_cx().model(NAME).expect("signed in");
+    let model = host
+        .host_cx()
+        .scoped(NAME, &[heiko_ui_plugin::services::names::MODEL.into()])
+        .model(NAME)
+        .expect("signed in");
     let input = [Message::User(UserMessage {
         content: UserContent::Text("What did they learn?".into()),
         timestamp: 0,

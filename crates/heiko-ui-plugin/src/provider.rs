@@ -28,8 +28,8 @@ use tokio::sync::oneshot;
 use crate::{
     Group,
     Handle,
-    HostCx,
     PluginInfo,
+    ScopedHostCx,
     slots::{Fills, Slot},
 };
 
@@ -567,12 +567,12 @@ impl<Id: PartialEq, C: Clone> AccountClientCache<Id, C> {
 /// `heiko.provider`, the host context, and the in-flight sign-in tracker.
 pub struct OAuthHost<P, S> {
     pub provider: Arc<P>,
-    pub cx: HostCx,
+    pub cx: ScopedHostCx,
     pub state: OAuthSignInTracker<S>,
 }
 
 impl<P, S: Default> OAuthHost<P, S> {
-    pub fn new(provider: P, cx: &HostCx) -> Self {
+    pub fn new(provider: P, cx: &ScopedHostCx) -> Self {
         Self {
             provider: Arc::new(provider),
             cx: cx.clone(),
@@ -664,7 +664,7 @@ pub const MODEL_SYNC_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Spawns a background live model-catalog sync and refreshes the UI when the
 /// offered model list changes.
-pub fn spawn_model_sync(provider: Arc<dyn Provider>, cx: HostCx) {
+pub fn spawn_model_sync(provider: Arc<dyn Provider>, cx: ScopedHostCx) {
     let runtime = cx.runtime.clone();
     runtime.spawn(async move {
         if let Ok(true) = provider.sync_models(&[]).await {

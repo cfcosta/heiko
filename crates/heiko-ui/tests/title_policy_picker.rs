@@ -116,12 +116,12 @@ fn click(host: &Host, label: &str, expected: Value) -> Value {
 fn exercise(dir: &Path) {
     heiko_ui_state::plugins::install(
         Registry::new()
-            .with(heiko_store_sqlite::SqliteUi)
-            .with(VcsUi)
-            .with(LuauPluginsUi)
-            .host(heiko_store_sqlite::SqliteHost)
-            .host(VcsHost)
-            .host(LuauPluginsHost),
+            .with_host(
+                heiko_store_sqlite::SqliteUi,
+                heiko_store_sqlite::SqliteHost,
+            )
+            .with_host(VcsUi, VcsHost)
+            .with_host(LuauPluginsUi, LuauPluginsHost),
     );
     let files = ["alpha", "beta"]
         .into_iter()

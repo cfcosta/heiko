@@ -173,7 +173,7 @@ impl JobCx {
     }
 
     /// Where the plugin keeps its files, its checkpoints among them
-    /// ([`crate::HostCx::plugin_dir`]).
+    /// ([`crate::ScopedHostCx::plugin_dir`]).
     pub fn plugin_dir(&self) -> &Path {
         &self.dir
     }
@@ -199,7 +199,7 @@ impl std::fmt::Debug for JobCx {
 }
 
 /// The jobs the host keeps for plugins. A host service
-/// ([`crate::HostCx::jobs`]); clones share them.
+/// ([`crate::ScopedHostCx::jobs`]); clones share them.
 #[derive(Clone)]
 pub struct Jobs(Arc<Inner>);
 

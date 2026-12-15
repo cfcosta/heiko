@@ -4,11 +4,11 @@
 use heiko_agent::plugin::Plugin;
 use heiko_ui_plugin::{
     Group,
-    HostCx,
     HostHalf,
     PluginHost,
     PluginInfo,
     RunCtx,
+    ScopedHostCx,
 };
 
 use crate::{Act, PhonesData, PhonesUi, bridge::Phones};
@@ -32,7 +32,7 @@ impl Drop for Host {
 }
 
 impl PluginHost for Host {
-    async fn new(cx: &HostCx) -> anyhow::Result<Self> {
+    async fn new(cx: &ScopedHostCx) -> anyhow::Result<Self> {
         let (Some(window), Some(dir)) = (cx.app(), cx.config_dir()) else {
             return Ok(Self { phones: None });
         };
@@ -62,7 +62,12 @@ impl HostHalf for PhonesHost {
         Ok(Vec::new())
     }
 
-    async fn catalog(&self, host: &Host, _: &HostCx, _: &()) -> PluginInfo {
+    async fn catalog(
+        &self,
+        host: &Host,
+        _: &ScopedHostCx,
+        _: &(),
+    ) -> PluginInfo {
         let allowed = host.phones.as_ref().is_some_and(|p| p.data().allowed);
         PluginInfo {
             description: if allowed {
@@ -77,12 +82,12 @@ impl HostHalf for PhonesHost {
         }
     }
 
-    async fn data(&self, host: &Host, _: &HostCx) -> PhonesData {
+    async fn data(&self, host: &Host, _: &ScopedHostCx) -> PhonesData {
         host.phones.as_ref().map(Phones::data).unwrap_or_default()
     }
 
     /// Listens for phones as the host starts, if they were allowed.
-    async fn resume(&self, host: &Host, _: &HostCx) {
+    async fn resume(&self, host: &Host, _: &ScopedHostCx) {
         if let Some(phones) = &host.phones {
             phones.resume();
         }
@@ -92,7 +97,7 @@ impl HostHalf for PhonesHost {
         &self,
         host: &Host,
         action: serde_json::Value,
-        _: &HostCx,
+        _: &ScopedHostCx,
     ) -> anyhow::Result<Option<serde_json::Value>> {
         let act: Act = serde_json::from_value(action)?;
         if matches!(act, Act::Status) {

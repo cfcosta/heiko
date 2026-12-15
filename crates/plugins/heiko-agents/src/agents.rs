@@ -25,8 +25,8 @@ use std::{
 use heiko_ui_client::operation::create::Frozen;
 use heiko_ui_plugin::{
     By,
-    HostCx,
     PluginHost,
+    ScopedHostCx,
     Turn,
     agent_policy::{
         AgentPolicy,
@@ -168,7 +168,7 @@ type KeptSlot = Arc<Mutex<Option<AgentKept>>>;
 pub struct Agents(Arc<Inner>);
 
 /// A weak handle to [`Agents`] for services and registries that must not
-/// outlive the host (keeping `HostEnv`'s `HostCx` and SQLite store alive in
+/// outlive the host (keeping `HostEnv`'s `ScopedHostCx` and SQLite store alive in
 /// a reference cycle).
 #[derive(Clone)]
 pub struct WeakAgents(std::sync::Weak<Inner>);
@@ -219,7 +219,7 @@ struct Inner {
 pub const SAVE_SOON: Duration = Duration::from_secs(1);
 
 impl PluginHost for Agents {
-    async fn new(cx: &HostCx) -> anyhow::Result<Self> {
+    async fn new(cx: &ScopedHostCx) -> anyhow::Result<Self> {
         // Probe `bwrap` availability asynchronously via `tokio::process::Command`.
         let bwrap = crate::sandbox::usable_bwrap_async().await;
         let agents = Self::at_with_bwrap(
@@ -231,8 +231,8 @@ impl PluginHost for Agents {
         );
         // Its repositories' MCP servers connect without the person and
         // start only in its sandbox (ADR 0037). Offered weakly so
-        // `HostCx::unattended` does not form a reference cycle with
-        // `HostEnv`'s `HostCx`.
+        // `ScopedHostCx::unattended` does not form a reference cycle with
+        // `HostEnv`'s `ScopedHostCx`.
         if let Some(unattended) = cx.unattended() {
             unattended.offer(Arc::new(agents.downgrade()));
         }
@@ -293,7 +293,7 @@ impl Agents {
 
     /// Binds services provided by other plugins once `HostHalf::provide`
     /// has run (`HostHalf::resume`).
-    pub(crate) fn bind(&self, cx: &HostCx) {
+    pub(crate) fn bind(&self, cx: &ScopedHostCx) {
         self.0.env.bind(cx);
         if let Some(vcs) = self.0.env.vcs() {
             self.0.registry.bind_vcs(vcs);

@@ -21,7 +21,6 @@ use heiko_tools::{
 };
 use heiko_ui_plugin::{
     AgentRepo,
-    HostCx,
     HostHalf,
     HostRecord,
     NoHome,
@@ -33,6 +32,7 @@ use heiko_ui_plugin::{
     RunCtx,
     RunRepos,
     RunWake,
+    ScopedHostCx,
     WorkspaceDir,
 };
 use serde_json::Value;
@@ -57,7 +57,7 @@ pub struct Tools {
     #[cfg(unix)]
     processes: Mutex<HashMap<PathBuf, Processes>>,
     config: Option<PathBuf>,
-    cx: HostCx,
+    cx: ScopedHostCx,
 }
 
 impl Drop for Tools {
@@ -76,7 +76,7 @@ impl Drop for Tools {
 }
 
 impl PluginHost for Tools {
-    async fn new(cx: &HostCx) -> anyhow::Result<Self> {
+    async fn new(cx: &ScopedHostCx) -> anyhow::Result<Self> {
         Ok(Self {
             #[cfg(unix)]
             processes: Mutex::default(),
@@ -218,7 +218,7 @@ impl HostHalf for ToolsHost {
     async fn catalog(
         &self,
         _host: &Tools,
-        _cx: &HostCx,
+        _cx: &ScopedHostCx,
         _settings: &(),
     ) -> PluginInfo {
         PluginInfo {
@@ -234,7 +234,7 @@ impl HostHalf for ToolsHost {
         &self,
         _host: &Tools,
         action: Value,
-        cx: &HostCx,
+        cx: &ScopedHostCx,
     ) -> anyhow::Result<Option<Value>> {
         let Action::Read {
             run,

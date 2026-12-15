@@ -9,19 +9,28 @@ use heiko_ui_state::plugins;
 /// Every plugin heiko-plugins lists, each with its host half.
 pub fn plugins() -> Registry {
     heiko_plugins::plugins()
-        .host(heiko_tools_host::ToolsHost)
-        .host(heiko_vcs::VcsHost)
-        .host(heiko_direnv::DirenvHost)
-        .host(heiko_mcp::McpHost)
-        .host(heiko_phones::PhonesHost)
-        .host(heiko_decide::DecideHost)
-        .host(heiko_store_sqlite::SqliteHost)
-        .host(heiko_chatgpt::ChatGptHost)
-        .host(heiko_openrouter::OpenRouterHost)
-        .host(heiko_google::GoogleHost)
-        .host(heiko_luau_plugins_host::LuauPluginsHost)
-        .host(heiko_codemode_host::CodemodeHost)
-        .host(heiko_agents::AgentsHost)
+        .with_host(heiko_tools_host::ToolsUi, heiko_tools_host::ToolsHost)
+        .with_host(heiko_vcs::ui::VcsUi, heiko_vcs::VcsHost)
+        .with_host(heiko_direnv::DirenvUi, heiko_direnv::DirenvHost)
+        .with_host(heiko_mcp::McpUi, heiko_mcp::McpHost)
+        .with_host(heiko_phones::PhonesUi, heiko_phones::PhonesHost)
+        .with_host(heiko_decide::DecideUi, heiko_decide::DecideHost)
+        .with_host(heiko_store_sqlite::SqliteUi, heiko_store_sqlite::SqliteHost)
+        .with_host(heiko_chatgpt::ChatGptUi, heiko_chatgpt::ChatGptHost)
+        .with_host(
+            heiko_openrouter::OpenRouterUi,
+            heiko_openrouter::OpenRouterHost,
+        )
+        .with_host(heiko_google::GoogleUi, heiko_google::GoogleHost)
+        .with_host(
+            heiko_luau_plugins_host::LuauPluginsUi,
+            heiko_luau_plugins_host::LuauPluginsHost,
+        )
+        .with_host(
+            heiko_codemode_host::CodemodeUi,
+            heiko_codemode_host::CodemodeHost,
+        )
+        .with_host(heiko_agents::AgentsUi, heiko_agents::AgentsHost)
 }
 
 /// What the app gives its plugins beside the host's own services

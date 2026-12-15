@@ -57,15 +57,16 @@ use heiko_mcp::{
 use heiko_ui_plugin::{
     ConfigDir,
     Handle,
-    HostCx,
     HostHalf as _,
     ProjectCtx,
     RepoCtx,
     Request,
     RunInfo,
     SavedSettings,
+    ScopedHostCx,
     Services,
     UiPlugin as _,
+    UnscopedHostCx,
     ViewCx,
     tree,
 };
@@ -394,7 +395,7 @@ struct Fixture {
     pushes: Arc<std::sync::Mutex<Vec<heiko_ui_plugin::Push>>>,
     runtime: tokio::runtime::Runtime,
     host: Option<Host>,
-    cx: HostCx,
+    cx: ScopedHostCx,
     project: ProjectCtx,
 }
 
@@ -432,7 +433,7 @@ impl Fixture {
         };
         let pushes = Arc::new(std::sync::Mutex::new(Vec::new()));
         let pushed = pushes.clone();
-        let cx = HostCx::new(
+        let cx = UnscopedHostCx::new(
             store,
             runtime.handle().clone(),
             Services::default()
@@ -441,7 +442,8 @@ impl Fixture {
             user_dir.path().join("data"),
             vec![ProjectCtx::of_one(repo.clone())],
             Arc::new(move |push| pushed.lock().unwrap().push(push)),
-        );
+        )
+        .scoped(heiko_mcp::NAME, &[]);
         let host = cx
             .runtime
             .block_on(<Host as heiko_ui_plugin::PluginHost>::new(&cx))

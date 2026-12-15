@@ -2,12 +2,12 @@
 
 use heiko_agent::plugin::Plugin;
 use heiko_ui_plugin::{
-    HostCx,
     HostHalf,
     PluginInfo,
     ProjectCtx,
     RepoCtx,
     RunCtx,
+    ScopedHostCx,
 };
 use serde_json::Value;
 
@@ -66,7 +66,7 @@ impl HostHalf for DirenvHost {
     async fn catalog(
         &self,
         host: &Host,
-        cx: &HostCx,
+        cx: &ScopedHostCx,
         settings: &Settings,
     ) -> PluginInfo {
         host.know_all(&cx.repos).await;
@@ -91,7 +91,7 @@ impl HostHalf for DirenvHost {
         &self,
         host: &Host,
         project: &ProjectCtx,
-        _cx: &HostCx,
+        _cx: &ScopedHostCx,
     ) -> ProjectData {
         host.project_data(project).await
     }
@@ -100,7 +100,7 @@ impl HostHalf for DirenvHost {
         &self,
         host: &Host,
         action: Value,
-        cx: &HostCx,
+        cx: &ScopedHostCx,
     ) -> anyhow::Result<Option<Value>> {
         let act: Act = serde_json::from_value(action)?;
         match act {

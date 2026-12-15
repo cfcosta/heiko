@@ -25,11 +25,11 @@ use heiko_ai::{
     refusal::Refusal,
 };
 use heiko_ui_plugin::{
-    HostCx,
     HostHalf,
     PluginHost,
     PluginInfo,
     RunCtx,
+    ScopedHostCx,
     provider::{
         AccountClientCache,
         DEFAULT_REASONING_EFFORTS,
@@ -72,7 +72,7 @@ pub struct OpenRouterHost;
 pub struct Host(OAuthHost<Plan, SignIn>);
 
 impl PluginHost for Host {
-    async fn new(cx: &HostCx) -> anyhow::Result<Self> {
+    async fn new(cx: &ScopedHostCx) -> anyhow::Result<Self> {
         Ok(Self(OAuthHost::new(
             Plan::new(cx.config_dir().map(ToOwned::to_owned)),
             cx,
@@ -186,7 +186,7 @@ impl HostHalf for OpenRouterHost {
     async fn catalog(
         &self,
         host: &Host,
-        _cx: &HostCx,
+        _cx: &ScopedHostCx,
         _settings: &(),
     ) -> PluginInfo {
         provider_catalog_info(
@@ -195,7 +195,7 @@ impl HostHalf for OpenRouterHost {
         )
     }
 
-    async fn data(&self, host: &Host, _cx: &HostCx) -> Data {
+    async fn data(&self, host: &Host, _cx: &ScopedHostCx) -> Data {
         let (sign_in, accounts) = host.0.provider.snapshot(&host.0.state).await;
         Data { sign_in, accounts }
     }
@@ -204,7 +204,7 @@ impl HostHalf for OpenRouterHost {
         &self,
         host: &Host,
         action: Value,
-        _cx: &HostCx,
+        _cx: &ScopedHostCx,
     ) -> anyhow::Result<Option<Value>> {
         match serde_json::from_value::<Act>(action)? {
             Act::SignIn => {

@@ -19,7 +19,7 @@ use crate::{
     RecordOf,
     SettingsOf,
     UiPlugin,
-    host::{HostCx, RepoCtx, RunCtx},
+    host::{RepoCtx, RunCtx, ScopedHostCx, UnscopedHostCx},
     manifest::Manifest,
     run::RunCx,
     tree::Node,
@@ -104,12 +104,9 @@ pub type HostFuture<'a, T> =
 pub trait ErasedPlugin: Send + Sync {
     fn name(&self) -> &'static str;
 
-    /// Itself, to take back its typed form ([`Registry::host`]).
-    fn into_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync>;
-
     fn host<'a>(
         &'a self,
-        cx: &'a HostCx,
+        cx: &'a UnscopedHostCx,
     ) -> HostFuture<'a, anyhow::Result<HostState>>;
     fn default_settings(&self) -> PluginValue;
     fn agent_plugins<'a>(
@@ -155,13 +152,13 @@ pub trait ErasedPlugin: Send + Sync {
     fn catalog<'a>(
         &'a self,
         host: &'a HostState,
-        cx: &'a HostCx,
+        cx: &'a UnscopedHostCx,
         settings: &'a PluginValue,
     ) -> HostFuture<'a, PluginInfo>;
     fn data<'a>(
         &'a self,
         host: &'a HostState,
-        cx: &'a HostCx,
+        cx: &'a UnscopedHostCx,
     ) -> HostFuture<'a, PluginValue>;
     fn launcher<'a>(
         &'a self,
@@ -173,7 +170,7 @@ pub trait ErasedPlugin: Send + Sync {
         &'a self,
         host: &'a HostState,
         project: &'a crate::ProjectCtx,
-        cx: &'a HostCx,
+        cx: &'a UnscopedHostCx,
     ) -> HostFuture<'a, PluginValue>;
     /// The id of the issue it gives a run of `project` that started.
     fn run_started<'a>(
@@ -181,7 +178,7 @@ pub trait ErasedPlugin: Send + Sync {
         host: &'a HostState,
         project: &'a crate::ProjectCtx,
         started: &'a crate::RunStarted,
-        cx: &'a HostCx,
+        cx: &'a UnscopedHostCx,
     ) -> HostFuture<'a, Option<String>>;
     /// A run of `project` landed.
     fn run_landed<'a>(
@@ -189,7 +186,7 @@ pub trait ErasedPlugin: Send + Sync {
         host: &'a HostState,
         project: &'a crate::ProjectCtx,
         landed: &'a crate::RunLanded,
-        cx: &'a HostCx,
+        cx: &'a UnscopedHostCx,
     ) -> HostFuture<'a, ()>;
     fn lands_itself<'a>(
         &'a self,
@@ -206,20 +203,20 @@ pub trait ErasedPlugin: Send + Sync {
         &'a self,
         host: &'a HostState,
         action: Value,
-        cx: &'a HostCx,
+        cx: &'a UnscopedHostCx,
     ) -> HostFuture<'a, anyhow::Result<Option<Value>>>;
     /// Starts again the jobs a restart cut off, as the host starts.
     fn resume<'a>(
         &'a self,
         host: &'a HostState,
-        cx: &'a HostCx,
+        cx: &'a UnscopedHostCx,
     ) -> HostFuture<'a, ()>;
     /// First-run setup ended, with these repositories picked.
     fn setup_finished<'a>(
         &'a self,
         host: &'a HostState,
         repos: &'a [crate::points::SetupRepo],
-        cx: &'a HostCx,
+        cx: &'a UnscopedHostCx,
     ) -> HostFuture<'a, ()>;
     /// Fills the slots it fills, from its host state.
     fn fill(&self, host: &HostState, fills: &mut crate::slots::Fills);
@@ -328,7 +325,7 @@ impl<P: UiPlugin> HostHalf for NoHost<P> {
     async fn catalog(
         &self,
         _: &Missing,
-        _: &HostCx,
+        _: &ScopedHostCx,
         _: &SettingsOf<Self>,
     ) -> PluginInfo {
         unreachable!("a plugin without its host half has no host state")
@@ -340,8 +337,10 @@ impl<P: UiPlugin> HostHalf for NoHost<P> {
 pub struct Missing;
 
 impl PluginHost for Missing {
-    async fn new(_: &HostCx) -> anyhow::Result<Self> {
-        anyhow::bail!("its host half is not in this registry (Registry::host)")
+    async fn new(_: &ScopedHostCx) -> anyhow::Result<Self> {
+        anyhow::bail!(
+            "its host half is not in this registry (Registry::with_host)"
+        )
     }
 }
 
@@ -354,7 +353,7 @@ struct Typed<P: UiPlugin, H: HostHalf<Plugin = P>> {
 
 impl<P: UiPlugin, H: HostHalf<Plugin = P>> Typed<P, H> {
     /// `cx` as this plugin is given it: the services it declared.
-    fn scope_host(&self, cx: &HostCx) -> HostCx {
+    fn scope_host(&self, cx: &UnscopedHostCx) -> ScopedHostCx {
         cx.scoped(self.plugin.name(), &self.declaration.reach.services)
     }
 
@@ -418,13 +417,9 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         self.plugin.name()
     }
 
-    fn into_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync> {
-        self
-    }
-
     fn host<'a>(
         &'a self,
-        cx: &'a HostCx,
+        cx: &'a UnscopedHostCx,
     ) -> HostFuture<'a, anyhow::Result<HostState>> {
         Box::pin(async move {
             let cx = self.scope_host(cx);
@@ -526,7 +521,7 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
     fn catalog<'a>(
         &'a self,
         host: &'a HostState,
-        cx: &'a HostCx,
+        cx: &'a UnscopedHostCx,
         settings: &'a PluginValue,
     ) -> HostFuture<'a, PluginInfo> {
         Box::pin(async move {
@@ -553,7 +548,7 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
     fn data<'a>(
         &'a self,
         host: &'a HostState,
-        cx: &'a HostCx,
+        cx: &'a UnscopedHostCx,
     ) -> HostFuture<'a, PluginValue> {
         Box::pin(async move {
             let cx = self.scope_host(cx);
@@ -575,7 +570,7 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         &'a self,
         host: &'a HostState,
         project: &'a crate::ProjectCtx,
-        cx: &'a HostCx,
+        cx: &'a UnscopedHostCx,
     ) -> HostFuture<'a, PluginValue> {
         Box::pin(async move {
             let cx = self.scope_host(cx);
@@ -592,7 +587,7 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         host: &'a HostState,
         project: &'a crate::ProjectCtx,
         started: &'a crate::RunStarted,
-        cx: &'a HostCx,
+        cx: &'a UnscopedHostCx,
     ) -> HostFuture<'a, Option<String>> {
         Box::pin(async move {
             let cx = self.scope_host(cx);
@@ -607,7 +602,7 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         host: &'a HostState,
         project: &'a crate::ProjectCtx,
         landed: &'a crate::RunLanded,
-        cx: &'a HostCx,
+        cx: &'a UnscopedHostCx,
     ) -> HostFuture<'a, ()> {
         Box::pin(async move {
             let cx = self.scope_host(cx);
@@ -638,7 +633,7 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         &'a self,
         host: &'a HostState,
         action: Value,
-        cx: &'a HostCx,
+        cx: &'a UnscopedHostCx,
     ) -> HostFuture<'a, anyhow::Result<Option<Value>>> {
         Box::pin(async move {
             let cx = self.scope_host(cx);
@@ -649,7 +644,7 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
     fn resume<'a>(
         &'a self,
         host: &'a HostState,
-        cx: &'a HostCx,
+        cx: &'a UnscopedHostCx,
     ) -> HostFuture<'a, ()> {
         Box::pin(async move {
             let cx = self.scope_host(cx);
@@ -661,7 +656,7 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         &'a self,
         host: &'a HostState,
         repos: &'a [crate::points::SetupRepo],
-        cx: &'a HostCx,
+        cx: &'a UnscopedHostCx,
     ) -> HostFuture<'a, ()> {
         Box::pin(async move {
             let cx = self.scope_host(cx);
@@ -985,41 +980,33 @@ impl Registry {
         }
     }
 
-    /// Gives `half` to the plugin it is the host half of, in its place.
+    /// Adds `plugin` together with its host half `half`, replacing any
+    /// UI-only entry for the same plugin already in the registry.
     ///
     /// # Panics
     ///
-    /// When that plugin is not here yet, or already has a host half: the
-    /// list of plugins and the host halves given them are both heiko's own.
-    pub fn host<H: HostHalf>(mut self, half: H) -> Self {
-        let slot = self.plugins.iter().position(|plugin| {
-            Arc::clone(plugin)
-                .into_any()
-                .is::<Typed<H::Plugin, NoHost<H::Plugin>>>()
+    /// When its `after` and `before` make a cycle with the plugins here,
+    /// naming two in it ([`crate::declare::order`]).
+    pub fn with_host<H: HostHalf>(
+        mut self,
+        plugin: H::Plugin,
+        half: H,
+    ) -> Self {
+        let name = plugin.name();
+        let manifest = plugin.manifest();
+        let declaration = plugin.declaration();
+        let entry: Arc<dyn ErasedPlugin> = Arc::new(Typed {
+            plugin,
+            half,
+            manifest,
+            declaration,
         });
-        let Some(slot) = slot else {
-            panic!(
-                "no plugin without a host half for {}",
-                std::any::type_name::<H>()
-            )
-        };
-        let erased = Arc::clone(&self.plugins[slot]).into_any();
-        // Two references: the slot's and `erased`; the slot's goes now.
-        self.plugins.remove(slot);
-        let typed = erased
-            .downcast::<Typed<H::Plugin, NoHost<H::Plugin>>>()
-            .ok()
-            .and_then(|typed| Arc::try_unwrap(typed).ok())
-            .expect("the registry holds the only reference while it is built");
-        self.plugins.insert(
-            slot,
-            Arc::new(Typed {
-                plugin: typed.plugin,
-                half,
-                manifest: typed.manifest,
-                declaration: typed.declaration,
-            }),
-        );
+        if let Some(slot) = self.plugins.iter().position(|p| p.name() == name) {
+            self.plugins[slot] = entry;
+        } else {
+            self.plugins.push(entry);
+        }
+        self.order();
         self
     }
 
@@ -1170,7 +1157,12 @@ mod tests {
             Ok(Vec::new())
         }
 
-        async fn catalog(&self, _: &(), _: &HostCx, _: &()) -> PluginInfo {
+        async fn catalog(
+            &self,
+            _: &(),
+            _: &ScopedHostCx,
+            _: &(),
+        ) -> PluginInfo {
             PluginInfo::default()
         }
     }
@@ -1211,7 +1203,7 @@ mod tests {
             .build()
             .unwrap();
         let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
-        let cx = HostCx::new(
+        let cx = UnscopedHostCx::new(
             store,
             runtime.handle().clone(),
             crate::Services::default(),
@@ -1220,7 +1212,7 @@ mod tests {
             Arc::new(|_| {}),
         );
         let registry =
-            Registry::new().with(Other).with(Counter).host(CounterHost);
+            Registry::new().with(Other).with_host(Counter, CounterHost);
         let names: Vec<&str> =
             registry.plugins().map(|plugin| plugin.name()).collect();
         assert_eq!(names, ["counter", "other"]);
@@ -1229,13 +1221,5 @@ mod tests {
         let other = registry.get("other").unwrap();
         let error = runtime.block_on(other.host(&cx)).err().unwrap();
         assert!(format!("{error:#}").contains("plugin other"), "{error:#}");
-    }
-
-    /// A host half for a plugin the registry does not list is a mistake
-    /// in heiko's own list.
-    #[test]
-    #[should_panic(expected = "no plugin without a host half")]
-    fn a_host_half_without_its_plugin_panics() {
-        let _ = Registry::new().with(Other).host(CounterHost);
     }
 }

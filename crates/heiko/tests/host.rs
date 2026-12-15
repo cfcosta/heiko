@@ -2835,14 +2835,17 @@ fn an_agent_without_a_sandbox_has_no_commands() {
     // on this host, exercising the no-sandbox fallback even when `bwrap` exists.
     heiko_ui_state::plugins::install(
         heiko_plugins::plugins()
-            .host(heiko_tools_host::ToolsHost)
-            .host(heiko_vcs::VcsHost)
-            .host(heiko_direnv::DirenvHost)
-            .host(heiko_mcp::McpHost)
-            .host(heiko_phones::PhonesHost)
-            .host(heiko_decide::DecideHost)
-            .host(heiko_store_sqlite::SqliteHost)
-            .host(heiko_chatgpt::ChatGptHost),
+            .with_host(heiko_tools_host::ToolsUi, heiko_tools_host::ToolsHost)
+            .with_host(heiko_vcs::ui::VcsUi, heiko_vcs::VcsHost)
+            .with_host(heiko_direnv::DirenvUi, heiko_direnv::DirenvHost)
+            .with_host(heiko_mcp::McpUi, heiko_mcp::McpHost)
+            .with_host(heiko_phones::PhonesUi, heiko_phones::PhonesHost)
+            .with_host(heiko_decide::DecideUi, heiko_decide::DecideHost)
+            .with_host(
+                heiko_store_sqlite::SqliteUi,
+                heiko_store_sqlite::SqliteHost,
+            )
+            .with_host(heiko_chatgpt::ChatGptUi, heiko_chatgpt::ChatGptHost),
     );
     let llm = ScriptedModel::new()
         .turn(|t| t.text("done"))

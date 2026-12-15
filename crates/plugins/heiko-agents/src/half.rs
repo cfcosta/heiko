@@ -7,7 +7,6 @@ use heiko_ui_client::operation::create::Frozen;
 use heiko_ui_data::theme::Tone;
 use heiko_ui_plugin::{
     CatalogEntry,
-    HostCx,
     HostHalf,
     ModelPick,
     Note,
@@ -15,6 +14,7 @@ use heiko_ui_plugin::{
     RepoCtx,
     RepoId,
     RunCtx,
+    ScopedHostCx,
     agents::{CreationEvidence, CreationGuard},
     client_services::{Error as ClientError, Origin},
     registry::HostFuture,
@@ -82,7 +82,7 @@ impl HostHalf for AgentsHost {
     async fn catalog(
         &self,
         host: &Agents,
-        _cx: &HostCx,
+        _cx: &ScopedHostCx,
         _settings: &Settings,
     ) -> PluginInfo {
         let overview = host.overview().await;
@@ -105,7 +105,7 @@ impl HostHalf for AgentsHost {
         }
     }
 
-    async fn data(&self, host: &Agents, _cx: &HostCx) -> Overview {
+    async fn data(&self, host: &Agents, _cx: &ScopedHostCx) -> Overview {
         host.overview().await
     }
 
@@ -114,7 +114,7 @@ impl HostHalf for AgentsHost {
         &self,
         host: &Agents,
         project: &heiko_ui_plugin::ProjectCtx,
-        _cx: &HostCx,
+        _cx: &ScopedHostCx,
     ) -> crate::OfProject {
         let agent = match project.repos.as_slice() {
             [repo] => host.agent_at(&repo.checkout),
@@ -123,7 +123,7 @@ impl HostHalf for AgentsHost {
         crate::OfProject { agent }
     }
 
-    async fn resume(&self, host: &Agents, cx: &HostCx) {
+    async fn resume(&self, host: &Agents, cx: &ScopedHostCx) {
         host.bind(cx);
     }
 
@@ -134,7 +134,7 @@ impl HostHalf for AgentsHost {
         &self,
         host: &Agents,
         action: Value,
-        _cx: &HostCx,
+        _cx: &ScopedHostCx,
     ) -> anyhow::Result<Option<Value>> {
         host.act(serde_json::from_value::<Act>(action)?).await
     }

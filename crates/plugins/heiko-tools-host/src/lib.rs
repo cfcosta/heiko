@@ -43,6 +43,7 @@ pub use half::{Tools, ToolsHost};
 // The shapes the tools return, from the interface half.
 pub use heiko_tools::details;
 use heiko_tools::ui;
+pub use heiko_tools::ui::ToolsUi;
 
 pub const ABORTED: &str = "Operation aborted";
 

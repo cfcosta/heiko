@@ -6,10 +6,10 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use heiko_ui_plugin::{
     ErasedPlugin,
-    HostCx,
     PluginValue,
     RepoCtx,
     Services,
+    UnscopedHostCx,
     registry::HostState,
     slots::Fills,
 };
@@ -25,7 +25,7 @@ pub struct Hosted {
 
 /// Each plugin's host state; a plugin whose state cannot be made is left
 /// out, and says why.
-pub async fn host_all(cx: &HostCx) -> Vec<Hosted> {
+pub async fn host_all(cx: &UnscopedHostCx) -> Vec<Hosted> {
     let mut hosted = Vec::new();
     for plugin in registry().plugins() {
         match plugin.host(cx).await {
@@ -105,7 +105,7 @@ pub fn provided(hosted: &[Hosted], services: Services) -> Services {
 
 /// Asks each plugin to start again the jobs a restart cut off, in the
 /// registry's order (`HostHalf::resume`).
-pub async fn resume(hosted: &[Hosted], cx: &HostCx) {
+pub async fn resume(hosted: &[Hosted], cx: &UnscopedHostCx) {
     for hosted in hosted {
         hosted.plugin.resume(&hosted.state, cx).await;
     }
@@ -116,7 +116,7 @@ pub async fn resume(hosted: &[Hosted], cx: &HostCx) {
 pub async fn setup_finished(
     hosted: &[Hosted],
     repos: &[heiko_ui_plugin::points::SetupRepo],
-    cx: &HostCx,
+    cx: &UnscopedHostCx,
 ) {
     for hosted in hosted {
         hosted.plugin.setup_finished(&hosted.state, repos, cx).await;
@@ -135,7 +135,7 @@ pub type Catalogued = (
 /// `settings` reads.
 pub async fn catalog(
     hosted: &[Hosted],
-    cx: &HostCx,
+    cx: &UnscopedHostCx,
     settings: impl Fn(&dyn ErasedPlugin) -> PluginValue,
 ) -> Catalogued {
     let mut plugins = Vec::new();
@@ -156,7 +156,7 @@ pub async fn catalog(
 pub async fn project_data(
     hosted: &[Hosted],
     project: &heiko_ui_plugin::ProjectCtx,
-    cx: &HostCx,
+    cx: &UnscopedHostCx,
 ) -> BTreeMap<String, PluginValue> {
     let mut data = BTreeMap::new();
     for hosted in hosted {
@@ -175,7 +175,7 @@ pub async fn run_started(
     hosted: &[Hosted],
     project: &heiko_ui_plugin::ProjectCtx,
     started: &heiko_ui_plugin::RunStarted,
-    cx: &HostCx,
+    cx: &UnscopedHostCx,
 ) -> Option<String> {
     for hosted in hosted {
         let issue = hosted
@@ -195,7 +195,7 @@ pub async fn run_landed(
     hosted: &[Hosted],
     project: &heiko_ui_plugin::ProjectCtx,
     landed: &heiko_ui_plugin::RunLanded,
-    cx: &HostCx,
+    cx: &UnscopedHostCx,
 ) {
     for hosted in hosted {
         hosted
@@ -227,7 +227,7 @@ pub async fn act(
     hosted: &[Hosted],
     plugin: &str,
     action: Value,
-    cx: &HostCx,
+    cx: &UnscopedHostCx,
 ) -> anyhow::Result<Option<Value>> {
     let hosted = hosted
         .iter()

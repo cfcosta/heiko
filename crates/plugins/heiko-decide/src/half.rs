@@ -9,12 +9,12 @@ use std::{
 use heiko_agent::plugin::Plugin;
 use heiko_ui_plugin::{
     Group,
-    HostCx,
     HostHalf,
     PluginHost,
     PluginInfo,
     Provide,
     RunCtx,
+    ScopedHostCx,
 };
 
 use crate::{
@@ -60,7 +60,7 @@ impl Host {
 }
 
 impl PluginHost for Host {
-    async fn new(cx: &HostCx) -> anyhow::Result<Self> {
+    async fn new(cx: &ScopedHostCx) -> anyhow::Result<Self> {
         let path = cx.config_dir().map(|dir| dir.join("typesafe-key"));
         let key = match &path {
             Some(path) => tokio::fs::read_to_string(path)
@@ -91,7 +91,12 @@ impl HostHalf for DecideHost {
         Ok(Vec::new())
     }
 
-    async fn catalog(&self, host: &Host, cx: &HostCx, _: &()) -> PluginInfo {
+    async fn catalog(
+        &self,
+        host: &Host,
+        cx: &ScopedHostCx,
+        _: &(),
+    ) -> PluginInfo {
         let given = cx.services.get::<Upstream>().is_some() || host.keyed();
         PluginInfo {
             description: if given {
@@ -108,7 +113,7 @@ impl HostHalf for DecideHost {
         }
     }
 
-    async fn data(&self, host: &Host, cx: &HostCx) -> Data {
+    async fn data(&self, host: &Host, cx: &ScopedHostCx) -> Data {
         let keyed = cx.services.get::<Upstream>().is_some() || host.keyed();
         let stats =
             keyed.then(|| {
@@ -160,7 +165,7 @@ impl HostHalf for DecideHost {
         &self,
         host: &Host,
         action: serde_json::Value,
-        cx: &HostCx,
+        cx: &ScopedHostCx,
     ) -> anyhow::Result<Option<serde_json::Value>> {
         let Act::Key { key } = serde_json::from_value(action)?;
         let key = key

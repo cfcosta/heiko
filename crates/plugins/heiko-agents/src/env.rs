@@ -12,8 +12,8 @@ use heiko_tools::artifact_grant::{ArtifactGrant, ArtifactGrants};
 use heiko_ui_plugin::{
     Conversations,
     CreatedRepo,
-    HostCx,
     ResourceWatch,
+    ScopedHostCx,
     WatchError,
     agent_policy::AgentPolicy,
     luau::LuauPackages,
@@ -122,7 +122,7 @@ pub trait Env: Send + Sync {
 
     /// Binds services provided by other plugins once all plugin host
     /// states have been constructed (`HostHalf::resume`).
-    fn bind(&self, _cx: &HostCx) {}
+    fn bind(&self, _cx: &ScopedHostCx) {}
 
     /// Reads the MCP resource `uri` of `server` for the agent checked
     /// out at `checkout`: its `ReadResourceResult` as JSON.
@@ -161,7 +161,7 @@ pub trait Env: Send + Sync {
 
 /// The host's [`Env`], over what it gives every plugin.
 pub struct HostEnv {
-    cx: HostCx,
+    cx: ScopedHostCx,
     grants: OnceLock<ArtifactGrants>,
     vcs: OnceLock<Arc<dyn Vcs>>,
     luau_packages: OnceLock<Arc<dyn LuauPackages>>,
@@ -174,7 +174,7 @@ impl HostEnv {
         self.cx.conversations()?.project_of(agent)
     }
 
-    pub fn new(cx: HostCx) -> Self {
+    pub fn new(cx: ScopedHostCx) -> Self {
         let grants = OnceLock::new();
         if let Some(service) = cx.services.get::<ArtifactGrants>().cloned() {
             let _ = grants.set(service);
@@ -247,9 +247,7 @@ impl Env for HostEnv {
         Box::pin(async move {
             let project = project
                 .ok_or_else(|| anyhow::anyhow!("{agent} has no project yet"))?;
-            self.cx
-                .save_settings_in(NAME, project.as_str(), &settings)
-                .await
+            self.cx.save_settings_in(project.as_str(), &settings).await
         })
     }
 
@@ -260,9 +258,7 @@ impl Env for HostEnv {
     ) -> HostFuture<'_, anyhow::Result<()>> {
         let project = repo.project.clone();
         Box::pin(async move {
-            self.cx
-                .save_settings_in(NAME, project.as_str(), &settings)
-                .await
+            self.cx.save_settings_in(project.as_str(), &settings).await
         })
     }
 
@@ -356,7 +352,7 @@ impl Env for HostEnv {
         })
     }
 
-    fn bind(&self, cx: &HostCx) {
+    fn bind(&self, cx: &ScopedHostCx) {
         if let Some(service) = cx.services.get::<ArtifactGrants>().cloned() {
             let _ = self.grants.set(service);
         }
@@ -431,10 +427,10 @@ mod tests {
     use futures_util::future::BoxFuture;
     use heiko_ai::llm::{Llm, LlmError, LlmSession, Settings as LlmSettings};
     use heiko_ui_plugin::{
-        HostCx,
         Model,
         Services,
         UiPlugin,
+        UnscopedHostCx,
         provider::ModelOption,
         services::names,
     };
@@ -482,18 +478,17 @@ mod tests {
             names::MODEL
         );
 
-        let services = Services::default()
-            .offer(names::MODEL, model)
-            .scoped(AgentsUi.name(), &declaration.reach.services);
+        let services = Services::default().offer(names::MODEL, model);
         let dir = tempfile::tempdir().unwrap();
-        let cx = HostCx::new(
+        let cx = UnscopedHostCx::new(
             store,
             tokio::runtime::Handle::current(),
             services,
             dir.path().to_path_buf(),
             Vec::new(),
             Arc::new(|_| {}),
-        );
+        )
+        .scoped(AgentsUi.name(), &declaration.reach.services);
 
         let env = HostEnv::new(cx);
         assert_eq!(env.models(), vec![expected]);

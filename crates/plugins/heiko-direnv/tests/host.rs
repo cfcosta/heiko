@@ -24,7 +24,13 @@ use heiko_direnv::{
     host::Host,
     launch::{Direnv, Status},
 };
-use heiko_ui_plugin::{HostCx, ProjectCtx, RepoCtx, SavedSettings, Services};
+use heiko_ui_plugin::{
+    ProjectCtx,
+    RepoCtx,
+    SavedSettings,
+    Services,
+    UnscopedHostCx,
+};
 use serde_json::json;
 
 const FAKE: &str = include_str!("fixtures/fake-direnv.sh");
@@ -93,7 +99,7 @@ impl Fixture {
     fn host(&self, direnv: Option<Direnv>) -> Host {
         let store =
             self.runtime.block_on(heiko_store_sqlite::memory()).unwrap();
-        let cx = HostCx::new(
+        let cx = UnscopedHostCx::new(
             store,
             self.runtime.handle().clone(),
             Services::default().with(self.saved.clone()),
@@ -789,7 +795,7 @@ fn project_workspace_envrc_is_whitelisted_only_when_that_repository_is_allowed()
         .runtime
         .block_on(heiko_store_sqlite::memory())
         .unwrap();
-    let cx = HostCx::new(
+    let cx = UnscopedHostCx::new(
         store,
         fixture.runtime.handle().clone(),
         Services::default().with(fixture.saved.clone()),

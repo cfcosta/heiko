@@ -6,7 +6,6 @@ use std::collections::BTreeMap;
 use heiko_ui_plugin::{
     ConfigDir,
     ErasedPlugin,
-    HostCx,
     PluginValue,
     Push,
     RepoCtx,
@@ -14,6 +13,7 @@ use heiko_ui_plugin::{
     RunKind,
     SavedSettings,
     Services,
+    UnscopedHostCx,
     services::names,
 };
 use serde_json::Value;
@@ -128,7 +128,7 @@ impl Host {
     }
 
     /// What every plugin reaches of this host now.
-    pub fn host_cx(&self) -> HostCx {
+    pub fn host_cx(&self) -> UnscopedHostCx {
         let (settings, path, saving) = (
             self.settings.clone(),
             self.config.settings.clone(),
@@ -215,7 +215,7 @@ impl Host {
         );
         let projects = self.project_ctxs();
         let pushes = self.pushes.clone();
-        HostCx::new(
+        UnscopedHostCx::new(
             self.store.clone(),
             self.runtime.handle().clone(),
             services,

@@ -10,7 +10,7 @@
 //!
 //! Each change of a workspace reaches the runs working in it as a
 //! [`Record`], stored with the run and pushed to the interface at once
-//! (`HostCx::publish`): no run event flows while a command waits.
+//! (`ScopedHostCx::publish`): no run event flows while a command waits.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -31,7 +31,7 @@ use heiko_agent::{
     plugin::{Plugin, PluginCtx, PluginError, PluginRun, RunPlan},
     tool::RunId,
 };
-use heiko_ui_plugin::{HostCx, PluginHost, ProjectCtx, RepoCtx};
+use heiko_ui_plugin::{PluginHost, ProjectCtx, RepoCtx, ScopedHostCx};
 use serde_json::Value;
 use tokio::sync::watch;
 
@@ -59,7 +59,7 @@ pub struct Host(Arc<Inner>);
 struct Inner {
     /// None when direnv is not installed: the plugin is off.
     direnv: Option<Direnv>,
-    cx: HostCx,
+    cx: ScopedHostCx,
     /// What the person decided, by repository.
     allowed: Mutex<BTreeMap<String, bool>>,
     /// Each repository's directories that hold its workspaces (per-run and
@@ -128,7 +128,7 @@ fn repo_whitelist_roots(shared_dir: &Path, repo: &RepoCtx) -> Vec<PathBuf> {
 }
 
 impl PluginHost for Host {
-    async fn new(cx: &HostCx) -> anyhow::Result<Self> {
+    async fn new(cx: &ScopedHostCx) -> anyhow::Result<Self> {
         let dir = cx.plugin_dir(NAME);
         let direnv = tokio::task::spawn_blocking(move || Direnv::find(&dir))
             .await
@@ -150,7 +150,10 @@ impl Host {
 
     /// A host running `direnv` (none: the plugin is off), for tests and
     /// for [`PluginHost::new`].
-    pub async fn with_direnv(cx: &HostCx, direnv: Option<Direnv>) -> Self {
+    pub async fn with_direnv(
+        cx: &ScopedHostCx,
+        direnv: Option<Direnv>,
+    ) -> Self {
         let settings: Settings = cx.settings(NAME);
         let (records, mut receive) =
             tokio::sync::mpsc::unbounded_channel::<(RunId, Record)>();
@@ -260,7 +263,7 @@ impl Host {
             allowed.insert(repo.to_owned(), load);
             allowed.clone()
         };
-        self.0.cx.save_settings(NAME, &Settings { repos }).await?;
+        self.0.cx.save_settings(&Settings { repos }).await?;
         self.0.write_config().await;
         let dirs: Vec<(PathBuf, bool)> = self
             .0

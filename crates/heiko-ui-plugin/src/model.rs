@@ -72,7 +72,7 @@ type Reach = Arc<dyn Fn() -> Option<Arc<dyn Llm>> + Send + Sync>;
 
 /// The person's model as the host reaches it now: the plan's client
 /// while they are signed in, none once they sign out. A host service
-/// ([`crate::HostCx::model`]); clones share it.
+/// ([`crate::ScopedHostCx::model`]); clones share it.
 #[derive(Clone)]
 pub struct Model {
     reach: Reach,

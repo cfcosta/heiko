@@ -25,8 +25,8 @@ pub use heiko_luau_plugins::{
     repository::{ROOT, first_files},
 };
 use heiko_ui_plugin::{
-    HostCx,
     PluginHost,
+    ScopedHostCx,
     vcs::{Open, Repository, Vcs},
 };
 use tokio_util::sync::CancellationToken;
@@ -258,7 +258,7 @@ pub struct ActionCall<'a> {
 }
 
 impl PluginHost for Registry {
-    async fn new(cx: &HostCx) -> anyhow::Result<Self> {
+    async fn new(cx: &ScopedHostCx) -> anyhow::Result<Self> {
         // The skill runs read to write a plugin, as this build has it.
         let skills = cx.dir.join(heiko_ui_plugin::SHIPPED_SKILLS);
         tokio::task::spawn_blocking(move || crate::skill::install(&skills))
@@ -2882,11 +2882,11 @@ mod tests {
 
     use heiko_luau_plugins::ui::LuauPluginsUi;
     use heiko_ui_plugin::{
-        HostCx,
         PluginHost,
         Services,
         SkillsDir,
         UiPlugin,
+        UnscopedHostCx,
         services::names,
     };
 
@@ -2910,16 +2910,16 @@ mod tests {
         );
 
         let services = Services::default()
-            .offer(names::SKILLS_DIR, SkillsDir(skills_dir.clone()))
-            .scoped(LuauPluginsUi.name(), &declaration.reach.services);
-        let cx = HostCx::new(
+            .offer(names::SKILLS_DIR, SkillsDir(skills_dir.clone()));
+        let cx = UnscopedHostCx::new(
             store,
             tokio::runtime::Handle::current(),
             services,
             dir.path().to_path_buf(),
             Vec::new(),
             Arc::new(|_| {}),
-        );
+        )
+        .scoped(LuauPluginsUi.name(), &declaration.reach.services);
 
         let registry = Registry::new(&cx).await.unwrap();
         assert_eq!(registry.0.skills.as_deref(), Some(skills_dir.as_path()));

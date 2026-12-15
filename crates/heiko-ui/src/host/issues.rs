@@ -74,7 +74,7 @@ impl Named {
 pub(super) struct Asker {
     hosted: Vec<crate::hosted::Hosted>,
     project: heiko_ui_plugin::ProjectCtx,
-    cx: heiko_ui_plugin::HostCx,
+    cx: heiko_ui_plugin::UnscopedHostCx,
     repo: String,
 }
 

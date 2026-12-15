@@ -18,12 +18,12 @@ fn restarted_inspector_preview_reads_only_its_runs_grant() {
     use heiko_tools_host::{Tools, ToolsHost};
     use heiko_ui_plugin::{
         HOST_RECORD,
-        HostCx,
         HostHalf as _,
         HostRecord,
         PluginHost as _,
         RepoCtx,
         Services,
+        UnscopedHostCx,
     };
     use tokio_util::sync::CancellationToken;
 
@@ -81,7 +81,7 @@ fn restarted_inspector_preview_reads_only_its_runs_grant() {
     runtime.block_on(store.append_turn("allowed", &[Entry::Plugin { plugin: heiko_tools::ui::NAME.into(),
         body: json!({"kind":"artifact_grant","artifact":artifact.clone(),"owner_run_id":"allowed","source":"read file","source_complete":true}).to_string()
     }], TurnUsage::default())).unwrap();
-    let cx = HostCx::new(
+    let cx = UnscopedHostCx::new(
         store,
         runtime.handle().clone(),
         Services::default(),
@@ -97,7 +97,8 @@ fn restarted_inspector_preview_reads_only_its_runs_grant() {
             dir: project,
         })],
         Arc::new(|_| {}),
-    );
+    )
+    .scoped(heiko_tools::ui::NAME, &[]);
     let tools = cx.runtime.block_on(Tools::new(&cx)).unwrap();
     let action = |run: &str| json!({"action":"read","run":RunId(run.into()),"id":artifact.id(),"offset":0,"encoding":"utf8"});
     let allowed = cx
@@ -131,7 +132,7 @@ fn artifact_grants_service_publishes_only_validated_grants_under_heiko_tools() {
         },
     };
     use heiko_tools_host::ToolsHost;
-    use heiko_ui_plugin::{HostCx, Push, Registry, Services};
+    use heiko_ui_plugin::{Push, Registry, Services, UnscopedHostCx};
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -151,7 +152,7 @@ fn artifact_grants_service_publishes_only_validated_grants_under_heiko_tools() {
         .unwrap();
     let pushes: Arc<Mutex<Vec<Push>>> = Arc::default();
     let heard = pushes.clone();
-    let cx = HostCx::new(
+    let cx = UnscopedHostCx::new(
         store.clone(),
         runtime.handle().clone(),
         Services::default(),
@@ -159,7 +160,7 @@ fn artifact_grants_service_publishes_only_validated_grants_under_heiko_tools() {
         Vec::new(),
         Arc::new(move |push| heard.lock().unwrap().push(push)),
     );
-    let registry = Registry::new().with(ToolsUi).host(ToolsHost);
+    let registry = Registry::new().with_host(ToolsUi, ToolsHost);
     let plugin = registry.plugins().next().unwrap();
     let state = runtime.block_on(plugin.host(&cx)).unwrap();
     let services = plugin.provide(&state, Services::default());

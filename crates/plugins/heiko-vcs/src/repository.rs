@@ -9,9 +9,9 @@ use std::{
 
 use heiko_agent::{event::LimitKind, tool::RunId};
 use heiko_ui_plugin::{
-    HostCx,
     PluginHost,
     ProjectId,
+    ScopedHostCx,
     registry::HostFuture,
     vcs::{
         self,
@@ -69,7 +69,7 @@ pub struct JjVcs {
 
 /// Made with the identity the host gives, else heiko's own.
 impl PluginHost for JjVcs {
-    async fn new(cx: &HostCx) -> anyhow::Result<Self> {
+    async fn new(cx: &ScopedHostCx) -> anyhow::Result<Self> {
         let identity = cx.services.get::<Identity>().cloned();
         Ok(Self {
             identity: identity.unwrap_or_default(),

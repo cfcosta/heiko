@@ -11,13 +11,13 @@ use heiko_luau_plugins::{
 };
 use heiko_ui_data::theme::Tone;
 use heiko_ui_plugin::{
-    HostCx,
     HostHalf,
     Link,
     PluginInfo,
     ProjectCtx,
     RepoCtx,
     RunCtx,
+    ScopedHostCx,
 };
 use serde_json::Value;
 
@@ -260,7 +260,7 @@ impl HostHalf for LuauPluginsHost {
         };
         // What they write of the run's home repository is in heiko's
         // directory for it (`uses.files`' `repository`, ADR 0050, gap L),
-        // and `data` comes from the host (`HostCx::dir`).
+        // and `data` comes from the host (`ScopedHostCx::dir`).
         let luau = luau
             .with_folders(Some(home.dir.clone()), host.data_dir())
             .with_files_changed(host.files_changed());
@@ -275,7 +275,7 @@ impl HostHalf for LuauPluginsHost {
 
     /// Starts the Luau plugins' jobs as they come due, for as long as
     /// heiko runs: each through the host's jobs, which show it going.
-    async fn resume(&self, host: &Self::Host, cx: &HostCx) {
+    async fn resume(&self, host: &Self::Host, cx: &ScopedHostCx) {
         if let Some(vcs) = cx
             .services
             .get::<std::sync::Arc<dyn heiko_ui_plugin::vcs::Vcs>>()
@@ -558,7 +558,7 @@ impl HostHalf for LuauPluginsHost {
     async fn catalog(
         &self,
         host: &Self::Host,
-        _cx: &HostCx,
+        _cx: &ScopedHostCx,
         _settings: &LuauSettings,
     ) -> PluginInfo {
         let description = {
@@ -614,7 +614,7 @@ impl HostHalf for LuauPluginsHost {
         }
     }
 
-    async fn data(&self, host: &Self::Host, cx: &HostCx) -> Overview {
+    async fn data(&self, host: &Self::Host, cx: &ScopedHostCx) -> Overview {
         host.lists_projects(&cx.projects);
         let mut overview = host.app_overview().await;
         overview.title_policy = Some(host.title_policy());
@@ -642,7 +642,7 @@ impl HostHalf for LuauPluginsHost {
         &self,
         host: &Self::Host,
         project: &ProjectCtx,
-        _cx: &HostCx,
+        _cx: &ScopedHostCx,
     ) -> heiko_luau_plugins::ProjectValues {
         host.knows_project(project);
         host.project_data(project.id.as_str()).await
@@ -655,7 +655,7 @@ impl HostHalf for LuauPluginsHost {
         host: &Self::Host,
         project: &ProjectCtx,
         started: &heiko_ui_plugin::RunStarted,
-        _cx: &HostCx,
+        _cx: &ScopedHostCx,
     ) -> Option<String> {
         host.knows_project(project);
         let started = serde_json::to_value(started).ok()?;
@@ -667,7 +667,7 @@ impl HostHalf for LuauPluginsHost {
         host: &Self::Host,
         project: &ProjectCtx,
         landed: &heiko_ui_plugin::RunLanded,
-        _cx: &HostCx,
+        _cx: &ScopedHostCx,
     ) {
         host.knows_project(project);
         let Ok(landed) = serde_json::to_value(landed) else {
@@ -693,7 +693,7 @@ impl HostHalf for LuauPluginsHost {
         &self,
         host: &Self::Host,
         action: Value,
-        cx: &HostCx,
+        cx: &ScopedHostCx,
     ) -> anyhow::Result<Option<Value>> {
         let action: Act = serde_json::from_value(action)?;
         host.lists_projects(&cx.projects);

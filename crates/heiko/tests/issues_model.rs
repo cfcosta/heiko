@@ -49,7 +49,6 @@ use heiko_agent::{
 use heiko_testing::scripted::ScriptedModel;
 use heiko_ui::host::Host;
 use heiko_ui_plugin::{
-    HostCx,
     HostHalf,
     Manifest,
     PluginInfo,
@@ -58,6 +57,7 @@ use heiko_ui_plugin::{
     RunCtx,
     RunLanded,
     RunStarted,
+    ScopedHostCx,
     UiPlugin,
 };
 use heiko_ui_state::models::ModelChoice;
@@ -231,7 +231,7 @@ impl HostHalf for TrackerHost {
         Ok(vec![Box::new(OpenIssues)])
     }
 
-    async fn catalog(&self, _: &(), _: &HostCx, _: &()) -> PluginInfo {
+    async fn catalog(&self, _: &(), _: &ScopedHostCx, _: &()) -> PluginInfo {
         PluginInfo::default()
     }
 
@@ -240,7 +240,7 @@ impl HostHalf for TrackerHost {
         _: &(),
         project: &ProjectCtx,
         started: &RunStarted,
-        _: &HostCx,
+        _: &ScopedHostCx,
     ) -> Option<String> {
         let mut book = book();
         // Asked again: the issue the run has by now, and nothing made.
@@ -276,7 +276,7 @@ impl HostHalf for TrackerHost {
         _: &(),
         project: &ProjectCtx,
         landed: &RunLanded,
-        _: &HostCx,
+        _: &ScopedHostCx,
     ) {
         book().landed.push((project.id.clone(), landed.clone()));
     }
@@ -287,7 +287,7 @@ fn install() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         heiko_ui_state::plugins::install(
-            heiko::plugins().with(Tracker).host(TrackerHost),
+            heiko::plugins().with_host(Tracker, TrackerHost),
         )
     });
 }

@@ -47,6 +47,7 @@ fn save(ui: &mut HostScreen, expected: Act, description: &str) {
     let saved = ui
         .host
         .host_cx()
+        .scoped(PLUGIN, &[])
         .settings::<heiko_mcp::config::Settings>(PLUGIN);
     assert_eq!(
         saved
@@ -204,6 +205,7 @@ fn mcp_editor_recovers_from_a_real_settings_write_failure() {
     let before = ui
         .host
         .host_cx()
+        .scoped(PLUGIN, &[])
         .settings::<heiko_mcp::config::Settings>(PLUGIN);
     assert!(!before.servers.contains_key(SERVER_NAME));
 
@@ -225,6 +227,7 @@ fn mcp_editor_recovers_from_a_real_settings_write_failure() {
     let saved = ui
         .host
         .host_cx()
+        .scoped(PLUGIN, &[])
         .settings::<heiko_mcp::config::Settings>(PLUGIN);
     assert!(saved.servers.contains_key(SERVER_NAME));
     assert!(settings.is_file());

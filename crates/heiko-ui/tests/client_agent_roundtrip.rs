@@ -24,12 +24,12 @@ use heiko_ui_client::{
 use heiko_ui_plugin::{
     Conversations,
     CreatedRepo,
-    HostCx,
     PluginValue,
     RepoId,
     SavedSettings,
     Services,
     Turn,
+    UnscopedHostCx,
     registry::HostFuture,
     ui_state::UiEvent,
 };
@@ -160,16 +160,19 @@ impl Fixture {
                 })
             },
         );
-        let env = HostEnv::new(HostCx::new(
-            runs.clone(),
-            runtime.handle().clone(),
-            Services::default()
-                .with(settings)
-                .with(self.backend.clone() as Arc<dyn Conversations>),
-            root.to_owned(),
-            Vec::new(),
-            Arc::new(|_| {}),
-        ));
+        let env = HostEnv::new(
+            UnscopedHostCx::new(
+                runs.clone(),
+                runtime.handle().clone(),
+                Services::default()
+                    .with(settings)
+                    .with(self.backend.clone() as Arc<dyn Conversations>),
+                root.to_owned(),
+                Vec::new(),
+                Arc::new(|_| {}),
+            )
+            .scoped(heiko_agents::NAME, &[]),
+        );
         let agents = Agents::at(
             root.join("agents"),
             root.join("agent-state"),

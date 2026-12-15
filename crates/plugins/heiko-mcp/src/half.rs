@@ -52,7 +52,6 @@ use heiko_agent::{
     tool::ToolSource,
 };
 use heiko_ui_plugin::{
-    HostCx,
     HostHalf,
     Link,
     PluginHost,
@@ -61,6 +60,7 @@ use heiko_ui_plugin::{
     ProjectId,
     RepoCtx,
     RunCtx,
+    ScopedHostCx,
 };
 use serde_json::Value;
 
@@ -1253,7 +1253,10 @@ fn enabling(
 
 /// Where the servers of the project with the id `project` are, for its
 /// page: none for the user's alone.
-fn place(cx: &HostCx, project: Option<&str>) -> anyhow::Result<Option<Place>> {
+fn place(
+    cx: &ScopedHostCx,
+    project: Option<&str>,
+) -> anyhow::Result<Option<Place>> {
     let Some(id) = project else {
         return Ok(None);
     };
@@ -1301,7 +1304,7 @@ impl Plugin for RunServers {
 }
 
 impl PluginHost for Host {
-    async fn new(cx: &HostCx) -> anyhow::Result<Self> {
+    async fn new(cx: &ScopedHostCx) -> anyhow::Result<Self> {
         let refresher = cx.refresher();
         // Polls' tools and `mcp` triggers' resources share a host of
         // their own.
@@ -1333,8 +1336,8 @@ impl PluginHost for Host {
 /// connections are not the runs'.
 struct Outside {
     host: Host,
-    /// The plugins' saved settings, not a [`HostCx`]: what it offers is
-    /// among the host's services, which a `HostCx` carries, so one here
+    /// The plugins' saved settings, not a [`ScopedHostCx`]: what it offers is
+    /// among the host's services, which a `ScopedHostCx` carries, so one here
     /// would keep itself, and the host's store, alive past the host.
     saved: Option<heiko_ui_plugin::SavedSettings>,
 }
@@ -1488,7 +1491,11 @@ async fn agent_plugins(
     })])
 }
 
-async fn catalog(host: &Host, cx: &HostCx, settings: &Settings) -> PluginInfo {
+async fn catalog(
+    host: &Host,
+    cx: &ScopedHostCx,
+    settings: &Settings,
+) -> PluginInfo {
     // Servers by name, connected where any project connected it.
     let mut names = BTreeSet::new();
     let mut connected = BTreeSet::new();
@@ -1536,7 +1543,7 @@ async fn catalog(host: &Host, cx: &HostCx, settings: &Settings) -> PluginInfo {
     }
 }
 
-async fn data(host: &Host, cx: &HostCx) -> Servers {
+async fn data(host: &Host, cx: &ScopedHostCx) -> Servers {
     host.servers(None, &cx.settings(NAME)).await
 }
 
@@ -1545,7 +1552,7 @@ async fn data(host: &Host, cx: &HostCx) -> Servers {
 async fn project_data(
     host: &Host,
     project: &ProjectCtx,
-    cx: &HostCx,
+    cx: &ScopedHostCx,
 ) -> Servers {
     let place = Place::of_project(project);
     host.servers(Some(&place), &cx.settings(NAME)).await
@@ -1554,7 +1561,7 @@ async fn project_data(
 async fn act(
     host: &Host,
     action: Value,
-    cx: &HostCx,
+    cx: &ScopedHostCx,
 ) -> anyhow::Result<Option<Value>> {
     let act: Act = serde_json::from_value(action)?;
     let settings: Settings = cx.settings(NAME);
@@ -1640,7 +1647,7 @@ async fn act(
             let user_names = host.user_names().await;
             let next = apply(&settings, &user_names, &sources.pending, act)
                 .map_err(anyhow::Error::msg)?;
-            cx.save_settings(NAME, &next).await?;
+            cx.save_settings(&next).await?;
         }
     }
     cx.refresh();
@@ -1669,13 +1676,13 @@ impl HostHalf for McpHost {
     async fn catalog(
         &self,
         host: &Host,
-        cx: &HostCx,
+        cx: &ScopedHostCx,
         settings: &Settings,
     ) -> PluginInfo {
         catalog(host, cx, settings).await
     }
 
-    async fn data(&self, host: &Host, cx: &HostCx) -> Servers {
+    async fn data(&self, host: &Host, cx: &ScopedHostCx) -> Servers {
         data(host, cx).await
     }
 
@@ -1683,7 +1690,7 @@ impl HostHalf for McpHost {
         &self,
         host: &Host,
         project: &ProjectCtx,
-        cx: &HostCx,
+        cx: &ScopedHostCx,
     ) -> Servers {
         project_data(host, project, cx).await
     }
@@ -1692,7 +1699,7 @@ impl HostHalf for McpHost {
         &self,
         host: &Host,
         action: Value,
-        cx: &HostCx,
+        cx: &ScopedHostCx,
     ) -> anyhow::Result<Option<Value>> {
         act(host, action, cx).await
     }

@@ -19,6 +19,7 @@ pub use half::{CodemodeHost, FAST_TIER_DIRECT_TOOLS};
 pub use heiko_codemode::{
     CallRow,
     CallStatus,
+    CodemodeUi,
     Failure,
     FinalArtifact,
     Item,

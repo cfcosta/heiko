@@ -4,7 +4,7 @@
 //! it publishes into state, and the UI it adds to the interface: every
 //! interface has it, a phone's too. Its [`HostHalf`] is what it does on
 //! the machine that runs agents: only the host has it, and
-//! [`Registry::host`] gives it to the plugin. A host half lives in a
+//! [`Registry::with_host`] gives it to the plugin. A host half lives in a
 //! crate of its own when it brings what the interface does not need (a
 //! Luau engine, jj, an MCP client), so the interface builds without it
 //! (ADR 0030). There is no plugin without a UI: `heiko-ui` builds a run's
@@ -17,8 +17,8 @@
 //!   what its UI asks ([`HostHalf::act`]), starts again the jobs a
 //!   restart cut off ([`HostHalf::resume`]), and hears when first-run
 //!   setup ends ([`HostHalf::setup_finished`]). Outside any run it may ask
-//!   the person's model ([`HostCx::model`]) and run jobs the host keeps
-//!   ([`HostCx::jobs`]).
+//!   the person's model ([`ScopedHostCx::model`]) and run jobs the host keeps
+//!   ([`ScopedHostCx::jobs`]).
 //! - **Wherever a run is shown**, live or stored, on a computer or a
 //!   phone, the plugin's state folds each record it published
 //!   ([`Fold::apply`]), and places anchors in the transcript and on tool
@@ -77,7 +77,6 @@ pub use host::{
     CreatedRepo,
     HOST_RECORD,
     HomeDir,
-    HostCx,
     HostRecord,
     Interrupted,
     IssueRecord,
@@ -106,6 +105,7 @@ pub use host::{
     RunWake,
     SHIPPED_SKILLS,
     SavedSettings,
+    ScopedHostCx,
     SkillsDir,
     ToolSource,
     Turn,
@@ -114,6 +114,7 @@ pub use host::{
     Unattended,
     UnattendedRepo,
     UnattendedSource,
+    UnscopedHostCx,
     Wake,
     Waking,
     WatchError,
@@ -233,11 +234,15 @@ impl Fold for () {
 /// What a plugin keeps on the host, made once from the host's context.
 /// Any `Default` type is made by its default.
 pub trait PluginHost: Send + Sync + Sized + 'static {
-    fn new(cx: &HostCx) -> impl Future<Output = anyhow::Result<Self>> + Send;
+    fn new(
+        cx: &ScopedHostCx,
+    ) -> impl Future<Output = anyhow::Result<Self>> + Send;
 }
 
 impl<T: Default + Send + Sync + 'static> PluginHost for T {
-    fn new(_: &HostCx) -> impl Future<Output = anyhow::Result<Self>> + Send {
+    fn new(
+        _: &ScopedHostCx,
+    ) -> impl Future<Output = anyhow::Result<Self>> + Send {
         std::future::ready(Ok(Self::default()))
     }
 }
@@ -589,7 +594,7 @@ pub trait UiPlugin: Sized + Send + Sync + 'static {
 pub type SettingsOf<H> = <<H as HostHalf>::Plugin as UiPlugin>::Settings;
 
 /// A plugin's host half: what it does on the machine that runs agents.
-/// [`Registry::host`] gives it to its plugin.
+/// [`Registry::with_host`] gives it to its plugin.
 pub trait HostHalf: Send + Sync + 'static {
     /// The plugin this is the host half of.
     type Plugin: UiPlugin;
@@ -710,14 +715,14 @@ pub trait HostHalf: Send + Sync + 'static {
     fn catalog(
         &self,
         host: &Self::Host,
-        cx: &HostCx,
+        cx: &ScopedHostCx,
         settings: &SettingsOf<Self>,
     ) -> impl Future<Output = PluginInfo> + Send;
 
     fn data(
         &self,
         _host: &Self::Host,
-        _cx: &HostCx,
+        _cx: &ScopedHostCx,
     ) -> impl Future<Output = <Self::Plugin as UiPlugin>::Data> + Send {
         std::future::ready(Default::default())
     }
@@ -727,7 +732,7 @@ pub trait HostHalf: Send + Sync + 'static {
         &self,
         _host: &Self::Host,
         _project: &ProjectCtx,
-        _cx: &HostCx,
+        _cx: &ScopedHostCx,
     ) -> impl Future<Output = <Self::Plugin as UiPlugin>::ProjectData> + Send
     {
         std::future::ready(Default::default())
@@ -746,7 +751,7 @@ pub trait HostHalf: Send + Sync + 'static {
         _host: &Self::Host,
         _project: &ProjectCtx,
         _started: &RunStarted,
-        _cx: &HostCx,
+        _cx: &ScopedHostCx,
     ) -> impl Future<Output = Option<String>> + Send {
         std::future::ready(None)
     }
@@ -758,20 +763,20 @@ pub trait HostHalf: Send + Sync + 'static {
         _host: &Self::Host,
         _project: &ProjectCtx,
         _landed: &RunLanded,
-        _cx: &HostCx,
+        _cx: &ScopedHostCx,
     ) -> impl Future<Output = ()> + Send {
         std::future::ready(())
     }
 
     /// Called once as the host starts, after it made every plugin's host
     /// state: the plugin starts again the jobs a restart cut off
-    /// ([`HostCx::jobs`]), from the checkpoints it keeps in its own
-    /// directory ([`HostCx::plugin_dir`]). The host only asks; what to
+    /// ([`ScopedHostCx::jobs`]), from the checkpoints it keeps in its own
+    /// directory ([`ScopedHostCx::plugin_dir`]). The host only asks; what to
     /// resume, and from where, is the plugin's.
     fn resume(
         &self,
         _host: &Self::Host,
-        _cx: &HostCx,
+        _cx: &ScopedHostCx,
     ) -> impl Future<Output = ()> + Send {
         std::future::ready(())
     }
@@ -785,7 +790,7 @@ pub trait HostHalf: Send + Sync + 'static {
         &self,
         _host: &Self::Host,
         _repos: &[points::SetupRepo],
-        _cx: &HostCx,
+        _cx: &ScopedHostCx,
     ) -> impl Future<Output = ()> + Send {
         std::future::ready(())
     }
@@ -817,7 +822,7 @@ pub trait HostHalf: Send + Sync + 'static {
         &self,
         _host: &Self::Host,
         _action: Value,
-        _cx: &HostCx,
+        _cx: &ScopedHostCx,
     ) -> impl Future<Output = anyhow::Result<Option<Value>>> + Send {
         std::future::ready(Ok(None))
     }

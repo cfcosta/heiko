@@ -16,7 +16,7 @@ use heiko_direnv::{
     host::Host,
     launch::{Direnv, Status},
 };
-use heiko_ui_plugin::{HostCx, RepoCtx, SavedSettings, Services};
+use heiko_ui_plugin::{RepoCtx, SavedSettings, Services, UnscopedHostCx};
 
 fn run(launch: &Launch, dir: &Path, script: &str) -> String {
     let (program, args) = launch.argv("/bin/sh".as_ref(), ["-c", script]);
@@ -66,7 +66,7 @@ fn the_real_direnv_loads_through_heikos_whitelist() {
         dir: root.clone(),
         workspaces: root.clone(),
     };
-    let cx = HostCx::new(
+    let cx = UnscopedHostCx::new(
         runtime.block_on(heiko_store_sqlite::memory()).unwrap(),
         runtime.handle().clone(),
         Services::default().with(SavedSettings::in_memory()),
