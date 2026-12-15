@@ -147,6 +147,7 @@ Assemble the final answer by lookup in `answers`. If `unsolved` is not empty, sa
   return { lines = art.lines, bytes = art.size_bytes }
   ```
 - **Reusable helpers:** Save repeated parsers/chunkers to `.heiko/lib/chunker.luau` and import via `local chunker = require("chunker")`.
+- **Context rewind & lossless compaction:** After a dead-end branch, call `tools.context_rewind({ keep_turns, notes })` to rewind to an earlier clean turn (preserving the prompt cache prefix) with distilled `role=notes`. Both `context_rewind` and compaction archive evicted turns losslessly to `art:<id>`, searchable via `artifacts.search(...)`.
 
 ## 5. Speculative Code Branching (`tools.spawn` + `tools.await_subagents`)
 

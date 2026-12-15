@@ -4,6 +4,7 @@
 pub mod agent;
 pub mod context;
 pub mod context_mirror;
+pub mod context_rewind;
 pub mod error;
 pub mod event;
 pub mod launch;

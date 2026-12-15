@@ -467,13 +467,81 @@ impl Runner {
         &mut self,
         transcript: &mut Vec<Message>,
         plugin: Arc<str>,
-        rewrite: Rewrite,
+        mut rewrite: Rewrite,
         tokens: u64,
         trigger: Trigger,
     ) -> Result<u64, StoreError> {
         // The messages it kept are stored once already: the rewrite
         // points at them, and stores only the ones it made or changed.
         let layout = layout(transcript, &rewrite.messages);
+        // Automatically archive evicted turns losslessly into `heiko-artifacts`
+        // (making them BM25-searchable via `artifacts.search` and random-access
+        // via `artifacts.read_range`) for compaction and context_rewind.
+        if let Some(config) = self.symbolic_io.clone()
+            && plugin.as_ref() != crate::context_mirror::PLUGIN_NAME
+        {
+            let kept: std::collections::HashSet<usize> =
+                layout.iter().flatten().copied().collect();
+            let dropped: Vec<usize> = (0..transcript.len())
+                .filter(|idx| !kept.contains(idx))
+                .collect();
+            if !dropped.is_empty() {
+                let archived_text =
+                    crate::context_mirror::render_archived_turns(
+                        transcript, &dropped,
+                    );
+                if !archived_text.is_empty()
+                    && let Ok(handle) = crate::symbolic_io::publish_text_async(
+                        &config,
+                        "compacted_turns",
+                        &archived_text,
+                        &self.cancel,
+                    )
+                    .await
+                {
+                    let _ = self
+                        .persist_entries(
+                            vec![super::symbolic_handle_entry(&handle)],
+                            &Usage::default(),
+                            0,
+                        )
+                        .await;
+                    let note = format!(
+                        "\n\n[Evicted turns archived losslessly: {} ({} turns, {} bytes) — search with artifacts.search(query, {{ handles = {{ {:?} }} }}) or read with artifacts.read_range.]",
+                        handle.handle,
+                        dropped.len(),
+                        handle.artifact.size_bytes(),
+                        handle.handle,
+                    );
+                    if let Some((msg, _)) = rewrite
+                        .messages
+                        .iter_mut()
+                        .zip(&layout)
+                        .find(|(msg, slot)| {
+                            slot.is_none()
+                                && matches!(
+                                    msg,
+                                    Message::User(
+                                        heiko_ai::message::UserMessage {
+                                            content:
+                                                heiko_ai::message::UserContent::Text(
+                                                    _
+                                                ),
+                                            ..
+                                        }
+                                    )
+                                )
+                        })
+                        && let Message::User(heiko_ai::message::UserMessage {
+                            content: heiko_ai::message::UserContent::Text(text),
+                            ..
+                        }) = msg
+                    {
+                        text.push_str(&note);
+                    }
+                }
+            }
+        }
         let tokens_after = tokens_after(tokens, transcript, &rewrite.messages);
         let mut entries = vec![Entry::Context {
             plugin: plugin.to_string(),

@@ -1159,6 +1159,88 @@ pub fn apply_mirror_edit(
 ///
 /// Returns `None` when the transcript does not end in a tool exchange, where
 /// there is nothing the model could fetch again.
+/// Outcome of rewinding a transcript to an earlier clean prefix while
+/// appending a single CLM `role=notes` turn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RewindOutcome {
+    pub messages: Vec<Message>,
+    pub kept_turns: usize,
+    pub dropped_indices: Vec<usize>,
+}
+
+/// Rewinds `messages` back to `keep_turns` while preserving the trailing active
+/// turn (required by `check_rewrite` so tool-call / tool-result pairing stays
+/// intact), preserves `messages[..cut]` byte-for-byte for prompt-cache reuse,
+/// and inserts a single CLM `role=notes` turn containing `notes` between the
+/// kept prefix and the trailing turn.
+pub fn rewind_to_turn(
+    messages: &[Message],
+    keep_turns: usize,
+    notes: &str,
+    now_ms: u64,
+) -> Result<RewindOutcome, MirrorError> {
+    if messages.is_empty() || keep_turns == 0 {
+        return Err(MirrorError::EmptyTranscript);
+    }
+    // Locate the trailing active exchange (last message, plus its calling
+    // assistant turn when the transcript ends with tool results) so it is
+    // always preserved at the tail.
+    let mut trailing_start = messages.len();
+    if matches!(messages.last(), Some(Message::ToolResult(_))) {
+        while trailing_start > 0
+            && matches!(
+                messages.get(trailing_start - 1),
+                Some(Message::ToolResult(_))
+            )
+        {
+            trailing_start -= 1;
+        }
+        if trailing_start > 0
+            && matches!(
+                messages.get(trailing_start - 1),
+                Some(Message::Assistant(_))
+            )
+        {
+            trailing_start -= 1;
+        }
+    } else {
+        trailing_start = messages.len().saturating_sub(1);
+    }
+    let mut cut = keep_turns.min(trailing_start);
+    while cut > 0 && matches!(messages.get(cut), Some(Message::ToolResult(_))) {
+        cut -= 1;
+    }
+    while cut > 0
+        && matches!(
+            messages.get(cut - 1),
+            Some(Message::Assistant(a)) if a.tool_calls().next().is_some()
+        )
+    {
+        cut -= 1;
+    }
+    if cut == 0 || cut >= trailing_start {
+        return Err(MirrorError::MalformedHeader {
+            line: 1,
+            detail: format!(
+                "keep_turns ({keep_turns}) leaves no turns to rewind before the active turn ({trailing_start})"
+            ),
+        });
+    }
+    let mut out =
+        Vec::with_capacity(cut + 1 + (messages.len() - trailing_start));
+    out.extend_from_slice(&messages[..cut]);
+    out.push(Message::User(UserMessage {
+        content: UserContent::Text(format!("{NOTES_PREFIX}{}", notes.trim())),
+        timestamp: now_ms,
+    }));
+    out.extend_from_slice(&messages[trailing_start..]);
+    Ok(RewindOutcome {
+        messages: out,
+        kept_turns: cut,
+        dropped_indices: (cut..trailing_start).collect(),
+    })
+}
+
 pub fn rollback_last_turn(
     transcript: &[Message],
 ) -> Option<(Vec<Message>, Vec<usize>)> {

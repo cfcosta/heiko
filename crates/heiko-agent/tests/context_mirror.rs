@@ -522,3 +522,64 @@ fn overflow_rollback_keeps_a_steer_sent_during_the_tool_call() {
         assert_eq!(user_text(steer), "look at the other file instead");
     });
 }
+
+#[test]
+fn context_rewind_preserves_prefix_and_archives_dropped_turns_losslessly() {
+    block_on(async {
+        let art_dir = tempfile::tempdir().unwrap();
+        let bytes = heiko_artifacts::Bytes::new(
+            art_dir.path().to_path_buf(),
+            heiko_artifacts::Quotas::default(),
+        )
+        .unwrap();
+        let store = memory_store().await;
+        let noop_tool = FnTool::sync(
+            "noop",
+            json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+            |_, _| Ok(ToolOutput::text("dead_end_output_123")),
+        );
+        let llm = ScriptedModel::new()
+            .turn(|t| t.tool_call("noop", json!({})))
+            .turn(|t| {
+                t.tool_call(
+                    heiko_agent::context_rewind::TOOL_NAME,
+                    json!({
+                        "keep_turns": 1,
+                        "notes": "verified_fact_99"
+                    }),
+                )
+            })
+            .turn(|t| t.text("continued cleanly"));
+
+        let agent = Agent::new(llm.clone())
+            .tool(noop_tool)
+            .symbolic_io(heiko_agent::symbolic_io::SymbolicIoConfig::new(bytes))
+            .plugin(heiko_agent::context_rewind::ContextRewindPlugin::new());
+        let outcome = agent.run("original prompt", &store).await.unwrap();
+        assert_eq!(outcome.text, "continued cleanly");
+
+        let reqs = llm.requests();
+        assert_eq!(reqs.len(), 3);
+        let turn3 = &reqs[2].transcript;
+        assert_eq!(
+            turn3.len(),
+            4,
+            "kept turn 1 + notes turn + trailing rewind call/result"
+        );
+        assert_eq!(
+            turn3[0], reqs[0].transcript[0],
+            "prefix must stay byte-for-byte identical for prompt cache reuse"
+        );
+        let notes_text = user_text(&turn3[1]);
+        assert!(notes_text.contains("verified_fact_99"), "{notes_text}");
+        assert!(
+            notes_text.contains("[Evicted turns archived losslessly: art:"),
+            "{notes_text}"
+        );
+        assert!(
+            !format!("{turn3:?}").contains("dead_end_output_123"),
+            "dead-end turn must be evicted from live transcript"
+        );
+        llm.assert_exhausted();
+    });
+}

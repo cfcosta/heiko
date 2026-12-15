@@ -1395,6 +1395,9 @@ impl Host {
                 for_model(base.clone(), choice, window, start, finding)
                     .context_mirror_dir(workspace.dir())
                     .symbolic_io(symbolic_io.clone())
+                    .plugin(
+                        heiko_agent::context_rewind::ContextRewindPlugin::new(),
+                    )
             }
         };
         let repository = repo.repository().await?;
