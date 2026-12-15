@@ -1,0 +1,50 @@
+//! Direct dispatch handler for `Effect::Dispatch(serde_json::Value)` events
+//! emitted by Luau screens via `ui.button(label, { kind = "..." })`.
+
+use heiko_ui_state::route::Route;
+use rune::Tx;
+use serde::Deserialize;
+
+use crate::RuneShellState;
+
+/// Tagged dispatch events sent directly from Luau UI controls.
+///
+/// Parallel migration waves extend this enum and route domain-specific variants
+/// into dedicated `ui_dispatch::<domain>` handlers.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(super) enum UiDispatchEvent {
+    /// Navigates back in workspace history.
+    Back,
+    /// Navigates to a top-level workspace screen by name.
+    Navigate { route: String },
+}
+
+/// Applies a direct Luau dispatch payload to native shell state.
+pub(super) fn apply(
+    state: &mut RuneShellState,
+    _tx: Option<&mut Tx>,
+    value: serde_json::Value,
+) {
+    let Ok(event) = serde_json::from_value::<UiDispatchEvent>(value) else {
+        return;
+    };
+    match event {
+        UiDispatchEvent::Back => state.workspace_back(),
+        UiDispatchEvent::Navigate { route } => {
+            let target = match route.as_str() {
+                "new_run" => Some(Route::NewRun),
+                "models" => Some(Route::Models),
+                "plugins" => Some(Route::Plugins),
+                "history" => Some(Route::History),
+                "repositories" => Some(Route::Repositories),
+                "active" => Some(Route::Active),
+                "workspace" => Some(Route::Workspace),
+                _ => None,
+            };
+            if let Some(target) = target {
+                state.navigate_workspace(target);
+            }
+        }
+    }
+}

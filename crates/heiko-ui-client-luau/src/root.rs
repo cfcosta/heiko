@@ -283,17 +283,9 @@ impl Root {
             ))?;
             let mut bindings = BTreeMap::new();
             let mut targets = BTreeMap::new();
-            let mut bind = |raw: AnyUserData, local: LocalControl| {
-                let action = raw.borrow::<Navigation>()?;
-                if !Arc::ptr_eq(&action.frame, &frame) {
-                    return Err(Error::runtime(
-                        "navigation control uses an expired frame",
-                    ));
-                }
-                if targets
-                    .insert(local.clone(), action.effect.clone())
-                    .is_some()
-                {
+            let mut dispatch_index = 0_usize;
+            let mut register_effect = |effect: Effect, local: LocalControl| {
+                if targets.insert(local.clone(), effect).is_some() {
                     return Err(Error::runtime(
                         "root repeats a navigation control key",
                     ));
@@ -315,8 +307,21 @@ impl Root {
                             return Ok(None);
                         };
                         if piece == "graph" {
-                            return lower_graph(lua, node, scope, &mut bind)
-                                .map(Some);
+                            return lower_graph(
+                                lua,
+                                node,
+                                scope,
+                                &mut |raw, local| {
+                                    let action = raw.borrow::<Navigation>()?;
+                                    if !Arc::ptr_eq(&action.frame, &frame) {
+                                        return Err(Error::runtime(
+                                            "navigation control uses an expired frame",
+                                        ));
+                                    }
+                                    register_effect(action.effect.clone(), local)
+                                },
+                            )
+                            .map(Some);
                         }
                         if piece == "input" && scope.is_some() {
                             let key: String = node.raw_get("key")?;
@@ -332,14 +337,41 @@ impl Root {
                         if piece != "button" {
                             return Ok(None);
                         }
-                        let raw: AnyUserData = node.raw_get("binding")?;
                         let label: String = node.raw_get("label")?;
-                        let key = node
-                            .raw_get::<Option<String>>("key")?
-                            .unwrap_or(raw.borrow::<Navigation>()?.key.clone());
+                        let explicit_key: Option<String> =
+                            node.raw_get("key")?;
+                        let (key, effect) =
+                            match node.raw_get::<Value>("binding")? {
+                                Value::UserData(raw) => {
+                                    let action = raw.borrow::<Navigation>()?;
+                                    if !Arc::ptr_eq(&action.frame, &frame) {
+                                        return Err(Error::runtime(
+                                            "navigation control uses an expired frame",
+                                        ));
+                                    }
+                                    let key = explicit_key
+                                        .unwrap_or_else(|| action.key.clone());
+                                    (key, action.effect.clone())
+                                }
+                                Value::Table(table) => {
+                                    let payload =
+                                        output(lua, Value::Table(table))?;
+                                    let key = explicit_key.unwrap_or_else(|| {
+                                        let idx = dispatch_index;
+                                        dispatch_index += 1;
+                                        format!("dispatch:{idx}")
+                                    });
+                                    (key, Effect::Dispatch(payload))
+                                }
+                                _ => {
+                                    return Err(Error::runtime(
+                                        "button needs a native action binding or dispatch table",
+                                    ));
+                                }
+                            };
                         let key = scoped_key(scope, key);
-                        let binding = bind(
-                            raw,
+                        let binding = register_effect(
+                            effect,
                             LocalControl {
                                 entity: scope.map(|(_, id)| {
                                     RecordId::new(id.to_owned())
@@ -1482,5 +1514,62 @@ end }
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn button_accepts_direct_dispatch_tables_alongside_legacy_bindings() {
+        let script = r#"
+local ui = require("heiko").ui
+return ui.root { id = "window", render = function(window, nav)
+    if window.bad_binding then
+        return ui.button("Bad", "not-a-binding")
+    end
+    return ui.stack({
+        ui.button("Stop", { kind = "run_stop", run = "r1" }),
+        ui.button("Retry", { kind = "run_retry", run = "r1" }, "retry-btn"),
+        ui.button("Back", nav.back()),
+    })
+end }
+"#;
+        let root = Root::load(
+            Program::v1(
+                PackageId::new("direct-dispatch"),
+                BTreeMap::from([("main".into(), script.into())]),
+            ),
+            "main".into(),
+        )
+        .unwrap();
+
+        let frame = root.render(&json!({})).unwrap();
+        assert_eq!(frame.targets.len(), 3);
+        assert_eq!(
+            frame.targets.get(&LocalControl {
+                entity: None,
+                key: NodeKey("dispatch:0".into()),
+            }),
+            Some(&Effect::Dispatch(json!({
+                "kind": "run_stop",
+                "run": "r1",
+            })))
+        );
+        assert_eq!(
+            frame.targets.get(&LocalControl {
+                entity: None,
+                key: NodeKey("retry-btn".into()),
+            }),
+            Some(&Effect::Dispatch(json!({
+                "kind": "run_retry",
+                "run": "r1",
+            })))
+        );
+        assert_eq!(
+            frame.targets.get(&LocalControl {
+                entity: None,
+                key: NodeKey("back".into()),
+            }),
+            Some(&Effect::Back)
+        );
+
+        assert!(root.render(&json!({ "bad_binding": true })).is_err());
     }
 }

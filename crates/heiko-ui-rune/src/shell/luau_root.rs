@@ -177,6 +177,8 @@ mod tool_output;
 mod transcript_page;
 mod transcript_text;
 mod transcript_tools;
+mod ui_dispatch;
+mod ui_state;
 mod vcs_cards;
 mod vcs_landed;
 
@@ -670,6 +672,7 @@ struct Input {
     public_slots: Vec<Slot>,
     viewport: (f32, f32),
     fields: Option<Context>,
+    ui_state: serde_json::Map<String, serde_json::Value>,
 }
 
 macro_rules! capture_slices {
@@ -1179,6 +1182,7 @@ impl Input {
             setup_repos::Index::capture(state, ws)
                 .map(|index| index.view(viewport_for(setup_repos::KEY)))
         });
+        let ui_state = ui_state::capture(state, &navigation, viewport);
         (
             Self {
                 navigation,
@@ -1275,6 +1279,7 @@ impl Input {
                 public_slots,
                 viewport,
                 fields,
+                ui_state,
             },
             status_input,
         )
@@ -1410,6 +1415,7 @@ impl Input {
             "project_picker": self.project_picker,
             "slots": self.public_slots,
             "viewport": { "width": width, "height": height },
+            "state": self.ui_state,
         });
         insert_props!(&mut props, self;
             view: [
@@ -4038,6 +4044,12 @@ impl Live {
                 }
                 return;
             }
+            Effect::Dispatch(value) => {
+                if self.activate_direct(&owner, &event, &effect) {
+                    ui_dispatch::apply(state, tx, value.clone());
+                }
+                return;
+            }
             _ => {}
         }
         if self.input.as_ref().is_some_and(|input| {
@@ -5421,6 +5433,7 @@ end}
     mod composer_slash;
     mod composer_submit;
     mod decide_settings;
+    mod direct_bridge;
     mod direnv_contributions;
     mod direnv_settings;
     mod google_account;

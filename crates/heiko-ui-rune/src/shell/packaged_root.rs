@@ -1,6 +1,7 @@
 //! The opt-in bundled root and its launcher-supplied archive.
 
 use std::{
+    collections::BTreeMap,
     fs::File,
     io::Read,
     path::{Path, PathBuf},
@@ -123,6 +124,47 @@ pub fn activate(state: &mut crate::RuneShellState) -> Result<String, String> {
     activate_verified(state, read())
 }
 
+/// Returns the default user UI override directory (`$XDG_CONFIG_HOME/heiko/ui`
+/// or `~/.config/heiko/ui`).
+pub fn default_user_ui_dir() -> Option<PathBuf> {
+    heiko_ai::files::default_config_dir().map(|dir| dir.join("ui"))
+}
+
+/// Overlays any `*.luau` modules found in `override_dir` (or
+/// [`default_user_ui_dir`] when `override_dir` is `None`) on top of `defaults`.
+///
+/// Missing or unreadable override directories are ignored so shipped modules
+/// always load cleanly.
+pub fn load_client_modules_with_user_override(
+    mut defaults: BTreeMap<String, String>,
+    override_dir: Option<&Path>,
+) -> BTreeMap<String, String> {
+    let resolved = override_dir
+        .map(Path::to_path_buf)
+        .or_else(default_user_ui_dir);
+    let Some(dir) = resolved else {
+        return defaults;
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return defaults;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("luau")
+            || !path.is_file()
+        {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        if let Ok(source) = std::fs::read_to_string(&path) {
+            defaults.insert(stem.to_owned(), source);
+        }
+    }
+    defaults
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,5 +225,48 @@ mod tests {
             })
             .unwrap_err();
         assert!(oversized_err.contains("archive size"));
+    }
+
+    #[test]
+    fn load_client_modules_with_user_override_overlays_luau_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("client.luau"), "-- custom client")
+            .unwrap();
+        std::fs::write(dir.path().join("extra.luau"), "-- extra module")
+            .unwrap();
+        std::fs::write(dir.path().join("notes.txt"), "ignored").unwrap();
+        std::fs::create_dir(dir.path().join("nested.luau")).unwrap();
+
+        let defaults = BTreeMap::from([
+            ("client".into(), "-- default client".into()),
+            ("sidebar".into(), "-- default sidebar".into()),
+        ]);
+        let merged = load_client_modules_with_user_override(
+            defaults.clone(),
+            Some(dir.path()),
+        );
+        assert_eq!(
+            merged.get("client").map(String::as_str),
+            Some("-- custom client")
+        );
+        assert_eq!(
+            merged.get("sidebar").map(String::as_str),
+            Some("-- default sidebar")
+        );
+        assert_eq!(
+            merged.get("extra").map(String::as_str),
+            Some("-- extra module")
+        );
+        assert!(!merged.contains_key("notes"));
+        assert!(!merged.contains_key("nested"));
+
+        let missing = dir.path().join("does-not-exist");
+        assert_eq!(
+            load_client_modules_with_user_override(
+                defaults.clone(),
+                Some(&missing)
+            ),
+            defaults
+        );
     }
 }

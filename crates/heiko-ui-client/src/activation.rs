@@ -83,6 +83,7 @@ define_effect! {
         DismissOverlay(crate::plan::NodeKey),
         LocalWorkspace(crate::workspace_filter::SelectRepository),
         DesktopWorkspaceTerminal(crate::workspace_terminal::Terminal),
+        Dispatch(Value),
     }
     bindings {
         AgentForm => agent_form, ModelsPage => models_page,

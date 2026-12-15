@@ -315,7 +315,8 @@ fn destination(
         | Effect::CodemodeCard(_)
         | Effect::Service(_)
         | Effect::OpenOverlay(_)
-        | Effect::DismissOverlay(_) => {
+        | Effect::DismissOverlay(_)
+        | Effect::Dispatch(_) => {
             return None;
         }
     };

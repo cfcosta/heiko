@@ -153,8 +153,9 @@ function heiko.ui.virtual_list(spec, viewport)
 end
 
 function heiko.ui.button(label, binding, key)
-	if type(binding) ~= "userdata" then
-		error("ui.button needs a native action binding", 2)
+	local kind = type(binding)
+	if kind ~= "userdata" and kind ~= "table" then
+		error("ui.button needs a native action binding or dispatch table", 2)
 	end
 	local button = { piece = "button", label = tostring(label), binding = binding, key = key }
 	if __heiko_button_source ~= nil then
