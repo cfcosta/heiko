@@ -38,10 +38,7 @@ use heiko_ui_client::{
         receipt_slot,
     },
 };
-use heiko_ui_data::{
-    format::{counted, grouped},
-    theme::ToolKind,
-};
+use heiko_ui_data::theme::ToolKind;
 use heiko_ui_kit_rune::theme::Theme;
 use heiko_ui_plugin::{
     CallData,
@@ -49,7 +46,16 @@ use heiko_ui_plugin::{
     points::{self, AtCard},
     step::{Body, Receipt, Step},
     tree::{Node, Tone as TreeTone},
-    wire_dto::tools::{DirListingFallback, format_bytes},
+    wire_dto::tools::{
+        DirListingFallback,
+        Needles,
+        ReadView,
+        artifact_range,
+        format_bytes,
+        found,
+        grep_lines,
+        output_lines as fallback_output_lines,
+    },
 };
 use heiko_ui_state::{
     route::Route,
@@ -430,7 +436,7 @@ fn malformed_details_reason(card: &ToolCard) -> Option<&'static str> {
         "grep" => {
             let trimmed = result.text.trim();
             if !trimmed.is_empty() && trimmed != "No matches found" {
-                let parsed = parse_grep_lines(data).unwrap_or_default();
+                let parsed = grep_lines(data).unwrap_or_default();
                 if parsed.is_empty() {
                     return Some("Search match output is malformed");
                 }
@@ -438,7 +444,7 @@ fn malformed_details_reason(card: &ToolCard) -> Option<&'static str> {
             None
         }
         "artifact_read" => {
-            if parse_artifact_range(data).is_none() {
+            if artifact_range(data).is_none() {
                 return Some("Artifact range details are malformed");
             }
             None
@@ -878,14 +884,6 @@ fn took(ms: u64) -> String {
     }
 }
 
-fn fallback_output_lines(data: &CallData) -> Vec<String> {
-    let text = match &data.result {
-        Some(result) => result.text.as_str(),
-        None => data.partial.as_deref().unwrap_or_default(),
-    };
-    text.lines().map(str::to_owned).collect()
-}
-
 fn fallback_command_step(tool: &str, data: &CallData, cut: bool) -> Step {
     let base = Step {
         subject: fallback_subject(tool, &data.args),
@@ -1016,137 +1014,20 @@ fn fallback_command_step(tool: &str, data: &CallData, cut: bool) -> Step {
 }
 
 fn fallback_read_step(data: &CallData, base: Step) -> Step {
-    let Some(result) = data.result.as_ref().filter(|r| !r.error) else {
+    let Some(view) = ReadView::of(data) else {
         return base;
     };
-    let details = result.details.as_ref();
-    let count = |key: &str| {
-        details
-            .and_then(|d| d.get(key))
-            .and_then(Value::as_u64)
-            .map(|n| n as usize)
-    };
-    let lines: Vec<String> = result
-        .text
-        .lines()
-        .take(count("returned_lines").unwrap_or(usize::MAX))
-        .map(|line| line.replace('\t', "    "))
-        .collect();
-    let first = count("offset").unwrap_or(1).max(1);
-    let total = count("total_lines").unwrap_or(lines.len());
-    let receipt = if first == 1 && lines.len() >= total {
-        Receipt::count(total, "line")
-    } else {
-        Receipt::measure(format!(
-            "{} of {}",
-            grouped(lines.len()),
-            counted(total, "line")
-        ))
-    };
-    let body = (!lines.is_empty()).then(|| Body::Code {
+    let receipt = Receipt::measure(view.label());
+    let body = (!view.lines.is_empty()).then(|| Body::Code {
         lang: None,
-        text: lines.join("\n"),
-        first_line: Some(first as u32),
+        text: view.lines.join("\n"),
+        first_line: Some(view.first as u32),
     });
     Step {
         receipt: vec![receipt],
         body,
         ..base
     }
-}
-
-struct ParsedGrepLine {
-    path: String,
-    number: usize,
-    text: String,
-    matched: bool,
-}
-
-fn parse_grep_line(line: &str) -> Option<ParsedGrepLine> {
-    line.char_indices().find_map(|(at, sep)| {
-        let matched = match sep {
-            ':' => true,
-            '-' => false,
-            _ => return None,
-        };
-        let rest = &line[at + 1..];
-        let digits = rest.chars().take_while(char::is_ascii_digit).count();
-        if digits == 0 {
-            return None;
-        }
-        let text = rest[digits..].strip_prefix(sep)?.strip_prefix(' ')?;
-        Some(ParsedGrepLine {
-            path: line[..at].to_owned(),
-            number: rest[..digits].parse().ok()?,
-            text: text.to_owned(),
-            matched,
-        })
-    })
-}
-
-fn parse_grep_lines(data: &CallData) -> Option<Vec<ParsedGrepLine>> {
-    let result = data.result.as_ref().filter(|r| !r.error)?;
-    if result.text == "No matches found" {
-        return Some(Vec::new());
-    }
-    let body = result
-        .text
-        .split_once("\n\n[")
-        .map_or(result.text.as_str(), |(lines, _)| lines);
-    Some(body.lines().filter_map(parse_grep_line).collect())
-}
-
-fn literal_needles(args: &Value) -> Option<(Vec<String>, bool)> {
-    const META: &str = r"\.^$*+?()[]{}";
-    let pattern = args.get("pattern")?.as_str()?;
-    let flag =
-        |key: &str| args.get(key).and_then(Value::as_bool).unwrap_or(false);
-    let literal = flag("literal");
-    let literals: Vec<String> = if literal {
-        vec![pattern.to_owned()]
-    } else {
-        pattern.split('|').map(str::to_owned).collect()
-    };
-    let plain = literal || !pattern.chars().any(|c| META.contains(c));
-    (plain && literals.iter().all(|l| !l.is_empty()))
-        .then_some((literals, flag("ignoreCase")))
-}
-
-fn needle_spans(
-    text: &str,
-    literals: &[String],
-    ignore_case: bool,
-) -> Vec<(u32, u32)> {
-    let bytes = text.as_bytes();
-    let mut spans = Vec::new();
-    let mut at = 0;
-    while at < bytes.len() {
-        let matched = literals.iter().map(String::as_bytes).find(|lit| {
-            bytes[at..].get(..lit.len()).is_some_and(|win| {
-                if ignore_case {
-                    win.eq_ignore_ascii_case(lit)
-                } else {
-                    win == *lit
-                }
-            })
-        });
-        match matched {
-            Some(lit) => {
-                spans.push((at as u32 + 1, (at + lit.len()) as u32));
-                at += lit.len();
-            }
-            None => at += 1,
-        }
-    }
-    spans
-}
-
-fn parse_artifact_range(data: &CallData) -> Option<(String, u64, u64)> {
-    let result = data.result.as_ref().filter(|r| !r.error)?;
-    let rest = result.text.strip_prefix("Read artifact ")?;
-    let (id, range) = rest.split_once(" at bytes ")?;
-    let (start, end) = range.trim().split_once("..")?;
-    Some((id.to_owned(), start.parse().ok()?, end.parse().ok()?))
 }
 
 fn fallback_step(tool: &str, data: &CallData, cut: bool) -> Step {
@@ -1191,19 +1072,9 @@ fn fallback_step(tool: &str, data: &CallData, cut: bool) -> Step {
             }
         }
         "find" => {
-            let Some(result) = data.result.as_ref().filter(|r| !r.error) else {
+            let Some(paths) = found(data) else {
                 return base;
             };
-            let paths: Vec<String> =
-                if result.text == "No files found matching pattern" {
-                    Vec::new()
-                } else {
-                    let body = result
-                        .text
-                        .split_once("\n\n[")
-                        .map_or(result.text.as_str(), |(p, _)| p);
-                    body.lines().map(str::to_owned).collect()
-                };
             let receipt = if paths.is_empty() {
                 Receipt::measure("no files")
             } else {
@@ -1222,10 +1093,10 @@ fn fallback_step(tool: &str, data: &CallData, cut: bool) -> Step {
             }
         }
         "grep" => {
-            let Some(lines) = parse_grep_lines(data) else {
+            let Some(lines) = grep_lines(data) else {
                 return base;
             };
-            let needles = literal_needles(&data.args);
+            let needles = Needles::of(&data.args);
             let matched_count = lines.iter().filter(|l| l.matched).count();
             let receipt = if matched_count == 0 {
                 vec![Receipt::measure("no matches")]
@@ -1245,8 +1116,8 @@ fn fallback_step(tool: &str, data: &CallData, cut: bool) -> Step {
                     .map(|line| {
                         let text = line.text.replace('\t', "    ");
                         let spans = match &needles {
-                            Some((lits, ic)) if line.matched => {
-                                needle_spans(&text, lits, *ic)
+                            Some(needles) if line.matched => {
+                                needles.spans(&text)
                             }
                             _ => Vec::new(),
                         };
@@ -1267,7 +1138,7 @@ fn fallback_step(tool: &str, data: &CallData, cut: bool) -> Step {
             }
         }
         "artifact_read" => {
-            let Some((_, start, end)) = parse_artifact_range(data) else {
+            let Some((_, start, end)) = artifact_range(data) else {
                 return base;
             };
             Step {
