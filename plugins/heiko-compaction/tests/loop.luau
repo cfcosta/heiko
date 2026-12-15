@@ -368,3 +368,36 @@ t.loop("idle compaction off leaves the run", spec({
 		t.equal(kind, "message", "entry " .. at)
 	end
 end)
+
+-- Pass 1 (deterministic elision) in a real agent loop: when a stale large
+-- tool output pushes estimated tokens past the soft threshold and eliding
+-- it brings tokens back below threshold, the loop rewrites the tool
+-- result in place without making a summarization LLM request.
+local BIG_FILE = "HEADER_LINE\n" .. string.rep("0123456789abcdef\n", 250) .. "FOOTER_LINE"
+
+t.loop("pass 1 elides large stale tool output without an LLM summary request", spec({
+	{ { tool = "read", args = { path = "big.rs" } }, { usage = { input = 100, output = 10 } } },
+	{ text = "done" },
+}, {
+	settings = { window = 1000, reserve_tokens = 100, keep_recent_tokens = 1, elide_tool_output_chars = 2048 },
+	tools = { read = BIG_FILE },
+	steer = "continue",
+}), function(run)
+	t.equal(run.outcome.stop, "Stop")
+	t.equal(run.outcome.text, "done")
+	-- Only 2 model requests: turn 1 (tool call) and turn 2 (final answer).
+	-- No summarization request was sent.
+	t.equal(#run.requests, 2, "no LLM summary request")
+	t.equal(#rewritten(run), 1, "one rewrite event")
+	t.equal(#run.rewrites, 1, "one stored rewrite")
+	t.equal(run.rewrites[1].details.stage, "elision")
+	t.equal(run.rewrites[1].details.elided_count, 1)
+	-- Turn 2 sees the full conversation structure with the elided tombstone.
+	local next_messages = run.requests[2].messages
+	t.equal(#next_messages, 4, "all 4 messages preserved in place")
+	t.equal(next_messages[3].role, "toolResult")
+	local elided_text = next_messages[3].content[1].text
+	t.starts_with(elided_text, "[elided tool output: tool=read", elided_text)
+	t.contains(elided_text, "HEADER_LINE", elided_text)
+	t.contains(elided_text, "FOOTER_LINE", elided_text)
+end)

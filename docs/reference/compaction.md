@@ -21,8 +21,39 @@ the slot for it, and runs its own plugins in the order heiko comes with
 them.
 
 Its settings are `idle` (on), `reserve_tokens` (16,384),
-`keep_recent_tokens` (20,000) and `window` (0, the model's). Its pane
-shows the switch for idle chats.
+`keep_recent_tokens` (20,000), `window` (0, the model's), `elide_enabled`
+(on), and `elide_tool_output_chars` (2,048). Its pane shows the switches
+for idle chats and Pass 1 tool-output elision.
+
+## Two-stage compaction
+
+On a soft-threshold trigger (`estimated_tokens > context_window -
+reserve_tokens`), `heiko-compaction` runs in two stages:
+
+1. **Pass 1 — Deterministic rule-based elision** (when `elide_enabled` is
+   on). Before calling the model, it scans older `toolResult` messages
+   strictly outside the `keep_recent_tokens` tail (never touching the
+   latest message or an earlier summary):
+   - **Deduplicate repeated identical outputs:** earlier identical copies
+     of a tool output (such as repeated reads of the same file) are
+     replaced in place with a short pointer
+     (`[superseded by later read of <path>]` or
+     `[superseded by later <tool> output]`).
+   - **Elide stale large tool outputs:** remaining tool results longer
+     than `elide_tool_output_chars` (default 2,048) characters are
+     replaced in place with a compact tombstone (`[elided tool output:
+     ...]`) preserving the tool name, call id, file path (if any),
+     original byte and line counts, and a short head+tail snippet.
+   - Estimated tokens are recalculated by subtracting the saved tokens.
+     If Pass 1 brings estimated tokens back below threshold, the in-place
+     rewrite (`drops_conversation = false`) is applied with elision
+     metadata (`stage = "elision"`, `elided_count`, `deduplicated_count`,
+     `tokens_saved`, `chars_saved`) and **Pass 2 LLM summarization is
+     skipped**.
+2. **Pass 2 — LLM summarization.** If Pass 1 is disabled, finds nothing
+   to elide, or still leaves estimated tokens above threshold — or on a
+   hard `overflow` or `idle` trigger — compaction falls through to LLM
+   summarization as described below.
 
 ## When it triggers
 

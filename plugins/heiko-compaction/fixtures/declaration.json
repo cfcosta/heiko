@@ -15,6 +15,8 @@
   },
   "settings": {
     "default": {
+      "elide_enabled": true,
+      "elide_tool_output_chars": 2048,
       "idle": true,
       "keep_recent_tokens": 20000,
       "reserve_tokens": 16384,
@@ -22,6 +24,12 @@
     },
     "schema": {
       "properties": {
+        "elide_enabled": {
+          "type": "boolean"
+        },
+        "elide_tool_output_chars": {
+          "type": "integer"
+        },
         "idle": {
           "type": "boolean"
         },

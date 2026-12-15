@@ -251,11 +251,133 @@ t.case("a cut that keeps everything asks nothing", function()
 	t.equal(#asked, 0)
 end)
 
-t.case("its settings pane switches idle compaction", function()
+t.case("its settings pane switches idle compaction and pass 1 elision", function()
 	local run = compacting({})
 	local pane = run:settings_view(SETTINGS)
 	t.equal(pane.children[1].piece, "toggle")
 	t.equal(pane.children[1].key, "idle")
 	t.equal(pane.children[1].label, "Compact idle chats")
+	t.equal(pane.children[2].piece, "toggle")
+	t.equal(pane.children[2].key, "elide_enabled")
+	t.equal(pane.children[2].label, "Elide old tool outputs first")
 	t.equal(t.load().settings.default.idle, true)
+	t.equal(t.load().settings.default.elide_enabled, true)
+	t.equal(t.load().settings.default.elide_tool_output_chars, 2048)
+end)
+
+t.case("pass 1 elides large stale tool outputs and skips infer when below threshold", function()
+	local run, asked = compacting({ "## Goal\nshould not be called" })
+	local big = "START\n" .. string.rep("payload line\n", 300) .. "END"
+	local messages = {
+		user("inspect", 5),
+		read("c1", "src/big.rs", 5),
+		result("c1", big, { tokens = math.ceil(#big / 4) }),
+		user("continue", 5),
+	}
+	-- Threshold is 1000 - 100 = 900. View is at 1200 tokens; eliding ~1000
+	-- tokens brings it well below 900 without calling the model.
+	local rewrite = run:rewrite_context(view(messages, { tokens = 1200 }))
+	t.equal(#asked, 0, "LLM summarize must be skipped when Pass 1 suffices")
+	t.equal(rewrite ~= nil, true)
+	t.equal(rewrite.rewrite.drops_conversation, false)
+	t.equal(rewrite.rewrite.keep, { 1, 2, 3, 4 })
+	t.equal(#rewrite.rewrite.texts, 1)
+	t.equal(rewrite.rewrite.texts[1].index, 3)
+	t.starts_with(rewrite.rewrite.texts[1].text, "[elided tool output: tool=read, call=c1, path=src/big.rs, ")
+	t.contains(rewrite.rewrite.texts[1].text, "START")
+	t.contains(rewrite.rewrite.texts[1].text, "END")
+	t.equal(rewrite.rewrite.details.stage, "elision")
+	t.equal(rewrite.rewrite.details.elided_count, 1)
+	t.equal(rewrite.rewrite.details.deduplicated_count, 0)
+	t.equal(rewrite.rewrite.details.tokens_saved > 0, true)
+	t.equal(rewrite.rewrite.details.chars_saved > 0, true)
+	t.contains(rewrite.rewrite.says, "Elided 1 large tool output")
+	t.equal(run.state.compacted, nil, "Pass 1 does not clobber Pass 2 summary state")
+end)
+
+t.case("pass 1 deduplicates repeated identical file reads and skips infer", function()
+	local run, asked = compacting({ "should not be called" })
+	local body = string.rep("repeated file contents\n", 60) -- ~1380 chars (< 2048)
+	local tokens = math.ceil(#body / 4)
+	local messages = {
+		user("first", 5),
+		read("c1", "src/lib.rs", 5),
+		result("c1", body, { tokens = tokens }),
+		read("c2", "src/lib.rs", 5),
+		result("c2", body, { tokens = tokens }),
+		user("next", 5),
+	}
+	-- View is at 1050 tokens (threshold 900); deduplicating c1 saves ~330
+	-- tokens, bringing it below 900 without calling the model.
+	local rewrite = run:rewrite_context(view(messages, { tokens = 1050 }))
+	t.equal(#asked, 0)
+	t.equal(rewrite.rewrite.drops_conversation, false)
+	t.equal(#rewrite.rewrite.texts, 1)
+	t.equal(rewrite.rewrite.texts[1].index, 3)
+	t.equal(rewrite.rewrite.texts[1].text, "[superseded by later read of src/lib.rs]")
+	t.equal(rewrite.rewrite.details.deduplicated_count, 1)
+	t.equal(rewrite.rewrite.details.elided_count, 0)
+	t.contains(rewrite.rewrite.says, "Deduplicated 1 repeated tool output")
+end)
+
+t.case("pass 1 leaves recent tail untouched and falls through when tail holds the large output", function()
+	local run, asked = compacting({ "## Goal\nsummarized" }, {
+		settings = settings_with({ keep_recent_tokens = 1100 }),
+	})
+	local big = string.rep("recent_data\n", 350) -- ~4200 chars (~1050 tokens)
+	local messages = {
+		user("old turn", 50),
+		assistant("old reply", 50),
+		user("new turn", 20),
+		read("c1", "src/recent.rs", 20),
+		result("c1", big, { tokens = math.ceil(#big / 4) }),
+		assistant("analyzing", 20),
+	}
+	-- Recent tail (1100 tokens) keeps messages 3..6 (1110 tokens), so message 5
+	-- (big) is protected; Pass 1 finds nothing to elide in 1..2 and falls
+	-- through to Pass 2 summarization.
+	local rewrite = run:rewrite_context(view(messages, { tokens = 1200 }))
+	t.equal(#asked, 1)
+	t.equal(rewrite.rewrite.drops_conversation, true)
+	t.equal(rewrite.rewrite.keep, { 3, 4, 5, 6 })
+end)
+
+t.case("pass 1 falls through to pass 2 summarize when elision is not enough or on overflow", function()
+	local big = string.rep("x", 3000) -- ~750 tokens
+	local messages = {
+		user("go", 5),
+		read("c1", "src/big.rs", 5),
+		result("c1", big, { tokens = 750 }),
+		user("next", 5),
+	}
+	-- Tokens = 3000, threshold = 900; eliding ~630 tokens leaves ~2370 > 900,
+	-- so Pass 2 summarize runs.
+	local run, asked = compacting({ "## Goal\nfull summary" })
+	local rewrite = run:rewrite_context(view(messages, { tokens = 3000 }))
+	t.equal(#asked, 1)
+	t.equal(rewrite.rewrite.drops_conversation, true)
+	t.equal(rewrite.rewrite.says, "Summarized the conversation so far")
+
+	-- On overflow, Pass 1 is bypassed even if eliding would drop below window.
+	local overflow_run, overflow_asked = compacting({ "## Goal\noverflow summary" })
+	local overflow_rewrite = overflow_run:rewrite_context(view(messages, { trigger = "overflow", tokens = 1100 }))
+	t.equal(#overflow_asked, 1)
+	t.equal(overflow_rewrite.rewrite.drops_conversation, true)
+end)
+
+t.case("elide_enabled = false opts out of pass 1 and summarizes immediately", function()
+	local run, asked = compacting({ "## Goal\ndirect summary" }, {
+		settings = settings_with({ elide_enabled = false }),
+	})
+	local big = string.rep("x", 4000)
+	local messages = {
+		user("go", 5),
+		read("c1", "src/big.rs", 5),
+		result("c1", big, { tokens = 1000 }),
+		user("next", 5),
+	}
+	local rewrite = run:rewrite_context(view(messages, { tokens = 1200 }))
+	t.equal(#asked, 1)
+	t.equal(rewrite.rewrite.drops_conversation, true)
+	t.equal(rewrite.rewrite.says, "Summarized the conversation so far")
 end)

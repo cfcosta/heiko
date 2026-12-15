@@ -1,10 +1,14 @@
--- Summarizing compaction (docs/reference/compaction.md, ADR 0050): when
--- a run's context nears its window, the older messages are summarized
--- in a request of their own and replaced by the summary, the newest kept
--- as they are. A context overflow summarizes at once, and an idle chat's
--- summary is asked in its own conversation, which the provider's cache
--- still holds. A failed summary past the threshold waits 2, 4, 8 and up
--- to 32 turns before it is tried again; on an overflow it fails the run.
+-- Two-stage compaction (docs/reference/compaction.md, ADR 0050): when
+-- a run's context nears its window, Pass 1 deterministically elides
+-- stale large tool outputs and deduplicates repeated reads outside the
+-- recent tail without calling the model; if that brings estimated tokens
+-- below threshold, summarization is skipped. Otherwise (or on overflow),
+-- Pass 2 summarizes the older messages in a request of their own and
+-- replaces them with the summary, keeping the newest as they are. An
+-- idle chat's summary is asked in its own conversation, which the
+-- provider's cache still holds. A failed summary past the threshold
+-- waits 2, 4, 8 and up to 32 turns before it is tried again; on an
+-- overflow it fails the run.
 local heiko = require("heiko")
 local ui = heiko.ui
 local compaction = require("compaction")
@@ -147,6 +151,70 @@ local function compact_in_context(view, model, env)
 	)
 end
 
+local function elision_says(elided)
+	local parts = {}
+	if elided.elided_count > 0 then
+		local noun = elided.elided_count == 1 and "output" or "outputs"
+		table.insert(parts, "Elided " .. elided.elided_count .. " large tool " .. noun)
+	end
+	if elided.deduplicated_count > 0 then
+		local noun = elided.deduplicated_count == 1 and "output" or "outputs"
+		local verb = #parts == 0 and "Deduplicated " or "deduplicated "
+		table.insert(parts, verb .. elided.deduplicated_count .. " repeated tool " .. noun)
+	end
+	return table.concat(parts, " and ") .. " (~" .. elided.tokens_saved .. " tokens saved)"
+end
+
+-- Pass 1: deterministic rule-based elision of stale large tool outputs
+-- and duplicate reads outside the `keep_recent_tokens` tail. Returns a
+-- rewrite when elision alone brings estimated tokens below the soft
+-- threshold; nil otherwise so Pass 2 LLM summarization runs.
+local function try_elide(view, model, env, window)
+	local summarized, plan = planned(view, model, env)
+	if plan == nil then
+		return nil
+	end
+	local settings = env.settings
+	local max_chars = settings.elide_tool_output_chars or compaction.ELIDE_TOOL_OUTPUT_CHARS
+	local elided = compaction.elide(view.messages, summarized + 1, plan.kept_from, max_chars)
+	if #elided.texts == 0 then
+		return nil
+	end
+	local tokens_after = math.max(0, view.tokens - elided.tokens_saved)
+	if compaction.should_compact(tokens_after, window, settings.reserve_tokens) then
+		return nil
+	end
+	local keep = {}
+	for at = 1, #view.messages do
+		table.insert(keep, at)
+	end
+	local record = {
+		stage = "elision",
+		elided_count = elided.elided_count,
+		deduplicated_count = elided.deduplicated_count,
+		tokens_before = view.tokens,
+		tokens_after = tokens_after,
+		tokens_saved = elided.tokens_saved,
+		chars_saved = elided.chars_saved,
+		timestamp = heiko.now(env) * 1000,
+	}
+	local body = ui.rows({
+		{ "Stage", "Deterministic elision (no LLM call)" },
+		{ "Elided outputs", tostring(elided.elided_count) },
+		{ "Deduplicated outputs", tostring(elided.deduplicated_count) },
+		{ "Tokens saved", tostring(elided.tokens_saved) },
+		{ "Characters saved", tostring(elided.chars_saved) },
+	})
+	return heiko.rewrite({
+		keep = keep,
+		texts = array(elided.texts),
+		drops_conversation = false,
+		details = record,
+		says = elision_says(elided),
+		body = body,
+	})
+end
+
 return heiko.plugin({
 	uses = { infer = true },
 	settings = {
@@ -157,6 +225,8 @@ return heiko.plugin({
 				reserve_tokens = { type = "integer" },
 				keep_recent_tokens = { type = "integer" },
 				window = { type = "integer" },
+				elide_enabled = { type = "boolean" },
+				elide_tool_output_chars = { type = "integer" },
 			},
 		},
 		-- `window` 0 is the model's.
@@ -165,9 +235,14 @@ return heiko.plugin({
 			reserve_tokens = compaction.RESERVE_TOKENS,
 			keep_recent_tokens = compaction.KEEP_RECENT_TOKENS,
 			window = 0,
+			elide_enabled = true,
+			elide_tool_output_chars = compaction.ELIDE_TOOL_OUTPUT_CHARS,
 		},
 		view = function(settings, model, env)
-			return ui.stack({ ui.toggle("idle", "Compact idle chats") })
+			return ui.stack({
+				ui.toggle("idle", "Compact idle chats"),
+				ui.toggle("elide_enabled", "Elide old tool outputs first"),
+			})
 		end,
 	},
 	-- The effort the run starts at, which its summaries ask at.
@@ -198,6 +273,12 @@ return heiko.plugin({
 			and compaction.should_compact(view.tokens, window, settings.reserve_tokens)
 		if not due then
 			return nil
+		end
+		if settings.elide_enabled ~= false then
+			local elided = try_elide(view, model, env, window)
+			if elided ~= nil then
+				return commit(elided)
+			end
 		end
 		local rewritten, why = compact(view, model, env)
 		-- A failing summary is not paid for every turn, and a run with no

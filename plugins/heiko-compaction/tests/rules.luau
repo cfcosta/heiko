@@ -532,3 +532,75 @@ t.case("a transcript opens with its summary only when its text is the summary's"
 	t.equal(compaction.summarized({ user(compaction.message("s")) }, nil), 0)
 	t.equal(compaction.summarized({}, record), 0)
 end)
+
+t.case("pass 1 elides stale large tool outputs with metadata and head+tail snippet", function()
+	local head = "HEAD_MARKER_" .. string.rep("a", 250) .. "\n"
+	local middle = string.rep("middle line\n", 200)
+	local tail = "\n" .. string.rep("z", 250) .. "_TAIL_MARKER"
+	local big = head .. middle .. tail
+	local messages = {
+		user("inspect", 5),
+		calling({ call("c1", "read", { path = "src/big.rs" }, { "path" }) }, 5),
+		result("c1", big, math.ceil(#big / 4)),
+		user("next", 5),
+	}
+	local elided = compaction.elide(messages, 1, 4, 2048)
+	t.equal(elided.elided_count, 1)
+	t.equal(elided.deduplicated_count, 0)
+	t.equal(#elided.texts, 1)
+	t.equal(elided.texts[1].index, 3)
+	local tombstone = elided.texts[1].text
+	t.starts_with(tombstone, "[elided tool output: tool=read, call=c1, path=src/big.rs, " .. #big .. " bytes, ")
+	t.contains(tombstone, "lines]")
+	t.contains(tombstone, "HEAD_MARKER_")
+	t.contains(tombstone, "_TAIL_MARKER")
+	t.equal(#tombstone < #big, true)
+	t.equal(elided.chars_saved, #big - #tombstone)
+	t.equal(elided.tokens_saved > 0, true)
+	-- Already-elided tombstones are not elided a second time.
+	messages[3].text = tombstone
+	local again = compaction.elide(messages, 1, 4, 2048)
+	t.equal(#again.texts, 0)
+	t.equal(again.elided_count, 0)
+end)
+
+t.case("pass 1 deduplicates earlier identical reads and leaves distinct reads intact", function()
+	local body = string.rep("line of code\n", 40)
+	local modified = string.rep("different code\n", 40)
+	local messages = {
+		user("go", 5),
+		calling({ call("c1", "read", { path = "src/lib.rs" }, { "path" }) }, 5),
+		result("c1", body, math.ceil(#body / 4)),
+		calling({ call("c2", "read", { path = "src/other.rs" }, { "path" }) }, 5),
+		result("c2", body, math.ceil(#body / 4)),
+		calling({ call("c3", "read", { path = "src/other.rs" }, { "path" }) }, 5),
+		result("c3", modified, math.ceil(#modified / 4)),
+		calling({ call("c4", "read", { path = "src/lib.rs" }, { "path" }) }, 5),
+		result("c4", body, math.ceil(#body / 4)),
+		user("keep this", 5),
+	}
+	-- kept_from = 10: c1 (index 3) is superseded by c4 (index 9), while
+	-- c2 (index 5) and c3 (index 7) have different content so neither is
+	-- deduplicated.
+	local elided = compaction.elide(messages, 1, 10, 2048)
+	t.equal(elided.deduplicated_count, 1)
+	t.equal(elided.elided_count, 0)
+	t.equal(#elided.texts, 1)
+	t.equal(elided.texts[1].index, 3)
+	t.equal(elided.texts[1].text, "[superseded by later read of src/lib.rs]")
+end)
+
+t.case("pass 1 never touches messages at or after kept_from", function()
+	local big = string.rep("x", 4000)
+	local messages = {
+		user("old", 5),
+		calling({ call("c1", "read", { path = "recent.rs" }, { "path" }) }, 5),
+		result("c1", big, 1000),
+		said("done", 5),
+	}
+	-- kept_from = 2 puts c1 and its result inside the recent tail.
+	local elided = compaction.elide(messages, 1, 2, 2048)
+	t.equal(#elided.texts, 0)
+	t.equal(elided.elided_count, 0)
+	t.equal(elided.tokens_saved, 0)
+end)

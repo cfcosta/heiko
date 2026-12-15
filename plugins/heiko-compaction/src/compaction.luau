@@ -24,6 +24,18 @@ compaction.MAX_BACKOFF_TURNS = 32
 -- A tool result is serialized with at most this many characters.
 compaction.TOOL_RESULT_MAX_CHARS = 2000
 
+-- Pass 1 (deterministic elision): stale tool results longer than this
+-- many characters are replaced by a compact head+tail tombstone before
+-- falling back to LLM summarization.
+compaction.ELIDE_TOOL_OUTPUT_CHARS = 2048
+
+-- Maximum leading and trailing characters preserved in an elided tool
+-- output tombstone.
+compaction.ELIDE_SNIPPET_CHARS = 200
+
+compaction.ELIDED_PREFIX = "[elided tool output:"
+compaction.SUPERSEDED_PREFIX = "[superseded by later "
+
 -- Whether the estimate has passed the window less the reserve.
 compaction.should_compact = heiko.compaction.overfull
 
@@ -359,6 +371,176 @@ function compaction.summarized(messages, record)
 		return 1
 	end
 	return 0
+end
+
+-- Whether `text` is already a Pass 1 elision tombstone or dedup pointer.
+function compaction.is_elided(text)
+	if type(text) ~= "string" then
+		return false
+	end
+	return heiko.text.starts_with(text, compaction.ELIDED_PREFIX)
+		or heiko.text.starts_with(text, compaction.SUPERSEDED_PREFIX)
+end
+
+local function line_count(text)
+	if text == "" then
+		return 0
+	end
+	local _, newlines = string.gsub(text, "\n", "")
+	if string.sub(text, -1) == "\n" then
+		return newlines
+	end
+	return newlines + 1
+end
+
+local function call_path(call)
+	if call ~= nil and type(call.args) == "table" and type(call.args.path) == "string" and call.args.path ~= "" then
+		return call.args.path
+	end
+	return nil
+end
+
+-- Short pointer replacing an earlier identical tool result when a later
+-- copy appears in the transcript.
+function compaction.superseded_pointer(message, call)
+	local path = call_path(call)
+	if path ~= nil then
+		return "[superseded by later read of " .. path .. "]"
+	end
+	local name = (type(message.name) == "string" and message.name ~= "") and message.name
+		or (call ~= nil and type(call.name) == "string" and call.name ~= "" and call.name)
+		or "tool"
+	return "[superseded by later " .. name .. " output]"
+end
+
+-- Compact deterministic tombstone replacing a stale large tool result,
+-- preserving tool metadata, original size, and a brief head+tail snippet.
+function compaction.elide_tombstone(message, call, max_chars)
+	local text = message.text or ""
+	local meta = {}
+	local name = (type(message.name) == "string" and message.name ~= "") and message.name
+		or (call ~= nil and type(call.name) == "string" and call.name ~= "" and call.name)
+		or nil
+	if name ~= nil then
+		table.insert(meta, "tool=" .. name)
+	end
+	if type(message.call) == "string" and message.call ~= "" then
+		table.insert(meta, "call=" .. message.call)
+	end
+	local path = call_path(call)
+	if path ~= nil then
+		table.insert(meta, "path=" .. path)
+	end
+	table.insert(meta, #text .. " bytes")
+	table.insert(meta, line_count(text) .. " lines")
+	local header = "[elided tool output: " .. table.concat(meta, ", ") .. "]"
+	local snippet = math.min(compaction.ELIDE_SNIPPET_CHARS, math.floor((max_chars or compaction.ELIDE_TOOL_OUTPUT_CHARS) / 8))
+	if snippet <= 0 then
+		return header
+	end
+	local head = heiko.text.prefix(text, snippet)
+	local tail = heiko.text.tail(text, snippet)
+	return header .. "\n" .. head .. "\n...\n" .. tail
+end
+
+local function dedup_key(message, call, text)
+	local name = (type(message.name) == "string" and message.name) or (call and call.name) or ""
+	local path = call_path(call)
+	if path ~= nil then
+		return "path\0" .. name .. "\0" .. path .. "\0" .. text
+	end
+	local args_json = call and type(call.json) == "string" and call.json or ""
+	return "tool\0" .. name .. "\0" .. args_json .. "\0" .. text
+end
+
+-- Pass 1 (deterministic rule-based elision) over older tool results in
+-- `[start_index, kept_from - 1]` (never touching the latest message or
+-- the `keep_recent_tokens` tail):
+--   1. Earlier identical copies of repeated tool outputs are replaced
+--      with a short `[superseded by later ...]` pointer.
+--   2. Remaining tool outputs longer than `max_chars` characters are
+--      replaced with a compact `[elided tool output: ...]` tombstone.
+-- Returns `{ texts, elided_count, deduplicated_count, tokens_saved,
+-- chars_saved }`.
+function compaction.elide(messages, start_index, kept_from, max_chars)
+	local threshold = (type(max_chars) == "number" and max_chars >= 1) and max_chars
+		or compaction.ELIDE_TOOL_OUTPUT_CHARS
+	local call_by_id = {}
+	for _, message in ipairs(messages) do
+		for _, call in ipairs(message.calls or {}) do
+			if call.id ~= nil then
+				call_by_id[call.id] = call
+			end
+		end
+	end
+	local last_seen = {}
+	for at, message in ipairs(messages) do
+		if message.role == "toolResult" and message.ok ~= false then
+			local text = message.text or ""
+			if text ~= "" and not compaction.is_elided(text) then
+				local call = message.call ~= nil and call_by_id[message.call] or nil
+				last_seen[dedup_key(message, call, text)] = at
+			end
+		end
+	end
+	local texts = {}
+	local elided_count = 0
+	local deduplicated_count = 0
+	local tokens_saved = 0
+	local chars_saved = 0
+	local stop = math.min((kept_from or 1) - 1, #messages - 1)
+	for at = math.max(1, start_index or 1), stop do
+		local message = messages[at]
+		if message ~= nil and message.role == "toolResult" then
+			local text = message.text or ""
+			if text ~= "" and not compaction.is_elided(text) then
+				local old_chars = utf8.len(text) or #text
+				local call = message.call ~= nil and call_by_id[message.call] or nil
+				local replacement = nil
+				local kind = nil
+				if message.ok ~= false then
+					local key = dedup_key(message, call, text)
+					if last_seen[key] ~= nil and last_seen[key] > at then
+						local pointer = compaction.superseded_pointer(message, call)
+						if (utf8.len(pointer) or #pointer) < old_chars then
+							replacement = pointer
+							kind = "dedup"
+						end
+					end
+				end
+				if replacement == nil and old_chars > threshold then
+					local tombstone = compaction.elide_tombstone(message, call, threshold)
+					if (utf8.len(tombstone) or #tombstone) < old_chars then
+						replacement = tombstone
+						kind = "elide"
+					end
+				end
+				if replacement ~= nil then
+					local new_chars = utf8.len(replacement) or #replacement
+					local old_tokens = math.max(
+						message.tokens or 0,
+						math.ceil((old_chars + (message.images or 0) * 4800) / 4)
+					)
+					local new_tokens = math.ceil(new_chars / 4)
+					table.insert(texts, { index = at, text = replacement })
+					if kind == "dedup" then
+						deduplicated_count += 1
+					else
+						elided_count += 1
+					end
+					tokens_saved += math.max(0, old_tokens - new_tokens)
+					chars_saved += math.max(0, old_chars - new_chars)
+				end
+			end
+		end
+	end
+	return {
+		texts = texts,
+		elided_count = elided_count,
+		deduplicated_count = deduplicated_count,
+		tokens_saved = tokens_saved,
+		chars_saved = chars_saved,
+	}
 end
 
 return compaction
