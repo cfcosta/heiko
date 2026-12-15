@@ -3274,8 +3274,12 @@ mod tests {
         clippy::disallowed_methods,
         reason = "test helper driving an in-memory host"
     )]
+    fn block_on<F: Future>(host: &Host, future: F) -> F::Output {
+        host.runtime.block_on(future)
+    }
+
     fn recv_out(host: &Host, rx: &mut OutRx) -> HostOut {
-        host.runtime.block_on(async {
+        block_on(host, async {
             tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
                 .await
                 .expect("host update timed out")
@@ -3358,7 +3362,7 @@ mod tests {
         let (commit, delivered) = commit_oneshot();
         handle_workspace_event(&host, event.clone(), &out, Some(commit));
         handle_workspace_event(&host, event, &out, None);
-        let (started, finished, delivered) = host.runtime.block_on(async {
+        let (started, finished, delivered) = block_on(&host, async {
             tokio::time::timeout(std::time::Duration::from_secs(5), async {
                 (
                     rx.recv().await.unwrap().0,
@@ -3486,13 +3490,15 @@ mod tests {
         // A valid destination stays unchanged when the durable write fails.
         std::fs::create_dir(dir.path().join("projects.json")).unwrap();
         assert!(
-            host.runtime
-                .block_on(host.move_repo_with_scope(
+            block_on(
+                &host,
+                host.move_repo_with_scope(
                     "display-name",
                     &"different-team".into(),
                     Some(&scope),
-                ))
-                .is_err()
+                )
+            )
+            .is_err()
         );
         assert_eq!(host.catalog_state().list, original);
     }
@@ -3517,7 +3523,7 @@ mod tests {
             &out,
             Some(commit),
         );
-        assert!(host.runtime.block_on(resolution).unwrap());
+        assert!(block_on(&host, resolution).unwrap());
         assert!(matches!(
             rx.try_recv().unwrap().0,
             HostOut::Update(HostUpdate::Alert { title, .. })
@@ -3535,20 +3541,19 @@ mod tests {
 
         let original = host.catalog_state().list.clone();
         let request = uuid::Uuid::new_v4();
-        let rejection = host.runtime.block_on(
+        let rejection = block_on(
+            &host,
             host.create_project_for_request("  Work notes  ", Some(request)),
         );
         assert!(rejection.is_err());
         assert_eq!(host.catalog_state().list, original);
         std::fs::remove_dir(&path).unwrap();
 
-        let id =
-            host.runtime
-                .block_on(host.create_project_for_request(
-                    "  Work notes  ",
-                    Some(request),
-                ))
-                .unwrap();
+        let id = block_on(
+            &host,
+            host.create_project_for_request("  Work notes  ", Some(request)),
+        )
+        .unwrap();
         let persisted: crate::host::config::ProjectList =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(persisted, host.catalog_state().list);
@@ -3557,12 +3562,11 @@ mod tests {
 
         // A retransmission after persistence uses only the on-disk identity.
         host.catalog_state().list = persisted.clone();
-        let repeated = host
-            .runtime
-            .block_on(
-                host.create_project_for_request("Updated title", Some(request)),
-            )
-            .unwrap();
+        let repeated = block_on(
+            &host,
+            host.create_project_for_request("Updated title", Some(request)),
+        )
+        .unwrap();
         assert_eq!(repeated, id);
         assert_eq!(host.catalog_state().list, persisted);
     }
@@ -3585,7 +3589,7 @@ mod tests {
             &out,
             Some(commit),
         );
-        let (durable, result) = host.runtime.block_on(async {
+        let (durable, result) = block_on(&host, async {
             tokio::time::timeout(std::time::Duration::from_secs(5), async {
                 (recorded.await.unwrap(), rx.recv().await.unwrap().0)
             })
@@ -3619,7 +3623,7 @@ mod tests {
         };
         handle_workspace_event(&host, event.clone(), &out, None);
         handle_workspace_event(&host, event, &out, None);
-        let update = host.runtime.block_on(async {
+        let update = block_on(&host, async {
             tokio::time::timeout(std::time::Duration::from_secs(5), async {
                 loop {
                     let (out, _) = rx.recv().await.expect("steering result");

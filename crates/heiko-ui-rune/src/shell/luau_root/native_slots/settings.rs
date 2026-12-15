@@ -101,7 +101,6 @@ impl Page {
                 params: params.clone(),
             },
             plugin_page_width(state, frame.layout, self.content_framed),
-            Some(frame.mount_modal),
             mounted.tree_scope(),
         );
         Some(

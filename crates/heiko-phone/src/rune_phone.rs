@@ -710,7 +710,7 @@ fn now_nanos() -> u64 {
 }
 
 #[cfg(test)]
-pub(self) fn with_phone_runner<T>(
+fn with_phone_runner<T>(
     shell: &mut RuneShellState,
     f: impl FnOnce(&mut heiko_ui_rune::RuneScreenRunner) -> T,
 ) -> T {

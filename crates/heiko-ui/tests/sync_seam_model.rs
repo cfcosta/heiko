@@ -780,22 +780,18 @@ impl SyncSeamHarness {
             self.apply_host_update(now, &HostUpdate::ClassADelta(delta));
             return;
         }
-        match event {
-            WorkspaceEvent::HideProject { project, class_a } => {
-                let delta = class_a
-                    .as_ref()
-                    .and_then(|s| s.delta.as_deref().cloned())
-                    .unwrap_or_else(|| {
-                        let replica = self.host_hlc.replica();
-                        ClassAState::new()
-                            .hide_project(project.0.clone(), replica)
-                    });
-                self.apply_host_update(
-                    now,
-                    &HostUpdate::ClassADelta(Box::new(delta)),
-                );
-            }
-            _ => {}
+        if let WorkspaceEvent::HideProject { project, class_a } = event {
+            let delta = class_a
+                .as_ref()
+                .and_then(|s| s.delta.as_deref().cloned())
+                .unwrap_or_else(|| {
+                    let replica = self.host_hlc.replica();
+                    ClassAState::new().hide_project(project.0.clone(), replica)
+                });
+            self.apply_host_update(
+                now,
+                &HostUpdate::ClassADelta(Box::new(delta)),
+            );
         }
     }
 

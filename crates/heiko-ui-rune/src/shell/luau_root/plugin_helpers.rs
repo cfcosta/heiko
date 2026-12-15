@@ -380,7 +380,6 @@ pub(super) fn draw_scoped_plugin_node(
             node,
             origin,
             width,
-            Some(frame.mount_modal),
             mounted.tree_scope(),
         )
     }))

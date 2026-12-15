@@ -149,7 +149,9 @@ fn client_bundle_load_rejects_incorrect_closures_sdk_and_effects_before_activati
  {
     let marker = tempfile::tempdir().unwrap();
     let path = marker.path().join("unexpected");
-    let cases: &[(&str, &[(&str, &str)], &str, &str)] = &[
+    type RejectionCase<'a> =
+        (&'a str, &'a [(&'a str, &'a str)], &'a str, &'a str);
+    let cases: &[RejectionCase<'_>] = &[
         (
             "return require('unknown')",
             &[],

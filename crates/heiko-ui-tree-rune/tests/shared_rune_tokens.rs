@@ -4,7 +4,7 @@ use heiko_ui_client::{
     ContributionId,
     PackageId,
     binding::{Owner, Registry},
-    plan::{Limits, MountToken, Node as ClientNode, NodeKey, Plan},
+    plan::{Limits, MountToken, Node as ClientNode, Plan},
 };
 use heiko_ui_data::theme::{Color, Face, Palette, Type, Weight};
 use heiko_ui_kit_rune::theme;

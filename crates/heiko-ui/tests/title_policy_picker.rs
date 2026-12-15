@@ -46,7 +46,7 @@ fn default_root() -> &'static Verified {
 }
 
 fn overview(host: &Host) -> heiko_luau_plugins::Overview {
-    let catalog = host.block_on(host.catalog());
+    let catalog = crate::common::host_block_on(host, host.catalog());
     serde_json::from_value(catalog.plugin_data[NAME].json().clone()).unwrap()
 }
 
@@ -69,18 +69,21 @@ fn wait_for_checkout(host: &Host) {
 }
 
 fn act(host: &Host, action: Value) -> anyhow::Result<Option<Value>> {
-    host.block_on(host.plugin_act(NAME, action))
+    crate::common::host_block_on(host, host.plugin_act(NAME, action))
 }
 
 fn title(host: &Host) -> Option<String> {
     let title = host.slots().lock().unwrap().get(&TITLE).unwrap();
-    host.block_on(title.write("task", "fixture")).unwrap()
+    crate::common::host_block_on(host, title.write("task", "fixture")).unwrap()
 }
 
 fn open_picker(host: &Host) -> RuneScreenRunner {
     let mut workspace = HeadlessWorkspace::new(ReplicaId::from_bytes([3; 16]));
     workspace.apply(
-        &HostUpdate::Catalog(Box::new(host.block_on(host.catalog()))),
+        &HostUpdate::Catalog(Box::new(crate::common::host_block_on(
+            host,
+            host.catalog(),
+        ))),
         1,
     );
     workspace.navigate(Route::Plugins);
@@ -144,7 +147,7 @@ fn exercise(dir: &Path) {
             ]
         })
         .collect::<Vec<_>>();
-    CheckoutRepo::init(&dir.join("luau-plugins"), Identity::default(), &files)
+    CheckoutRepo::init(dir.join("luau-plugins"), Identity::default(), &files)
         .unwrap();
 
     let (host, _) =
@@ -198,11 +201,14 @@ fn exercise(dir: &Path) {
     assert_eq!(title(&host).as_deref(), Some(default.as_str()));
     std::fs::remove_dir(path).unwrap();
     assert!(
-        host.block_on(host.save_plugin_settings(
-            LUAU_TITLE_POLICY,
-            None,
-            Some(json!("beta"))
-        ))
+        crate::common::host_block_on(
+            &host,
+            host.save_plugin_settings(
+                LUAU_TITLE_POLICY,
+                None,
+                Some(json!("beta"))
+            )
+        )
         .is_err()
     );
 

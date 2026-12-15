@@ -107,10 +107,6 @@ pub(crate) struct SlotMounts {
 }
 
 impl SlotMounts {
-    pub(crate) fn new() -> Self {
-        Self::default()
-    }
-
     pub(crate) fn clear(&mut self) {
         self.slots.clear();
         self.plugins.clear();
@@ -141,10 +137,6 @@ impl SlotMounts {
 
     pub(crate) fn slot_name(&self, mount: MountId) -> Option<&str> {
         self.slots.slot_for_mount(mount)
-    }
-
-    pub(crate) fn mount_ids(&self) -> impl Iterator<Item = MountId> + '_ {
-        self.slots.mount_ids()
     }
 
     pub(crate) fn reconcile_plugins(
@@ -479,7 +471,6 @@ impl TranscriptText {
                 node,
                 plugin_slot.origin.clone(),
                 body_w,
-                Some(frame.mount_modal),
                 entry.mounted.tree_scope(),
             ));
         }

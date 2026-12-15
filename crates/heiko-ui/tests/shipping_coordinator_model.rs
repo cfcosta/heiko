@@ -1211,381 +1211,375 @@ fn multi_repo_shipping_coordinator_model(tc: TestCase) {
     let mut commit_seq: u64 = 1;
     let mut ext_seq: u64 = 1;
 
-    rt.block_on(async {
-            for _ in 0..steps {
-                let action: u8 = tc.draw(gs::integers().min_value(0).max_value(9));
-                match action {
-                    // 0: Add a commit to a random repo
-                    0 => {
-                        let idx: usize =
-                            tc.draw(gs::integers().min_value(0).max_value(2));
-                        port.vcs(ALL_REPOS[idx]).add_commit(commit_seq);
-                        commit_seq += 1;
-                    }
-                    // 1: Toggle uncommitted edits in a random repo
-                    1 => {
-                        let idx: usize =
-                            tc.draw(gs::integers().min_value(0).max_value(2));
-                        let dirty: bool = tc.draw(gs::booleans());
-                        port.vcs(ALL_REPOS[idx]).set_uncommitted(dirty);
-                    }
-                    // 2: Toggle active-turn running flag
-                    2 => {
-                        let running: bool = tc.draw(gs::booleans());
-                        port.state.lock().unwrap().running = running;
-                    }
-                    // 3: Prepare draft from current VCS state
-                    3 => {
-                        let as_draft: bool = tc.draw(gs::booleans());
-                        let keep_pushing: bool = tc.draw(gs::booleans());
-                        let _ = prepare_draft(&port, &run, as_draft, keep_pushing)
-                            .await;
-                    }
-                    // 4: Ship (or resume shipping) with optional fault injection
-                    4 => {
-                        let (
-                            resuming,
-                            draft,
-                            progress,
-                            local_bookmarks,
-                            saved_snapshot,
-                        ) = {
-                            let st = port.state.lock().unwrap();
-                            match &st.mem {
-                                MemShipping::Drafting { draft, snapshot } => (
-                                    false,
-                                    draft.clone(),
-                                    Vec::new(),
-                                    draft.local_bookmarks.clone(),
-                                    snapshot.clone(),
-                                ),
-                                MemShipping::Shipping {
-                                    draft,
-                                    snapshot,
-                                    progress,
-                                    local_bookmarks,
-                                } => (
-                                    true,
-                                    draft.clone(),
-                                    progress.clone(),
-                                    local_bookmarks.clone(),
-                                    snapshot.clone(),
-                                ),
-                                _ => continue,
-                            }
-                        };
-
-                        let fault: u8 =
-                            tc.draw(gs::integers().min_value(0).max_value(5));
-                        let fault_repo_idx: usize =
-                            tc.draw(gs::integers().min_value(0).max_value(1));
-                        let (fault_name, fault_forge) =
-                            FORGE_REPOS[fault_repo_idx];
-
-                        match fault {
-                            1 => port.vcs(fault_name).set_fail_next_push(Some(
-                                "transient push error".into(),
-                            )),
-                            2 => port.vcs(fault_name).set_fail_next_push(Some(
-                                "The requested URL returned error: 403".into(),
-                            )),
-                            3 => port.forge.set_fail_next_open(
-                                fault_forge,
-                                Some("transient open_pull error".into()),
+    crate::common::block_on(&rt, async {
+        for _ in 0..steps {
+            let action: u8 = tc.draw(gs::integers().min_value(0).max_value(9));
+            match action {
+                // 0: Add a commit to a random repo
+                0 => {
+                    let idx: usize =
+                        tc.draw(gs::integers().min_value(0).max_value(2));
+                    port.vcs(ALL_REPOS[idx]).add_commit(commit_seq);
+                    commit_seq += 1;
+                }
+                // 1: Toggle uncommitted edits in a random repo
+                1 => {
+                    let idx: usize =
+                        tc.draw(gs::integers().min_value(0).max_value(2));
+                    let dirty: bool = tc.draw(gs::booleans());
+                    port.vcs(ALL_REPOS[idx]).set_uncommitted(dirty);
+                }
+                // 2: Toggle active-turn running flag
+                2 => {
+                    let running: bool = tc.draw(gs::booleans());
+                    port.state.lock().unwrap().running = running;
+                }
+                // 3: Prepare draft from current VCS state
+                3 => {
+                    let as_draft: bool = tc.draw(gs::booleans());
+                    let keep_pushing: bool = tc.draw(gs::booleans());
+                    let _ = prepare_draft(&port, &run, as_draft, keep_pushing)
+                        .await;
+                }
+                // 4: Ship (or resume shipping) with optional fault injection
+                4 => {
+                    let (
+                        resuming,
+                        draft,
+                        progress,
+                        local_bookmarks,
+                        saved_snapshot,
+                    ) = {
+                        let st = port.state.lock().unwrap();
+                        match &st.mem {
+                            MemShipping::Drafting { draft, snapshot } => (
+                                false,
+                                draft.clone(),
+                                Vec::new(),
+                                draft.local_bookmarks.clone(),
+                                snapshot.clone(),
                             ),
-                            4 => {
-                                port.state.lock().unwrap().crash_after_writes =
-                                    Some(0);
-                            }
-                            _ => {}
-                        }
-
-                        let was_running = port.is_running(&run);
-                        let current_snap =
-                            coord.capture_draft_snapshot(&run).await.unwrap();
-                        let stale = !resuming
-                            && !saved_snapshot.is_empty()
-                            && current_snap != saved_snapshot;
-                        let prs_before = port.forge.prs().len();
-
-                        let res = coord
-                            .ship_pull_requests(
-                                &run,
-                                ShipRequest {
-                                    draft: &draft,
-                                    title: &draft.title,
-                                    body: &draft.body,
-                                    as_draft: draft.draft,
-                                    keep_pushing: draft.keep_pushing,
-                                    reviewers: &[],
-                                    sibling_edits: &[],
-                                },
-                                ShipResumeState {
-                                    resuming,
-                                    progress,
-                                    local_bookmarks,
-                                    saved_snapshot,
-                                },
-                            )
-                            .await;
-
-                        // Clear leftover unused faults so later steps start clean.
-                        for (name, forge_repo) in FORGE_REPOS {
-                            port.vcs(name).set_fail_next_push(None);
-                            port.forge.set_fail_next_open(forge_repo, None);
-                        }
-                        port.state.lock().unwrap().crash_after_writes = None;
-
-                        if !resuming && (was_running || stale) {
-                            assert!(
-                                res.is_err(),
-                                "fresh ship must refuse when running={was_running} or stale={stale}"
-                            );
-                            assert_eq!(
-                                port.forge.prs().len(),
-                                prs_before,
-                                "refused fresh ship must not open any PR"
-                            );
-                        } else if let Ok(ShipOutcome::Opened {
-                            record, ..
-                        }) = res
-                        {
-                            let mut st = port.state.lock().unwrap();
-                            st.durable_log.push(record.clone());
-                            st.mem = MemShipping::Open(record.prs);
-                        }
-                    }
-                    // 5: Restart (drop all in-memory state and restore from durable log)
-                    5 => {
-                        port.restart();
-                    }
-                    // 6: Keep-pushing with optional partial push failure or history rewrite
-                    6 => {
-                        let Some((open_list, local_bookmarks)) =
-                            port.open_list_and_bookmarks()
-                        else {
-                            continue;
-                        };
-
-                        let mode: u8 =
-                            tc.draw(gs::integers().min_value(0).max_value(3));
-                        let target_idx: usize =
-                            tc.draw(gs::integers().min_value(0).max_value(1));
-                        let (target_name, _) = FORGE_REPOS[target_idx];
-                        // Whether a commit the PR already published was
-                        // rewritten: rewriting a tip that was never pushed
-                        // is ordinary new work, which pushes cleanly.
-                        let mut rewrote_published = false;
-                        match mode {
-                            1 => port.vcs(target_name).set_fail_next_push(Some(
-                                "keep-push failed".into(),
-                            )),
-                            2 => {
-                                let tip = port
-                                    .vcs(target_name)
-                                    .stack()
-                                    .last()
-                                    .map(|c| c.commit_id.clone());
-                                let published = tip.is_some_and(|tip| {
-                                    open_list.iter().any(|p| {
-                                        p.repo_name == target_name
-                                            && p.published_commits.contains(&tip)
-                                    })
-                                });
-                                rewrote_published = port
-                                    .vcs(target_name)
-                                    .rewrite_tip(commit_seq)
-                                    && published;
-                                commit_seq += 1;
-                            }
-                            _ => {}
-                        }
-
-                        let outcome = coord
-                            .push_later_commits(&run, open_list, local_bookmarks)
-                            .await
-                            .unwrap();
-
-                        port.vcs(target_name).set_fail_next_push(None);
-
-                        if rewrote_published {
-                            // If this repo had a live keep_pushing PR with published
-                            // commits, it must have surfaced a push_error.
-                            if let Some(pr) = outcome.open_list.iter().find(|p| {
-                                p.repo_name == target_name
-                                    && p.keep_pushing
-                                    && p.state.is_live()
-                                    && !p.published_commits.is_empty()
-                            }) {
-                                assert!(
-                                    pr.push_error.is_some(),
-                                    "rewritten published history must record push_error"
-                                );
-                            }
-                        }
-                    }
-                    // 7: External forge event (ready draft, external commit, external merge/close/reopen)
-                    7 => {
-                        let repo_idx: usize =
-                            tc.draw(gs::integers().min_value(0).max_value(1));
-                        let (_, forge_repo) = FORGE_REPOS[repo_idx];
-                        let event: u8 =
-                            tc.draw(gs::integers().min_value(0).max_value(4));
-                        port.forge.mutate_pr(forge_repo, |pr| {
-                            if pr.state == PullState::Merged {
-                                return;
-                            }
-                            match event {
-                                0 => pr.state = PullState::Open,
-                                1 => {
-                                    pr.head_sha = format!("ext-{ext_seq}");
-                                    ext_seq += 1;
-                                }
-                                2 => pr.state = PullState::Merged,
-                                3 => pr.state = PullState::Closed,
-                                _ => {
-                                    if pr.state == PullState::Closed {
-                                        pr.state = PullState::Open;
-                                    }
-                                }
-                            }
-                        });
-                    }
-                    // 8: Poll forge status and finalize if all merged
-                    8 => {
-                        let Some((open_list, local_bookmarks)) =
-                            port.open_list_and_bookmarks()
-                        else {
-                            continue;
-                        };
-                        let polled =
-                            coord.poll_pull_requests(open_list).await.unwrap();
-                        // ADR 0082: checks the forge reported are bound to
-                        // the branch head they were reported for.
-                        for pr in &polled.open_list {
-                            if let PrState::Opened { .. } = pr.state {
-                                assert_eq!(
-                                    pr.checks_on.as_deref(),
-                                    Some(pr.head.as_str()),
-                                    "polled checks are bound to the head"
-                                );
-                                assert_eq!(
-                                    pr.revisions().checks_on,
-                                    pr.revisions().pushed,
-                                );
-                            }
-                        }
-                        if polled.all_merged {
-                            let had_unshipped = coord
-                                .unshipped_work(
-                                    &run,
-                                    &polled.open_list,
-                                    &local_bookmarks,
-                                )
-                                .await
-                                .unwrap()
-                                .is_some();
-                            let fin = coord
-                                .finalize_merged_run(
-                                    &run,
-                                    polled.open_list,
-                                    local_bookmarks,
-                                )
-                                .await
-                                .unwrap();
-                            if had_unshipped {
-                                assert!(
-                                    matches!(
-                                        fin,
-                                        FinalizeOutcome::DeferredUnshipped(_)
-                                    ),
-                                    "unshipped local work must defer finalization"
-                                );
-                            } else {
-                                assert!(
-                                    matches!(
-                                        fin,
-                                        FinalizeOutcome::Finalized { .. }
-                                    ),
-                                    "clean all-merged PR set must finalize"
-                                );
-                            }
-                        } else if polled.changed {
-                            let rec = ShippedRecord {
-                                prs: polled.open_list,
+                            MemShipping::Shipping {
+                                draft,
+                                snapshot,
+                                progress,
                                 local_bookmarks,
-                                merged: false,
-                                progress: Vec::new(),
-                            };
-                            port.persist_open_record(&run, &rec, false, None)
-                                .await
-                                .unwrap();
-                        }
-                    }
-                    // 9: Merge PRs with optional partial merge failure
-                    _ => {
-                        let Some((open_list, local_bookmarks)) =
-                            port.open_list_and_bookmarks()
-                        else {
-                            continue;
-                        };
-
-                        let fail_idx: u8 =
-                            tc.draw(gs::integers().min_value(0).max_value(2));
-                        if fail_idx < 2 {
-                            port.forge.set_fail_next_merge(
-                                FORGE_REPOS[fail_idx as usize].1,
-                                Some("transient merge error".into()),
-                            );
-                        }
-
-                        let has_draft = open_list.iter().any(|p| {
-                            !matches!(p.state, PrState::Merged { .. })
-                                && p.draft
-                        });
-                        let was_running = port.is_running(&run);
-                        let had_unshipped = coord
-                            .unshipped_work(&run, &open_list, &local_bookmarks)
-                            .await
-                            .unwrap()
-                            .is_some();
-
-                        let res = coord
-                            .merge_pull_requests(
-                                &run,
-                                open_list,
+                            } => (
+                                true,
+                                draft.clone(),
+                                progress.clone(),
                                 local_bookmarks.clone(),
-                                MergeMethod::Squash,
-                            )
-                            .await;
-
-                        for (_, forge_repo) in FORGE_REPOS {
-                            port.forge.set_fail_next_merge(forge_repo, None);
+                                snapshot.clone(),
+                            ),
+                            _ => continue,
                         }
+                    };
 
-                        if was_running || has_draft || had_unshipped {
+                    let fault: u8 =
+                        tc.draw(gs::integers().min_value(0).max_value(5));
+                    let fault_repo_idx: usize =
+                        tc.draw(gs::integers().min_value(0).max_value(1));
+                    let (fault_name, fault_forge) = FORGE_REPOS[fault_repo_idx];
+
+                    match fault {
+                        1 => port.vcs(fault_name).set_fail_next_push(Some(
+                            "transient push error".into(),
+                        )),
+                        2 => port.vcs(fault_name).set_fail_next_push(Some(
+                            "The requested URL returned error: 403".into(),
+                        )),
+                        3 => port.forge.set_fail_next_open(
+                            fault_forge,
+                            Some("transient open_pull error".into()),
+                        ),
+                        4 => {
+                            port.state.lock().unwrap().crash_after_writes =
+                                Some(0);
+                        }
+                        _ => {}
+                    }
+
+                    let was_running = port.is_running(&run);
+                    let current_snap =
+                        coord.capture_draft_snapshot(&run).await.unwrap();
+                    let stale = !resuming
+                        && !saved_snapshot.is_empty()
+                        && current_snap != saved_snapshot;
+                    let prs_before = port.forge.prs().len();
+
+                    let res = coord
+                        .ship_pull_requests(
+                            &run,
+                            ShipRequest {
+                                draft: &draft,
+                                title: &draft.title,
+                                body: &draft.body,
+                                as_draft: draft.draft,
+                                keep_pushing: draft.keep_pushing,
+                                reviewers: &[],
+                                sibling_edits: &[],
+                            },
+                            ShipResumeState {
+                                resuming,
+                                progress,
+                                local_bookmarks,
+                                saved_snapshot,
+                            },
+                        )
+                        .await;
+
+                    // Clear leftover unused faults so later steps start clean.
+                    for (name, forge_repo) in FORGE_REPOS {
+                        port.vcs(name).set_fail_next_push(None);
+                        port.forge.set_fail_next_open(forge_repo, None);
+                    }
+                    port.state.lock().unwrap().crash_after_writes = None;
+
+                    if !resuming && (was_running || stale) {
+                        assert!(
+                            res.is_err(),
+                            "fresh ship must refuse when running={was_running} or stale={stale}"
+                        );
+                        assert_eq!(
+                            port.forge.prs().len(),
+                            prs_before,
+                            "refused fresh ship must not open any PR"
+                        );
+                    } else if let Ok(ShipOutcome::Opened { record, .. }) = res {
+                        let mut st = port.state.lock().unwrap();
+                        st.durable_log.push(record.clone());
+                        st.mem = MemShipping::Open(record.prs);
+                    }
+                }
+                // 5: Restart (drop all in-memory state and restore from durable log)
+                5 => {
+                    port.restart();
+                }
+                // 6: Keep-pushing with optional partial push failure or history rewrite
+                6 => {
+                    let Some((open_list, local_bookmarks)) =
+                        port.open_list_and_bookmarks()
+                    else {
+                        continue;
+                    };
+
+                    let mode: u8 =
+                        tc.draw(gs::integers().min_value(0).max_value(3));
+                    let target_idx: usize =
+                        tc.draw(gs::integers().min_value(0).max_value(1));
+                    let (target_name, _) = FORGE_REPOS[target_idx];
+                    // Whether a commit the PR already published was
+                    // rewritten: rewriting a tip that was never pushed
+                    // is ordinary new work, which pushes cleanly.
+                    let mut rewrote_published = false;
+                    match mode {
+                        1 => port.vcs(target_name).set_fail_next_push(Some(
+                            "keep-push failed".into(),
+                        )),
+                        2 => {
+                            let tip = port
+                                .vcs(target_name)
+                                .stack()
+                                .last()
+                                .map(|c| c.commit_id.clone());
+                            let published = tip.is_some_and(|tip| {
+                                open_list.iter().any(|p| {
+                                    p.repo_name == target_name
+                                        && p.published_commits.contains(&tip)
+                                })
+                            });
+                            rewrote_published =
+                                port.vcs(target_name).rewrite_tip(commit_seq)
+                                    && published;
+                            commit_seq += 1;
+                        }
+                        _ => {}
+                    }
+
+                    let outcome = coord
+                        .push_later_commits(&run, open_list, local_bookmarks)
+                        .await
+                        .unwrap();
+
+                    port.vcs(target_name).set_fail_next_push(None);
+
+                    if rewrote_published {
+                        // If this repo had a live keep_pushing PR with published
+                        // commits, it must have surfaced a push_error.
+                        if let Some(pr) = outcome.open_list.iter().find(|p| {
+                            p.repo_name == target_name
+                                && p.keep_pushing
+                                && p.state.is_live()
+                                && !p.published_commits.is_empty()
+                        }) {
                             assert!(
-                                res.is_err(),
-                                "merge must refuse when running={was_running}, draft={has_draft}, unshipped={had_unshipped}"
+                                pr.push_error.is_some(),
+                                "rewritten published history must record push_error"
                             );
-                        } else if let Ok(outcome) = res
-                            && outcome.all_merged
-                        {
-                            let _ = coord
-                                .finalize_merged_run(
-                                    &run,
-                                    outcome.open_list,
-                                    local_bookmarks,
-                                )
-                                .await
-                                .unwrap();
                         }
                     }
                 }
+                // 7: External forge event (ready draft, external commit, external merge/close/reopen)
+                7 => {
+                    let repo_idx: usize =
+                        tc.draw(gs::integers().min_value(0).max_value(1));
+                    let (_, forge_repo) = FORGE_REPOS[repo_idx];
+                    let event: u8 =
+                        tc.draw(gs::integers().min_value(0).max_value(4));
+                    port.forge.mutate_pr(forge_repo, |pr| {
+                        if pr.state == PullState::Merged {
+                            return;
+                        }
+                        match event {
+                            0 => pr.state = PullState::Open,
+                            1 => {
+                                pr.head_sha = format!("ext-{ext_seq}");
+                                ext_seq += 1;
+                            }
+                            2 => pr.state = PullState::Merged,
+                            3 => pr.state = PullState::Closed,
+                            _ => {
+                                if pr.state == PullState::Closed {
+                                    pr.state = PullState::Open;
+                                }
+                            }
+                        }
+                    });
+                }
+                // 8: Poll forge status and finalize if all merged
+                8 => {
+                    let Some((open_list, local_bookmarks)) =
+                        port.open_list_and_bookmarks()
+                    else {
+                        continue;
+                    };
+                    let polled =
+                        coord.poll_pull_requests(open_list).await.unwrap();
+                    // ADR 0082: checks the forge reported are bound to
+                    // the branch head they were reported for.
+                    for pr in &polled.open_list {
+                        if let PrState::Opened { .. } = pr.state {
+                            assert_eq!(
+                                pr.checks_on.as_deref(),
+                                Some(pr.head.as_str()),
+                                "polled checks are bound to the head"
+                            );
+                            assert_eq!(
+                                pr.revisions().checks_on,
+                                pr.revisions().pushed,
+                            );
+                        }
+                    }
+                    if polled.all_merged {
+                        let had_unshipped = coord
+                            .unshipped_work(
+                                &run,
+                                &polled.open_list,
+                                &local_bookmarks,
+                            )
+                            .await
+                            .unwrap()
+                            .is_some();
+                        let fin = coord
+                            .finalize_merged_run(
+                                &run,
+                                polled.open_list,
+                                local_bookmarks,
+                            )
+                            .await
+                            .unwrap();
+                        if had_unshipped {
+                            assert!(
+                                matches!(
+                                    fin,
+                                    FinalizeOutcome::DeferredUnshipped(_)
+                                ),
+                                "unshipped local work must defer finalization"
+                            );
+                        } else {
+                            assert!(
+                                matches!(
+                                    fin,
+                                    FinalizeOutcome::Finalized { .. }
+                                ),
+                                "clean all-merged PR set must finalize"
+                            );
+                        }
+                    } else if polled.changed {
+                        let rec = ShippedRecord {
+                            prs: polled.open_list,
+                            local_bookmarks,
+                            merged: false,
+                            progress: Vec::new(),
+                        };
+                        port.persist_open_record(&run, &rec, false, None)
+                            .await
+                            .unwrap();
+                    }
+                }
+                // 9: Merge PRs with optional partial merge failure
+                _ => {
+                    let Some((open_list, local_bookmarks)) =
+                        port.open_list_and_bookmarks()
+                    else {
+                        continue;
+                    };
 
-                assert_invariants(&port, &run);
+                    let fail_idx: u8 =
+                        tc.draw(gs::integers().min_value(0).max_value(2));
+                    if fail_idx < 2 {
+                        port.forge.set_fail_next_merge(
+                            FORGE_REPOS[fail_idx as usize].1,
+                            Some("transient merge error".into()),
+                        );
+                    }
+
+                    let has_draft = open_list.iter().any(|p| {
+                        !matches!(p.state, PrState::Merged { .. }) && p.draft
+                    });
+                    let was_running = port.is_running(&run);
+                    let had_unshipped = coord
+                        .unshipped_work(&run, &open_list, &local_bookmarks)
+                        .await
+                        .unwrap()
+                        .is_some();
+
+                    let res = coord
+                        .merge_pull_requests(
+                            &run,
+                            open_list,
+                            local_bookmarks.clone(),
+                            MergeMethod::Squash,
+                        )
+                        .await;
+
+                    for (_, forge_repo) in FORGE_REPOS {
+                        port.forge.set_fail_next_merge(forge_repo, None);
+                    }
+
+                    if was_running || has_draft || had_unshipped {
+                        assert!(
+                            res.is_err(),
+                            "merge must refuse when running={was_running}, draft={has_draft}, unshipped={had_unshipped}"
+                        );
+                    } else if let Ok(outcome) = res
+                        && outcome.all_merged
+                    {
+                        let _ = coord
+                            .finalize_merged_run(
+                                &run,
+                                outcome.open_list,
+                                local_bookmarks,
+                            )
+                            .await
+                            .unwrap();
+                    }
+                }
             }
-        });
+
+            assert_invariants(&port, &run);
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -1600,7 +1594,7 @@ fn partial_ship_push_and_open_failures_resume_after_restart_without_duplicates()
     let port = FakeShippingPort::new();
     let coord = ShippingCoordinator::new(&port);
 
-    rt.block_on(async {
+    crate::common::block_on(&rt, async {
         port.vcs("api").add_commit(1);
         port.vcs("web").add_commit(2);
         let draft = prepare_draft(&port, &run, false, true).await.unwrap();
@@ -1669,7 +1663,7 @@ fn partial_merge_persists_first_repo_and_resumes_second_after_restart() {
     let port = FakeShippingPort::new();
     let coord = ShippingCoordinator::new(&port);
 
-    rt.block_on(async {
+    crate::common::block_on(&rt, async {
         port.vcs("api").add_commit(1);
         port.vcs("web").add_commit(2);
         let record = ship_opened(&port, &coord, &run).await;
@@ -1730,7 +1724,7 @@ fn stale_draft_and_unshipped_work_are_refused_and_defer_finalization() {
     let port = FakeShippingPort::new();
     let coord = ShippingCoordinator::new(&port);
 
-    rt.block_on(async {
+    crate::common::block_on(&rt, async {
         port.vcs("api").add_commit(1);
         let draft = prepare_draft(&port, &run, false, true).await.unwrap();
         let snap = coord.capture_draft_snapshot(&run).await.unwrap();

@@ -143,7 +143,9 @@ impl Fixture {
     fn start(&self) -> (Arc<Host>, HostChannels, Registry, Agents) {
         let root = self.disk.path();
         let runtime = crate::common::current_thread_runtime(true);
-        let runs = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
+        let runs =
+            crate::common::block_on(&runtime, heiko_store_sqlite::memory())
+                .unwrap();
         let settings_path = root.join("agent-settings.json");
         let kept_settings = settings_path.clone();
         let settings = SavedSettings::new(
@@ -428,8 +430,9 @@ fn client_agent_roundtrip_recovers_the_exact_trusted_submission_after_a_host_reo
         };
         assert_eq!(ticket.id(), id);
         let canonical = submitted.request.bytes().to_vec();
-        host.block_on(async {
-            let invocation = flow.confirm_correlated(ticket, submitted.request.clone());
+        crate::common::host_block_on(&host, async {
+            let invocation =
+                flow.confirm_correlated(ticket, submitted.request.clone());
             if interrupt {
                 tokio::select! {
                     _ = fixture.backend.turn_entered.notified() => {},
@@ -437,7 +440,11 @@ fn client_agent_roundtrip_recovers_the_exact_trusted_submission_after_a_host_reo
                     _ = tokio::time::sleep(Duration::from_secs(8)) => panic!("creation did not reach the expected boundary"),
                 }
             } else {
-                let lost = tokio::time::timeout(Duration::from_secs(8), invocation).await.unwrap().unwrap();
+                let lost =
+                    tokio::time::timeout(Duration::from_secs(8), invocation)
+                        .await
+                        .unwrap()
+                        .unwrap();
                 assert_eq!(lost.id, id);
             }
         });
@@ -466,10 +473,13 @@ fn client_agent_roundtrip_recovers_the_exact_trusted_submission_after_a_host_reo
                 .unwrap();
         assert_eq!(original, submitted.request);
         let lookup = session(&live, &submitted);
-        let recovered =
-            reopened.block_on(lookup.status(original.clone())).unwrap();
+        let recovered = crate::common::host_block_on(
+            &reopened,
+            lookup.status(original.clone()),
+        )
+        .unwrap();
         assert_eq!(
-            reopened.block_on(lookup.status(original)),
+            crate::common::host_block_on(&reopened, lookup.status(original)),
             Ok(recovered.clone())
         );
         let expected = if interrupt {

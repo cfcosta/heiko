@@ -536,7 +536,10 @@ mod tests {
                 "both independent opens must be offered"
             );
             assert!(candidates.contains(&a) && candidates.contains(&b));
-            assert_eq!(state.shared_edit_sessions(&home), [foreign.clone()]);
+            assert_eq!(
+                state.shared_edit_sessions(&home),
+                std::slice::from_ref(&foreign)
+            );
             assert!(state.shared_edit_session(&work, foreign.id()).is_none());
             assert!(state.shared_edit_session(&home, a.id()).is_none());
             for (session, base, text) in [

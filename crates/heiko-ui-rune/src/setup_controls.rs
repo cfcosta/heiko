@@ -157,7 +157,7 @@ fn provider_body(
     content_w: f32,
     compact: bool,
     t: &Theme,
-    mount: &dyn Fn(El),
+    _mount: &dyn Fn(El),
     scope: TreeScope,
 ) -> El {
     let mut out = col().w_full().min_w(0.0).child(headline(
@@ -179,7 +179,6 @@ fn provider_body(
         &view.body,
         Origin::default(),
         content_w,
-        Some(mount),
         scope,
     );
 

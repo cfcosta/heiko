@@ -303,8 +303,7 @@ impl Mounted {
             effect["kind"] == "create"
                 && effect["attempt"]["id"] == id.to_string()
                 && effect["attempt"]["instance"] == draft.instance
-                && effect["attempt"]["submitted_revision"]
-                    == draft.revision.to_string()
+                && effect["attempt"]["submitted_revision"] == draft.revision
         });
         if !pending {
             draft.model = previous;
@@ -1075,16 +1074,18 @@ mod tests {
                 "é".repeat(60),
             ] {
                 for slot in [0, count / 2, count - 1] {
-                    let mut models = Models::default();
-                    models.options = (0..count)
-                        .map(|index| {
-                            option(if index == slot {
-                                target.clone()
-                            } else {
-                                format!("sample-{index}")
+                    let mut models = Models {
+                        options: (0..count)
+                            .map(|index| {
+                                option(if index == slot {
+                                    target.clone()
+                                } else {
+                                    format!("sample-{index}")
+                                })
                             })
-                        })
-                        .collect();
+                            .collect(),
+                        ..Models::default()
+                    };
                     models.settings.set_default(
                         "coder",
                         ModelChoice::new(&target, Effort::Medium),

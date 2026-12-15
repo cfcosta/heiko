@@ -19,7 +19,7 @@ mod cbor_cow_str {
     use minicbor::{Decoder, Encoder};
 
     pub fn encode<C, W: minicbor::encode::Write>(
-        value: &Cow<'_, str>,
+        value: &str,
         e: &mut Encoder<W>,
         _ctx: &mut C,
     ) -> Result<(), minicbor::encode::Error<W::Error>> {

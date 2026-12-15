@@ -102,7 +102,7 @@ impl Scenario {
                 let (name, request) = if matches!(self, Self::OldReply) {
                     requests.next()
                 } else {
-                    requests.last()
+                    requests.next_back()
                 }
                 .ok_or("no pending fixture create request")?;
                 let project = if matches!(self, Self::Accept) {

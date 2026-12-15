@@ -47,10 +47,6 @@ impl SlotIds {
             .find_map(|(slot, id)| (*id == mount).then_some(slot.as_str()))
     }
 
-    pub(super) fn mount_ids(&self) -> impl Iterator<Item = MountId> + '_ {
-        self.ids.values().copied()
-    }
-
     pub(super) fn clone_map(&self) -> BTreeMap<String, MountId> {
         self.ids.clone()
     }

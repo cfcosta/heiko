@@ -39,3 +39,25 @@ pub fn current_thread_runtime(enable_all: bool) -> tokio::runtime::Runtime {
 pub fn registry_at(root: &Path, dir: &str) -> Registry {
     Registry::at(root.join(dir), root.join("disabled.json"), || {})
 }
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "test helper driving async futures from a sync test (ADR 0028)"
+)]
+pub fn block_on<F: std::future::Future>(
+    runtime: &tokio::runtime::Runtime,
+    future: F,
+) -> F::Output {
+    runtime.block_on(future)
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "test helper driving a Host future from a sync test (ADR 0028)"
+)]
+pub fn host_block_on<F: std::future::Future>(
+    host: &heiko_ui::host::Host,
+    future: F,
+) -> F::Output {
+    host.block_on(future)
+}

@@ -60,7 +60,7 @@ pub(super) fn apply(
     if run::try_apply(state, tx.as_deref_mut(), &value) {
         return;
     }
-    if agents::try_apply(state, tx.as_deref_mut(), &value) {
+    if agents::try_apply(state, tx, &value) {
         return;
     }
     let Ok(event) = serde_json::from_value::<UiDispatchEvent>(value) else {

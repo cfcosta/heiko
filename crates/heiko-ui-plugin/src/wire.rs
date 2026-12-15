@@ -308,30 +308,34 @@ pub trait Wired: Sized + 'static {
     fn from_wire(value: WireOut) -> Option<Self>;
 }
 
-fn unbox<T>(value: Box<T>) -> T {
-    *value
-}
-
 macro_rules! wired {
-    (@impl $variant:ident => $out:ty, $to:path, $from:path) => {
+    (boxed $($variant:ident => $out:ty),* $(,)?) => {$(
         impl Wired for $out {
             fn to_wire(&self) -> Option<WireOut> {
-                Some(WireOut::$variant($to(self.clone())))
+                Some(WireOut::$variant(Box::new(self.clone())))
             }
 
             fn from_wire(value: WireOut) -> Option<Self> {
                 match value {
-                    WireOut::$variant(out) => Some($from(out)),
+                    WireOut::$variant(out) => Some(*out),
                     _ => None,
                 }
             }
         }
-    };
-    (boxed $($variant:ident => $out:ty),* $(,)?) => {$(
-        wired!(@impl $variant => $out, Box::new, unbox);
     )*};
     ($($variant:ident => $out:ty),* $(,)?) => {$(
-        wired!(@impl $variant => $out, std::convert::identity, std::convert::identity);
+        impl Wired for $out {
+            fn to_wire(&self) -> Option<WireOut> {
+                Some(WireOut::$variant(self.clone()))
+            }
+
+            fn from_wire(value: WireOut) -> Option<Self> {
+                match value {
+                    WireOut::$variant(out) => Some(out),
+                    _ => None,
+                }
+            }
+        }
     )*};
 }
 

@@ -239,7 +239,6 @@ impl Accounts {
                     node,
                     heiko_ui_state::plugins::Origin::default(),
                     width,
-                    Some(frame.mount_modal),
                     mounted.tree_scope(),
                 ))
             },

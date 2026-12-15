@@ -291,14 +291,8 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             Node::Row { children, .. } => self.layout_row(
                 style, chrome, children, controls, input, shortcuts,
             )?,
-            Node::Stack { children, .. } => self.layout(
-                col(),
-                style,
-                chrome,
-                children,
-                controls,
-                input,
-                shortcuts,
+            Node::Stack { children, .. } => self.layout_stack(
+                style, chrome, children, controls, input, shortcuts,
             )?,
             Node::Header {
                 header: bar,
@@ -1220,9 +1214,8 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         ))
     }
 
-    fn layout(
+    fn layout_stack(
         &self,
-        layout: El,
         style: &Style,
         chrome: Chrome,
         children: &[Node],
@@ -1231,10 +1224,10 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         shortcuts: &ShortcutHint<'_>,
     ) -> Result<El, String> {
         let layout = match style.align {
-            None => layout,
-            Some(Alignment::Start) => layout.items_start(),
-            Some(Alignment::Center) => layout.items_center(),
-            Some(Alignment::End) => layout.items_end(),
+            None => col(),
+            Some(Alignment::Start) => col().items_start(),
+            Some(Alignment::Center) => col().items_center(),
+            Some(Alignment::End) => col().items_end(),
         };
         let gap = match style.spacing.unwrap_or(Spacing::Normal) {
             Spacing::None => 0.0,
@@ -1936,7 +1929,9 @@ mod tests {
             let row = &forward
                 [(middle - 2) * w as usize * 4..(middle + 2) * w as usize * 4];
             let opaque = row
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .enumerate()
                 .filter_map(|(index, rgba)| {
                     (rgba[3] > 10).then_some(index % w as usize)
@@ -1948,7 +1943,7 @@ mod tests {
             assert!((last as f32 - width * 0.75).abs() < 3.0);
 
             runtime.try_click(&a_key).unwrap();
-            assert_eq!(runtime.state.received, [target_a.clone()]);
+            assert_eq!(runtime.state.received, std::slice::from_ref(&target_a));
             runtime.state.plan =
                 Plan::new(graph(&["b", "a"], &[("b", "a")]), Limits::default())
                     .unwrap();

@@ -618,7 +618,7 @@ mod tests {
      {
         let plain = published("first");
         let old = resolve_one(
-            &[plain.clone()],
+            std::slice::from_ref(&plain),
             "first",
             import(&["finish"]),
             &Resolutions::new(),
@@ -680,7 +680,7 @@ mod tests {
         );
         assert_eq!(
             run(
-                &[plain.clone()],
+                std::slice::from_ref(&plain),
                 vec![("tasks".into(), import(&["absent"]))],
                 &empty
             ),
@@ -688,7 +688,7 @@ mod tests {
         );
         assert_eq!(
             run(
-                &[plain.clone()],
+                std::slice::from_ref(&plain),
                 vec![
                     ("tasks".into(), import(&[])),
                     ("tasks".into(), import(&[]))

@@ -127,10 +127,7 @@ fn region(runner: &RuneScreenRunner) -> ElementInfo {
                 && el.label.as_deref() == Some("Diff for receipt-table.txt")
         })
         .collect::<Vec<_>>();
-    let [region] = matches
-        .try_into()
-        .ok()
-        .expect("exactly one native diff region");
+    let [region] = matches.try_into().expect("exactly one native diff region");
     region
 }
 

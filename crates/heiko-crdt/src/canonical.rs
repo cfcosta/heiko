@@ -436,7 +436,7 @@ impl Blake3Serializer {
     }
 }
 
-impl<'a> serde::Serializer for &'a mut Blake3Serializer {
+impl serde::Serializer for &mut Blake3Serializer {
     type Ok = ();
     type Error = SerError;
     type SerializeSeq = Self;

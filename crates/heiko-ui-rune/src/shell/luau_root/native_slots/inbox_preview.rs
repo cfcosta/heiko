@@ -160,7 +160,6 @@ impl Preview {
                             &item.detail,
                             origin,
                             width.max(160.0),
-                            Some(frame.mount_modal),
                             mounted.tree_scope(),
                         )),
                 )

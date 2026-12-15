@@ -273,7 +273,10 @@ fn client_theme_tokens_use_native_geometry_focus_and_accessibility() {
         assert!(runtime.state.pressed.is_empty());
         assert!(runtime.accessibility_action(first_key, Action::Click, None));
         runtime.frame(0.032);
-        assert_eq!(runtime.state.pressed, [initial_effect.clone()]);
+        assert_eq!(
+            runtime.state.pressed,
+            std::slice::from_ref(&initial_effect)
+        );
     }
 }
 

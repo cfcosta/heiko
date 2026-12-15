@@ -286,7 +286,6 @@ pub(crate) fn plugin_tree_scoped(
     node: &Node,
     origin: Origin,
     width: f32,
-    _mount: Option<&dyn Fn(El)>,
     scope: TreeScope,
 ) -> El {
     draw_plugin_tree(state, plugin, id, node, origin, width, Some(scope))

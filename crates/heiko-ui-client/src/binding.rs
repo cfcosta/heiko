@@ -337,7 +337,7 @@ mod tests {
             let window = usize::from(event & 1);
             let action = event >> 1;
             match action {
-                0 | 1 | 2 => {
+                0..=2 => {
                     let project = if action == 0 {
                         "garden"
                     } else if action == 1 {

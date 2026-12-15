@@ -184,7 +184,7 @@ fn live_rune_prose_routes_only_the_generated_allowed_link(tc: TestCase) {
     );
     let (x, y) = runtime.find(&allowed).expect("usable allowed link");
     click(&mut runtime, x, y);
-    assert_eq!(runtime.state.opened, [allowed.clone()]);
+    assert_eq!(runtime.state.opened, std::slice::from_ref(&allowed));
 
     let mut keyboard =
         render_article(runtime.state.source.clone(), width, 450.0);

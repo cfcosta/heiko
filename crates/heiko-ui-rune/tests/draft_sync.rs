@@ -12,7 +12,7 @@ use heiko_ui_state::{
     class_a::{COMPOSER_DRAFT_PLUGIN, ClassAState},
     route::Route,
     update::HostUpdate,
-    workspace::WorkspaceEvent,
+    workspace::{PhoneEvent, WorkspaceEvent},
 };
 use rune::{ClipboardContent, Env, Key, KeyEvent, Mods, Runtime, col};
 
@@ -787,7 +787,14 @@ fn live_native_field_scopes_focus_edits_and_ime_across_resize_and_remount(
                     && event.key == EDITOR_DRAFT
                     && event.value.as_ref().and_then(serde_json::Value::as_str) == Some(suffix)
             )));
-            assert_secret_absent(&events, private);
+            let phone_events: Vec<PhoneEvent> = events
+                .into_iter()
+                .map(|event| {
+                    PhoneEvent::try_from(event)
+                        .expect("phone-encodable workspace event")
+                })
+                .collect();
+            assert_secret_absent(&phone_events, private);
         }
     }
 
@@ -848,7 +855,14 @@ fn live_native_field_scopes_focus_edits_and_ime_across_resize_and_remount(
         WorkspaceEvent::Ui { event, class_a: Some(_) }
             if event.plugin == EDITOR_OWNER && event.key == EDITOR_DRAFT && event.value.is_none()
     )));
-    assert_secret_absent(&events, private);
+    let phone_events: Vec<PhoneEvent> = events
+        .into_iter()
+        .map(|event| {
+            PhoneEvent::try_from(event)
+                .expect("phone-encodable workspace event")
+        })
+        .collect();
+    assert_secret_absent(&phone_events, private);
     assert!(
         rt.state.plugin_inputs
             [&plugin_input_key(EDITOR_OWNER, EDITOR_DRAFT, false)]
