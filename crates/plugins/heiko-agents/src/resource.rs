@@ -131,21 +131,6 @@ mod tests {
         }] })
     }
 
-    /// `{"a":1,"b":2}` read back as `{"b":2,"a":1}` is no change.
-    #[test]
-    fn keys_in_another_order_are_no_change() {
-        let one = |text: &str| {
-            contents(&json!({ "contents": [{
-                "mimeType": "application/json",
-                "text": text,
-            }] }))
-        };
-        let before = one(r#"{"a":1,"b":{"c":3,"d":4}}"#);
-        let after = one(r#"{"b":{"d":4,"c":3},"a":1}"#);
-        assert_eq!(digest(&before), digest(&after));
-        assert_ne!(digest(&before), digest(&one(r#"{"a":1,"b":2}"#)));
-    }
-
     /// Two reads of equal JSON have equal digests, whatever order their
     /// keys come in at any depth: a server that reorders keys changes
     /// nothing, and fires no event.

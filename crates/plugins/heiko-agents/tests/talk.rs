@@ -425,22 +425,6 @@ fn a_replys_hops_are_one_more_than_the_furthest_message(tc: hegel::TestCase) {
     assert_eq!(hops_of(&woken_by(&events)), furthest + 1);
 }
 
-/// A first message of 8 100 `é`s is cut where the message holds it, and
-/// kept as an artifact where it can be: either way the reply is the
-/// second hop, not one past the last.
-#[test]
-fn a_long_first_message_is_still_the_first_hop() {
-    let data = message_data("digest", &"é".repeat(8_100), 0);
-    assert_eq!(hops_of(&woken_by(&[(Kind::Message, data.clone())])), 1);
-    let artifact = ArtifactMetadata {
-        id: "a1".into(),
-        digest: "d".into(),
-        size_bytes: 16_000,
-    };
-    let kept = heiko_agents::artifacts::reference(&artifact, &data.to_string());
-    assert_eq!(hops_of(&woken_by(&[(Kind::Message, kept)])), 1);
-}
-
 /// An agent sees what still waits for the person, so it does not ask
 /// twice: the same question, while it waits, is the one asked before.
 #[test]

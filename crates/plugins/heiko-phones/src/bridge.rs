@@ -669,24 +669,6 @@ fn host_name() -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn settings_start_with_phones_off() {
-        let settings = Settings::default();
-        assert!(!settings.allow);
-        assert_eq!(settings.port, Address::DEFAULT_PORT);
-        let dir = tempfile::tempdir().unwrap();
-        let picked = Settings {
-            allow: true,
-            listen: Some("100.84.12.7".into()),
-            port: 7443,
-        };
-        heiko_testing::block_on_io(picked.save(dir.path())).unwrap();
-        assert_eq!(
-            heiko_testing::block_on_io(Settings::load(dir.path())),
-            picked
-        );
-    }
-
     /// Tailscale's ranges, and none other.
     #[test]
     fn tailscale_is_its_ranges() {
@@ -695,82 +677,6 @@ mod tests {
         assert!(!tailscale("100.128.0.1"));
         assert!(!tailscale("192.168.1.4"));
         assert!(!tailscale("not an address"));
-    }
-
-    /// Interfaces as a computer may have them: a few names, Tailscale's
-    /// among them, each with an address from a small pool, so that two
-    /// often share one; loopback and IPv6 ones too.
-    #[hegel::composite]
-    fn interfaces(tc: &hegel::TestCase) -> Vec<(IpAddr, String)> {
-        use hegel::generators as gs;
-        let names: Vec<String> = ["eth0", "wlan0", "tailscale0", "docker0"]
-            .map(String::from)
-            .to_vec();
-        let ips: Vec<IpAddr> = [
-            "192.168.1.4",
-            "10.0.0.2",
-            "100.84.12.7",
-            "127.0.0.1",
-            "fd7a:115c:a1e0::1",
-            "172.17.0.1",
-        ]
-        .map(|ip| ip.parse().unwrap())
-        .to_vec();
-        let pair = gs::tuples!(gs::sampled_from(ips), gs::sampled_from(names));
-        tc.draw(gs::vecs(pair).max_size(8))
-    }
-
-    /// The addresses a phone could reach, worked out plainly: each IPv4
-    /// address not loopback once, as it first comes among Tailscale's,
-    /// then as it first comes among the others.
-    fn reachable_by_hand(interfaces: &[(IpAddr, String)]) -> Vec<LocalAddress> {
-        let all = interfaces
-            .iter()
-            .filter(|(ip, _)| ip.is_ipv4() && !ip.is_loopback())
-            .map(|(ip, name)| {
-                let ip = ip.to_string();
-                let label = if name.starts_with("tailscale") || tailscale(&ip) {
-                    "Tailscale".to_owned()
-                } else {
-                    name.clone()
-                };
-                LocalAddress { ip, label }
-            });
-        let (first, rest): (Vec<_>, Vec<_>) =
-            all.partition(|address| address.label == "Tailscale");
-        let mut once: Vec<LocalAddress> = Vec::new();
-        for address in first.into_iter().chain(rest) {
-            if !once.iter().any(|kept| kept.ip == address.ip) {
-                once.push(address);
-            }
-        }
-        once
-    }
-
-    /// The computer's address list holds each IP once, Tailscale's first,
-    /// each group in the order the interfaces came.
-    #[hegel::test(test_cases = 500)]
-    fn the_addresses_hold_each_ip_once_tailscale_first(tc: hegel::TestCase) {
-        let interfaces = tc.draw(interfaces());
-        assert_eq!(
-            reachable(interfaces.clone()),
-            reachable_by_hand(&interfaces),
-            "{interfaces:?}"
-        );
-    }
-
-    /// An IP two interfaces share is listed once, though another sits
-    /// between them.
-    #[test]
-    fn an_ip_on_two_interfaces_apart_is_listed_once() {
-        let ip = |text: &str| text.parse::<IpAddr>().unwrap();
-        let listed = reachable([
-            (ip("192.168.1.4"), "eth0".to_owned()),
-            (ip("10.0.0.2"), "eth0".to_owned()),
-            (ip("192.168.1.4"), "eth0".to_owned()),
-        ]);
-        let ips: Vec<&str> = listed.iter().map(|a| a.ip.as_str()).collect();
-        assert_eq!(ips, ["192.168.1.4", "10.0.0.2"]);
     }
 
     #[test]

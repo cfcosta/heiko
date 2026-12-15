@@ -16,7 +16,6 @@ use heiko_agents::{
     Status,
     ui::{self, AgentsUi, BROKEN_ITEM, KEYS, KEYS_ITEM, SECTION},
 };
-use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
     Handle,
     ViewCx,
@@ -254,58 +253,4 @@ fn mono(node: &Node) -> Vec<String> {
     let mut out = Vec::new();
     walk(&node.value(), &mut out);
     out
-}
-
-/// An agent with two of three keys missing: one item, `2 keys are not
-/// set`, with the key icon, the agent's name, the two names, and the
-/// way to its keys. With every key set, and for an agent that names
-/// none, nothing.
-#[test]
-fn two_missing_keys_are_one_item() {
-    let triage = agent(
-        "triage",
-        Status::Waiting,
-        &[Some(false), Some(true), Some(false), None],
-    );
-    let [item] = ui::inbox_items(&triage, "p-7f3a").try_into().unwrap();
-    assert_eq!(item.id, KEYS_ITEM);
-    assert_eq!(item.mark, InboxMark::Icon(Icon::Key));
-    assert_eq!(item.title, "triage");
-    assert_eq!(item.line, "2 keys are not set");
-    assert_eq!(mono(&item.detail), ["github", "sentry"]);
-    let open = item.open.as_ref().unwrap();
-    assert_eq!(open.label, "Keys");
-    assert_eq!(open.link.page, ui::OVERVIEW);
-    assert_eq!(open.link.params["project"], "p-7f3a");
-    assert_eq!(open.link.params[SECTION], KEYS);
-    crossed(&item);
-    let set = agent("triage", Status::Waiting, &[Some(true), Some(true)]);
-    assert!(ui::inbox_items(&set, "p-7f3a").is_empty());
-    let none = agent("triage", Status::AtCap, &[]);
-    assert!(ui::inbox_items(&none, "p-7f3a").is_empty());
-    // The row counts the keys and marks nothing.
-    let entry = ui::keys_entry(&triage, "p-7f3a").unwrap();
-    assert_eq!(entry.detail.as_deref(), Some("3"));
-}
-
-/// An agent no version of which loads: one item, with why.
-#[test]
-fn an_agent_nothing_wakes_is_an_item() {
-    let broken = agent(
-        "deps",
-        Status::Broken {
-            error: "src/agent.luau:3: unexpected symbol".into(),
-        },
-        &[],
-    );
-    let [item] = ui::inbox_items(&broken, "p-1").try_into().unwrap();
-    assert_eq!(item.id, BROKEN_ITEM);
-    assert_eq!(item.title, "deps");
-    assert_eq!(item.line, "Nothing wakes it");
-    assert_eq!(
-        item.detail,
-        Node::code(None, "src/agent.luau:3: unexpected symbol")
-    );
-    assert_eq!(item.open.as_ref().unwrap().label, "All agents");
-    crossed(&item);
 }

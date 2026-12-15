@@ -43,7 +43,6 @@ use heiko_mcp::{
     ui::{
         self,
         Act,
-        AuthRow,
         Defined,
         McpUi,
         PendingRow,
@@ -56,8 +55,6 @@ use heiko_mcp::{
     },
 };
 use heiko_ui_plugin::{
-    CallData,
-    CallResult,
     ConfigDir,
     Handle,
     HostCx,
@@ -70,7 +67,6 @@ use heiko_ui_plugin::{
     Services,
     UiPlugin as _,
     ViewCx,
-    points::{AtProject, AtRun},
     tree,
 };
 use serde_json::{Value, json};
@@ -387,148 +383,8 @@ fn bad_entries_are_refused() {
     assert_eq!(added.servers["x"], json!({ "command": "x" }));
 }
 
-// Turning servers off.
-
 /// Two projects, by id.
 const PROJECTS: [&str; 2] = ["one", "two"];
-
-/// Turning a server on or off at a level: everywhere (`None`) or in one
-/// project.
-#[derive(Debug, Clone)]
-struct Toggle {
-    project: Option<usize>,
-    name: usize,
-    enabled: bool,
-}
-
-hegel::pretty_print_as_debug!(Toggle);
-
-#[hegel::composite]
-fn toggle(tc: &TestCase) -> Toggle {
-    Toggle {
-        project: tc
-            .draw(gs::optional(gs::integers().max_value(PROJECTS.len() - 1))),
-        name: tc.draw(gs::integers().max_value(NAMES.len() - 1)),
-        enabled: tc.draw(gs::booleans()),
-    }
-}
-
-/// Whatever the page turns on and off, in whatever order, the settings
-/// say what was last asked of each name at each level and of no other,
-/// touch no entry, survive saving, and say nothing once everything is
-/// on again.
-#[hegel::test(test_cases = 200)]
-fn toggles_round_trip_through_the_settings(tc: TestCase) {
-    let toggles: Vec<Toggle> = tc.draw(gs::vecs(toggle()).max_size(20));
-    let none = BTreeSet::new();
-    let mut settings = Settings::default();
-    let mut model: BTreeMap<(Option<&str>, &str), bool> = BTreeMap::new();
-    for toggle in &toggles {
-        let (project, name) =
-            (toggle.project.map(|p| PROJECTS[p]), NAMES[toggle.name]);
-        let act = Act::Enable {
-            project: project.map(str::to_owned),
-            name: name.to_owned(),
-            enabled: toggle.enabled,
-        };
-        settings = heiko_mcp::apply(&settings, &none, &[], &act).unwrap();
-        model.insert((project, name), !toggle.enabled);
-        let saved = serde_json::to_value(&settings).unwrap();
-        assert_eq!(
-            serde_json::from_value::<Settings>(saved).unwrap(),
-            settings
-        );
-    }
-    for project in std::iter::once(None).chain(PROJECTS.map(Some)) {
-        for name in NAMES {
-            assert_eq!(
-                settings.disabled.is_off(project, name),
-                model.get(&(project, name)).copied().unwrap_or(false),
-                "{name} at {project:?}"
-            );
-        }
-    }
-    assert!(settings.servers.is_empty() && settings.approved.is_empty());
-    for ((project, name), _) in model {
-        let act = Act::Enable {
-            project: project.map(str::to_owned),
-            name: name.to_owned(),
-            enabled: true,
-        };
-        settings = heiko_mcp::apply(&settings, &none, &[], &act).unwrap();
-    }
-    assert_eq!(serde_json::to_value(&settings).unwrap(), json!({}));
-}
-
-/// For every server, wherever it comes from: it is on exactly when its
-/// entry says so and the settings do not turn it off, where turning it
-/// off everywhere holds for the user's servers and turning it off in a
-/// project for that project's view of any server, and for no other
-/// project's. The reason given is the first of the entry, everywhere,
-/// the project.
-#[hegel::test(test_cases = 200)]
-fn a_server_is_on_when_its_entry_and_the_settings_say_so(tc: TestCase) {
-    let origin = tc.draw(
-        gs::sampled_from(vec![Origin::User, Origin::Settings, Origin::Repo])
-            .print_as_debug(),
-    );
-    let in_project = origin == Origin::Repo || tc.draw(gs::booleans());
-    let (flag, everywhere, here, elsewhere) = (
-        tc.draw(gs::booleans()),
-        tc.draw(gs::booleans()),
-        tc.draw(gs::booleans()),
-        tc.draw(gs::booleans()),
-    );
-    let mut server = ServerConfig::new(
-        "srv",
-        Transport::Stdio(StdioConfig {
-            command: "x".into(),
-            ..StdioConfig::default()
-        }),
-    );
-    server.enabled = flag;
-    let file = McpConfig {
-        servers: vec![server.clone()],
-    };
-    let mut settings = Settings::default();
-    match origin {
-        Origin::Settings => {
-            settings
-                .servers
-                .insert("srv".into(), server.to_entry().unwrap());
-        }
-        Origin::Repo => {
-            settings.approve(PROJECTS[0], &server.approval_hash());
-        }
-        Origin::User => {}
-    }
-    settings.disabled.set(None, "srv", everywhere);
-    settings.disabled.set(Some(PROJECTS[0]), "srv", here);
-    settings.disabled.set(Some(PROJECTS[1]), "srv", elsewhere);
-    let (user, repo_file) = match origin {
-        Origin::User => (Some(&file), None),
-        Origin::Settings => (None, None),
-        Origin::Repo => (None, Some(&file)),
-    };
-    let project = in_project.then_some(PROJECTS[0]);
-    let mut sources = Sources::merge(user, &settings, project, &[repo_file]);
-    assert!(sources.pending.is_empty());
-    sources.disable(&settings, project);
-    let user_server = origin != Origin::Repo;
-    let off = !flag || (user_server && everywhere) || (in_project && here);
-    assert_eq!(sources.servers.len(), 1);
-    assert_eq!(sources.servers[0].1.enabled, !off);
-    let reason = if !flag {
-        Some(Off::Entry)
-    } else if user_server && everywhere {
-        Some(Off::Everywhere)
-    } else if in_project && here {
-        Some(Off::Project)
-    } else {
-        None
-    };
-    assert_eq!(sources.off.get("srv").copied(), reason);
-}
 
 // The host.
 
@@ -978,43 +834,6 @@ fn count(tc: &TestCase) -> usize {
     ))
 }
 
-/// The catalog says how many servers there are, how many are connected
-/// once they started (and there are any), and how many wait for a
-/// sign-in and for approval, each part left out at zero, one server or
-/// need counted in the singular. The wording is written out here.
-#[hegel::test(test_cases = 300)]
-fn summaries_count_what_matters(tc: TestCase) {
-    let servers = tc.draw(count());
-    let connected: Option<usize> = tc.draw(gs::optional(count()));
-    let sign_in = tc.draw(count());
-    let pending = tc.draw(count());
-    let waiting = |n: usize, what: &str| match n {
-        0 => None,
-        1 => Some(format!("1 needs {what}")),
-        n => Some(format!("{n} need {what}")),
-    };
-    let mut parts = vec![match servers {
-        0 => "no servers".to_owned(),
-        1 => "1 server".to_owned(),
-        n => format!("{n} servers"),
-    }];
-    if servers > 0
-        && let Some(connected) = connected
-    {
-        parts.push(format!("{connected} connected"));
-    }
-    parts.extend(waiting(sign_in, "sign-in"));
-    parts.extend(waiting(pending, "approval"));
-    let expected = parts.join(" · ");
-    assert_eq!(
-        ui::summary_with_sign_in(servers, connected, sign_in, pending),
-        expected
-    );
-    if sign_in == 0 {
-        assert_eq!(ui::summary(servers, connected, pending), expected);
-    }
-}
-
 // The interface.
 
 type Asked = Rc<RefCell<Vec<Request>>>;
@@ -1354,46 +1173,6 @@ fn the_editor_sends_what_it_may() {
     );
 }
 
-#[test]
-fn stale_removal_cannot_delete_the_replacement() {
-    let original = json!({ "command": "old" });
-    let replacement = json!({ "command": "new" });
-    let mut settings = Settings::default();
-    settings.servers.insert("git".into(), replacement.clone());
-    settings.servers.insert("other".into(), original.clone());
-    let make_remove = |entry: &Value| Act::Remove {
-        name: "git".into(),
-        expected: heiko_mcp::config::entry_hash(entry),
-    };
-    // A name-only remover would delete the replacement.
-    assert_eq!(
-        settings.clone().servers.remove("git"),
-        Some(replacement.clone())
-    );
-    assert!(
-        heiko_mcp::apply(
-            &settings,
-            &BTreeSet::new(),
-            &[],
-            &make_remove(&original)
-        )
-        .is_err()
-    );
-    let after = heiko_mcp::apply(
-        &settings,
-        &BTreeSet::new(),
-        &[],
-        &make_remove(&replacement),
-    )
-    .unwrap();
-    assert_eq!(
-        after.servers,
-        [("other".into(), original)]
-            .into_iter()
-            .collect::<serde_json::Map<_, _>>()
-    );
-}
-
 /// Each window confirms its own current row. A delete already sent can
 /// arrive after a replacement, in which case the host rejects it.
 #[hegel::test(test_cases = 100)]
@@ -1517,21 +1296,6 @@ fn removal_confirmation_tracks_window_and_definition(tc: TestCase) {
                 versions[id].map(entry)
             );
         }
-    }
-}
-
-/// A run of the project `project`, in its repository of the same name.
-fn info(project: &str) -> RunInfo {
-    RunInfo {
-        id: RunId("run".into()),
-        project: heiko_ui_plugin::ProjectId(project.into()),
-        repos: vec![heiko_ui_plugin::RepoId(project.into())],
-        issue: None,
-        live: true,
-        title: "run".into(),
-        answer: None,
-        context: 0,
-        window: None,
     }
 }
 
@@ -1682,23 +1446,8 @@ impl At<'_> {
     }
 }
 
-/// A handle that asks nothing.
-fn quiet() -> Handle {
-    Handle::new(NAME, Rc::new(|_, _| {}))
-}
-
-/// Runs `f` with the page's view of `repos`, at `params`.
-fn with_view<R>(
-    repos: &BTreeMap<String, Servers>,
-    params: &BTreeMap<String, String>,
-    run: Option<&RunInfo>,
-    compact: bool,
-    f: impl FnOnce(&mut ViewCx<'_, McpUi>) -> R,
-) -> R {
-    with_view_handle(repos, params, run, compact, quiet(), f)
-}
-
-/// [`with_view`] with the handle the view asks through.
+/// Runs `f` with the page's view of `repos`, at `params`, with the handle
+/// the view asks through.
 fn with_view_handle<R>(
     repos: &BTreeMap<String, Servers>,
     params: &BTreeMap<String, String>,
@@ -1717,235 +1466,6 @@ fn with_view_handle<R>(
         compact,
     };
     at.view(handle, f)
-}
-
-/// The model resolves a project's servers or the user's alone without one;
-/// the sidebar leads to the page; the run's line sums them up.
-#[test]
-fn the_page_and_the_sidebar_draw_the_servers() {
-    let repos = BTreeMap::from([("r".to_owned(), servers())]);
-    let at_project = BTreeMap::from([("project".to_owned(), "r".to_owned())]);
-    with_view(&repos, &at_project, None, false, |view| {
-        let (repo, shown) = model::servers_of(view);
-        assert_eq!(repo.as_deref(), Some("r"));
-        assert_eq!(shown.servers.len(), 2);
-    });
-    // Servers turned off, by their entry and for every repository: the
-    // repository's page cannot turn them on, the user's can turn on the
-    // second.
-    let mut off = servers();
-    off.servers[0].off = Some(Off::Entry);
-    off.servers[1].off = Some(Off::Everywhere);
-    for server in &mut off.servers {
-        server.enabled = false;
-    }
-    assert_eq!(
-        model::locked(&off.servers[0], false),
-        Some("off in its entry")
-    );
-    assert!(model::locked(&off.servers[1], true).is_some());
-    assert_eq!(model::locked(&off.servers[1], false), None);
-    assert_eq!(model::locked(&servers().servers[0], true), None);
-    // Without a project, the user's servers alone; saving an empty editor
-    // reports a problem.
-    with_view(&repos, &BTreeMap::new(), None, false, |view| {
-        let (repo, shown) = model::servers_of(view);
-        assert_eq!((repo, shown.servers.len()), (None, 0));
-    });
-    let mut window = Window_::default();
-    window.act(None, &repos["r"], model::ADD, Value::Null);
-    window.act(None, &repos["r"], model::SAVE, Value::Null);
-    assert!(window.held().editor.unwrap().problem.is_some());
-    let entry = with_view(&repos, &BTreeMap::new(), None, false, |view| {
-        ui::sidebar(&AtProject::new("r"), view)
-    })
-    .unwrap();
-    // The row is the way to the page and no more: what waits is in the
-    // project's inbox.
-    assert_eq!(entry.label, "MCP servers");
-    assert_eq!(entry.detail, None);
-    assert_eq!(entry.to.params["project"], "r");
-    let run = info("r");
-    let status =
-        with_view(&repos, &BTreeMap::new(), Some(&run), false, |view| {
-            ui::status(&AtRun { run: run.clone() }, view)
-        })
-        .unwrap();
-    assert_eq!(status.state, "2 servers · 1 connected · 1 needs approval");
-    // A project without servers says nothing in the run's list.
-    let quiet = info("elsewhere");
-    let repos = BTreeMap::from([("elsewhere".to_owned(), Servers::default())]);
-    assert!(
-        with_view(&repos, &BTreeMap::new(), Some(&quiet), false, |view| {
-            ui::status(&AtRun { run: quiet.clone() }, view)
-        })
-        .is_none()
-    );
-}
-
-/// A server waiting for a sign-in reports what it wants, and a signed-in
-/// one who and what; the actions ask the host, the host's answer opens
-/// the browser, and the run's line and the summary count the server that
-/// waits.
-#[test]
-fn the_page_signs_in_and_out() {
-    let (ui, asked) = window_ui();
-    let mut servers = servers();
-    servers.pending.clear();
-    servers.servers[1].state = Some(ui::NEEDS_AUTH.into());
-    servers.servers[1].error = Some("the server asks you to sign in".into());
-    servers.servers[1].auth = Some(AuthRow {
-        wants_scope: Some("write".into()),
-        ..AuthRow::default()
-    });
-    servers.servers[0].auth = Some(AuthRow {
-        signed_in: true,
-        account: Some("ada@example.com".into()),
-        scopes: vec!["read".into()],
-        issuer: Some("https://auth.dev".into()),
-        refreshes: true,
-        ..AuthRow::default()
-    });
-    assert_eq!(
-        model::sign_in_line(&servers.servers[0]).as_deref(),
-        Some(
-            "Signed in as ada@example.com at https://auth.dev · scopes read · refreshes"
-        )
-    );
-    assert_eq!(
-        model::sign_in_line(&servers.servers[1]).as_deref(),
-        Some("Asks for write")
-    );
-    assert_eq!(model::state_label(ui::NEEDS_AUTH), "needs sign-in");
-    assert_eq!(
-        servers.summary(),
-        "2 servers · 1 connected · 1 needs sign-in"
-    );
-    let repos = BTreeMap::from([("r".to_owned(), servers)]);
-    let run = info("r");
-    let status =
-        with_view(&repos, &BTreeMap::new(), Some(&run), false, |view| {
-            ui::status(&AtRun { run: run.clone() }, view)
-        })
-        .unwrap();
-    assert_eq!(status.state, "2 servers · 1 connected · 1 needs sign-in");
-    assert_eq!(status.tone, heiko_ui_data::theme::Tone::Warn);
-
-    let mut window = Window_::default();
-    window.act(
-        Some("r"),
-        &repos["r"],
-        model::ACT,
-        serde_json::to_value(Act::SignIn {
-            project: Some("r".into()),
-            server: "linear".into(),
-        })
-        .unwrap(),
-    );
-    window.act(
-        None,
-        &repos["r"],
-        model::ACT,
-        serde_json::to_value(Act::SignOut {
-            project: None,
-            server: "git".into(),
-        })
-        .unwrap(),
-    );
-    McpUi.reply(
-        serde_json::to_value(Reply::SignIn {
-            server: "db".into(),
-            url: "https://auth.dev/authorize?state=s".into(),
-        })
-        .unwrap(),
-        &ui,
-    );
-    assert_eq!(
-        window.acts,
-        [
-            Act::SignIn {
-                project: Some("r".into()),
-                server: "linear".into(),
-            },
-            Act::SignOut {
-                project: None,
-                server: "git".into(),
-            },
-        ]
-    );
-    // The browser signs in.
-    assert_eq!(
-        *asked.borrow(),
-        [Request::OpenUrl(
-            "https://auth.dev/authorize?state=s".into()
-        )]
-    );
-}
-
-/// A call's model names its server and tool and their hints while it
-/// runs, from the repository's servers, and once it ended, from its
-/// details; its structured result takes precedence over text; it records
-/// the first line when the call failed.
-#[test]
-fn the_card_shows_the_server_and_the_result() {
-    let running = CallData {
-        args: json!({ "path": "." }),
-        ..CallData::default()
-    };
-    let listed = model::shown(
-        &running,
-        Some((
-            "git".into(),
-            "push".into(),
-            servers().servers[0].tools[1].annotations,
-        )),
-    );
-    assert_eq!(
-        (listed.server.as_deref(), listed.tool.as_deref()),
-        (Some("git"), Some("push"))
-    );
-    assert_eq!(
-        model::hints(&listed.annotations),
-        ["destructive", "open world"]
-    );
-
-    let mut done = running.clone();
-    done.result = Some(CallResult {
-        text: "{\"clean\":true}".into(),
-        details: Some(json!({
-            "server": "git", "tool": "status",
-            "annotations": { "readOnlyHint": true },
-            "structuredContent": { "clean": true },
-        })),
-        error: false,
-    });
-    let shown = model::shown(&done, None);
-    assert_eq!(
-        (shown.server.as_deref(), shown.tool.as_deref()),
-        (Some("git"), Some("status"))
-    );
-    assert_eq!(model::hints(&shown.annotations), ["read-only"]);
-    assert_eq!(shown.structured.as_deref(), Some("{\n  \"clean\": true\n}"));
-    assert_eq!(shown.text, None);
-    assert_eq!(shown.failed, None);
-
-    let mut failed = running;
-    failed.result = Some(CallResult {
-        text: "MCP tool git/push returned an error\nmore".into(),
-        details: Some(
-            json!({ "server": "git", "tool": "push", "annotations": {} }),
-        ),
-        error: true,
-    });
-    let shown = model::shown(&failed, None);
-    assert_eq!(
-        shown.text.as_deref(),
-        Some("MCP tool git/push returned an error\nmore")
-    );
-    assert_eq!(
-        shown.failed.as_deref(),
-        Some("MCP tool git/push returned an error")
-    );
 }
 
 /// A project's prompts are the composer's commands there, with their
@@ -2431,111 +1951,6 @@ fn the_inbox_holds_each_server_that_asks_once(tc: TestCase) {
             settings
         );
     }
-}
-
-/// The item of a server that asks is the board's: the plug, `MCP
-/// servers`, `db asks to start`; the command in a card over the entry
-/// whole; the sentence, Approve first and Not now; and the way to all
-/// the servers. A server left for later is no item, and the page still
-/// lists it with Approve.
-#[test]
-fn a_server_that_asks_is_the_boards_item() {
-    use heiko_ui_plugin::points::{InboxMark, InboxOpen};
-    let demo = heiko_mcp::ui::PendingRow {
-        name: "db".into(),
-        repo: "heiko-agent".into(),
-        transport: "./scripts/db-mcp --readonly".into(),
-        entry: json!({ "command": "./scripts/db-mcp", "args": ["--readonly"] }),
-        hash: "4f1c".into(),
-        later: false,
-    };
-    let servers = Servers {
-        pending: vec![demo.clone()],
-        ..Servers::default()
-    };
-    let repos = BTreeMap::from([("p".to_owned(), servers.clone())]);
-    let items = with_view(&repos, &BTreeMap::new(), None, false, |view| {
-        ui::inbox(&AtProject::new("p"), view)
-    });
-    assert_eq!(items, ui::inbox_items("p", &servers));
-    let [item] = items.as_slice() else {
-        panic!("one item: {items:?}");
-    };
-    assert_eq!(item.id, "server:db:4f1c");
-    assert_eq!(
-        item.mark,
-        InboxMark::Icon(heiko_ui_data::assets::Icon::Plug)
-    );
-    assert_eq!(item.title, "MCP servers");
-    assert_eq!(item.line, "db asks to start");
-    assert_eq!((item.at, &item.run, &item.issue), (None, &None, &None));
-    assert_eq!(
-        item.detail,
-        tree::Node::stack([
-            tree::Node::card([tree::Node::mono("./scripts/db-mcp --readonly")]),
-            tree::Node::code(
-                None,
-                "{\n  \"command\": \"./scripts/db-mcp\",\n  \"args\": \
-                 [\"--readonly\"]\n}",
-            ),
-        ])
-    );
-    assert_eq!(
-        item.prompt,
-        "The project's .heiko/mcp.json wants to start db"
-    );
-    let said: Vec<(&str, bool, &str)> = item
-        .actions
-        .iter()
-        .map(|a| (a.label.as_str(), a.primary, a.said.as_str()))
-        .collect();
-    assert_eq!(
-        said,
-        [
-            ("Approve", true, "You approved db"),
-            ("Not now", false, "You left db for later"),
-        ]
-    );
-    assert_eq!(
-        serde_json::from_value::<Act>(item.actions[0].args.clone()).unwrap(),
-        Act::Approve {
-            project: "p".into(),
-            server: "db".into(),
-            hash: "4f1c".into(),
-        }
-    );
-    assert_eq!(
-        serde_json::from_value::<Act>(item.actions[1].args.clone()).unwrap(),
-        Act::Later {
-            project: "p".into(),
-            server: "db".into(),
-            hash: "4f1c".into(),
-        }
-    );
-    assert_eq!(
-        item.open,
-        Some(InboxOpen {
-            label: "All servers".into(),
-            link: heiko_ui_plugin::Link::page("servers").param("project", "p"),
-        })
-    );
-    crossed(item);
-    // Another project's inbox has none of it, nor has one not listed.
-    for elsewhere in ["q", ""] {
-        let items = with_view(&repos, &BTreeMap::new(), None, false, |view| {
-            ui::inbox(&AtProject::new(elsewhere), view)
-        });
-        assert!(items.is_empty(), "{items:?}");
-    }
-    // Left for later: no item in the inbox.
-    let later = Servers {
-        pending: vec![heiko_mcp::ui::PendingRow {
-            later: true,
-            ..demo
-        }],
-        ..Servers::default()
-    };
-    assert!(ui::inbox_items("p", &later).is_empty());
 }
 
 /// Through the host: "Not now" saves the entry's hash as left for

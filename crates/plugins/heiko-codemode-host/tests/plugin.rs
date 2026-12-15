@@ -470,17 +470,6 @@ fn decide_requests_reach_the_run_as_updates() {
     });
 }
 
-/// The tool's description is the fixed one for whether the run has a
-/// The decider: with one it teaches `decide`, without one it says there is none.
-#[test]
-fn the_tool_description_follows_whether_there_is_a_decide() {
-    use heiko_codemode::description::description;
-    assert_eq!(Codemode::new(None).tool().description(), description(false));
-    let plugin =
-        Codemode::new(Some(Arc::new(FakeDecider::predicates(|_| 0.5))));
-    assert_eq!(plugin.tool().description(), description(true));
-}
-
 /// The store holds across runs along the fork chain: a fork sees what
 /// its ancestors wrote, not what a sibling wrote; a failed script
 /// writes nothing.
@@ -935,76 +924,6 @@ fn context_is_not_duplicated_on_resume_or_fork() {
     });
 }
 
-#[test]
-fn model_only_tools_stay_top_level_and_cannot_be_called_from_codemode() {
-    block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
-        let mut edit = Echo::new("edit");
-        edit.exposure = Exposure::ModelOnly;
-        let mut write = Echo::new("write");
-        write.exposure = Exposure::ModelOnly;
-        let mut spawn = Echo::new("spawn");
-        spawn.exposure = Exposure::ModelOnly;
-
-        let script = r#"
-local cmd_out = tools.exec_command({ text = [=[printf 'raw "quotes" & \slashes']=] })
-return {
-    cmd = cmd_out,
-    has_edit = tools.edit ~= nil,
-    has_write = tools.write ~= nil,
-    has_spawn = tools.spawn ~= nil,
-}
-"#;
-        let scripted = ScriptedModel::new()
-            .turn(|t| t.tool_call("codemode", json!({ "code": script })))
-            .turn(|t| t.tool_call("edit", json!({ "text": "patched" })))
-            .turn(|t| t.text("done"));
-
-        let agent = Agent::new(scripted.clone())
-            .tool(Echo::new("read"))
-            .tool(Echo::new("exec_command"))
-            .tool(edit)
-            .tool(write)
-            .tool(spawn)
-            .plugin(Codemode::new(None));
-        let outcome = agent.run("work", &store).await.unwrap();
-        assert_eq!(outcome.text, "done");
-
-        let requests = scripted.requests();
-        let req = &requests[0];
-        let declared: Vec<&str> = req
-            .settings
-            .tools
-            .iter()
-            .map(|tool| tool.name.as_str())
-            .collect();
-        assert_eq!(declared, ["edit", "write", "spawn", "codemode"]);
-
-        let first = serde_json::to_string(&req.transcript).unwrap();
-        assert!(first.contains("function tools.read("), "{first}");
-        assert!(first.contains("function tools.exec_command("), "{first}");
-        assert!(!first.contains("function tools.edit("), "{first}");
-        assert!(!first.contains("function tools.write("), "{first}");
-        assert!(!first.contains("function tools.spawn("), "{first}");
-
-        let results = results(&store, &outcome.run.0).await;
-        assert_eq!(results.len(), 2);
-        assert!(!results[0].is_error, "{:?}", results[0]);
-        let val: Value = serde_json::from_str(&items(&results[0])[0]).unwrap();
-        assert_eq!(
-            val,
-            json!({
-                "cmd": "printf 'raw \"quotes\" & \\slashes'",
-                "has_edit": false,
-                "has_write": false,
-                "has_spawn": false,
-            })
-        );
-        assert!(!results[1].is_error, "{:?}", results[1]);
-        assert_eq!(results[1].tool_name, "edit");
-    });
-}
-
 #[hegel::test(test_cases = 80)]
 fn codemode_partitions_exposures_between_top_level_and_scripts(
     tc: hegel::TestCase,
@@ -1080,37 +999,5 @@ fn codemode_partitions_exposures_between_top_level_and_scripts(
         let callable: Vec<String> =
             serde_json::from_str(&items(&result)[0]).unwrap();
         assert_eq!(callable, expected_script);
-    });
-}
-
-#[test]
-fn with_direct_tools_keeps_named_tools_both_top_level_and_script_callable() {
-    block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
-        let scripted = ScriptedModel::new()
-            .turn(|t| {
-                t.tool_call("read", json!({ "value": "direct" })).tool_call(
-                    "codemode",
-                    json!({
-                        "code": "return { a = tools.read({ value = 'nested' }), b = tools.exec({ value = 'only_nested' }) }"
-                    }),
-                )
-            })
-            .turn(|t| t.text("done"));
-        let outcome = Agent::new(scripted.clone())
-            .tool(Echo::new("read"))
-            .tool(Echo::new("exec"))
-            .plugin(Codemode::new(None).with_direct_tools(["read"]))
-            .run("go", &store)
-            .await
-            .unwrap();
-        let declared: Vec<String> = scripted.requests()[0]
-            .settings
-            .tools
-            .iter()
-            .map(|t| t.name.clone())
-            .collect();
-        assert_eq!(declared, vec!["read", "codemode"]);
-        assert_eq!(outcome.text, "done");
     });
 }

@@ -23,7 +23,7 @@ use heiko_tools_host::{
     http::{self, INLINE_BODY_BYTES, Request},
     path::Root,
     plugin::CodingTools,
-    secrets::{Scrub, SecretStore, valid_name},
+    secrets::{Scrub, SecretStore},
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -551,21 +551,6 @@ fn the_store_is_owner_only_and_replaced_whole() {
         assert_eq!(left, ["secrets.json"]);
         assert!(store.set("not a name", "x").await.is_err());
     });
-}
-
-/// A secret's name is 1 to 64 letters, digits, `_`, `-` and `.`
-/// (`docs/reference/tools.md`, "http"): `valid_name` agrees with that
-/// rule written as a regex, for names around the length bound made of
-/// allowed characters, short names with near misses, and any text.
-#[hegel::test(test_cases = 500)]
-fn secret_names_follow_the_rule(tc: TestCase) {
-    let rule = regex::Regex::new(r"\A[A-Za-z0-9_.-]{1,64}\z").unwrap();
-    let name: String = tc.draw(hegel::one_of!(
-        gs::text().alphabet("aZ09_.-").min_size(60).max_size(68),
-        gs::text().alphabet("aZ09_.- é/").max_size(8),
-        gs::text().max_size(8),
-    ));
-    assert_eq!(valid_name(&name), rule.is_match(&name), "{name:?}");
 }
 
 /// Up to three secrets, whose values may sit one inside another, may

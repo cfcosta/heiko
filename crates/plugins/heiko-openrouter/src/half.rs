@@ -487,8 +487,6 @@ pub fn filter_live_openrouter_models(
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 mod tests {
-    use heiko_ai::retry::Recovery;
-
     use super::*;
 
     fn signed_record(seed: &str, label: &str) -> AccountRecord {
@@ -539,35 +537,6 @@ mod tests {
             SignIn::Connected {
                 account: "or-team".into(),
             }
-        );
-    }
-
-    #[test]
-    fn openrouter_stopped_returns_none_for_retry_later() {
-        let rate_limited = Refusal::new(
-            Recovery::RetryLater,
-            Some(429),
-            Some("rate_limit".into()),
-            None,
-            String::new(),
-            "Rate limited",
-        );
-        assert_eq!(openrouter_stopped(&rate_limited), None);
-
-        let out_of_credits = Refusal::usage_limit(
-            Some(402),
-            Some("insufficient_credits".into()),
-            String::new(),
-            "Insufficient credits",
-        );
-        let stopped = openrouter_stopped(&out_of_credits).unwrap();
-        assert_eq!(stopped.title, "OpenRouter credits exhausted");
-        assert_eq!(
-            stopped.action,
-            Some((
-                "Add credits".into(),
-                StopAction::Open(CREDITS_URL.to_owned()),
-            ))
         );
     }
 

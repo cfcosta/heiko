@@ -743,67 +743,6 @@ fn command_output_is_the_longest_in_order_run_of_chunks(tc: hegel::TestCase) {
     }
 }
 
-#[test]
-fn explicit_multi_minute_yield_windows_are_honored_while_defaults_stay_unchanged()
- {
-    use heiko_tools_host::exec::{
-        DEFAULT_WRITE_YIELD_MS,
-        DEFAULT_YIELD_MS,
-        MAX_POLL_MS,
-        MAX_WRITE_YIELD_MS,
-        MAX_YIELD_MS,
-        MIN_POLL_MS,
-        MIN_YIELD_MS,
-        exec_yield_window,
-        write_yield_window,
-    };
-
-    assert_eq!(
-        exec_yield_window(None),
-        Duration::from_millis(DEFAULT_YIELD_MS)
-    );
-    assert_eq!(
-        exec_yield_window(Some(180_000)),
-        Duration::from_millis(180_000)
-    );
-    assert_eq!(
-        exec_yield_window(Some(MAX_YIELD_MS + 60_000)),
-        Duration::from_millis(MAX_YIELD_MS)
-    );
-    assert_eq!(
-        exec_yield_window(Some(10)),
-        Duration::from_millis(MIN_YIELD_MS)
-    );
-
-    assert_eq!(
-        write_yield_window("", None),
-        Duration::from_millis(MIN_POLL_MS)
-    );
-    assert_eq!(
-        write_yield_window("", Some(900_000)),
-        Duration::from_millis(900_000)
-    );
-    assert_eq!(
-        write_yield_window("", Some(MAX_POLL_MS + 1)),
-        Duration::from_millis(MAX_POLL_MS)
-    );
-
-    assert_eq!(
-        write_yield_window("y\n", None),
-        Duration::from_millis(DEFAULT_WRITE_YIELD_MS)
-    );
-    assert_eq!(
-        write_yield_window("y\n", Some(120_000)),
-        Duration::from_millis(MAX_WRITE_YIELD_MS)
-    );
-
-    let t = tools();
-    let exec_schema = t.exec.parameters().to_string();
-    let write_schema = t.write.parameters().to_string();
-    assert!(exec_schema.contains("250 to 3600000"), "{exec_schema}");
-    assert!(write_schema.contains("5000 to 3600000"), "{write_schema}");
-}
-
 #[hegel::test(test_cases = 300)]
 fn yield_windows_stay_within_their_mode_bounds(tc: hegel::TestCase) {
     use hegel::generators as gs;

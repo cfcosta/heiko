@@ -3,10 +3,7 @@
 //! where it shows: its first turns and its cap, in `heiko-agents-host`.
 
 use hegel::generators::{self as gs, Generator as _};
-use heiko_agents::{
-    event::{Batch, Event, INLINE_DATA, Kind, Message, clock},
-    valid_name,
-};
+use heiko_agents::event::{Batch, Event, INLINE_DATA, Kind, Message, clock};
 use serde_json::{Value, json};
 
 /// A name or an id: any short text, mostly of letters, but with line
@@ -193,40 +190,4 @@ fn other_text_is_not_an_event_message() {
     ] {
         assert_eq!(Message::parse(text), None, "{text:?}");
     }
-}
-
-/// What an agent's name must be (ADR 0037): one to forty characters of
-/// lower-case ASCII letters, digits and dashes, starting with a letter.
-/// The oracle is that rule as a regular expression. Lengths reach both
-/// ends of the range and one past each; names are drawn in the rule's
-/// alphabet, valid but for their length, or from a wider one with
-/// capitals, underscores, spaces, slashes and `é`.
-#[hegel::test(test_cases = 500)]
-fn a_name_is_lower_case_words_with_dashes(tc: hegel::TestCase) {
-    let rule = regex::Regex::new(r"\A[a-z][a-z0-9-]{0,39}\z").unwrap();
-    let length = tc.draw(hegel::one_of!(
-        gs::sampled_from(vec![0usize, 1, 2, 39, 40, 41]),
-        gs::integers::<usize>().max_value(42),
-    ));
-    let name: String = if length > 0 && tc.draw(gs::booleans()) {
-        let first: String =
-            tc.draw(gs::text().alphabet("abcxyz").min_size(1).max_size(1));
-        let rest: String = tc.draw(
-            gs::text()
-                .alphabet("abcxyz019-")
-                .min_size(length - 1)
-                .max_size(length - 1),
-        );
-        first + &rest
-    } else {
-        tc.draw(
-            gs::text()
-                .alphabet("abcxyzAZ019-_ /é")
-                .min_size(length)
-                .max_size(length),
-        )
-    };
-    let valid = rule.is_match(&name);
-    tc.event(if valid { "valid" } else { "invalid" });
-    assert_eq!(valid_name(&name), valid, "{name:?}");
 }

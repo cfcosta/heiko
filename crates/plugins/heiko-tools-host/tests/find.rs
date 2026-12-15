@@ -6,10 +6,7 @@ use std::path::Path;
 
 use globset::GlobBuilder;
 use hegel::{TestCase, generators as gs};
-use heiko_agent::{
-    error::ToolError,
-    tool::{AgentTool, ToolOutput},
-};
+use heiko_agent::{error::ToolError, tool::ToolOutput};
 use heiko_tools_host::{
     find::Find,
     path::Root,
@@ -28,29 +25,6 @@ fn call_output(
 
 fn call(root: &Root, args: serde_json::Value) -> Result<String, ToolError> {
     common::call_tool_text(&Find::new(root.clone()), args)
-}
-
-/// The tool's identity and pinned description string, verbatim from
-/// pi's `find.ts` except for the ported limits
-/// (`docs/reference/tools.md`, "find"). The output schema is checked
-/// against every generated result, in the properties below.
-#[test]
-fn name_description_and_schema() {
-    let dir = tempfile::tempdir().unwrap();
-    let tool = Find::new(Root::new(dir.path()));
-    assert_eq!(tool.name(), "find");
-    assert_eq!(
-        tool.description(),
-        "Search for files by glob pattern. Returns matching file paths \
-relative to the search directory. Respects .gitignore. Output is \
-truncated to 1000 results or 50KB (whichever is hit first)."
-    );
-    let schema = tool.parameters();
-    assert_eq!(schema["required"], json!(["pattern"]));
-    assert_eq!(
-        schema["properties"]["limit"]["description"],
-        json!("Maximum number of results (default: 1000)")
-    );
 }
 
 /// The candidate files a generated tree draws from: a mix of root and

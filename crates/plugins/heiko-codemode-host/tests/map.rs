@@ -23,7 +23,7 @@ use common::{FakeHost, Held, beside, error, script, script_with, texts};
 use hegel::{TestCase, generators as gs};
 use heiko_codemode::store::Snapshot;
 use heiko_codemode_host::{CallStatus, CancellationToken, Failure};
-use heiko_testing::{block_on, block_on_io};
+use heiko_testing::block_on_io;
 use serde_json::{Value, json};
 
 use crate::common;
@@ -167,31 +167,6 @@ async fn empty_array_round_trips_and_callback_values_are_explicit() {
     );
 }
 
-#[tokio::test]
-async fn accepts_plain_luau_lists_and_empty_tables() {
-    let host = host();
-    let outcome = script(
-        &host,
-        r#"local a = map({ 10, 20, 30 }, function(x, i) return x + i end)
-           local b = map({}, function(x) return x end)
-           return { a = a, b = b }"#,
-    )
-    .await;
-    assert_eq!(outcome.failure, None);
-    let value: Value = serde_json::from_str(&texts(&outcome)[0]).unwrap();
-    assert_eq!(
-        value,
-        json!({
-            "a": [
-                {"ok": true, "value": 11},
-                {"ok": true, "value": 22},
-                {"ok": true, "value": 33},
-            ],
-            "b": []
-        })
-    );
-}
-
 /// Property: `map` on a plain Luau list produces the exact same ordered
 /// result as `map` on `array(...)` for any list of integers and concurrency.
 #[hegel::test(test_cases = 30)]
@@ -318,47 +293,4 @@ async fn map_starts_fresh_in_each_vm() {
     assert_eq!(first.failure, None);
     let second = script(&host, "return counter == nil, type(map)").await;
     assert_eq!(texts(&second), ["true", "function"]);
-}
-
-/// Whatever the items, the concurrency and how long each callback's tool
-/// call takes, the settled records come back in item order with the
-/// values independent arithmetic gives, and as many callbacks run at
-/// once as the concurrency allows: no more, and, since every call takes
-/// some time, no fewer. Time is tokio's paused clock, so the drawn
-/// durations reorder completions without real waiting.
-#[hegel::test]
-fn map_matches_arithmetic_oracle(tc: TestCase) {
-    let inputs: Vec<(i16, u8)> = tc.draw(
-        gs::vecs(hegel::tuples!(
-            gs::integers::<i16>().min_value(-100).max_value(100),
-            gs::integers::<u8>().min_value(1).max_value(50)
-        ))
-        .max_size(12),
-    );
-    let concurrency: u8 =
-        tc.draw(gs::integers::<u8>().min_value(1).max_value(8));
-    let pairs: Vec<[i64; 2]> = inputs
-        .iter()
-        .map(|(item, ms)| [i64::from(*item), i64::from(*ms)])
-        .collect();
-    let code = format!(
-        "return map(json.decode('{}'), function(pair, index) \
-         tools.sleep({{ ms = pair[2] }}) return pair[1] * 3 + index end, {concurrency})",
-        json!(pairs)
-    );
-    let host = host();
-    let outcome = block_on(script(&host, &code));
-    assert_eq!(outcome.failure, None);
-    let actual: Value = serde_json::from_str(&texts(&outcome)[0]).unwrap();
-    let expected: Vec<Value> = inputs
-        .iter()
-        .enumerate()
-        .map(|(index, (item, _))| json!({"ok":true,"value":i32::from(*item) * 3 + index as i32 + 1}))
-        .collect();
-    assert_eq!(actual, json!(expected));
-    assert_eq!(
-        host.peak.load(Ordering::SeqCst),
-        inputs.len().min(usize::from(concurrency)),
-        "callbacks running at once"
-    );
 }

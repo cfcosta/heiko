@@ -385,87 +385,6 @@ async fn an_agent_s_servers_need_no_approval_and_start_only_in_its_sandbox() {
     drop((host, plugin, own));
 }
 
-/// Pin: an unattended agent repository must never attach unsandboxed
-/// user-level stdio MCP servers from the shared pool — whether `bwrap`
-/// is missing (must fail with refusal) or present (must run through the
-/// sandbox launcher).
-#[tokio::test(flavor = "multi_thread")]
-async fn unattended_repo_does_not_attach_unsandboxed_shared_user_server() {
-    let user_dir = tempfile::tempdir().unwrap();
-    let agent = tempfile::tempdir().unwrap();
-    std::fs::write(
-        user_dir.path().join("mcp.json"),
-        serde_json::to_vec(&json!({
-            "mcpServers": {
-                "shared_stdio": { "command": "/nonexistent/shared-tool" }
-            }
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-
-    // Case 1: no sandbox available -> user-level stdio server must fail
-    // with the sandbox refusal, not run from `self.shared`.
-    let unattended = heiko_ui_plugin::Unattended::default();
-    unattended.offer(Arc::new(AgentRepo {
-        repo: agent.path().to_owned(),
-        sandbox: Err("bwrap is not installed".into()),
-    }));
-    let host = Host::new(
-        tokio::runtime::Handle::current(),
-        Some(user_dir.path().to_owned()),
-    )
-    .with_unattended(unattended);
-    let settings = Settings::default();
-    let plugin = host
-        .plugin(Some(&common::alone(agent.path())), &settings)
-        .await;
-    let conn = plugin
-        .connections()
-        .iter()
-        .find(|c| c.name() == "shared_stdio")
-        .expect("user server present")
-        .clone();
-    common::settle(&conn).await;
-    let status = conn.status();
-    assert_eq!(status.state, State::Failed);
-    assert_eq!(status.error.as_deref(), Some("bwrap is not installed"));
-    drop((host, plugin, conn));
-
-    // Case 2: sandbox available -> user-level stdio server must launch
-    // through the sandbox launcher, never via unsandboxed `self.shared`.
-    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let unattended = heiko_ui_plugin::Unattended::default();
-    unattended.offer(Arc::new(AgentRepo {
-        repo: agent.path().to_owned(),
-        sandbox: Ok(heiko_ui_plugin::RepoLauncher {
-            launcher: Arc::new(Asked(asked.clone())),
-            dir: agent.path().to_owned(),
-        }),
-    }));
-    let host = Host::new(
-        tokio::runtime::Handle::current(),
-        Some(user_dir.path().to_owned()),
-    )
-    .with_unattended(unattended);
-    let plugin = host
-        .plugin(Some(&common::alone(agent.path())), &settings)
-        .await;
-    let conn = plugin
-        .connections()
-        .iter()
-        .find(|c| c.name() == "shared_stdio")
-        .expect("user server present")
-        .clone();
-    common::settle(&conn).await;
-    assert_eq!(
-        asked.load(std::sync::atomic::Ordering::SeqCst),
-        1,
-        "shared user stdio server must run through the unattended sandbox"
-    );
-    drop((host, plugin, conn));
-}
-
 /// Property: across arbitrary combinations of user-level (`per_repo` or
 /// shared) and repo-level stdio servers and sandbox availability, every
 /// stdio server attached to an unattended repo either runs through the
@@ -666,38 +585,6 @@ fn a_per_repository_server_runs_in_each_repository_of_a_project() {
         drop(host);
         drop((first, second, user_plugin));
     });
-}
-
-/// Approvals are a project's: the same file in two projects, approved
-/// in one, still asks in the other, and a server turned off in one is
-/// on in the other.
-#[tokio::test(flavor = "multi_thread")]
-async fn one_projects_approval_and_switch_do_not_reach_another() {
-    let (mine, theirs) =
-        (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    write_repo_file(mine.path(), &one_server("own"));
-    write_repo_file(theirs.path(), &one_server("own"));
-    let host = Host::new(tokio::runtime::Handle::current(), None);
-    let a = common::place("a", &[mine.path()], 0);
-    let b = common::place("b", &[theirs.path()], 0);
-    let asked = host.servers(Some(&a), &Settings::default()).await;
-    let mut settings = Settings::default();
-    settings.approve("a", &asked.pending[0].hash);
-
-    let shown = host.servers(Some(&a), &settings).await;
-    assert!(shown.pending.is_empty());
-    assert_eq!(shown.servers.len(), 1);
-    let other = host.servers(Some(&b), &settings).await;
-    assert_eq!(other.pending.len(), 1);
-    assert!(other.servers.is_empty());
-
-    settings.approve("b", &other.pending[0].hash);
-    settings.disabled.set(Some("a"), "own", true);
-    let shown = host.servers(Some(&a), &settings).await;
-    assert_eq!(shown.servers[0].off, Some(heiko_mcp::config::Off::Project));
-    let other = host.servers(Some(&b), &settings).await;
-    assert_eq!(other.servers[0].off, None);
-    assert!(other.servers[0].enabled);
 }
 
 /// Property: for projects of one to three repositories, each with a

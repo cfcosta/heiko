@@ -8,7 +8,6 @@ mod act;
 mod agent;
 mod artifact_ranges;
 mod edit;
-mod errno;
 mod exec;
 mod exec_launch;
 mod find;

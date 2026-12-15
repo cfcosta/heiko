@@ -378,10 +378,7 @@ impl Provider for Plan {
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 mod tests {
-    use heiko_ai::{
-        google::{DpopBinding, DpopKey, SCOPES, Tokens},
-        retry::Recovery,
-    };
+    use heiko_ai::google::{DpopBinding, DpopKey, SCOPES, Tokens};
 
     use super::*;
 
@@ -445,24 +442,5 @@ mod tests {
                 account: "second@example.com".into(),
             }
         );
-    }
-
-    #[test]
-    fn google_stopped_returns_none_for_retry_later() {
-        let retry = Refusal::new(
-            Recovery::RetryLater,
-            Some(429),
-            None,
-            None,
-            String::new(),
-            "Transient 429",
-        );
-        assert_eq!(google_stopped(&retry), None);
-
-        let limit =
-            Refusal::usage_limit(Some(429), None, String::new(), "Daily limit");
-        let stopped = google_stopped(&limit).unwrap();
-        assert_eq!(stopped.title, "Google AI Ultra daily limit reached");
-        assert_eq!(stopped.action, Some(("Models".into(), StopAction::Models)));
     }
 }

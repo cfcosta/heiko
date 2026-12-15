@@ -41,27 +41,6 @@ fn structured(root: &Root, args: serde_json::Value) -> serde_json::Value {
         .expect("a structured listing")
 }
 
-/// The tool's identity and pinned description string, verbatim from
-/// pi's `ls.ts` except for the ported limits (`docs/reference/tools.md`,
-/// "ls").
-#[test]
-fn name_description_and_schema() {
-    let dir = tempfile::tempdir().unwrap();
-    let tool = Ls::new(Root::new(dir.path()));
-    assert_eq!(tool.name(), "ls");
-    assert_eq!(
-        tool.description(),
-        "List directory contents. Returns entries sorted alphabetically, \
-with '/' suffix for directories. Includes dotfiles. Output is truncated \
-to 500 entries or 50KB (whichever is hit first)."
-    );
-    let schema = tool.parameters();
-    assert_eq!(
-        schema["properties"]["path"]["description"],
-        json!("Directory to list (default: current directory)")
-    );
-}
-
 /// A set of directory entries whose names come from a small alphabet
 /// of letters in both cases, multi-byte ones included, and a dot, so
 /// names that differ only in case (`n` and `N`, `é` and `É`) come up

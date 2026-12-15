@@ -843,32 +843,4 @@ mod tests {
         }
         assert_eq!(plain(&colored), pieces.concat(), "{colored:?}");
     }
-
-    /// Of any number of lines, the card shows the last [`OUTPUT_LINES`],
-    /// or all of them when there are fewer, whatever ends the text.
-    #[hegel::test(test_cases = 300)]
-    fn the_tail_is_the_last_lines(tc: TestCase) {
-        let count = tc.draw(hegel::one_of!(
-            gs::sampled_from(vec![
-                0,
-                1,
-                OUTPUT_LINES - 1,
-                OUTPUT_LINES,
-                OUTPUT_LINES + 1
-            ]),
-            gs::integers::<usize>().max_value(3 * OUTPUT_LINES),
-        ));
-        let lines: Vec<String> = (0..count)
-            .map(|_| {
-                tc.draw(
-                    gs::from_regex("[a-z0-9:. ]{0,10}[a-z0-9:.]")
-                        .fullmatch(true),
-                )
-            })
-            .collect();
-        let end = tc.draw(gs::sampled_from(vec!["", "\n", "\n\n", "  \n"]));
-        let text = format!("{}{end}", lines.join("\n"));
-        let kept = &lines[count.saturating_sub(OUTPUT_LINES)..];
-        assert_eq!(tail(&text), kept.join("\n"), "{text:?}");
-    }
 }

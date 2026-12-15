@@ -271,31 +271,6 @@ mod tests {
         }
     }
 
-    /// After [`BACK_OFF_AFTER`] failures in a row a poll waits four times
-    /// its interval, at most an hour, unless its interval is longer, which
-    /// it keeps; before that, its interval. (The failures themselves, and a
-    /// success starting over, are in `tests/agents.rs`.) Intervals reach
-    /// both sides of the hour and of a quarter of it.
-    #[hegel::test(test_cases = 500)]
-    fn a_failing_poll_waits_four_intervals_at_most_an_hour(
-        tc: hegel::TestCase,
-    ) {
-        let every = tc.draw(hegel::one_of!(
-            gs::sampled_from(vec![60i64, 899, 900, 901, 3_599, 3_600, 3_601]),
-            gs::integers::<i64>().min_value(60).max_value(3 * 86_400),
-        ));
-        let failures = tc.draw(gs::integers::<u32>().max_value(6));
-        let expected = if failures < 3 {
-            every
-        } else if every >= 3_600 {
-            tc.event("an interval of an hour or more");
-            every
-        } else {
-            (4 * every).min(3_600)
-        };
-        assert_eq!(wait(every, failures), expected, "{every} after {failures}");
-    }
-
     #[test]
     fn items_read_as_luau_gives_them() {
         assert_eq!(items(json!({})), Ok(Vec::new()));

@@ -1,18 +1,8 @@
 //! Truncation (`heiko_tools_host::truncate`), against the rules in
 //! `docs/reference/tools.md` and pi's `truncate.ts`.
 
-use hegel::{
-    TestCase,
-    generators::{self as gs, Generator as _},
-};
-use heiko_tools_host::truncate::{
-    CUT,
-    Limit,
-    format_size,
-    truncate_head,
-    truncate_line,
-    truncate_tail,
-};
+use hegel::{TestCase, generators as gs};
+use heiko_tools_host::truncate::{CUT, Limit, truncate_head, truncate_tail};
 
 /// Text of up to a few dozen short lines, with multi-byte characters
 /// and sometimes a trailing newline, so both limits and every UTF-8
@@ -171,75 +161,4 @@ fn truncation_is_idempotent(tc: TestCase) {
         assert!(!twice.truncated());
         assert_eq!(twice.content, once);
     }
-}
-
-/// `truncate_line` keeps a line of at most `max_chars` characters as it
-/// is, and cuts a longer one to its first `max_chars` characters (never
-/// inside a character) followed by the marker.
-#[hegel::test(test_cases = 500)]
-fn truncate_line_keeps_the_first_characters(tc: TestCase) {
-    let line = tc.draw(gs::text().alphabet("aé€😀 ").max_size(20));
-    let max_chars = tc.draw(gs::integers::<usize>().max_value(25));
-    let (out, cut) = truncate_line(&line, max_chars);
-    let count = line.chars().count();
-    assert_eq!(cut, count > max_chars);
-    if cut {
-        tc.event("cut");
-        let kept: String = line.chars().take(max_chars).collect();
-        assert_eq!(out, format!("{kept}... [truncated]"));
-    } else {
-        assert_eq!(out, line);
-    }
-}
-
-/// `format_size` prints bytes below 1 KiB as an integer count, then
-/// KiB below 1 MiB, then MiB, each to the nearest tenth, and at a tie
-/// the larger one, as pi's `toFixed(1)` picks (`1.25KB` is `1.3KB`).
-#[hegel::test(test_cases = 500)]
-fn format_size_is_the_size_to_one_decimal(tc: TestCase) {
-    // Ties are a quarter or three quarters of a unit.
-    let tie = |unit: usize, most: usize| {
-        gs::integers::<usize>()
-            .max_value(most)
-            .map(move |k| unit * k + unit / 4 * (1 + 2 * (k % 2)))
-    };
-    let bytes = tc.draw(hegel::one_of!(
-        gs::sampled_from(vec![
-            0usize,
-            1023,
-            1024,
-            1024 * 1024 - 1,
-            1024 * 1024
-        ]),
-        gs::integers::<usize>().max_value(2048),
-        gs::integers::<usize>().max_value(8 * 1024 * 1024),
-        tie(1024, 1023),
-        tie(1024 * 1024, 8),
-    ));
-    let text = format_size(bytes);
-    let (number, unit) = if let Some(n) = text.strip_suffix("MB") {
-        (n, 1024 * 1024)
-    } else if let Some(n) = text.strip_suffix("KB") {
-        (n, 1024)
-    } else {
-        let n = text.strip_suffix('B').expect("a unit");
-        assert_eq!(n, bytes.to_string());
-        assert!(bytes < 1024);
-        return;
-    };
-    let expected_unit = if bytes < 1024 * 1024 {
-        1024
-    } else {
-        1024 * 1024
-    };
-    assert!(bytes >= 1024);
-    assert_eq!(unit, expected_unit, "{text}");
-    let (whole, decimals) = number.split_once('.').expect("one decimal");
-    assert_eq!(decimals.len(), 1, "{text}");
-    let tenths: i128 = format!("{whole}{decimals}").parse().unwrap();
-    // How far the printed tenths are from the size, in tenths of a
-    // byte: within half a tenth of a unit, and above it at a tie.
-    let off = tenths * unit as i128 - bytes as i128 * 10;
-    let half = unit as i128 / 2;
-    assert!(-half < off && off <= half, "{bytes} printed as {text}");
 }

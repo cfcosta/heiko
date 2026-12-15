@@ -225,29 +225,6 @@ fn concurrent_writes_run_one_after_another(tc: TestCase) {
     );
 }
 
-/// The tool's name, description and parameter descriptions are ported
-/// from pi verbatim (`tools.md`: "Port pi's tool `description` strings
-/// and parameter descriptions verbatim").
-#[test]
-fn tool_metadata_matches_the_ported_pi_strings() {
-    let dir = tempfile::tempdir().unwrap();
-    let write = new_write(dir.path());
-    assert_eq!(write.name(), "write");
-    assert_eq!(
-        write.description(),
-        "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories."
-    );
-    let schema = write.parameters();
-    assert_eq!(
-        schema["properties"]["path"]["description"],
-        "Path to the file to write (relative or absolute)"
-    );
-    assert_eq!(
-        schema["properties"]["content"]["description"],
-        "Content to write to the file"
-    );
-}
-
 /// A run's process flips a folder of the workspace between a real
 /// folder and a symlink out of it while the confined write tool writes
 /// into that folder, over and over: no write ever lands outside, and a

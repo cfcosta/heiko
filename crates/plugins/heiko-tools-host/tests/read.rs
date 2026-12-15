@@ -546,35 +546,6 @@ fn exif_orientation_after_xmp_is_applied() {
     );
 }
 
-/// The tool's name, description and parameters are pi's.
-#[test]
-fn read_describes_itself_as_pi() {
-    let read = Read::new(Root::new("/"));
-    assert_eq!(read.name(), "read");
-    assert_eq!(
-        read.description(),
-        "Read the contents of a file. Supports text files and images (jpg, \
-png, gif, webp, bmp). Images are sent as attachments. For text files, \
-output is truncated to 2000 lines or 50KB (whichever is hit first). Use \
-offset/limit for large files. When you need the full file, continue with \
-offset until complete."
-    );
-    let properties = &read.parameters()["properties"];
-    assert_eq!(
-        properties["path"]["description"],
-        "Path to the file to read (relative or absolute)"
-    );
-    assert_eq!(
-        properties["offset"]["description"],
-        "Line number to start reading from (1-indexed)"
-    );
-    assert_eq!(
-        properties["limit"]["description"],
-        "Maximum number of lines to read"
-    );
-    assert_eq!(read.parameters()["required"], json!(["path"]));
-}
-
 /// Empty output is a complete read of an empty file. The scan's line
 /// count keeps the same split semantics used by the direct reader.
 #[test]

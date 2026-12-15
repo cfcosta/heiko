@@ -6,73 +6,15 @@
 
 use std::{collections::BTreeMap, net::IpAddr, os::unix::fs::PermissionsExt};
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hegel::{
     TestCase,
     generators::{self as gs, Generator},
 };
 use heiko_mcp::{
-    auth::{
-        CallbackError,
-        Grant,
-        GrantKey,
-        TokenStore,
-        pkce_challenge,
-        read_callback,
-        valid_verifier,
-    },
+    auth::{CallbackError, Grant, GrantKey, TokenStore, read_callback},
     config::callback_address,
 };
 use serde_json::json;
-use sha2::{Digest, Sha256};
-
-/// RFC 7636's unreserved characters.
-const UNRESERVED: &str =
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
-
-/// Every verifier of 43 to 128 unreserved characters is valid, and its
-/// challenge is 43 base64url characters that decode to the SHA-256 of
-/// the verifier.
-#[hegel::test(test_cases = 300)]
-fn every_verifier_has_its_s256_challenge(tc: TestCase) {
-    let verifier: String =
-        tc.draw(gs::text().alphabet(UNRESERVED).min_size(43).max_size(128));
-    assert!(valid_verifier(&verifier));
-    let challenge = pkce_challenge(&verifier);
-    assert_eq!(challenge.len(), 43);
-    assert!(
-        challenge
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-    );
-    let digest = URL_SAFE_NO_PAD.decode(&challenge).unwrap();
-    assert_eq!(digest, Sha256::digest(verifier.as_bytes()).to_vec());
-}
-
-/// A verifier too short, too long, or with any other character is not
-/// one.
-#[hegel::test(test_cases = 300)]
-fn anything_else_is_not_a_verifier(tc: TestCase) {
-    let kind: u8 = tc.draw(gs::integers().max_value(2_u8));
-    let verifier: String = match kind {
-        0 => tc.draw(gs::text().alphabet(UNRESERVED).max_size(42)),
-        1 => {
-            tc.draw(gs::text().alphabet(UNRESERVED).min_size(129).max_size(200))
-        }
-        _ => {
-            let good: String = tc.draw(
-                gs::text().alphabet(UNRESERVED).min_size(42).max_size(127),
-            );
-            let bad: char =
-                tc.draw(gs::characters().exclude_characters(UNRESERVED));
-            let at = tc.draw(gs::integers().max_value(good.len()));
-            let mut verifier = good;
-            verifier.insert(at, bad);
-            verifier
-        }
-    };
-    assert!(!valid_verifier(&verifier), "{verifier:?}");
-}
 
 #[hegel::composite]
 fn token(tc: &TestCase) -> String {

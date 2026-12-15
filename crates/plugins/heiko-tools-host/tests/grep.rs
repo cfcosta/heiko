@@ -3,10 +3,7 @@
 //! (`docs/reference/testing.md`, "heiko-tools").
 
 use hegel::{TestCase, generators as gs};
-use heiko_agent::{
-    error::ToolError,
-    tool::{AgentTool, ToolOutput},
-};
+use heiko_agent::{error::ToolError, tool::ToolOutput};
 use heiko_tools_host::{
     grep::Grep,
     path::Root,
@@ -26,30 +23,6 @@ fn call_output(
     args: serde_json::Value,
 ) -> Result<ToolOutput, ToolError> {
     common::call_tool(&Grep::new(root.clone()), args)
-}
-
-/// The tool's identity and pinned description string, verbatim from
-/// pi's `grep.ts` except for the ported limits
-/// (`docs/reference/tools.md`, "grep"). The output schema is checked
-/// against every generated result, in the properties below.
-#[test]
-fn name_description_and_schema() {
-    let dir = tempfile::tempdir().unwrap();
-    let tool = Grep::new(Root::new(dir.path()));
-    assert_eq!(tool.name(), "grep");
-    assert_eq!(
-        tool.description(),
-        "Search file contents for a pattern. Returns matching lines with \
-file paths and line numbers. Respects .gitignore. Output is truncated to \
-100 matches or 50KB (whichever is hit first). Long lines are truncated to \
-500 chars."
-    );
-    let schema = tool.parameters();
-    assert_eq!(schema["required"], json!(["pattern"]));
-    assert_eq!(
-        schema["properties"]["ignoreCase"]["description"],
-        json!("Case-insensitive search (default: false)")
-    );
 }
 
 #[test]

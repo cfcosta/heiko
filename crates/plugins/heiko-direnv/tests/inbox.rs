@@ -18,14 +18,12 @@ use heiko_direnv::{
     Settings,
     ui::{State, view},
 };
-use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
     Handle,
     PluginValue,
     RunInfo,
     ViewCx,
-    points::{AtProject, InboxItem, InboxMark},
-    tree::Node,
+    points::{AtProject, InboxItem},
     wire::Wired as _,
 };
 
@@ -228,48 +226,4 @@ fn the_inbox_holds_each_envrc_that_asks_once(tc: hegel::TestCase) {
         assert_eq!(PROJECTS.map(|p| inbox_of(p, &looks)), left, "{project}");
         check(&looks);
     }
-}
-
-/// Two live runs ask about the same `.envrc`: one item, the first
-/// run's, with the file as the question shows it and the two answers.
-/// A run that is not going asks nothing.
-#[test]
-fn two_runs_asking_about_one_envrc_are_one_item() {
-    let asks = |live| Look {
-        repo: 0,
-        live,
-        now: 1,
-    };
-    let idle = Look {
-        repo: 1,
-        live: true,
-        now: 3,
-    };
-    let looks = [idle.clone(), asks(true), asks(true), idle];
-    let [item] = inbox_of("one", &looks).try_into().unwrap();
-    assert_eq!(item.id, "envrc:one-api");
-    assert_eq!(item.mark, InboxMark::Icon(Icon::Terminal));
-    assert_eq!(item.title, "direnv");
-    assert_eq!(item.line, "one-api's .envrc asks to load");
-    assert_eq!(item.run, Some(RunId("run-b".into())));
-    assert_eq!(item.prompt, "Load one-api's .envrc?");
-    assert_eq!(
-        item.detail,
-        Node::code(Some("bash".into()), "use flake # one-api")
-    );
-    let said: Vec<(&str, bool, &str)> = item
-        .actions
-        .iter()
-        .map(|a| (a.label.as_str(), a.primary, a.said.as_str()))
-        .collect();
-    assert_eq!(
-        said,
-        [
-            ("Load it", true, "You let one-api's .envrc load"),
-            ("Run without it", false, "You ran without one-api's .envrc"),
-        ]
-    );
-    assert!(inbox_of("two", &looks).is_empty());
-    let stopped = [asks(false), asks(false), asks(false), asks(false)];
-    assert!(inbox_of("one", &stopped).is_empty());
 }

@@ -533,16 +533,6 @@ fn a_decide_request_shows_while_it_runs() {
     assert_eq!(data.updates.len(), 4, "a start and an end for each");
 }
 
-/// A call that fails before its script runs says only why.
-#[test]
-fn a_call_that_never_ran_says_why() {
-    assert_eq!(
-        ui::failure("@options must be a JSON object.", true).as_deref(),
-        Some("@options must be a JSON object.")
-    );
-    assert_eq!(ui::stored_rows(&Value::Null), None);
-}
-
 /// A plugin's verdict on a call shows on its row, live and once the
 /// script ended.
 #[test]

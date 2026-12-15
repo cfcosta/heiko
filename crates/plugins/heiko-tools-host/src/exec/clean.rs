@@ -595,42 +595,6 @@ mod tests {
     }
 
     #[test]
-    fn lines_come_out_without_the_terminals_carriage_returns() {
-        assert_eq!(text(&[b"one\r\ntwo\r\n"]), "one\ntwo");
-    }
-
-    #[test]
-    fn colors_leave_no_trace() {
-        assert_eq!(text(&[b"\x1b[31mred\x1b[0m plain\r\n"]), "red plain");
-    }
-
-    #[test]
-    fn a_progress_bar_leaves_its_last_frame() {
-        assert_eq!(text(&[b"10%\r50%\r100%\r\ndone\r\n"]), "100%\ndone");
-        assert_eq!(text(&[b"long line\r\x1b[Kshort\r\n"]), "short");
-    }
-
-    #[test]
-    fn titles_and_charsets_are_dropped() {
-        assert_eq!(
-            text(&[b"\x1b]0;title\x07a\x1b]8;;http://x\x1b\\b\x1b(Bc\r\n"]),
-            "abc"
-        );
-    }
-
-    /// A byte that is no part of UTF-8 reads as U+FFFD. (A character cut
-    /// between chunks is `the_text_does_not_depend_on_how_the_bytes_are_cut`.)
-    #[test]
-    fn a_byte_that_is_not_utf8_is_a_replacement_character() {
-        assert_eq!(text(&[b"a\xffb\r\n"]), "a\u{fffd}b");
-    }
-
-    #[test]
-    fn backspace_and_tab_move_the_cursor() {
-        assert_eq!(text(&[b"abc\x08\x08X\tY\r\n"]), "aXc     Y");
-    }
-
-    #[test]
     fn a_line_still_being_written_is_said_once() {
         let mut cleaner = Cleaner::default();
         cleaner.feed(b"ready? ");

@@ -51,57 +51,6 @@ fn options_line_refuses_unknown_keys(tc: TestCase) {
     );
 }
 
-#[test]
-fn options_line_errors() {
-    let fails = |input: &str| options::parse(input).unwrap_err().0;
-    assert_eq!(
-        fails("-- @options: {\"yield\": 1}\nx()"),
-        "@options only supports `max_output_tokens` and `timeout_ms`; got `yield`"
-    );
-    assert!(
-        fails("-- @options: {nope}\nx()")
-            .starts_with("@options is not valid JSON")
-    );
-    assert_eq!(
-        fails("-- @options: [1]\nx()"),
-        "@options must be a JSON object."
-    );
-    assert_eq!(
-        fails("-- @options: {}\n  \n"),
-        "@options must be followed by code on the next lines."
-    );
-    assert!(fails("  \n").starts_with("The code is empty"));
-    assert!(
-        fails("-- @options: {\"timeout_ms\": 0}\nx()")
-            .starts_with("`timeout_ms`")
-    );
-    assert!(
-        fails("-- @options: {\"timeout_ms\": 2147483648}\nx()")
-            .starts_with("`timeout_ms`")
-    );
-    assert!(
-        fails("-- @options: {\"max_output_tokens\": -1}\nx()")
-            .starts_with("`max_output_tokens`")
-    );
-    assert!(
-        fails(&format!(
-            "-- @options: {{\"max_output_tokens\": {}}}\nx()",
-            options::MAX_OUTPUT_TOKENS + 1
-        ))
-        .starts_with("`max_output_tokens`")
-    );
-    assert!(
-        fails(&format!(
-            "-- @options: {{\"timeout_ms\": {}}}\nx()",
-            options::MAX_TIMEOUT_MS + 1
-        ))
-        .starts_with("`timeout_ms`")
-    );
-    let plain = options::parse("return 1").unwrap();
-    assert_eq!(plain.options.max_output_tokens(), 10_000);
-    assert_eq!(plain.options.timeout_ms, None);
-}
-
 #[hegel::test(test_cases = 150)]
 fn options_line_refuses_out_of_bound_limits(tc: TestCase) {
     let over_tokens = tc

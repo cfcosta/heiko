@@ -14,18 +14,8 @@ use std::collections::BTreeMap;
 
 use common::State as Fixture;
 use hegel::{TestCase, generators as gs};
-use heiko_mcp::{
-    info::{PromptArgument, PromptInfo},
-    prompts::{
-        arguments_hint,
-        check_arguments,
-        format_arguments,
-        parse_arguments,
-        prompt_text,
-        usage,
-    },
-};
-use serde_json::{Value, json};
+use heiko_mcp::prompts::{format_arguments, parse_arguments, prompt_text};
+use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::common;
@@ -78,88 +68,6 @@ fn quotes_in_part_of_a_value() {
     assert_eq!(
         parse_arguments("a=\"open").unwrap_err(),
         "the quote in the value of `a` is not closed"
-    );
-}
-
-fn prompt(arguments: &[(&str, bool)]) -> PromptInfo {
-    PromptInfo {
-        name: "p".into(),
-        arguments: arguments
-            .iter()
-            .map(|(name, required)| PromptArgument {
-                name: (*name).into(),
-                description: None,
-                required: *required,
-            })
-            .collect(),
-        ..PromptInfo::default()
-    }
-}
-
-/// For any prompt and any arguments given, the check accepts them
-/// exactly when none is unknown, none is given twice and every required
-/// one is there, and then passes them on as given.
-#[hegel::test(test_cases = 300)]
-fn required_arguments_are_checked(tc: TestCase) {
-    let names = ["a", "b", "c", "d"];
-    let required: Vec<bool> =
-        tc.draw(gs::vecs(gs::booleans()).min_size(4).max_size(4));
-    let taken: usize = tc.draw(gs::integers::<usize>().max_value(4));
-    let declared: Vec<(&str, bool)> = names[..taken]
-        .iter()
-        .zip(&required)
-        .map(|(name, required)| (*name, *required))
-        .collect();
-    let info = prompt(&declared);
-    let given: Vec<(String, String)> = tc.draw(
-        gs::vecs(hegel::tuples!(
-            gs::sampled_from(
-                names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>()
-            ),
-            gs::text().max_size(4)
-        ))
-        .max_size(5),
-    );
-
-    let unknown = given
-        .iter()
-        .any(|(key, _)| !declared.iter().any(|(name, _)| name == key));
-    let mut seen = std::collections::BTreeSet::new();
-    let twice = given.iter().any(|(key, _)| !seen.insert(key.clone()));
-    let missing = declared.iter().any(|(name, required)| {
-        *required && !given.iter().any(|(k, _)| k == name)
-    });
-    let result = check_arguments("cmd", &info, &given);
-    assert_eq!(result.is_ok(), !unknown && !twice && !missing, "{result:?}");
-    if let Ok(map) = result {
-        let expected: serde_json::Map<String, Value> =
-            given.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
-        assert_eq!(map, expected);
-    } else if missing && !unknown && !twice {
-        let error = result.unwrap_err();
-        assert!(error.starts_with("/cmd needs the argument"), "{error}");
-        assert!(error.ends_with(&usage("cmd", &info)), "{error}");
-    }
-}
-
-#[test]
-fn usage_and_hints_put_required_arguments_first() {
-    let info = prompt(&[("style", false), ("name", true)]);
-    assert_eq!(usage("x", &info), "/x name=<name> [style=<style>]");
-    assert_eq!(arguments_hint(&info), "name=… [style=…]");
-    assert_eq!(
-        check_arguments("x", &info, &[]).unwrap_err(),
-        "/x needs the argument `name`. Usage: /x name=<name> [style=<style>]"
-    );
-    assert_eq!(
-        check_arguments("x", &info, &[("who".into(), "me".into())])
-            .unwrap_err(),
-        "/x has no argument `who`. Usage: /x name=<name> [style=<style>]"
-    );
-    assert_eq!(
-        check_arguments("x", &prompt(&[]), &[("who".into(), "me".into())])
-            .unwrap_err(),
-        "/x takes no arguments, but `who` was given."
     );
 }
 

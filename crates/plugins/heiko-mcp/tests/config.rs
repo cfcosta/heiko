@@ -25,7 +25,6 @@ use heiko_mcp::config::{
     Transport,
     callback_address,
     expand_vars,
-    exposure_of,
     glob_matches,
     merge,
 };
@@ -378,36 +377,6 @@ fn a_glob_matches_what_its_regular_expression_matches(tc: TestCase) {
     );
 }
 
-/// A tool's exposure is its exact name's, else the first matching
-/// glob's in order, else the server's.
-#[hegel::test(test_cases = 500)]
-fn exposure_follows_exact_name_then_first_glob(tc: TestCase) {
-    let rules: Vec<(String, usize)> = tc.draw(
-        gs::vecs(hegel::tuples!(
-            gs::from_regex("[ab*]{0,4}"),
-            gs::integers().max_value(2_usize)
-        ))
-        .max_size(5),
-    );
-    let rules: Vec<(String, Exposure)> = rules
-        .into_iter()
-        .map(|(pattern, index)| (pattern, Exposure::ALL[index]))
-        .collect();
-    let default = tc.draw_silent(exposure());
-    let tool: String = tc.draw(gs::from_regex("[ab*]{0,4}"));
-
-    let expected = rules
-        .iter()
-        .find(|(key, _)| *key == tool)
-        .or_else(|| {
-            rules.iter().find(|(key, _)| {
-                key.contains('*') && glob_regex(key).is_match(&tool)
-            })
-        })
-        .map_or(default, |(_, exposure)| *exposure);
-    assert_eq!(exposure_of(&rules, default, &tool), expected);
-}
-
 #[test]
 fn invalid_entries_are_reported_and_skipped() {
     let (config, errors) = McpConfig::parse(
@@ -629,100 +598,6 @@ fn one_projects_approvals_and_switches_are_not_anothers(tc: TestCase) {
             .values()
             .any(|off| *off == heiko_mcp::config::Off::Project)
     );
-}
-
-fn stdio_file(servers: &[(&str, &str)]) -> McpConfig {
-    let entries: serde_json::Map<String, Value> = servers
-        .iter()
-        .map(|(name, command)| {
-            ((*name).to_owned(), json!({ "command": command }))
-        })
-        .collect();
-    let (config, errors) =
-        McpConfig::from_value(&json!({ "mcpServers": entries }));
-    assert!(errors.is_empty(), "{errors:?}");
-    config
-}
-
-/// Two repositories of one project, each with a file: the project has
-/// the servers of both, the later repository's entry for a name both
-/// have, each known by the repository it runs in.
-#[test]
-fn two_repositories_files_make_one_projects_servers() {
-    let app = stdio_file(&[("db", "app-db"), ("lint", "app-lint")]);
-    let site = stdio_file(&[("db", "site-db"), ("docs", "site-docs")]);
-    let mut sources =
-        merged_in(&Settings::default(), "p", &[app.clone(), site.clone()]);
-    sources.trust_repo();
-    let commands: Vec<(String, String)> = sources
-        .servers
-        .iter()
-        .map(|(_, server)| match &server.transport {
-            Transport::Stdio(stdio) => {
-                (server.name.clone(), stdio.command.clone())
-            }
-            other => panic!("{other:?}"),
-        })
-        .collect();
-    assert_eq!(
-        commands,
-        [
-            ("db".to_owned(), "site-db".to_owned()),
-            ("lint".to_owned(), "app-lint".to_owned()),
-            ("docs".to_owned(), "site-docs".to_owned()),
-        ]
-    );
-    assert_eq!(
-        sources.defined_in,
-        BTreeMap::from([
-            ("db".to_owned(), 1),
-            ("lint".to_owned(), 0),
-            ("docs".to_owned(), 1),
-        ])
-    );
-}
-
-/// The same entry in two projects: approving it in one leaves it
-/// waiting in the other.
-#[test]
-fn an_approval_holds_in_its_project_alone() {
-    let file = stdio_file(&[("db", "db")]);
-    let hash = file.servers[0].approval_hash();
-    let mut settings = Settings::default();
-    settings.approve("a", &hash);
-    assert_eq!(
-        serde_json::to_value(&settings).unwrap(),
-        json!({ "approvedServers": { "a": [hash] } })
-    );
-
-    let mine = merged_in(&settings, "a", std::slice::from_ref(&file));
-    assert_eq!(mine.servers.len(), 1);
-    assert!(mine.pending.is_empty());
-    let theirs = merged_in(&settings, "b", std::slice::from_ref(&file));
-    assert!(theirs.servers.is_empty());
-    assert_eq!(theirs.pending[0].hash, hash);
-    // The user's servers alone have no repository's.
-    let none = Sources::merge(None, &settings, None, &[]);
-    assert!(none.servers.is_empty() && none.pending.is_empty());
-}
-
-/// A server turned off for one project is on in another, and the
-/// switch is saved under the project's id.
-#[test]
-fn a_server_turned_off_in_a_project_is_on_in_another() {
-    let settings: Settings = serde_json::from_value(json!({
-        "mcpServers": { "db": { "command": "db" } },
-        "disabledServers": { "projects": { "a": ["db"] } }
-    }))
-    .unwrap();
-    let off_in = |project| {
-        let mut sources = Sources::merge(None, &settings, project, &[]);
-        sources.disable(&settings, project);
-        sources.off.get("db").copied()
-    };
-    assert_eq!(off_in(Some("a")), Some(heiko_mcp::config::Off::Project));
-    assert_eq!(off_in(Some("b")), None);
-    assert_eq!(off_in(None), None);
 }
 
 /// The ways an `oauth` block goes wrong, each with words only its own

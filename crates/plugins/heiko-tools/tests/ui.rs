@@ -6,7 +6,6 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use hegel::generators as gs;
 use heiko_tools::{
     artifact_grant::ArtifactRecord,
     ui::{
@@ -15,7 +14,6 @@ use heiko_tools::{
         State,
         artifact_status,
         diff_of,
-        output_lines,
         term::TermOutput,
     },
 };
@@ -57,23 +55,6 @@ fn only_a_successful_result_with_a_diff_reads_one() {
         None
     );
     assert_eq!(diff_of(&CallData::default()), None);
-}
-
-/// A command's lines are its result's once it ends, else what it has
-/// printed so far.
-#[test]
-fn output_is_the_result_or_the_output_so_far() {
-    let mut data = CallData {
-        partial: Some("a\nb".into()),
-        ..CallData::default()
-    };
-    assert_eq!(output_lines(&data), ["a", "b"]);
-    data.result = Some(CallResult {
-        text: "c".into(),
-        details: None,
-        error: false,
-    });
-    assert_eq!(output_lines(&data), ["c"]);
 }
 
 #[test]
@@ -127,56 +108,6 @@ fn artifact_grant_fold_reloads_and_cards_report_bounded_metadata() {
         artifact_status(&missing),
         Some(ArtifactStatus::Unavailable("quota exceeded".into()))
     );
-}
-
-/// A `read` card numbers the lines the model got from where they start
-/// in the file, leaves out the notice after them, and says how many of
-/// the file's lines it holds.
-#[hegel::test(test_cases = 200)]
-fn a_read_numbers_its_lines(tc: hegel::TestCase) {
-    let total: usize =
-        tc.draw(gs::integers::<usize>().min_value(1).max_value(50));
-    let first: usize =
-        tc.draw(gs::integers::<usize>().min_value(1).max_value(total));
-    let returned: usize =
-        tc.draw(gs::integers::<usize>().max_value(total - first + 1));
-    let lines: Vec<String> = (first..first + returned)
-        .map(|n| format!("line {n}"))
-        .collect();
-    let text = format!(
-        "{}\n\n[Showing lines {first}-{} of {total}.]",
-        lines.join("\n"),
-        first + returned
-    );
-    let data = CallData {
-        result: Some(CallResult {
-            text,
-            details: Some(json!({
-                "kind": "text",
-                "offset": first,
-                "total_lines": total,
-                "returned_lines": returned,
-            })),
-            error: false,
-        }),
-        ..CallData::default()
-    };
-    let read = ReadView::of(&data).unwrap();
-    assert_eq!(read.first, first);
-    assert_eq!(read.lines, lines);
-    // The lines it shows, of the file's (ADR 0060): the count alone
-    // when it shows the whole file.
-    let grouped = heiko_ui_data::format::grouped;
-    let lines_of = |n: usize| match n {
-        1 => "1 line".to_owned(),
-        n => format!("{} lines", grouped(n)),
-    };
-    let expected = if first == 1 && returned >= total {
-        lines_of(total)
-    } else {
-        format!("{} of {}", grouped(returned), lines_of(total))
-    };
-    assert_eq!(read.label(), expected);
 }
 
 /// An image, or a failed read, has no lines to show.

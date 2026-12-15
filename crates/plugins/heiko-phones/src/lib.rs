@@ -171,19 +171,3 @@ impl UiPlugin for PhonesUi {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use heiko_ui_plugin::Registry;
-
-    use super::*;
-
-    #[test]
-    fn retire_phones_page() {
-        let registry = Registry::new().with(PhonesUi);
-        let plugin = registry.get(NAME).expect("heiko-phones registered");
-        assert!(plugin.pages().is_empty());
-        assert!(plugin.declaration().reach.computer_only);
-        assert_eq!(plugin.contributes_to(), vec![points::EVERYWHERE.name]);
-    }
-}

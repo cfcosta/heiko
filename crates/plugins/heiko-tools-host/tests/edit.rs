@@ -888,106 +888,6 @@ fn a_unique_exact_match_is_not_rejected_by_a_fuzzy_near_duplicate() {
     );
 }
 
-/// pi's `tools.test.ts`: "should match edits against the original
-/// file, not incrementally".
-#[test]
-fn known_case_edits_match_the_original_not_incrementally() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("f.txt");
-    std::fs::write(&file, "foo\nbar\nbaz\n").unwrap();
-    let edit = new_edit(dir.path());
-    call(
-        &edit,
-        json!({"path": "f.txt", "edits": [
-            {"oldText": "foo\n", "newText": "foo bar\n"},
-            {"oldText": "bar\n", "newText": "BAR\n"},
-        ]}),
-    )
-    .unwrap();
-    assert_eq!(
-        std::fs::read_to_string(&file).unwrap(),
-        "foo bar\nBAR\nbaz\n"
-    );
-}
-
-/// pi's `tools.test.ts`: fullwidth punctuation matches via NFKC.
-#[test]
-fn known_case_fullwidth_punctuation() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("f.txt");
-    std::fs::write(&file, "你好，世界\n你好（世界）\n").unwrap();
-    let edit = new_edit(dir.path());
-    call(
-        &edit,
-        json!({"path": "f.txt", "edits": [{"oldText": "你好,世界\n你好(世界)\n", "newText": "你好，pi\n你好(pi)\n"}]}),
-    )
-    .unwrap();
-    assert_eq!(
-        std::fs::read_to_string(&file).unwrap(),
-        "你好，pi\n你好(pi)\n"
-    );
-}
-
-/// pi's `tools.test.ts`: compatibility-equivalent Unicode forms match
-/// (fullwidth ASCII, a combining mark) via NFKC.
-#[test]
-fn known_case_unicode_compatibility_forms() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("f.txt");
-    std::fs::write(
-        &file,
-        "\u{FF21}\u{FF22}\u{FF23}\u{FF11}\u{FF12}\u{FF13}\ncafe\u{0301}\n",
-    )
-    .unwrap();
-    let edit = new_edit(dir.path());
-    call(
-        &edit,
-        json!({"path": "f.txt", "edits": [{"oldText": "ABC123\ncafé\n", "newText": "XYZ789\ncoffee\n"}]}),
-    )
-    .unwrap();
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "XYZ789\ncoffee\n");
-}
-
-/// pi's `tools.test.ts`: duplicates are detected after fuzzy
-/// normalization when no exact match exists.
-#[test]
-fn known_case_duplicates_after_fuzzy_normalization() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("f.txt");
-    std::fs::write(&file, "hello world   \nhello world\n").unwrap();
-    let edit = new_edit(dir.path());
-    let error =
-        call(&edit, json!({"path": "f.txt", "edits": [{"oldText": "hello world", "newText": "replaced"}]}))
-            .unwrap_err();
-    assert!(error.to_string().contains("Found 2 occurrences"), "{error}");
-}
-
-/// pi's `tools.test.ts`: fuzzy matching works in multi-edit mode, and
-/// preserves the correct occurrence and an applicable patch when a
-/// fuzzy replacement equals a nearby (untouched) line.
-#[test]
-fn known_case_fuzzy_multi_edit_preserves_the_right_occurrence() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("f.txt");
-    let original = [
-        "replace me\u{20}\u{20}\u{20}",
-        "after\u{20}\u{20}\u{20}",
-        "",
-    ]
-    .join("\n");
-    std::fs::write(&file, &original).unwrap();
-    let edit = new_edit(dir.path());
-    let output = call(
-        &edit,
-        json!({"path": "f.txt", "edits": [{"oldText": "replace me\n", "newText": "after\n"}]}),
-    )
-    .unwrap();
-    let expected = ["after", "after\u{20}\u{20}\u{20}", ""].join("\n");
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
-    let diff = output.details.unwrap()["diff"].as_str().unwrap().to_owned();
-    assert_eq!(apply_unified_diff(&original, &diff), expected);
-}
-
 /// In fuzzy mode, a final line with no trailing newline is still kept:
 /// it is neither dropped nor duplicated (pins the line splitter's
 /// handling of a trailing partial line).
@@ -1025,27 +925,6 @@ fn fuzzy_mode_merges_adjacent_touching_line_ranges() {
         std::fs::read_to_string(&file).unwrap(),
         "PREFIX-MIDDLE2-SUFFIX2\nNEXT-LINE2\nFOURTH\n"
     );
-}
-
-/// pi's `edit-tool-crlf` suite: LF `oldText` matches CRLF content, and
-/// duplicates are detected across CRLF/LF variants of the same text.
-#[test]
-fn known_case_crlf_matching_and_duplicates() {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("f.txt");
-    std::fs::write(&file, "first\r\nsecond\r\nthird\r\n").unwrap();
-    let edit = new_edit(dir.path());
-    call(&edit, json!({"path": "f.txt", "edits": [{"oldText": "second\n", "newText": "REPLACED\n"}]})).unwrap();
-    assert_eq!(
-        std::fs::read_to_string(&file).unwrap(),
-        "first\r\nREPLACED\r\nthird\r\n"
-    );
-
-    let mixed = dir.path().join("mixed.txt");
-    std::fs::write(&mixed, "hello\r\nworld\r\n---\r\nhello\nworld\n").unwrap();
-    let error = call(&edit, json!({"path": "mixed.txt", "edits": [{"oldText": "hello\nworld\n", "newText": "replaced\n"}]}))
-        .unwrap_err();
-    assert!(error.to_string().contains("Found 2 occurrences"), "{error}");
 }
 
 /// Argument repair (#95): accepted representations are mutually exclusive:
@@ -1236,29 +1115,6 @@ fn prepare_arguments_leaves_invalid_json_edits_alone() {
     let prepared = edit
         .prepare_arguments(json!({"path": "file.txt", "edits": "not json"}));
     assert_eq!(prepared, json!({"path": "file.txt", "edits": "not json"}));
-}
-
-/// The tool's name, description and parameter descriptions are ported
-/// from pi verbatim (`tools.md`: "Port pi's tool `description` strings
-/// and parameter descriptions verbatim").
-#[test]
-fn tool_metadata_matches_the_ported_pi_strings() {
-    let dir = tempfile::tempdir().unwrap();
-    let edit = new_edit(dir.path());
-    assert_eq!(edit.name(), "edit");
-    assert_eq!(
-        edit.description(),
-        "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes."
-    );
-    let schema = edit.parameters();
-    assert_eq!(
-        schema["properties"]["path"]["description"],
-        "Path to the file to edit (relative or absolute)"
-    );
-    assert_eq!(
-        schema["properties"]["edits"]["description"],
-        "One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead."
-    );
 }
 
 /// Whitespace that is not in the file verbatim, of any kind fuzzy

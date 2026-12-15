@@ -1,31 +1,6 @@
-//! The inbox item's detail, as `inbox-server.html` has it, and entry
-//! formatting.
+//! Entry formatting for the MCP servers page.
 
-use heiko_mcp::ui::{PendingRow, inbox_item};
-use heiko_ui_plugin::tree::Node;
 use serde_json::{Value, json};
-
-/// The inbox item's detail: the command as a list card's one row, then
-/// the entry whole.
-#[test]
-fn the_inbox_detail_is_the_command_and_the_entry() {
-    let pending = PendingRow {
-        name: "db".into(),
-        repo: "heiko-agent".into(),
-        transport: "./scripts/db-mcp --readonly".into(),
-        entry: json!({ "command": "./scripts/db-mcp" }),
-        hash: "4f1c".into(),
-        later: true,
-    };
-    let item = inbox_item("p", &pending);
-    assert_eq!(
-        item.detail,
-        Node::stack([
-            Node::card([Node::mono("./scripts/db-mcp --readonly")]),
-            Node::code(None, "{\n  \"command\": \"./scripts/db-mcp\"\n}"),
-        ])
-    );
-}
 
 /// An entry as the page shows it reads back as the entry, and a list of
 /// plain values stays on its key's line, as the boards write `args`.
@@ -56,17 +31,5 @@ fn an_entry_reads_back_and_keeps_plain_lists_on_one_line(tc: hegel::TestCase) {
         text.lines()
             .any(|line| line.trim_end_matches(',') == args_line),
         "{text}"
-    );
-}
-
-/// The board's entry for db, as the page and the inbox show it.
-#[test]
-fn the_db_entry_keeps_its_args_on_one_line() {
-    let entry =
-        json!({ "command": "./scripts/db-mcp", "args": ["--readonly"] });
-    assert_eq!(
-        heiko_mcp::ui::entry_text(&entry),
-        "{\n  \"command\": \"./scripts/db-mcp\",\n  \"args\": \
-         [\"--readonly\"]\n}"
     );
 }

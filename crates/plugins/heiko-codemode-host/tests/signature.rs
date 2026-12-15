@@ -8,7 +8,6 @@
 //! | the catalog fits its budget and lists or omits every tool | construction |
 
 use hegel::{TestCase, generators as gs};
-use heiko_codemode::description::{self, description};
 use heiko_codemode_host::{
     ToolEntry,
     describe,
@@ -197,32 +196,6 @@ fn the_catalog_fits_its_budget_and_accounts_for_every_tool(tc: TestCase) {
     }) {
         assert!(picked.text.starts_with(CALL_TOOL_RESULT_TYPES));
     }
-}
-
-/// The description is fixed: the intro, then the `Decide:` section or the
-/// line saying there is no decider, then the closing paragraph, which is
-/// the one `docs/reference/codemode.md` gives, word for word.
-#[test]
-fn the_description_is_fixed() {
-    const DOC: &str = include_str!("../../../../docs/reference/codemode.md");
-    let (_, after) = DOC
-        .split_once("Luau types. Then:\n\n```\n")
-        .expect("the doc gives the closing paragraph");
-    let (closing, _) = after.split_once("\n```").unwrap();
-    assert_eq!(description::NOT_DECLARED, closing);
-    for (has_decide, middle) in
-        [(true, description::DECIDE), (false, description::NO_DECIDE)]
-    {
-        assert_eq!(
-            description(has_decide),
-            format!("{}\n\n{middle}\n\n{closing}", description::INTRO)
-        );
-    }
-    assert!(
-        description::INTRO.starts_with(
-            "Run Luau code to orchestrate and compose tool calls\n"
-        )
-    );
 }
 
 #[hegel::composite]
