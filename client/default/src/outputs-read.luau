@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 local function format_size(bytes: number): string
 	if bytes < 1000 then
@@ -18,73 +19,43 @@ local function render_row(
 	compact: boolean,
 	nav: heiko.Navigation
 ): heiko.Piece
-	local selected = view.selected_key == row.key
 	local select_btn = ui.style(
 		ui.button(
 			row.display_name,
-			nav.outputs_read({
-				kind = "select",
-				key = row.key,
-				revision = view.revision,
-			}),
+			nav.outputs_read({ kind = "select", key = row.key, revision = view.revision }),
 			"output-select-" .. row.key
 		),
-		{ selected = selected }
+		{ selected = view.selected_key == row.key }
 	)
 
-	local meta_text = string.format(
-		"%s · %s · %s",
-		row.path,
-		format_size(row.size_bytes),
-		"Run " .. row.run
-	)
+	local meta_text = string.format("%s · %s · Run %s", row.path, format_size(row.size_bytes), row.run)
 	if row.version > 1 then
-		meta_text = meta_text .. " · v" .. tostring(row.version)
+		meta_text ..= " · v" .. tostring(row.version)
 	end
-	local meta_piece = ui.style(ui.text(meta_text), { text = "caption" })
+	local meta_piece = kit.caption(meta_text)
 
 	local open_btn = ui.button(
 		"Open run",
-		nav.outputs_read({
-			kind = "open_run",
-			key = row.key,
-			run = row.run,
-			revision = view.revision,
-		}),
+		nav.outputs_read({ kind = "open_run", key = row.key, run = row.run, revision = view.revision }),
 		"output-open-" .. row.key
 	)
 
-	local pieces: { heiko.Piece } = {}
-	if compact then
-		table.insert(pieces, select_btn)
-		table.insert(pieces, meta_piece)
-	else
-		table.insert(
-			pieces,
-			ui.style(ui.row({ select_btn, open_btn }), { spacing = "small" })
-		)
-		table.insert(pieces, meta_piece)
-	end
+	local pieces: { heiko.Piece } = if compact
+		then { select_btn, meta_piece }
+		else { kit.row({ select_btn, open_btn }, "small"), meta_piece }
 
-	if row.safe_note and row.safe_note ~= "" then
-		table.insert(pieces, ui.style(ui.text(row.safe_note), { text = "caption" }))
+	local note = kit.non_empty(row.safe_note)
+	if note then
+		table.insert(pieces, kit.caption(note))
 	end
-
 	if row.saved.kind == "saved" then
-		table.insert(
-			pieces,
-			ui.style(
-				ui.text("Saved to " .. row.saved.label),
-				{ text = "caption", tone = "good" }
-			)
-		)
+		table.insert(pieces, kit.caption("Saved to " .. row.saved.label, "good"))
 	end
-
 	if compact then
 		table.insert(pieces, open_btn)
 	end
 
-	return ui.style(ui.stack(pieces), { spacing = "none" })
+	return kit.stack(pieces, "none")
 end
 
 local function render(
@@ -93,30 +64,19 @@ local function render(
 	nav: heiko.Navigation
 ): heiko.Piece
 	local compact = window.viewport.width < 720
-	local header_items: { heiko.Piece } = {
-		ui.style(ui.text("Outputs"), { text = "heading" }),
-	}
-	if view.stale or view.phase == "cached" then
-		table.insert(header_items, ui.badge("Offline · showing cached outputs", false))
-	end
-	local header = if #header_items > 1
-		then ui.style(ui.row(header_items), { spacing = "small" })
-		else header_items[1]
+	local badges: { heiko.Piece }? = if view.stale or view.phase == "cached"
+		then { ui.badge("Offline · showing cached outputs", false) }
+		else nil
+	local header = kit.page_header({ title = "Outputs", badges = badges })
 
 	if view.phase == "loading" then
 		return ui.with_header(header, ui.text("Loading outputs…"))
 	end
 	if view.phase == "denied" then
-		return ui.with_header(
-			header,
-			ui.style(ui.text("Outputs are unavailable for this project."), { tone = "neutral" })
-		)
+		return ui.with_header(header, ui.style(ui.text("Outputs are unavailable for this project."), { tone = "neutral" }))
 	end
 	if #view.items == 0 then
-		return ui.with_header(
-			header,
-			ui.style(ui.text("No run has handed over an output yet."), { tone = "neutral" })
-		)
+		return ui.with_header(header, ui.style(ui.text("No run has handed over an output yet."), { tone = "neutral" }))
 	end
 
 	local body_items: { heiko.Piece } = {}
@@ -127,45 +87,16 @@ local function render(
 	if view.page > 0 or view.has_more then
 		local pager: { heiko.Piece } = {}
 		if view.page > 0 then
-			table.insert(
-				pager,
-				ui.button(
-					"Previous",
-					nav.outputs_read({
-						kind = "prev_page",
-						revision = view.revision,
-					}),
-					"outputs-prev-page"
-				)
-			)
+			table.insert(pager, ui.button("Previous", nav.outputs_read({ kind = "prev_page", revision = view.revision }), "outputs-prev-page"))
 		end
-		table.insert(
-			pager,
-			ui.style(
-				ui.text(string.format("Page %d", view.page + 1)),
-				{ text = "caption" }
-			)
-		)
+		table.insert(pager, kit.caption(string.format("Page %d", view.page + 1)))
 		if view.has_more then
-			table.insert(
-				pager,
-				ui.button(
-					"Next",
-					nav.outputs_read({
-						kind = "next_page",
-						revision = view.revision,
-					}),
-					"outputs-next-page"
-				)
-			)
+			table.insert(pager, ui.button("Next", nav.outputs_read({ kind = "next_page", revision = view.revision }), "outputs-next-page"))
 		end
-		table.insert(body_items, ui.style(ui.row(pager), { spacing = "small" }))
+		table.insert(body_items, kit.row(pager, "small"))
 	end
 
-	return ui.with_header(
-		header,
-		ui.style(ui.stack(body_items), { spacing = "small" })
-	)
+	return ui.with_header(header, kit.stack(body_items, "small"))
 end
 
 return table.freeze({ render = render })

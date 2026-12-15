@@ -9,12 +9,16 @@ local function matches_issue_caption(text, issue_id)
 end
 
 local function find_issue_button(app, issue_id)
-	local last_btn = nil
+	local waiting_for_button = false
+	local prev_text = nil
 	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" then
-			last_btn = el
-		elseif el.kind == "text" and el.text ~= nil and matches_issue_caption(el.text, issue_id) and last_btn ~= nil then
-			return last_btn
+		if waiting_for_button and el.kind == "button" then
+			return el
+		elseif el.kind == "text" and el.text ~= nil then
+			if prev_text ~= "Waits on" and matches_issue_caption(el.text, issue_id) then
+				waiting_for_button = true
+			end
+			prev_text = el.text
 		end
 	end
 	return nil
@@ -22,16 +26,18 @@ end
 
 local function issue_buttons(app)
 	local out = {}
-	local last_btn = nil
+	local pending_id = nil
+	local prev_text = nil
 	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" then
-			last_btn = el
-		elseif el.kind == "text" and el.text ~= nil and last_btn ~= nil then
+		if pending_id ~= nil and el.kind == "button" then
+			table.insert(out, { button = el, id = pending_id })
+			pending_id = nil
+		elseif el.kind == "text" and el.text ~= nil then
 			local issue_id = string.match(el.text, "^(is%-[%w]+)")
-			if issue_id ~= nil and matches_issue_caption(el.text, issue_id) then
-				table.insert(out, { button = last_btn, id = issue_id })
-				last_btn = nil
+			if prev_text ~= "Waits on" and issue_id ~= nil and matches_issue_caption(el.text, issue_id) then
+				pending_id = issue_id
 			end
+			prev_text = el.text
 		end
 	end
 	return out

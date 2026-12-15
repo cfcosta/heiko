@@ -2,8 +2,9 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
-local labels: {[heiko.McpServerStatus]: string} = {
+local labels: { [heiko.McpServerStatus]: string } = {
 	off = "Disabled",
 	idle = "Not started",
 	connecting = "Connecting",
@@ -15,8 +16,8 @@ local labels: {[heiko.McpServerStatus]: string} = {
 }
 
 local function server_piece(server: heiko.McpServer): heiko.Piece
-	local content: {heiko.Piece} = {
-		ui.style(ui.text(server.name), { text = "heading" }),
+	local content: { heiko.Piece } = {
+		kit.heading(server.name),
 		ui.badge(labels[server.status], server.status == "failed"),
 	}
 	if server.inherited then
@@ -31,8 +32,8 @@ local function server_piece(server: heiko.McpServer): heiko.Piece
 end
 
 local function render(summary: heiko.McpSummary, viewport: heiko.VirtualViewport?, management: heiko.Piece?): heiko.Piece
-	local body: {heiko.Piece} = {
-		ui.style(ui.text("MCP servers"), { text = "heading" }),
+	local body: { heiko.Piece } = {
+		kit.heading("MCP servers"),
 		ui.text(if summary.scope.kind == "global" then "Global servers" else "Project servers"),
 	}
 	if summary.phase == "loading" then
@@ -45,31 +46,27 @@ local function render(summary: heiko.McpSummary, viewport: heiko.VirtualViewport
 		if summary.phase == "cached" then
 			table.insert(body, ui.badge("Offline · showing last known status"))
 		end
-		if #summary.servers == 0 then
-			table.insert(body, ui.text("No MCP servers configured"))
-		else
-			local source: heiko.VirtualSource = {
-				key = "mcp",
-				count = #summary.servers,
-				revision = summary.revision,
-				row_height = 64,
-				locate = function(id)
-					for index, row in summary.servers do
-						if row.id == id then return index - 1 end
+		table.insert(body, kit.virtual_list({
+			key = "mcp",
+			count = #summary.servers,
+			revision = summary.revision,
+			row_height = 64,
+			start = 0,
+			rows = summary.servers,
+			viewport = viewport,
+			empty = ui.text("No MCP servers configured"),
+			locate = function(id: string)
+				for index, row in summary.servers do
+					if row.id == id then
+						return index - 1
 					end
-					return nil
-				end,
-				read_rows = function(start, length)
-					local rows: {heiko.VirtualRow} = {}
-					for index = start + 1, start + length do
-						local entry = summary.servers[index]
-						table.insert(rows, {id = entry.id, content = server_piece(entry)})
-					end
-					return {revision = summary.revision, rows = rows}
-				end,
-			}
-			table.insert(body, ui.virtual_list(source, viewport))
-		end
+				end
+				return nil
+			end,
+			render_row = function(entry: heiko.McpServer)
+				return { id = entry.id, content = server_piece(entry) }
+			end,
+		}))
 	end
 	if management then
 		table.insert(body, management)
@@ -77,4 +74,4 @@ local function render(summary: heiko.McpSummary, viewport: heiko.VirtualViewport
 	return ui.stack(body)
 end
 
-return table.freeze({render = render})
+return table.freeze({ render = render })

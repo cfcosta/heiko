@@ -29,7 +29,7 @@ end
 local function inspector_text_count(app)
 	local count = 0
 	for _, el in ipairs(app:elements()) do
-		if el.kind == "text" and el.x >= 244 and el.x <= 540 then
+		if el.kind == "text" and el.x >= 1100 then
 			count = count + 1
 		end
 	end
@@ -211,16 +211,16 @@ t.screen("inspector toggles open and closed on desktop run screen", function(app
 	app:desktop()
 	app:open("run")
 
-	local details_toggle = assert(ui.find_button(app, "Details", 540), "missing Details toggle")
+	local details_toggle = assert(ui.find_button(app, "Details", 244), "missing Details toggle")
 	app:assert_visible(details_toggle.id)
-	t.equal(has_text_substr(app, "Status ·", 244, 540), true, "desktop inspector starts open")
+	t.equal(has_text_substr(app, "Status", 1100), true, "desktop inspector starts open")
 
 	ui.click(app, details_toggle.id)
-	t.equal(has_text_substr(app, "Status ·", 244, 540), false, "clicking Details hides inspector")
+	t.equal(has_text_substr(app, "Status", 1100), false, "clicking Details hides inspector")
 	app:assert_layout_clean()
 
 	ui.click_button(app, "Details", 244)
-	t.equal(has_text_substr(app, "Status ·", 244, 540), true, "clicking Details re-opens inspector")
+	t.equal(has_text_substr(app, "Status", 1100), true, "clicking Details re-opens inspector")
 	app:assert_layout_clean()
 end)
 

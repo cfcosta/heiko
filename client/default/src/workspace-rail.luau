@@ -2,27 +2,12 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 local workspace_conflicts = require("workspace-conflicts")
 local workspace_diff = require("workspace-diff")
 local workspace_extract = require("workspace-extract")
 local workspace_move = require("workspace-move")
-
-local function chunk_rows(items: { heiko.Piece }, per_row: number, spacing: ("small" | "normal")?): { heiko.Piece }
-	local rows: { heiko.Piece } = {}
-	local line: { heiko.Piece } = {}
-	local limit = math.max(1, per_row)
-	for _, item in items do
-		table.insert(line, item)
-		if #line == limit then
-			table.insert(rows, ui.style(ui.row(line), { spacing = spacing or "small" }))
-			line = {}
-		end
-	end
-	if #line > 0 then
-		table.insert(rows, ui.style(ui.row(line), { spacing = spacing or "small" }))
-	end
-	return rows
-end
+local chunk_rows = kit.chunk_rows
 
 local function format_byte_size(bytes: number): string
 	local mib = 1024 * 1024
@@ -352,6 +337,7 @@ end
 local function render_run_row(
 	row: heiko.WorkspaceRailRunRow,
 	multi_repo: boolean,
+	compact: boolean,
 	nav: heiko.Navigation
 ): heiko.Piece
 	local included = not row.excluded
@@ -403,10 +389,14 @@ local function render_run_row(
 		table.insert(meta_parts, "behind main")
 	end
 
-	local row_items: { heiko.Piece } = {
-		ui.style(ui.row({ toggle, open_btn }), { spacing = "small" }),
-		ui.style(ui.text(table.concat(meta_parts, " · ")), { text = "caption", tone = standing_tone }),
-	}
+	local row_items: { heiko.Piece } = if compact
+		then {
+			ui.style(ui.row({ toggle, open_btn, kit.caption(standing, standing_tone) }), { spacing = "small", align = "center" }),
+		}
+		else {
+			ui.style(ui.row({ toggle, open_btn }), { spacing = "small" }),
+			kit.caption(table.concat(meta_parts, " · "), standing_tone),
+		}
 
 	if included and #row.main_conflict_paths > 0 then
 		table.insert(
@@ -442,12 +432,16 @@ local function render_run_row(
 		)
 	end
 
+	if compact then
+		return kit.stack(row_items, "none")
+	end
 	return ui.style(ui.stack(row_items), { surface = "inset", spacing = "none" })
 end
 
 local function render_rail(
 	rail: heiko.WorkspaceRail,
 	show_your_changes_summary: boolean,
+	compact: boolean,
 	nav: heiko.Navigation
 ): heiko.Piece
 	local items: { heiko.Piece } = {}
@@ -495,15 +489,15 @@ local function render_rail(
 	table.insert(items, ui.style(ui.row(head_items), { spacing = "small", justify = "between", align = "center" }))
 
 	if #rail.runs == 0 then
-		table.insert(items, ui.style(ui.text("No active runs."), { text = "caption" }))
+		table.insert(items, kit.caption("No active runs."))
 	else
 		local multi_repo = #rail.repo_names > 1
 		for _, row in rail.runs do
-			table.insert(items, render_run_row(row, multi_repo, nav))
+			table.insert(items, render_run_row(row, multi_repo, compact, nav))
 		end
 	end
 
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, if compact then "none" else "small")
 end
 
 local function render_main_anchor(sync: heiko.WorkspaceRailOriginSync): heiko.Piece
@@ -567,30 +561,24 @@ local function render(
 		for _, banner in banners do
 			table.insert(sections, banner)
 		end
-		if rail.surface == "conflicts" then
+		if rail.surface == "conflicts" or rail.surface == "your_changes" then
 			if surface then
 				table.insert(sections, surface)
 			end
-			table.insert(sections, render_rail(rail, true, nav))
-			table.insert(sections, main_anchor)
-		elseif rail.surface == "your_changes" then
-			if surface then
-				table.insert(sections, surface)
-			end
-			table.insert(sections, render_rail(rail, false, nav))
+			table.insert(sections, render_rail(rail, rail.surface ~= "your_changes", true, nav))
 			table.insert(sections, main_anchor)
 		else
-			table.insert(sections, render_rail(rail, true, nav))
+			table.insert(sections, render_rail(rail, true, true, nav))
 			table.insert(sections, main_anchor)
 			if surface then
 				table.insert(sections, surface)
 			end
 		end
-		return ui.with_header(header, ui.style(ui.stack(sections), { spacing = "normal" }))
+		return ui.with_header(header, kit.stack(sections, "small"))
 	end
 
 	local rail_width = if available >= 1000 then 304 else 252
-	local left_column = ui.with_footer(main_anchor, render_rail(rail, true, nav))
+	local left_column = ui.with_footer(main_anchor, render_rail(rail, true, false, nav))
 	local right_items: { heiko.Piece } = {}
 	for _, banner in banners do
 		table.insert(right_items, banner)

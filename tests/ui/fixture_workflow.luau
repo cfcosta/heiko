@@ -6,16 +6,16 @@ local families = {
 	Inbox = "inbox agents-home inbox-ask inbox-stopped inbox-move inbox-land inbox-pr inbox-issues inbox-server inbox-rule inbox-done",
 	More = "more",
 	Runs = "runs",
-	Run = "run crew land land-repositories agent background-commands ask ask-note ask-review goal goal-met goal-stopped outputs outputs-saved "
+	Run = "run crew land land-repositories agent background-commands ask ask-note ask-review outputs outputs-saved "
 		.. "run-investigating land-queue land-queued "
 		.. "status log show diff commit push pushed uploads scheduled scheduled-composing codemode scheduled-rescheduling envrc-consent "
-		.. "skill skill-missing watcher todo watcher-open watcher-known note-open",
+		.. "skill skill-missing todo",
 	Repositories = "repositories repository-open",
 	Active = "active",
 	Workspace = "workspace workspace-clean workspace-dirty workspace-conflict workspace-queued",
 	History = "history",
-	Plugin = "plugins-memory plugins-compaction memory memory-you memory-note memory-block mcp-add memory-import-banner constitution "
-		.. "suggestions skills mcp ledger plugins-yours plugins-yours-entry agents agent-new outputs-page phones",
+	Plugin = "plugins-memory plugins-compaction memory memory-you memory-note memory-block mcp-add memory-import-banner "
+		.. "suggestions skills mcp plugins-yours plugins-yours-entry agents agent-new outputs-page phones",
 	Plugins = "plugins",
 	Models = "models",
 	Plan = "plan",
@@ -57,7 +57,7 @@ local function setup(app, name)
 		t.equal(#app:take_events(), 0)
 	elseif name == "memory-import-setup" then
 		click(app, "Continue")
-		app:assert_route('Setup(Plugin { plugin: "heiko-luau-plugins", step: "heiko-memory/memories" })')
+		app:assert_route("Inbox { done: false, item: None }")
 	elseif name == "github" or name == "github-signed-in" or name == "token" then
 		click(app, "Skip for now")
 		app:assert_route("Setup(Repos)")

@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 local function render(
 	discard: heiko.WorkspaceDiscard,
@@ -10,44 +11,27 @@ local function render(
 	children: heiko.RootChildren
 ): heiko.Piece
 	local sections: { heiko.Piece } = {}
-
-	if discard.notice and discard.notice ~= "" then
-		table.insert(sections, ui.style(ui.text(discard.notice), { tone = "warn" }))
+	local notice = kit.non_empty(discard.notice)
+	if notice then
+		table.insert(sections, ui.style(ui.text(notice), { tone = "warn" }))
 	end
 
 	if discard.phase == "confirming" then
-		local prompt = discard.prompt or "Discard workspace changes?"
-		local scope_items: { heiko.Piece } = {
-			ui.style(ui.text(prompt), { tone = "bad" }),
-		}
+		local prompt = kit.non_empty(discard.prompt) or "Discard workspace changes?"
+		local scope_items: { heiko.Piece } = { ui.style(ui.text(prompt), { tone = "bad" }) }
 
 		local multi_repo = #discard.repos > 1
 		for _, file in discard.files do
 			local letter = if file.kind == "added" then "A" elseif file.kind == "removed" then "D" else "M"
 			local display_path = if multi_repo and file.repo ~= "" then (file.repo .. "/" .. file.path) else file.path
-			table.insert(
-				scope_items,
-				ui.style(
-					ui.text(string.format("%s %s (+%d -%d)", letter, display_path, file.added, file.removed)),
-					{ text = "caption" }
-				)
-			)
+			table.insert(scope_items, kit.caption(string.format("%s %s (+%d -%d)", letter, display_path, file.added, file.removed)))
 		end
 
 		if discard.user_commits_above_megamerge > 0 then
 			local noun = if discard.user_commits_above_megamerge == 1 then "change" else "changes"
 			table.insert(
 				scope_items,
-				ui.style(
-					ui.text(
-						string.format(
-							"%d saved %s above integrated workspace",
-							discard.user_commits_above_megamerge,
-							noun
-						)
-					),
-					{ text = "caption" }
-				)
+				kit.caption(string.format("%d saved %s above integrated workspace", discard.user_commits_above_megamerge, noun))
 			)
 		end
 
@@ -71,8 +55,8 @@ local function render(
 				{ accessible_name = "Cancel discard" }
 			)
 		)
-		table.insert(scope_items, ui.style(ui.row(confirm_actions), { spacing = "small" }))
-		table.insert(sections, ui.style(ui.stack(scope_items), { spacing = "small" }))
+		table.insert(scope_items, kit.row(confirm_actions, "small"))
+		table.insert(sections, kit.stack(scope_items, "small"))
 	else
 		if discard.can_offer then
 			table.insert(
@@ -91,11 +75,11 @@ local function render(
 				)
 			)
 		else
-			table.insert(sections, ui.style(ui.text("Discard"), { text = "caption" }))
+			table.insert(sections, kit.caption("Discard"))
 		end
 	end
 
-	return ui.style(ui.stack(sections), { spacing = "small" })
+	return kit.stack(sections, "small")
 end
 
 return table.freeze({ render = render })

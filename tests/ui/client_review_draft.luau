@@ -164,7 +164,7 @@ t.screen(
 
 		click_button(app, "Back to run", 244)
 		t.equal(app:route(), 'Run(RunId("retry-after"))', "navigated back to run")
-		click_button(app, "Review & ship", 244)
+		click_button(app, "Push", 244)
 		t.equal(app:route(), 'PullRequest(RunId("retry-after"))', "reopened Review & ship")
 		app:assert_layout_clean()
 		t.equal(count_events(app:take_events(), "CreatePullRequest"), 0, "reopen does not emit CreatePullRequest")

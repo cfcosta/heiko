@@ -2,26 +2,11 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 local LIST_KEY = "issues-list"
 local COLUMN_LIST_KEY = "issues-column-list"
-
-local function chunk_rows(items: { heiko.Piece }, per_row: number, spacing: ("small" | "normal")?): { heiko.Piece }
-	local rows: { heiko.Piece } = {}
-	local line: { heiko.Piece } = {}
-	local limit = math.max(1, per_row)
-	for _, item in items do
-		table.insert(line, item)
-		if #line == limit then
-			table.insert(rows, ui.style(ui.row(line), { spacing = spacing or "small" }))
-			line = {}
-		end
-	end
-	if #line > 0 then
-		table.insert(rows, ui.style(ui.row(line), { spacing = spacing or "small" }))
-	end
-	return rows
-end
+local chunk_rows = kit.chunk_rows
 
 local function active_project_name(board: heiko.IssuesBoard, window: heiko.Window): string
 	local target = if board.project ~= "" then board.project else window.navigation.project
@@ -132,33 +117,57 @@ local function issue_piece(item: heiko.IssuesBoardItem, show_column: boolean, na
 	return ui.style(ui.stack(card_items), { surface = "card", spacing = "small" })
 end
 
+local function issue_list_row(
+	item: heiko.IssuesBoardItem,
+	show_column: boolean,
+	compact: boolean,
+	nav: heiko.Navigation
+): heiko.Piece
+	local id_text = kit.mono(item.id)
+	local open = ui.style(
+		ui.button(item.title, nav.issues_board({ kind = "open_issue", issue = item.id }), "issue-" .. item.id),
+		{ accessible_name = item.title, variant = "ghost", grow = true }
+	)
+	local cells: { heiko.Piece } = { id_text, open }
+	if not compact then
+		if show_column and item.column_title ~= "" then
+			table.insert(cells, kit.caption(item.column_title))
+		end
+		if item.priority ~= "" then
+			table.insert(cells, kit.caption(item.priority))
+		end
+	elseif show_column and item.column_title ~= "" then
+		table.insert(cells, kit.caption(item.column_title))
+	end
+	return kit.action_row(cells)
+end
+
 local function virtual_issues(
 	key: string,
 	revision: string,
+	items: any,
 	count: number,
-	item_at: (number) -> heiko.IssuesBoardItem,
 	show_column: boolean,
+	list_style: boolean,
+	compact: boolean,
 	window: heiko.Window,
 	nav: heiko.Navigation
 ): heiko.Piece
-	local source: heiko.VirtualSource = {
+	return kit.virtual_list({
 		key = key,
 		count = count,
 		revision = revision,
-		row_height = 104,
-		locate = function(_)
-			return nil
+		row_height = if list_style then 44 else 104,
+		start = 0,
+		rows = items,
+		viewport = window.virtual_lists[key],
+		render_row = function(item: heiko.IssuesBoardItem)
+			local content = if list_style
+				then issue_list_row(item, show_column, compact, nav)
+				else issue_piece(item, show_column, nav)
+			return { id = item.id, content = content }
 		end,
-		read_rows = function(start, length)
-			local rows: { heiko.VirtualRow } = {}
-			for index = start, start + length - 1 do
-				local item = item_at(index + 1)
-				table.insert(rows, { id = item.id, content = issue_piece(item, show_column, nav) })
-			end
-			return { revision = revision, rows = rows }
-		end,
-	}
-	return ui.virtual_list(source, window.virtual_lists[key])
+	})
 end
 
 local function render(
@@ -316,11 +325,11 @@ local function render(
 			virtual_issues(
 				LIST_KEY,
 				board.revision,
+				board.issues,
 				#board.issues,
-				function(i)
-					return board.issues[i]
-				end,
 				show_column,
+				true,
+				compact,
 				window,
 				nav
 			)
@@ -343,11 +352,11 @@ local function render(
 			virtual_issues(
 				COLUMN_LIST_KEY,
 				board.revision,
+				col_items,
 				#col_items,
-				function(i)
-					return col_items[i]
-				end,
 				false,
+				false,
+				compact,
 				window,
 				nav
 			)

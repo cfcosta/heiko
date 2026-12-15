@@ -3,23 +3,8 @@
 local heiko = require("heiko")
 local issue_triage = require("issue-triage")
 local ui = heiko.ui
-
-local function chunk_rows(items: { heiko.Piece }, per_row: number): { heiko.Piece }
-	local rows: { heiko.Piece } = {}
-	local line: { heiko.Piece } = {}
-	local limit = math.max(1, per_row)
-	for _, item in items do
-		table.insert(line, item)
-		if #line == limit then
-			table.insert(rows, ui.style(ui.row(line), { spacing = "small" }))
-			line = {}
-		end
-	end
-	if #line > 0 then
-		table.insert(rows, ui.style(ui.row(line), { spacing = "small" }))
-	end
-	return rows
-end
+local kit = require("ui-kit")
+local chunk_rows = kit.chunk_rows
 
 local function render_dep(
 	relation: string,

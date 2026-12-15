@@ -2,23 +2,8 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
-
-local function chunk_rows(items: { heiko.Piece }, per_row: number, spacing: ("small" | "normal")?): { heiko.Piece }
-	local rows: { heiko.Piece } = {}
-	local line: { heiko.Piece } = {}
-	local limit = math.max(1, per_row)
-	for _, item in items do
-		table.insert(line, item)
-		if #line == limit then
-			table.insert(rows, ui.style(ui.row(line), { spacing = spacing or "small" }))
-			line = {}
-		end
-	end
-	if #line > 0 then
-		table.insert(rows, ui.style(ui.row(line), { spacing = spacing or "small" }))
-	end
-	return rows
-end
+local kit = require("ui-kit")
+local chunk_rows = kit.chunk_rows
 
 local function landing_selection_key(repo_id: string, landing_id: string): string
 	return string.format("landed:%s:%s", repo_id, landing_id)

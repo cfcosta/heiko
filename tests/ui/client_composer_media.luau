@@ -53,25 +53,26 @@ t.screen("client_composer_media_draft_ownership_remove_switch_submit_retry", fun
 	local second = app:composer_media("paste_png", { label = "second.png" })
 	t.equal(second.ok, true, "second paste attaches to run-a")
 	app:assert_visible("composer-attachments")
-	app:assert_visible("composer-attachment-" .. first.ids[1])
-	app:assert_visible("composer-attachment-" .. second.ids[1])
+	app:assert_visible("composer-attachment-0")
+	app:assert_visible("composer-attachment-1")
 
 	-- Switching to run-b isolates attachments under their owning draft.
 	app:open("client-inbox")
 	click_button(app, "Beta question", 244)
 	click_button(app, "Open the run")
 	app:assert_route('Run(RunId("run-b"))')
-	assert(ui.find_by_id(app, "composer-attachment-" .. first.ids[1]) == nil, "run-a attachment must not leak into run-b")
+	assert(ui.find_by_id(app, "composer-attachments") == nil, "run-a attachment must not leak into run-b")
 
 	-- Switching back to run-a restores its attachments; explicitly remove the first.
 	app:open("client-inbox")
 	click_button(app, "Alpha question", 244)
 	click_button(app, "Open the run")
 	app:assert_route('Run(RunId("run-a"))')
-	app:assert_visible("composer-attachment-" .. first.ids[1])
-	app:click("composer-attachment-remove-" .. first.ids[1])
-	assert(ui.find_by_id(app, "composer-attachment-" .. first.ids[1]) == nil, "removed attachment must disappear")
-	app:assert_visible("composer-attachment-" .. second.ids[1])
+	app:assert_visible("composer-attachment-0")
+	app:assert_visible("composer-attachment-1")
+	app:click("composer-attachment-remove-0")
+	assert(ui.find_by_id(app, "composer-attachment-1") == nil, "removed attachment must disappear")
+	app:assert_visible("composer-attachment-0")
 
 	-- Submit run-a with text + remaining attachment -> emits Say with 1 image.
 	app:take_events()

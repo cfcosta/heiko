@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 local function render_field_row(
 	name: string,
@@ -9,24 +10,12 @@ local function render_field_row(
 	set_by: string?,
 	compact: boolean
 ): heiko.Piece
-	if compact then
-		local items: { heiko.Piece } = {
-			ui.style(ui.text(name), { text = "caption" }),
-			ui.text(value),
-		}
-		if set_by and set_by ~= "" then
-			table.insert(items, ui.style(ui.text(set_by), { text = "caption" }))
-		end
-		return ui.style(ui.stack(items), { spacing = "none" })
+	local items: { heiko.Piece } = { kit.caption(name), ui.text(value) }
+	local author = kit.non_empty(set_by)
+	if author then
+		table.insert(items, kit.caption(author))
 	end
-	local parts: { heiko.Piece } = {
-		ui.style(ui.text(name), { text = "caption" }),
-		ui.text(value),
-	}
-	if set_by and set_by ~= "" then
-		table.insert(parts, ui.style(ui.text(set_by), { text = "caption" }))
-	end
-	return ui.style(ui.row(parts), { spacing = "small" })
+	return if compact then kit.stack(items, "none") else kit.row(items, "small")
 end
 
 local function render(
@@ -37,40 +26,28 @@ local function render(
 ): heiko.Piece
 	local compact = window.viewport.width < 720
 
-	local header_items: { heiko.Piece } = {
-		ui.style(ui.text("Plan"), { text = "caption" }),
-	}
+	local header_items: { heiko.Piece } = { kit.caption("Plan") }
 	if view.found then
-		table.insert(header_items, ui.style(ui.text(view.title), { text = "heading" }))
-		local meta_parts: { heiko.Piece } = {
-			ui.style(ui.text(view.status), { text = "caption" }),
-		}
+		table.insert(header_items, kit.heading(view.title))
+		local meta_parts: { heiko.Piece } = { kit.caption(view.status) }
 		if view.model ~= "" then
-			table.insert(meta_parts, ui.style(ui.text(view.model), { text = "caption" }))
+			table.insert(meta_parts, kit.caption(view.model))
 		end
-		table.insert(meta_parts, ui.style(ui.text(string.format("Turn %d", view.turn)), { text = "caption" }))
-		if compact then
-			table.insert(header_items, ui.style(ui.stack(meta_parts), { spacing = "none" }))
-		else
-			table.insert(header_items, ui.style(ui.row(meta_parts), { spacing = "small" }))
-		end
+		table.insert(meta_parts, kit.caption(string.format("Turn %d", view.turn)))
+		table.insert(header_items, if compact then kit.stack(meta_parts, "none") else kit.row(meta_parts, "small"))
 	end
-	local header = ui.style(ui.stack(header_items), { spacing = "small" })
+	local header = kit.stack(header_items, "small")
 
 	local body_items: { heiko.Piece } = {}
-
 	if not view.found then
-		table.insert(
-			body_items,
-			ui.style(ui.text("No plan available for this run."), { tone = "neutral" })
-		)
+		table.insert(body_items, ui.style(ui.text("No plan available for this run."), { tone = "neutral" }))
 	else
 		if #view.plugin_fields > 0 then
 			local plugin_items: { heiko.Piece } = {}
 			for _, field in view.plugin_fields do
 				table.insert(plugin_items, render_field_row(field.name, field.value, nil, compact))
 			end
-			table.insert(body_items, ui.style(ui.stack(plugin_items), { spacing = "small" }))
+			table.insert(body_items, kit.stack(plugin_items, "small"))
 		end
 
 		if view.has_plugin_steps then
@@ -81,37 +58,21 @@ local function render(
 		end
 
 		if #view.plan_fields > 0 then
-			local plan_items: { heiko.Piece } = {
-				ui.style(ui.text("Run plan"), { text = "caption" }),
-			}
+			local plan_items: { heiko.Piece } = { kit.caption("Run plan") }
 			for _, field in view.plan_fields do
 				table.insert(plan_items, render_field_row(field.name, field.value, field.set_by, compact))
 			end
-			table.insert(body_items, ui.style(ui.stack(plan_items), { spacing = "small" }))
+			table.insert(body_items, kit.stack(plan_items, "small"))
 		end
 
 		if #view.steps > 0 then
-			local step_items: { heiko.Piece } = {
-				ui.style(ui.text("Steps & messages"), { text = "caption" }),
-			}
+			local step_items: { heiko.Piece } = { kit.caption("Steps & messages") }
 			for _, step in view.steps do
-				table.insert(
-					step_items,
-					ui.style(
-						ui.stack({
-							ui.style(ui.text(step.kind), { text = "caption" }),
-							ui.text(step.summary),
-						}),
-						{ spacing = "none" }
-					)
-				)
+				table.insert(step_items, kit.stack({ kit.caption(step.kind), ui.text(step.summary) }, "none"))
 			end
-			table.insert(body_items, ui.style(ui.stack(step_items), { spacing = "small" }))
+			table.insert(body_items, kit.stack(step_items, "small"))
 		elseif #view.plan_fields == 0 and #view.plugin_fields == 0 and not view.has_plugin_steps then
-			table.insert(
-				body_items,
-				ui.style(ui.text("No plan steps recorded yet."), { tone = "neutral" })
-			)
+			table.insert(body_items, ui.style(ui.text("No plan steps recorded yet."), { tone = "neutral" }))
 		end
 	end
 
@@ -122,33 +83,18 @@ local function render(
 			action_buttons,
 			ui.button(
 				approval.label,
-				nav.plan_screen({
-					kind = "approve",
-					run = view.run,
-					plan_version = approval.version,
-				}),
+				nav.plan_screen({ kind = "approve", run = view.run, plan_version = approval.version }),
 				"plan-approve-btn"
 			)
 		)
 	end
 	table.insert(
 		action_buttons,
-		ui.button(
-			"Back to run",
-			nav.plan_screen({
-				kind = "back_to_run",
-				run = view.run,
-			}),
-			"plan-back-run-btn"
-		)
+		ui.button("Back to run", nav.plan_screen({ kind = "back_to_run", run = view.run }), "plan-back-run-btn")
 	)
-	if compact then
-		table.insert(body_items, ui.style(ui.stack(action_buttons), { spacing = "small" }))
-	else
-		table.insert(body_items, ui.style(ui.row(action_buttons), { spacing = "small" }))
-	end
+	table.insert(body_items, if compact then kit.stack(action_buttons, "small") else kit.row(action_buttons, "small"))
 
-	return ui.with_header(header, ui.style(ui.stack(body_items), { spacing = "normal" }))
+	return ui.with_header(header, kit.stack(body_items, "normal"))
 end
 
 return table.freeze({ render = render })

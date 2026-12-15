@@ -40,7 +40,7 @@ local function click_issue(app, issue_id, min_x)
 		end
 	end
 	assert(meta_idx ~= nil, "missing issue " .. issue_id)
-	for i = meta_idx - 1, 1, -1 do
+	for i = meta_idx + 1, #elements do
 		local el = elements[i]
 		if el.kind == "button" and (min_x == nil or el.x >= min_x) then
 			click(app, el.id)

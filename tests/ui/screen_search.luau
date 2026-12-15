@@ -244,7 +244,7 @@ t.screen_property("search resize keeps the keyboard result hittable and focused"
 	if phone then app:phone() else app:desktop() end
 	app:open("inbox")
 	open_search(app)
-	for _ = 1, 23 do app:key("down") end
+	for _ = 1, 22 do app:key("down") end
 	for _ = 1, draw(t.gen.integers({ min = 0, max = 4 })) do
 		app:key("up")
 		app:key("down")
@@ -271,7 +271,7 @@ t.screen("search reflows an empty result list and restores keyboard selection", 
 	app:desktop()
 	app:open("inbox")
 	open_search(app)
-	for _ = 1, 23 do app:key("down") end
+	for _ = 1, 22 do app:key("down") end
 	app:type("zz-no-matches")
 	app:resize(390, 540)
 	app:assert_text('No matches for "zz-no-matches"')

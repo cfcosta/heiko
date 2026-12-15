@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 local function render_allow(
 	view: heiko.PhonesManagement,
@@ -10,47 +11,24 @@ local function render_allow(
 	local off_control: heiko.Piece
 	local on_control: heiko.Piece
 	if view.allowed then
-		off_control = ui.style(
-			ui.button(
-				"Off",
-				nav.phones_management({ kind = "set_allowed", allowed = false }),
-				"phones-allow-off"
-			),
-			{ variant = "secondary" }
-		)
+		off_control = kit.button("Off", nav.phones_management({ kind = "set_allowed", allowed = false }), "phones-allow-off", "secondary")
 		on_control = ui.style(ui.badge("On", false), { tone = "good" })
 	else
 		off_control = ui.style(ui.badge("Off", false), { tone = "neutral" })
-		on_control = ui.style(
-			ui.button(
-				"On",
-				nav.phones_management({ kind = "set_allowed", allowed = true }),
-				"phones-allow-on"
-			),
-			{ variant = "secondary" }
-		)
+		on_control = kit.button("On", nav.phones_management({ kind = "set_allowed", allowed = true }), "phones-allow-on", "secondary")
 	end
 
-	local toggle_group = ui.style(ui.row({ off_control, on_control }), { spacing = "small" })
 	local items: { heiko.Piece } = {
-		ui.style(
-			ui.row({
-				ui.text("Allow phones"),
-				toggle_group,
-			}),
-			{ justify = "between", spacing = "small" }
-		),
-		ui.style(
-			ui.text("Only while this app is open, on your network or through your VPN."),
-			{ text = "caption", tone = "neutral" }
-		),
+		kit.between({ ui.text("Allow phones"), kit.row({ off_control, on_control }, "small") }, "small"),
+		kit.caption("Only while this app is open, on your network or through your VPN.", "neutral"),
 	}
 
-	if view.error and view.error ~= "" then
-		table.insert(items, ui.style(ui.text(view.error), { tone = "bad" }))
+	local err = kit.non_empty(view.error)
+	if err then
+		table.insert(items, ui.style(ui.text(err), { tone = "bad" }))
 	end
 
-	return ui.style(ui.stack(items), { spacing = "small", surface = "card" })
+	return kit.card(items, "small")
 end
 
 local function render_addresses(
@@ -58,41 +36,26 @@ local function render_addresses(
 	compact: boolean,
 	nav: heiko.Navigation
 ): heiko.Piece
-	local heading_items: { heiko.Piece } = {
-		ui.style(ui.text("Listen on"), { text = "caption" }),
-	}
-	if view.listening and view.listening ~= "" then
-		table.insert(heading_items, ui.style(ui.text(view.listening), { text = "caption", tone = "good" }))
-	else
-		table.insert(heading_items, ui.style(ui.text("Not listening"), { text = "caption", tone = "neutral" }))
-	end
-
+	local listening = kit.non_empty(view.listening)
 	local rows: { heiko.Piece } = {
-		ui.style(ui.row(heading_items), { justify = "between", spacing = "small" }),
+		kit.between({
+			kit.caption("Listen on"),
+			if listening then kit.caption(listening, "good") else kit.caption("Not listening", "neutral"),
+		}, "small"),
 	}
 	for _, addr in view.addresses do
-		local label_piece: heiko.Piece
-		if addr.active then
-			label_piece = ui.style(ui.badge(addr.label, false), { tone = "good" })
-		else
-			label_piece = ui.style(
-				ui.button(
-					addr.label,
-					nav.phones_management({ kind = "listen_on", id = addr.id }),
-					"phones-listen-" .. addr.id
-				),
-				{ variant = "ghost" }
-			)
-		end
-		local ip_piece = ui.style(ui.text(addr.ip), { text = "caption", tone = "neutral" })
+		local label_piece: heiko.Piece = if addr.active
+			then ui.style(ui.badge(addr.label, false), { tone = "good" })
+			else kit.button(addr.label, nav.phones_management({ kind = "listen_on", id = addr.id }), "phones-listen-" .. addr.id, "ghost")
+		local ip_piece = kit.caption(addr.ip, "neutral")
 		if compact then
-			table.insert(rows, ui.style(ui.stack({ label_piece, ip_piece }), { spacing = "none" }))
+			table.insert(rows, kit.stack({ label_piece, ip_piece }, "none"))
 		else
-			table.insert(rows, ui.style(ui.row({ label_piece, ip_piece }), { justify = "between", spacing = "small" }))
+			table.insert(rows, kit.between({ label_piece, ip_piece }, "small"))
 		end
 	end
 
-	return ui.style(ui.stack(rows), { spacing = "small", surface = "card" })
+	return kit.card(rows, "small")
 end
 
 local function render_paired(
@@ -103,50 +66,28 @@ local function render_paired(
 	local title = if #view.paired > 0
 		then string.format("Paired phones (%d)", #view.paired)
 		else "Paired phones"
-	local items: { heiko.Piece } = {
-		ui.style(ui.text(title), { text = "caption" }),
-	}
+	local items: { heiko.Piece } = { kit.caption(title) }
 
 	if #view.paired == 0 then
 		table.insert(items, ui.style(ui.text("No phones yet."), { tone = "neutral" }))
-		return ui.style(ui.stack(items), { spacing = "small", surface = "card" })
+		return kit.card(items, "small")
 	end
 
 	for _, device in view.paired do
-		local seen = if device.last_seen and device.last_seen ~= ""
-			then "last seen " .. device.last_seen
-			else "never connected"
+		local last_seen = kit.non_empty(device.last_seen)
+		local seen = if last_seen then "last seen " .. last_seen else "never connected"
 		local detail = string.format("Paired %s · %s", device.paired_at, seen)
 		local name_piece = ui.text(device.name)
-		local revoke_btn = ui.style(
-			ui.button(
-				"Revoke",
-				nav.phones_management({ kind = "revoke", id = device.id }),
-				"phones-revoke-" .. device.id
-			),
-			{ variant = "ghost" }
-		)
-		local detail_piece = ui.style(ui.text(detail), { text = "caption", tone = "neutral" })
+		local revoke_btn = kit.button("Revoke", nav.phones_management({ kind = "revoke", id = device.id }), "phones-revoke-" .. device.id, "ghost")
+		local detail_piece = kit.caption(detail, "neutral")
 		if compact then
-			table.insert(
-				items,
-				ui.style(ui.stack({ name_piece, detail_piece, revoke_btn }), { spacing = "none" })
-			)
+			table.insert(items, kit.stack({ name_piece, detail_piece, revoke_btn }, "none"))
 		else
-			table.insert(
-				items,
-				ui.style(
-					ui.stack({
-						ui.style(ui.row({ name_piece, revoke_btn }), { justify = "between", spacing = "small" }),
-						detail_piece,
-					}),
-					{ spacing = "none" }
-				)
-			)
+			table.insert(items, kit.stack({ kit.between({ name_piece, revoke_btn }, "small"), detail_piece }, "none"))
 		end
 	end
 
-	return ui.style(ui.stack(items), { spacing = "small", surface = "card" })
+	return kit.card(items, "small")
 end
 
 local function render(
@@ -156,26 +97,21 @@ local function render(
 	children: heiko.RootChildren
 ): heiko.Piece
 	local compact = window.viewport.width < 960
-	local header = ui.style(
-		ui.row({ ui.style(ui.text("Phones"), { text = "heading" }) }),
-		{ justify = "between" }
-	)
+	local header = kit.between({ kit.heading("Phones") })
 
-	local main_sections: { heiko.Piece } = {
-		render_allow(view, nav),
-	}
+	local main_sections: { heiko.Piece } = { render_allow(view, nav) }
 	if view.allowed then
 		table.insert(main_sections, render_addresses(view, compact, nav))
 	end
 	table.insert(main_sections, render_paired(view, compact, nav))
 
-	local main_col = ui.style(ui.stack(main_sections), { spacing = "normal" })
+	local main_col = kit.stack(main_sections, "normal")
 	local pairing = if view.has_pairing_slot then children["native/phones-pairing"] else nil
 
 	if pairing then
-		local pairing_card = ui.style(ui.stack({ pairing }), { surface = "card" })
+		local pairing_card = kit.card({ pairing })
 		if compact then
-			return ui.with_header(header, ui.style(ui.stack({ main_col, pairing_card }), { spacing = "normal" }))
+			return ui.with_header(header, kit.stack({ main_col, pairing_card }, "normal"))
 		end
 		return ui.with_header(header, ui.split(main_col, pairing_card, 460))
 	end

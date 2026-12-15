@@ -69,27 +69,27 @@ t.screen("client_inspector renders desktop pane, toggles Events, resizes desktop
 	t.equal(app:root().owner.package, "heiko-default-root")
 
 	-- Desktop pane is open by default with Details selected and Events collapsed.
-	t.equal(has_text_substr(app, "Status ·", 244, 540), true, "desktop inspector renders status row")
-	t.equal(has_text_substr(app, "Agent ·", 244, 540), true, "desktop inspector renders agent row")
-	t.equal(has_text_substr(app, "Context ·", 244, 540), true, "desktop inspector renders context row")
-	t.equal(has_text_substr(app, "User: Inspector unique prompt text", 244, 540), false, "Events starts collapsed")
+	t.equal(has_text_substr(app, "Status", 1100), true, "desktop inspector renders status row")
+	t.equal(has_text_substr(app, "Agent", 1100), true, "desktop inspector renders agent row")
+	t.equal(has_text_substr(app, "Context", 1100), true, "desktop inspector renders context row")
+	t.equal(has_text_substr(app, "User: Inspector unique prompt text", 1100), false, "Events starts collapsed")
 	app:assert_layout_clean()
 
 	-- Expand Events in desktop pane and verify bounded event summary renders, then collapse.
-	click_button_prefix(app, "Events (", 244)
-	t.equal(has_text_substr(app, "User: Inspector unique prompt text", 244, 540), true, "expanding Events shows event summary")
+	click_button_prefix(app, "Events (", 1100)
+	t.equal(has_text_substr(app, "User: Inspector unique prompt text", 1100), true, "expanding Events shows event summary")
 	app:assert_layout_clean()
 
-	click_button_prefix(app, "Events (", 244)
-	t.equal(has_text_substr(app, "User: Inspector unique prompt text", 244, 540), false, "collapsing Events hides event summary")
+	click_button_prefix(app, "Events (", 1100)
+	t.equal(has_text_substr(app, "User: Inspector unique prompt text", 1100), false, "collapsing Events hides event summary")
 
 	-- Hide and re-show the desktop inspector pane.
-	click_button(app, "Hide", 244)
-	t.equal(has_text_substr(app, "Status ·", 244, 540), false, "hiding desktop pane removes details")
+	click_button(app, "Hide", 1100)
+	t.equal(has_text_substr(app, "Status", 1100), false, "hiding desktop pane removes details")
 	app:assert_layout_clean()
 
 	click_button(app, "Details", 244)
-	t.equal(has_text_substr(app, "Status ·", 244, 540), true, "clicking Details re-opens desktop pane")
+	t.equal(has_text_substr(app, "Status", 1100), true, "clicking Details re-opens desktop pane")
 	app:assert_layout_clean()
 
 	-- Resize to phone: inspector pane disappears and drawer does NOT unexpectedly auto-open.
@@ -100,7 +100,7 @@ t.screen("client_inspector renders desktop pane, toggles Events, resizes desktop
 	-- Open phone drawer via Details opener, expand Events, and dismiss with Close.
 	click_button(app, "Details")
 	app:assert_visible("client-overlay-inspector-drawer")
-	t.equal(has_text_substr(app, "Status ·"), true, "phone drawer renders Details rows")
+	t.equal(has_text_substr(app, "Status"), true, "phone drawer renders Details rows")
 	click_button_prefix(app, "Events (")
 	t.equal(has_text_substr(app, "User: Inspector unique prompt text"), true, "phone drawer expands Events")
 	app:assert_layout_clean()
@@ -112,7 +112,7 @@ t.screen("client_inspector renders desktop pane, toggles Events, resizes desktop
 	-- Resize back to desktop: desktop pane returns cleanly without lingering overlay.
 	app:desktop()
 	t.equal(find_by_id(app, "client-overlay-inspector-drawer"), nil, "desktop has no lingering drawer overlay")
-	t.equal(has_text_substr(app, "Status ·", 244, 540), true, "desktop pane restores after resize")
+	t.equal(has_text_substr(app, "Status", 1100), true, "desktop pane restores after resize")
 	app:assert_layout_clean()
 end)
 
@@ -141,14 +141,14 @@ t.screen("client_inspector isolates switched runs, keeps composer working, and p
 	click_button(app, "Secret Alpha", 244)
 	click_button(app, "Open the run", 244)
 	app:assert_route('Run(RunId("run-secret-a"))')
-	click_button_prefix(app, "Events (", 244)
-	t.equal(has_text_substr(app, "alpha-private-secret-output", 244, 540), true, "run A events show run A prompt")
+	click_button_prefix(app, "Events (", 1100)
+	t.equal(has_text_substr(app, "alpha-private-secret-output", 1100), true, "run A events show run A prompt")
 
 	-- Switch to run B via sidebar: no private output from run A leaks into run B inspector.
 	click_button(app, "Clean Beta")
 	app:assert_route('Run(RunId("run-clean-b"))')
 	t.equal(has_text_substr(app, "alpha-private-secret-output"), false, "no private output from run A leaks into run B")
-	t.equal(has_text_substr(app, "beta-visible-prompt", 244, 540), true, "run B inspector shows run B event")
+	t.equal(has_text_substr(app, "beta-visible-prompt", 1100), true, "run B inspector shows run B event")
 	app:assert_layout_clean()
 
 	-- Composer remains usable after inspector interaction and run switch.

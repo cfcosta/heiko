@@ -45,7 +45,7 @@ t.screen("client_run_header updates title and review state, activates review, an
 	-- Branch and title render once in the main pane (no duplicate header from body).
 	t.equal(count_text(app, "main", 244), 1, "branch renders once in client run header")
 	t.equal(count_text(app, "Initial alpha run", 244), 1, "title renders once in client run header")
-	t.equal(has_text(app, "Review & ship", 244), true, "finished run offers review")
+	t.equal(has_text(app, "Push", 244), true, "finished run offers review")
 	t.equal(has_text(app, "Ready for review", 244), true, "initial review stage is shown")
 	app:assert_layout_clean()
 
@@ -77,13 +77,13 @@ t.screen("client_run_header updates title and review state, activates review, an
 	})
 	t.equal(count_text(app, "Titled header update", 244), 1, "updated title renders once")
 	t.equal(has_text(app, "Initial alpha run", 244), false, "prior title is gone")
-	t.equal(has_text(app, "Review & ship", 244), true, "review entry stays eligible")
+	t.equal(has_text(app, "Push", 244), true, "review entry stays eligible")
 	t.equal(has_text(app, "Draft", 244), true, "new review stage is shown")
 	app:assert_layout_clean()
 
-	-- Activate Review & ship -> exact PullRequest route for run-a with no stray events.
+	-- Activate Push -> exact PullRequest route for run-a with no stray events.
 	app:take_events()
-	click_button(app, "Review & ship", 244)
+	click_button(app, "Push", 244)
 	app:assert_route('PullRequest(RunId("run-a"))')
 	t.equal(#app:take_events(), 0, "review navigation emits no stray workspace events")
 end)
@@ -127,7 +127,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 	click_button(app, "Soon replaced run", 244)
 	click_button(app, "Open the run", 244)
 	app:assert_route('Run(RunId("run-vanish"))')
-	t.equal(has_text(app, "Review & ship", 244), true)
+	t.equal(has_text(app, "Push", 244), true)
 
 	app:seed_run({
 		id = "run-vanish",
@@ -137,7 +137,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 	})
 	t.equal(has_text(app, "Soon replaced run", 244), false, "no stale title after replacement")
 	t.equal(count_text(app, "Replacement live run", 244), 1, "replacement title renders once")
-	t.equal(has_text(app, "Review & ship", 244), false, "no review offer from prior revision")
+	t.equal(has_text(app, "Push", 244), false, "no review offer from prior revision")
 
 	-- Move the run out of the active project so the selected run is unavailable.
 	app:seed_run({
@@ -148,7 +148,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 	})
 	t.equal(has_text(app, "Replacement live run", 244), false, "no stale title when unavailable")
 	t.equal(has_text(app, "Other project run", 244), false, "foreign project run never leaks into header")
-	t.equal(has_text(app, "Review & ship", 244), false, "no review offer when unavailable")
+	t.equal(has_text(app, "Push", 244), false, "no review offer when unavailable")
 	t.equal(has_text(app, "Run not found", 244), true, "missing-run fallback renders")
 	app:assert_layout_clean()
 

@@ -2,34 +2,9 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
-
-local function chunk_rows(items: { heiko.Piece }, per_row: number, spacing: ("small" | "normal")?): { heiko.Piece }
-	local rows: { heiko.Piece } = {}
-	local line: { heiko.Piece } = {}
-	local limit = math.max(1, per_row)
-	for _, item in items do
-		table.insert(line, item)
-		if #line == limit then
-			table.insert(rows, ui.style(ui.row(line), { spacing = spacing or "small" }))
-			line = {}
-		end
-	end
-	if #line > 0 then
-		table.insert(rows, ui.style(ui.row(line), { spacing = spacing or "small" }))
-	end
-	return rows
-end
-
-local function truncate_label(raw: string, max_chars: number): string
-	if utf8.len(raw) == nil or (utf8.len(raw) :: number) <= max_chars then
-		return raw
-	end
-	local cutoff = utf8.offset(raw, max_chars)
-	if cutoff == nil then
-		return raw
-	end
-	return string.sub(raw, 1, cutoff - 1) .. "…"
-end
+local kit = require("ui-kit")
+local chunk_rows = kit.chunk_rows
+local truncate_label = kit.truncate
 
 local function conflict_key(repo: string, path: string): string
 	return repo .. ":" .. path

@@ -4,7 +4,6 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 	for screen, plugin in pairs({
 		["plugins-compaction"] = "heiko-compaction",
 		["plugins-memory"] = "heiko-memory",
-		ledger = "heiko-fast-compaction",
 	}) do
 		t.screen(mode .. " observes the settings fetch for " .. screen, function(app)
 			app[mode](app)

@@ -294,7 +294,6 @@ t.screen("plugin feature pages fit on desktop and phone", function(app)
 		"suggestions",
 		"mcp",
 		"skills",
-		"ledger",
 		"plugins-memory",
 		"plugins-compaction",
 		"plugins-yours",

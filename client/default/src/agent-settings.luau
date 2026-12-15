@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 local function should_stack(row: heiko.AgentSettingsRow, compact: boolean): boolean
 	if row.field == "model" then
@@ -26,17 +27,10 @@ local function render_choice(
 	return ui.style(
 		ui.button(
 			caption,
-			nav.agent_settings({
-				kind = "select",
-				field = field,
-				choice_id = choice.id,
-			}),
+			nav.agent_settings({ kind = "select", field = field, choice_id = choice.id }),
 			"agent-settings-" .. field .. "-" .. choice.id
 		),
-		{
-			selected = choice.active,
-			accessible_name = caption,
-		}
+		{ selected = choice.active, accessible_name = caption }
 	)
 end
 
@@ -51,26 +45,12 @@ local function render_choices(
 	end
 
 	if should_stack(row, compact) then
-		return ui.style(ui.stack(buttons), { spacing = "small" })
+		return kit.stack(buttons, "small")
 	end
-
 	if compact and #buttons > 3 then
-		local lines: { heiko.Piece } = {}
-		local current: { heiko.Piece } = {}
-		for _, button in buttons do
-			table.insert(current, button)
-			if #current == 3 then
-				table.insert(lines, ui.style(ui.row(current), { spacing = "small" }))
-				current = {}
-			end
-		end
-		if #current > 0 then
-			table.insert(lines, ui.style(ui.row(current), { spacing = "small" }))
-		end
-		return ui.style(ui.stack(lines), { spacing = "small" })
+		return kit.stack(kit.chunk_rows(buttons, 3, "small"), "small")
 	end
-
-	return ui.style(ui.row(buttons), { spacing = "small" })
+	return kit.row(buttons, "small")
 end
 
 local function render_row(
@@ -78,14 +58,11 @@ local function render_row(
 	compact: boolean,
 	nav: heiko.Navigation
 ): heiko.Piece
-	return ui.style(
-		ui.stack({
-			ui.style(ui.text(row.label), { text = "body" }),
-			render_choices(row, compact, nav),
-			ui.style(ui.text(row.caption), { text = "caption", tone = "neutral" }),
-		}),
-		{ spacing = "small" }
-	)
+	return kit.stack({
+		kit.body(row.label),
+		render_choices(row, compact, nav),
+		kit.caption(row.caption, "neutral"),
+	}, "small")
 end
 
 local function render(
@@ -94,17 +71,15 @@ local function render(
 	nav: heiko.Navigation
 ): heiko.Piece
 	local compact = window.viewport.width < 720
-	local header = ui.style(ui.text("Agents"), { text = "heading" })
-
 	local items: { heiko.Piece } = {}
-	if view.error and view.error ~= "" then
-		table.insert(items, ui.style(ui.text(view.error), { tone = "bad" }))
+	local err = kit.non_empty(view.error)
+	if err then
+		table.insert(items, ui.style(ui.text(err), { tone = "bad" }))
 	end
 	for _, row in view.rows do
 		table.insert(items, render_row(row, compact, nav))
 	end
-
-	return ui.with_header(header, ui.style(ui.stack(items), { spacing = "normal" }))
+	return ui.with_header(kit.heading("Agents"), kit.stack(items, "normal"))
 end
 
 return table.freeze({ render = render })

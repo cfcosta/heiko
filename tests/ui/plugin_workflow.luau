@@ -96,10 +96,10 @@ t.screen_property("agent workflow keeps configuration across create rejection an
 end, { cases = 12 })
 
 local function open_schedule_inspector(app)
-	if not ui.find_button(app, "Luau-plugins") then
+	if not ui.find_button(app, "Follow-ups") then
 		ui.click_button(app, "Details")
 	end
-	ui.click_button(app, "Luau-plugins")
+	ui.click_button(app, "Follow-ups")
 end
 
 local function click_search_result(app, label)

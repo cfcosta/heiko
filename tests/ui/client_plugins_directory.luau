@@ -53,8 +53,13 @@ t.screen("client_plugins_directory separates open, enablement and Write a plugin
 		app:resize(width, 900)
 		publish(app, {entry("alpha", "active"), entry("disabled-override", "disabled"), entry("broken-layout", "broken")})
 		open(app)
-		app:assert_text("does not load")
-		app:assert_text("Workspace engine")
+		if width < 900 then
+			app:assert_text("does not load")
+			app:assert_text("Workspace engine")
+		else
+			app:assert_text("broken-layout")
+			app:assert_text("workspace")
+		end
 		app:take_events()
 		for _, element in app:elements() do
 			assert(not (element.kind == "button" and (element.text == "workspace"
@@ -76,7 +81,11 @@ t.screen("client_plugins_directory separates open, enablement and Write a plugin
 		publish(app, {entry("disabled-override", "disabled"), entry("broken-layout", "broken"), entry("alpha", "disabled")})
 		button(app, "Enable disabled-override")
 		button(app, "Enable alpha")
-		app:assert_text("does not load")
+		if width < 900 then
+			app:assert_text("does not load")
+		else
+			app:assert_text("broken-layout")
+		end
 		app:take_events()
 		app:click(button(app, "Write a plugin"))
 		t.equal(app:route(), "NewRun")

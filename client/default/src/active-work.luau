@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 local function render_row(
 	row: heiko.ActiveWorkRow,
@@ -20,40 +21,28 @@ local function render_row(
 		),
 		{ tone = row.tone }
 	)
-	local context_text = ui.style(ui.text(row.context), { text = "caption" })
+	local context_text = kit.caption(row.context)
 
 	local control: heiko.Piece
 	if row.live and row.cancelling then
-		control = ui.style(ui.text("Cancelling…"), { text = "caption" })
+		control = kit.caption("Cancelling…")
 	elseif row.live then
-		control = ui.button(
-			"Stop",
-			nav.active_work({ kind = "stop", run = row.run }),
-			"active-stop-" .. row.run
-		)
+		control = ui.button("Stop", nav.active_work({ kind = "stop", run = row.run }), "active-stop-" .. row.run)
 	else
-		control = ui.button(
-			"Close",
-			nav.active_work({ kind = "close", run = row.run }),
-			"active-close-" .. row.run
-		)
+		control = ui.button("Close", nav.active_work({ kind = "close", run = row.run }), "active-close-" .. row.run)
 	end
 
 	if compact then
-		return ui.style(
-			ui.stack({ open_btn, context_text, control }),
-			{ spacing = "none" }
-		)
+		return kit.stack({ open_btn, context_text, control }, "none")
 	end
 
-	local line: { heiko.Piece } = {
-		ui.style(ui.stack({ open_btn, context_text }), { spacing = "none" }),
-	}
-	if row.unread_label and row.unread_label ~= "" then
-		table.insert(line, ui.style(ui.text(row.unread_label), { text = "caption" }))
+	local line: { heiko.Piece } = { kit.stack({ open_btn, context_text }, "none") }
+	local unread = kit.non_empty(row.unread_label)
+	if unread then
+		table.insert(line, kit.caption(unread))
 	end
 	table.insert(line, control)
-	return ui.style(ui.row(line), { spacing = "small" })
+	return kit.row(line, "small")
 end
 
 local function render(
@@ -62,33 +51,24 @@ local function render(
 	nav: heiko.Navigation
 ): heiko.Piece
 	local compact = window.viewport.width < 720
-	local header = ui.style(ui.text(view.title), { text = "heading" })
+	local header = kit.heading(view.title)
 
 	if #view.lanes == 0 then
-		return ui.with_header(
-			header,
-			ui.style(ui.text(view.empty_message), { tone = "neutral" })
-		)
+		return ui.with_header(header, ui.style(ui.text(view.empty_message), { tone = "neutral" }))
 	end
 
 	local body_items: { heiko.Piece } = {}
 	for _, lane in view.lanes do
 		local section_items: { heiko.Piece } = {
-			ui.style(
-				ui.text(string.format("%s (%d)", lane.title, lane.count)),
-				{
-					text = "caption",
-					tone = if lane.accent then "warn" else "neutral",
-				}
-			),
+			kit.caption(string.format("%s (%d)", lane.title, lane.count), if lane.accent then "warn" else "neutral"),
 		}
 		for _, row in lane.rows do
 			table.insert(section_items, render_row(row, compact, nav))
 		end
-		table.insert(body_items, ui.style(ui.stack(section_items), { spacing = "small" }))
+		table.insert(body_items, kit.stack(section_items, "small"))
 	end
 
-	return ui.with_header(header, ui.style(ui.stack(body_items), { spacing = "normal" }))
+	return ui.with_header(header, kit.stack(body_items, "normal"))
 end
 
 return table.freeze({ render = render })
