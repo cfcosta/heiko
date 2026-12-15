@@ -834,3 +834,99 @@ return { read = slice.data }
         model.assert_exhausted();
     });
 }
+
+#[test]
+fn recursive_worker_can_list_and_read_repo_tree() {
+    use heiko_ui_plugin::{
+        registry::HostFuture,
+        vcs::{RepoFileList, RepoFileSlice, RepoTreeReader},
+    };
+
+    struct StubTree;
+
+    impl RepoTreeReader for StubTree {
+        fn list_files<'a>(
+            &'a self,
+            prefix: Option<&'a str>,
+            rev: Option<&'a str>,
+            _limit: usize,
+        ) -> HostFuture<'a, Result<RepoFileList, String>> {
+            let rev = rev.unwrap_or("k000").to_owned();
+            let prefix = prefix.unwrap_or("").to_owned();
+            Box::pin(async move {
+                let all =
+                    vec!["src/main.txt".to_owned(), "README.md".to_owned()];
+                let files = all
+                    .into_iter()
+                    .filter(|p| p.starts_with(&prefix))
+                    .collect();
+                Ok(RepoFileList {
+                    rev,
+                    files,
+                    truncated: false,
+                })
+            })
+        }
+
+        fn read_file<'a>(
+            &'a self,
+            path: &'a str,
+            start_line: Option<usize>,
+            end_line: Option<usize>,
+            rev: Option<&'a str>,
+        ) -> HostFuture<'a, Result<RepoFileSlice, String>> {
+            let rev = rev.unwrap_or("k000").to_owned();
+            let path = path.to_owned();
+            Box::pin(async move {
+                Ok(RepoFileSlice {
+                    rev,
+                    path,
+                    content: "hello_from_tree".into(),
+                    start_line: start_line.unwrap_or(1),
+                    end_line: end_line.unwrap_or(1),
+                    total_lines: 1,
+                    truncated: false,
+                })
+            })
+        }
+    }
+
+    block_on(async {
+        let parent_script = r#"
+local res = tools.infer({
+    task = "List src/ and read src/main.txt at rev k123",
+    context = { rev = "k123" },
+    depth = 1,
+})
+return { ok = res.ok, value = res.value }
+"#;
+        let child_code = r#"
+local ctx = load("context")
+local listed = tools.repo_list({ prefix = "src/", rev = ctx.rev })
+local file = tools.repo_read({ path = listed.files[1], rev = ctx.rev })
+return { rev = listed.rev, files = listed.files, content = file.content }
+"#;
+        let model = ScriptedModel::new()
+            .turn(outer_call(parent_script))
+            .turn(move |t| {
+                t.tool_call("codemode", json!({ "code": child_code }))
+            })
+            .turn(|t| t.text("verified_tree"))
+            .turn(|t| t.text("done"));
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let agent = Agent::new(model.clone())
+            .plugin(Codemode::new(None).with_repo_tree(Arc::new(StubTree)));
+        let outcome = agent.run("go", &store).await.unwrap();
+        let res = results(&store, &outcome.run.0).await;
+        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        assert_eq!(body["ok"], true);
+        assert_eq!(body["value"], "verified_tree");
+
+        let calls = model.requests();
+        let child_turn2 = format!("{:?}", calls[2].transcript);
+        assert!(child_turn2.contains("src/main.txt"), "{child_turn2}");
+        assert!(child_turn2.contains("hello_from_tree"), "{child_turn2}");
+        assert!(child_turn2.contains("k123"), "{child_turn2}");
+        model.assert_exhausted();
+    });
+}

@@ -68,6 +68,7 @@ pub struct Codemode {
     inference_model: Option<String>,
     fast_model: Option<String>,
     keep_direct: Vec<String>,
+    repo_tree: Option<Arc<dyn heiko_ui_plugin::vcs::RepoTreeReader>>,
 }
 
 impl Codemode {
@@ -80,7 +81,18 @@ impl Codemode {
             inference_model: None,
             fast_model: None,
             keep_direct: Vec::new(),
+            repo_tree: None,
         }
+    }
+
+    /// Expose zero-copy read-only VCS tree reads (`tools.repo_list`,
+    /// `tools.repo_read`) inside recursive (`depth > 0`) `tools.infer` runs.
+    pub fn with_repo_tree(
+        mut self,
+        reader: Arc<dyn heiko_ui_plugin::vcs::RepoTreeReader>,
+    ) -> Self {
+        self.repo_tree = Some(reader);
+        self
     }
 
     /// Keep the named [`Exposure::Direct`] tools declared to the model
@@ -194,6 +206,7 @@ impl Plugin for Codemode {
             self.fast_model.clone(),
             plan.reasoning,
             self.tool.artifacts.clone(),
+            self.repo_tree.clone(),
         ));
         plan.add_tool(infer);
         let tools: Vec<ToolEntry> = plan

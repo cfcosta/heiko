@@ -643,6 +643,66 @@ pub trait RunWorkspace: Send + Sync {
         run: &'a RunId,
         base: &'a str,
     ) -> HostFuture<'a, anyhow::Result<()>>;
+
+    /// Zero-copy read-only tree reader over this workspace's VCS object store
+    /// (for recursive RLM subsessions that inspect repo files without checking
+    /// out a workspace).
+    fn tree_reader(&self) -> Option<Arc<dyn RepoTreeReader>> {
+        None
+    }
+}
+
+/// Result of listing tracked repository files at a revision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoFileList {
+    /// Resolved change ID of the revision that was read.
+    pub rev: String,
+    /// Sorted repository-relative paths matching the requested prefix.
+    pub files: Vec<String>,
+    /// Whether more paths existed beyond the requested limit.
+    pub truncated: bool,
+}
+
+/// Result of reading a line slice of a tracked repository file at a revision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RepoFileSlice {
+    /// Resolved change ID of the revision that was read.
+    pub rev: String,
+    /// Repository-relative path that was read.
+    pub path: String,
+    /// UTF-8 text of the requested slice.
+    pub content: String,
+    /// 1-based inclusive start line returned (0 if the file is empty).
+    pub start_line: usize,
+    /// 1-based inclusive end line returned (0 if the file is empty).
+    pub end_line: usize,
+    /// Total line count of the file.
+    pub total_lines: usize,
+    /// Whether the slice was truncated by the byte cap or line range.
+    pub truncated: bool,
+}
+
+/// Zero-copy, read-only view of a repository's committed/working VCS tree
+/// (no workspace checkout required).
+pub trait RepoTreeReader: Send + Sync {
+    /// Lists tracked file paths at `rev` (or the caller's workspace `@` when
+    /// `None`), optionally filtered by path `prefix`, up to `limit` entries.
+    fn list_files<'a>(
+        &'a self,
+        prefix: Option<&'a str>,
+        rev: Option<&'a str>,
+        limit: usize,
+    ) -> HostFuture<'a, Result<RepoFileList, String>>;
+
+    /// Reads a UTF-8 text slice of `path` at `rev` (or `@` when `None`),
+    /// using 1-based inclusive `start_line..=end_line`.
+    fn read_file<'a>(
+        &'a self,
+        path: &'a str,
+        start_line: Option<usize>,
+        end_line: Option<usize>,
+        rev: Option<&'a str>,
+    ) -> HostFuture<'a, Result<RepoFileSlice, String>>;
 }
 
 /// What a run's commits land on.

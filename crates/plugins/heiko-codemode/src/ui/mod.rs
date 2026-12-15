@@ -94,6 +94,7 @@ impl UiPlugin for CodemodeUi {
                 heiko_ui_plugin::services::names::MODEL,
                 heiko_ui_plugin::services::names::WORKSPACE_DIR,
                 heiko_ui_plugin::services::names::ARTIFACTS,
+                heiko_ui_plugin::services::names::REPO_TREE,
             ])
     }
 

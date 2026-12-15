@@ -62,9 +62,12 @@ pub mod names {
     pub const AGENTS: &str = "heiko.agents";
     /// Shared per-repository artifact byte store (`heiko_artifacts::Bytes`).
     pub const ARTIFACTS: &str = "heiko.artifacts";
+    /// Zero-copy read-only repository tree reader
+    /// (`Arc<dyn crate::vcs::RepoTreeReader>`).
+    pub const REPO_TREE: &str = "heiko.repo-tree";
 
     /// Every service the host offers by name.
-    pub const ALL: [&str; 21] = [
+    pub const ALL: [&str; 22] = [
         WORKSPACE_DIR,
         RUN_REPOS,
         SKILLS_DIR,
@@ -86,6 +89,7 @@ pub mod names {
         AGENT_POLICY,
         AGENTS,
         ARTIFACTS,
+        REPO_TREE,
     ];
 }
 

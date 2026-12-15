@@ -10,7 +10,10 @@
 use std::collections::HashSet;
 
 use futures_util::StreamExt as _;
-use heiko_ui_plugin::{TurnCommit, vcs::FileChange};
+use heiko_ui_plugin::{
+    TurnCommit,
+    vcs::{FileChange, RepoFileList, RepoFileSlice},
+};
 use jj_lib::{
     backend::{CommitId, CopyId, TreeValue},
     commit::Commit,
@@ -1228,6 +1231,178 @@ fn undoable(
     }
 }
 
+/// Maximum entries returned by [`tree_list_files`].
+pub const MAX_TREE_LIST_FILES: usize = 500;
+/// Maximum UTF-8 bytes returned per [`tree_read_file`] slice.
+pub const MAX_TREE_READ_BYTES: usize = 64 * 1024;
+/// Maximum raw bytes read from a single object before refusing to slice.
+const MAX_TREE_RAW_BYTES: usize = 4 * 1024 * 1024;
+
+/// Lists tracked repository files at `rev` (or `@` when `None`) directly from
+/// jj's `MergedTree` without checking out a workspace.
+pub(crate) fn tree_list_files(
+    worker: &mut Worker,
+    prefix: Option<&str>,
+    rev: Option<&str>,
+    limit: usize,
+) -> Result<RepoFileList, String> {
+    let snapshot = session::snapshot(worker).map_err(|e| e.to_string())?;
+    let repo = snapshot.repo.as_ref();
+    let commit = match rev {
+        Some(rev) => resolve(repo, rev).map_err(|e| e.to_string())?,
+        None => snapshot.wc.clone(),
+    };
+    let normalized_prefix = prefix
+        .map(|p| p.trim().trim_start_matches("./").trim_start_matches('/'))
+        .filter(|p| !p.is_empty());
+    let cap = limit.clamp(1, MAX_TREE_LIST_FILES);
+    let tree = commit.tree();
+    let (files, truncated) = block_on(async {
+        let mut files = Vec::new();
+        let mut truncated = false;
+        let mut stream = tree.entries();
+        while let Some((path, value)) = stream.next().await {
+            if value.is_err() {
+                continue;
+            }
+            let rel = path.as_internal_file_string();
+            if let Some(pref) = normalized_prefix
+                && !rel.starts_with(pref)
+            {
+                continue;
+            }
+            if files.len() >= cap {
+                truncated = true;
+                break;
+            }
+            files.push(rel.to_owned());
+        }
+        (files, truncated)
+    });
+    Ok(RepoFileList {
+        rev: commit.change_id().reverse_hex(),
+        files,
+        truncated,
+    })
+}
+
+/// Reads a UTF-8 line slice of `path` at `rev` (or `@` when `None`) directly
+/// from jj's object store without checking out a workspace.
+pub(crate) fn tree_read_file(
+    worker: &mut Worker,
+    path: &str,
+    start_line: Option<usize>,
+    end_line: Option<usize>,
+    rev: Option<&str>,
+) -> Result<RepoFileSlice, String> {
+    use futures_util::AsyncReadExt as _;
+
+    let snapshot = session::snapshot(worker).map_err(|e| e.to_string())?;
+    let repo = snapshot.repo.as_ref();
+    let commit = match rev {
+        Some(rev) => resolve(repo, rev).map_err(|e| e.to_string())?,
+        None => snapshot.wc.clone(),
+    };
+    let resolved_rev = commit.change_id().reverse_hex();
+    let clean_path =
+        path.trim().trim_start_matches("./").trim_start_matches('/');
+    if clean_path.is_empty() {
+        return Err("path must not be empty".into());
+    }
+    let repo_path = RepoPathBuf::from_relative_path(clean_path)
+        .map_err(|e| format!("invalid path `{path}`: {e}"))?;
+    let value = block_on(commit.tree().path_value(&repo_path))
+        .map_err(|e| e.to_string())?;
+    let file_id = match value.as_resolved() {
+        Some(Some(TreeValue::File { id, .. })) => id.clone(),
+        Some(None) => {
+            return Err(format!(
+                "file not found at rev {resolved_rev}: {clean_path}"
+            ));
+        }
+        None => {
+            return Err(format!(
+                "file has unresolved conflicts at rev {resolved_rev}: {clean_path}"
+            ));
+        }
+        Some(Some(_)) => {
+            return Err(format!("path is not a regular file: {clean_path}"));
+        }
+    };
+    let bytes = block_on(async {
+        let mut reader = repo
+            .store()
+            .read_file(&repo_path, &file_id)
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 8192];
+        loop {
+            let n = reader
+                .read(&mut chunk)
+                .await
+                .map_err(|e| format!("read `{clean_path}`: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            if buf.len() + n > MAX_TREE_RAW_BYTES {
+                return Err(format!(
+                    "file `{clean_path}` exceeds {MAX_TREE_RAW_BYTES}-byte read limit"
+                ));
+            }
+            buf.extend_from_slice(&chunk[..n]);
+        }
+        Ok::<Vec<u8>, String>(buf)
+    })?;
+    if bytes[..bytes.len().min(8192)].contains(&0) {
+        return Err(format!(
+            "binary file cannot be read as UTF-8 text: {clean_path}"
+        ));
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let lines: Vec<&str> = text.lines().collect();
+    let total_lines = lines.len();
+    if total_lines == 0 {
+        return Ok(RepoFileSlice {
+            rev: resolved_rev,
+            path: clean_path.to_owned(),
+            content: String::new(),
+            start_line: 0,
+            end_line: 0,
+            total_lines: 0,
+            truncated: false,
+        });
+    }
+    let start = start_line.unwrap_or(1).clamp(1, total_lines);
+    let requested_end =
+        end_line.unwrap_or(total_lines).clamp(start, total_lines);
+    let mut content = String::new();
+    let mut actual_end = start - 1;
+    let mut byte_truncated = false;
+    for (offset, line) in lines[start - 1..requested_end].iter().enumerate() {
+        let extra = line.len() + usize::from(!content.is_empty());
+        if !content.is_empty() && content.len() + extra > MAX_TREE_READ_BYTES {
+            byte_truncated = true;
+            break;
+        }
+        if !content.is_empty() {
+            content.push('\n');
+        }
+        content.push_str(line);
+        actual_end = start + offset;
+    }
+    let truncated = byte_truncated || actual_end < total_lines || start > 1;
+    Ok(RepoFileSlice {
+        rev: resolved_rev,
+        path: clean_path.to_owned(),
+        content,
+        start_line: start,
+        end_line: actual_end,
+        total_lines,
+        truncated,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use heiko_testing::block_on_io;
@@ -1310,6 +1485,83 @@ mod tests {
                 "unfiltered diff at offset 0 should mention paths: {}",
                 unfiltered.text
             );
+        });
+    }
+
+    #[test]
+    fn tree_list_and_read_work_at_wc_and_explicit_rev_and_reject_binary() {
+        heiko_testing::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let vcs = Vcs::init(dir.path(), Identity::default()).await.unwrap();
+
+            std::fs::create_dir_all(dir.path().join("src")).unwrap();
+            std::fs::write(
+                dir.path().join("src/a.txt"),
+                "line1\nline2\nline3\nline4\n",
+            )
+            .unwrap();
+            std::fs::write(dir.path().join("bin.dat"), b"\x00\x01\x02binary")
+                .unwrap();
+
+            let (committed, _) = vcs
+                .call(|w| ops::commit(w, "feat: add files".into(), None, None))
+                .await
+                .unwrap();
+            let first_rev = committed.details["committed"]["change_id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+
+            // Mutate working copy after commit so @ differs from first_rev.
+            std::fs::write(dir.path().join("src/a.txt"), "updated\n").unwrap();
+
+            let listed = vcs
+                .call(|w| Ok(ops::tree_list_files(w, Some("src/"), None, 50)))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(listed.files, vec!["src/a.txt"]);
+            assert!(!listed.truncated);
+
+            let at_wc = vcs
+                .call(|w| {
+                    Ok(ops::tree_read_file(w, "src/a.txt", None, None, None))
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(at_wc.content, "updated");
+            assert_eq!(at_wc.total_lines, 1);
+
+            let rev_clone = first_rev.clone();
+            let at_rev = vcs
+                .call(move |w| {
+                    Ok(ops::tree_read_file(
+                        w,
+                        "src/a.txt",
+                        Some(2),
+                        Some(3),
+                        Some(&rev_clone),
+                    ))
+                })
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(at_rev.rev, first_rev);
+            assert_eq!(at_rev.content, "line2\nline3");
+            assert_eq!(at_rev.start_line, 2);
+            assert_eq!(at_rev.end_line, 3);
+            assert_eq!(at_rev.total_lines, 4);
+            assert!(at_rev.truncated);
+
+            let bin_err = vcs
+                .call(|w| {
+                    Ok(ops::tree_read_file(w, "bin.dat", None, None, None))
+                })
+                .await
+                .unwrap()
+                .expect_err("binary files must be rejected");
+            assert!(bin_err.contains("binary"), "{bin_err}");
         });
     }
 }

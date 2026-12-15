@@ -929,4 +929,61 @@ impl kernel::RunWorkspace for JjRunWorkspace {
             Ok(())
         })
     }
+
+    fn tree_reader(&self) -> Option<Arc<dyn kernel::RepoTreeReader>> {
+        Some(Arc::new(JjTreeReader(self.workspace.vcs.clone())))
+    }
+}
+
+/// Zero-copy read-only [`kernel::RepoTreeReader`] backed by [`Vcs`].
+struct JjTreeReader(Vcs);
+
+impl kernel::RepoTreeReader for JjTreeReader {
+    fn list_files<'a>(
+        &'a self,
+        prefix: Option<&'a str>,
+        rev: Option<&'a str>,
+        limit: usize,
+    ) -> HostFuture<'a, Result<kernel::RepoFileList, String>> {
+        let vcs = self.0.clone();
+        let prefix = prefix.map(str::to_owned);
+        let rev = rev.map(str::to_owned);
+        Box::pin(async move {
+            vcs.call(move |worker| {
+                Ok::<_, VcsError>(crate::ops::tree_list_files(
+                    worker,
+                    prefix.as_deref(),
+                    rev.as_deref(),
+                    limit,
+                ))
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        })
+    }
+
+    fn read_file<'a>(
+        &'a self,
+        path: &'a str,
+        start_line: Option<usize>,
+        end_line: Option<usize>,
+        rev: Option<&'a str>,
+    ) -> HostFuture<'a, Result<kernel::RepoFileSlice, String>> {
+        let vcs = self.0.clone();
+        let path = path.to_owned();
+        let rev = rev.map(str::to_owned);
+        Box::pin(async move {
+            vcs.call(move |worker| {
+                Ok::<_, VcsError>(crate::ops::tree_read_file(
+                    worker,
+                    &path,
+                    start_line,
+                    end_line,
+                    rev.as_deref(),
+                ))
+            })
+            .await
+            .map_err(|e| e.to_string())?
+        })
+    }
 }

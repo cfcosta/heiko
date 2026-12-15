@@ -1491,6 +1491,9 @@ impl Host {
                 if let Some(wake) = wake {
                     services = services.offer(names::RUN_WAKE, wake);
                 }
+                if let Some(reader) = workspace.tree_reader() {
+                    services = services.offer(names::REPO_TREE, reader);
+                }
                 services
             };
         let repos = heiko_ui_plugin::RunRepos::mounted(mounted);

@@ -104,7 +104,7 @@ return { solved = #plan.nodes, answers = answers }
 
 ## 4. Nested Sub-RLM (`depth = 1..3`), `final_artifact`, and `.heiko/lib/`
 
-- **Nested recursion:** Large `context` (>2 KiB) is preloaded in the child's `load("context")` with compact metadata on Turn 1. Pass `art:<id>` handles for `artifacts.read_range(...)`:
+- **Nested recursion:** Large `context` (>2 KiB) is preloaded in the child's `load("context")` with compact metadata on Turn 1. Pass `art:<id>` handles for `artifacts.read_range(...)`, or let the child inspect repository files directly via read-only `tools.repo_list({ prefix?, rev? })` and `tools.repo_read({ path, start_line?, end_line?, rev? })` (no workspace checkout required):
   ```luau
   local res = tools.infer({ task = "Find conflicting pairs across the artifact.", context = { handle = "art:..." }, depth = 1 })
   ```

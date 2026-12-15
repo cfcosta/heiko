@@ -171,6 +171,9 @@ pub fn service(name: &str) -> Option<Luau> {
         names::ARTIFACTS => Luau::Excluded(
             "the host's own artifact store, exposed to codemode VMs via artifacts.*",
         ),
+        names::REPO_TREE => Luau::Excluded(
+            "the host's zero-copy jj tree reader, exposed to recursive codemode RLM via tools.repo_list/repo_read",
+        ),
         names::AGENT_POLICY => Luau::Hook("agent_policy"),
         names::AGENTS => Luau::Hook("heiko.cmd.agents"),
         names::AGENT_REPO => Luau::Hook("env.run.repo_kind"),
