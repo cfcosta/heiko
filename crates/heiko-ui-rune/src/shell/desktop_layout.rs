@@ -2599,8 +2599,6 @@ end }
 
     #[tokio::test]
     async fn client_desktop_selection_never_clones_unrelated_transcripts() {
-        use crate::state::TranscriptItem;
-
         for count in [16, 256, 1024] {
             let directory = tempfile::tempdir().unwrap();
             let dir = directory.path();
@@ -2616,29 +2614,13 @@ end }
             .await;
             let mut state = workspace(dir, Route::NewRun);
             let template = state.runs[0].clone();
-            let body = "x".repeat(8192);
             state.runs = (0..count)
                 .map(|index| {
                     let mut run = template.clone();
                     run.id = format!("run-{index}");
-                    run.transcript = vec![TranscriptItem::Assistant {
-                        id: format!("text-{index}"),
-                        agent: "agent".into(),
-                        body: format!("{index}:{body}"),
-                    }];
                     run
                 })
                 .collect();
-            let payload: usize = state
-                .runs
-                .iter()
-                .flat_map(|run| &run.transcript)
-                .map(|item| match item {
-                    TranscriptItem::Assistant { body, .. } => body.len(),
-                    _ => unreachable!(),
-                })
-                .sum();
-            assert!(payload >= count * 8192);
             let mut window = RuneScreenRunner::new(state, (1280.0, 900.0));
             assert_eq!(window.state().runs.len(), count);
             for (role, choice, rejected, expected) in [
@@ -2667,7 +2649,7 @@ end }
                     .clone();
                 window.state_mut().select_desktop_layout(role, choice);
                 let after = window.state().layout_copy_probe.count();
-                assert_eq!(payload * (after - before), 0, "{count} runs");
+                assert_eq!(after - before, 0, "{count} runs");
                 let layouts = window.state().desktop_layouts.as_ref().unwrap();
                 assert_eq!(layouts.error.is_some(), rejected);
                 if rejected {

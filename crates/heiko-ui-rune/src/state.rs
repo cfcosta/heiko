@@ -333,7 +333,6 @@ pub struct RunSummary {
     pub branch: String,
     pub tokens_used: u64,
     pub token_budget: u64,
-    pub transcript: Vec<TranscriptItem>,
 }
 
 /// Pending attention item in the Inbox screen.

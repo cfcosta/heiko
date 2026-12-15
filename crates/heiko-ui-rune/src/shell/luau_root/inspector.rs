@@ -42,7 +42,6 @@ use crate::{
     ShellAction,
     bridge::resolve_run_repository_names,
     format::{format_tokens, status_display_label},
-    state::TranscriptItem,
 };
 
 pub(super) const PANEL_SLOT: &str = heiko_ui_client::inspector::PANEL_SLOT;
@@ -109,9 +108,7 @@ impl Inspector {
             .runs
             .iter()
             .find(|entry| entry.id == live_run.id.0.as_ref());
-        let event_count = active_ui_run
-            .map(|run| run.transcript.len())
-            .unwrap_or_else(|| live_run.items.len());
+        let event_count = live_run.items.len();
 
         let mut tabs = Vec::new();
         let mut selected_panel = None;
@@ -213,22 +210,16 @@ impl Inspector {
                     .unwrap_or_else(|| {
                         live_status_label(&live_run.status).to_owned()
                     });
-                let turns = active_ui_run
-                    .map(|run| {
-                        run.transcript
-                            .iter()
-                            .filter(|item| {
-                                matches!(item, TranscriptItem::Assistant { .. })
-                            })
-                            .count()
+                let turns = live_run
+                    .items
+                    .iter()
+                    .filter(|item| {
+                        matches!(
+                            item,
+                            Item::Text(_) | Item::Heiko(_) | Item::Plugin(_)
+                        )
                     })
-                    .unwrap_or_else(|| {
-                        live_run
-                            .items
-                            .iter()
-                            .filter(|item| matches!(item, Item::Text(_)))
-                            .count()
-                    });
+                    .count();
                 let model = active_ui_run
                     .map(|run| run.model.as_str())
                     .filter(|model| !model.is_empty())
@@ -280,7 +271,7 @@ impl Inspector {
                 });
 
                 if events_open {
-                    events = collect_events(active_ui_run, &live_run);
+                    events = collect_events(&live_run);
                 }
             }
         } else {
@@ -401,42 +392,8 @@ impl Inspector {
 }
 
 fn collect_events(
-    ui_run: Option<&crate::state::RunSummary>,
     live_run: &heiko_ui_state::view::RunView,
 ) -> Vec<EventSummary> {
-    if let Some(run) = ui_run {
-        return run
-            .transcript
-            .iter()
-            .enumerate()
-            .rev()
-            .take(MAX_EVENTS)
-            .map(|(index, item)| {
-                let summary = match item {
-                    TranscriptItem::User { body, .. } => {
-                        format!("User: {body}")
-                    }
-                    TranscriptItem::Assistant { body, .. } => {
-                        format!("Assistant: {body}")
-                    }
-                    TranscriptItem::Step { step, .. } => {
-                        format!("{} {}", step.verb, step.subject)
-                    }
-                    TranscriptItem::Notice { label, detail, .. } => {
-                        match detail.as_deref().filter(|d| !d.trim().is_empty())
-                        {
-                            Some(d) => format!("{label}: {d}"),
-                            None => label.clone(),
-                        }
-                    }
-                };
-                EventSummary {
-                    id: format!("ev-{index}"),
-                    text: capped(&summary, 160),
-                }
-            })
-            .collect();
-    }
     live_run
         .items
         .iter()

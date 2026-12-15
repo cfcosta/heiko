@@ -2954,6 +2954,6 @@ mod tests {
                 delta: "Hello from live host".to_owned(),
             }),
         ));
-        assert_eq!(state.runs[0].transcript.len(), 1);
+        assert_eq!(state.with_workspace(|ws| ws.synced.runs[0].items.len()), 1);
     }
 }

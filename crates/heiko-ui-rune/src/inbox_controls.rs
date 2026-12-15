@@ -182,10 +182,9 @@ pub(crate) fn inbox_done_body(
     layout: ShellLayout,
     t: &Theme,
 ) -> El {
-    let run = entry
-        .run_id
-        .as_deref()
-        .and_then(|id| s.runs.iter().find(|r| r.id == id));
+    let transcript = entry.run_id.as_deref().and_then(|id| {
+        s.with_workspace(|ws| crate::bridge::project_run_transcript(ws, id))
+    });
     let mut detail = col().w_full().max_w(size::THREAD).min_w(0.0).gap(sp(2.5));
     if !entry.resolution.is_empty() {
         detail = detail.child(
@@ -203,8 +202,8 @@ pub(crate) fn inbox_done_body(
                 .wrap(),
         );
     }
-    if let Some(run) = run {
-        for item in &run.transcript {
+    if let Some(items) = &transcript {
+        for item in items {
             detail = detail.child(render_transcript_item(
                 item,
                 layout.is_phone(),
@@ -233,10 +232,12 @@ pub(crate) fn inbox_waiting_body(
     layout: ShellLayout,
     t: &Theme,
 ) -> El {
-    let run = s.runs.iter().find(|run| run.id == item.run_id);
+    let transcript = s.with_workspace(|ws| {
+        crate::bridge::project_run_transcript(ws, &item.run_id)
+    });
     let mut feed_items: Vec<El> = Vec::new();
-    if let Some(run) = run {
-        for entry in &run.transcript {
+    if let Some(items) = &transcript {
+        for entry in items {
             feed_items.push(render_transcript_item(
                 entry,
                 layout.is_phone(),

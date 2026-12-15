@@ -243,12 +243,6 @@ pub(crate) fn project_workspace_into_shell(
     plugins.extend(luau_entries);
     shell.plugins = plugins;
 
-    let person = if catalog.person.trim().is_empty() {
-        "you"
-    } else {
-        catalog.person.as_str()
-    };
-
     let mut inbox = Vec::new();
     shell.runs = workspace
         .synced
@@ -285,7 +279,6 @@ pub(crate) fn project_workspace_into_shell(
                 .window
                 .or(run.limits.max_tokens)
                 .unwrap_or(1_000_000);
-            let transcript = project_transcript(run, person);
 
             if workspace.run_in_inbox(run) {
                 inbox.push(InboxItem {
@@ -310,7 +303,6 @@ pub(crate) fn project_workspace_into_shell(
                 branch,
                 tokens_used,
                 token_budget,
-                transcript,
             }
         })
         .collect();
@@ -656,6 +648,23 @@ pub fn resolve_run_repository_names(
                 .to_owned()
         })
         .collect()
+}
+
+pub(crate) fn project_run_transcript(
+    workspace: &HeadlessWorkspace,
+    run_id: &str,
+) -> Option<Vec<TranscriptItem>> {
+    let run = workspace
+        .synced
+        .runs
+        .iter()
+        .find(|run| run.id.0.as_ref() == run_id)?;
+    let person = if workspace.synced.catalog.person.trim().is_empty() {
+        "you"
+    } else {
+        workspace.synced.catalog.person.as_str()
+    };
+    Some(project_transcript(run, person))
 }
 
 fn project_transcript(run: &RunView, person: &str) -> Vec<TranscriptItem> {
