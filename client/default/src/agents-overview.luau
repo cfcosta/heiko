@@ -4,8 +4,6 @@ local heiko = require("heiko")
 local ui = heiko.ui
 local kit = require("ui-kit")
 
-local NEEDS_YOU_SLOT = "native/agents-needs-you"
-
 local function count_label(total: number): string
 	if total == 1 then
 		return "1 agent"
@@ -110,7 +108,7 @@ local function render(
 	view: heiko.AgentsOverview,
 	window: heiko.Window,
 	_nav: heiko.Navigation,
-	children: heiko.RootChildren,
+	_children: heiko.RootChildren,
 	notices_piece: heiko.Piece?
 ): heiko.Piece
 	local data: any = if window ~= nil and (window :: any).state ~= nil and (window :: any).state.agents_overview ~= nil
@@ -136,12 +134,8 @@ local function render(
 		else kit.row(header_items, "normal")
 
 	local sections: { heiko.Piece } = {}
-	local needs_you: heiko.Piece? = notices_piece
-	if needs_you == nil and data.has_needs_you then
-		needs_you = children[NEEDS_YOU_SLOT]
-	end
-	if needs_you then
-		table.insert(sections, needs_you)
+	if notices_piece then
+		table.insert(sections, notices_piece)
 		table.insert(sections, kit.caption("Every agent", "neutral"))
 	end
 

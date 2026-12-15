@@ -216,7 +216,6 @@ const SCOPED_FETCH_PREFIXES: &[&str] = &[
     native_slots::widgets::COMPOSER_CONTEXT_FETCH_PREFIX,
     native_slots::transcript_text::FETCH_PREFIX,
     native_slots::transcript_tools::FETCH_PREFIX,
-    native_slots::agents::AGENTS_NEEDS_YOU_FETCH_PREFIX,
     native_slots::agents::PLUGIN_DETAILS_FETCH_PREFIX,
 ];
 
@@ -243,7 +242,6 @@ pub(crate) fn accepts_scoped_plugin_fetch(
             .chain(&live.setup_provider)
             .chain(live.model_accounts.values())
             .chain(&live.inbox_preview_plugin)
-            .chain(&live.agents_needs_you)
             .chain(&live.plugin_details_settings)
             .chain(live.inspector_panel.as_ref().map(|(_, mounted)| mounted))
             .any(|mounted| mounted.accepts(state, plugin, key))
@@ -452,7 +450,6 @@ struct Input {
     run_header: Option<heiko_ui_client::common::RunHeaderRead>,
     // 11 unmigrated B8b slices:
     direnv_review: Option<native_slots::agents::DirenvReviewSlot>,
-    agents_needs_you: Option<native_slots::agents::NeedsYouSlot>,
     plugin_details_settings:
         Option<native_slots::agents::PluginDetailsSettingsSlot>,
     // Core / non-migrated slices:
@@ -792,7 +789,6 @@ impl Input {
             ],
             ws: [
                 phones_pairing_slot = native_slots::phones_management::PhonesManagement,
-                agents_needs_you = native_slots::agents::NeedsYouSlot,
                 tool_artifacts_slot = ui_state::cards::tool_artifacts::ToolArtifacts,
                 vcs_landed_slot = ui_state::cards::vcs_landed::VcsLanded,
             ],
@@ -863,7 +859,6 @@ impl Input {
             issues_graph,
             run_header,
             direnv_review,
-            agents_needs_you,
             plugin_details_settings,
             workspace_repositories,
             workspace_terminal,
@@ -1000,7 +995,6 @@ impl Input {
             some: [
                 model_accounts => ui_state::models::models_page::ACCOUNTS,
                 setup_provider_slot => native_slots::setup::SLOT,
-                agents_needs_you => native_slots::agents::AGENTS_NEEDS_YOU_SLOT,
                 direnv_review => native_slots::agents::DIRENV_REVIEW_SLOT,
                 plugin_details_settings => native_slots::agents::PLUGIN_DETAILS_SETTINGS_SLOT,
             ],
@@ -1119,7 +1113,6 @@ pub(crate) struct Live {
     settings: Option<scoped_plugin::Mounted>,
     setup_provider: Option<scoped_plugin::Mounted>,
     inbox_preview_plugin: Option<scoped_plugin::Mounted>,
-    agents_needs_you: Option<scoped_plugin::Mounted>,
     plugin_details_settings: Option<scoped_plugin::Mounted>,
     inspector_panel: Option<(String, scoped_plugin::Mounted)>,
     model_accounts: BTreeMap<&'static str, scoped_plugin::Mounted>,
@@ -1186,7 +1179,6 @@ impl Live {
             settings: None,
             setup_provider: None,
             inbox_preview_plugin: None,
-            agents_needs_you: None,
             plugin_details_settings: None,
             inspector_panel: None,
             model_accounts: BTreeMap::new(),
@@ -1340,7 +1332,6 @@ impl Live {
     fn clear_ephemeral_plugins(&mut self) {
         self.setup_provider = None;
         self.inbox_preview_plugin = None;
-        self.agents_needs_you = None;
         self.plugin_details_settings = None;
         self.inspector_panel = None;
     }
@@ -1419,17 +1410,6 @@ impl Live {
                     native_slots::inbox_preview::FETCH_PREFIX,
                 )
             }
-        );
-        reconcile_slot!(
-            self,
-            state,
-            native_slots::agents::AGENTS_NEEDS_YOU_SLOT,
-            agents_needs_you,
-            self.input
-                .as_ref()
-                .and_then(|i| i.agents_needs_you.as_ref()),
-            |n: &native_slots::agents::NeedsYouSlot, m| n.matches(m),
-            |n: &native_slots::agents::NeedsYouSlot, s, inst| n.mount(s, inst)
         );
         reconcile_slot!(
             self,
@@ -2288,7 +2268,6 @@ impl Live {
                                 ui_state::models::openrouter_account::SIGNIN_SLOT => openrouter_slot.draw(state, &child_frame, &self.openrouter_signin),
                                 ui_state::models::google_account::SIGNIN_SLOT => google_slot.draw(state, &child_frame, &self.google_signin),
                                 ui_state::models::chatgpt_account::SIGNIN_SLOT => chatgpt_slot.draw(state, &child_frame, &self.chatgpt_signin),
-                                native_slots::agents::AGENTS_NEEDS_YOU_SLOT => agents_needs_you.draw(state, &child_frame, self.agents_needs_you.as_ref()),
                                 native_slots::agents::PLUGIN_DETAILS_SETTINGS_SLOT => plugin_details_settings.draw(state, &child_frame, self.plugin_details_settings.as_ref()),
                                 native_slots::agents::DIRENV_REVIEW_SLOT => direnv_review.draw(frame.theme),
                                 native_slots::issue_detail::TRIAGE_SLOT => issue_detail_slot.draw_triage(frame.theme),

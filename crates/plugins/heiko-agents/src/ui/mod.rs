@@ -4,10 +4,6 @@
 //! What it shows comes from the host as the [`Overview`]; what the
 //! person asks goes back as an [`Act`].
 
-mod notices;
-mod page;
-mod run;
-
 use std::sync::Arc;
 
 use heiko_agent::tool::RunId;
@@ -19,7 +15,6 @@ use heiko_ui_plugin::{
     ListedCommand,
     Manifest,
     NavEntry,
-    Page,
     PluginStatus,
     RepoKind,
     SlashCommand,
@@ -100,42 +95,6 @@ pub(crate) const ANSWER: &str = "answer";
 /// The input of the answer to `agent`'s question `notice`.
 pub(crate) fn answer_input(agent: &str, notice: &str) -> String {
     format!("agent-answer-{agent}-{notice}")
-}
-
-/// A button that carries out `act`.
-pub(crate) fn act_button(
-    label: &str,
-    kind: tree::Kind,
-    act: &Act,
-) -> tree::Node {
-    tree::Node::button(
-        label,
-        kind,
-        tree::ButtonSize::default(),
-        ACT,
-        serde_json::to_value(act).unwrap_or(Value::Null),
-    )
-}
-
-/// `button` at the size of a row's or a list's actions.
-pub(crate) fn small(mut button: tree::Node) -> tree::Node {
-    if let tree::Node::Button { size, .. } = &mut button {
-        *size = tree::ButtonSize::Small;
-    }
-    button
-}
-
-/// A sentence the person should read, after the icon of the `state`
-/// it tells of.
-pub(crate) fn told(state: tree::State, text: &str) -> tree::Node {
-    tree::Node::row([
-        tree::Node::Status {
-            state,
-            count: None,
-            label: None,
-        },
-        tree::Node::text(text),
-    ])
 }
 
 /// The New agent form as the UI state holds it.
@@ -516,11 +475,6 @@ impl UiPlugin for AgentsUi {
 
     fn manifest(&self) -> Manifest<Self> {
         Manifest::new()
-            .page(
-                Page::new(OVERVIEW, page::overview)
-                    .framed()
-                    .title(page::title),
-            )
             .command(
                 SlashCommand::new(
                     COMMAND,
@@ -839,31 +793,6 @@ pub(crate) fn tone(status: &Status) -> Tone {
     }
 }
 
-/// An agent's state, as its icon: at work, waiting for what wakes it,
-/// paused, stopped at its cap or stopped because nothing loads.
-pub(crate) fn state_mark(status: &Status) -> tree::Node {
-    tree::Node::status(
-        match status {
-            Status::Working => tree::State::Working,
-            Status::Waiting => tree::State::Idle,
-            Status::Paused => tree::State::Held,
-            Status::AtCap | Status::Broken { .. } => tree::State::Stopped,
-        },
-        status.label(),
-    )
-}
-
-/// `n events`, said as a count.
-pub(crate) fn events(count: usize) -> String {
-    match count {
-        0 => "no events".to_owned(),
-        n => heiko_ui_data::format::counted(n, "event"),
-    }
-}
-
-/// What lets an agent at its cap use as much again today.
-pub(crate) const ALLOW_MORE: &str = "Allow as much again today";
-
 /// A day's cap as its choice reads: `250k`, `1M`.
 pub fn cap_label(tokens: u64) -> String {
     if tokens >= 1_000_000 && tokens.is_multiple_of(1_000_000) {
@@ -871,49 +800,6 @@ pub fn cap_label(tokens: u64) -> String {
     } else {
         heiko_ui_data::format::tokens(tokens)
     }
-}
-
-/// How many bars a day's allowance is drawn with.
-const ALLOWANCE_BARS: u32 = 25;
-
-/// How much of the day's allowance `agent` used, as a percentage: `41%`.
-pub(crate) fn allowance_share(agent: &Agent) -> String {
-    format!("{:.0}%", agent.used_share() * 100.)
-}
-
-/// The day's allowance as a row of bars, those `agent` used lit, as a
-/// measure that warns once it is all used.
-pub(crate) fn allowance_bars(agent: &Agent) -> tree::Node {
-    let share = agent.used_share();
-    let lit = (share * ALLOWANCE_BARS as f32).round() as u32;
-    tree::Node::Bars {
-        lit: if share > 0. { lit.max(1) } else { 0 },
-        total: ALLOWANCE_BARS,
-        look: if agent.status == Status::AtCap {
-            tree::BarsLook::Hot
-        } else {
-            tree::BarsLook::Calm
-        },
-        marks: vec![],
-        labels: Vec::new(),
-    }
-}
-
-/// How much of the day's allowance `agent` used: the share as a
-/// percentage, over its row of bars.
-pub(crate) fn allowance(agent: &Agent) -> [tree::Node; 2] {
-    [
-        tree::Node::row([
-            tree::Node::rich(format!("**{}**", allowance_share(agent))),
-            tree::Node::quiet("of today's allowance"),
-        ]),
-        allowance_bars(agent),
-    ]
-}
-
-/// An empty line: the room between two sections of a tree.
-pub(crate) fn gap() -> tree::Node {
-    tree::Node::text("\u{a0}")
 }
 
 #[cfg(test)]
