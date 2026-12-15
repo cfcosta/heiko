@@ -750,6 +750,15 @@ impl Host for LoopHost {
             .await
     }
 
+    async fn search_artifacts(
+        &self,
+        query: &str,
+        handles: Option<Vec<String>>,
+        limit: usize,
+    ) -> Result<Value, String> {
+        self.artifacts.search_artifacts(query, handles, limit).await
+    }
+
     async fn read_artifact_bytes(
         &self,
         artifact: &Value,

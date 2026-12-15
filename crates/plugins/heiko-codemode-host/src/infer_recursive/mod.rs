@@ -1078,7 +1078,7 @@ fn recursive_codemode_tool_def(
     has_repo_tree: bool,
 ) -> ToolDefinition {
     let artifacts_note = if has_artifacts {
-        " `artifacts.read_range`/`artifacts.write`/`final_artifact` are also available for `art:<id>` handles."
+        " `artifacts.read_range`/`artifacts.search`/`artifacts.write`/`final_artifact` are also available for `art:<id>` handles."
     } else {
         ""
     };
@@ -1125,7 +1125,7 @@ fn recursive_instructions(
     has_repo_tree: bool,
 ) -> String {
     let artifacts_note = if has_artifacts {
-        ", `artifacts.read_range`, `artifacts.write`, and `final_artifact`"
+        ", `artifacts.read_range`, `artifacts.search`, `artifacts.write`, and `final_artifact`"
     } else {
         ""
     };
@@ -1542,6 +1542,18 @@ impl Host for RecursiveHost {
             return Err("artifact store is not configured".into());
         };
         bridge.read_range(handle, offset, limit, encoding).await
+    }
+
+    async fn search_artifacts(
+        &self,
+        query: &str,
+        handles: Option<Vec<String>>,
+        limit: usize,
+    ) -> Result<Value, String> {
+        let Some(bridge) = &self.artifacts else {
+            return Err("artifact store is not configured".into());
+        };
+        bridge.search_artifacts(query, handles, limit).await
     }
 
     async fn read_artifact_bytes(

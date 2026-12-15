@@ -184,6 +184,17 @@ pub trait Host: Send + Sync + 'static {
         Err("artifact storage is not configured for this run".into())
     }
 
+    /// BM25 full-text search across authorized UTF-8 artifacts (`handles` or
+    /// all artifacts granted to this run when `None`).
+    async fn search_artifacts(
+        &self,
+        _query: &str,
+        _handles: Option<Vec<String>>,
+        _limit: usize,
+    ) -> Result<Value, String> {
+        Err("artifact search is not configured for this run".into())
+    }
+
     /// Reads the full bytes of an authorized artifact from stored immutable
     /// metadata (used by artifact-backed `store`/`load`).
     async fn read_artifact_bytes(

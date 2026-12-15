@@ -234,6 +234,213 @@ impl ArtifactBridge {
         .map_err(|error| format!("artifact read task failed: {error}"))?
         .map_err(|error| error.to_string())
     }
+
+    /// Collects all unique artifacts authorized for this run (local writes,
+    /// persisted codemode grants, and symbolic I/O spills).
+    async fn all_authorized(&self) -> Result<Vec<Artifact>, String> {
+        let mut by_id: HashMap<String, Artifact> =
+            self.local.lock().expect("not poisoned").clone();
+        let records = self.plugin.records().await.map_err(|error| {
+            format!("could not read artifact records: {error}")
+        })?;
+        for (id, meta) in fold_artifacts(&records) {
+            if !by_id.contains_key(&id)
+                && let Ok(val) = serde_json::to_value(&meta)
+                && let Ok(artifact) = serde_json::from_value::<Artifact>(val)
+            {
+                by_id.insert(id, artifact);
+            }
+        }
+        let symbolic =
+            self.plugin.symbolic_artifacts().await.map_err(|error| {
+                format!("could not read symbolic artifact records: {error}")
+            })?;
+        for entry in symbolic {
+            by_id
+                .entry(entry.artifact.id().to_owned())
+                .or_insert(entry.artifact);
+        }
+        let mut out: Vec<Artifact> = by_id.into_values().collect();
+        out.sort_by(|a, b| a.id().cmp(b.id()));
+        Ok(out)
+    }
+
+    /// BM25 full-text search across authorized UTF-8 artifacts using Tantivy.
+    /// Returns ranked hits with exact `(handle, start_line, end_line,
+    /// byte_offset, byte_len, score, snippet)` for `artifacts.read_range`.
+    pub async fn search_artifacts(
+        &self,
+        query: &str,
+        handles: Option<Vec<String>>,
+        limit: usize,
+    ) -> Result<Value, String> {
+        let query = query.trim().to_owned();
+        if query.is_empty() {
+            return Err("search query must not be empty".into());
+        }
+        let artifacts = match handles {
+            Some(list) => {
+                let mut resolved = Vec::with_capacity(list.len());
+                for handle in list {
+                    resolved.push(self.resolve(&handle).await?);
+                }
+                resolved
+            }
+            None => self.all_authorized().await?,
+        };
+        if artifacts.is_empty() {
+            return Ok(json!([]));
+        }
+        let limit = limit.clamp(1, 50);
+        let bytes = self.bytes.clone();
+        let cancel = self.cancel.clone();
+        tokio::task::spawn_blocking(move || {
+            bm25_search_artifacts(&bytes, &artifacts, &query, limit, &cancel)
+        })
+        .await
+        .map_err(|error| format!("artifact search task failed: {error}"))?
+    }
+}
+
+/// Maximum bytes indexed per artifact in a single `artifacts.search` call.
+const MAX_SEARCH_ARTIFACT_BYTES: u64 = 4 * 1024 * 1024;
+/// Lines per BM25 chunk when indexing an artifact.
+const SEARCH_CHUNK_LINES: usize = 40;
+/// Maximum snippet characters returned per BM25 hit.
+const SEARCH_SNIPPET_CHARS: usize = 280;
+
+fn bm25_search_artifacts(
+    store: &Bytes,
+    artifacts: &[Artifact],
+    query_text: &str,
+    limit: usize,
+    cancel: &CancellationToken,
+) -> Result<Value, String> {
+    use tantivy::{
+        Index,
+        TantivyDocument,
+        collector::TopDocs,
+        query::QueryParser,
+        schema::{STORED, STRING, Schema, TEXT, Value as _},
+    };
+
+    let mut schema_builder = Schema::builder();
+    let f_handle = schema_builder.add_text_field("handle", STRING | STORED);
+    let f_start = schema_builder.add_u64_field("start_line", STORED);
+    let f_end = schema_builder.add_u64_field("end_line", STORED);
+    let f_offset = schema_builder.add_u64_field("byte_offset", STORED);
+    let f_len = schema_builder.add_u64_field("byte_len", STORED);
+    let f_body = schema_builder.add_text_field("body", TEXT | STORED);
+    let schema = schema_builder.build();
+
+    let index = Index::create_in_ram(schema);
+    let mut writer = index
+        .writer(15_000_000)
+        .map_err(|e| format!("create tantivy writer: {e}"))?;
+
+    let mut indexed_chunks = 0usize;
+    for artifact in artifacts {
+        if cancel.is_cancelled() {
+            return Err("artifact search cancelled".into());
+        }
+        if artifact.size_bytes() == 0
+            || artifact.size_bytes() > MAX_SEARCH_ARTIFACT_BYTES
+        {
+            continue;
+        }
+        let Ok(raw) =
+            store.read_bytes(artifact, MAX_SEARCH_ARTIFACT_BYTES, cancel)
+        else {
+            continue;
+        };
+        if raw[..raw.len().min(8192)].contains(&0) {
+            continue;
+        }
+        let Ok(text) = std::str::from_utf8(&raw) else {
+            continue;
+        };
+        let handle = artifact.handle();
+        let mut line_starts: Vec<(usize, usize)> = Vec::new();
+        let mut pos = 0usize;
+        for segment in text.split_inclusive('\n') {
+            line_starts.push((pos, pos + segment.len()));
+            pos += segment.len();
+        }
+        if line_starts.is_empty() && !text.is_empty() {
+            line_starts.push((0, text.len()));
+        }
+        let mut i = 0usize;
+        while i < line_starts.len() {
+            let chunk_end_idx = (i + SEARCH_CHUNK_LINES).min(line_starts.len());
+            let byte_offset = line_starts[i].0;
+            let byte_end = line_starts[chunk_end_idx - 1].1;
+            let chunk_text = &text[byte_offset..byte_end];
+            let mut doc = TantivyDocument::default();
+            doc.add_text(f_handle, &handle);
+            doc.add_u64(f_start, (i + 1) as u64);
+            doc.add_u64(f_end, chunk_end_idx as u64);
+            doc.add_u64(f_offset, byte_offset as u64);
+            doc.add_u64(f_len, (byte_end - byte_offset) as u64);
+            doc.add_text(f_body, chunk_text);
+            writer
+                .add_document(doc)
+                .map_err(|e| format!("index artifact chunk: {e}"))?;
+            indexed_chunks += 1;
+            i = chunk_end_idx;
+        }
+    }
+    if indexed_chunks == 0 {
+        return Ok(json!([]));
+    }
+    writer
+        .commit()
+        .map_err(|e| format!("commit tantivy index: {e}"))?;
+
+    let reader = index
+        .reader()
+        .map_err(|e| format!("open tantivy reader: {e}"))?;
+    let searcher = reader.searcher();
+    let parser = QueryParser::for_index(&index, vec![f_body]);
+    let (query, _errs) = parser.parse_query_lenient(query_text);
+    let top_docs = searcher
+        .search(&query, &TopDocs::with_limit(limit).order_by_score())
+        .map_err(|e| format!("search artifacts: {e}"))?;
+
+    let mut hits = Vec::with_capacity(top_docs.len());
+    for (score, addr) in top_docs {
+        let doc: TantivyDocument = searcher
+            .doc(addr)
+            .map_err(|e| format!("load tantivy doc: {e}"))?;
+        let handle = doc
+            .get_first(f_handle)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        let start_line =
+            doc.get_first(f_start).and_then(|v| v.as_u64()).unwrap_or(0);
+        let end_line =
+            doc.get_first(f_end).and_then(|v| v.as_u64()).unwrap_or(0);
+        let byte_offset = doc
+            .get_first(f_offset)
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+        let byte_len =
+            doc.get_first(f_len).and_then(|v| v.as_u64()).unwrap_or(0);
+        let body = doc
+            .get_first(f_body)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default();
+        let snippet: String = body.chars().take(SEARCH_SNIPPET_CHARS).collect();
+        hits.push(json!({
+            "handle": handle,
+            "start_line": start_line,
+            "end_line": end_line,
+            "byte_offset": byte_offset,
+            "byte_len": byte_len,
+            "score": score,
+            "snippet": snippet,
+        }));
+    }
+    Ok(Value::Array(hits))
 }
 
 /// Formats a compact, constant-size truncation notice backed by an `art:<id>`

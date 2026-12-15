@@ -1137,3 +1137,70 @@ return { seen = ctx.secret }
         model.assert_exhausted();
     });
 }
+
+#[test]
+fn artifacts_search_works_in_codemode_and_recursive_workers() {
+    block_on(async {
+        let art_dir = tempfile::tempdir().unwrap();
+        let bytes = heiko_artifacts::Bytes::new(
+            art_dir.path().to_path_buf(),
+            heiko_artifacts::Quotas::default(),
+        )
+        .unwrap();
+
+        let parent_script = r#"
+local lines = {}
+for i = 1, 90 do
+    if i == 55 then
+        table.insert(lines, "line 55: critical deadlock_timeout in pool_alpha")
+    else
+        table.insert(lines, "line " .. i .. ": routine heartbeat ok")
+    end
+end
+local art = artifacts.write(table.concat(lines, "\n") .. "\n", "log")
+local top_hits = artifacts.search("deadlock_timeout", { handles = { art.handle }, limit = 3 })
+local child = tools.infer({
+    task = "Search artifacts for pool_alpha and read the matching slice",
+    context = { handle = art.handle },
+    depth = 1,
+})
+return {
+    top_count = #top_hits,
+    top_handle = top_hits[1].handle,
+    top_start = top_hits[1].start_line,
+    child_ok = child.ok,
+    child_val = child.value,
+}
+"#;
+        let child_code = r#"
+local hits = artifacts.search("pool_alpha")
+local first = hits[1]
+local slice = artifacts.read_range(first.handle, first.byte_offset, first.byte_len)
+return { found = string.find(slice.data, "deadlock_timeout", 1, true) ~= nil, line = first.start_line }
+"#;
+        let model = ScriptedModel::new()
+            .turn(outer_call(parent_script))
+            .turn(move |t| {
+                t.tool_call("codemode", json!({ "code": child_code }))
+            })
+            .turn(|t| t.text("found_in_child"))
+            .turn(|t| t.text("done"));
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let agent = Agent::new(model.clone())
+            .plugin(Codemode::new(None).with_artifacts(bytes));
+        let outcome = agent.run("go", &store).await.unwrap();
+        let res = results(&store, &outcome.run.0).await;
+        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        assert_eq!(body["top_count"], 1);
+        assert!(body["top_handle"].as_str().unwrap().starts_with("art:"));
+        assert_eq!(body["top_start"], 41);
+        assert_eq!(body["child_ok"], true);
+        assert_eq!(body["child_val"], "found_in_child");
+
+        let calls = model.requests();
+        let child_turn2 = format!("{:?}", calls[2].transcript);
+        assert!(child_turn2.contains("\\\"found\\\":true"), "{child_turn2}");
+        assert!(child_turn2.contains("\\\"line\\\":41"), "{child_turn2}");
+        model.assert_exhausted();
+    });
+}

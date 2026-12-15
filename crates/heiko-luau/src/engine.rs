@@ -1281,6 +1281,112 @@ fn install(lua: &Lua, state: &Arc<State>) -> mlua::Result<()> {
             AT_CALLER,
         )?,
     )?;
+    let s = Arc::clone(state);
+    artifacts_table.set(
+        "search",
+        lifted(
+            lua.create_async_function(
+                move |lua, (query, opts): (LuaValue, LuaValue)| {
+                    let s = Arc::clone(&s);
+                    async move {
+                        let query = match query {
+                            LuaValue::String(text) => text.to_string_lossy(),
+                            _ => {
+                                return fail(
+                                    &lua,
+                                    "artifacts.search(): query must be a string",
+                                );
+                            }
+                        };
+                        let mut handles: Option<Vec<String>> = None;
+                        let mut limit: usize = 10;
+                        match opts {
+                            LuaValue::Nil => {}
+                            LuaValue::Table(tbl) => {
+                                if let Ok(raw_handles) =
+                                    tbl.get::<LuaValue>("handles")
+                                    && !matches!(raw_handles, LuaValue::Nil)
+                                {
+                                    match raw_handles {
+                                        LuaValue::Table(list) => {
+                                            let mut parsed = Vec::new();
+                                            for item in
+                                                list.sequence_values::<LuaValue>()
+                                            {
+                                                let item = item.map_err(|e| {
+                                                    mlua::Error::external(e)
+                                                })?;
+                                                match extract_artifact_handle(
+                                                    &item,
+                                                ) {
+                                                    Ok(h) => parsed.push(h),
+                                                    Err(msg) => {
+                                                        return fail(
+                                                            &lua,
+                                                            format!(
+                                                                "artifacts.search(): {msg}"
+                                                            ),
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                            handles = Some(parsed);
+                                        }
+                                        _ => {
+                                            return fail(
+                                                &lua,
+                                                "artifacts.search(): opts.handles must be an array of handles",
+                                            );
+                                        }
+                                    }
+                                }
+                                if let Ok(raw_limit) =
+                                    tbl.get::<LuaValue>("limit")
+                                    && !matches!(raw_limit, LuaValue::Nil)
+                                {
+                                    match raw_limit {
+                                        LuaValue::Integer(n) if n > 0 => {
+                                            limit = n as usize;
+                                        }
+                                        LuaValue::Number(n)
+                                            if n.is_finite()
+                                                && n >= 1.0
+                                                && n.fract() == 0.0 =>
+                                        {
+                                            limit = n as usize;
+                                        }
+                                        _ => {
+                                            return fail(
+                                                &lua,
+                                                "artifacts.search(): opts.limit must be a positive integer",
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                            _ => {
+                                return fail(
+                                    &lua,
+                                    "artifacts.search(): opts must be a table or nil",
+                                );
+                            }
+                        }
+                        match s
+                            .host
+                            .search_artifacts(&query, handles, limit)
+                            .await
+                        {
+                            Ok(hits) => Ok(ok([to_lua(&lua, &hits)?])),
+                            Err(error) => {
+                                fail(&lua, format!("artifacts.search(): {error}"))
+                            }
+                        }
+                    }
+                },
+            )?,
+            AT_CALLER,
+        )?,
+    )?;
     artifacts_table.set_readonly(true);
     globals.set("artifacts", artifacts_table)?;
 
