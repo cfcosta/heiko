@@ -304,10 +304,9 @@ mod tests {
     use heiko_ui_client::{
         PackageId,
         Revision,
-        contract::{GraphLinkKind, ServiceContract},
+        contract::{FieldValue, GraphLinkKind, ServiceContract},
         graph::{GraphRecord, Link},
         imports::ServiceImport,
-        read::FieldValue,
         resolve::{PublishedService, Resolution, resolve},
     };
 

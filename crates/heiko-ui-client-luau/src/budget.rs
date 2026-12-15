@@ -63,7 +63,6 @@ pub enum FailureKind {
     WrongRow,
     LayoutChildLimit,
     UnplacedEditor,
-    InvalidRowEditor(crate::list_page::RowEditorIssue),
     Runtime,
 }
 
@@ -128,7 +127,6 @@ impl Failure {
             FailureKind::UnplacedEditor => {
                 "return a ui.project_page with an editors entry created by ui.row_editor"
             }
-            FailureKind::InvalidRowEditor(issue) => issue.reason(),
             FailureKind::Runtime => "evaluation or validation failed",
         };
         format!(
@@ -321,11 +319,6 @@ fn error_kind(error: &Error) -> FailureKind {
         {
             FailureKind::LayoutChildLimit
         }
-        Error::ExternalError(cause) => cause
-            .downcast_ref::<crate::list_page::RowEditorIssue>()
-            .map_or(FailureKind::Runtime, |issue| {
-                FailureKind::InvalidRowEditor(*issue)
-            }),
         _ => FailureKind::Runtime,
     }
 }

@@ -22,14 +22,9 @@ use mlua::{
 mod budget;
 pub mod bundle;
 mod bytecode;
-pub mod component;
-pub mod composer;
 pub mod contributions;
 pub mod imports;
-pub mod list_page;
 pub mod root;
-pub mod rows;
-pub mod status;
 pub use budget::{Cancellation, Clock, Failure, FailureKind, Limits, Phase};
 
 /// Sources already selected for one client bundle and its local SDK.
@@ -264,7 +259,7 @@ fn require(lua: &Lua, name: &str) -> Result<Value> {
                 (bytecode.module(name, text), text.as_bytes())
             }
         };
-        let mut chunk = match compiled.as_deref() {
+        let chunk = match compiled.as_deref() {
             Some(bytes) => lua
                 .load(bytes)
                 .set_name(format!("=src/{name}.luau"))
@@ -274,27 +269,6 @@ fn require(lua: &Lua, name: &str) -> Result<Value> {
                 .set_name(format!("=src/{name}.luau"))
                 .set_mode(mlua::chunk::ChunkMode::Text),
         };
-        if name == "heiko" {
-            let environment = lua.create_table()?;
-            environment
-                .raw_set("__heiko_services", list_page::services(lua)?)?;
-            environment.raw_set(
-                "__heiko_button_source",
-                list_page::button_source(lua)?,
-            )?;
-            environment.raw_set(
-                "__heiko_local_event",
-                component::actions::local_event(lua)?,
-            )?;
-            environment
-                .raw_set("__heiko_submit", component::actions::submit(lua)?)?;
-            let meta = lua.create_table()?;
-            meta.raw_set("__index", lua.globals())?;
-            meta.set_readonly(true);
-            environment.set_metatable(Some(meta))?;
-            environment.set_readonly(true);
-            chunk = chunk.set_environment(environment);
-        }
         chunk.call::<Value>(())
     })();
     lua.app_data_mut::<Imports>()

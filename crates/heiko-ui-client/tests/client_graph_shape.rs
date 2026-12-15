@@ -4,11 +4,10 @@ use heiko_ui_client::{
     PackageId,
     RecordId,
     Revision,
-    contract::ServiceContract,
+    contract::{QueryKey, QueryScope, ServiceContract},
     decode_json,
     graph::{GraphResult, Incomplete},
     imports::ServiceImport,
-    read::{QueryKey, QueryScope},
     resolve::{PublicPin, PublishedService, Resolution, Resolutions, resolve},
 };
 

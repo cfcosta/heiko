@@ -7,12 +7,6 @@
 
 use std::sync::Arc;
 
-pub use heiko_ui_client::remote::{
-    ClientRequest,
-    ClientStatus,
-    ClientStatusReply,
-};
-
 /// One pre-encoded binary CBOR body for phones: what the window applied, or
 /// an answer to a phone's request.
 #[derive(Debug, Clone, PartialEq, Eq)]

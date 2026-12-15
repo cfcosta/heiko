@@ -7,10 +7,8 @@ use std::{
 
 use heiko_ui_client::{
     PackageId,
-    activation::Target,
-    binding::{MountId, Owner, Registry},
+    binding::MountId,
     bundle::{Pin, Verified, module_name},
-    read::ReadState,
     resolve::PublicPin,
 };
 use serde_json::Value;
@@ -20,18 +18,9 @@ use crate::{
     Failure,
     Phase,
     Program,
-    component::{
-        Checkpoint,
-        Component,
-        Installation,
-        actions::{ActionError, ActionMount},
-    },
-    composer,
     contributions::Collection,
     imports::{import_sites_with_parser, new_parser},
-    list_page,
     root,
-    status,
 };
 
 /// The selected digest and grants from the local activation policy.
@@ -39,17 +28,6 @@ pub struct Approval<'a> {
     pub package: &'a PackageId,
     pub digest: &'a str,
     pub pins: &'a BTreeMap<String, PublicPin>,
-}
-
-/// The local mount supplies the authenticated query scope and its current rows.
-pub struct PageInput<'a> {
-    pub mount: MountId,
-    pub owner: &'a Owner,
-    pub host: &'a str,
-    pub principal: &'a str,
-    pub project: &'a str,
-    pub read: &'a ReadState,
-    pub layout: list_page::Layout,
 }
 
 pub fn load_contributions(
@@ -99,131 +77,6 @@ pub fn stage_root_from_collection<V: root::WindowView>(
     let root = root::Root::from_collection(collection, None)?;
     let frame = root.render_with_children(view, children)?;
     Ok((root, frame))
-}
-
-pub fn stage_list_page(
-    verified: &Verified,
-    approval: &Approval<'_>,
-    input: PageInput<'_>,
-) -> Result<(list_page::ListPage, list_page::Frame), Failure> {
-    let collection =
-        load_contributions(verified, approval, &Cancellation::default())?;
-    let page = list_page::ListPage::from_collection(
-        collection,
-        Some(input.owner.contribution.as_str()),
-    )?;
-    if input.owner.package != page.page().contribution.package
-        || input.owner.contribution != page.page().contribution.contribution
-        || input.owner.project.as_deref() != Some(input.project)
-        || input.host.is_empty()
-        || input.principal.is_empty()
-        || input.project.is_empty()
-    {
-        return Err(failure(
-            verified,
-            &verified.metadata().entry,
-            "list page mount belongs to a different scope",
-        ));
-    }
-
-    let key = page.query(
-        input.host.to_owned(),
-        input.principal.to_owned(),
-        input.project.to_owned(),
-    );
-    let frame = page.render(
-        input.mount,
-        &key,
-        input.read,
-        input.layout,
-        Cancellation::default(),
-    )?;
-    Ok((page, frame))
-}
-
-pub fn stage_component(
-    verified: &Verified,
-    approval: &Approval<'_>,
-    props: Value,
-    inputs: &Value,
-    installation: Installation,
-    previous: Option<&Checkpoint>,
-    cancel: &Cancellation,
-) -> Result<Component, Failure> {
-    let (program, module) = program(verified, approval)?;
-    Component::install(
-        program,
-        module,
-        props,
-        inputs,
-        installation,
-        previous,
-        cancel,
-    )
-}
-
-pub struct ActionInput<'a> {
-    pub owner: Owner,
-    pub props: Value,
-    pub inputs: &'a Value,
-    pub checkpoint: Option<(Installation, Option<&'a Checkpoint>)>,
-}
-
-pub fn stage_action_component(
-    verified: &Verified,
-    approval: &Approval<'_>,
-    input: ActionInput<'_>,
-    registry: &mut Registry<Target>,
-    cancel: &Cancellation,
-) -> Result<ActionMount, ActionError> {
-    let (program, module) =
-        program(verified, approval).map_err(ActionError::Component)?;
-    let (installation, saved) = match input.checkpoint {
-        Some((installation, saved)) => (Some(installation), saved),
-        None => (None, None),
-    };
-    let component = Component::install_scoped(
-        program,
-        module,
-        input.props,
-        input.inputs,
-        approval.pins.clone(),
-        installation,
-        saved,
-        cancel,
-    )
-    .map_err(ActionError::Component)?;
-    ActionMount::bind(component, input.owner, registry)
-}
-
-pub fn stage_composer<'a>(
-    verified: &Verified,
-    approval: &Approval<'_>,
-    props: composer::Props,
-    base: &'a composer::Base,
-    ancestry: &[Owner],
-    cancel: &Cancellation,
-) -> Result<(composer::Wrapper, composer::Frame<'a>), Failure> {
-    let collection = load_contributions(verified, approval, cancel)?;
-    let wrapper = composer::Wrapper::from_collection(collection, None)?;
-    let frame = wrapper.compose(props, base, ancestry, cancel)?;
-    Ok((wrapper, frame))
-}
-
-pub fn stage_status(
-    verified: &Verified,
-    approval: &Approval<'_>,
-    props: &status::RunStatus,
-    cancel: &Cancellation,
-) -> Result<(status::StatusSet, Vec<Option<status::StatusLine>>), Failure> {
-    let collection = load_contributions(verified, approval, cancel)?;
-    let set = status::StatusSet::from_collection(collection);
-    let lines = set
-        .render(props, cancel)
-        .into_iter()
-        .map(|(_, result)| result)
-        .collect::<Result<_, _>>()?;
-    Ok((set, lines))
 }
 
 fn check_approval<'a>(

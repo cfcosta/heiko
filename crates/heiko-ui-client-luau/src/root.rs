@@ -2,7 +2,10 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use heiko_ui_client::{
@@ -27,14 +30,7 @@ use heiko_ui_client::{
 use mlua::{AnyUserData, Error, Lua, LuaSerdeExt, Table, UserData, Value};
 use serde_json::Value as Data;
 
-use crate::{
-    Cancellation,
-    Failure,
-    Program,
-    component::{decode_output, output, snapshot},
-    composer::{Lower, replace_table_field},
-    contributions::Collection,
-};
+use crate::{Cancellation, Failure, Program, contributions::Collection};
 
 /// Typed window props passed from Rust to the Luau root renderer without
 /// round-tripping through a `serde_json::Value` DOM.
@@ -666,7 +662,7 @@ fn collect_controls(
             _ => {}
         }
     }
-    crate::composer::discard_disabled(plan, bindings, targets);
+    discard_disabled(plan, bindings, targets);
     let mut found = Vec::new();
     collect(plan.root(), None, &mut found);
     found
@@ -1097,6 +1093,402 @@ fn agent_reducer(lua: &Lua) -> mlua::Result<Table> {
         return Err(Error::runtime("New Agent state did not return a reducer"));
     };
     module.raw_get("state")
+}
+
+static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
+
+struct Seal;
+impl UserData for Seal {}
+
+#[derive(Clone)]
+struct SealedMount {
+    seal: AnyUserData,
+    token: MountToken,
+    used: bool,
+}
+
+impl SealedMount {
+    fn new(lua: &Lua) -> mlua::Result<Self> {
+        let token = NEXT_TOKEN
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+                value.checked_add(1)
+            })
+            .map(MountToken)
+            .map_err(|_| Error::runtime("mount tokens exhausted"))?;
+        Ok(Self {
+            seal: lua.create_userdata(Seal)?,
+            token,
+            used: false,
+        })
+    }
+}
+
+struct Lower {
+    base: SealedMount,
+    named: BTreeMap<String, SealedMount>,
+    remaining: usize,
+}
+
+impl Lower {
+    fn seal(lua: &Lua) -> mlua::Result<(AnyUserData, Self)> {
+        let base = SealedMount::new(lua)?;
+        Ok((
+            base.seal.clone(),
+            Self {
+                base,
+                named: BTreeMap::new(),
+                remaining: 8192,
+            },
+        ))
+    }
+
+    fn named(&mut self, lua: &Lua, name: &str) -> mlua::Result<AnyUserData> {
+        if name.is_empty()
+            || name == "base"
+            || name.len() > 128
+            || name.chars().any(char::is_control)
+        {
+            return Err(Error::runtime(format!(
+                "invalid child mount name {name:?}"
+            )));
+        }
+        let child = SealedMount::new(lua)?;
+        let seal = child.seal.clone();
+        self.named.insert(name.to_owned(), child);
+        Ok(seal)
+    }
+
+    fn lend_editor(&self, overlay: &mut Self, name: &str) {
+        if let Some(editor) = self.named.get(name) {
+            overlay.named.insert(name.to_owned(), editor.clone());
+        }
+    }
+
+    fn record_editor(&mut self, overlay: &Self, name: &str) {
+        if let Some(editor) =
+            overlay.named.get(name).filter(|editor| editor.used)
+        {
+            self.named.insert(name.to_owned(), editor.clone());
+        }
+    }
+
+    fn used_children(&self) -> impl Iterator<Item = (&str, MountToken)> {
+        self.named
+            .iter()
+            .filter(|(_, seal)| seal.used)
+            .map(|(name, seal)| (name.as_str(), seal.token))
+    }
+
+    fn used_token(&self) -> Option<MountToken> {
+        self.base.used.then_some(self.base.token)
+    }
+
+    fn with_scoped_buttons(
+        &mut self,
+        lua: &Lua,
+        value: Value,
+        depth: usize,
+        scope: Option<(&str, &str)>,
+        lower_button: &mut impl FnMut(
+            &Table,
+            Option<(&str, &str)>,
+        ) -> mlua::Result<Option<Value>>,
+    ) -> mlua::Result<Value> {
+        if depth > 40 || self.remaining == 0 {
+            return Err(Error::runtime(
+                "composer plan exceeds its structural limit",
+            ));
+        }
+        self.remaining -= 1;
+        match value {
+            Value::UserData(received) => {
+                if scope.is_some() {
+                    return Err(Error::runtime(
+                        "a virtual row cannot mount a native child",
+                    ));
+                }
+                let pointer = received.to_pointer();
+                let (key, seal) = if pointer == self.base.seal.to_pointer() {
+                    ("base", &mut self.base)
+                } else {
+                    self.named
+                        .iter_mut()
+                        .find(|(_, mount)| mount.seal.to_pointer() == pointer)
+                        .map(|(key, mount)| (key.as_str(), mount))
+                        .ok_or_else(|| {
+                            Error::runtime(
+                                "invalid or expired composer mount token",
+                            )
+                        })?
+                };
+                if seal.used {
+                    return Err(Error::runtime(format!(
+                        "composer mount was used twice: {key}"
+                    )));
+                }
+                seal.used = true;
+                lua.to_value(&Node::Mount {
+                    key: NodeKey(key.to_owned()),
+                    token: seal.token,
+                })
+            }
+            Value::Table(table) => {
+                if matches!(table.raw_get::<Value>("piece")?, Value::String(piece) if piece == "mount")
+                {
+                    return Err(Error::runtime(
+                        "composer mount must use the supplied base",
+                    ));
+                }
+                if let Some(button) = lower_button(&table, scope)? {
+                    return Ok(button);
+                }
+                if matches!(table.raw_get::<Value>("piece")?, Value::String(piece) if piece == "virtual_list")
+                {
+                    if scope.is_some() {
+                        return Err(Error::runtime(
+                            "virtual lists cannot be nested in rows",
+                        ));
+                    }
+                    let list_key: String = table.raw_get("key")?;
+                    let list: Table = table.raw_get("list")?;
+                    let rows: Table = list.raw_get("rows")?;
+                    if rows.raw_len() > heiko_ui_client::plan::MAX_VIRTUAL_ROWS
+                        || rows.clone().pairs::<Value, Value>().count()
+                            != rows.raw_len()
+                    {
+                        return Err(Error::runtime(
+                            "virtual rows must be a bounded array",
+                        ));
+                    }
+                    let lowered = lua.create_table()?;
+                    lowered.set_metatable(Some(lua.array_metatable()))?;
+                    for (index, row) in
+                        rows.sequence_values::<Table>().enumerate()
+                    {
+                        let row = row?;
+                        let row_id: String = row.raw_get("id")?;
+                        let row = self.with_scoped_buttons(
+                            lua,
+                            Value::Table(row),
+                            depth + 3,
+                            Some((&list_key, &row_id)),
+                            lower_button,
+                        )?;
+                        lowered.raw_set(index + 1, row)?;
+                    }
+                    let list = replace_table_field(
+                        lua,
+                        &list,
+                        "rows",
+                        Value::Table(lowered),
+                    )?;
+                    let table = replace_table_field(
+                        lua,
+                        &table,
+                        "list",
+                        Value::Table(list),
+                    )?;
+                    return Ok(Value::Table(table));
+                }
+                let replacement = lua.create_table()?;
+                if table
+                    .metatable()
+                    .is_some_and(|meta| meta == lua.array_metatable())
+                {
+                    replacement.set_metatable(Some(lua.array_metatable()))?;
+                }
+                for pair in table.pairs::<Value, Value>() {
+                    let (key, child) = pair?;
+                    replacement.raw_set(
+                        key,
+                        self.with_scoped_buttons(
+                            lua,
+                            child,
+                            depth + 1,
+                            scope,
+                            lower_button,
+                        )?,
+                    )?;
+                }
+                Ok(Value::Table(replacement))
+            }
+            value => Ok(value),
+        }
+    }
+}
+
+fn replace_table_field(
+    lua: &Lua,
+    table: &Table,
+    field: &str,
+    replacement: Value,
+) -> mlua::Result<Table> {
+    let copy = lua.create_table()?;
+    for pair in table.clone().pairs::<Value, Value>() {
+        let (key, value) = pair?;
+        let value = if matches!(&key, Value::String(name) if name == field) {
+            replacement.clone()
+        } else {
+            value
+        };
+        copy.raw_set(key, value)?;
+    }
+    Ok(copy)
+}
+
+fn discard_disabled<T>(
+    plan: &Plan,
+    bindings: &mut BTreeMap<BindingRef, LocalControl>,
+    targets: &mut BTreeMap<LocalControl, T>,
+) {
+    for binding in plan.disabled_bindings() {
+        if let Some(local) = bindings.remove(&binding) {
+            targets.remove(&local);
+        }
+    }
+}
+
+const MAX_VALUE_DEPTH: usize = 40;
+const MAX_VALUE_ITEMS: usize = 8192;
+const MAX_VALUE_BYTES: usize = 128 * 1024;
+
+#[derive(Default)]
+struct Budget {
+    items: usize,
+    bytes: usize,
+}
+
+impl Budget {
+    fn entry(&mut self, depth: usize) -> mlua::Result<()> {
+        if depth > MAX_VALUE_DEPTH || self.items == MAX_VALUE_ITEMS {
+            return Err(Error::runtime(
+                "client data exceeds its depth or item limit",
+            ));
+        }
+        self.items += 1;
+        Ok(())
+    }
+
+    fn text(&mut self, length: usize) -> mlua::Result<()> {
+        if length > MAX_VALUE_BYTES - self.bytes {
+            return Err(Error::runtime("client data exceeds its byte limit"));
+        }
+        self.bytes += length;
+        Ok(())
+    }
+
+    fn lua_value(&mut self, value: &Value, depth: usize) -> mlua::Result<()> {
+        self.entry(depth)?;
+        match value {
+            Value::Nil
+            | Value::Boolean(_)
+            | Value::Integer(_)
+            | Value::LightUserData(_) => Ok(()),
+            Value::Number(number) if number.is_finite() => Ok(()),
+            Value::String(text) => self.text(text.as_bytes().len()),
+            Value::Table(table) => {
+                let sequence = table.raw_len();
+                let mut items = 0;
+                for pair in table.pairs::<Value, Value>() {
+                    let (key, child) = pair?;
+                    items += 1;
+                    match key {
+                        Value::Integer(index)
+                            if index > 0 && (index as usize) <= sequence => {}
+                        Value::String(text) if sequence == 0 => {
+                            self.text(text.as_bytes().len())?
+                        }
+                        _ => {
+                            return Err(Error::runtime(
+                                "client data requires string map keys or a dense array",
+                            ));
+                        }
+                    }
+                    self.lua_value(&child, depth + 1)?;
+                }
+                if sequence != 0 && sequence != items {
+                    return Err(Error::runtime(
+                        "client data requires a dense array",
+                    ));
+                }
+                Ok(())
+            }
+            _ => Err(Error::runtime(
+                "client data must contain only plain values",
+            )),
+        }
+    }
+
+    fn json_value(&mut self, value: &Data, depth: usize) -> mlua::Result<()> {
+        self.entry(depth)?;
+        match value {
+            Data::Array(items) => {
+                for item in items {
+                    self.json_value(item, depth + 1)?;
+                }
+            }
+            Data::Object(items) => {
+                for (key, item) in items {
+                    self.text(key.len())?;
+                    self.json_value(item, depth + 1)?;
+                }
+            }
+            Data::String(text) => self.text(text.len())?,
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn list<T: serde::de::DeserializeOwned>(
+    lua: &Lua,
+    value: Value,
+    max: usize,
+) -> mlua::Result<Vec<T>> {
+    match value {
+        Value::Nil => Ok(Vec::new()),
+        Value::Table(table) if table.is_empty() => Ok(Vec::new()),
+        Value::Table(table) => {
+            let values: Vec<T> = decode_output(lua, Value::Table(table))?;
+            if values.len() > max {
+                return Err(Error::runtime(format!(
+                    "expected an array with at most {max} entries"
+                )));
+            }
+            Ok(values)
+        }
+        _ => Err(Error::runtime(format!(
+            "expected an array with at most {max} entries"
+        ))),
+    }
+}
+
+fn output(lua: &Lua, value: Value) -> mlua::Result<Data> {
+    decode_output(lua, value)
+}
+
+fn decode_output<T: serde::de::DeserializeOwned>(
+    lua: &Lua,
+    value: Value,
+) -> mlua::Result<T> {
+    Budget::default().lua_value(&value, 1)?;
+    lua.from_value(value)
+}
+
+fn snapshot(lua: &Lua, value: &Data) -> mlua::Result<Value> {
+    fn freeze(value: &Value) -> mlua::Result<()> {
+        if let Value::Table(table) = value {
+            for pair in table.pairs::<Value, Value>() {
+                freeze(&pair?.1)?;
+            }
+            table.set_readonly(true);
+        }
+        Ok(())
+    }
+    Budget::default().json_value(value, 1)?;
+    let value = lua.to_value(value)?;
+    freeze(&value)?;
+    Ok(value)
 }
 
 #[cfg(test)]

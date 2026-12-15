@@ -10,8 +10,15 @@ use crate::{
     ContractError,
     RecordId,
     Revision,
-    contract::{FieldType, GraphLinkKind, Query, QueryResult, unique_names},
-    read::{FieldValue, QueryKey},
+    contract::{
+        FieldType,
+        FieldValue,
+        GraphLinkKind,
+        Query,
+        QueryKey,
+        QueryResult,
+        unique_names,
+    },
 };
 
 #[derive(

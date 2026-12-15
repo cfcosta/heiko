@@ -12,8 +12,8 @@ use crate::{
     RecordId,
     RecordRef,
     binding::{Handle, Owner, Registry},
+    contract::QueryScope,
     operation::OperationId,
-    read::QueryScope,
     resolve::PublicPin,
     route::Route,
 };

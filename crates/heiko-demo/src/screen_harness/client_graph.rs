@@ -12,7 +12,7 @@ use heiko_ui_client::{
     PackageId,
     RecordId,
     Revision,
-    contract::{GraphLinkKind, ServiceContract},
+    contract::{FieldValue, GraphLinkKind, ServiceContract},
     graph::{
         GraphRecord,
         GraphResult,
@@ -21,7 +21,6 @@ use heiko_ui_client::{
         shared::{Access, Published},
     },
     imports::ServiceImport,
-    read::FieldValue,
     resolve::{PublishedService, Resolution, resolve},
 };
 use heiko_ui_plugin::{PluginValue, ProjectId};

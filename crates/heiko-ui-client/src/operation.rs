@@ -466,9 +466,8 @@ mod tests {
     use super::*;
     use crate::{
         RecordId,
-        contract::ServiceContract,
+        contract::{QueryScope, ServiceContract},
         imports::ServiceImport,
-        read::QueryScope,
         resolve::{PublishedService, Resolution, resolve},
     };
 

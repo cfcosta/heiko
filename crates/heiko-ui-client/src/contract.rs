@@ -9,7 +9,7 @@ use std::{
 use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::Value;
 
-use crate::{ContractError, RecordId, decode_json, read::FieldValue};
+use crate::{ContractError, PackageId, RecordId, Revision, decode_json};
 
 mod arguments;
 
@@ -19,6 +19,105 @@ pub use arguments::{
     MAX_SERVER_NAMES,
     valid_server_name,
 };
+
+/// A read is shared only by consumers with the same authorization and scope.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(deny_unknown_fields)]
+pub struct QueryScope {
+    #[n(0)]
+    pub host: String,
+    #[n(1)]
+    pub principal: String,
+    #[n(2)]
+    pub provider: PackageId,
+    #[n(3)]
+    pub service: String,
+    #[n(4)]
+    pub project: String,
+    #[n(5)]
+    pub version: NonZeroU32,
+    #[n(6)]
+    pub query: String,
+    #[n(7)]
+    pub arguments: BTreeMap<String, FieldValue>,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(deny_unknown_fields)]
+pub struct Cursor {
+    #[n(0)]
+    pub scope: QueryScope,
+    #[n(1)]
+    pub snapshot: Revision,
+    #[n(2)]
+    pub token: String,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(deny_unknown_fields)]
+pub struct QueryKey {
+    #[n(0)]
+    pub scope: QueryScope,
+    #[n(1)]
+    pub cursor: Option<Cursor>,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(untagged)]
+pub enum FieldValue {
+    #[n(0)]
+    Boolean(#[n(0)] bool),
+    #[n(1)]
+    String(#[n(0)] String),
+}
 
 pub const MAX_QUERY_LIMIT: u32 = 1000;
 const MAX_QUERY_FILTER_BYTES: usize = 16 * 1024;

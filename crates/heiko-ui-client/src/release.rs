@@ -1,7 +1,5 @@
 //! Public release metadata travels independently of executable client bytes.
 
-pub mod chunks;
-
 use std::{
     collections::{BTreeMap, BTreeSet},
     num::NonZeroU64,

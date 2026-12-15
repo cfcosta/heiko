@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     RecordId,
+    contract::{FieldValue, QueryKey, QueryScope},
     graph::GraphResult,
-    read::{FieldValue, QueryKey, QueryScope},
     resolve::PublicPin,
 };
 

@@ -1,4 +1,4 @@
-local heiko = { ui = {}, api = 1, services = __heiko_services }
+local heiko = { ui = {}, api = 1 }
 
 -- Machines copy the initial snapshot before invoking a transition.
 local function copy(value)
@@ -19,8 +19,6 @@ local function copy(value)
 end
 
 install_pure(heiko, array, copy)
-heiko.ui.local_event = __heiko_local_event
-heiko.ui.submit = __heiko_submit
 local function declaration(point, spec, fields)
 	local descriptor = { point = point }
 	for key, value in pairs(spec) do
@@ -157,11 +155,7 @@ function heiko.ui.button(label, binding, key)
 	if kind ~= "userdata" and kind ~= "table" then
 		error("ui.button needs a native action binding or dispatch table", 2)
 	end
-	local button = { piece = "button", label = tostring(label), binding = binding, key = key }
-	if __heiko_button_source ~= nil then
-		__heiko_button_source(button)
-	end
-	return button
+	return { piece = "button", label = tostring(label), binding = binding, key = key }
 end
 
 table.freeze(heiko.ui)

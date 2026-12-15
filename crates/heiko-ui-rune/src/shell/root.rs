@@ -9,12 +9,7 @@ use std::{
     },
 };
 
-use heiko_ui_client::{
-    ApiVersion,
-    ClientContribution,
-    points::{Availability, Contribution, Point, Registry},
-    release::Notice,
-};
+use heiko_ui_client::{ApiVersion, ClientContribution, release::Notice};
 use heiko_ui_client_luau::{
     Cancellation,
     Program,
@@ -115,15 +110,17 @@ impl Catalog {
                 message: "duplicate window root".to_owned(),
             });
         }
-        Registry::new(vec![Contribution {
-            id: id.clone(),
-            point: Point::Root,
-            availability: Availability::Ready,
-        }])
-        .map_err(|error| Error::Invalid {
-            root: id.clone(),
-            message: format!("{error:?}"),
-        })?;
+        if [id.package.as_str(), id.contribution.as_str()]
+            .into_iter()
+            .any(|text| {
+                text.trim().is_empty() || text.chars().any(char::is_control)
+            })
+        {
+            return Err(Error::Invalid {
+                root: id,
+                message: "invalid root identity".to_owned(),
+            });
+        }
         self.roots.push(Entry { id, factory });
         Ok(())
     }
