@@ -10,12 +10,12 @@ use heiko_ui_plugin::{
     tree::draft_key,
     wire_dto::{
         agents::{
+            self as dto_agents,
             AgentData,
             OverviewData,
             PLUGIN as AGENTS_PLUGIN,
             ScheduledData,
             StatusData,
-            StoredSettings as AgentStoredSettings,
             TriggerData,
             TriggerKindData,
             VersionData,
@@ -45,100 +45,40 @@ use crate::{
     shell::luau_root::{
         canonical_digest as digest,
         display_capped as display,
-        plugin_helpers::{
-            agent_status_label,
-            agent_trigger_kind_label,
-            agent_trigger_label,
-            agent_used_share,
-            catalog_plugin_data_raw,
-            catalog_settings_in,
-            catalog_settings_or_default,
-            find_agent_project,
-            local_ui_get,
-            local_ui_get_or_default,
-            local_ui_get_raw,
-            plugin_input_text,
-            plugin_scope_denied,
-            project_agent_name,
-            read_overview,
-        },
+        plugin_helpers as ph,
     },
 };
 
 // ---------------------------------------------------------------------------
-// Shared constants & small helpers (no heiko-ui-client dependency)
+// Shared constants & helpers
 // ---------------------------------------------------------------------------
 
-const AGENTS_OVERVIEW_PAGE: &str = "agents";
-const AGENTS_SETTINGS_PAGE: &str = "settings";
-const SECTION_PARAM: &str = "section";
-const WAKES_SECTION: &str = "wakes";
-const ALLOWANCE_BARS: u32 = 12;
-const MAX_AGENTS: usize = 64;
-const MAX_NOTICES: usize = 32;
-const MAX_CHOICES: usize = 8;
-const MAX_EVENT_CARDS: usize = 8;
-const MAX_EVENTS_PER_CARD: usize = 16;
-const MAX_VERSIONS: usize = 16;
-const MAX_DATA_PREVIEW_BYTES: usize = 200;
-const MAX_DIAGNOSTIC_BYTES: usize = 240;
-const MAX_TRIGGERS: usize = 32;
-const MAX_SCHEDULED: usize = 32;
-const DEFAULT_PREVIEW_LIMIT: usize = 4;
-const PANEL_ROOM: usize = 22;
-const PAGE_ROOM: usize = 96;
-
+pub(crate) const AGENTS_OVERVIEW_PAGE: &str = "agents";
+pub(crate) const AGENTS_SETTINGS_PAGE: &str = "settings";
+pub(crate) const SECTION_PARAM: &str = "section";
+pub(crate) const WAKES_SECTION: &str = "wakes";
 pub(crate) const NOTICE_UI_NAMESPACE: &str = "heiko-agents-notices";
-const NOTICE_STATE_PREFIX: &str = "notice_state:";
-
 pub(crate) const WAKES_UI_NAMESPACE: &str = "heiko-agents-wakes";
-const CONFIRM_PREFIX: &str = "confirm:";
-const PENDING_ITEM_PREFIX: &str = "pending_item:";
-
 pub(crate) const PLUGIN_DETAILS_UI_NAMESPACE: &str = "heiko-luau-plugins-ui";
 pub(crate) const PLUGIN_DETAILS_EXPANDED_KEY: &str = "expanded_tests";
-const LUAU_PLUGINS_MANAGER: &str = "heiko-luau-plugins";
-const LUAU_PLUGINS_PAGE: &str = "luau-plugins";
-const REPO_LABEL: &str = "heiko-plugins";
-const PACKAGE_ID_PARAM: &str = "package_id";
-const MAX_PACKAGES: usize = 64;
-const MAX_TESTS: usize = 128;
-const MAX_ITEMS: usize = 32;
-
+pub(crate) const LUAU_PLUGINS_MANAGER: &str = "heiko-luau-plugins";
+pub(crate) const LUAU_PLUGINS_PAGE: &str = "luau-plugins";
+pub(crate) const PACKAGE_ID_PARAM: &str = "package_id";
 pub(crate) const MCP_PLUGIN: &str = "heiko-mcp";
-const MCP_SERVERS_PAGE: &str = "servers";
-const MCP_EDITOR_STATE_PREFIX: &str = "client-mcp-editor.";
-const MCP_NAME_INPUT_PREFIX: &str = "client-mcp-name.";
-const MCP_ENTRY_INPUT_PREFIX: &str = "client-mcp-entry.";
-const MCP_ENTRY_SLOT: &str = "native/mcp-editor-entry";
-const MCP_PENDING_REMOVAL_KEY: &str = "client-mcp-actions-removing";
-const MAX_EDITABLE_SERVERS: usize = 64;
-const MAX_MCP_SERVERS: usize = 128;
-const MAX_MCP_PENDING: usize = 32;
-const MAX_MCP_CARDS: usize = 64;
-const MAX_MCP_PAIRS: usize = 16;
-const MAX_MCP_PREVIEW_BYTES: usize = 1024;
-const MAX_MCP_PAIR_VALUE_BYTES: usize = 160;
-const MAX_MCP_ENTRY_PREVIEW_BYTES: usize = 240;
-const MAX_SERVER_NAME_BYTES: usize = 64;
-const NEEDS_AUTH: &str = "needs-auth";
-
+pub(crate) const MCP_SERVERS_PAGE: &str = "servers";
 pub(crate) const DIRENV_PLUGIN: &str = "heiko-direnv";
-const DIRENV_SETTINGS_PAGE: &str = "settings";
+pub(crate) const DIRENV_SETTINGS_PAGE: &str = "settings";
 pub(crate) const DIRENV_UI_NAMESPACE: &str = "heiko-direnv-contributions";
-const DIRENV_ACTIVE_REVIEW_KEY: &str = "active_review";
-const DIRENV_DECIDED_PREFIX: &str = "decided:";
-const MAX_DIRENV_REPOS: usize = 64;
-const MAX_INBOX_PENDING: usize = 32;
-const MAX_MENU_REPOS: usize = 32;
-const MAX_OUTPUT_PREVIEW_BYTES: usize = 400;
+pub(crate) const DIRENV_ACTIVE_REVIEW_KEY: &str = "active_review";
 
-const DEFAULT_EFFORT: &str = "low";
-const EFFORTS: [&str; 3] = ["low", "medium", "high"];
-const CAPS: [u64; 5] = [250_000, 500_000, 1_000_000, 2_000_000, 5_000_000];
-const WINDOWS: [(u64, &str); 4] =
+pub(crate) const EFFORTS: [&str; 3] = ["low", "medium", "high"];
+pub(crate) const CAPS: [u64; 5] =
+    [250_000, 500_000, 1_000_000, 2_000_000, 5_000_000];
+pub(crate) const WINDOWS: [(u64, &str); 4] =
     [(10, "10 s"), (30, "30 s"), (60, "1 min"), (300, "5 min")];
 
+const ALLOWANCE_BARS: u32 = 12;
+const NEEDS_AUTH: &str = "needs-auth";
 const EVENT_KINDS: [&str; 9] = [
     "schedule",
     "command",
@@ -154,63 +94,46 @@ const EVENT_KINDS: [&str; 9] = [
 /// Inserts direct-bridge state keys for Agents, MCP, Direnv, and Plugin
 /// Details into `window.state`.
 pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
-    let (
-        agents_overview,
-        notices_capture,
-        agent_panel,
-        agent_wakes,
-        agent_settings,
-        mcp_editor,
-        mcp_actions,
-        mcp_contributions,
-        direnv_settings,
-        direnv_contributions,
-    ) = state.with_workspace(|workspace| {
-        let selected = workspace.selected_client_run();
+    let (entries, notices_capture) = state.with_workspace(|ws| {
+        let selected = ws.selected_client_run();
         (
-            capture_agents_overview(workspace),
-            capture_agents_notices_workspace(state, workspace),
-            capture_agent_panel(workspace),
-            capture_agent_wakes(state, workspace),
-            capture_agent_settings(workspace),
-            capture_mcp_editor(state, workspace),
-            capture_mcp_actions(state, workspace),
-            capture_mcp_contributions(state, workspace, &selected),
-            capture_direnv_settings(workspace),
-            capture_direnv_contributions(state, workspace),
+            [
+                ("agents_overview", capture_agents_overview(ws)),
+                ("agent_panel", capture_agent_panel(ws)),
+                ("agent_wakes", capture_agent_wakes(state, ws)),
+                ("agent_settings", capture_agent_settings(ws)),
+                ("mcp_editor", capture_mcp_editor(state, ws)),
+                ("mcp_actions", capture_mcp_actions(state, ws)),
+                (
+                    "mcp_contributions",
+                    capture_mcp_contributions(state, ws, &selected),
+                ),
+                ("direnv_settings", capture_direnv_settings(ws)),
+                (
+                    "direnv_contributions",
+                    capture_direnv_contributions(state, ws),
+                ),
+            ],
+            capture_agents_notices_workspace(state, ws),
         )
     });
 
     let agents_notices =
-        notices_capture.map(|(surface, agent_filter, overview, notices)| {
-            let waiting_count = provider_waiting_count(
-                state,
-                &overview,
-                agent_filter.as_deref(),
-            );
-            let revision = digest((surface, waiting_count, &notices));
+        notices_capture.map(|(surface, filter, overview, notices)| {
+            let waiting_count =
+                provider_waiting_count(state, &overview, filter.as_deref());
             json!({
-                "revision": revision,
+                "revision": digest((surface, waiting_count, &notices)),
                 "surface": surface,
                 "waiting_count": waiting_count,
                 "notices": notices,
             })
         });
-    let plugin_details = capture_plugin_details(state);
 
-    for (key, value) in [
-        ("agents_overview", agents_overview),
+    for (key, value) in entries.into_iter().chain([
         ("agents_notices", agents_notices),
-        ("agent_panel", agent_panel),
-        ("agent_wakes", agent_wakes),
-        ("agent_settings", agent_settings),
-        ("plugin_details", plugin_details),
-        ("mcp_editor", mcp_editor),
-        ("mcp_actions", mcp_actions),
-        ("mcp_contributions", mcp_contributions),
-        ("direnv_settings", direnv_settings),
-        ("direnv_contributions", direnv_contributions),
-    ] {
+        ("plugin_details", capture_plugin_details(state)),
+    ]) {
         if let Some(val) = value {
             map.insert(key.to_owned(), strip_null_fields(val));
         }
@@ -232,19 +155,55 @@ fn strip_null_fields(value: Value) -> Value {
     }
 }
 
+pub(crate) fn plugin_route_params<'a>(
+    ws: &'a HeadlessWorkspace,
+    expected_plugin: &str,
+    expected_page: &str,
+) -> Option<&'a BTreeMap<String, String>> {
+    match ws.route() {
+        Route::Plugin {
+            plugin,
+            page,
+            params,
+        } if plugin == expected_plugin && page == expected_page => Some(params),
+        _ => None,
+    }
+}
+
+pub(crate) fn non_empty_param(
+    params: &BTreeMap<String, String>,
+    key: &str,
+) -> Option<String> {
+    params.get(key).filter(|v| !v.is_empty()).cloned()
+}
+
+fn json_str<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value.get(key).and_then(Value::as_str)
+}
+
+fn json_bool(value: &Value, key: &str) -> bool {
+    value.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn json_arr<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+}
+
 pub(crate) fn valid_server_name(name: &str) -> bool {
     !name.is_empty()
-        && name.len() <= MAX_SERVER_NAME_BYTES
-        && name.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
-        })
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
 }
 
 pub(crate) fn is_valid_entry_hash(hash: &str) -> bool {
     hash.len() == 64
-        && hash
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Pure-Rust SHA-256 hex digest matching `heiko-mcp`'s `entry_hash(entry)`.
@@ -252,91 +211,54 @@ pub(crate) fn mcp_entry_hash(entry: &Value) -> String {
     sha256_hex(entry.to_string().as_bytes())
 }
 
+#[rustfmt::skip]
 fn sha256_hex(data: &[u8]) -> String {
     const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1,
-        0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3,
-        0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
-        0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147,
-        0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
-        0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
-        0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
-        0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+        0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+        0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+        0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+        0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+        0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+        0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
     ];
     let mut h: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c,
-        0x1f83d9ab, 0x5be0cd19,
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
     ];
-
-    let bit_len = (data.len() as u64).wrapping_mul(8);
     let mut msg = Vec::with_capacity(data.len() + 72);
     msg.extend_from_slice(data);
     msg.push(0x80);
-    while msg.len() % 64 != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bit_len.to_be_bytes());
-
-    for chunk in msg.chunks_exact(64) {
+    msg.resize(msg.len() + (56usize.wrapping_sub(msg.len()) & 63), 0);
+    msg.extend_from_slice(&((data.len() as u64).wrapping_mul(8)).to_be_bytes());
+    for chunk in msg.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes([
-                chunk[i * 4],
-                chunk[i * 4 + 1],
-                chunk[i * 4 + 2],
-                chunk[i * 4 + 3],
-            ]);
+        for (i, &b) in chunk.as_chunks::<4>().0.iter().enumerate() {
+            w[i] = u32::from_be_bytes(b);
         }
         for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7)
-                ^ w[i - 15].rotate_right(18)
-                ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17)
-                ^ w[i - 2].rotate_right(19)
-                ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
         }
         let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
         for i in 0..64 {
-            let s1 =
-                e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ ((!e) & g);
-            let t1 = hh
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(K[i])
-                .wrapping_add(w[i]);
-            let s0 =
-                a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let t2 = s0.wrapping_add(maj);
-
-            hh = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(t1);
-            d = c;
-            c = b;
-            b = a;
-            a = t1.wrapping_add(t2);
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let t1 = hh.wrapping_add(s1).wrapping_add((e & f) ^ ((!e) & g)).wrapping_add(K[i]).wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let t2 = s0.wrapping_add((a & b) ^ (a & c) ^ (b & c));
+            (hh, g, f, e, d, c, b, a) = (g, f, e, d.wrapping_add(t1), c, b, a, t1.wrapping_add(t2));
         }
         for (slot, delta) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
             *slot = slot.wrapping_add(delta);
         }
     }
-
-    let mut out = String::with_capacity(64);
-    for word in h {
+    h.into_iter().fold(String::with_capacity(64), |mut out, word| {
         use std::fmt::Write as _;
         let _ = write!(out, "{word:08x}");
-    }
-    out
+        out
+    })
 }
 
 pub(crate) fn answer_input_id(agent: &str, notice_id: &str) -> String {
@@ -361,56 +283,53 @@ fn status_str(status: &StatusData) -> &'static str {
     }
 }
 
+fn allowance_meter(used_today: u64, cap_today: u64) -> (String, u32) {
+    let share = ph::agent_used_share(used_today, cap_today);
+    let lit = (share * ALLOWANCE_BARS as f32).round() as u32;
+    (
+        format!("{:.0}%", share * 100.0),
+        if share > 0.0 { lit.max(1) } else { 0 },
+    )
+}
+
+fn waits_on_you(agent: &AgentData, skip_blank_ids: bool) -> usize {
+    let state_wait =
+        matches!(agent.status, StatusData::AtCap | StatusData::Broken { .. });
+    let count = if skip_blank_ids {
+        agent
+            .notices
+            .iter()
+            .filter(|n| !n.id.trim().is_empty())
+            .count()
+    } else {
+        agent.notices.len()
+    };
+    count + usize::from(state_wait)
+}
+
 fn events_label(count: usize) -> String {
-    match count {
-        0 => "no events".to_owned(),
-        n => heiko_ui_data::format::counted(n, "event"),
+    if count == 0 {
+        "no events".to_owned()
+    } else {
+        heiko_ui_data::format::counted(count, "event")
     }
 }
 
-fn waits_on_you_overview(agent: &AgentData) -> usize {
-    let state_wait =
-        matches!(agent.status, StatusData::AtCap | StatusData::Broken { .. });
-    agent.notices.len() + usize::from(state_wait)
-}
-
-fn waits_on_you_panel(agent: &AgentData) -> usize {
-    let state_wait =
-        matches!(agent.status, StatusData::AtCap | StatusData::Broken { .. });
-    let notice_count = agent
-        .notices
-        .iter()
-        .filter(|notice| !notice.id.trim().is_empty())
-        .count();
-    notice_count + usize::from(state_wait)
-}
-
-fn next_wake(agent: &AgentData) -> Option<i64> {
-    agent
-        .triggers
-        .iter()
-        .filter_map(|trigger| trigger.next)
-        .chain(agent.scheduled.iter().map(|scheduled| scheduled.next))
-        .min()
-}
-
 pub(crate) fn live_chat_run(
-    workspace: &HeadlessWorkspace,
+    ws: &HeadlessWorkspace,
     project_id: Option<&str>,
     chat: Option<&str>,
 ) -> Option<String> {
     let project_id = project_id?;
     let chat = chat.map(str::trim).filter(|id| !id.is_empty())?;
     let run_id = RunId(chat.into());
-    if workspace.synced.closed.contains(&run_id) {
-        return None;
-    }
-    if workspace
-        .synced
-        .runs
-        .iter()
-        .find(|run| run.id == run_id)
-        .is_some_and(|run| run.project.as_str() != project_id)
+    if ws.synced.closed.contains(&run_id)
+        || ws
+            .synced
+            .runs
+            .iter()
+            .find(|r| r.id == run_id)
+            .is_some_and(|r| r.project.as_str() != project_id)
     {
         return None;
     }
@@ -421,39 +340,30 @@ pub(crate) fn live_chat_run(
 // 1. agents_overview
 // ---------------------------------------------------------------------------
 
-fn is_overview_route(route: &Route) -> bool {
-    matches!(
-        route,
-        Route::Plugin { plugin, page, params }
-            if plugin == AGENTS_PLUGIN
-                && page == AGENTS_OVERVIEW_PAGE
-                && !params.contains_key(SECTION_PARAM)
-    )
+pub(crate) fn is_overview_route(ws: &HeadlessWorkspace) -> bool {
+    plugin_route_params(ws, AGENTS_PLUGIN, AGENTS_OVERVIEW_PAGE)
+        .is_some_and(|p| !p.contains_key(SECTION_PARAM))
 }
 
-fn capture_agents_overview(workspace: &HeadlessWorkspace) -> Option<Value> {
-    if !is_overview_route(workspace.route()) {
+fn capture_agents_overview(ws: &HeadlessWorkspace) -> Option<Value> {
+    if !is_overview_route(ws) {
         return None;
     }
-    let overview = read_overview(workspace).unwrap_or_default();
-    let mut rows = Vec::with_capacity(overview.agents.len().min(MAX_AGENTS));
+    let overview = ph::read_overview(ws).unwrap_or_default();
+    let mut rows = Vec::with_capacity(overview.agents.len().min(64));
     let mut seen_ids = BTreeSet::new();
     let mut waits = 0usize;
 
-    for agent in overview.agents.iter().take(MAX_AGENTS) {
+    for agent in overview.agents.iter().take(64) {
         if agent.name.trim().is_empty() {
             continue;
         }
-        let project_id = find_agent_project(workspace, &agent.name);
-        let chat_run_id = live_chat_run(
-            workspace,
-            project_id.as_deref(),
-            agent.chat.as_deref(),
-        );
-        let has_chat = project_id.is_some() && chat_run_id.is_some();
+        let project_id = ph::find_agent_project(ws, &agent.name);
+        let chat_run_id =
+            live_chat_run(ws, project_id.as_deref(), agent.chat.as_deref());
         let status = status_str(&agent.status);
         let can_allow_more = status == "at_cap";
-        waits = waits.saturating_add(waits_on_you_overview(agent));
+        waits = waits.saturating_add(waits_on_you(agent, false));
 
         let id = digest((project_id.as_deref(), agent.name.as_str()));
         if !seen_ids.insert(id.clone()) {
@@ -469,42 +379,36 @@ fn capture_agents_overview(workspace: &HeadlessWorkspace) -> Option<Value> {
             agent.cap_today,
             agent.queued,
         ));
-
-        let caption = match (&agent.status, next_wake(agent)) {
+        let next_wake = agent
+            .triggers
+            .iter()
+            .filter_map(|t| t.next)
+            .chain(agent.scheduled.iter().map(|s| s.next))
+            .min();
+        let caption = match (&agent.status, next_wake) {
             (StatusData::Working, _) => Some(events_label(agent.queued)),
             (StatusData::Paused | StatusData::AtCap, _) => {
                 Some(format!("{} waiting", events_label(agent.queued)))
             }
             (StatusData::Waiting, Some(_)) => Some("scheduled".to_owned()),
-            (StatusData::Waiting, None) | (StatusData::Broken { .. }, _) => {
-                None
-            }
+            _ => None,
         };
-
         let wakes: Vec<Value> = agent
             .triggers
             .iter()
             .take(8)
-            .map(|trigger| {
+            .map(|t| {
                 json!({
-                    "kind": agent_trigger_kind_label(&trigger.kind),
-                    "label": display(&agent_trigger_label(&trigger.kind), 120),
-                    "error": trigger.error.is_some(),
+                    "kind": ph::agent_trigger_kind_label(&t.kind),
+                    "label": display(&ph::agent_trigger_label(&t.kind), 120),
+                    "error": t.error.is_some(),
                 })
             })
             .collect();
-
-        let share = agent_used_share(agent.used_today, agent.cap_today);
-        let lit = (share * ALLOWANCE_BARS as f32).round() as u32;
-        let allowance_lit = if share > 0.0 { lit.max(1) } else { 0 };
-
-        let (last_line, last_at_ms) = match &agent.last {
-            Some(last) => (
-                Some(display(&last.line, 160)),
-                Some(last.at.saturating_mul(1000)),
-            ),
-            None => (None, None),
-        };
+        let (allowance_percent, allowance_lit) =
+            allowance_meter(agent.used_today, agent.cap_today);
+        let last_line = agent.last.as_ref().map(|l| display(&l.line, 160));
+        let last_at_ms = agent.last.as_ref().map(|l| l.at.saturating_mul(1000));
 
         rows.push(json!({
             "id": id,
@@ -512,27 +416,26 @@ fn capture_agents_overview(workspace: &HeadlessWorkspace) -> Option<Value> {
             "name": display(&agent.name, 80),
             "purpose": display(&agent.purpose, 240),
             "status": status,
-            "status_label": agent_status_label(&agent.status),
+            "status_label": ph::agent_status_label(&agent.status),
             "caption": caption,
             "sandbox_warning": agent.sandbox.as_deref().map(|w| display(w, 200)),
             "wakes": wakes,
             "last_line": last_line,
             "last_at_ms": last_at_ms,
-            "allowance_percent": format!("{:.0}%", share * 100.0),
+            "allowance_percent": allowance_percent,
             "allowance_lit": allowance_lit,
             "allowance_total": ALLOWANCE_BARS,
             "allowance_hot": can_allow_more,
             "project_id": project_id,
             "chat_run_id": chat_run_id,
-            "has_chat": has_chat,
+            "has_chat": project_id.is_some() && chat_run_id.is_some(),
             "can_allow_more": can_allow_more,
         }));
     }
 
     let total = rows.len();
-    let revision = digest((total, waits, &rows));
     Some(json!({
-        "revision": revision,
+        "revision": digest((total, waits, &rows)),
         "total": total,
         "waits": waits,
         "can_create": true,
@@ -546,20 +449,20 @@ fn capture_agents_overview(workspace: &HeadlessWorkspace) -> Option<Value> {
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct NoticeLocalState {
+pub(crate) struct NoticeLocalState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pending_request: Option<String>,
+    pub(crate) pending_request: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
+    pub(crate) error: Option<String>,
 }
 
-fn notice_state_key(agent: &str, notice_id: &str) -> String {
-    format!("{NOTICE_STATE_PREFIX}{agent}\u{1f}{notice_id}")
+pub(crate) fn notice_state_key(agent: &str, notice_id: &str) -> String {
+    format!("notice_state:{agent}\u{1f}{notice_id}")
 }
 
-fn read_notice_draft(
+pub(crate) fn read_notice_draft(
     state: &RuneShellState,
-    workspace: &HeadlessWorkspace,
+    ws: &HeadlessWorkspace,
     agent: &str,
     notice_id: &str,
 ) -> String {
@@ -568,59 +471,40 @@ fn read_notice_draft(
         return edit.text.clone();
     }
     let dkey = draft_key(&input_key);
-    if let Some(val) = local_ui_get_raw(state, AGENTS_PLUGIN, &dkey) {
-        return val.as_str().unwrap_or_default().to_owned();
-    }
-    workspace
-        .synced
-        .ui_state
-        .of(AGENTS_PLUGIN)
-        .get(&dkey)
+    ph::local_ui_get_raw(state, AGENTS_PLUGIN, &dkey)
+        .or_else(|| ws.synced.ui_state.of(AGENTS_PLUGIN).get(&dkey))
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned()
 }
 
 pub(crate) fn notice_surface_and_filter(
-    workspace: &HeadlessWorkspace,
+    ws: &HeadlessWorkspace,
     overview: &OverviewData,
 ) -> Option<(&'static str, Option<String>)> {
-    match workspace.route() {
-        Route::Plugin {
-            plugin,
-            page,
-            params,
-        } if plugin == AGENTS_PLUGIN
-            && page == AGENTS_OVERVIEW_PAGE
-            && !params.contains_key(SECTION_PARAM) =>
-        {
-            Some(("overview", None))
-        }
+    if is_overview_route(ws) {
+        return Some(("overview", None));
+    }
+    match ws.route() {
         Route::Inbox { done: false, .. } => {
-            let filter = workspace.active_project_id().and_then(|project| {
-                project_agent_name(workspace, project.as_str())
-            });
+            let filter = ws
+                .active_project_id()
+                .and_then(|p| ph::project_agent_name(ws, p.as_str()));
             Some(("inbox", filter))
         }
         Route::Run(run_id) => {
             let run_str = run_id.0.as_ref();
-            let by_chat = overview
+            overview
                 .agents
                 .iter()
-                .find(|agent| agent.chat.as_deref() == Some(run_str))
-                .map(|agent| agent.name.clone());
-            if let Some(agent_name) = by_chat {
-                return Some(("inspector", Some(agent_name)));
-            }
-            let project_agent = workspace
-                .synced
-                .runs
-                .iter()
-                .find(|run| run.id == *run_id)
-                .and_then(|run| {
-                    project_agent_name(workspace, run.project.as_str())
-                });
-            project_agent.map(|name| ("inspector", Some(name)))
+                .find(|a| a.chat.as_deref() == Some(run_str))
+                .map(|a| a.name.clone())
+                .or_else(|| {
+                    ws.synced.runs.iter().find(|r| r.id == *run_id).and_then(
+                        |r| ph::project_agent_name(ws, r.project.as_str()),
+                    )
+                })
+                .map(|n| ("inspector", Some(n)))
         }
         _ => None,
     }
@@ -631,55 +515,45 @@ fn provider_waiting_count(
     overview: &OverviewData,
     agent_filter: Option<&str>,
 ) -> usize {
-    let from_waiting_point: Option<usize> =
+    if let Some((_, waiting)) =
         plugins::contributions_by(state, points::WAITING, &AtApp)
             .into_iter()
             .find(|(owner, _)| *owner == AGENTS_PLUGIN)
-            .map(|(_, waiting)| {
-                waiting
-                    .groups
-                    .iter()
-                    .filter(|group| {
-                        agent_filter.is_none_or(|filter| group.name == filter)
-                    })
-                    .map(|group| group.items.len())
-                    .sum()
-            });
-    if let Some(count) = from_waiting_point {
-        return count;
+    {
+        return waiting
+            .groups
+            .iter()
+            .filter(|g| agent_filter.is_none_or(|f| g.name == f))
+            .map(|g| g.items.len())
+            .sum();
     }
     overview
         .agents
         .iter()
-        .filter(|agent| agent_filter.is_none_or(|filter| agent.name == filter))
-        .map(|agent| {
-            agent.notices.len()
-                + usize::from(matches!(agent.status, StatusData::AtCap))
+        .filter(|a| agent_filter.is_none_or(|f| a.name == f))
+        .map(|a| {
+            a.notices.len() + usize::from(matches!(a.status, StatusData::AtCap))
         })
         .sum()
 }
 
 fn capture_agents_notices_workspace(
     state: &RuneShellState,
-    workspace: &HeadlessWorkspace,
+    ws: &HeadlessWorkspace,
 ) -> Option<(&'static str, Option<String>, OverviewData, Vec<Value>)> {
-    let overview = read_overview(workspace)?;
-    let (surface, agent_filter) =
-        notice_surface_and_filter(workspace, &overview)?;
+    let overview = ph::read_overview(ws)?;
+    let (surface, agent_filter) = notice_surface_and_filter(ws, &overview)?;
     let mut seen = BTreeSet::new();
     let mut notices = Vec::new();
 
     for agent in &overview.agents {
-        if agent.name.trim().is_empty() {
-            continue;
-        }
-        if let Some(filter) = agent_filter.as_deref()
-            && agent.name != filter
+        if agent.name.trim().is_empty()
+            || agent_filter.as_deref().is_some_and(|f| agent.name != f)
         {
             continue;
         }
         for notice in &agent.notices {
-            if notices.len() >= MAX_NOTICES {
+            if notices.len() >= 32 {
                 break;
             }
             if notice.id.trim().is_empty()
@@ -689,24 +563,22 @@ fn capture_agents_notices_workspace(
             }
             let (kind, choices) = match &notice.choices {
                 None => ("note", Vec::new()),
-                Some(choices) if !choices.is_empty() => (
-                    "choices",
-                    choices.iter().take(MAX_CHOICES).cloned().collect(),
-                ),
+                Some(c) if !c.is_empty() => {
+                    ("choices", c.iter().take(8).cloned().collect())
+                }
                 Some(_) => ("free_text", Vec::new()),
             };
-            let local: NoticeLocalState = local_ui_get_or_default(
+            let local: NoticeLocalState = ph::local_ui_get_or_default(
                 state,
                 NOTICE_UI_NAMESPACE,
                 &notice_state_key(&agent.name, &notice.id),
             );
             let pending = local.pending_request.is_some();
             let draft = if kind == "free_text" {
-                read_notice_draft(state, workspace, &agent.name, &notice.id)
+                read_notice_draft(state, ws, &agent.name, &notice.id)
             } else {
                 String::new()
             };
-            let input_key = answer_input_id(&agent.name, &notice.id);
             let text = display(&notice.text, 512);
             let at_ms = notice.at.saturating_mul(1000);
             let revision = digest((
@@ -730,7 +602,7 @@ fn capture_agents_notices_workspace(
                 "draft": draft,
                 "pending": pending,
                 "error": local.error,
-                "input_key": input_key,
+                "input_key": answer_input_id(&agent.name, &notice.id),
             }));
         }
     }
@@ -743,15 +615,11 @@ fn capture_agents_notices_workspace(
 // ---------------------------------------------------------------------------
 
 fn sanitize_panel_diagnostic(raw: &str) -> Option<String> {
-    let first_line =
-        raw.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let first_line = raw.lines().map(str::trim).find(|l| !l.is_empty())?;
     let cleaned: String =
         first_line.chars().filter(|ch| !ch.is_control()).collect();
     let trimmed = cleaned.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    Some(display(trimmed, MAX_DIAGNOSTIC_BYTES))
+    (!trimmed.is_empty()).then(|| display(trimmed, 240))
 }
 
 fn parse_event_card(text: &str) -> Option<Value> {
@@ -763,7 +631,7 @@ fn parse_event_card(text: &str) -> Option<Value> {
     let (count_str, span) = header.split_once(" · ")?;
     let count: usize = count_str.parse().ok()?;
     let mut parsed = 0usize;
-    let mut events = Vec::with_capacity(count.min(MAX_EVENTS_PER_CARD));
+    let mut events = Vec::with_capacity(count.min(16));
     while let Some(line) = lines.next() {
         let fields: Vec<&str> = line.strip_prefix("- ")?.split(" · ").collect();
         let [trigger, kind, id, time] = fields[..] else {
@@ -774,13 +642,13 @@ fn parse_event_card(text: &str) -> Option<Value> {
         }
         let data = lines.next()?.strip_prefix("  ")?;
         parsed += 1;
-        if events.len() < MAX_EVENTS_PER_CARD {
+        if events.len() < 16 {
             let data_preview = if data.is_empty() || data == "null" {
                 String::new()
             } else {
-                let single_line: String =
+                let single: String =
                     data.chars().filter(|ch| !ch.is_control()).collect();
-                display(single_line.trim(), MAX_DATA_PREVIEW_BYTES)
+                display(single.trim(), 200)
             };
             events.push(json!({
                 "kind": kind,
@@ -791,83 +659,71 @@ fn parse_event_card(text: &str) -> Option<Value> {
             }));
         }
     }
-    (parsed == count).then(|| {
-        json!({
-            "count": count,
-            "span": display(span, 64),
-            "events": events,
-        })
-    })
+    (parsed == count)
+        .then(|| json!({ "count": count, "span": display(span, 64), "events": events }))
 }
 
 fn project_versions(versions: &[VersionData]) -> Vec<Value> {
     versions
         .iter()
-        .take(MAX_VERSIONS)
-        .map(|version| {
-            let state = if version.live {
+        .take(16)
+        .map(|v| {
+            let state = if v.live {
                 "live"
-            } else if version.error.is_some() {
+            } else if v.error.is_some() {
                 "failed"
             } else {
                 "earlier"
             };
-            let passed_tests =
-                version.tests.iter().filter(|test| test.passed).count();
-            let total_tests = version.tests.len();
-            let commit_short: String = version.commit.chars().take(8).collect();
             json!({
-                "commit_short": commit_short,
-                "summary": display(&version.summary, 160),
+                "commit_short": v.commit.chars().take(8).collect::<String>(),
+                "summary": display(&v.summary, 160),
                 "state": state,
-                "passed_tests": passed_tests,
-                "total_tests": total_tests,
+                "passed_tests": v.tests.iter().filter(|t| t.passed).count(),
+                "total_tests": v.tests.len(),
             })
         })
         .collect()
 }
 
-fn project_latest_events(items: &[Item]) -> Vec<Value> {
-    let mut cards: Vec<Value> = items
+pub(crate) fn live_panel_run_and_agent(
+    ws: &HeadlessWorkspace,
+) -> Option<(&RunView, AgentData)> {
+    let Route::Run(run_id) = ws.route() else {
+        return None;
+    };
+    if ws.synced.closed.contains(run_id) {
+        return None;
+    }
+    let live_run = ws.synced.runs.iter().find(|r| r.id == *run_id)?;
+    let agent_name = ph::project_agent_name(ws, live_run.project.as_str())?;
+    let run_str = run_id.0.as_ref();
+    let agent = ph::read_overview(ws)?.agents.into_iter().find(|entry| {
+        entry.name == agent_name && entry.chat.as_deref() == Some(run_str)
+    })?;
+    Some((live_run, agent))
+}
+
+fn capture_agent_panel(ws: &HeadlessWorkspace) -> Option<Value> {
+    let (live_run, agent) = live_panel_run_and_agent(ws)?;
+    let run_str = live_run.id.0.as_ref();
+    let status = status_str(&agent.status);
+    let paused = status == "paused";
+    let (allowance_percent, allowance_lit) =
+        allowance_meter(agent.used_today, agent.cap_today);
+    let waits = waits_on_you(&agent, true);
+    let versions = project_versions(&agent.versions);
+    let mut latest_events: Vec<Value> = live_run
+        .items
         .iter()
         .filter_map(|item| match item {
             Item::User(body) => parse_event_card(body),
             _ => None,
         })
         .collect();
-    if cards.len() > MAX_EVENT_CARDS {
-        let drop_count = cards.len() - MAX_EVENT_CARDS;
-        cards.drain(..drop_count);
+    if latest_events.len() > 8 {
+        latest_events.drain(..latest_events.len() - 8);
     }
-    cards
-}
-
-fn capture_agent_panel(workspace: &HeadlessWorkspace) -> Option<Value> {
-    let Route::Run(run_id) = workspace.route() else {
-        return None;
-    };
-    if workspace.synced.closed.contains(run_id) {
-        return None;
-    }
-    let live_run =
-        workspace.synced.runs.iter().find(|run| run.id == *run_id)?;
-    let agent_name = project_agent_name(workspace, live_run.project.as_str())?;
-    let overview = read_overview(workspace)?;
-    let run_str = run_id.0.as_ref();
-    let agent = overview.agents.iter().find(|entry| {
-        entry.name == agent_name && entry.chat.as_deref() == Some(run_str)
-    })?;
-
-    let status = status_str(&agent.status);
-    let paused = status == "paused";
-    let at_cap = status == "at_cap";
-    let share = agent_used_share(agent.used_today, agent.cap_today);
-    let lit = (share * ALLOWANCE_BARS as f32).round() as u32;
-    let allowance_lit = if share > 0.0 { lit.max(1) } else { 0 };
-    let allowance_percent = format!("{:.0}%", share * 100.0);
-    let waits = waits_on_you_panel(agent);
-    let versions = project_versions(&agent.versions);
-    let latest_events = project_latest_events(&live_run.items);
     let sandbox_warning =
         agent.sandbox.as_deref().and_then(sanitize_panel_diagnostic);
     let broken_error = match &agent.status {
@@ -898,7 +754,7 @@ fn capture_agent_panel(workspace: &HeadlessWorkspace) -> Option<Value> {
         "run_id": run_str,
         "agent": agent.name,
         "status": status,
-        "status_label": agent_status_label(&agent.status),
+        "status_label": ph::agent_status_label(&agent.status),
         "model": model,
         "effort": effort,
         "queued": agent.queued,
@@ -908,7 +764,7 @@ fn capture_agent_panel(workspace: &HeadlessWorkspace) -> Option<Value> {
         "allowance_total": ALLOWANCE_BARS,
         "can_pause": !paused,
         "can_resume": paused,
-        "can_allow_more": at_cap,
+        "can_allow_more": status == "at_cap",
         "can_open_details": true,
         "versions": versions,
         "latest_events": latest_events,
@@ -922,74 +778,68 @@ fn capture_agent_panel(workspace: &HeadlessWorkspace) -> Option<Value> {
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct WakeConfirmState {
-    agent: String,
-    name: String,
-    revision: String,
+pub(crate) struct WakeConfirmState {
+    pub(crate) agent: String,
+    pub(crate) name: String,
+    pub(crate) revision: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct WakePendingItemState {
-    pending_request: String,
+pub(crate) struct WakePendingItemState {
+    pub(crate) pending_request: String,
+}
+
+pub(crate) fn wake_confirm_key(agent: &str) -> String {
+    format!("confirm:{agent}")
+}
+
+pub(crate) fn wake_pending_item_key(agent: &str, name: &str) -> String {
+    format!("pending_item:{agent}\u{1f}{name}")
 }
 
 pub(crate) fn wakes_active_placement(
-    workspace: &HeadlessWorkspace,
+    ws: &HeadlessWorkspace,
     overview: &OverviewData,
 ) -> Option<(&'static str, String, String)> {
-    match workspace.route() {
-        Route::Plugin {
-            plugin,
-            page,
-            params,
-        } if plugin == AGENTS_PLUGIN
-            && page == AGENTS_OVERVIEW_PAGE
-            && params.get(SECTION_PARAM).map(String::as_str)
-                == Some(WAKES_SECTION) =>
-        {
-            let project_id = params.get("project")?.as_str();
-            let agent_name = project_agent_name(workspace, project_id)?;
-            overview
-                .agents
-                .iter()
-                .any(|agent| agent.name == agent_name)
-                .then(|| ("full_page", agent_name, project_id.to_owned()))
-        }
-        Route::Run(run_id) => {
-            let run_str = run_id.0.as_ref();
-            if let Some(agent) = overview
-                .agents
-                .iter()
-                .find(|agent| agent.chat.as_deref() == Some(run_str))
-            {
-                let project_id = workspace
-                    .synced
-                    .runs
-                    .iter()
-                    .find(|run| run.id == *run_id)
-                    .map(|run| run.project.as_str().to_owned())
-                    .or_else(|| find_agent_project(workspace, &agent.name))
-                    .unwrap_or_default();
-                return Some((
-                    "inspector_preview",
-                    agent.name.clone(),
-                    project_id,
-                ));
-            }
-            let run =
-                workspace.synced.runs.iter().find(|run| run.id == *run_id)?;
-            let project_id = run.project.as_str();
-            let agent_name = project_agent_name(workspace, project_id)?;
-            overview
-                .agents
-                .iter()
-                .any(|agent| agent.name == agent_name)
-                .then(|| {
-                    ("inspector_preview", agent_name, project_id.to_owned())
-                })
-        }
-        _ => None,
+    if let Some(params) =
+        plugin_route_params(ws, AGENTS_PLUGIN, AGENTS_OVERVIEW_PAGE)
+        && params.get(SECTION_PARAM).map(String::as_str) == Some(WAKES_SECTION)
+    {
+        let project_id = params.get("project")?.as_str();
+        let agent_name = ph::project_agent_name(ws, project_id)?;
+        return overview
+            .agents
+            .iter()
+            .any(|a| a.name == agent_name)
+            .then(|| ("full_page", agent_name, project_id.to_owned()));
     }
+    let Route::Run(run_id) = ws.route() else {
+        return None;
+    };
+    let run_str = run_id.0.as_ref();
+    if let Some(agent) = overview
+        .agents
+        .iter()
+        .find(|a| a.chat.as_deref() == Some(run_str))
+    {
+        let project_id = ws
+            .synced
+            .runs
+            .iter()
+            .find(|r| r.id == *run_id)
+            .map(|r| r.project.as_str().to_owned())
+            .or_else(|| ph::find_agent_project(ws, &agent.name))
+            .unwrap_or_default();
+        return Some(("inspector_preview", agent.name.clone(), project_id));
+    }
+    let run = ws.synced.runs.iter().find(|r| r.id == *run_id)?;
+    let project_id = run.project.as_str();
+    let agent_name = ph::project_agent_name(ws, project_id)?;
+    overview
+        .agents
+        .iter()
+        .any(|a| a.name == agent_name)
+        .then(|| ("inspector_preview", agent_name, project_id.to_owned()))
 }
 
 fn trigger_connection(trigger: &TriggerData) -> Option<&'static str> {
@@ -1002,25 +852,20 @@ fn trigger_connection(trigger: &TriggerData) -> Option<&'static str> {
     })
 }
 
-fn when_label(when: &WhenData) -> String {
-    match when {
-        WhenData::Once { .. } => "once".to_owned(),
-        WhenData::Every { every } => format!("every {every}"),
-        WhenData::Daily { at, days } if days.is_empty() => at.clone(),
-        WhenData::Daily { at, days } => format!("{at} {}", days.join(" ")),
-    }
-}
-
 pub(crate) fn scheduled_note(scheduled: &ScheduledData) -> Option<String> {
-    let repeating_when = scheduled
+    let repeating = scheduled
         .when
         .as_ref()
-        .filter(|when| !matches!(when, WhenData::Once { .. }));
-    let text = match (repeating_when, scheduled.note.trim().is_empty()) {
-        (Some(when), true) => when_label(when),
-        (Some(when), false) => {
-            format!("{} · {}", when_label(when), scheduled.note)
-        }
+        .filter(|w| !matches!(w, WhenData::Once { .. }))
+        .map(|w| match w {
+            WhenData::Once { .. } => "once".to_owned(),
+            WhenData::Every { every } => format!("every {every}"),
+            WhenData::Daily { at, days } if days.is_empty() => at.clone(),
+            WhenData::Daily { at, days } => format!("{at} {}", days.join(" ")),
+        });
+    let text = match (repeating, scheduled.note.trim().is_empty()) {
+        (Some(w), true) => w,
+        (Some(w), false) => format!("{w} · {}", scheduled.note),
         (None, true) => String::new(),
         (None, false) => scheduled.note.clone(),
     };
@@ -1045,90 +890,76 @@ pub(crate) fn scheduled_row_revision(
     let repeats = item
         .when
         .as_ref()
-        .is_some_and(|when| !matches!(when, WhenData::Once { .. }));
+        .is_some_and(|w| !matches!(w, WhenData::Once { .. }));
     let next_ms = item.next.saturating_mul(1000);
-    let note = scheduled_note(item).map(|text| display(&text, 240));
-    let row_revision =
+    let note = scheduled_note(item).map(|t| display(&t, 240));
+    let rev =
         digest((agent_name, &item.name, repeats, next_ms, &note, pending));
-    (repeats, next_ms, note, row_revision)
+    (repeats, next_ms, note, rev)
 }
 
 fn capture_agent_wakes(
     state: &RuneShellState,
-    workspace: &HeadlessWorkspace,
+    ws: &HeadlessWorkspace,
 ) -> Option<Value> {
-    let overview = read_overview(workspace)?;
+    let overview = ph::read_overview(ws)?;
     let (placement, agent_name, project_id) =
-        wakes_active_placement(workspace, &overview)?;
-    let agent = overview
-        .agents
-        .iter()
-        .find(|entry| entry.name == agent_name)?;
+        wakes_active_placement(ws, &overview)?;
+    let agent = overview.agents.iter().find(|e| e.name == agent_name)?;
 
     let total_count =
         agent.triggers.len().saturating_add(agent.scheduled.len());
     let (room, preview_limit) = if placement == "inspector_preview" {
-        (PANEL_ROOM, DEFAULT_PREVIEW_LIMIT)
+        (22, 4)
     } else {
-        (PAGE_ROOM, MAX_TRIGGERS + MAX_SCHEDULED)
+        (96, 64)
     };
 
     let mut remaining = preview_limit;
-    let mut triggers = Vec::new();
-    let mut seen_triggers = BTreeSet::new();
-    for trigger in agent.triggers.iter().take(MAX_TRIGGERS) {
+    let (mut triggers, mut seen_t) = (Vec::new(), BTreeSet::new());
+    for t in agent.triggers.iter().take(32) {
         if remaining == 0 {
             break;
         }
-        if trigger.name.trim().is_empty()
-            || !seen_triggers.insert(trigger.name.clone())
-        {
+        if t.name.trim().is_empty() || !seen_t.insert(t.name.as_str()) {
             continue;
         }
-        remaining = remaining.saturating_sub(1);
+        remaining -= 1;
         triggers.push(json!({
-            "name": display(&trigger.name, 80),
-            "kind_label": agent_trigger_kind_label(&trigger.kind),
-            "label": clipped(&agent_trigger_label(&trigger.kind), room),
-            "connection": trigger_connection(trigger),
-            "live": trigger.live,
-            "next_ms": trigger.next.map(|sec| sec.saturating_mul(1000)),
-            "last_ms": trigger.last.map(|sec| sec.saturating_mul(1000)),
-            "error": trigger.error.as_deref().map(|err| display(err, 200)),
+            "name": display(&t.name, 80),
+            "kind_label": ph::agent_trigger_kind_label(&t.kind),
+            "label": clipped(&ph::agent_trigger_label(&t.kind), room),
+            "connection": trigger_connection(t),
+            "live": t.live,
+            "next_ms": t.next.map(|s| s.saturating_mul(1000)),
+            "last_ms": t.last.map(|s| s.saturating_mul(1000)),
+            "error": t.error.as_deref().map(|e| display(e, 200)),
         }));
     }
 
-    let mut scheduled = Vec::new();
-    let mut scheduled_meta: Vec<(String, String, String, bool)> = Vec::new();
-    let mut seen_scheduled = BTreeSet::new();
-    for item in agent.scheduled.iter().take(MAX_SCHEDULED) {
+    let (mut scheduled, mut meta, mut seen_s) =
+        (Vec::new(), Vec::new(), BTreeSet::new());
+    for item in agent.scheduled.iter().take(32) {
         if remaining == 0 {
             break;
         }
-        if item.name.trim().is_empty()
-            || !seen_scheduled.insert(item.name.clone())
-        {
+        if item.name.trim().is_empty() || !seen_s.insert(item.name.as_str()) {
             continue;
         }
-        remaining = remaining.saturating_sub(1);
-        let pending = local_ui_get::<WakePendingItemState>(
+        remaining -= 1;
+        let pending = ph::local_ui_get::<WakePendingItemState>(
             state,
             WAKES_UI_NAMESPACE,
-            &format!("{PENDING_ITEM_PREFIX}{}\u{1f}{}", agent.name, item.name),
+            &wake_pending_item_key(&agent.name, &item.name),
         )
         .is_some();
-        let (repeats, next_ms, note, row_revision) =
+        let (repeats, next_ms, note, rev) =
             scheduled_row_revision(&agent.name, item, pending);
-        scheduled_meta.push((
-            agent.name.clone(),
-            item.name.clone(),
-            row_revision.clone(),
-            pending,
-        ));
+        meta.push((item.name.as_str(), rev.clone(), pending));
         scheduled.push(json!({
             "agent": agent.name,
             "name": item.name,
-            "revision": row_revision,
+            "revision": rev,
             "repeats": repeats,
             "next_ms": next_ms,
             "note": note,
@@ -1136,26 +967,26 @@ fn capture_agent_wakes(
         }));
     }
 
-    let confirming: Option<String> = local_ui_get::<WakeConfirmState>(
+    let confirming = ph::local_ui_get::<WakeConfirmState>(
         state,
         WAKES_UI_NAMESPACE,
-        &format!("{CONFIRM_PREFIX}{}", agent.name),
+        &wake_confirm_key(&agent.name),
     )
-    .and_then(|confirm| {
-        scheduled_meta
-            .iter()
-            .find(|(a, n, rev, pend)| {
-                a == &confirm.agent
-                    && n == &confirm.name
-                    && rev == &confirm.revision
-                    && !*pend
+    .and_then(|c| {
+        (c.agent == agent.name)
+            .then(|| {
+                meta.iter()
+                    .find(|(n, rev, pend)| {
+                        *n == c.name && rev == &c.revision && !*pend
+                    })
+                    .map(|(n, _, _)| (*n).to_owned())
             })
-            .map(|(_, n, _, _)| n.clone())
+            .flatten()
     });
 
     let can_open_full =
         placement == "inspector_preview" && !project_id.is_empty();
-    let can_go_back = placement == "full_page" && workspace.can_go_back();
+    let can_go_back = placement == "full_page" && ws.can_go_back();
     let revision = digest((
         placement,
         &agent.name,
@@ -1188,37 +1019,16 @@ fn capture_agent_wakes(
 // 5. agent_settings
 // ---------------------------------------------------------------------------
 
-fn fallback_default_model() -> String {
-    let plan = heiko_ai::model::plan_models();
-    plan.iter()
-        .find(|model| {
-            heiko_ai::model::family_version(&model.id)
-                .is_some_and(|(family, _)| family == "luna")
-        })
-        .or(plan.first())
-        .map_or_else(|| "gpt-6-luna".to_owned(), |model| model.id.clone())
-}
-
-fn cap_label(tokens: u64) -> String {
-    if tokens >= 1_000_000 && tokens.is_multiple_of(1_000_000) {
-        format!("{}M", tokens / 1_000_000)
-    } else {
-        heiko_ui_data::format::tokens(tokens)
-    }
-}
-
 pub(crate) fn agent_settings_models(
     overview: Option<&Value>,
 ) -> (Vec<String>, String) {
     let mut seen = BTreeSet::new();
     let live: Vec<String> = overview
-        .and_then(|data| data.get("models"))
-        .and_then(Value::as_array)
+        .map(|d| json_arr(d, "models"))
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .filter(|id| !id.is_empty())
-        .filter(|id| seen.insert((*id).to_owned()))
+        .filter(|id| !id.is_empty() && seen.insert((*id).to_owned()))
         .map(str::to_owned)
         .collect();
     let models = if !live.is_empty() {
@@ -1226,110 +1036,99 @@ pub(crate) fn agent_settings_models(
     } else {
         heiko_ai::model::plan_models()
             .into_iter()
-            .map(|plan| plan.id.clone())
+            .map(|p| p.id.clone())
             .collect()
     };
     let default_model = overview
-        .and_then(|data| data.get("default_model"))
-        .and_then(Value::as_str)
+        .and_then(|d| json_str(d, "default_model"))
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
-        .unwrap_or_else(fallback_default_model);
+        .unwrap_or_else(|| {
+            let plan = heiko_ai::model::plan_models();
+            plan.iter()
+                .find(|m| {
+                    heiko_ai::model::family_version(&m.id)
+                        .is_some_and(|(family, _)| family == "luna")
+                })
+                .or(plan.first())
+                .map_or_else(|| "gpt-6-luna".to_owned(), |m| m.id.clone())
+        });
     (models, default_model)
 }
 
-fn capture_agent_settings(workspace: &HeadlessWorkspace) -> Option<Value> {
-    let Route::Plugin {
-        plugin,
-        page,
-        params,
-    } = workspace.route()
-    else {
-        return None;
-    };
-    if plugin != AGENTS_PLUGIN || page != AGENTS_SETTINGS_PAGE {
-        return None;
-    }
+fn setting_row(
+    field: &str,
+    label: &str,
+    caption: &str,
+    choices: impl IntoIterator<Item = (String, String, bool)>,
+) -> Value {
+    let choices: Vec<Value> = choices
+        .into_iter()
+        .map(|(v, l, active)| json!({ "id": v, "label": l, "value": v, "active": active }))
+        .collect();
+    json!({ "field": field, "label": label, "caption": caption, "choices": choices })
+}
 
-    let scope_project = params
-        .get(PROJECT_PARAM)
-        .filter(|project| !project.is_empty())
-        .cloned();
-
-    let (stored, _raw_settings, error) =
-        catalog_settings_in::<AgentStoredSettings>(
-            workspace,
+fn capture_agent_settings(ws: &HeadlessWorkspace) -> Option<Value> {
+    let params = plugin_route_params(ws, AGENTS_PLUGIN, AGENTS_SETTINGS_PAGE)?;
+    let scope_project = non_empty_param(params, PROJECT_PARAM);
+    let (stored, _, error) =
+        ph::catalog_settings_in::<dto_agents::StoredSettings>(
+            ws,
             AGENTS_PLUGIN,
             scope_project.as_deref(),
             "Stored agent settings could not be read; showing defaults.",
         );
-
-    let overview = catalog_plugin_data_raw(workspace, AGENTS_PLUGIN);
-    let (models, default_model) = agent_settings_models(overview);
+    let (models, default_model) =
+        agent_settings_models(ph::catalog_plugin_data_raw(ws, AGENTS_PLUGIN));
     let picked_model = stored.model.clone().unwrap_or(default_model);
-    let picked_effort = stored.effort.as_deref().unwrap_or(DEFAULT_EFFORT);
+    let picked_effort = stored.effort.as_deref().unwrap_or("low");
 
     let rows = vec![
-        json!({
-            "field": "model",
-            "label": "Model",
-            "caption": "What its turns run on.",
-            "choices": models.into_iter().map(|id| {
+        setting_row(
+            "model",
+            "Model",
+            "What its turns run on.",
+            models.into_iter().map(|id| {
                 let active = id == picked_model;
-                json!({
-                    "id": id,
-                    "label": display(&id, 200),
-                    "value": id,
-                    "active": active,
-                })
-            }).collect::<Vec<_>>(),
-        }),
-        json!({
-            "field": "effort",
-            "label": "Effort",
-            "caption": "How hard each turn thinks.",
-            "choices": EFFORTS.into_iter().map(|effort| {
-                json!({
-                    "id": effort,
-                    "label": effort,
-                    "value": effort,
-                    "active": effort == picked_effort,
-                })
-            }).collect::<Vec<_>>(),
-        }),
-        json!({
-            "field": "daily_cap",
-            "label": "Most it may use a day",
-            "caption": "At the cap it stops until tomorrow, or until you allow more.",
-            "choices": CAPS.into_iter().map(|cap| {
-                let value = cap.to_string();
-                json!({
-                    "id": value,
-                    "label": cap_label(cap),
-                    "value": value,
-                    "active": cap == stored.daily_cap,
-                })
-            }).collect::<Vec<_>>(),
-        }),
-        json!({
-            "field": "window_secs",
-            "label": "Gather events for",
-            "caption": "An event waits this long for others, so a burst is one turn.",
-            "choices": WINDOWS.into_iter().map(|(seconds, label)| {
-                let value = seconds.to_string();
-                json!({
-                    "id": value,
-                    "label": label,
-                    "value": value,
-                    "active": seconds == stored.window_secs,
-                })
-            }).collect::<Vec<_>>(),
-        }),
+                let label = display(&id, 200);
+                (id, label, active)
+            }),
+        ),
+        setting_row(
+            "effort",
+            "Effort",
+            "How hard each turn thinks.",
+            EFFORTS
+                .into_iter()
+                .map(|e| (e.to_owned(), e.to_owned(), e == picked_effort)),
+        ),
+        setting_row(
+            "daily_cap",
+            "Most it may use a day",
+            "At the cap it stops until tomorrow, or until you allow more.",
+            CAPS.into_iter().map(|cap| {
+                let label = if cap >= 1_000_000 && cap.is_multiple_of(1_000_000)
+                {
+                    format!("{}M", cap / 1_000_000)
+                } else {
+                    heiko_ui_data::format::tokens(cap)
+                };
+                (cap.to_string(), label, cap == stored.daily_cap)
+            }),
+        ),
+        setting_row(
+            "window_secs",
+            "Gather events for",
+            "An event waits this long for others, so a burst is one turn.",
+            WINDOWS.into_iter().map(|(s, l)| {
+                (s.to_string(), l.to_owned(), s == stored.window_secs)
+            }),
+        ),
     ];
 
-    let revision = digest((&scope_project, &rows, &error));
     Some(json!({
-        "revision": revision,
+        "revision": digest((&scope_project, &rows, &error)),
         "scope_project": scope_project,
         "rows": rows,
         "error": error,
@@ -1339,14 +1138,6 @@ fn capture_agent_settings(workspace: &HeadlessWorkspace) -> Option<Value> {
 // ---------------------------------------------------------------------------
 // 6. plugin_details
 // ---------------------------------------------------------------------------
-
-fn json_str<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
-    value.get(key).and_then(Value::as_str)
-}
-
-fn json_bool(value: &Value, key: &str) -> bool {
-    value.get(key).and_then(Value::as_bool).unwrap_or(false)
-}
 
 pub(crate) fn plugin_entry_id(entry: &Value) -> String {
     digest((
@@ -1374,15 +1165,15 @@ fn is_private_path(token: &str) -> bool {
             '`' | '"' | '\'' | '(' | ')' | '[' | ']' | ',' | ';' | ':'
         )
     });
-    PREFIXES.iter().any(|prefix| clean.starts_with(prefix))
+    PREFIXES.iter().any(|p| clean.starts_with(p))
         || (clean.len() >= 3
             && clean.as_bytes()[0].is_ascii_alphabetic()
             && clean.as_bytes()[1] == b':'
             && matches!(clean.as_bytes()[2], b'\\' | b'/'))
 }
 
-fn looks_like_source_line(line: &str) -> bool {
-    const PREFIXES: &[&str] = &[
+fn sanitize_plugin_diagnostic(raw: &str, limit: usize) -> String {
+    const SRC_PREFIXES: &[&str] = &[
         "```",
         "local ",
         "function ",
@@ -1390,31 +1181,7 @@ fn looks_like_source_line(line: &str) -> bool {
         "heiko.plugin",
         "require(",
     ];
-    let trimmed = line.trim_start();
-    trimmed == "end" || PREFIXES.iter().any(|p| trimmed.starts_with(p))
-}
-
-fn strip_luau_string_chunks(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut rest = input;
-    while let Some(start) = rest.find("[string \"") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + "[string \"".len()..];
-        if let Some(end) = after.find("\"]") {
-            out.push_str("[plugin]");
-            rest = &after[end + "\"]".len()..];
-        } else {
-            out.push_str("[plugin]");
-            rest = "";
-            break;
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-fn sanitize_plugin_diagnostic(raw: &str, limit: usize) -> String {
-    let mut kept_lines = Vec::new();
+    let mut kept = Vec::new();
     let mut in_fence = false;
     for line in raw.lines() {
         let trimmed = line.trim();
@@ -1422,105 +1189,91 @@ fn sanitize_plugin_diagnostic(raw: &str, limit: usize) -> String {
             in_fence = !in_fence;
             continue;
         }
-        if in_fence || trimmed.is_empty() || looks_like_source_line(trimmed) {
+        let is_src = trimmed == "end"
+            || SRC_PREFIXES.iter().any(|p| trimmed.starts_with(p));
+        if in_fence || trimmed.is_empty() || is_src {
             continue;
         }
-        let cleaned = strip_luau_string_chunks(trimmed);
+        let mut cleaned = String::with_capacity(trimmed.len());
+        let mut rest = trimmed;
+        while let Some(start) = rest.find("[string \"") {
+            cleaned.push_str(&rest[..start]);
+            cleaned.push_str("[plugin]");
+            let after = &rest[start + "[string \"".len()..];
+            rest = after.find("\"]").map_or("", |end| &after[end + 2..]);
+        }
+        cleaned.push_str(rest);
         let redacted = cleaned
             .split_whitespace()
-            .map(|tok| {
-                if is_private_path(tok) {
+            .map(|t| {
+                if is_private_path(t) {
                     "[redacted-path]"
                 } else {
-                    tok
+                    t
                 }
             })
             .collect::<Vec<_>>()
             .join(" ");
         if !redacted.is_empty() {
-            kept_lines.push(redacted);
+            kept.push(redacted);
         }
     }
-    let joined = kept_lines.join(" ");
+    let joined = kept.join(" ");
     if joined.is_empty() && !raw.trim().is_empty() {
-        return "Diagnostic details redacted.".to_owned();
+        "Diagnostic details redacted.".to_owned()
+    } else {
+        display(&joined, limit)
     }
-    display(&joined, limit)
-}
-
-fn sanitize_test_file(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if is_private_path(trimmed) {
-        let base = trimmed
-            .rsplit(['/', '\\'])
-            .next()
-            .filter(|part| !part.is_empty())
-            .unwrap_or("[redacted-path]");
-        return display(base, 128);
-    }
-    display(trimmed, 128)
 }
 
 fn is_own_folder(plugin: &str, folder: &str) -> bool {
-    if plugin.is_empty()
-        || folder
-            .split(['/', '\\'])
-            .any(|segment| matches!(segment, "." | ".."))
-    {
-        return false;
-    }
-    for own in [format!("data/{plugin}"), format!("repository/{plugin}")] {
-        if folder == own
-            || folder
-                .strip_prefix(own.as_str())
-                .is_some_and(|rest| rest.starts_with('/'))
-        {
-            return true;
-        }
-    }
-    false
+    !plugin.is_empty()
+        && !folder.split(['/', '\\']).any(|s| matches!(s, "." | ".."))
+        && [format!("data/{plugin}"), format!("repository/{plugin}")]
+            .iter()
+            .any(|own| {
+                folder == own.as_str()
+                    || folder
+                        .strip_prefix(own.as_str())
+                        .is_some_and(|r| r.starts_with('/'))
+            })
 }
 
 fn folder_words(folder: &str) -> String {
-    let under = |root: &str| {
-        folder
-            .strip_prefix(root)
-            .and_then(|rest| rest.strip_prefix('/'))
-    };
-    if folder == "workspace" {
-        "reading the run's workspace".to_owned()
-    } else if folder == "package" || under("package").is_some() {
-        "reading its own package".to_owned()
-    } else if folder == "skills" {
-        "reading your skills folder".to_owned()
-    } else if folder == "data" {
-        "reading heiko's data folder".to_owned()
-    } else if let Some(rest) = under("data") {
-        format!("reading `{}` in heiko's data folder", display(rest, 80))
-    } else if folder == "repository" {
-        "reading heiko's folder for the repository".to_owned()
-    } else if let Some(rest) = under("repository") {
-        format!(
+    let under =
+        |r: &str| folder.strip_prefix(r).and_then(|s| s.strip_prefix('/'));
+    match folder {
+        "workspace" => "reading the run's workspace".to_owned(),
+        "package" => "reading its own package".to_owned(),
+        "skills" => "reading your skills folder".to_owned(),
+        "data" => "reading heiko's data folder".to_owned(),
+        "repository" => "reading heiko's folder for the repository".to_owned(),
+        _ if under("package").is_some() => "reading its own package".to_owned(),
+        _ if under("data").is_some() => format!(
+            "reading `{}` in heiko's data folder",
+            display(under("data").unwrap(), 80)
+        ),
+        _ if under("repository").is_some() => format!(
             "reading `{}` in heiko's folder for the repository",
-            display(rest, 80)
-        )
-    } else if is_private_path(folder) {
-        "reading files in [redacted-path]".to_owned()
-    } else {
-        format!("reading files in `{}`", display(folder, 80))
+            display(under("repository").unwrap(), 80)
+        ),
+        _ if is_private_path(folder) => {
+            "reading files in [redacted-path]".to_owned()
+        }
+        _ => format!("reading files in `{}`", display(folder, 80)),
     }
 }
 
-fn steps_in_from_json(declaration: &Value) -> Vec<String> {
+fn steps_in_from_json(decl: &Value) -> Vec<String> {
     let mut seams = Vec::new();
-    if let Some(tools) = declaration.get("tools").and_then(Value::as_array) {
-        for tool in tools {
-            if let Some(name) = tool.get("name").and_then(Value::as_str) {
-                seams.push(format!("the {} tool", display(name, 80)));
-            }
-        }
-    }
-    if let Some(hooks) = declaration.get("hooks").and_then(Value::as_object) {
+    let named = |key: &str| {
+        json_arr(decl, key)
+            .iter()
+            .filter_map(|v| json_str(v, "name"))
+            .map(|n| display(n, 80))
+    };
+    seams.extend(named("tools").map(|n| format!("the {n} tool")));
+    if let Some(hooks) = decl.get("hooks").and_then(Value::as_object) {
         for (field, label) in [
             ("start", "as a run starts"),
             ("before_tool", "before each call"),
@@ -1542,114 +1295,79 @@ fn steps_in_from_json(declaration: &Value) -> Vec<String> {
             }
         }
     }
-    if let Some(commands) =
-        declaration.get("commands").and_then(Value::as_array)
-    {
-        for cmd in commands {
-            if let Some(name) = cmd.get("name").and_then(Value::as_str) {
-                seams.push(format!("the /{} command", display(name, 80)));
-            }
-        }
-    }
-    if declaration
-        .get("listed_commands")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
+    seams.extend(named("commands").map(|n| format!("the /{n} command")));
+    if json_bool(decl, "listed_commands") {
         seams.push("listing slash commands".to_owned());
     }
-    if let Some(jobs) = declaration.get("jobs").and_then(Value::as_array) {
-        for job in jobs {
-            if let Some(name) = job.get("name").and_then(Value::as_str) {
-                seams.push(format!("the {} job", display(name, 80)));
-            }
-        }
+    seams.extend(named("jobs").map(|n| format!("the {n} job")));
+    seams.extend(
+        json_arr(decl, "fills")
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|s| format!("filling {}", display(s, 80))),
+    );
+    if let Some(keys) = decl.get("keys").and_then(Value::as_object) {
+        seams
+            .extend(keys.keys().map(|k| format!("the {} key", display(k, 40))));
     }
-    if let Some(fills) = declaration.get("fills").and_then(Value::as_array) {
-        for slot in fills.iter().filter_map(Value::as_str) {
-            seams.push(format!("filling {}", display(slot, 80)));
-        }
-    }
-    if let Some(keys) = declaration.get("keys").and_then(Value::as_object) {
-        for key in keys.keys() {
-            seams.push(format!("the {} key", display(key, 40)));
-        }
-    }
-    seams.truncate(MAX_ITEMS);
+    seams.truncate(32);
     seams
 }
 
-fn reaches_from_json(declaration: &Value, plugin: &str) -> Vec<String> {
-    let Some(uses) = declaration.get("uses").and_then(Value::as_object) else {
+fn reaches_from_json(decl: &Value, plugin: &str) -> Vec<String> {
+    let Some(uses) = decl.get("uses").and_then(Value::as_object) else {
         return Vec::new();
     };
     let flag = |k: &str| uses.get(k).and_then(Value::as_bool).unwrap_or(false);
-    let str_list = |k: &str| {
+    let strs = |k: &str| {
         uses.get(k)
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
     };
-    let mut out = Vec::new();
-    for tool in str_list("tools") {
-        out.push(format!("the `{}` tool", display(tool, 80)));
-    }
-    for (key, label) in [
+    let mut out: Vec<String> = strs("tools")
+        .map(|t| format!("the `{}` tool", display(t, 80)))
+        .collect();
+    for (k, l) in [
         ("archive", "files of what it cuts"),
         ("decide", "The decider"),
         ("infer", "`infer`"),
         ("store", "a store of its own"),
         ("transcript", "reading the run's conversation"),
     ] {
-        if flag(key) {
-            out.push(label.into());
+        if flag(k) {
+            out.push(l.into());
         }
     }
-    for folder in str_list("files") {
-        out.push(folder_words(folder));
-    }
-    for folder in str_list("writes") {
-        if !is_own_folder(plugin, folder) {
-            out.push(folder_words(folder).replacen("reading", "writing", 1));
-        }
-    }
-    for (key, label) in [
+    out.extend(strs("files").map(folder_words));
+    out.extend(
+        strs("writes")
+            .filter(|f| !is_own_folder(plugin, f))
+            .map(|f| folder_words(f).replacen("reading", "writing", 1)),
+    );
+    for (k, l) in [
         ("chats", "waking chats"),
         ("agents", "reaching autonomous agents"),
     ] {
-        if flag(key) {
-            out.push(label.into());
+        if flag(k) {
+            out.push(l.into());
         }
     }
-    for host in str_list("network") {
-        out.push(format!("reaching `{}`", display(host, 120)));
-    }
-    for secret in str_list("secrets") {
-        out.push(format!("the secret `{}`", display(secret, 80)));
-    }
-    out.truncate(MAX_ITEMS);
+    out.extend(
+        strs("network").map(|h| format!("reaching `{}`", display(h, 120))),
+    );
+    out.extend(
+        strs("secrets").map(|s| format!("the secret `{}`", display(s, 80))),
+    );
+    out.truncate(32);
     out
-}
-
-fn has_local_plugin_settings(
-    state: &RuneShellState,
-    params: &BTreeMap<String, String>,
-) -> bool {
-    let Some(erased) = registry().get(LUAU_PLUGINS_MANAGER) else {
-        return false;
-    };
-    let (drawn, _) =
-        plugins::with_plugin(state, erased.as_ref(), None, params, |p, env| {
-            p.draw_settings(env)
-        });
-    drawn.is_some()
 }
 
 fn project_package_summary(
     entry: &Value,
 ) -> Option<(Value, String, &'static str)> {
-    let name = entry.get("name")?.as_str()?.trim();
+    let name = json_str(entry, "name")?.trim();
     if name.is_empty() {
         return None;
     }
@@ -1661,29 +1379,20 @@ fn project_package_summary(
         .map(str::trim)
         .filter(|v| !v.is_empty())
         .map(|v| display(v, 64));
-
-    let standing_obj = entry.get("standing");
     let (standing, standing_label) =
-        match standing_obj.and_then(|s| json_str(s, "state")) {
+        match entry.get("standing").and_then(|s| json_str(s, "state")) {
             Some("active") => ("active", "active"),
             Some("failing") => ("failing", "tests failing"),
             Some("disabled") => ("disabled", "disabled"),
             _ => ("broken", "does not load"),
         };
-
     let keeps_earlier = json_bool(entry, "keeps_earlier");
     let built_in = json_bool(entry, "built_in");
     let overrides_built_in = json_bool(entry, "overrides_built_in");
-
-    let tests = entry
-        .get("tests")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
+    let tests = json_arr(entry, "tests");
     let total_tests = tests.len();
     let passed_tests = tests.iter().filter(|t| json_bool(t, "passed")).count();
     let failed_tests = total_tests.saturating_sub(passed_tests);
-
     let id = plugin_entry_id(entry);
     let revision = digest((
         &id,
@@ -1697,193 +1406,93 @@ fn project_package_summary(
         passed_tests,
         failed_tests,
     ));
-
-    let summary = json!({
-        "id": id,
-        "revision": revision,
-        "name": display(name, 128),
-        "description": description,
-        "version": version,
-        "standing": standing,
-        "standing_label": standing_label,
-        "keeps_earlier": keeps_earlier,
-        "overrides_built_in": overrides_built_in,
-        "built_in": built_in,
-        "passed_tests": passed_tests,
-        "failed_tests": failed_tests,
-        "total_tests": total_tests,
-    });
-    Some((summary, name.to_owned(), standing))
+    Some((
+        json!({
+            "id": id,
+            "revision": revision,
+            "name": display(name, 128),
+            "description": description,
+            "version": version,
+            "standing": standing,
+            "standing_label": standing_label,
+            "keeps_earlier": keeps_earlier,
+            "overrides_built_in": overrides_built_in,
+            "built_in": built_in,
+            "passed_tests": passed_tests,
+            "failed_tests": failed_tests,
+            "total_tests": total_tests,
+        }),
+        name.to_owned(),
+        standing,
+    ))
 }
 
 fn capture_plugin_details(state: &RuneShellState) -> Option<Value> {
-    let expanded_tests: BTreeSet<String> = local_ui_get_or_default(
+    let expanded_tests: BTreeSet<String> = ph::local_ui_get_or_default(
         state,
         PLUGIN_DETAILS_UI_NAMESPACE,
         PLUGIN_DETAILS_EXPANDED_KEY,
     );
-    let (mut view, pending_settings) = state.with_workspace(|workspace| {
-        let Route::Plugin {
-            plugin,
-            page,
-            params,
-        } = workspace.route()
-        else {
-            return None;
-        };
-        if plugin != LUAU_PLUGINS_MANAGER
-            || page != LUAU_PLUGINS_PAGE
-            || params.contains_key("page")
-        {
+    let (mut view, pending_settings) = state.with_workspace(|ws| {
+        let params =
+            plugin_route_params(ws, LUAU_PLUGINS_MANAGER, LUAU_PLUGINS_PAGE)?;
+        if params.contains_key("page") {
             return None;
         }
+        let managed = ph::catalog_plugin_data_raw(ws, LUAU_PLUGINS_MANAGER);
+        let raw_entries = managed.map(|d| json_arr(d, "plugins")).unwrap_or(&[]);
+        let req_entry = params.get(ENTRY).map(String::as_str);
+        let req_id = params.get(PACKAGE_ID_PARAM).map(String::as_str);
 
-        let managed = catalog_plugin_data_raw(workspace, LUAU_PLUGINS_MANAGER);
-        let raw_entries = managed
-            .and_then(|data| data.get("plugins"))
-            .and_then(Value::as_array);
-        let requested_entry = params.get(ENTRY).map(String::as_str);
-        let requested_id = params.get(PACKAGE_ID_PARAM).map(String::as_str);
-
-        if let Some(entry_name) = requested_entry
-            && let Some(entries) = raw_entries
-            && let Some(found) = entries.iter().find(|entry| {
-                entry.get("name").and_then(Value::as_str) == Some(entry_name)
-                    && requested_id
-                        .is_none_or(|wanted| plugin_entry_id(entry) == wanted)
+        if let Some(entry_name) = req_entry
+            && raw_entries.iter().find(|e| {
+                json_str(e, "name") == Some(entry_name)
+                    && req_id.is_none_or(|w| plugin_entry_id(e) == w)
+            }).is_some_and(|f| {
+                f.get("app")
+                    .and_then(|a| a.get("page"))
+                    .is_some_and(|p| !p.is_null())
             })
-            && found
-                .get("app")
-                .and_then(|app| app.get("page"))
-                .is_some_and(|p| !p.is_null())
         {
             return None;
         }
 
         let overview_error = managed
-            .and_then(|data| data.get("error"))
-            .and_then(Value::as_str)
+            .and_then(|d| json_str(d, "error"))
             .filter(|err| !err.trim().is_empty())
             .map(|err| sanitize_plugin_diagnostic(err, 240));
 
-        let mut packages = Vec::new();
-        let mut active_count = 0usize;
-        let mut failing_count = 0usize;
-        let mut disabled_count = 0usize;
+        let (mut packages, mut active, mut failing, mut disabled) =
+            (Vec::new(), 0usize, 0usize, 0usize);
         let mut matched_raw: Option<(&Value, Value, String)> = None;
 
-        if let Some(entries) = raw_entries {
-            for entry in entries.iter().take(MAX_PACKAGES) {
-                let Some((summary, name, standing)) =
-                    project_package_summary(entry)
-                else {
-                    continue;
-                };
-                match standing {
-                    "active" => active_count += 1,
-                    "failing" | "broken" => failing_count += 1,
-                    "disabled" => disabled_count += 1,
-                    _ => {}
-                }
-                let id = summary["id"].as_str().unwrap_or_default();
-                if let Some(entry_name) = requested_entry
-                    && matched_raw.is_none()
-                    && name == entry_name
-                    && requested_id.is_none_or(|wanted| id == wanted)
-                {
-                    matched_raw = Some((entry, summary.clone(), name));
-                }
-                packages.push(summary);
+        for entry in raw_entries.iter().take(64) {
+            let Some((summary, name, standing)) =
+                project_package_summary(entry)
+            else {
+                continue;
+            };
+            match standing {
+                "active" => active += 1,
+                "failing" | "broken" => failing += 1,
+                "disabled" => disabled += 1,
+                _ => {}
             }
+            let id = summary["id"].as_str().unwrap_or_default();
+            if let Some(entry_name) = req_entry
+                && matched_raw.is_none()
+                && name == entry_name
+                && req_id.is_none_or(|w| id == w)
+            {
+                matched_raw = Some((entry, summary.clone(), name));
+            }
+            packages.push(summary);
         }
 
         let mut pending_settings = None;
-        let detail = if let Some(entry_name) = requested_entry {
-            if let Some((raw, summary, summary_name)) = matched_raw {
-                let broken_error = raw
-                    .get("standing")
-                    .and_then(|standing| {
-                        (standing.get("state").and_then(Value::as_str)
-                            == Some("broken"))
-                        .then(|| standing.get("error").and_then(Value::as_str))
-                        .flatten()
-                    })
-                    .filter(|err| !err.trim().is_empty())
-                    .map(|err| sanitize_plugin_diagnostic(err, 320));
-
-                let declaration = raw.get("declaration");
-                let steps_in =
-                    declaration.map(steps_in_from_json).unwrap_or_default();
-                let reaches = declaration
-                    .map(|decl| reaches_from_json(decl, &summary_name))
-                    .unwrap_or_default();
-
-                let pkg_id = summary["id"].as_str().unwrap_or_default();
-                let tests: Vec<Value> = raw
-                    .get("tests")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .take(MAX_TESTS)
-                    .enumerate()
-                    .map(|(index, test)| {
-                        let raw_file = test
-                            .get("file")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default();
-                        let file = sanitize_test_file(raw_file);
-                        let name = display(
-                            test.get("name")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default(),
-                            160,
-                        );
-                        let passed = test
-                            .get("passed")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false);
-                        let error = test
-                            .get("error")
-                            .and_then(Value::as_str)
-                            .filter(|err| !err.trim().is_empty())
-                            .map(|err| sanitize_plugin_diagnostic(err, 320));
-                        let id = digest((pkg_id, index, &file, &name));
-                        json!({
-                            "id": id,
-                            "file": file,
-                            "name": name,
-                            "passed": passed,
-                            "error": error,
-                            "expanded": expanded_tests.contains(&id),
-                        })
-                    })
-                    .collect();
-
-                let declares_settings = declaration
-                    .and_then(|decl| decl.get("settings"))
-                    .is_some_and(|val| !val.is_null());
-                let declares_secrets = declaration
-                    .and_then(|decl| decl.get("uses"))
-                    .and_then(|uses| uses.get("secrets"))
-                    .and_then(Value::as_array)
-                    .is_some_and(|secrets| !secrets.is_empty());
-                if declares_settings || declares_secrets {
-                    let mut settings_params = params.clone();
-                    settings_params.insert(ENTRY.to_owned(), summary_name);
-                    pending_settings = Some(settings_params);
-                }
-
-                Some(json!({
-                    "package": summary,
-                    "broken_error": broken_error,
-                    "steps_in": steps_in,
-                    "reaches": reaches,
-                    "tests": tests,
-                    "has_settings_slot": false,
-                    "missing_entry": Value::Null,
-                }))
-            } else {
-                Some(json!({
+        let detail = req_entry.map(|entry_name| {
+            let Some((raw, summary, summary_name)) = matched_raw else {
+                return json!({
                     "package": Value::Null,
                     "broken_error": Value::Null,
                     "steps_in": [],
@@ -1891,37 +1500,108 @@ fn capture_plugin_details(state: &RuneShellState) -> Option<Value> {
                     "tests": [],
                     "has_settings_slot": false,
                     "missing_entry": display(entry_name, 128),
-                }))
+                });
+            };
+            let broken_error = raw
+                .get("standing")
+                .filter(|s| json_str(s, "state") == Some("broken"))
+                .and_then(|s| json_str(s, "error"))
+                .filter(|e| !e.trim().is_empty())
+                .map(|e| sanitize_plugin_diagnostic(e, 320));
+            let decl = raw.get("declaration");
+            let pkg_id = summary["id"].as_str().unwrap_or_default();
+            let tests: Vec<Value> = json_arr(raw, "tests")
+                .iter()
+                .take(128)
+                .enumerate()
+                .map(|(index, t)| {
+                    let raw_file = json_str(t, "file").unwrap_or_default().trim();
+                    let file = if is_private_path(raw_file) {
+                        display(
+                            raw_file
+                                .rsplit(['/', '\\'])
+                                .next()
+                                .filter(|p| !p.is_empty())
+                                .unwrap_or("[redacted-path]"),
+                            128,
+                        )
+                    } else {
+                        display(raw_file, 128)
+                    };
+                    let name =
+                        display(json_str(t, "name").unwrap_or_default(), 160);
+                    let error = json_str(t, "error")
+                        .filter(|e| !e.trim().is_empty())
+                        .map(|e| sanitize_plugin_diagnostic(e, 320));
+                    let id = digest((pkg_id, index, &file, &name));
+                    json!({
+                        "id": id,
+                        "file": file,
+                        "name": name,
+                        "passed": json_bool(t, "passed"),
+                        "error": error,
+                        "expanded": expanded_tests.contains(&id),
+                    })
+                })
+                .collect();
+
+            if decl.and_then(|d| d.get("settings")).is_some_and(|v| !v.is_null())
+                || decl
+                    .and_then(|d| d.get("uses"))
+                    .is_some_and(|u| !json_arr(u, "secrets").is_empty())
+            {
+                let mut sp = params.clone();
+                sp.insert(ENTRY.to_owned(), summary_name.clone());
+                pending_settings = Some(sp);
             }
-        } else {
-            None
-        };
+
+            json!({
+                "package": summary,
+                "broken_error": broken_error,
+                "steps_in": decl.map(steps_in_from_json).unwrap_or_default(),
+                "reaches": decl.map(|d| reaches_from_json(d, &summary_name)).unwrap_or_default(),
+                "tests": tests,
+                "has_settings_slot": false,
+                "missing_entry": Value::Null,
+            })
+        });
 
         let total = packages.len();
         let revision = digest((
-            REPO_LABEL,
+            "heiko-plugins",
             &overview_error,
             &packages,
             &detail,
-            requested_entry,
-            requested_id,
+            req_entry,
+            req_id,
         ));
-        let view = json!({
-            "revision": revision,
-            "repo_label": REPO_LABEL,
-            "overview_error": overview_error,
-            "total": total,
-            "active_count": active_count,
-            "failing_count": failing_count,
-            "disabled_count": disabled_count,
-            "packages": packages,
-            "detail": detail,
-        });
-        Some((view, pending_settings))
+        Some((
+            json!({
+                "revision": revision,
+                "repo_label": "heiko-plugins",
+                "overview_error": overview_error,
+                "total": total,
+                "active_count": active,
+                "failing_count": failing,
+                "disabled_count": disabled,
+                "packages": packages,
+                "detail": detail,
+            }),
+            pending_settings,
+        ))
     })?;
 
     if let Some(settings_params) = pending_settings
-        && has_local_plugin_settings(state, &settings_params)
+        && let Some(erased) = registry().get(LUAU_PLUGINS_MANAGER)
+        && plugins::with_plugin(
+            state,
+            erased.as_ref(),
+            None,
+            &settings_params,
+            |p, env| p.draw_settings(env),
+        )
+        .0
+        .is_some()
         && let Some(detail) =
             view.get_mut("detail").and_then(Value::as_object_mut)
     {
@@ -1943,6 +1623,10 @@ pub(crate) enum McpScope {
 }
 
 impl McpScope {
+    pub(crate) fn from_project(project: Option<String>) -> Self {
+        project.map_or(Self::Global, |project| Self::Project { project })
+    }
+
     pub(crate) fn key_suffix(&self) -> String {
         match self {
             Self::Global => "global".to_owned(),
@@ -1993,18 +1677,12 @@ pub(crate) enum McpValidationState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct McpCorrelationKey {
+pub(crate) struct McpPendingSave {
     pub(crate) window_id: String,
     pub(crate) scope: McpScope,
     pub(crate) request_id: String,
     pub(crate) submitted_version: u64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct McpPendingSave {
-    pub(crate) correlation: McpCorrelationKey,
     pub(crate) abandoned: bool,
-    pub(crate) acked: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -2028,58 +1706,37 @@ pub(crate) struct McpPendingRemoval {
     pub(crate) revision: String,
 }
 
-fn management_available(state: &RuneShellState) -> bool {
-    !state.phone_preview
-        && !cfg!(any(target_os = "android", target_os = "ios"))
-        && state.remote_connection().is_none()
-}
-
 pub(crate) fn mcp_route_project(
     state: &RuneShellState,
-    workspace: &HeadlessWorkspace,
+    ws: &HeadlessWorkspace,
 ) -> Option<Option<String>> {
-    let Route::Plugin {
-        plugin,
-        page,
-        params,
-    } = workspace.route()
-    else {
-        return None;
-    };
-    if plugin != MCP_PLUGIN
-        || page != MCP_SERVERS_PAGE
-        || (management_available(state)
-            && params.get("manage").is_some_and(|value| value == "true"))
-    {
+    let params = plugin_route_params(ws, MCP_PLUGIN, MCP_SERVERS_PAGE)?;
+    let manage_available = !state.phone_preview
+        && !cfg!(any(target_os = "android", target_os = "ios"))
+        && state.remote_connection().is_none();
+    if manage_available && params.get("manage").is_some_and(|v| v == "true") {
         return None;
     }
-    Some(
-        params
-            .get("project")
-            .filter(|project| !project.is_empty())
-            .cloned(),
-    )
+    Some(non_empty_param(params, "project"))
 }
 
 pub(crate) fn mcp_scoped_plugin_data<'a>(
     state: &RuneShellState,
-    workspace: &'a HeadlessWorkspace,
+    ws: &'a HeadlessWorkspace,
     project: Option<&str>,
 ) -> Option<&'a Value> {
-    if plugin_scope_denied(state, workspace, MCP_PLUGIN) {
+    if ph::plugin_scope_denied(state, ws, MCP_PLUGIN) {
         return None;
     }
-    let catalog = &workspace.synced.catalog;
+    let catalog = &ws.synced.catalog;
     match project {
         None => catalog.plugin_data.get(MCP_PLUGIN).map(|v| v.json()),
         Some(project) => {
-            let active = workspace.active_project_id();
             let row = catalog
                 .listed_projects()
-                .find(|row| row.id.as_str() == project)?;
-            if !active
-                .as_ref()
-                .is_some_and(|active| active.as_str() == project)
+                .find(|r| r.id.as_str() == project)?;
+            if ws.active_project_id().as_ref().map(|p| p.as_str())
+                != Some(project)
             {
                 return None;
             }
@@ -2089,13 +1746,13 @@ pub(crate) fn mcp_scoped_plugin_data<'a>(
 }
 
 pub(crate) fn mcp_editor_state_key(scope: &McpScope) -> String {
-    format!("{MCP_EDITOR_STATE_PREFIX}{}", scope.key_suffix())
+    format!("client-mcp-editor.{}", scope.key_suffix())
 }
 
 pub(crate) fn mcp_name_input_key(scope: &McpScope) -> String {
     plugin_input_key(
         MCP_PLUGIN,
-        &format!("{MCP_NAME_INPUT_PREFIX}{}", scope.key_suffix()),
+        &format!("client-mcp-name.{}", scope.key_suffix()),
         true,
     )
 }
@@ -2103,74 +1760,64 @@ pub(crate) fn mcp_name_input_key(scope: &McpScope) -> String {
 pub(crate) fn mcp_entry_input_key(scope: &McpScope) -> String {
     plugin_input_key(
         MCP_PLUGIN,
-        &format!("{MCP_ENTRY_INPUT_PREFIX}{}", scope.key_suffix()),
+        &format!("client-mcp-entry.{}", scope.key_suffix()),
         true,
     )
 }
 
 pub(crate) fn mcp_removal_transient_key(scope: &McpScope) -> String {
-    format!("{MCP_PENDING_REMOVAL_KEY}.{}", scope.key_suffix())
-}
-
-fn editable_servers_from(data: Option<&Value>) -> Vec<String> {
-    let Some(servers) = data.and_then(|v| v["servers"].as_array()) else {
-        return Vec::new();
-    };
-    let mut names: Vec<String> = servers
-        .iter()
-        .filter(|row| row["defined"].as_str() == Some("settings"))
-        .filter_map(|row| row["name"].as_str())
-        .filter(|name| valid_server_name(name))
-        .map(str::to_owned)
-        .collect();
-    names.sort_unstable();
-    names.dedup();
-    names.truncate(MAX_EDITABLE_SERVERS);
-    names
+    format!("client-mcp-actions-removing.{}", scope.key_suffix())
 }
 
 fn capture_mcp_editor(
     state: &RuneShellState,
-    workspace: &HeadlessWorkspace,
+    ws: &HeadlessWorkspace,
 ) -> Option<Value> {
-    let project = mcp_route_project(state, workspace)?;
-    let scope =
-        project.map_or(McpScope::Global, |p| McpScope::Project { project: p });
-    let data = mcp_scoped_plugin_data(state, workspace, scope.project());
-    if matches!(scope, McpScope::Project { .. }) && data.is_none() {
-        let active = workspace.active_project_id();
-        let listed = workspace
+    let scope = McpScope::from_project(mcp_route_project(state, ws)?);
+    let data = mcp_scoped_plugin_data(state, ws, scope.project());
+    if let Some(project) = scope.project()
+        && data.is_none()
+    {
+        let listed = ws
             .synced
             .catalog
             .listed_projects()
-            .any(|row| Some(row.id.as_str()) == scope.project());
-        if !listed || active.as_ref().map(|p| p.as_str()) != scope.project() {
+            .any(|row| row.id.as_str() == project);
+        let active = ws.active_project_id();
+        if !listed || active.as_ref().map(|p| p.as_str()) != Some(project) {
             return None;
         }
     }
 
-    let window_id = workspace.replica().to_string();
+    let window_id = ws.replica().to_string();
     let offline = state.remote_connection() == Some(false);
-    let editable_servers = editable_servers_from(data);
-    let scoped: McpScopedEditorState = local_ui_get_or_default(
+    let mut editable_servers: Vec<String> = data
+        .map(|d| json_arr(d, "servers"))
+        .unwrap_or(&[])
+        .iter()
+        .filter(|r| json_str(r, "defined") == Some("settings"))
+        .filter_map(|r| json_str(r, "name"))
+        .filter(|n| valid_server_name(n))
+        .map(str::to_owned)
+        .collect();
+    editable_servers.sort_unstable();
+    editable_servers.dedup();
+    editable_servers.truncate(64);
+
+    let scoped: McpScopedEditorState = ph::local_ui_get_or_default(
         state,
         MCP_PLUGIN,
         &mcp_editor_state_key(&scope),
     );
-
-    let dirty = if scoped.mode.is_some() {
-        let current_name =
-            plugin_input_text(state, &mcp_name_input_key(&scope));
-        let current_entry =
-            plugin_input_text(state, &mcp_entry_input_key(&scope));
-        digest((current_name.as_str(), current_entry.as_str()))
-            != scoped.initial_digest
-    } else {
-        false
+    let dirty = scoped.mode.is_some() && {
+        let name = ph::plugin_input_text(state, &mcp_name_input_key(&scope));
+        let entry = ph::plugin_input_text(state, &mcp_entry_input_key(&scope));
+        digest((name.as_str(), entry.as_str())) != scoped.initial_digest
     };
-
-    let native_editor_slot =
-        scoped.mode.is_some().then(|| MCP_ENTRY_SLOT.to_owned());
+    let native_editor_slot = scoped
+        .mode
+        .is_some()
+        .then(|| "native/mcp-editor-entry".to_owned());
 
     let revision = digest((
         &window_id,
@@ -2220,19 +1867,17 @@ pub(crate) struct McpRowCaps {
 
 pub(crate) fn mcp_action_rows(
     state: &RuneShellState,
-    workspace: &HeadlessWorkspace,
+    ws: &HeadlessWorkspace,
     scope: &McpScope,
     offline: bool,
 ) -> Vec<McpRowCaps> {
-    let Some(raw) = mcp_scoped_plugin_data(state, workspace, scope.project())
-    else {
+    let Some(raw) = mcp_scoped_plugin_data(state, ws, scope.project()) else {
         return Vec::new();
     };
     let Some(servers) = raw["servers"].as_array() else {
         return Vec::new();
     };
-    let pending_count = raw["pending"].as_array().map_or(0, Vec::len);
-    if servers.len().saturating_add(pending_count) > MAX_MCP_SERVERS {
+    if servers.len().saturating_add(json_arr(raw, "pending").len()) > 128 {
         return Vec::new();
     }
     let in_project = matches!(scope, McpScope::Project { .. });
@@ -2241,11 +1886,10 @@ pub(crate) fn mcp_action_rows(
         .filter_map(|raw_row| {
             let row: McpServerRow =
                 serde_json::from_value(raw_row.clone()).ok()?;
-            if !valid_server_name(&row.name) {
-                return None;
-            }
             let defined = row.defined.as_deref();
-            if !matches!(defined, Some("repo" | "settings" | "user") | None) {
+            if !valid_server_name(&row.name)
+                || !matches!(defined, Some("repo" | "settings" | "user") | None)
+            {
                 return None;
             }
             let inherited = in_project && defined != Some("repo");
@@ -2290,35 +1934,30 @@ pub(crate) fn mcp_action_rows(
 
 fn capture_mcp_actions(
     state: &RuneShellState,
-    workspace: &HeadlessWorkspace,
+    ws: &HeadlessWorkspace,
 ) -> Option<Value> {
-    let project = mcp_route_project(state, workspace)?;
-    let scope =
-        project.map_or(McpScope::Global, |p| McpScope::Project { project: p });
+    let scope = McpScope::from_project(mcp_route_project(state, ws)?);
     let offline = state.remote_connection() == Some(false);
-    let rows = mcp_action_rows(state, workspace, &scope, offline);
+    let rows = mcp_action_rows(state, ws, &scope, offline);
     let rows_revision = digest((&scope, offline, &rows));
-    let pending_removal: Option<McpPendingRemoval> =
-        local_ui_get::<McpPendingRemoval>(
-            state,
-            MCP_PLUGIN,
-            &mcp_removal_transient_key(&scope),
-        )
-        .filter(|pending| {
-            pending.scope == scope
-                && is_valid_entry_hash(&pending.entry_hash)
-                && rows.iter().any(|row| {
-                    row.server_id == pending.server_id
-                        && row.name == pending.name
-                        && row.scope == scope
-                        && row.entry_hash == pending.entry_hash
-                })
-        });
-    let revision = digest((&rows_revision, &pending_removal));
-
+    let pending_removal = ph::local_ui_get::<McpPendingRemoval>(
+        state,
+        MCP_PLUGIN,
+        &mcp_removal_transient_key(&scope),
+    )
+    .filter(|p| {
+        p.scope == scope
+            && is_valid_entry_hash(&p.entry_hash)
+            && rows.iter().any(|r| {
+                r.server_id == p.server_id
+                    && r.name == p.name
+                    && r.scope == scope
+                    && r.entry_hash == p.entry_hash
+            })
+    });
     Some(json!({
         "scope": scope,
-        "revision": revision,
+        "revision": digest((&rows_revision, &pending_removal)),
         "offline": offline,
         "rows": rows,
         "pending_removal": pending_removal,
@@ -2335,18 +1974,7 @@ fn is_sensitive_key(key: &str) -> bool {
         lower.as_str(),
         "env"
             | "headers"
-            | "authorization"
             | "auth"
-            | "token"
-            | "access_token"
-            | "refresh_token"
-            | "id_token"
-            | "secret"
-            | "client_secret"
-            | "password"
-            | "passwd"
-            | "api_key"
-            | "apikey"
             | "bearer"
             | "cookie"
             | "set-cookie"
@@ -2354,13 +1982,17 @@ fn is_sensitive_key(key: &str) -> bool {
             | "credential"
             | "private_key"
             | "x-api-key"
-    ) || lower.contains("secret")
-        || lower.contains("token")
-        || lower.contains("password")
-        || lower.contains("passwd")
-        || lower.contains("api_key")
-        || lower.contains("apikey")
-        || lower.contains("authorization")
+    ) || [
+        "secret",
+        "token",
+        "password",
+        "passwd",
+        "api_key",
+        "apikey",
+        "authorization",
+    ]
+    .iter()
+    .any(|n| lower.contains(n))
 }
 
 fn sanitize_mcp_text(raw: &str, max_bytes: usize) -> (String, bool) {
@@ -2388,148 +2020,97 @@ fn sanitize_mcp_text(raw: &str, max_bytes: usize) -> (String, bool) {
 
 fn sanitize_mcp_value(value: &Value) -> Value {
     match value {
-        Value::Object(map) => {
-            let mut out = Map::new();
-            for (k, v) in map {
-                if is_sensitive_key(k) {
-                    continue;
-                }
-                out.insert(k.clone(), sanitize_mcp_value(v));
-            }
-            Value::Object(out)
-        }
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .filter(|(k, _)| !is_sensitive_key(k))
+                .map(|(k, v)| (k.clone(), sanitize_mcp_value(v)))
+                .collect(),
+        ),
         Value::Array(items) => {
             Value::Array(items.iter().map(sanitize_mcp_value).collect())
         }
-        Value::String(s) => {
-            let (safe, _) = sanitize_mcp_text(s, MAX_MCP_PAIR_VALUE_BYTES);
-            Value::String(safe)
-        }
+        Value::String(s) => Value::String(sanitize_mcp_text(s, 160).0),
         other => other.clone(),
     }
 }
 
-fn sanitize_transport(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if let Some((base, _)) = trimmed.split_once('?') {
-        base.to_owned()
-    } else {
-        trimmed.to_owned()
-    }
-}
-
-fn sanitize_entry_preview(entry: &Value, max_bytes: usize) -> (String, bool) {
-    if entry.is_null() {
-        return (String::new(), false);
-    }
-    let safe = sanitize_mcp_value(entry);
-    let rendered = serde_json::to_string(&safe).unwrap_or_default();
-    sanitize_mcp_text(&rendered, max_bytes)
-}
-
-fn summary_with_sign_in(
-    servers: usize,
-    connected: Option<usize>,
-    sign_in: usize,
-    pending: usize,
-) -> String {
-    let mut parts = vec![match servers {
-        0 => "no servers".to_owned(),
-        1 => "1 server".to_owned(),
-        n => format!("{n} servers"),
-    }];
-    if let Some(connected) = connected.filter(|_| servers > 0) {
-        parts.push(format!("{connected} connected"));
-    }
-    match sign_in {
-        0 => {}
-        1 => parts.push("1 needs sign-in".to_owned()),
-        n => parts.push(format!("{n} need sign-in")),
-    }
-    match pending {
-        0 => {}
-        1 => parts.push("1 needs approval".to_owned()),
-        n => parts.push(format!("{n} need approval")),
-    }
-    parts.join(" · ")
-}
-
 fn project_mcp_status(raw: &Value) -> Option<Value> {
-    let servers = raw["servers"].as_array().map(Vec::as_slice).unwrap_or(&[]);
-    let pending = raw["pending"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let servers = json_arr(raw, "servers");
+    let pending = json_arr(raw, "pending");
     if servers.is_empty() && pending.is_empty() {
         return None;
     }
-    let started = raw["started"].as_bool().unwrap_or(false);
-    let count_state = |state: &str| {
+    let count = |s: &str| {
         servers
             .iter()
-            .filter(|row| row["state"].as_str() == Some(state))
+            .filter(|r| json_str(r, "state") == Some(s))
             .count()
     };
-    let connected = count_state("connected");
-    let needs_sign_in = count_state(NEEDS_AUTH);
-    let failed = count_state("failed");
-
-    let tone = if !pending.is_empty() || needs_sign_in > 0 {
+    let (connected, sign_in, failed) =
+        (count("connected"), count(NEEDS_AUTH), count("failed"));
+    let tone = if !pending.is_empty() || sign_in > 0 {
         "warn"
     } else if failed > 0 {
         "danger"
     } else {
         "quiet"
     };
-
-    Some(json!({
-        "owner": MCP_PLUGIN,
-        "state": summary_with_sign_in(
-            servers.len(),
-            started.then_some(connected),
-            needs_sign_in,
-            pending.len(),
-        ),
-        "tone": tone,
-    }))
+    let mut parts = vec![match servers.len() {
+        0 => "no servers".to_owned(),
+        1 => "1 server".to_owned(),
+        n => format!("{n} servers"),
+    }];
+    if json_bool(raw, "started") && !servers.is_empty() {
+        parts.push(format!("{connected} connected"));
+    }
+    for (n, verb) in [(sign_in, "sign-in"), (pending.len(), "approval")] {
+        if n == 1 {
+            parts.push(format!("1 needs {verb}"));
+        } else if n > 1 {
+            parts.push(format!("{n} need {verb}"));
+        }
+    }
+    Some(
+        json!({ "owner": MCP_PLUGIN, "state": parts.join(" · "), "tone": tone }),
+    )
 }
 
 fn project_mcp_inbox(project: &str, raw: &Value) -> Vec<Value> {
-    let Some(pending) = raw["pending"].as_array() else {
-        return Vec::new();
-    };
-    let mut items = Vec::new();
-    let mut seen = BTreeSet::new();
-    for row in pending {
-        if items.len() >= MAX_MCP_PENDING {
+    let (mut items, mut seen) = (Vec::new(), BTreeSet::new());
+    for row in json_arr(raw, "pending") {
+        if items.len() >= 32 {
             break;
         }
-        if row["later"].as_bool() == Some(true) {
+        if json_bool(row, "later") {
             continue;
         }
         let Some(server) =
-            row["name"].as_str().filter(|n| valid_server_name(n))
+            json_str(row, "name").filter(|n| valid_server_name(n))
         else {
             continue;
         };
-        let Some(hash) = row["hash"].as_str().filter(|h| !h.is_empty()) else {
+        let Some(hash) = json_str(row, "hash").filter(|h| !h.is_empty()) else {
             continue;
         };
         let item_id = format!("server:{server}:{hash}");
         if !seen.insert(item_id.clone()) {
             continue;
         }
-        let repo = display(row["repo"].as_str().unwrap_or_default(), 120);
-        let transport = display(
-            &sanitize_transport(row["transport"].as_str().unwrap_or_default()),
-            200,
-        );
-        let (entry_preview, _) = sanitize_entry_preview(
-            row.get("entry").unwrap_or(&Value::Null),
-            MAX_MCP_ENTRY_PREVIEW_BYTES,
-        );
+        let tr = json_str(row, "transport").unwrap_or_default().trim();
+        let transport = display(tr.split_once('?').map_or(tr, |(b, _)| b), 200);
+        let entry = row.get("entry").unwrap_or(&Value::Null);
+        let entry_preview = if entry.is_null() {
+            String::new()
+        } else {
+            let s = serde_json::to_string(&sanitize_mcp_value(entry))
+                .unwrap_or_default();
+            sanitize_mcp_text(&s, 240).0
+        };
         items.push(json!({
             "item_id": item_id,
             "project": project,
             "server": server,
-            "repo": repo,
+            "repo": display(json_str(row, "repo").unwrap_or_default(), 120),
             "transport": transport,
             "entry_preview": entry_preview,
             "hash": hash,
@@ -2554,20 +2135,14 @@ fn project_mcp_tool_card(
     let listed = listed_tools.get(&card.tool);
     let result = card.data.result.as_ref();
     let details = result.and_then(|r| r.details.as_ref());
-
-    let detail_str = |key: &str| {
-        details
-            .and_then(|d| d.get(key))
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-    };
+    let detail_str =
+        |k: &str| details.and_then(|d| json_str(d, k)).map(str::to_owned);
 
     let server = parsed
         .map(|(s, _)| s.to_owned())
         .or_else(|| listed.map(|m| m.server.clone()))
         .or_else(|| detail_str("server"))
         .unwrap_or_default();
-
     let tool = listed
         .filter(|m| m.server == server && !m.tool.is_empty())
         .map(|m| m.tool.clone())
@@ -2580,23 +2155,23 @@ fn project_mcp_tool_card(
         })
         .or_else(|| parsed.map(|(_, t)| t.to_owned()))
         .unwrap_or_else(|| card.tool.clone());
-
     let server_id =
         live_server_ids.get(&server).cloned().unwrap_or_else(|| {
-            if server.is_empty() {
-                "withdrawn/unknown".to_owned()
-            } else {
-                format!("withdrawn/{server}")
-            }
+            format!(
+                "withdrawn/{}",
+                if server.is_empty() {
+                    "unknown"
+                } else {
+                    &server
+                }
+            )
         });
-
     let subject = match (server.is_empty(), tool.is_empty()) {
         (false, false) => format!("{server} · {tool}"),
         (false, true) => server.clone(),
         (true, false) => tool.clone(),
         (true, true) => card.tool.clone(),
     };
-
     let annotations = details
         .and_then(|d| d.get("annotations"))
         .filter(|v| v.is_object())
@@ -2606,7 +2181,6 @@ fn project_mcp_tool_card(
                 .map(|m| &m.annotations)
         })
         .unwrap_or(&Value::Null);
-
     let hints: Vec<Value> = [
         ("readOnlyHint", "read-only", "good"),
         ("destructiveHint", "destructive", "bad"),
@@ -2614,71 +2188,55 @@ fn project_mcp_tool_card(
         ("openWorldHint", "open world", "neutral"),
     ]
     .into_iter()
-    .filter(|(key, _, _)| annotations[*key].as_bool() == Some(true))
+    .filter(|(k, _, _)| json_bool(annotations, k))
     .map(|(_, label, tone)| json!({ "label": label, "tone": tone }))
     .collect();
 
     let failed = result.filter(|r| r.error).map(|r| {
-        let first_line = r.text.lines().next().unwrap_or_default();
-        let (safe, _) = sanitize_mcp_text(first_line, 240);
-        safe
+        sanitize_mcp_text(r.text.lines().next().unwrap_or_default(), 240).0
     });
-
     let structured = details
         .and_then(|d| d.get("structuredContent"))
         .map(sanitize_mcp_value)
-        .map(|safe| serde_json::to_string_pretty(&safe).unwrap_or_default());
+        .map(|s| serde_json::to_string_pretty(&s).unwrap_or_default());
 
-    let (body_kind, preview, pairs, truncated) = if let Some(structured_text) =
-        structured
+    let err_or = |ok: &'static str| if failed.is_some() { "error" } else { ok };
+    let (body_kind, preview, pairs, truncated) = if let Some(text) = structured
     {
-        let (safe, trunc) =
-            sanitize_mcp_text(&structured_text, MAX_MCP_PREVIEW_BYTES);
-        let kind = if failed.is_some() {
-            "error"
-        } else {
-            "structured"
-        };
-        (kind, safe, Vec::new(), trunc)
+        let (safe, trunc) = sanitize_mcp_text(&text, 1024);
+        (err_or("structured"), safe, Vec::new(), trunc)
     } else if let Some(res) = result.filter(|r| !r.text.is_empty()) {
-        let (safe, trunc) = sanitize_mcp_text(&res.text, MAX_MCP_PREVIEW_BYTES);
-        let kind = if res.error { "error" } else { "text" };
-        (kind, safe, Vec::new(), trunc)
+        let (safe, trunc) = sanitize_mcp_text(&res.text, 1024);
+        (
+            if res.error { "error" } else { "text" },
+            safe,
+            Vec::new(),
+            trunc,
+        )
     } else if result.is_none()
-        && let Some(partial) = card.data.partial.as_deref()
-        && !partial.is_empty()
+        && let Some(p) = card.data.partial.as_deref().filter(|s| !s.is_empty())
     {
-        let (safe, trunc) = sanitize_mcp_text(partial, MAX_MCP_PREVIEW_BYTES);
+        let (safe, trunc) = sanitize_mcp_text(p, 1024);
         ("partial", safe, Vec::new(), trunc)
     } else if let Some(obj) = card.data.args.as_object() {
-        let mut pairs = Vec::new();
-        let mut truncated = false;
-        for (k, v) in obj {
-            if is_sensitive_key(k) {
-                continue;
-            }
-            if pairs.len() >= MAX_MCP_PAIRS {
-                truncated = true;
+        let (mut pairs, mut trunc) = (Vec::new(), false);
+        for (k, v) in obj.iter().filter(|(k, _)| !is_sensitive_key(k)) {
+            if pairs.len() >= 16 {
+                trunc = true;
                 break;
             }
             let safe_v = sanitize_mcp_value(v);
-            let raw_str = match &safe_v {
+            let raw = match &safe_v {
                 Value::String(s) => s.clone(),
                 other => other.to_string(),
             };
-            let (val, val_trunc) =
-                sanitize_mcp_text(&raw_str, MAX_MCP_PAIR_VALUE_BYTES);
-            if val_trunc {
-                truncated = true;
-            }
+            let (val, vt) = sanitize_mcp_text(&raw, 160);
+            trunc |= vt;
             pairs.push(json!({ "key": display(k, 80), "value": val }));
         }
-        let kind = if failed.is_some() { "error" } else { "args" };
-        (kind, String::new(), pairs, truncated)
-    } else if failed.is_some() {
-        ("error", String::new(), Vec::new(), false)
+        (err_or("args"), String::new(), pairs, trunc)
     } else {
-        ("args", String::new(), Vec::new(), false)
+        (err_or("args"), String::new(), Vec::new(), false)
     };
 
     json!({
@@ -2698,49 +2256,28 @@ fn project_mcp_tool_card(
 
 fn capture_mcp_contributions(
     state: &RuneShellState,
-    workspace: &HeadlessWorkspace,
+    ws: &HeadlessWorkspace,
     selected: &SelectedRun<'_>,
 ) -> Option<Value> {
-    if state
-        .plugins
-        .iter()
-        .any(|plugin| plugin.name == MCP_PLUGIN && !plugin.enabled)
-    {
+    if ph::plugin_scope_denied(state, ws, MCP_PLUGIN) {
         return None;
     }
-    let connection = state.remote_connection();
-    if connection.is_some()
-        && (state.client_scope.is_none()
-            || state.client_scope.as_ref() != workspace.client_peer())
-    {
-        return None;
-    }
-
-    let catalog = &workspace.synced.catalog;
+    let catalog = &ws.synced.catalog;
     let run = selected.run();
-    let active_project =
-        run.map(|r| r.project.as_str().to_owned()).or_else(|| {
-            workspace
-                .active_project_id()
-                .map(|id| id.as_str().to_owned())
-        });
-
-    let listed_project = active_project.as_deref().and_then(|pid| {
-        catalog.listed_projects().find(|row| row.id.as_str() == pid)
+    let active_project = run
+        .map(|r| r.project.as_str().to_owned())
+        .or_else(|| ws.active_project_id().map(|id| id.0.clone()));
+    let listed = active_project.as_deref().and_then(|pid| {
+        catalog.listed_projects().find(|r| r.id.as_str() == pid)
     });
 
-    let project = listed_project.map(|row| row.id.as_str().to_owned());
-    let project_raw =
-        listed_project.and_then(|row| row.plugins.get(MCP_PLUGIN));
-    let global_raw = catalog.plugin_data.get(MCP_PLUGIN);
-    let effective_raw = project_raw.or(global_raw);
+    let project = listed.map(|row| row.id.as_str().to_owned());
+    let project_raw = listed.and_then(|row| row.plugins.get(MCP_PLUGIN));
+    let effective_raw =
+        project_raw.or_else(|| catalog.plugin_data.get(MCP_PLUGIN));
 
     let sidebar = project.as_ref().map(|pid| {
-        json!({
-            "project": pid,
-            "label": "MCP servers",
-            "target_page": MCP_SERVERS_PAGE,
-        })
+        json!({ "project": pid, "label": "MCP servers", "target_page": MCP_SERVERS_PAGE })
     });
     let status = effective_raw.and_then(|v| project_mcp_status(v.json()));
     let inbox = match (project.as_deref(), project_raw) {
@@ -2748,33 +2285,27 @@ fn capture_mcp_contributions(
         _ => Vec::new(),
     };
 
-    let mut live_server_ids = BTreeMap::new();
-    let mut listed_tools = BTreeMap::new();
-    if let Some(servers) =
-        effective_raw.and_then(|raw| raw.json()["servers"].as_array())
-    {
-        for row in servers {
+    let (mut live_server_ids, mut listed_tools) =
+        (BTreeMap::new(), BTreeMap::new());
+    if let Some(raw) = effective_raw {
+        for row in json_arr(raw.json(), "servers") {
             let Some(name) =
-                row["name"].as_str().filter(|n| valid_server_name(n))
+                json_str(row, "name").filter(|n| valid_server_name(n))
             else {
                 continue;
             };
             live_server_ids
                 .insert(name.to_owned(), format!("configured/{name}"));
-            if let Some(tool_rows) = row["tools"].as_array() {
-                for tool_row in tool_rows {
-                    let Some(full_name) = tool_row["name"].as_str() else {
-                        continue;
-                    };
+            for t in json_arr(row, "tools") {
+                if let Some(full) = json_str(t, "name") {
                     listed_tools.insert(
-                        full_name.to_owned(),
+                        full.to_owned(),
                         ListedToolMeta {
                             server: name.to_owned(),
-                            tool: tool_row["tool"]
-                                .as_str()
+                            tool: json_str(t, "tool")
                                 .unwrap_or_default()
                                 .to_owned(),
-                            annotations: tool_row
+                            annotations: t
                                 .get("annotations")
                                 .cloned()
                                 .unwrap_or(Value::Null),
@@ -2787,30 +2318,26 @@ fn capture_mcp_contributions(
 
     let mut cards = Vec::new();
     if let Some(run) = run {
-        let mut seen_calls = BTreeSet::new();
+        let mut seen = BTreeSet::new();
         for item in &run.items {
-            if cards.len() >= MAX_MCP_CARDS {
+            if cards.len() >= 64 {
                 break;
             }
-            let Item::Tool(card) = item else {
-                continue;
-            };
-            if !card.tool.starts_with("mcp__")
-                || !seen_calls.insert(card.call_id.clone())
+            if let Item::Tool(card) = item
+                && card.tool.starts_with("mcp__")
+                && seen.insert(card.call_id.clone())
             {
-                continue;
+                cards.push(project_mcp_tool_card(
+                    card,
+                    &live_server_ids,
+                    &listed_tools,
+                ));
             }
-            cards.push(project_mcp_tool_card(
-                card,
-                &live_server_ids,
-                &listed_tools,
-            ));
         }
     }
 
-    let revision = digest((&project, &sidebar, &status, &inbox, &cards));
     Some(json!({
-        "revision": revision,
+        "revision": digest((&project, &sidebar, &status, &inbox, &cards)),
         "project": project,
         "sidebar": sidebar,
         "status": status,
@@ -2820,115 +2347,159 @@ fn capture_mcp_contributions(
 }
 
 // ---------------------------------------------------------------------------
-// 10. direnv_settings
+// 10 & 11. direnv_settings & direnv_contributions
 // ---------------------------------------------------------------------------
 
-pub(crate) fn direnv_live_asked_digests(
-    workspace: &HeadlessWorkspace,
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct DirenvActiveReview {
+    pub(crate) project_id: String,
+    pub(crate) repo: String,
+    pub(crate) content_digest: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct DirenvDecidedRecord {
+    pub(crate) content_digest: String,
+    pub(crate) load: bool,
+}
+
+pub(crate) fn direnv_decided_key(project_id: &str, repo: &str) -> String {
+    format!("decided:{project_id}\u{1f}{repo}")
+}
+
+pub(crate) fn read_direnv_run_record(run: &RunView) -> Option<DirenvRecord> {
+    let raw = run.plugin_states.get(DIRENV_PLUGIN)?;
+    serde_json::from_value::<DirenvRunState>(raw.json().clone())
+        .ok()?
+        .now
+}
+
+pub(crate) fn read_direnv_project_data(
+    ws: &HeadlessWorkspace,
+    project_id: &str,
+) -> Option<DirenvProjectData> {
+    let raw = ws
+        .synced
+        .catalog
+        .projects
+        .iter()
+        .find(|p| !p.hidden && p.id.as_str() == project_id)
+        .and_then(|p| p.plugins.get(DIRENV_PLUGIN))?;
+    serde_json::from_value(raw.json().clone()).ok()
+}
+
+pub(crate) fn is_direnv_decided(
+    state: &RuneShellState,
+    project_id: &str,
+    repo: &str,
+    content_digest: &str,
+) -> bool {
+    ph::local_ui_get::<DirenvDecidedRecord>(
+        state,
+        DIRENV_UI_NAMESPACE,
+        &direnv_decided_key(project_id, repo),
+    )
+    .is_some_and(|r| r.content_digest == content_digest)
+}
+
+pub(crate) fn direnv_live_asked_matches(
+    ws: &HeadlessWorkspace,
+    project_id: &str,
+    repo: &str,
+    content_digest: &str,
+) -> bool {
+    if ws
+        .active_project_id()
+        .is_some_and(|active| active.as_str() != project_id)
+    {
+        return false;
+    }
+    ws.synced.runs.iter().any(|run| {
+        run.status.is_live()
+            && run.project.as_str() == project_id
+            && matches!(
+                read_direnv_run_record(run),
+                Some(DirenvRecord::Asked {
+                    repo: ref live_repo,
+                    ref envrc,
+                }) if live_repo == repo
+                    && envrc_content_digest(project_id, live_repo, envrc)
+                        == content_digest
+            )
+    })
+}
+
+fn direnv_live_asked_by_repo(
+    ws: &HeadlessWorkspace,
     scope_project: Option<&str>,
-) -> BTreeMap<(String, String), String> {
-    let mut digests: BTreeMap<(String, String), (String, String)> =
+    trim_repo: bool,
+) -> BTreeMap<(String, String), (String, String)> {
+    let mut best: BTreeMap<(String, String), (String, String)> =
         BTreeMap::new();
-    for run in &workspace.synced.runs {
-        if !run.status.is_live() {
-            continue;
-        }
+    for run in &ws.synced.runs {
         let project_id = run.project.0.as_str();
-        if scope_project.is_some_and(|scope| scope != project_id) {
+        if !run.status.is_live()
+            || scope_project.is_some_and(|s| s != project_id)
+        {
             continue;
         }
-        let Some(raw) = run.plugin_states.get(DIRENV_PLUGIN) else {
-            continue;
-        };
-        let Ok(state) =
-            serde_json::from_value::<DirenvRunState>(raw.json().clone())
+        let Some(DirenvRecord::Asked { repo, envrc }) =
+            read_direnv_run_record(run)
         else {
             continue;
         };
-        let Some(DirenvRecord::Asked { repo, envrc }) = state.now else {
-            continue;
-        };
-        if repo.is_empty() {
+        if (trim_repo && repo.trim().is_empty()) || repo.is_empty() {
             continue;
         }
-        let content_digest = digest(("envrc-asked", project_id, &repo, envrc));
         let key = (project_id.to_owned(), repo);
         let run_id = run.id.0.as_ref();
-        match digests.get_mut(&key) {
-            Some((best_run, best_digest)) if run_id < best_run.as_str() => {
-                *best_run = run_id.to_owned();
-                *best_digest = content_digest;
+        match best.get_mut(&key) {
+            Some((cur_run, cur_envrc)) if run_id < cur_run.as_str() => {
+                *cur_run = run_id.to_owned();
+                *cur_envrc = envrc;
             }
             Some(_) => {}
             None => {
-                digests.insert(key, (run_id.to_owned(), content_digest));
+                best.insert(key, (run_id.to_owned(), envrc));
             }
         }
     }
-    digests
-        .into_iter()
-        .map(|(key, (_, content_digest))| (key, content_digest))
-        .collect()
+    best
 }
 
-fn direnv_repo_label(
-    workspace: &HeadlessWorkspace,
-    project_id: &str,
-    repo_id: &str,
-    data: &DirenvProjectData,
-) -> String {
-    if let Some(explicit) = data.labels.get(repo_id) {
-        let trimmed = explicit.trim();
-        if !trimmed.is_empty() {
-            return display(trimmed, 120);
-        }
-    }
-    if let Some(repo) = workspace.synced.catalog.repos.iter().find(|repo| {
-        repo.project.0 == project_id
-            && repo.id.0 == repo_id
-            && !repo.name.trim().is_empty()
-    }) {
-        return display(repo.name.trim(), 120);
-    }
-    display(repo_id, 120)
+pub(crate) struct DirenvSettingRow {
+    pub(crate) project_id: String,
+    pub(crate) repo_id: String,
+    pub(crate) label: String,
+    pub(crate) enabled: bool,
+    pub(crate) content_digest: String,
 }
 
-fn capture_direnv_settings(workspace: &HeadlessWorkspace) -> Option<Value> {
-    let Route::Plugin {
-        plugin,
-        page,
-        params,
-    } = workspace.route()
-    else {
-        return None;
-    };
-    if plugin != DIRENV_PLUGIN || page != DIRENV_SETTINGS_PAGE {
-        return None;
-    }
+pub(crate) fn direnv_settings_rows(
+    ws: &HeadlessWorkspace,
+    scope_project: Option<&str>,
+    limit: Option<usize>,
+) -> (
+    bool,
+    Vec<DirenvSettingRow>,
+    BTreeMap<(String, String), String>,
+) {
+    let stored: DirenvStoredSettings =
+        ph::catalog_settings_or_default(ws, DIRENV_PLUGIN, scope_project);
+    let asked_digests: BTreeMap<(String, String), String> =
+        direnv_live_asked_by_repo(ws, scope_project, false)
+            .into_iter()
+            .map(|((pid, repo), (_, envrc))| {
+                let d = digest(("envrc-asked", pid.as_str(), &repo, envrc));
+                ((pid, repo), d)
+            })
+            .collect();
 
-    let scope_project = params
-        .get(PROJECT_PARAM)
-        .filter(|project| !project.is_empty())
-        .cloned();
-    let catalog = &workspace.synced.catalog;
-    let stored: DirenvStoredSettings = catalog_settings_or_default(
-        workspace,
-        DIRENV_PLUGIN,
-        scope_project.as_deref(),
-    );
-    let asked_digests =
-        direnv_live_asked_digests(workspace, scope_project.as_deref());
-
-    let mut direnv_available = true;
-    let mut seen = BTreeSet::new();
-    let mut rows_meta: Vec<(String, String, String, bool, String)> = Vec::new();
-
-    for project in &catalog.projects {
-        let project_id = project.id.0.as_str();
-        if scope_project
-            .as_deref()
-            .is_some_and(|scope| scope != project_id)
-        {
+    let (mut available, mut seen, mut rows) =
+        (true, BTreeSet::new(), Vec::new());
+    for project in &ws.synced.catalog.projects {
+        let pid = project.id.0.as_str();
+        if scope_project.is_some_and(|s| s != pid) {
             continue;
         }
         let Some(plugin_value) = project.plugins.get(DIRENV_PLUGIN) else {
@@ -2937,20 +2508,35 @@ fn capture_direnv_settings(workspace: &HeadlessWorkspace) -> Option<Value> {
         let Ok(data) = serde_json::from_value::<DirenvProjectData>(
             plugin_value.json().clone(),
         ) else {
-            direnv_available = false;
+            available = false;
             continue;
         };
-        direnv_available &= data.direnv;
+        available &= data.direnv;
         for repo_id in &data.envrc {
             if repo_id.is_empty()
-                || rows_meta.len() >= MAX_DIRENV_REPOS
-                || !seen.insert((project_id.to_owned(), repo_id.clone()))
+                || limit.is_some_and(|max| rows.len() >= max)
+                || !seen.insert((pid.to_owned(), repo_id.clone()))
             {
                 continue;
             }
-            let enabled = stored.repos.get(repo_id).copied() == Some(true);
-            let label =
-                direnv_repo_label(workspace, project_id, repo_id, &data);
+            let label = data
+                .labels
+                .get(repo_id)
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    ws.synced
+                        .catalog
+                        .repos
+                        .iter()
+                        .find(|r| {
+                            r.project.0 == pid
+                                && r.id.0 == *repo_id
+                                && !r.name.trim().is_empty()
+                        })
+                        .map(|r| r.name.trim())
+                })
+                .map_or_else(|| display(repo_id, 120), |s| display(s, 120));
             let content_digest = data
                 .digests
                 .get(repo_id)
@@ -2958,128 +2544,101 @@ fn capture_direnv_settings(workspace: &HeadlessWorkspace) -> Option<Value> {
                 .cloned()
                 .or_else(|| {
                     asked_digests
-                        .get(&(project_id.to_owned(), repo_id.clone()))
+                        .get(&(pid.to_owned(), repo_id.clone()))
                         .cloned()
                 })
-                .unwrap_or_else(|| digest(("envrc-repo", project_id, repo_id)));
-            rows_meta.push((
-                project_id.to_owned(),
-                repo_id.clone(),
+                .unwrap_or_else(|| digest(("envrc-repo", pid, repo_id)));
+            rows.push(DirenvSettingRow {
+                project_id: pid.to_owned(),
+                repo_id: repo_id.clone(),
                 label,
-                enabled,
+                enabled: stored.repos.get(repo_id).copied() == Some(true),
                 content_digest,
-            ));
+            });
         }
     }
+    (available, rows, asked_digests)
+}
 
-    let has_review_slot = rows_meta.iter().any(|(pid, rid, _, _, _)| {
-        asked_digests.contains_key(&(pid.clone(), rid.clone()))
+fn capture_direnv_settings(ws: &HeadlessWorkspace) -> Option<Value> {
+    let params = plugin_route_params(ws, DIRENV_PLUGIN, DIRENV_SETTINGS_PAGE)?;
+    let scope_project = non_empty_param(params, PROJECT_PARAM);
+    let (available, rows_meta, asked_digests) =
+        direnv_settings_rows(ws, scope_project.as_deref(), Some(64));
+
+    let has_review_slot = rows_meta.iter().any(|r| {
+        asked_digests.contains_key(&(r.project_id.clone(), r.repo_id.clone()))
     });
-
     let rows: Vec<Value> = rows_meta
         .into_iter()
-        .map(|(project_id, repo_id, label, enabled, content_digest)| {
-            let revision = digest((
-                &project_id,
-                &repo_id,
-                enabled,
-                &content_digest,
-                direnv_available,
+        .map(|r| {
+            let rev = digest((
+                &r.project_id,
+                &r.repo_id,
+                r.enabled,
+                &r.content_digest,
+                available,
             ));
             json!({
-                "project_id": project_id,
-                "repo_id": repo_id,
-                "label": label,
-                "enabled": enabled,
-                "content_digest": content_digest,
-                "revision": revision,
+                "project_id": r.project_id,
+                "repo_id": r.repo_id,
+                "label": r.label,
+                "enabled": r.enabled,
+                "content_digest": r.content_digest,
+                "revision": rev,
             })
         })
         .collect();
 
-    let revision =
-        digest((&scope_project, direnv_available, &rows, has_review_slot));
     Some(json!({
-        "revision": revision,
+        "revision": digest((&scope_project, available, &rows, has_review_slot)),
         "scope_project": scope_project,
-        "direnv_available": direnv_available,
+        "direnv_available": available,
         "rows": rows,
         "has_review_slot": has_review_slot,
     }))
 }
 
-// ---------------------------------------------------------------------------
-// 11. direnv_contributions
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct DirenvActiveReview {
-    project_id: String,
-    repo: String,
-    content_digest: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct DirenvDecidedRecord {
-    content_digest: String,
-    load: bool,
-}
-
-pub(crate) fn read_direnv_run_record(run: &RunView) -> Option<DirenvRecord> {
-    let raw = run.plugin_states.get(DIRENV_PLUGIN)?;
-    let parsed: DirenvRunState =
-        serde_json::from_value(raw.json().clone()).ok()?;
-    parsed.now
-}
-
-fn read_direnv_project_data(
-    workspace: &HeadlessWorkspace,
-    project_id: &str,
-) -> Option<DirenvProjectData> {
-    let raw = workspace
-        .synced
-        .catalog
-        .projects
-        .iter()
-        .find(|project| !project.hidden && project.id.as_str() == project_id)
-        .and_then(|project| project.plugins.get(DIRENV_PLUGIN))?;
-    serde_json::from_value(raw.json().clone()).ok()
-}
-
-fn is_direnv_decided(
-    state: &RuneShellState,
+fn direnv_pending_item_json(
     project_id: &str,
     repo: &str,
+    run_id: &str,
     content_digest: &str,
-) -> bool {
-    local_ui_get::<DirenvDecidedRecord>(
-        state,
-        DIRENV_UI_NAMESPACE,
-        &format!("{DIRENV_DECIDED_PREFIX}{project_id}\u{1f}{repo}"),
-    )
-    .is_some_and(|record| record.content_digest == content_digest)
+) -> Value {
+    let inbox_item_id = format!("envrc:{repo}");
+    let revision =
+        digest((project_id, repo, run_id, content_digest, &inbox_item_id));
+    json!({
+        "project_id": project_id,
+        "repo": repo,
+        "run_id": run_id,
+        "content_digest": content_digest,
+        "revision": revision,
+        "inbox_item_id": inbox_item_id,
+    })
 }
 
 fn capture_direnv_contributions(
     state: &RuneShellState,
-    workspace: &HeadlessWorkspace,
+    ws: &HeadlessWorkspace,
 ) -> Option<Value> {
     let active_review: Option<DirenvActiveReview> =
-        local_ui_get(state, DIRENV_UI_NAMESPACE, DIRENV_ACTIVE_REVIEW_KEY);
-    let active_project = workspace.active_project_id().map(|id| id.0.clone());
+        ph::local_ui_get(state, DIRENV_UI_NAMESPACE, DIRENV_ACTIVE_REVIEW_KEY);
+    let active_project = ws.active_project_id().map(|id| id.0.clone());
 
     let mut banner = json!({ "kind": "none" });
-    let mut composer_pending: Option<Value> = None;
-    let mut composer_target: Option<(String, String, String)> = None;
+    let mut composer_pending = None;
+    let mut composer_target = None;
 
-    if let Route::Run(run_id) = workspace.route()
-        && let Some(run) =
-            workspace.synced.runs.iter().find(|r| r.id == *run_id)
+    if let Route::Run(run_id) = ws.route()
+        && let Some(run) = ws.synced.runs.iter().find(|r| r.id == *run_id)
         && let Some(record) = read_direnv_run_record(run)
     {
-        let live = run.status.is_live();
-        let run_str = run.id.0.to_string();
-        let run_project = run.project.0.clone();
+        let (live, run_str, run_project) = (
+            run.status.is_live(),
+            run.id.0.to_string(),
+            run.project.0.clone(),
+        );
         match record {
             DirenvRecord::Loading { since } if live => {
                 banner = json!({
@@ -3093,7 +2652,7 @@ fn capture_direnv_contributions(
                     "kind": "failed",
                     "run_id": run_str,
                     "exit_code": display(&status, 64),
-                    "output_preview": display(&output, MAX_OUTPUT_PREVIEW_BYTES),
+                    "output_preview": display(&output, 400),
                 });
             }
             DirenvRecord::Asked { repo, envrc }
@@ -3101,157 +2660,88 @@ fn capture_direnv_contributions(
                     && !repo.trim().is_empty()
                     && active_project
                         .as_deref()
-                        .is_none_or(|proj| proj == run_project) =>
+                        .is_none_or(|p| p == run_project) =>
             {
-                let content_digest =
-                    envrc_content_digest(&run_project, &repo, &envrc);
-                if !is_direnv_decided(
-                    state,
-                    &run_project,
-                    &repo,
-                    &content_digest,
-                ) {
-                    let inbox_item_id = format!("envrc:{repo}");
-                    let revision = digest((
+                let d = envrc_content_digest(&run_project, &repo, &envrc);
+                if !is_direnv_decided(state, &run_project, &repo, &d) {
+                    composer_pending = Some(direnv_pending_item_json(
                         &run_project,
                         &repo,
                         &run_str,
-                        &content_digest,
-                        &inbox_item_id,
+                        &d,
                     ));
-                    composer_pending = Some(json!({
-                        "project_id": run_project,
-                        "repo": repo,
-                        "run_id": run_str,
-                        "content_digest": content_digest,
-                        "revision": revision,
-                        "inbox_item_id": inbox_item_id,
-                    }));
-                    composer_target = Some((run_project, repo, content_digest));
+                    composer_target = Some((run_project, repo, d));
                 }
             }
             _ => {}
         }
     }
 
-    let mut asked_by_repo: BTreeMap<String, (String, String)> = BTreeMap::new();
-    if let Some(project_id) = active_project.as_deref() {
-        for run in &workspace.synced.runs {
-            if !run.status.is_live() || run.project.as_str() != project_id {
-                continue;
-            }
-            let Some(DirenvRecord::Asked { repo, envrc }) =
-                read_direnv_run_record(run)
-            else {
-                continue;
-            };
-            if repo.trim().is_empty() {
-                continue;
-            }
-            let run_str = run.id.0.to_string();
-            match asked_by_repo.get_mut(&repo) {
-                Some((best_run, best_envrc)) => {
-                    if run_str < *best_run {
-                        *best_run = run_str;
-                        *best_envrc = envrc;
-                    }
-                }
-                None => {
-                    asked_by_repo.insert(repo, (run_str, envrc));
-                }
-            }
-        }
-    }
-
-    let mut inbox_pending = Vec::new();
-    let mut inbox_targets: Vec<(String, String, String)> = Vec::new();
-    if let Some(project_id) = active_project.as_deref() {
-        for (repo, (run_id, envrc)) in asked_by_repo {
-            if inbox_pending.len() >= MAX_INBOX_PENDING {
+    let (mut inbox_pending, mut inbox_targets) = (Vec::new(), Vec::new());
+    if let Some(pid) = active_project.as_deref() {
+        for ((_, repo), (run_id, envrc)) in
+            direnv_live_asked_by_repo(ws, Some(pid), true)
+        {
+            if inbox_pending.len() >= 32 {
                 break;
             }
-            let content_digest =
-                envrc_content_digest(project_id, &repo, &envrc);
-            if is_direnv_decided(state, project_id, &repo, &content_digest) {
-                continue;
+            let d = envrc_content_digest(pid, &repo, &envrc);
+            if !is_direnv_decided(state, pid, &repo, &d) {
+                inbox_pending
+                    .push(direnv_pending_item_json(pid, &repo, &run_id, &d));
+                inbox_targets.push((pid.to_owned(), repo, d));
             }
-            let inbox_item_id = format!("envrc:{repo}");
-            let revision = digest((
-                project_id,
-                &repo,
-                &run_id,
-                &content_digest,
-                &inbox_item_id,
-            ));
-            inbox_pending.push(json!({
-                "project_id": project_id,
-                "repo": repo,
-                "run_id": run_id,
-                "content_digest": content_digest,
-                "revision": revision,
-                "inbox_item_id": inbox_item_id,
-            }));
-            inbox_targets.push((project_id.to_owned(), repo, content_digest));
         }
     }
 
     let settings: DirenvStoredSettings =
-        catalog_settings_or_default(workspace, DIRENV_PLUGIN, None);
-    let mut menu_project = None;
-    let mut direnv_installed = false;
-    let mut menu_repos = Vec::new();
-    if let Some(project_id) = active_project.as_deref()
-        && let Some(data) = read_direnv_project_data(workspace, project_id)
+        ph::catalog_settings_or_default(ws, DIRENV_PLUGIN, None);
+    let (mut menu_project, mut direnv_installed, mut menu_repos) =
+        (None, false, Vec::new());
+    if let Some(pid) = active_project.as_deref()
+        && let Some(data) = read_direnv_project_data(ws, pid)
     {
         direnv_installed = data.direnv;
         if !data.envrc.is_empty() {
-            menu_project = Some(project_id.to_owned());
-            for repo in data.envrc.into_iter().take(MAX_MENU_REPOS) {
+            menu_project = Some(pid.to_owned());
+            for repo in data.envrc.into_iter().take(32) {
                 let enabled = settings.repos.get(&repo) == Some(&true);
-                let revision =
-                    digest((project_id, &repo, enabled, direnv_installed));
                 menu_repos.push(json!({
-                    "project_id": project_id,
+                    "project_id": pid,
                     "repo": repo,
                     "enabled": enabled,
-                    "revision": revision,
+                    "revision": digest((pid, &repo, enabled, direnv_installed)),
                 }));
             }
         }
     }
 
-    let has_review_slot = active_review.as_ref().is_some_and(|active| {
-        active_project
-            .as_deref()
-            .is_none_or(|proj| proj == active.project_id)
-            && composer_target.iter().chain(inbox_targets.iter()).any(
-                |(p, r, d)| {
-                    p == &active.project_id
-                        && r == &active.repo
-                        && d == &active.content_digest
-                },
-            )
-    }) || composer_target.is_some();
+    let has_review_slot = composer_target.is_some()
+        || active_review.as_ref().is_some_and(|a| {
+            active_project.as_deref().is_none_or(|p| p == a.project_id)
+                && inbox_targets.iter().any(|(p, r, d)| {
+                    p == &a.project_id && r == &a.repo && d == &a.content_digest
+                })
+        });
 
-    let has_any = banner["kind"] != "none"
-        || composer_pending.is_some()
-        || !inbox_pending.is_empty()
-        || menu_project.is_some();
-    if !has_any {
+    if banner["kind"] == "none"
+        && composer_pending.is_none()
+        && inbox_pending.is_empty()
+        && menu_project.is_none()
+    {
         return None;
     }
 
-    let revision = digest((
-        &banner,
-        &composer_pending,
-        &inbox_pending,
-        &menu_project,
-        direnv_installed,
-        &menu_repos,
-        has_review_slot,
-    ));
     Some(json!({
-        "revision": revision,
+        "revision": digest((
+            &banner,
+            &composer_pending,
+            &inbox_pending,
+            &menu_project,
+            direnv_installed,
+            &menu_repos,
+            has_review_slot,
+        )),
         "banner": banner,
         "composer_pending": composer_pending,
         "inbox_pending": inbox_pending,

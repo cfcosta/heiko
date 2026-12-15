@@ -17,7 +17,7 @@ use heiko_ui_plugin::{
             StatusData,
             StoredSettings as AgentStoredSettings,
         },
-        direnv::{DirenvProjectData, DirenvRecord, DirenvStoredSettings},
+        direnv::{DirenvRecord, DirenvStoredSettings},
     },
 };
 use heiko_ui_state::{
@@ -25,7 +25,7 @@ use heiko_ui_state::{
     workspace::WorkspaceEvent,
 };
 use rune::Tx;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -34,275 +34,34 @@ use crate::{
     ShellAction,
     shell::luau_root::{
         canonical_digest as digest,
-        plugin_helpers::{
-            catalog_plugin_data_raw,
-            catalog_settings_in,
-            catalog_settings_or_default,
-            emit_plugin_act,
-            emit_plugin_act_with_request,
-            find_agent_project,
-            local_ui_get,
-            local_ui_get_or_default,
-            local_ui_get_raw,
-            local_ui_remove,
-            local_ui_set,
-            local_ui_set_raw,
-            plugin_input_set,
-            plugin_input_text,
-            project_agent_name,
-            read_overview,
-        },
-        ui_state::agents::{
-            DIRENV_PLUGIN,
-            DIRENV_UI_NAMESPACE,
-            MCP_PLUGIN,
-            McpCorrelationKey,
-            McpEditorMode,
-            McpPendingRemoval,
-            McpPendingSave,
-            McpSavePhase,
-            McpScope,
-            McpScopedEditorState,
-            McpValidationState,
-            NOTICE_UI_NAMESPACE,
-            PLUGIN_DETAILS_EXPANDED_KEY,
-            PLUGIN_DETAILS_UI_NAMESPACE,
-            WAKES_UI_NAMESPACE,
-            agent_settings_models,
-            answer_input_id,
-            direnv_live_asked_digests,
-            envrc_content_digest,
-            is_valid_entry_hash,
-            live_chat_run,
-            mcp_action_rows,
-            mcp_editor_state_key,
-            mcp_entry_input_key,
-            mcp_name_input_key,
-            mcp_removal_transient_key,
-            mcp_route_project,
-            mcp_scoped_plugin_data,
-            notice_surface_and_filter,
-            plugin_entry_id,
-            read_direnv_run_record,
-            scheduled_row_revision,
-            valid_server_name,
-            wakes_active_placement,
-        },
+        plugin_helpers as ph,
+        ui_state::agents as st,
     },
 };
 
-const AGENTS_OVERVIEW_PAGE: &str = "agents";
 const AGENTS_NEW_PAGE: &str = "new-agent";
-const AGENTS_SETTINGS_PAGE: &str = "settings";
-const SECTION_PARAM: &str = "section";
-const WAKES_SECTION: &str = "wakes";
 const MAX_ANSWER_BYTES: usize = 4096;
-
 const PENDING_REQ_PREFIX: &str = "pending_req:";
-const NOTICE_STATE_PREFIX: &str = "notice_state:";
-const CONFIRM_PREFIX: &str = "confirm:";
-const PENDING_ITEM_PREFIX: &str = "pending_item:";
 
-const LUAU_PLUGINS_MANAGER: &str = "heiko-luau-plugins";
-const LUAU_PLUGINS_PAGE: &str = "luau-plugins";
-const PACKAGE_ID_PARAM: &str = "package_id";
-const MAX_EXPANDED_TESTS: usize = 256;
+fn nav_plugin(
+    state: &mut RuneShellState,
+    plugin: &str,
+    page: &str,
+    params: BTreeMap<String, String>,
+) {
+    state.navigate_workspace(Route::Plugin {
+        plugin: plugin.to_owned(),
+        page: page.to_owned(),
+        params,
+    });
+}
 
-const MCP_SERVERS_PAGE: &str = "servers";
-const MAX_ERROR_BYTES: usize = 240;
-
-const DIRENV_SETTINGS_PAGE: &str = "settings";
-const DIRENV_ACTIVE_REVIEW_KEY: &str = "active_review";
-const DIRENV_DECIDED_PREFIX: &str = "decided:";
-
-const EFFORTS: [&str; 3] = ["low", "medium", "high"];
-const CAPS: [u64; 5] = [250_000, 500_000, 1_000_000, 2_000_000, 5_000_000];
-const WINDOWS: [u64; 4] = [10, 30, 60, 300];
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum AgentsDispatchEvent {
-    // 1. agents_overview
-    AgentsOverviewOpenChat {
-        id: String,
-    },
-    AgentsOverviewOpenProject {
-        id: String,
-    },
-    AgentsOverviewNewAgent,
-    AgentsOverviewAllowMore {
-        id: String,
-    },
-
-    // 2. agents_notices
-    AgentsNoticesSetDraft {
-        agent: String,
-        notice_id: String,
-        text: String,
-    },
-    AgentsNoticesAnswer {
-        agent: String,
-        notice_id: String,
-        answer: String,
-    },
-    AgentsNoticesDismiss {
-        agent: String,
-        notice_id: String,
-    },
-
-    // 3. agent_panel
-    AgentPanelOpenDetails,
-    AgentPanelPause {
-        agent: String,
-    },
-    AgentPanelResume {
-        agent: String,
-    },
-    AgentPanelAllowMore {
-        agent: String,
-    },
-
-    // 4. agent_wakes
-    AgentWakesOpenFull {
-        project_id: String,
-    },
-    AgentWakesBack,
-    AgentWakesRequestUnschedule {
-        agent: String,
-        name: String,
-    },
-    AgentWakesCancelConfirm,
-    AgentWakesConfirmUnschedule {
-        agent: String,
-        name: String,
-    },
-
-    // 5. agent_settings
-    AgentSettingsSelect {
-        field: String,
-        choice_id: String,
-    },
-
-    // 6. plugin_details
-    PluginDetailsOpenPackage {
-        id: String,
-    },
-    PluginDetailsBackToOverview,
-    PluginDetailsToggleTest {
-        id: String,
-    },
-    PluginDetailsSetEnabled {
-        id: String,
-        enabled: bool,
-    },
-    PluginDetailsForkBuiltIn {
-        id: String,
-    },
-    PluginDetailsRevertBuiltIn {
-        id: String,
-    },
-    PluginDetailsWritePlugin,
-
-    // 7. mcp_editor
-    McpEditorOpenAdd {
-        scope: McpScope,
-    },
-    McpEditorOpenEdit {
-        scope: McpScope,
-        name: String,
-    },
-    McpEditorRequestSave {
-        scope: McpScope,
-        draft_version: u64,
-    },
-    McpEditorConfirmSave {
-        scope: McpScope,
-        request_token: String,
-        draft_version: u64,
-    },
-    McpEditorRetrySave {
-        scope: McpScope,
-        draft_version: u64,
-    },
-    McpEditorCancel {
-        scope: McpScope,
-    },
-
-    // 8. mcp_actions
-    McpActionsArmRemove {
-        server_id: String,
-        scope: McpScope,
-    },
-    McpActionsCancelRemove {
-        scope: McpScope,
-    },
-    McpActionsConfirmRemove {
-        server_id: String,
-        name: String,
-        scope: McpScope,
-        entry_hash: String,
-    },
-    McpActionsConnect {
-        server_id: String,
-        scope: McpScope,
-    },
-    McpActionsAuthorize {
-        server_id: String,
-        scope: McpScope,
-    },
-    McpActionsToggleEnable {
-        server_id: String,
-        scope: McpScope,
-        enabled: bool,
-    },
-
-    // 9. mcp_contributions
-    McpContributionsOpenServers {
-        project: String,
-    },
-    McpContributionsApprovePending {
-        project: String,
-        server: String,
-        hash: String,
-    },
-    McpContributionsDeferPending {
-        project: String,
-        server: String,
-        hash: String,
-    },
-    McpContributionsReconnectServer {
-        #[serde(default)]
-        project: Option<String>,
-        server: String,
-    },
-    McpContributionsSignInServer {
-        #[serde(default)]
-        project: Option<String>,
-        server: String,
-    },
-
-    // 10. direnv_settings
-    DirenvSettingsToggleRepo {
-        project_id: String,
-        repo_id: String,
-        load: bool,
-        content_digest: String,
-    },
-
-    // 11. direnv_contributions
-    DirenvContributionsReload {
-        run_id: String,
-    },
-    DirenvContributionsOpenReview {
-        project_id: String,
-        repo: String,
-        content_digest: String,
-    },
-    DirenvContributionsToggleMenuRepo {
-        project_id: String,
-        repo: String,
-        load: bool,
-    },
+fn opt_str<'a>(value: &'a Value, key: &str) -> Option<Option<&'a str>> {
+    match value.get(key) {
+        None | Some(Value::Null) => Some(None),
+        Some(Value::String(s)) => Some(Some(s.as_str())),
+        _ => None,
+    }
 }
 
 /// Attempts to handle a direct Luau dispatch payload for the Agents, MCP,
@@ -313,257 +72,399 @@ pub(super) fn try_apply(
     _tx: Option<&mut Tx>,
     value: &Value,
 ) -> bool {
-    let Ok(event) =
-        serde_json::from_value::<AgentsDispatchEvent>(value.clone())
-    else {
-        return false;
+    apply_inner(state, value).is_some()
+}
+
+fn apply_inner(state: &mut RuneShellState, v: &Value) -> Option<()> {
+    let kind = v.get("kind")?.as_str()?;
+    let s = |k: &str| v.get(k).and_then(Value::as_str);
+    let b = |k: &str| v.get(k).and_then(Value::as_bool);
+    let u = |k: &str| v.get(k).and_then(Value::as_u64);
+    let scope = || {
+        v.get("scope").and_then(|val| {
+            serde_json::from_value::<st::McpScope>(val.clone()).ok()
+        })
     };
 
-    match event {
+    match kind {
         // 1. agents_overview
-        AgentsDispatchEvent::AgentsOverviewOpenChat { id } => {
-            apply_overview_open_chat(state, &id);
+        "agents_overview_open_chat" => {
+            let id = s("id")?;
+            if let Some((_, Some(pid), Some(chat), _)) =
+                find_overview_agent(state, id)
+            {
+                let project = ProjectId::from(pid.as_str());
+                let run_id = RunId(chat.into());
+                state.update_workspace(|ws| {
+                    ws.project = Some(project.clone());
+                    ws.switcher_open = false;
+                    ws.open_projects.insert(project);
+                    ((), ws.navigate(Route::Run(run_id)))
+                });
+            }
         }
-        AgentsDispatchEvent::AgentsOverviewOpenProject { id } => {
-            apply_overview_open_project(state, &id);
+        "agents_overview_open_project" => {
+            if let Some((_, Some(pid), _, _)) =
+                find_overview_agent(state, s("id")?)
+            {
+                state.select_workspace_project(&ProjectId::from(pid.as_str()));
+            }
         }
-        AgentsDispatchEvent::AgentsOverviewNewAgent => {
-            apply_overview_new_agent(state);
+        "agents_overview_new_agent" => {
+            if state.with_workspace(st::is_overview_route) {
+                nav_plugin(
+                    state,
+                    AGENTS_PLUGIN,
+                    AGENTS_NEW_PAGE,
+                    BTreeMap::new(),
+                );
+            }
         }
-        AgentsDispatchEvent::AgentsOverviewAllowMore { id } => {
-            apply_overview_allow_more(state, &id);
+        "agents_overview_allow_more" => {
+            if let Some((agent, _, _, true)) =
+                find_overview_agent(state, s("id")?)
+            {
+                ph::emit_plugin_act(
+                    state,
+                    AGENTS_PLUGIN,
+                    json!({ "act": "allow_more", "agent": agent }),
+                );
+            }
         }
 
         // 2. agents_notices
-        AgentsDispatchEvent::AgentsNoticesSetDraft {
-            agent,
-            notice_id,
-            text,
-        } => {
-            apply_notice_set_draft(state, &agent, &notice_id, text);
+        "agents_notices_set_draft" => {
+            let (agent, nid, text) = (s("agent")?, s("notice_id")?, s("text")?);
+            if text.len() <= MAX_ANSWER_BYTES {
+                let ik = st::answer_input_id(agent, nid);
+                let dk = draft_key(&ik);
+                ph::plugin_input_set(state, ik, text.to_owned(), false);
+                ph::local_ui_set_raw(
+                    state,
+                    AGENTS_PLUGIN,
+                    dk,
+                    Value::String(text.to_owned()),
+                );
+            }
         }
-        AgentsDispatchEvent::AgentsNoticesAnswer {
-            agent,
-            notice_id,
-            answer,
-        } => {
-            apply_notice_answer(state, &agent, &notice_id, &answer);
+        "agents_notices_answer" => {
+            apply_notice_act(
+                state,
+                s("agent")?,
+                s("notice_id")?,
+                Some(s("answer")?),
+            );
         }
-        AgentsDispatchEvent::AgentsNoticesDismiss { agent, notice_id } => {
-            apply_notice_dismiss(state, &agent, &notice_id);
+        "agents_notices_dismiss" => {
+            apply_notice_act(state, s("agent")?, s("notice_id")?, None);
         }
 
         // 3. agent_panel
-        AgentsDispatchEvent::AgentPanelOpenDetails => {
-            apply_agent_panel_open_details(state);
+        "agent_panel_open_details" => {
+            if state
+                .with_workspace(|ws| st::live_panel_run_and_agent(ws).is_some())
+            {
+                let open = if state.layout.allows_inspector() {
+                    state.inspector_open
+                } else {
+                    state.overlay.is_inspector()
+                };
+                if !open {
+                    state.apply(ShellAction::ToggleInspector);
+                }
+            }
         }
-        AgentsDispatchEvent::AgentPanelPause { agent } => {
-            apply_agent_panel_act(state, &agent, "pause");
-        }
-        AgentsDispatchEvent::AgentPanelResume { agent } => {
-            apply_agent_panel_act(state, &agent, "resume");
-        }
-        AgentsDispatchEvent::AgentPanelAllowMore { agent } => {
-            apply_agent_panel_act(state, &agent, "allow_more");
+        "agent_panel_pause"
+        | "agent_panel_resume"
+        | "agent_panel_allow_more" => {
+            apply_agent_panel_act(
+                state,
+                s("agent")?,
+                kind.strip_prefix("agent_panel_")?,
+            );
         }
 
         // 4. agent_wakes
-        AgentsDispatchEvent::AgentWakesOpenFull { project_id } => {
-            apply_wakes_open_full(state, &project_id);
+        "agent_wakes_open_full" => {
+            apply_wakes_open_full(state, s("project_id")?);
         }
-        AgentsDispatchEvent::AgentWakesBack => {
-            apply_wakes_back(state);
+        "agent_wakes_back" => {
+            let live = state.with_workspace(|ws| {
+                let (placement, agent, _) =
+                    st::wakes_active_placement(ws, &ph::read_overview(ws)?)?;
+                (placement == "full_page" && ws.can_go_back()).then_some(agent)
+            });
+            if let Some(agent) = live {
+                clear_wake_confirm(state, &agent);
+                state.update_workspace(|ws| ((), ws.go_back()));
+            }
         }
-        AgentsDispatchEvent::AgentWakesRequestUnschedule { agent, name } => {
-            apply_wakes_request_unschedule(state, &agent, &name);
+        "agent_wakes_request_unschedule" => {
+            let (agent, name) = (s("agent")?, s("name")?);
+            if let Some(revision) = live_wake_row_revision(state, agent, name) {
+                ph::local_ui_set(
+                    state,
+                    st::WAKES_UI_NAMESPACE,
+                    st::wake_confirm_key(agent),
+                    &st::WakeConfirmState {
+                        agent: agent.to_owned(),
+                        name: name.to_owned(),
+                        revision,
+                    },
+                );
+            }
         }
-        AgentsDispatchEvent::AgentWakesCancelConfirm => {
-            apply_wakes_cancel_confirm(state);
+        "agent_wakes_cancel_confirm" => {
+            let agent = state.with_workspace(|ws| {
+                st::wakes_active_placement(ws, &ph::read_overview(ws)?)
+                    .map(|(_, a, _)| a)
+            });
+            if let Some(agent) = agent {
+                clear_wake_confirm(state, &agent);
+            }
         }
-        AgentsDispatchEvent::AgentWakesConfirmUnschedule { agent, name } => {
-            apply_wakes_confirm_unschedule(state, &agent, &name);
+        "agent_wakes_confirm_unschedule" => {
+            apply_wakes_confirm_unschedule(state, s("agent")?, s("name")?);
         }
 
         // 5. agent_settings
-        AgentsDispatchEvent::AgentSettingsSelect { field, choice_id } => {
-            apply_agent_settings_select(state, &field, &choice_id);
+        "agent_settings_select" => {
+            apply_agent_settings_select(state, s("field")?, s("choice_id")?);
         }
 
         // 6. plugin_details
-        AgentsDispatchEvent::PluginDetailsOpenPackage { id } => {
-            apply_plugin_details_open_package(state, &id);
+        "plugin_details_open_package" => {
+            let id = s("id")?;
+            if let Some((name, dup)) = find_plugin_target(state, id) {
+                let mut params = BTreeMap::from([(ENTRY.to_owned(), name)]);
+                if dup {
+                    params
+                        .insert(st::PACKAGE_ID_PARAM.to_owned(), id.to_owned());
+                }
+                nav_plugin(
+                    state,
+                    st::LUAU_PLUGINS_MANAGER,
+                    st::LUAU_PLUGINS_PAGE,
+                    params,
+                );
+            }
         }
-        AgentsDispatchEvent::PluginDetailsBackToOverview => {
-            state.navigate_workspace(Route::Plugin {
-                plugin: LUAU_PLUGINS_MANAGER.to_owned(),
-                page: LUAU_PLUGINS_PAGE.to_owned(),
-                params: BTreeMap::new(),
-            });
+        "plugin_details_back_to_overview" => {
+            nav_plugin(
+                state,
+                st::LUAU_PLUGINS_MANAGER,
+                st::LUAU_PLUGINS_PAGE,
+                BTreeMap::new(),
+            );
         }
-        AgentsDispatchEvent::PluginDetailsToggleTest { id } => {
-            apply_plugin_details_toggle_test(state, &id);
+        "plugin_details_toggle_test" => {
+            let id = s("id")?;
+            let mut expanded: BTreeSet<String> = ph::local_ui_get_or_default(
+                state,
+                st::PLUGIN_DETAILS_UI_NAMESPACE,
+                st::PLUGIN_DETAILS_EXPANDED_KEY,
+            );
+            if !expanded.remove(id) {
+                if expanded.len() >= 256 {
+                    expanded.clear();
+                }
+                expanded.insert(id.to_owned());
+            }
+            ph::local_ui_set(
+                state,
+                st::PLUGIN_DETAILS_UI_NAMESPACE,
+                st::PLUGIN_DETAILS_EXPANDED_KEY,
+                &expanded,
+            );
         }
-        AgentsDispatchEvent::PluginDetailsSetEnabled { id, enabled } => {
-            apply_plugin_details_set_enabled(state, &id, enabled);
+        "plugin_details_set_enabled" => {
+            let (id, enabled) = (s("id")?, b("enabled")?);
+            if let Some((name, _)) = find_plugin_target(state, id) {
+                ph::emit_plugin_act(
+                    state,
+                    st::LUAU_PLUGINS_MANAGER,
+                    json!({ "act": "set_enabled", "plugin": name, "enabled": enabled }),
+                );
+            }
         }
-        AgentsDispatchEvent::PluginDetailsForkBuiltIn { id } => {
-            apply_plugin_details_builtin_act(state, &id, "fork_built_in");
+        "plugin_details_fork_built_in" | "plugin_details_revert_built_in" => {
+            let act = kind.strip_prefix("plugin_details_")?;
+            if let Some((name, _)) = find_plugin_target(state, s("id")?) {
+                ph::emit_plugin_act(
+                    state,
+                    st::LUAU_PLUGINS_MANAGER,
+                    json!({ "act": act, "plugin": name }),
+                );
+            }
         }
-        AgentsDispatchEvent::PluginDetailsRevertBuiltIn { id } => {
-            apply_plugin_details_builtin_act(state, &id, "revert_built_in");
-        }
-        AgentsDispatchEvent::PluginDetailsWritePlugin => {
+        "plugin_details_write_plugin" => {
             state.put_plugin_composer_text("/plugin ".to_owned());
         }
 
         // 7. mcp_editor
-        AgentsDispatchEvent::McpEditorOpenAdd { scope } => {
-            apply_mcp_editor_open_add(state, &scope);
-        }
-        AgentsDispatchEvent::McpEditorOpenEdit { scope, name } => {
-            apply_mcp_editor_open_edit(state, &scope, &name);
-        }
-        AgentsDispatchEvent::McpEditorRequestSave {
-            scope,
-            draft_version,
-        } => {
-            apply_mcp_editor_request_save(state, &scope, draft_version);
-        }
-        AgentsDispatchEvent::McpEditorConfirmSave {
-            scope,
-            request_token,
-            draft_version,
-        } => {
-            apply_mcp_editor_confirm_save(
+        "mcp_editor_open_add" => {
+            let sc = scope()?;
+            open_mcp_editor(
                 state,
-                &scope,
-                &request_token,
-                draft_version,
+                &sc,
+                st::McpEditorMode::Add,
+                String::new(),
+                String::new(),
             );
         }
-        AgentsDispatchEvent::McpEditorRetrySave {
-            scope,
-            draft_version,
-        } => {
-            apply_mcp_editor_retry_save(state, &scope, draft_version);
+        "mcp_editor_open_edit" => {
+            apply_mcp_editor_open_edit(state, &scope()?, s("name")?);
         }
-        AgentsDispatchEvent::McpEditorCancel { scope } => {
-            apply_mcp_editor_cancel(state, &scope);
+        "mcp_editor_request_save" => {
+            apply_mcp_editor_request_save(
+                state,
+                &scope()?,
+                u("draft_version")?,
+            );
         }
+        "mcp_editor_confirm_save" => {
+            apply_mcp_editor_submit(
+                state,
+                &scope()?,
+                u("draft_version")?,
+                Some(s("request_token")?),
+            );
+        }
+        "mcp_editor_retry_save" => {
+            apply_mcp_editor_submit(
+                state,
+                &scope()?,
+                u("draft_version")?,
+                None,
+            );
+        }
+        "mcp_editor_cancel" => apply_mcp_editor_cancel(state, &scope()?),
 
         // 8. mcp_actions
-        AgentsDispatchEvent::McpActionsArmRemove { server_id, scope } => {
-            apply_mcp_actions_arm_remove(state, &server_id, &scope);
+        "mcp_actions_arm_remove" => {
+            apply_mcp_actions_arm_remove(state, s("server_id")?, &scope()?);
         }
-        AgentsDispatchEvent::McpActionsCancelRemove { scope } => {
-            apply_mcp_actions_cancel_remove(state, &scope);
+        "mcp_actions_cancel_remove" => {
+            let sc = scope()?;
+            if require_mcp_scope(state, &sc, false).is_some() {
+                clear_mcp_pending_removal(state, &sc);
+            }
         }
-        AgentsDispatchEvent::McpActionsConfirmRemove {
-            server_id,
-            name,
-            scope,
-            entry_hash,
-        } => {
+        "mcp_actions_confirm_remove" => {
             apply_mcp_actions_confirm_remove(
                 state,
-                &server_id,
-                &name,
-                &scope,
-                &entry_hash,
+                s("server_id")?,
+                s("name")?,
+                &scope()?,
+                s("entry_hash")?,
             );
         }
-        AgentsDispatchEvent::McpActionsConnect { server_id, scope } => {
-            apply_mcp_actions_connect(state, &server_id, &scope);
+        "mcp_actions_connect" => {
+            let sc = scope()?;
+            dispatch_mcp_row_action(
+                state,
+                &sc,
+                s("server_id")?,
+                |r| r.can_connect,
+                |n| json!({ "act": "reconnect", "project": sc.project(), "server": n }),
+            );
         }
-        AgentsDispatchEvent::McpActionsAuthorize { server_id, scope } => {
-            apply_mcp_actions_authorize(state, &server_id, &scope);
+        "mcp_actions_authorize" => {
+            let sc = scope()?;
+            dispatch_mcp_row_action(
+                state,
+                &sc,
+                s("server_id")?,
+                |r| r.can_authorize,
+                |n| json!({ "act": "sign_in", "project": sc.project(), "server": n }),
+            );
         }
-        AgentsDispatchEvent::McpActionsToggleEnable {
-            server_id,
-            scope,
-            enabled,
-        } => {
-            apply_mcp_actions_toggle_enable(state, &server_id, &scope, enabled);
+        "mcp_actions_toggle_enable" => {
+            let (sc, enabled) = (scope()?, b("enabled")?);
+            dispatch_mcp_row_action(
+                state,
+                &sc,
+                s("server_id")?,
+                |r| r.can_toggle && r.enabled != enabled,
+                |n| {
+                    json!({
+                        "act": "enable",
+                        "project": sc.project(),
+                        "name": n,
+                        "enabled": enabled,
+                    })
+                },
+            );
         }
 
         // 9. mcp_contributions
-        AgentsDispatchEvent::McpContributionsOpenServers { project } => {
-            apply_mcp_contrib_open_servers(state, &project);
+        "mcp_contributions_open_servers" => {
+            apply_mcp_contrib_open_servers(state, s("project")?);
         }
-        AgentsDispatchEvent::McpContributionsApprovePending {
-            project,
-            server,
-            hash,
-        } => {
+        "mcp_contributions_approve_pending"
+        | "mcp_contributions_defer_pending" => {
+            let act = if kind.ends_with("approve_pending") {
+                "approve"
+            } else {
+                "later"
+            };
             apply_mcp_contrib_pending(
-                state, &project, &server, &hash, "approve",
+                state,
+                s("project")?,
+                s("server")?,
+                s("hash")?,
+                act,
             );
         }
-        AgentsDispatchEvent::McpContributionsDeferPending {
-            project,
-            server,
-            hash,
-        } => {
-            apply_mcp_contrib_pending(state, &project, &server, &hash, "later");
-        }
-        AgentsDispatchEvent::McpContributionsReconnectServer {
-            project,
-            server,
-        } => {
-            apply_mcp_contrib_server(state, project.as_deref(), &server, false);
-        }
-        AgentsDispatchEvent::McpContributionsSignInServer {
-            project,
-            server,
-        } => {
-            apply_mcp_contrib_server(state, project.as_deref(), &server, true);
+        "mcp_contributions_reconnect_server"
+        | "mcp_contributions_sign_in_server" => {
+            apply_mcp_contrib_server(
+                state,
+                opt_str(v, "project")?,
+                s("server")?,
+                kind.ends_with("sign_in_server"),
+            );
         }
 
         // 10. direnv_settings
-        AgentsDispatchEvent::DirenvSettingsToggleRepo {
-            project_id,
-            repo_id,
-            load,
-            content_digest,
-        } => {
+        "direnv_settings_toggle_repo" => {
             apply_direnv_settings_toggle(
                 state,
-                &project_id,
-                &repo_id,
-                load,
-                &content_digest,
+                s("project_id")?,
+                s("repo_id")?,
+                b("load")?,
+                s("content_digest")?,
             );
         }
 
         // 11. direnv_contributions
-        AgentsDispatchEvent::DirenvContributionsReload { run_id } => {
-            apply_direnv_contrib_reload(state, &run_id);
+        "direnv_contributions_reload" => {
+            apply_direnv_contrib_reload(state, s("run_id")?);
         }
-        AgentsDispatchEvent::DirenvContributionsOpenReview {
-            project_id,
-            repo,
-            content_digest,
-        } => {
+        "direnv_contributions_open_review" => {
             apply_direnv_contrib_open_review(
                 state,
-                &project_id,
-                &repo,
-                &content_digest,
+                s("project_id")?,
+                s("repo")?,
+                s("content_digest")?,
             );
         }
-        AgentsDispatchEvent::DirenvContributionsToggleMenuRepo {
-            project_id,
-            repo,
-            load,
-        } => {
-            apply_direnv_contrib_toggle_menu(state, &project_id, &repo, load);
+        "direnv_contributions_toggle_menu_repo" => {
+            apply_direnv_contrib_toggle_menu(
+                state,
+                s("project_id")?,
+                s("repo")?,
+                b("load")?,
+            );
         }
+
+        _ => return None,
     }
-    true
+    Some(())
 }
 
 // ---------------------------------------------------------------------------
-// 1. agents_overview handlers
+// 1. agents_overview
 // ---------------------------------------------------------------------------
 
 fn find_overview_agent(
@@ -571,91 +472,30 @@ fn find_overview_agent(
     id: &str,
 ) -> Option<(String, Option<String>, Option<String>, bool)> {
     state.with_workspace(|ws| {
-        let overview = read_overview(ws)?;
-        for agent in &overview.agents {
+        ph::read_overview(ws)?.agents.iter().find_map(|agent| {
             if agent.name.trim().is_empty() {
-                continue;
+                return None;
             }
-            let project_id = find_agent_project(ws, &agent.name);
-            let candidate_id =
-                digest((project_id.as_deref(), agent.name.as_str()));
-            if candidate_id == id {
-                let chat_run_id = live_chat_run(
+            let pid = ph::find_agent_project(ws, &agent.name);
+            (digest((pid.as_deref(), agent.name.as_str())) == id).then(|| {
+                let chat = st::live_chat_run(
                     ws,
-                    project_id.as_deref(),
+                    pid.as_deref(),
                     agent.chat.as_deref(),
                 );
-                let can_allow_more = matches!(agent.status, StatusData::AtCap);
-                return Some((
+                (
                     agent.name.clone(),
-                    project_id,
-                    chat_run_id,
-                    can_allow_more,
-                ));
-            }
-        }
-        None
+                    pid,
+                    chat,
+                    matches!(agent.status, StatusData::AtCap),
+                )
+            })
+        })
     })
 }
 
-fn apply_overview_open_chat(state: &mut RuneShellState, id: &str) {
-    let Some((_, Some(project_id), Some(chat_run_id), _)) =
-        find_overview_agent(state, id)
-    else {
-        return;
-    };
-    let project = ProjectId::from(project_id.as_str());
-    let run_id = RunId(chat_run_id.into());
-    state.update_workspace(|ws| {
-        ws.project = Some(project.clone());
-        ws.switcher_open = false;
-        ws.open_projects.insert(project);
-        let events = ws.navigate(Route::Run(run_id));
-        ((), events)
-    });
-}
-
-fn apply_overview_open_project(state: &mut RuneShellState, id: &str) {
-    let Some((_, Some(project_id), _, _)) = find_overview_agent(state, id)
-    else {
-        return;
-    };
-    state.select_workspace_project(&ProjectId::from(project_id.as_str()));
-}
-
-fn apply_overview_new_agent(state: &mut RuneShellState) {
-    let on_overview = state.with_workspace(|ws| {
-        matches!(
-            ws.route(),
-            Route::Plugin { plugin, page, params }
-                if plugin == AGENTS_PLUGIN
-                    && page == AGENTS_OVERVIEW_PAGE
-                    && !params.contains_key(SECTION_PARAM)
-        )
-    });
-    if !on_overview {
-        return;
-    }
-    state.navigate_workspace(Route::Plugin {
-        plugin: AGENTS_PLUGIN.to_owned(),
-        page: AGENTS_NEW_PAGE.to_owned(),
-        params: Default::default(),
-    });
-}
-
-fn apply_overview_allow_more(state: &mut RuneShellState, id: &str) {
-    let Some((agent_name, _, _, true)) = find_overview_agent(state, id) else {
-        return;
-    };
-    emit_plugin_act(
-        state,
-        AGENTS_PLUGIN,
-        json!({ "act": "allow_more", "agent": agent_name }),
-    );
-}
-
 // ---------------------------------------------------------------------------
-// 2. agents_notices handlers
+// 2. agents_notices
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -665,244 +505,141 @@ struct PendingNotice {
     submitted_draft: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct NoticeLocalState {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pending_request: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
+fn find_live_notice_choices(
+    state: &RuneShellState,
+    agent: &str,
+    notice_id: &str,
+) -> Option<Option<Vec<String>>> {
+    let local: st::NoticeLocalState = ph::local_ui_get_or_default(
+        state,
+        st::NOTICE_UI_NAMESPACE,
+        &st::notice_state_key(agent, notice_id),
+    );
+    if local.pending_request.is_some() {
+        return None;
+    }
+    state.with_workspace(|ws| {
+        let overview = ph::read_overview(ws)?;
+        let (_, filter) = st::notice_surface_and_filter(ws, &overview)?;
+        if filter.as_deref().is_some_and(|f| f != agent) {
+            return None;
+        }
+        let found = overview.agents.iter().find(|a| a.name == agent)?;
+        Some(
+            found
+                .notices
+                .iter()
+                .find(|n| n.id == notice_id)?
+                .choices
+                .clone(),
+        )
+    })
 }
 
-fn notice_state_key(agent: &str, notice_id: &str) -> String {
-    format!("{NOTICE_STATE_PREFIX}{agent}\u{1f}{notice_id}")
-}
-
-fn dispatch_notice_action(
+fn apply_notice_act(
     state: &mut RuneShellState,
     agent: &str,
     notice_id: &str,
-    submitted_draft: Option<String>,
-    action: Value,
+    answer: Option<&str>,
 ) {
-    let request = Uuid::new_v4().to_string();
-    let pending = PendingNotice {
-        agent: agent.to_owned(),
-        notice_id: notice_id.to_owned(),
-        submitted_draft,
+    let Some(live_choices) = find_live_notice_choices(state, agent, notice_id)
+    else {
+        return;
     };
-    local_ui_set(
+    let (submitted_draft, action) = match (answer, live_choices) {
+        (None, None) => (
+            None,
+            json!({ "act": "dismiss", "agent": agent, "notice": notice_id }),
+        ),
+        (Some(ans), Some(choices)) if !choices.is_empty() => {
+            if !choices.iter().any(|c| c == ans) {
+                return;
+            }
+            (
+                None,
+                json!({ "act": "answer", "agent": agent, "notice": notice_id, "answer": ans }),
+            )
+        }
+        (Some(ans), Some(_)) => {
+            let trimmed = ans.trim();
+            if trimmed.is_empty() || ans.len() > MAX_ANSWER_BYTES {
+                return;
+            }
+            let ik = st::answer_input_id(agent, notice_id);
+            let draft = state
+                .plugin_inputs
+                .get(&ik)
+                .map(|e| e.text.clone())
+                .or_else(|| {
+                    ph::local_ui_get_raw(state, AGENTS_PLUGIN, &draft_key(&ik))
+                        .and_then(|v| v.as_str().map(str::to_owned))
+                })
+                .unwrap_or_else(|| ans.to_owned());
+            (
+                Some(draft),
+                json!({ "act": "answer", "agent": agent, "notice": notice_id, "answer": trimmed }),
+            )
+        }
+        _ => return,
+    };
+    let request = Uuid::new_v4().to_string();
+    ph::local_ui_set(
         state,
-        NOTICE_UI_NAMESPACE,
+        st::NOTICE_UI_NAMESPACE,
         format!("{PENDING_REQ_PREFIX}{request}"),
-        &pending,
+        &PendingNotice {
+            agent: agent.to_owned(),
+            notice_id: notice_id.to_owned(),
+            submitted_draft,
+        },
     );
-    local_ui_set(
+    ph::local_ui_set(
         state,
-        NOTICE_UI_NAMESPACE,
-        notice_state_key(agent, notice_id),
-        &NoticeLocalState {
+        st::NOTICE_UI_NAMESPACE,
+        st::notice_state_key(agent, notice_id),
+        &st::NoticeLocalState {
             pending_request: Some(request.clone()),
             error: None,
         },
     );
-    emit_plugin_act_with_request(state, AGENTS_PLUGIN, action, Some(request));
-}
-
-fn apply_notice_set_draft(
-    state: &mut RuneShellState,
-    agent: &str,
-    notice_id: &str,
-    text: String,
-) {
-    if text.len() > MAX_ANSWER_BYTES {
-        return;
-    }
-    let input_key = answer_input_id(agent, notice_id);
-    let dkey = draft_key(&input_key);
-    plugin_input_set(state, input_key, text.clone(), false);
-    local_ui_set_raw(state, AGENTS_PLUGIN, dkey, Value::String(text));
-}
-
-fn apply_notice_answer(
-    state: &mut RuneShellState,
-    agent: &str,
-    notice_id: &str,
-    answer: &str,
-) {
-    let local: NoticeLocalState = local_ui_get_or_default(
-        state,
-        NOTICE_UI_NAMESPACE,
-        &notice_state_key(agent, notice_id),
-    );
-    if local.pending_request.is_some() {
-        return;
-    }
-
-    let validated = state.with_workspace(|ws| {
-        let overview = read_overview(ws)?;
-        let (_, filter) = notice_surface_and_filter(ws, &overview)?;
-        if filter.as_deref().is_some_and(|f| f != agent) {
-            return None;
-        }
-        let found_agent = overview.agents.iter().find(|a| a.name == agent)?;
-        let notice = found_agent.notices.iter().find(|n| n.id == notice_id)?;
-        match &notice.choices {
-            None => None,
-            Some(choices) if !choices.is_empty() => choices
-                .iter()
-                .any(|c| c == answer)
-                .then(|| (answer.to_owned(), None)),
-            Some(_) => {
-                let trimmed = answer.trim();
-                if trimmed.is_empty() || answer.len() > MAX_ANSWER_BYTES {
-                    return None;
-                }
-                let input_key = answer_input_id(agent, notice_id);
-                let current_draft = state
-                    .plugin_inputs
-                    .get(&input_key)
-                    .map(|e| e.text.clone())
-                    .or_else(|| {
-                        let dkey = draft_key(&input_key);
-                        local_ui_get_raw(state, AGENTS_PLUGIN, &dkey)
-                            .and_then(|v| v.as_str().map(str::to_owned))
-                    })
-                    .unwrap_or_else(|| answer.to_owned());
-                Some((trimmed.to_owned(), Some(current_draft)))
-            }
-        }
-    });
-
-    let Some((normalized, submitted_draft)) = validated else {
-        return;
-    };
-
-    dispatch_notice_action(
-        state,
-        agent,
-        notice_id,
-        submitted_draft,
-        json!({
-            "act": "answer",
-            "agent": agent,
-            "notice": notice_id,
-            "answer": normalized,
-        }),
-    );
-}
-
-fn apply_notice_dismiss(
-    state: &mut RuneShellState,
-    agent: &str,
-    notice_id: &str,
-) {
-    let local: NoticeLocalState = local_ui_get_or_default(
-        state,
-        NOTICE_UI_NAMESPACE,
-        &notice_state_key(agent, notice_id),
-    );
-    if local.pending_request.is_some() {
-        return;
-    }
-
-    let live_note = state.with_workspace(|ws| {
-        let overview = read_overview(ws)?;
-        let (_, filter) = notice_surface_and_filter(ws, &overview)?;
-        if filter.as_deref().is_some_and(|f| f != agent) {
-            return None;
-        }
-        let found_agent = overview.agents.iter().find(|a| a.name == agent)?;
-        let notice = found_agent.notices.iter().find(|n| n.id == notice_id)?;
-        notice.choices.is_none().then_some(())
-    });
-
-    if live_note.is_none() {
-        return;
-    }
-
-    dispatch_notice_action(
-        state,
-        agent,
-        notice_id,
-        None,
-        json!({
-            "act": "dismiss",
-            "agent": agent,
-            "notice": notice_id,
-        }),
-    );
-}
-
-// ---------------------------------------------------------------------------
-// 3. agent_panel handlers
-// ---------------------------------------------------------------------------
-
-fn live_panel_agent(state: &RuneShellState) -> Option<(String, StatusData)> {
-    state.with_workspace(|ws| {
-        let Route::Run(run_id) = ws.route() else {
-            return None;
-        };
-        if ws.synced.closed.contains(run_id) {
-            return None;
-        }
-        let live_run = ws.synced.runs.iter().find(|r| r.id == *run_id)?;
-        let agent_name = project_agent_name(ws, live_run.project.as_str())?;
-        let overview = read_overview(ws)?;
-        let run_str = run_id.0.as_ref();
-        let agent = overview.agents.iter().find(|entry| {
-            entry.name == agent_name && entry.chat.as_deref() == Some(run_str)
-        })?;
-        Some((agent.name.clone(), agent.status.clone()))
-    })
-}
-
-fn apply_agent_panel_open_details(state: &mut RuneShellState) {
-    if live_panel_agent(state).is_none() {
-        return;
-    }
-    let already_open = if state.layout.allows_inspector() {
-        state.inspector_open
-    } else {
-        state.overlay.is_inspector()
-    };
-    if !already_open {
-        state.apply(ShellAction::ToggleInspector);
-    }
-}
-
-fn apply_agent_panel_act(state: &mut RuneShellState, agent: &str, act: &str) {
-    let Some((live_agent, status)) = live_panel_agent(state) else {
-        return;
-    };
-    if live_agent != agent {
-        return;
-    }
-    let allowed = match act {
-        "pause" => !matches!(status, StatusData::Paused),
-        "resume" => matches!(status, StatusData::Paused),
-        "allow_more" => matches!(status, StatusData::AtCap),
-        _ => false,
-    };
-    if !allowed {
-        return;
-    }
-    emit_plugin_act(
+    ph::emit_plugin_act_with_request(
         state,
         AGENTS_PLUGIN,
-        json!({ "act": act, "agent": agent }),
+        action,
+        Some(request),
     );
 }
 
 // ---------------------------------------------------------------------------
-// 4. agent_wakes handlers
+// 3. agent_panel
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct WakeConfirmState {
-    agent: String,
-    name: String,
-    revision: String,
+fn apply_agent_panel_act(state: &mut RuneShellState, agent: &str, act: &str) {
+    let allowed = state.with_workspace(|ws| {
+        let (_, live) = st::live_panel_run_and_agent(ws)?;
+        if live.name != agent {
+            return None;
+        }
+        match act {
+            "pause" => !matches!(live.status, StatusData::Paused),
+            "resume" => matches!(live.status, StatusData::Paused),
+            "allow_more" => matches!(live.status, StatusData::AtCap),
+            _ => false,
+        }
+        .then_some(())
+    });
+    if allowed.is_some() {
+        ph::emit_plugin_act(
+            state,
+            AGENTS_PLUGIN,
+            json!({ "act": act, "agent": agent }),
+        );
+    }
 }
+
+// ---------------------------------------------------------------------------
+// 4. agent_wakes
+// ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct WakePendingUnschedule {
@@ -910,52 +647,34 @@ struct WakePendingUnschedule {
     name: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct WakePendingItemState {
-    pending_request: String,
-}
-
 fn clear_wake_confirm(state: &mut RuneShellState, agent: &str) {
-    local_ui_remove(
+    ph::local_ui_remove(
         state,
-        WAKES_UI_NAMESPACE,
-        &format!("{CONFIRM_PREFIX}{agent}"),
+        st::WAKES_UI_NAMESPACE,
+        &st::wake_confirm_key(agent),
     );
 }
 
 fn apply_wakes_open_full(state: &mut RuneShellState, project_id: &str) {
     let live = state.with_workspace(|ws| {
-        let overview = read_overview(ws)?;
-        wakes_active_placement(ws, &overview)
+        st::wakes_active_placement(ws, &ph::read_overview(ws)?)
     });
-    let Some(("inspector_preview", agent_name, live_project_id)) = live else {
+    let Some(("inspector_preview", agent_name, live_pid)) = live else {
         return;
     };
-    if live_project_id.is_empty() || live_project_id != project_id {
+    if live_pid.is_empty() || live_pid != project_id {
         return;
     }
     clear_wake_confirm(state, &agent_name);
-    let mut params = BTreeMap::new();
-    params.insert("project".to_owned(), project_id.to_owned());
-    params.insert(SECTION_PARAM.to_owned(), WAKES_SECTION.to_owned());
-    state.navigate_workspace(Route::Plugin {
-        plugin: AGENTS_PLUGIN.to_owned(),
-        page: AGENTS_OVERVIEW_PAGE.to_owned(),
-        params,
-    });
-}
-
-fn apply_wakes_back(state: &mut RuneShellState) {
-    let live = state.with_workspace(|ws| {
-        let overview = read_overview(ws)?;
-        let (placement, agent_name, _) = wakes_active_placement(ws, &overview)?;
-        (placement == "full_page" && ws.can_go_back()).then_some(agent_name)
-    });
-    let Some(agent_name) = live else {
-        return;
-    };
-    clear_wake_confirm(state, &agent_name);
-    state.update_workspace(|ws| ((), ws.go_back()));
+    nav_plugin(
+        state,
+        AGENTS_PLUGIN,
+        st::AGENTS_OVERVIEW_PAGE,
+        BTreeMap::from([
+            ("project".to_owned(), project_id.to_owned()),
+            (st::SECTION_PARAM.to_owned(), st::WAKES_SECTION.to_owned()),
+        ]),
+    );
 }
 
 fn live_wake_row_revision(
@@ -963,56 +682,25 @@ fn live_wake_row_revision(
     agent: &str,
     name: &str,
 ) -> Option<String> {
-    let pending = local_ui_get::<WakePendingItemState>(
+    if ph::local_ui_get::<st::WakePendingItemState>(
         state,
-        WAKES_UI_NAMESPACE,
-        &format!("{PENDING_ITEM_PREFIX}{agent}\u{1f}{name}"),
+        st::WAKES_UI_NAMESPACE,
+        &st::wake_pending_item_key(agent, name),
     )
-    .is_some();
-    if pending {
+    .is_some()
+    {
         return None;
     }
     state.with_workspace(|ws| {
-        let overview = read_overview(ws)?;
-        let (_, live_agent, _) = wakes_active_placement(ws, &overview)?;
+        let overview = ph::read_overview(ws)?;
+        let (_, live_agent, _) = st::wakes_active_placement(ws, &overview)?;
         if live_agent != agent {
             return None;
         }
         let found = overview.agents.iter().find(|a| a.name == agent)?;
         let item = found.scheduled.iter().find(|s| s.name == name)?;
-        let (_, _, _, rev) = scheduled_row_revision(agent, item, false);
-        Some(rev)
+        Some(st::scheduled_row_revision(agent, item, false).3)
     })
-}
-
-fn apply_wakes_request_unschedule(
-    state: &mut RuneShellState,
-    agent: &str,
-    name: &str,
-) {
-    let Some(rev) = live_wake_row_revision(state, agent, name) else {
-        return;
-    };
-    local_ui_set(
-        state,
-        WAKES_UI_NAMESPACE,
-        format!("{CONFIRM_PREFIX}{agent}"),
-        &WakeConfirmState {
-            agent: agent.to_owned(),
-            name: name.to_owned(),
-            revision: rev,
-        },
-    );
-}
-
-fn apply_wakes_cancel_confirm(state: &mut RuneShellState) {
-    let live_agent = state.with_workspace(|ws| {
-        let overview = read_overview(ws)?;
-        wakes_active_placement(ws, &overview).map(|(_, a, _)| a)
-    });
-    if let Some(agent) = live_agent {
-        clear_wake_confirm(state, &agent);
-    }
 }
 
 fn apply_wakes_confirm_unschedule(
@@ -1023,10 +711,10 @@ fn apply_wakes_confirm_unschedule(
     let Some(live_rev) = live_wake_row_revision(state, agent, name) else {
         return;
     };
-    let Some(confirm) = local_ui_get::<WakeConfirmState>(
+    let Some(confirm) = ph::local_ui_get::<st::WakeConfirmState>(
         state,
-        WAKES_UI_NAMESPACE,
-        &format!("{CONFIRM_PREFIX}{agent}"),
+        st::WAKES_UI_NAMESPACE,
+        &st::wake_confirm_key(agent),
     ) else {
         return;
     };
@@ -1038,37 +726,33 @@ fn apply_wakes_confirm_unschedule(
         return;
     }
     let request = Uuid::new_v4().to_string();
-    local_ui_set(
+    ph::local_ui_set(
         state,
-        WAKES_UI_NAMESPACE,
+        st::WAKES_UI_NAMESPACE,
         format!("{PENDING_REQ_PREFIX}{request}"),
         &WakePendingUnschedule {
             agent: agent.to_owned(),
             name: name.to_owned(),
         },
     );
-    local_ui_set(
+    ph::local_ui_set(
         state,
-        WAKES_UI_NAMESPACE,
-        format!("{PENDING_ITEM_PREFIX}{agent}\u{1f}{name}"),
-        &WakePendingItemState {
+        st::WAKES_UI_NAMESPACE,
+        st::wake_pending_item_key(agent, name),
+        &st::WakePendingItemState {
             pending_request: request.clone(),
         },
     );
-    emit_plugin_act_with_request(
+    ph::emit_plugin_act_with_request(
         state,
         AGENTS_PLUGIN,
-        json!({
-            "act": "unschedule",
-            "agent": agent,
-            "name": name,
-        }),
+        json!({ "act": "unschedule", "agent": agent, "name": name }),
         Some(request),
     );
 }
 
 // ---------------------------------------------------------------------------
-// 5. agent_settings handlers
+// 5. agent_settings
 // ---------------------------------------------------------------------------
 
 fn apply_agent_settings_select(
@@ -1077,44 +761,41 @@ fn apply_agent_settings_select(
     choice_id: &str,
 ) {
     let payload = state.with_workspace(|ws| {
-        let Route::Plugin {
-            plugin,
-            page,
-            params,
-        } = ws.route()
-        else {
-            return None;
-        };
-        if plugin != AGENTS_PLUGIN || page != AGENTS_SETTINGS_PAGE {
-            return None;
-        }
-        let scope_project =
-            params.get(PROJECT_PARAM).filter(|p| !p.is_empty()).cloned();
+        let params = st::plugin_route_params(
+            ws,
+            AGENTS_PLUGIN,
+            st::AGENTS_SETTINGS_PAGE,
+        )?;
+        let scope_project = st::non_empty_param(params, PROJECT_PARAM);
         let (stored, raw_settings, error) =
-            catalog_settings_in::<AgentStoredSettings>(
+            ph::catalog_settings_in::<AgentStoredSettings>(
                 ws,
                 AGENTS_PLUGIN,
                 scope_project.as_deref(),
                 "Stored agent settings could not be read; showing defaults.",
             );
-        let overview = catalog_plugin_data_raw(ws, AGENTS_PLUGIN);
-        let (models, _) = agent_settings_models(overview);
+        let (models, _) = st::agent_settings_models(
+            ph::catalog_plugin_data_raw(ws, AGENTS_PLUGIN),
+        );
 
         let encoded = match field {
             "model" => models
                 .iter()
                 .any(|m| m == choice_id)
                 .then(|| Value::String(choice_id.to_owned()))?,
-            "effort" => EFFORTS
+            "effort" => st::EFFORTS
                 .contains(&choice_id)
                 .then(|| Value::String(choice_id.to_owned()))?,
             "daily_cap" => {
                 let cap = choice_id.parse::<u64>().ok()?;
-                CAPS.contains(&cap).then(|| Value::from(cap))?
+                st::CAPS.contains(&cap).then(|| Value::from(cap))?
             }
             "window_secs" => {
                 let secs = choice_id.parse::<u64>().ok()?;
-                WINDOWS.contains(&secs).then(|| Value::from(secs))?
+                st::WINDOWS
+                    .iter()
+                    .any(|(s, _)| *s == secs)
+                    .then(|| Value::from(secs))?
             }
             _ => return None,
         };
@@ -1133,19 +814,19 @@ fn apply_agent_settings_select(
         Some((scope_project, merged))
     });
 
-    if let Some((scope_project, settings)) = payload {
+    if let Some((project, settings)) = payload {
         state
             .pending_workspace_events
             .push(WorkspaceEvent::PluginSettings {
                 plugin: AGENTS_PLUGIN.to_owned(),
-                project: scope_project,
+                project,
                 settings: Some(settings),
             });
     }
 }
 
 // ---------------------------------------------------------------------------
-// 6. plugin_details handlers
+// 6. plugin_details
 // ---------------------------------------------------------------------------
 
 fn find_plugin_target(
@@ -1153,149 +834,93 @@ fn find_plugin_target(
     id: &str,
 ) -> Option<(String, bool)> {
     state.with_workspace(|ws| {
-        let entries = catalog_plugin_data_raw(ws, LUAU_PLUGINS_MANAGER)?
-            .get("plugins")?
-            .as_array()?;
-        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
-        for entry in entries {
-            if let Some(name) = entry.get("name").and_then(Value::as_str) {
-                *counts.entry(name).or_insert(0) += 1;
-            }
+        let entries =
+            ph::catalog_plugin_data_raw(ws, st::LUAU_PLUGINS_MANAGER)?
+                .get("plugins")?
+                .as_array()?;
+        let entry = entries.iter().find(|e| st::plugin_entry_id(e) == id)?;
+        let name = entry.get("name")?.as_str()?.trim();
+        if name.is_empty() {
+            return None;
         }
-        for entry in entries {
-            if plugin_entry_id(entry) == id {
-                let name = entry.get("name")?.as_str()?.trim();
-                if name.is_empty() {
-                    return None;
-                }
-                let dup = counts.get(name).copied().unwrap_or(0) > 1;
-                return Some((name.to_owned(), dup));
-            }
-        }
-        None
+        let dup = entries
+            .iter()
+            .filter(|e| e.get("name").and_then(Value::as_str) == Some(name))
+            .count()
+            > 1;
+        Some((name.to_owned(), dup))
     })
 }
 
-fn apply_plugin_details_open_package(state: &mut RuneShellState, id: &str) {
-    let Some((name, duplicate_name)) = find_plugin_target(state, id) else {
-        return;
-    };
-    let mut params = BTreeMap::new();
-    params.insert(ENTRY.to_owned(), name);
-    if duplicate_name {
-        params.insert(PACKAGE_ID_PARAM.to_owned(), id.to_owned());
-    }
-    state.navigate_workspace(Route::Plugin {
-        plugin: LUAU_PLUGINS_MANAGER.to_owned(),
-        page: LUAU_PLUGINS_PAGE.to_owned(),
-        params,
-    });
-}
-
-fn apply_plugin_details_toggle_test(state: &mut RuneShellState, id: &str) {
-    let mut expanded: BTreeSet<String> = local_ui_get_or_default(
-        state,
-        PLUGIN_DETAILS_UI_NAMESPACE,
-        PLUGIN_DETAILS_EXPANDED_KEY,
-    );
-    if !expanded.remove(id) {
-        if expanded.len() >= MAX_EXPANDED_TESTS {
-            expanded.clear();
-        }
-        expanded.insert(id.to_owned());
-    }
-    local_ui_set(
-        state,
-        PLUGIN_DETAILS_UI_NAMESPACE,
-        PLUGIN_DETAILS_EXPANDED_KEY,
-        &expanded,
-    );
-}
-
-fn apply_plugin_details_set_enabled(
-    state: &mut RuneShellState,
-    id: &str,
-    enabled: bool,
-) {
-    let Some((name, _)) = find_plugin_target(state, id) else {
-        return;
-    };
-    emit_plugin_act(
-        state,
-        LUAU_PLUGINS_MANAGER,
-        json!({
-            "act": "set_enabled",
-            "plugin": name,
-            "enabled": enabled,
-        }),
-    );
-}
-
-fn apply_plugin_details_builtin_act(
-    state: &mut RuneShellState,
-    id: &str,
-    act: &str,
-) {
-    let Some((name, _)) = find_plugin_target(state, id) else {
-        return;
-    };
-    emit_plugin_act(
-        state,
-        LUAU_PLUGINS_MANAGER,
-        json!({ "act": act, "plugin": name }),
-    );
-}
-
 // ---------------------------------------------------------------------------
-// 7. mcp_editor handlers
+// 7. mcp_editor
 // ---------------------------------------------------------------------------
 
-fn live_mcp_scope(state: &RuneShellState) -> Option<(McpScope, String)> {
+fn require_mcp_scope(
+    state: &RuneShellState,
+    scope: &st::McpScope,
+    require_online: bool,
+) -> Option<String> {
+    if require_online && state.remote_connection() == Some(false) {
+        return None;
+    }
     state.with_workspace(|ws| {
-        let project = mcp_route_project(state, ws)?;
-        let scope = project
-            .map_or(McpScope::Global, |p| McpScope::Project { project: p });
-        Some((scope, ws.replica().to_string()))
+        let live =
+            st::McpScope::from_project(st::mcp_route_project(state, ws)?);
+        (&live == scope).then(|| ws.replica().to_string())
     })
 }
 
 fn load_mcp_scoped(
     state: &RuneShellState,
-    scope: &McpScope,
-) -> McpScopedEditorState {
-    local_ui_get_or_default(state, MCP_PLUGIN, &mcp_editor_state_key(scope))
+    scope: &st::McpScope,
+) -> st::McpScopedEditorState {
+    ph::local_ui_get_or_default(
+        state,
+        st::MCP_PLUGIN,
+        &st::mcp_editor_state_key(scope),
+    )
 }
 
 fn store_mcp_scoped(
     state: &mut RuneShellState,
-    scope: &McpScope,
-    scoped: &McpScopedEditorState,
+    scope: &st::McpScope,
+    scoped: &st::McpScopedEditorState,
 ) {
-    local_ui_set(state, MCP_PLUGIN, mcp_editor_state_key(scope), scoped);
+    ph::local_ui_set(
+        state,
+        st::MCP_PLUGIN,
+        st::mcp_editor_state_key(scope),
+        scoped,
+    );
+}
+
+fn clear_mcp_validation(scoped: &mut st::McpScopedEditorState) {
+    scoped.validation = st::McpValidationState::Unchecked;
+    scoped.validation_error = None;
+    scoped.request_token = None;
 }
 
 fn reset_mcp_draft(
-    scoped: &mut McpScopedEditorState,
-    mode: Option<McpEditorMode>,
+    scoped: &mut st::McpScopedEditorState,
+    mode: Option<st::McpEditorMode>,
     initial_digest: String,
 ) {
     scoped.mode = mode;
     scoped.draft_version = scoped.draft_version.saturating_add(1);
     scoped.initial_digest = initial_digest;
-    scoped.validation = McpValidationState::Unchecked;
-    scoped.validation_error = None;
-    scoped.request_token = None;
-    if !matches!(scoped.phase, McpSavePhase::Saving { .. }) {
-        scoped.phase = McpSavePhase::Idle;
+    clear_mcp_validation(scoped);
+    if !matches!(scoped.phase, st::McpSavePhase::Saving { .. }) {
+        scoped.phase = st::McpSavePhase::Idle;
     }
 }
 
-fn set_mcp_invalid(scoped: &mut McpScopedEditorState, message: String) {
-    scoped.validation = McpValidationState::Invalid {
+fn set_mcp_invalid(scoped: &mut st::McpScopedEditorState, message: String) {
+    scoped.validation = st::McpValidationState::Invalid {
         message: message.clone(),
     };
     scoped.validation_error = Some(message);
-    scoped.phase = McpSavePhase::Idle;
+    scoped.phase = st::McpSavePhase::Idle;
     scoped.request_token = None;
 }
 
@@ -1309,7 +934,7 @@ fn redact_validation_error(raw: &str) -> String {
         return "Invalid server configuration.".to_owned();
     }
     let lower = trimmed.to_ascii_lowercase();
-    const SENSITIVE_MARKERS: [&str; 12] = [
+    const MARKERS: [&str; 12] = [
         "authorization",
         "bearer ",
         "x-api-key",
@@ -1323,72 +948,63 @@ fn redact_validation_error(raw: &str) -> String {
         "xoxb-",
         "private_key",
     ];
-    if SENSITIVE_MARKERS.iter().any(|m| lower.contains(m)) {
+    if MARKERS.iter().any(|m| lower.contains(m)) {
         return "Server configuration error (credential details redacted)."
             .to_owned();
     }
     let mut out = trimmed.to_owned();
-    if out.len() > MAX_ERROR_BYTES {
-        out.truncate(out.floor_char_boundary(MAX_ERROR_BYTES));
+    if out.len() > 240 {
+        out.truncate(out.floor_char_boundary(240));
     }
     out
 }
 
-fn user_names_from(data: Option<&Value>) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
-    let Some(data) = data else {
-        return names;
-    };
-    if let Some(list) = data["user_names"].as_array() {
-        for item in list {
-            if let Some(name) = item.as_str() {
-                names.insert(name.to_owned());
-            }
-        }
-    }
-    if let Some(servers) = data["servers"].as_array() {
-        for row in servers {
-            if row["defined"].as_str() == Some("user")
-                && let Some(name) = row["name"].as_str()
-            {
-                names.insert(name.to_owned());
-            }
-        }
-    }
-    names
-}
-
-fn settings_entry_json(data: Option<&Value>, name: &str) -> Option<String> {
-    let servers = data.and_then(|v| v["servers"].as_array())?;
-    let row = servers.iter().find(|row| {
-        row["defined"].as_str() == Some("settings")
-            && row["name"].as_str() == Some(name)
-    })?;
-    let entry = row.get("entry").filter(|v| !v.is_null())?;
-    serde_json::to_string_pretty(entry).ok()
-}
-
-fn validate_mcp_entry(
-    mode: &McpEditorMode,
-    raw_name: &str,
-    raw_entry: &str,
-    user_names: &BTreeSet<String>,
+fn validate_live_mcp_draft(
+    state: &RuneShellState,
+    scope: &st::McpScope,
+    mode: &st::McpEditorMode,
 ) -> Result<(String, Value), String> {
+    let raw_name = ph::plugin_input_text(state, &st::mcp_name_input_key(scope));
+    let raw_entry =
+        ph::plugin_input_text(state, &st::mcp_entry_input_key(scope));
+    let user_names: BTreeSet<String> = state.with_workspace(|ws| {
+        let mut names = BTreeSet::new();
+        if let Some(data) =
+            st::mcp_scoped_plugin_data(state, ws, scope.project())
+        {
+            if let Some(list) = data["user_names"].as_array() {
+                names.extend(
+                    list.iter().filter_map(Value::as_str).map(str::to_owned),
+                );
+            }
+            if let Some(servers) = data["servers"].as_array() {
+                names.extend(
+                    servers
+                        .iter()
+                        .filter(|r| r["defined"].as_str() == Some("user"))
+                        .filter_map(|r| r["name"].as_str())
+                        .map(str::to_owned),
+                );
+            }
+        }
+        names
+    });
+
     let name = match mode {
-        McpEditorMode::Add => raw_name.trim().to_owned(),
-        McpEditorMode::Edit { name } => name.trim().to_owned(),
+        st::McpEditorMode::Add => raw_name.trim().to_owned(),
+        st::McpEditorMode::Edit { name } => name.trim().to_owned(),
     };
-    if !valid_server_name(&name) {
+    if !st::valid_server_name(&name) {
         return Err(redact_validation_error(
             "Server name must use letters, digits, '-' or '_'.",
         ));
     }
-    if matches!(mode, McpEditorMode::Add) && user_names.contains(&name) {
+    if matches!(mode, st::McpEditorMode::Add) && user_names.contains(&name) {
         return Err(redact_validation_error(&format!(
             "Your file mcp.json already has a server named `{name}`: edit it there, or pick another name."
         )));
     }
-    let parsed: Value = serde_json::from_str(raw_entry).map_err(|err| {
+    let parsed: Value = serde_json::from_str(&raw_entry).map_err(|err| {
         redact_validation_error(&format!(
             "The entry is not valid JSON (line {}, column {}).",
             err.line(),
@@ -1413,140 +1029,77 @@ fn validate_mcp_entry(
             "The server entry must include a non-empty \"command\" or an http(s) \"url\".",
         ));
     }
-    for map_key in ["headers", "env"] {
-        if let Some(section) = obj.get(map_key) {
-            let Some(map) = section.as_object() else {
-                return Err(redact_validation_error(
-                    "Headers and environment entries must be JSON objects of strings.",
-                ));
-            };
-            if map.values().any(|v| !v.is_string()) {
-                return Err(redact_validation_error(
-                    "Headers and environment entries must be JSON objects of strings.",
-                ));
-            }
+    for key in ["headers", "env"] {
+        if let Some(section) = obj.get(key)
+            && !section
+                .as_object()
+                .is_some_and(|m| m.values().all(Value::is_string))
+        {
+            return Err(redact_validation_error(
+                "Headers and environment entries must be JSON objects of strings.",
+            ));
         }
     }
     Ok((name, parsed))
 }
 
-fn submit_mcp_save(
+fn open_mcp_editor(
     state: &mut RuneShellState,
-    scope: &McpScope,
-    window_id: &str,
-    mode: &McpEditorMode,
-    scoped: &mut McpScopedEditorState,
+    scope: &st::McpScope,
+    mode: st::McpEditorMode,
+    name: String,
+    entry: String,
 ) {
-    let raw_name = plugin_input_text(state, &mcp_name_input_key(scope));
-    let raw_entry = plugin_input_text(state, &mcp_entry_input_key(scope));
-    let user_names = state.with_workspace(|ws| {
-        user_names_from(mcp_scoped_plugin_data(state, ws, scope.project()))
-    });
-    match validate_mcp_entry(mode, &raw_name, &raw_entry, &user_names) {
-        Ok((name, entry)) => {
-            let request_id = Uuid::new_v4().to_string();
-            let submitted_version = scoped.draft_version;
-            let act_kind = match mode {
-                McpEditorMode::Add => "add",
-                McpEditorMode::Edit { .. } => "edit",
-            };
-            scoped.validation = McpValidationState::Valid;
-            scoped.validation_error = None;
-            scoped.request_token = None;
-            scoped.phase = McpSavePhase::Saving {
-                request_id: request_id.clone(),
-                submitted_version,
-            };
-            scoped.pending_save = Some(McpPendingSave {
-                correlation: McpCorrelationKey {
-                    window_id: window_id.to_owned(),
-                    scope: scope.clone(),
-                    request_id: request_id.clone(),
-                    submitted_version,
-                },
-                abandoned: false,
-                acked: false,
-            });
-            emit_plugin_act_with_request(
-                state,
-                MCP_PLUGIN,
-                json!({
-                    "act": act_kind,
-                    "name": name,
-                    "entry": entry,
-                }),
-                Some(request_id),
-            );
-        }
-        Err(message) => set_mcp_invalid(scoped, message),
-    }
-}
-
-fn apply_mcp_editor_open_add(state: &mut RuneShellState, scope: &McpScope) {
-    let Some((live_scope, _)) = live_mcp_scope(state) else {
-        return;
-    };
-    if &live_scope != scope {
+    if require_mcp_scope(state, scope, false).is_none() {
         return;
     }
     let mut scoped = load_mcp_scoped(state, scope);
     if scoped.mode.is_some() {
         return;
     }
-    reset_mcp_draft(&mut scoped, Some(McpEditorMode::Add), digest(("", "")));
-    plugin_input_set(state, mcp_name_input_key(scope), String::new(), false);
-    plugin_input_set(state, mcp_entry_input_key(scope), String::new(), true);
+    let initial = digest((name.as_str(), entry.as_str()));
+    reset_mcp_draft(&mut scoped, Some(mode), initial);
+    ph::plugin_input_set(state, st::mcp_name_input_key(scope), name, false);
+    ph::plugin_input_set(state, st::mcp_entry_input_key(scope), entry, true);
     store_mcp_scoped(state, scope, &scoped);
 }
 
 fn apply_mcp_editor_open_edit(
     state: &mut RuneShellState,
-    scope: &McpScope,
+    scope: &st::McpScope,
     name: &str,
 ) {
-    let Some((live_scope, _)) = live_mcp_scope(state) else {
-        return;
-    };
-    if &live_scope != scope || !valid_server_name(name) {
-        return;
-    }
-    let mut scoped = load_mcp_scoped(state, scope);
-    if scoped.mode.is_some() {
+    if !st::valid_server_name(name) {
         return;
     }
     let entry = state.with_workspace(|ws| {
-        settings_entry_json(
-            mcp_scoped_plugin_data(state, ws, scope.project()),
-            name,
-        )
+        let data = st::mcp_scoped_plugin_data(state, ws, scope.project())?;
+        let row = data["servers"].as_array()?.iter().find(|r| {
+            r["defined"].as_str() == Some("settings")
+                && r["name"].as_str() == Some(name)
+        })?;
+        serde_json::to_string_pretty(row.get("entry").filter(|v| !v.is_null())?)
+            .ok()
     });
-    let Some(entry) = entry else {
-        return;
-    };
-    reset_mcp_draft(
-        &mut scoped,
-        Some(McpEditorMode::Edit {
-            name: name.to_owned(),
-        }),
-        digest((name, entry.as_str())),
-    );
-    plugin_input_set(state, mcp_name_input_key(scope), name.to_owned(), false);
-    plugin_input_set(state, mcp_entry_input_key(scope), entry, true);
-    store_mcp_scoped(state, scope, &scoped);
+    if let Some(entry) = entry {
+        open_mcp_editor(
+            state,
+            scope,
+            st::McpEditorMode::Edit {
+                name: name.to_owned(),
+            },
+            name.to_owned(),
+            entry,
+        );
+    }
 }
 
 fn apply_mcp_editor_request_save(
     state: &mut RuneShellState,
-    scope: &McpScope,
+    scope: &st::McpScope,
     draft_version: u64,
 ) {
-    if state.remote_connection() == Some(false) {
-        return;
-    }
-    let Some((live_scope, _)) = live_mcp_scope(state) else {
-        return;
-    };
-    if &live_scope != scope {
+    if require_mcp_scope(state, scope, true).is_none() {
         return;
     }
     let mut scoped = load_mcp_scoped(state, scope);
@@ -1554,20 +1107,15 @@ fn apply_mcp_editor_request_save(
         return;
     };
     if scoped.draft_version != draft_version
-        || matches!(scoped.phase, McpSavePhase::Saving { .. })
+        || matches!(scoped.phase, st::McpSavePhase::Saving { .. })
     {
         return;
     }
-    let raw_name = plugin_input_text(state, &mcp_name_input_key(scope));
-    let raw_entry = plugin_input_text(state, &mcp_entry_input_key(scope));
-    let user_names = state.with_workspace(|ws| {
-        user_names_from(mcp_scoped_plugin_data(state, ws, scope.project()))
-    });
-    match validate_mcp_entry(&mode, &raw_name, &raw_entry, &user_names) {
+    match validate_live_mcp_draft(state, scope, &mode) {
         Ok(_) => {
-            scoped.validation = McpValidationState::Valid;
+            scoped.validation = st::McpValidationState::Valid;
             scoped.validation_error = None;
-            scoped.phase = McpSavePhase::Confirming;
+            scoped.phase = st::McpSavePhase::Confirming;
             scoped.request_token = Some(Uuid::new_v4().to_string());
         }
         Err(message) => set_mcp_invalid(&mut scoped, message),
@@ -1575,328 +1123,215 @@ fn apply_mcp_editor_request_save(
     store_mcp_scoped(state, scope, &scoped);
 }
 
-fn apply_mcp_editor_confirm_save(
+fn apply_mcp_editor_submit(
     state: &mut RuneShellState,
-    scope: &McpScope,
-    request_token: &str,
+    scope: &st::McpScope,
     draft_version: u64,
+    expected_token: Option<&str>,
 ) {
-    if state.remote_connection() == Some(false) {
-        return;
-    }
-    let Some((live_scope, window_id)) = live_mcp_scope(state) else {
+    let Some(window_id) = require_mcp_scope(state, scope, true) else {
         return;
     };
-    if &live_scope != scope {
-        return;
-    }
     let mut scoped = load_mcp_scoped(state, scope);
     let Some(mode) = scoped.mode.clone() else {
         return;
     };
+    let phase_ok = match expected_token {
+        Some(token) => {
+            matches!(scoped.phase, st::McpSavePhase::Confirming)
+                && scoped.request_token.as_deref() == Some(token)
+        }
+        None => matches!(scoped.phase, st::McpSavePhase::Rejected { .. }),
+    };
     if scoped.draft_version != draft_version
-        || !matches!(scoped.phase, McpSavePhase::Confirming)
-        || scoped.request_token.as_deref() != Some(request_token)
+        || !phase_ok
         || scoped.pending_save.is_some()
     {
         return;
     }
-    submit_mcp_save(state, scope, &window_id, &mode, &mut scoped);
+    match validate_live_mcp_draft(state, scope, &mode) {
+        Ok((name, entry)) => {
+            let request_id = Uuid::new_v4().to_string();
+            let submitted_version = scoped.draft_version;
+            let act = match mode {
+                st::McpEditorMode::Add => "add",
+                st::McpEditorMode::Edit { .. } => "edit",
+            };
+            scoped.validation = st::McpValidationState::Valid;
+            scoped.validation_error = None;
+            scoped.request_token = None;
+            scoped.phase = st::McpSavePhase::Saving {
+                request_id: request_id.clone(),
+                submitted_version,
+            };
+            scoped.pending_save = Some(st::McpPendingSave {
+                window_id,
+                scope: scope.clone(),
+                request_id: request_id.clone(),
+                submitted_version,
+                abandoned: false,
+            });
+            ph::emit_plugin_act_with_request(
+                state,
+                st::MCP_PLUGIN,
+                json!({ "act": act, "name": name, "entry": entry }),
+                Some(request_id),
+            );
+        }
+        Err(message) => set_mcp_invalid(&mut scoped, message),
+    }
     store_mcp_scoped(state, scope, &scoped);
 }
 
-fn apply_mcp_editor_retry_save(
-    state: &mut RuneShellState,
-    scope: &McpScope,
-    draft_version: u64,
-) {
-    if state.remote_connection() == Some(false) {
-        return;
-    }
-    let Some((live_scope, window_id)) = live_mcp_scope(state) else {
-        return;
-    };
-    if &live_scope != scope {
-        return;
-    }
-    let mut scoped = load_mcp_scoped(state, scope);
-    let Some(mode) = scoped.mode.clone() else {
-        return;
-    };
-    if scoped.draft_version != draft_version
-        || !matches!(scoped.phase, McpSavePhase::Rejected { .. })
-        || scoped.pending_save.is_some()
-    {
-        return;
-    }
-    submit_mcp_save(state, scope, &window_id, &mode, &mut scoped);
-    store_mcp_scoped(state, scope, &scoped);
-}
-
-fn apply_mcp_editor_cancel(state: &mut RuneShellState, scope: &McpScope) {
-    let Some((live_scope, _)) = live_mcp_scope(state) else {
-        return;
-    };
-    if &live_scope != scope {
+fn apply_mcp_editor_cancel(state: &mut RuneShellState, scope: &st::McpScope) {
+    if require_mcp_scope(state, scope, false).is_none() {
         return;
     }
     let mut scoped = load_mcp_scoped(state, scope);
     if let Some(pending) = scoped.pending_save.as_mut() {
         pending.abandoned = true;
     }
-    state.plugin_inputs.remove(&mcp_name_input_key(scope));
-    state.plugin_inputs.remove(&mcp_entry_input_key(scope));
+    state.plugin_inputs.remove(&st::mcp_name_input_key(scope));
+    state.plugin_inputs.remove(&st::mcp_entry_input_key(scope));
     reset_mcp_draft(&mut scoped, None, String::new());
     store_mcp_scoped(state, scope, &scoped);
 }
 
 // ---------------------------------------------------------------------------
-// 8. mcp_actions handlers
+// 8. mcp_actions
 // ---------------------------------------------------------------------------
 
-fn clear_mcp_pending_removal(state: &mut RuneShellState, scope: &McpScope) {
-    local_ui_remove(state, MCP_PLUGIN, &mcp_removal_transient_key(scope));
+fn clear_mcp_pending_removal(state: &mut RuneShellState, scope: &st::McpScope) {
+    ph::local_ui_remove(
+        state,
+        st::MCP_PLUGIN,
+        &st::mcp_removal_transient_key(scope),
+    );
+}
+
+fn dispatch_mcp_row_action(
+    state: &mut RuneShellState,
+    scope: &st::McpScope,
+    server_id: &str,
+    predicate: impl Fn(&st::McpRowCaps) -> bool,
+    build_action: impl FnOnce(String) -> Value,
+) {
+    if require_mcp_scope(state, scope, true).is_none() {
+        return;
+    }
+    let name = state.with_workspace(|ws| {
+        st::mcp_action_rows(state, ws, scope, false)
+            .into_iter()
+            .find(|r| {
+                r.server_id == server_id && r.scope == *scope && predicate(r)
+            })
+            .map(|r| r.name)
+    });
+    if let Some(name) = name {
+        ph::emit_plugin_act(state, st::MCP_PLUGIN, build_action(name));
+    }
 }
 
 fn apply_mcp_actions_arm_remove(
     state: &mut RuneShellState,
     server_id: &str,
-    scope: &McpScope,
+    scope: &st::McpScope,
 ) {
-    let offline = state.remote_connection() == Some(false);
-    if offline {
-        return;
-    }
-    let Some((live_scope, _)) = live_mcp_scope(state) else {
-        return;
-    };
-    if &live_scope != scope {
+    if require_mcp_scope(state, scope, true).is_none() {
         return;
     }
     let pending = state.with_workspace(|ws| {
-        let rows = mcp_action_rows(state, ws, scope, offline);
+        let rows = st::mcp_action_rows(state, ws, scope, false);
         let row = rows.iter().find(|r| {
             r.server_id == server_id
                 && r.scope == *scope
                 && r.can_remove
-                && is_valid_entry_hash(&r.entry_hash)
+                && st::is_valid_entry_hash(&r.entry_hash)
         })?;
-        Some(McpPendingRemoval {
+        Some(st::McpPendingRemoval {
             server_id: row.server_id.clone(),
             name: row.name.clone(),
             scope: scope.clone(),
             entry_hash: row.entry_hash.clone(),
-            revision: digest((scope, offline, &rows)),
+            revision: digest((scope, false, &rows)),
         })
     });
     if let Some(pending) = pending {
-        local_ui_set(
+        ph::local_ui_set(
             state,
-            MCP_PLUGIN,
-            mcp_removal_transient_key(scope),
+            st::MCP_PLUGIN,
+            st::mcp_removal_transient_key(scope),
             &pending,
         );
     }
-}
-
-fn apply_mcp_actions_cancel_remove(
-    state: &mut RuneShellState,
-    scope: &McpScope,
-) {
-    let Some((live_scope, _)) = live_mcp_scope(state) else {
-        return;
-    };
-    if &live_scope != scope {
-        return;
-    }
-    clear_mcp_pending_removal(state, scope);
 }
 
 fn apply_mcp_actions_confirm_remove(
     state: &mut RuneShellState,
     server_id: &str,
     name: &str,
-    scope: &McpScope,
+    scope: &st::McpScope,
     entry_hash: &str,
 ) {
-    let Some((live_scope, _)) = live_mcp_scope(state) else {
-        return;
-    };
-    if &live_scope != scope {
+    if require_mcp_scope(state, scope, false).is_none() {
         return;
     }
     clear_mcp_pending_removal(state, scope);
-    let offline = state.remote_connection() == Some(false);
-    if offline || !is_valid_entry_hash(entry_hash) {
+    if state.remote_connection() == Some(false)
+        || !st::is_valid_entry_hash(entry_hash)
+    {
         return;
     }
-    let still_matches = state.with_workspace(|ws| {
-        mcp_action_rows(state, ws, scope, offline)
+    let matches = state.with_workspace(|ws| {
+        st::mcp_action_rows(state, ws, scope, false)
             .iter()
-            .any(|row| {
-                row.server_id == server_id
-                    && row.name == name
-                    && row.scope == *scope
-                    && row.can_remove
-                    && row.entry_hash == entry_hash
-            })
-    });
-    if !still_matches {
-        return;
-    }
-    emit_plugin_act(
-        state,
-        MCP_PLUGIN,
-        json!({
-            "act": "remove",
-            "name": name,
-            "expected": entry_hash,
-        }),
-    );
-}
-
-fn apply_mcp_actions_connect(
-    state: &mut RuneShellState,
-    server_id: &str,
-    scope: &McpScope,
-) {
-    let offline = state.remote_connection() == Some(false);
-    if offline {
-        return;
-    }
-    let Some((live_scope, _)) = live_mcp_scope(state) else {
-        return;
-    };
-    if &live_scope != scope {
-        return;
-    }
-    let server_name = state.with_workspace(|ws| {
-        mcp_action_rows(state, ws, scope, offline)
-            .into_iter()
-            .find(|r| {
-                r.server_id == server_id && r.scope == *scope && r.can_connect
-            })
-            .map(|r| r.name)
-    });
-    if let Some(name) = server_name {
-        emit_plugin_act(
-            state,
-            MCP_PLUGIN,
-            json!({
-                "act": "reconnect",
-                "project": scope.project(),
-                "server": name,
-            }),
-        );
-    }
-}
-
-fn apply_mcp_actions_authorize(
-    state: &mut RuneShellState,
-    server_id: &str,
-    scope: &McpScope,
-) {
-    let offline = state.remote_connection() == Some(false);
-    if offline {
-        return;
-    }
-    let Some((live_scope, _)) = live_mcp_scope(state) else {
-        return;
-    };
-    if &live_scope != scope {
-        return;
-    }
-    let server_name = state.with_workspace(|ws| {
-        mcp_action_rows(state, ws, scope, offline)
-            .into_iter()
-            .find(|r| {
-                r.server_id == server_id && r.scope == *scope && r.can_authorize
-            })
-            .map(|r| r.name)
-    });
-    if let Some(name) = server_name {
-        emit_plugin_act(
-            state,
-            MCP_PLUGIN,
-            json!({
-                "act": "sign_in",
-                "project": scope.project(),
-                "server": name,
-            }),
-        );
-    }
-}
-
-fn apply_mcp_actions_toggle_enable(
-    state: &mut RuneShellState,
-    server_id: &str,
-    scope: &McpScope,
-    enabled: bool,
-) {
-    let offline = state.remote_connection() == Some(false);
-    if offline {
-        return;
-    }
-    let Some((live_scope, _)) = live_mcp_scope(state) else {
-        return;
-    };
-    if &live_scope != scope {
-        return;
-    }
-    let server_name = state.with_workspace(|ws| {
-        mcp_action_rows(state, ws, scope, offline)
-            .into_iter()
-            .find(|r| {
+            .any(|r| {
                 r.server_id == server_id
+                    && r.name == name
                     && r.scope == *scope
-                    && r.can_toggle
-                    && r.enabled != enabled
+                    && r.can_remove
+                    && r.entry_hash == entry_hash
             })
-            .map(|r| r.name)
     });
-    if let Some(name) = server_name {
-        emit_plugin_act(
+    if matches {
+        ph::emit_plugin_act(
             state,
-            MCP_PLUGIN,
-            json!({
-                "act": "enable",
-                "project": scope.project(),
-                "name": name,
-                "enabled": enabled,
-            }),
+            st::MCP_PLUGIN,
+            json!({ "act": "remove", "name": name, "expected": entry_hash }),
         );
     }
 }
 
 // ---------------------------------------------------------------------------
-// 9. mcp_contributions handlers
+// 9. mcp_contributions
 // ---------------------------------------------------------------------------
 
 fn mcp_contrib_allowed(state: &RuneShellState) -> bool {
     !state
         .plugins
         .iter()
-        .any(|p| p.name == MCP_PLUGIN && !p.enabled)
+        .any(|p| p.name == st::MCP_PLUGIN && !p.enabled)
 }
 
 fn apply_mcp_contrib_open_servers(state: &mut RuneShellState, project: &str) {
-    if !mcp_contrib_allowed(state) || project.is_empty() {
-        return;
+    if mcp_contrib_allowed(state)
+        && !project.is_empty()
+        && state.with_workspace(|ws| {
+            ws.synced
+                .catalog
+                .listed_projects()
+                .any(|r| r.id.as_str() == project)
+        })
+    {
+        state.navigate_workspace(Route::Plugin {
+            plugin: st::MCP_PLUGIN.to_owned(),
+            page: st::MCP_SERVERS_PAGE.to_owned(),
+            params: BTreeMap::from([(
+                "project".to_owned(),
+                project.to_owned(),
+            )]),
+        });
     }
-    let valid = state.with_workspace(|ws| {
-        ws.synced
-            .catalog
-            .listed_projects()
-            .any(|row| row.id.as_str() == project)
-    });
-    if !valid {
-        return;
-    }
-    state.navigate_workspace(Route::Plugin {
-        plugin: MCP_PLUGIN.to_owned(),
-        page: MCP_SERVERS_PAGE.to_owned(),
-        params: BTreeMap::from([("project".to_owned(), project.to_owned())]),
-    });
 }
 
 fn apply_mcp_contrib_pending(
@@ -1909,39 +1344,40 @@ fn apply_mcp_contrib_pending(
     if !mcp_contrib_allowed(state)
         || state.remote_connection() == Some(false)
         || project.is_empty()
-        || !valid_server_name(server)
+        || !st::valid_server_name(server)
         || hash.is_empty()
     {
         return;
     }
-    let matches_live = state.with_workspace(|ws| {
-        let row = ws
-            .synced
+    let ok = state.with_workspace(|ws| {
+        ws.synced
             .catalog
             .listed_projects()
-            .find(|p| p.id.as_str() == project)?;
-        let pending =
-            row.plugins.get(MCP_PLUGIN)?.json()["pending"].as_array()?;
-        let found = pending.iter().any(|item| {
-            item["later"].as_bool() != Some(true)
-                && item["name"].as_str() == Some(server)
-                && item["hash"].as_str() == Some(hash)
-        });
-        found.then_some(())
+            .find(|p| p.id.as_str() == project)?
+            .plugins
+            .get(st::MCP_PLUGIN)?
+            .json()["pending"]
+            .as_array()?
+            .iter()
+            .any(|item| {
+                item["later"].as_bool() != Some(true)
+                    && item["name"].as_str() == Some(server)
+                    && item["hash"].as_str() == Some(hash)
+            })
+            .then_some(())
     });
-    if matches_live.is_none() {
-        return;
+    if ok.is_some() {
+        ph::emit_plugin_act(
+            state,
+            st::MCP_PLUGIN,
+            json!({
+                "act": act,
+                "project": project,
+                "server": server,
+                "hash": hash,
+            }),
+        );
     }
-    emit_plugin_act(
-        state,
-        MCP_PLUGIN,
-        json!({
-            "act": act,
-            "project": project,
-            "server": server,
-            "hash": hash,
-        }),
-    );
 }
 
 fn apply_mcp_contrib_server(
@@ -1952,11 +1388,11 @@ fn apply_mcp_contrib_server(
 ) {
     if !mcp_contrib_allowed(state)
         || state.remote_connection() == Some(false)
-        || !valid_server_name(server)
+        || !st::valid_server_name(server)
     {
         return;
     }
-    let matches_live = state.with_workspace(|ws| {
+    let ok = state.with_workspace(|ws| {
         let raw = match project {
             Some(pid) => ws
                 .synced
@@ -1964,36 +1400,37 @@ fn apply_mcp_contrib_server(
                 .listed_projects()
                 .find(|p| p.id.as_str() == pid)?
                 .plugins
-                .get(MCP_PLUGIN)?
+                .get(st::MCP_PLUGIN)?
                 .json(),
-            None => ws.synced.catalog.plugin_data.get(MCP_PLUGIN)?.json(),
+            None => ws.synced.catalog.plugin_data.get(st::MCP_PLUGIN)?.json(),
         };
-        let servers = raw["servers"].as_array()?;
-        let found = servers.iter().any(|row| {
-            row["name"].as_str() == Some(server)
-                && row["enabled"].as_bool() == Some(true)
-                && (!sign_in
-                    || (row["state"].as_str() == Some("needs-auth")
-                        && row.get("auth").is_some_and(|v| !v.is_null())))
-        });
-        found.then_some(())
+        raw["servers"]
+            .as_array()?
+            .iter()
+            .any(|row| {
+                row["name"].as_str() == Some(server)
+                    && row["enabled"].as_bool() == Some(true)
+                    && (!sign_in
+                        || (row["state"].as_str() == Some("needs-auth")
+                            && row.get("auth").is_some_and(|v| !v.is_null())))
+            })
+            .then_some(())
     });
-    if matches_live.is_none() {
-        return;
+    if ok.is_some() {
+        ph::emit_plugin_act(
+            state,
+            st::MCP_PLUGIN,
+            json!({
+                "act": if sign_in { "sign_in" } else { "reconnect" },
+                "project": project,
+                "server": server,
+            }),
+        );
     }
-    emit_plugin_act(
-        state,
-        MCP_PLUGIN,
-        json!({
-            "act": if sign_in { "sign_in" } else { "reconnect" },
-            "project": project,
-            "server": server,
-        }),
-    );
 }
 
 // ---------------------------------------------------------------------------
-// 10. direnv_settings handlers
+// 10 & 11. direnv_settings & direnv_contributions
 // ---------------------------------------------------------------------------
 
 fn apply_direnv_settings_toggle(
@@ -2004,122 +1441,51 @@ fn apply_direnv_settings_toggle(
     content_digest: &str,
 ) {
     let valid = state.with_workspace(|ws| {
-        let Route::Plugin {
-            plugin,
-            page,
-            params,
-        } = ws.route()
-        else {
+        let Some(params) = st::plugin_route_params(
+            ws,
+            st::DIRENV_PLUGIN,
+            st::DIRENV_SETTINGS_PAGE,
+        ) else {
             return false;
         };
-        if plugin != DIRENV_PLUGIN || page != DIRENV_SETTINGS_PAGE {
+        let scope = st::non_empty_param(params, PROJECT_PARAM);
+        if scope.as_deref().is_some_and(|s| s != project_id) {
             return false;
         }
-        let scope_project =
-            params.get(PROJECT_PARAM).filter(|p| !p.is_empty()).cloned();
-        if scope_project
-            .as_deref()
-            .is_some_and(|scope| scope != project_id)
-        {
-            return false;
-        }
-        let stored: DirenvStoredSettings = catalog_settings_or_default(
-            ws,
-            DIRENV_PLUGIN,
-            scope_project.as_deref(),
-        );
-        let asked_digests =
-            direnv_live_asked_digests(ws, scope_project.as_deref());
-
-        let mut direnv_available = true;
-        let mut matched = false;
-        for project in &ws.synced.catalog.projects {
-            let pid = project.id.0.as_str();
-            if scope_project.as_deref().is_some_and(|scope| scope != pid) {
-                continue;
-            }
-            let Some(plugin_value) = project.plugins.get(DIRENV_PLUGIN) else {
-                continue;
-            };
-            let Ok(data) = serde_json::from_value::<DirenvProjectData>(
-                plugin_value.json().clone(),
-            ) else {
-                direnv_available = false;
-                continue;
-            };
-            direnv_available &= data.direnv;
-            if pid == project_id && data.envrc.iter().any(|r| r == repo_id) {
-                let enabled = stored.repos.get(repo_id).copied() == Some(true);
-                let live_digest = data
-                    .digests
-                    .get(repo_id)
-                    .filter(|d| !d.is_empty())
-                    .cloned()
-                    .or_else(|| {
-                        asked_digests
-                            .get(&(project_id.to_owned(), repo_id.to_owned()))
-                            .cloned()
-                    })
-                    .unwrap_or_else(|| {
-                        digest(("envrc-repo", project_id, repo_id))
-                    });
-                if live_digest == content_digest && load == !enabled {
-                    matched = true;
-                }
-            }
-        }
-        direnv_available && matched
+        let (available, rows, _) =
+            st::direnv_settings_rows(ws, scope.as_deref(), None);
+        available
+            && rows.iter().any(|r| {
+                r.project_id == project_id
+                    && r.repo_id == repo_id
+                    && r.content_digest == content_digest
+                    && load == !r.enabled
+            })
     });
-
-    if !valid {
-        return;
+    if valid {
+        ph::emit_plugin_act(
+            state,
+            st::DIRENV_PLUGIN,
+            json!({ "act": "decide", "repo": repo_id, "load": load }),
+        );
     }
-    emit_plugin_act(
-        state,
-        DIRENV_PLUGIN,
-        json!({
-            "act": "decide",
-            "repo": repo_id,
-            "load": load,
-        }),
-    );
-}
-
-// ---------------------------------------------------------------------------
-// 11. direnv_contributions handlers
-// ---------------------------------------------------------------------------
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct DirenvActiveReview {
-    project_id: String,
-    repo: String,
-    content_digest: String,
 }
 
 fn apply_direnv_contrib_reload(state: &mut RuneShellState, run_id: &str) {
     let valid = state.with_workspace(|ws| {
-        let Route::Run(active_run_id) = ws.route() else {
-            return false;
-        };
-        if active_run_id.0.as_ref() != run_id {
-            return false;
-        }
-        ws.synced
-            .runs
-            .iter()
-            .find(|r| r.id == *active_run_id)
-            .and_then(read_direnv_run_record)
-            .is_some_and(|rec| matches!(rec, DirenvRecord::Failed { .. }))
+        matches!(ws.route(), Route::Run(active) if active.0.as_ref() == run_id
+            && ws.synced.runs.iter().find(|r| r.id == *active)
+                .and_then(st::read_direnv_run_record)
+                .is_some_and(|rec| matches!(rec, DirenvRecord::Failed { .. })))
     });
-    if !valid {
-        return;
+    if valid {
+        ph::emit_plugin_act_with_request(
+            state,
+            st::DIRENV_PLUGIN,
+            json!({ "act": "reload", "run": run_id }),
+            Some(Uuid::new_v4().to_string()),
+        );
     }
-    emit_plugin_act_with_request(
-        state,
-        DIRENV_PLUGIN,
-        json!({ "act": "reload", "run": run_id }),
-        Some(Uuid::new_v4().to_string()),
-    );
 }
 
 fn apply_direnv_contrib_open_review(
@@ -2128,43 +1494,24 @@ fn apply_direnv_contrib_open_review(
     repo: &str,
     content_digest: &str,
 ) {
-    if project_id.is_empty() || repo.is_empty() || content_digest.is_empty() {
-        return;
-    }
-    let valid = state.with_workspace(|ws| {
-        if ws
-            .active_project_id()
-            .is_some_and(|active| active.as_str() != project_id)
-        {
-            return false;
-        }
-        ws.synced.runs.iter().any(|run| {
-            run.status.is_live()
-                && run.project.as_str() == project_id
-                && matches!(
-                    read_direnv_run_record(run),
-                    Some(DirenvRecord::Asked {
-                        repo: ref live_repo,
-                        ref envrc,
-                    }) if live_repo == repo
-                        && envrc_content_digest(project_id, live_repo, envrc)
-                            == content_digest
-                )
+    if !project_id.is_empty()
+        && !repo.is_empty()
+        && !content_digest.is_empty()
+        && state.with_workspace(|ws| {
+            st::direnv_live_asked_matches(ws, project_id, repo, content_digest)
         })
-    });
-    if !valid {
-        return;
+    {
+        ph::local_ui_set(
+            state,
+            st::DIRENV_UI_NAMESPACE,
+            st::DIRENV_ACTIVE_REVIEW_KEY,
+            &st::DirenvActiveReview {
+                project_id: project_id.to_owned(),
+                repo: repo.to_owned(),
+                content_digest: content_digest.to_owned(),
+            },
+        );
     }
-    local_ui_set(
-        state,
-        DIRENV_UI_NAMESPACE,
-        DIRENV_ACTIVE_REVIEW_KEY,
-        &DirenvActiveReview {
-            project_id: project_id.to_owned(),
-            repo: repo.to_owned(),
-            content_digest: content_digest.to_owned(),
-        },
-    );
 }
 
 fn apply_direnv_contrib_toggle_menu(
@@ -2176,44 +1523,31 @@ fn apply_direnv_contrib_toggle_menu(
     let valid = state.with_workspace(|ws| {
         if ws
             .active_project_id()
-            .is_none_or(|active| active.as_str() != project_id)
+            .is_none_or(|a| a.as_str() != project_id)
         {
             return false;
         }
-        let Some(raw) = ws
-            .synced
-            .catalog
-            .projects
-            .iter()
-            .find(|p| !p.hidden && p.id.as_str() == project_id)
-            .and_then(|p| p.plugins.get(DIRENV_PLUGIN))
-        else {
-            return false;
-        };
-        let Ok(data) =
-            serde_json::from_value::<DirenvProjectData>(raw.json().clone())
-        else {
+        let Some(data) = st::read_direnv_project_data(ws, project_id) else {
             return false;
         };
         if !data.direnv || !data.envrc.iter().any(|r| r == repo) {
             return false;
         }
         let settings: DirenvStoredSettings =
-            catalog_settings_or_default(ws, DIRENV_PLUGIN, None);
-        let enabled = settings.repos.get(repo) == Some(&true);
-        load == !enabled
+            ph::catalog_settings_or_default(ws, st::DIRENV_PLUGIN, None);
+        load == !(settings.repos.get(repo) == Some(&true))
     });
     if !valid {
         return;
     }
-    local_ui_remove(
+    ph::local_ui_remove(
         state,
-        DIRENV_UI_NAMESPACE,
-        &format!("{DIRENV_DECIDED_PREFIX}{project_id}\u{1f}{repo}"),
+        st::DIRENV_UI_NAMESPACE,
+        &st::direnv_decided_key(project_id, repo),
     );
-    emit_plugin_act_with_request(
+    ph::emit_plugin_act_with_request(
         state,
-        DIRENV_PLUGIN,
+        st::DIRENV_PLUGIN,
         json!({ "act": "decide", "repo": repo, "load": load }),
         Some(Uuid::new_v4().to_string()),
     );
@@ -2223,23 +1557,34 @@ fn apply_direnv_contrib_toggle_menu(
 // Host completion callbacks & native slot helpers
 // ---------------------------------------------------------------------------
 
+fn take_pending_req<T: DeserializeOwned>(
+    state: &mut RuneShellState,
+    namespace: &'static str,
+    request: &str,
+) -> Option<T> {
+    let key = format!("{PENDING_REQ_PREFIX}{request}");
+    state
+        .local_plugin_ui
+        .get_mut(namespace)?
+        .remove(&key)
+        .and_then(|v| serde_json::from_value(v).ok())
+}
+
 pub(crate) fn bump_mcp_draft_version(
     state: &mut RuneShellState,
-    scope: &McpScope,
+    scope: &st::McpScope,
 ) {
     let mut scoped = load_mcp_scoped(state, scope);
     if scoped.mode.is_none() {
         return;
     }
     scoped.draft_version = scoped.draft_version.saturating_add(1);
-    scoped.validation = McpValidationState::Unchecked;
-    scoped.validation_error = None;
-    scoped.request_token = None;
+    clear_mcp_validation(&mut scoped);
     if matches!(
         scoped.phase,
-        McpSavePhase::Rejected { .. } | McpSavePhase::Saved
+        st::McpSavePhase::Rejected { .. } | st::McpSavePhase::Saved
     ) {
-        scoped.phase = McpSavePhase::Idle;
+        scoped.phase = st::McpSavePhase::Idle;
     }
     store_mcp_scoped(state, scope, &scoped);
 }
@@ -2250,19 +1595,20 @@ pub(crate) fn finish_mcp_save(
     request: &str,
     error: Option<&str>,
 ) -> bool {
-    if plugin != MCP_PLUGIN || request.is_empty() {
+    if plugin != st::MCP_PLUGIN || request.is_empty() {
         return false;
     }
     let window_id = state.with_workspace(|ws| ws.replica().to_string());
-    let found = state.local_plugin_ui.get(MCP_PLUGIN).and_then(|map| {
+    let found = state.local_plugin_ui.get(st::MCP_PLUGIN).and_then(|map| {
         map.iter().find_map(|(key, value)| {
             if !key.starts_with("client-mcp-editor.") {
                 return None;
             }
-            let scoped =
-                serde_json::from_value::<McpScopedEditorState>(value.clone())
-                    .ok()?;
-            (scoped.pending_save.as_ref()?.correlation.request_id == request)
+            let scoped = serde_json::from_value::<st::McpScopedEditorState>(
+                value.clone(),
+            )
+            .ok()?;
+            (scoped.pending_save.as_ref()?.request_id == request)
                 .then(|| (key.clone(), scoped))
         })
     });
@@ -2272,39 +1618,36 @@ pub(crate) fn finish_mcp_save(
     let Some(pending) = scoped.pending_save.take() else {
         return false;
     };
-    let scope = pending.correlation.scope.clone();
+    let scope = pending.scope.clone();
     let exact_match = !pending.abandoned
-        && pending.correlation.window_id == window_id
-        && pending.correlation.scope == scope
-        && pending.correlation.request_id == request
-        && pending.correlation.submitted_version == scoped.draft_version;
+        && pending.window_id == window_id
+        && pending.request_id == request
+        && pending.submitted_version == scoped.draft_version;
 
     if exact_match {
         match error {
             Some(err) => {
-                scoped.phase = McpSavePhase::Rejected {
+                scoped.phase = st::McpSavePhase::Rejected {
                     message: redact_validation_error(err),
                 };
             }
             None => {
-                state.plugin_inputs.remove(&mcp_name_input_key(&scope));
-                state.plugin_inputs.remove(&mcp_entry_input_key(&scope));
+                state.plugin_inputs.remove(&st::mcp_name_input_key(&scope));
+                state.plugin_inputs.remove(&st::mcp_entry_input_key(&scope));
                 scoped.mode = None;
-                scoped.phase = McpSavePhase::Saved;
-                scoped.validation = McpValidationState::Unchecked;
-                scoped.validation_error = None;
-                scoped.request_token = None;
+                scoped.phase = st::McpSavePhase::Saved;
+                clear_mcp_validation(&mut scoped);
                 scoped.initial_digest.clear();
             }
         }
     } else if matches!(
         &scoped.phase,
-        McpSavePhase::Saving { request_id, .. } if request_id == request
+        st::McpSavePhase::Saving { request_id, .. } if request_id == request
     ) {
-        scoped.phase = McpSavePhase::Idle;
+        scoped.phase = st::McpSavePhase::Idle;
     }
 
-    local_ui_set(state, MCP_PLUGIN, key, &scoped);
+    ph::local_ui_set(state, st::MCP_PLUGIN, key, &scoped);
     true
 }
 
@@ -2317,30 +1660,27 @@ pub(crate) fn finish_notice_action(
     if plugin != AGENTS_PLUGIN || request.is_empty() {
         return;
     }
-    let key = format!("{PENDING_REQ_PREFIX}{request}");
-    let pending: Option<PendingNotice> = state
-        .local_plugin_ui
-        .get_mut(NOTICE_UI_NAMESPACE)
-        .and_then(|map| map.remove(&key))
-        .and_then(|value| serde_json::from_value(value).ok());
-    let Some(pending) = pending else {
+    let Some(pending) = take_pending_req::<PendingNotice>(
+        state,
+        st::NOTICE_UI_NAMESPACE,
+        request,
+    ) else {
         return;
     };
-
-    let state_key = notice_state_key(&pending.agent, &pending.notice_id);
-    let current: NoticeLocalState =
-        local_ui_get_or_default(state, NOTICE_UI_NAMESPACE, &state_key);
+    let state_key = st::notice_state_key(&pending.agent, &pending.notice_id);
+    let current: st::NoticeLocalState =
+        ph::local_ui_get_or_default(state, st::NOTICE_UI_NAMESPACE, &state_key);
     if current.pending_request.as_deref() != Some(request) {
         return;
     }
 
     match error {
         Some(message) => {
-            local_ui_set(
+            ph::local_ui_set(
                 state,
-                NOTICE_UI_NAMESPACE,
+                st::NOTICE_UI_NAMESPACE,
                 state_key,
-                &NoticeLocalState {
+                &st::NoticeLocalState {
                     pending_request: None,
                     error: Some(crate::shell::luau_root::display_capped(
                         message, 240,
@@ -2349,31 +1689,21 @@ pub(crate) fn finish_notice_action(
             );
         }
         None => {
-            local_ui_remove(state, NOTICE_UI_NAMESPACE, &state_key);
+            ph::local_ui_remove(state, st::NOTICE_UI_NAMESPACE, &state_key);
             if let Some(submitted) = pending.submitted_draft {
-                let input_key =
-                    answer_input_id(&pending.agent, &pending.notice_id);
-                let dkey = draft_key(&input_key);
-                let live_draft = state.with_workspace(|ws| {
-                    if let Some(edit) = state.plugin_inputs.get(&input_key) {
-                        return edit.text.clone();
-                    }
-                    if let Some(val) =
-                        local_ui_get_raw(state, AGENTS_PLUGIN, &dkey)
-                    {
-                        return val.as_str().unwrap_or_default().to_owned();
-                    }
-                    ws.synced
-                        .ui_state
-                        .of(AGENTS_PLUGIN)
-                        .get(&dkey)
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned()
+                let live = state.with_workspace(|ws| {
+                    st::read_notice_draft(
+                        state,
+                        ws,
+                        &pending.agent,
+                        &pending.notice_id,
+                    )
                 });
-                if live_draft == submitted {
-                    state.plugin_inputs.remove(&input_key);
-                    local_ui_remove(state, AGENTS_PLUGIN, &dkey);
+                if live == submitted {
+                    let ik =
+                        st::answer_input_id(&pending.agent, &pending.notice_id);
+                    state.plugin_inputs.remove(&ik);
+                    ph::local_ui_remove(state, AGENTS_PLUGIN, &draft_key(&ik));
                 }
             }
         }
@@ -2389,28 +1719,21 @@ pub(crate) fn finish_wake_action(
     if plugin != AGENTS_PLUGIN || request.is_empty() {
         return;
     }
-    let key = format!("{PENDING_REQ_PREFIX}{request}");
-    let pending: Option<WakePendingUnschedule> = state
-        .local_plugin_ui
-        .get_mut(WAKES_UI_NAMESPACE)
-        .and_then(|map| map.remove(&key))
-        .and_then(|value| serde_json::from_value(value).ok());
-    let Some(pending) = pending else {
+    let Some(pending) = take_pending_req::<WakePendingUnschedule>(
+        state,
+        st::WAKES_UI_NAMESPACE,
+        request,
+    ) else {
         return;
     };
-
-    let item_key = format!(
-        "{PENDING_ITEM_PREFIX}{}\u{1f}{}",
-        pending.agent, pending.name
-    );
-    let current: Option<WakePendingItemState> =
-        local_ui_get(state, WAKES_UI_NAMESPACE, &item_key);
+    let item_key = st::wake_pending_item_key(&pending.agent, &pending.name);
+    let current: Option<st::WakePendingItemState> =
+        ph::local_ui_get(state, st::WAKES_UI_NAMESPACE, &item_key);
     if current.as_ref().map(|item| item.pending_request.as_str())
-        != Some(request)
+        == Some(request)
     {
-        return;
+        ph::local_ui_remove(state, st::WAKES_UI_NAMESPACE, &item_key);
     }
-    local_ui_remove(state, WAKES_UI_NAMESPACE, &item_key);
 }
 
 pub(crate) fn submit_direnv_reviewed_decision(
@@ -2423,55 +1746,35 @@ pub(crate) fn submit_direnv_reviewed_decision(
     if project_id.is_empty() || repo.is_empty() || content_digest.is_empty() {
         return false;
     }
-    let decided_key =
-        format!("{DIRENV_DECIDED_PREFIX}{project_id}\u{1f}{repo}");
-    let already_decided =
-        local_ui_get::<Value>(state, DIRENV_UI_NAMESPACE, &decided_key)
-            .and_then(|v| {
-                v.get("content_digest")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            })
-            .is_some_and(|d| d == content_digest);
-    if already_decided {
-        local_ui_remove(state, DIRENV_UI_NAMESPACE, DIRENV_ACTIVE_REVIEW_KEY);
-        return false;
-    }
-    let live_matches = state.with_workspace(|workspace| {
-        if workspace
-            .active_project_id()
-            .is_some_and(|active| active.as_str() != project_id)
-        {
-            return false;
-        }
-        workspace.synced.runs.iter().any(|run| {
-            run.status.is_live()
-                && run.project.as_str() == project_id
-                && matches!(
-                    read_direnv_run_record(run),
-                    Some(DirenvRecord::Asked {
-                        repo: ref live_repo,
-                        ref envrc,
-                    }) if live_repo == repo
-                        && envrc_content_digest(project_id, live_repo, envrc)
-                            == content_digest
-                )
+    if st::is_direnv_decided(state, project_id, repo, content_digest)
+        || !state.with_workspace(|ws| {
+            st::direnv_live_asked_matches(ws, project_id, repo, content_digest)
         })
-    });
-    if !live_matches {
-        local_ui_remove(state, DIRENV_UI_NAMESPACE, DIRENV_ACTIVE_REVIEW_KEY);
+    {
+        ph::local_ui_remove(
+            state,
+            st::DIRENV_UI_NAMESPACE,
+            st::DIRENV_ACTIVE_REVIEW_KEY,
+        );
         return false;
     }
-    local_ui_remove(state, DIRENV_UI_NAMESPACE, DIRENV_ACTIVE_REVIEW_KEY);
-    local_ui_set(
+    ph::local_ui_remove(
         state,
-        DIRENV_UI_NAMESPACE,
-        decided_key,
-        &json!({ "content_digest": content_digest, "load": load }),
+        st::DIRENV_UI_NAMESPACE,
+        st::DIRENV_ACTIVE_REVIEW_KEY,
     );
-    emit_plugin_act_with_request(
+    ph::local_ui_set(
         state,
-        DIRENV_PLUGIN,
+        st::DIRENV_UI_NAMESPACE,
+        st::direnv_decided_key(project_id, repo),
+        &st::DirenvDecidedRecord {
+            content_digest: content_digest.to_owned(),
+            load,
+        },
+    );
+    ph::emit_plugin_act_with_request(
+        state,
+        st::DIRENV_PLUGIN,
         json!({ "act": "decide", "repo": repo, "load": load }),
         Some(Uuid::new_v4().to_string()),
     );
