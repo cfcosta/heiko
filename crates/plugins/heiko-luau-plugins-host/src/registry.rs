@@ -51,7 +51,6 @@ mod client_patch;
 mod client_publication;
 pub mod client_records;
 pub mod external_effects;
-pub mod outputs_effects;
 mod title_policy;
 
 pub use client_publication::ClientPublication;

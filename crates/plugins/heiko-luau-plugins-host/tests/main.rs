@@ -7,7 +7,6 @@ mod common;
 mod actors;
 mod agent;
 mod agents;
-mod client_outputs_host_save;
 mod client_sdk;
 mod desktop;
 mod dispatch;
