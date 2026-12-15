@@ -12,6 +12,7 @@ use heiko_ui_client::plan::{
     Coordinate,
     GraphNode as PlanGraphNode,
     GraphTone,
+    MountToken,
     Node as PlanNode,
     NodeKey,
     Style,
@@ -286,29 +287,44 @@ mod cbor_json_serde {
     }
 }
 
-/// Serde codec for `BTreeMap<u64, Act>` that works inside internally-tagged
+/// Async fetched subtree specification mounted inside a [`Node::Plan`].
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+pub struct FetchSpec {
+    #[n(0)]
+    pub key: String,
+    #[cbor(n(1), with = "heiko_ai::cbor_json")]
+    pub fetch: Value,
+}
+
+/// Serde codec for `BTreeMap<u64, T>` that works inside internally-tagged
 /// enums (`#[serde(tag = "tree")]`), where serde's `Content` buffer stores map
 /// keys as strings.
-mod bindings_serde {
+mod u64_map_serde {
     use std::collections::BTreeMap;
 
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    use super::Act;
-
-    pub fn serialize<S: Serializer>(
-        map: &BTreeMap<u64, Act>,
+    pub fn serialize<T: Serialize, S: Serializer>(
+        map: &BTreeMap<u64, T>,
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
-        let string_map: BTreeMap<String, &Act> =
+        let string_map: BTreeMap<String, &T> =
             map.iter().map(|(k, v)| (k.to_string(), v)).collect();
         string_map.serialize(serializer)
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(
+    pub fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
         deserializer: D,
-    ) -> Result<BTreeMap<u64, Act>, D::Error> {
-        let string_map = BTreeMap::<String, Act>::deserialize(deserializer)?;
+    ) -> Result<BTreeMap<u64, T>, D::Error> {
+        let string_map = BTreeMap::<String, T>::deserialize(deserializer)?;
         let mut out = BTreeMap::new();
         for (k, v) in string_map {
             let id = k.parse::<u64>().map_err(serde::de::Error::custom)?;
@@ -318,8 +334,9 @@ mod bindings_serde {
     }
 }
 
-/// A plugin UI tree: either a unified [`PlanNode`] tree with action bindings
-/// and input metadata, or an async [`Node::Fetched`] placeholder.
+/// A plugin UI tree: either a unified [`PlanNode`] tree with action bindings,
+/// input metadata, and nested async fetch mounts, or a top-level
+/// [`Node::Fetched`] placeholder.
 #[derive(
     Debug,
     Clone,
@@ -339,12 +356,19 @@ pub enum Node {
         #[serde(
             default,
             skip_serializing_if = "BTreeMap::is_empty",
-            with = "bindings_serde"
+            with = "u64_map_serde"
         )]
         bindings: BTreeMap<u64, Act>,
         #[n(2)]
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         inputs: BTreeMap<String, InputMeta>,
+        #[n(3)]
+        #[serde(
+            default,
+            skip_serializing_if = "BTreeMap::is_empty",
+            with = "u64_map_serde"
+        )]
+        fetches: BTreeMap<u64, FetchSpec>,
     },
     #[n(1)]
     Fetched {
@@ -370,12 +394,13 @@ impl Node {
         })
     }
 
-    /// Wraps a pure [`PlanNode`] with no bindings or inputs.
+    /// Wraps a pure [`PlanNode`] with no bindings, inputs, or fetches.
     pub fn from_plan(root: PlanNode) -> Self {
         Self::Plan {
             root,
             bindings: BTreeMap::new(),
             inputs: BTreeMap::new(),
+            fetches: BTreeMap::new(),
         }
     }
 
@@ -390,6 +415,7 @@ impl Node {
                 root,
                 bindings,
                 inputs,
+                ..
             } => Some((root, bindings, inputs)),
             Self::Fetched { .. } => None,
         }
@@ -463,7 +489,7 @@ impl Node {
 
     /// Vertical stack of children, rebasing binding refs and keys cleanly.
     pub fn stack(children: impl IntoIterator<Item = Self>) -> Self {
-        let (nodes, bindings, inputs) = merge_children(children);
+        let (nodes, bindings, inputs, fetches) = merge_children(children);
         Self::Plan {
             root: PlanNode::Stack {
                 key: None,
@@ -471,12 +497,13 @@ impl Node {
             },
             bindings,
             inputs,
+            fetches,
         }
     }
 
     /// Horizontal row of children, rebasing binding refs and keys cleanly.
     pub fn row(children: impl IntoIterator<Item = Self>) -> Self {
-        let (nodes, bindings, inputs) = merge_children(children);
+        let (nodes, bindings, inputs, fetches) = merge_children(children);
         Self::Plan {
             root: PlanNode::Row {
                 key: None,
@@ -484,12 +511,13 @@ impl Node {
             },
             bindings,
             inputs,
+            fetches,
         }
     }
 
     /// Card container wrapping a vertical stack of children.
     pub fn card(children: impl IntoIterator<Item = Self>) -> Self {
-        let (nodes, bindings, inputs) = merge_children(children);
+        let (nodes, bindings, inputs, fetches) = merge_children(children);
         Self::Plan {
             root: PlanNode::Styled {
                 style: Style {
@@ -503,6 +531,7 @@ impl Node {
             },
             bindings,
             inputs,
+            fetches,
         }
     }
 
@@ -537,6 +566,7 @@ impl Node {
             },
             bindings,
             inputs: BTreeMap::new(),
+            fetches: BTreeMap::new(),
         }
     }
 
@@ -584,6 +614,7 @@ impl Node {
             root,
             bindings,
             inputs: BTreeMap::new(),
+            fetches: BTreeMap::new(),
         }
     }
 
@@ -607,6 +638,7 @@ impl Node {
             },
             bindings,
             inputs: BTreeMap::new(),
+            fetches: BTreeMap::new(),
         }
     }
 
@@ -658,6 +690,7 @@ impl Node {
             },
             bindings,
             inputs,
+            fetches: BTreeMap::new(),
         }
     }
 
@@ -692,6 +725,7 @@ impl Node {
             root,
             bindings: lowerer.bindings,
             inputs: lowerer.inputs,
+            fetches: lowerer.fetches,
         }
     }
 }
@@ -714,8 +748,10 @@ pub struct LowerOptions<'a> {
 struct PieceLowerer<'a> {
     opts: &'a LowerOptions<'a>,
     next_id: u64,
+    next_mount: u64,
     bindings: BTreeMap<u64, Act>,
     inputs: BTreeMap<String, InputMeta>,
+    fetches: BTreeMap<u64, FetchSpec>,
 }
 
 impl<'a> PieceLowerer<'a> {
@@ -723,8 +759,10 @@ impl<'a> PieceLowerer<'a> {
         Self {
             opts,
             next_id: 1,
+            next_mount: 1,
             bindings: BTreeMap::new(),
             inputs: BTreeMap::new(),
+            fetches: BTreeMap::new(),
         }
     }
 
@@ -804,6 +842,21 @@ impl<'a> PieceLowerer<'a> {
             obj.get("piece").and_then(Value::as_str).unwrap_or_default();
         let next = depth + 1;
         match piece {
+            "fetched" => {
+                let mount_id = self.next_mount;
+                self.next_mount += 1;
+                self.fetches.insert(
+                    mount_id,
+                    FetchSpec {
+                        key: str_field(obj, "key"),
+                        fetch: obj.get("fetch").cloned().unwrap_or(Value::Null),
+                    },
+                );
+                PlanNode::Mount {
+                    key: self.alloc_key("fetch"),
+                    token: MountToken(mount_id),
+                }
+            }
             "stack" | "scroll" | "modal" => {
                 let mut children = Vec::new();
                 if piece == "modal" {
@@ -1674,18 +1727,23 @@ fn parse_tone(tone: Option<&str>) -> Option<GraphTone> {
 }
 
 /// Merges child [`Node`]s into a single [`PlanNode`] child list, rebasing
-/// binding references and control keys so sibling children never collide.
+/// binding references, fetch mount tokens, and control keys so sibling children
+/// never collide.
+#[allow(clippy::type_complexity)]
 fn merge_children(
     children: impl IntoIterator<Item = Node>,
 ) -> (
     Vec<PlanNode>,
     BTreeMap<u64, Act>,
     BTreeMap<String, InputMeta>,
+    BTreeMap<u64, FetchSpec>,
 ) {
     let mut nodes = Vec::new();
     let mut bindings = BTreeMap::new();
     let mut inputs = BTreeMap::new();
+    let mut fetches = BTreeMap::new();
     let mut next_binding: u64 = 1;
+    let mut next_mount: u64 = 1;
 
     for (child_idx, child) in children.into_iter().enumerate() {
         match child {
@@ -1693,53 +1751,79 @@ fn merge_children(
                 mut root,
                 bindings: child_bindings,
                 inputs: child_inputs,
+                fetches: child_fetches,
             } => {
-                let offset = next_binding.saturating_sub(1);
-                let mut max_id = 0u64;
+                let binding_offset = next_binding.saturating_sub(1);
+                let mut max_binding = 0u64;
                 for (id, act) in child_bindings {
-                    max_id = max_id.max(id);
-                    bindings.insert(id + offset, act);
+                    max_binding = max_binding.max(id);
+                    bindings.insert(id + binding_offset, act);
                 }
-                if max_id > 0 {
-                    next_binding += max_id;
+                if max_binding > 0 {
+                    next_binding += max_binding;
                 }
-                rebase_plan_node(&mut root, offset, child_idx);
+                let mount_offset = next_mount.saturating_sub(1);
+                let mut max_mount = 0u64;
+                for (id, spec) in child_fetches {
+                    max_mount = max_mount.max(id);
+                    fetches.insert(id + mount_offset, spec);
+                }
+                if max_mount > 0 {
+                    next_mount += max_mount;
+                }
+                rebase_plan_node(
+                    &mut root,
+                    binding_offset,
+                    mount_offset,
+                    child_idx,
+                );
                 inputs.extend(child_inputs);
                 nodes.push(root);
             }
-            Node::Fetched { key, .. } => {
-                nodes.push(text_node(format!("Loading {key}…")));
+            Node::Fetched { key, fetch } => {
+                let mount_id = next_mount;
+                next_mount += 1;
+                fetches.insert(mount_id, FetchSpec { key, fetch });
+                nodes.push(PlanNode::Mount {
+                    key: NodeKey(format!("c{child_idx}-fetch-{mount_id}")),
+                    token: MountToken(mount_id),
+                });
             }
         }
     }
-    (nodes, bindings, inputs)
+    (nodes, bindings, inputs, fetches)
 }
 
-fn rebase_plan_node(node: &mut PlanNode, offset: u64, child_idx: usize) {
+fn rebase_plan_node(
+    node: &mut PlanNode,
+    binding_offset: u64,
+    mount_offset: u64,
+    child_idx: usize,
+) {
     match node {
         PlanNode::Styled { content, .. } => {
-            rebase_plan_node(content, offset, child_idx);
+            rebase_plan_node(content, binding_offset, mount_offset, child_idx);
         }
         PlanNode::Row { children, .. } | PlanNode::Stack { children, .. } => {
             for c in children {
-                rebase_plan_node(c, offset, child_idx);
+                rebase_plan_node(c, binding_offset, mount_offset, child_idx);
             }
         }
         PlanNode::Header { header, content } => {
-            rebase_plan_node(header, offset, child_idx);
-            rebase_plan_node(content, offset, child_idx);
+            rebase_plan_node(header, binding_offset, mount_offset, child_idx);
+            rebase_plan_node(content, binding_offset, mount_offset, child_idx);
         }
         PlanNode::Footer { footer, content } => {
-            rebase_plan_node(footer, offset, child_idx);
-            rebase_plan_node(content, offset, child_idx);
+            rebase_plan_node(footer, binding_offset, mount_offset, child_idx);
+            rebase_plan_node(content, binding_offset, mount_offset, child_idx);
         }
         PlanNode::Split { rail, content, .. } => {
-            rebase_plan_node(rail, offset, child_idx);
-            rebase_plan_node(content, offset, child_idx);
+            rebase_plan_node(rail, binding_offset, mount_offset, child_idx);
+            rebase_plan_node(content, binding_offset, mount_offset, child_idx);
         }
         PlanNode::Button { key, binding, .. } => {
-            if offset > 0 {
-                binding.0 += offset;
+            if binding_offset > 0 {
+                binding.0 += binding_offset;
             }
             if child_idx > 0 {
                 key.0 = format!("c{child_idx}-{}", key.0);
@@ -1747,9 +1831,9 @@ fn rebase_plan_node(node: &mut PlanNode, offset: u64, child_idx: usize) {
         }
         PlanNode::Input { key, submit, .. } => {
             if let Some(b) = submit
-                && offset > 0
+                && binding_offset > 0
             {
-                b.0 += offset;
+                b.0 += binding_offset;
             }
             if child_idx > 0 {
                 key.0 = format!("c{child_idx}-{}", key.0);
@@ -1761,10 +1845,18 @@ fn rebase_plan_node(node: &mut PlanNode, offset: u64, child_idx: usize) {
             }
             for gn in nodes {
                 if let Some(b) = &mut gn.binding
-                    && offset > 0
+                    && binding_offset > 0
                 {
-                    b.0 += offset;
+                    b.0 += binding_offset;
                 }
+            }
+        }
+        PlanNode::Mount { key, token } => {
+            if mount_offset > 0 {
+                token.0 += mount_offset;
+            }
+            if child_idx > 0 {
+                key.0 = format!("c{child_idx}-{}", key.0);
             }
         }
         PlanNode::Text { .. }
@@ -1772,8 +1864,7 @@ fn rebase_plan_node(node: &mut PlanNode, offset: u64, child_idx: usize) {
         | PlanNode::Code { .. }
         | PlanNode::Rule { .. }
         | PlanNode::Badge { .. }
-        | PlanNode::VirtualList { .. }
-        | PlanNode::Mount { .. } => {}
+        | PlanNode::VirtualList { .. } => {}
     }
 }
 
@@ -1807,5 +1898,28 @@ mod tests {
             act,
             Act::Navigate(link) if link.page == "details"
         )));
+    }
+
+    #[test]
+    fn card_preserves_nested_fetched_subtrees_as_mount_tokens() {
+        let first = Node::Fetched {
+            key: "settings-view/a".into(),
+            fetch: json!({ "act": "settings_view", "plugin": "heiko-memory" }),
+        };
+        let second = Node::Fetched {
+            key: "settings-view/b".into(),
+            fetch: json!({ "act": "settings_view", "plugin": "heiko-compaction" }),
+        };
+        let wrapped = Node::stack([Node::card([first]), Node::card([second])]);
+        let roundtripped: Node =
+            serde_json::from_value(wrapped.value()).expect("json roundtrip");
+        let Node::Plan { fetches, .. } = roundtripped else {
+            panic!("expected Node::Plan");
+        };
+        assert_eq!(fetches.len(), 2);
+        assert_eq!(fetches[&1].key, "settings-view/a");
+        assert_eq!(fetches[&1].fetch["act"], "settings_view");
+        assert_eq!(fetches[&2].key, "settings-view/b");
+        assert_eq!(fetches[&2].fetch["plugin"], "heiko-compaction");
     }
 }

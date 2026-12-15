@@ -1066,6 +1066,38 @@ impl Host {
         let ws_root = self.config.project_workspace_dir(project);
         tokio::fs::create_dir_all(&ws_root).await?;
 
+        // For snapshot-only runs (e.g. from the debounced filesystem watcher),
+        // capture the disk fingerprint BEFORE `snapshot_megamerge` reads the
+        // working copy. Recording a post-snapshot fingerprint instead would
+        // swallow external edits that land between the jj snapshot and
+        // `build_and_publish_snapshot`, permanently blinding the watcher to
+        // those edits.
+        let pre_snapshot_fp = if snapshot_only
+            && repos.iter().all(|entry| entry.mm_dir.exists())
+        {
+            let prev_tracked_ignored = state
+                .tracked_ignored_paths
+                .lock()
+                .expect("not poisoned")
+                .clone();
+            let repo_names_for_fp: Vec<String> =
+                repos.iter().map(|r| r.name.clone()).collect();
+            let ws_root_for_fp = ws_root.clone();
+            let tracked_for_fp = prev_tracked_ignored.clone();
+            tokio::task::spawn_blocking(move || {
+                compute_project_workspace_fingerprint(
+                    &ws_root_for_fp,
+                    &repo_names_for_fp,
+                    &tracked_for_fp,
+                )
+            })
+            .await
+            .ok()
+            .map(|fp| (fp, prev_tracked_ignored))
+        } else {
+            None
+        };
+
         let mut per_repo: Vec<(
             ListedProjectRepo,
             Arc<dyn Repository>,
@@ -1107,13 +1139,14 @@ impl Host {
             }
         }
 
-        self.build_and_publish_snapshot(
+        self.build_and_publish_snapshot_with_fp(
             project,
             state,
             repos,
             &metas,
             &per_repo,
             repo_errors,
+            pre_snapshot_fp,
         )
         .await
     }
@@ -1130,6 +1163,33 @@ impl Host {
             MegamergeStatus,
         )],
         repo_errors: Vec<(String, String)>,
+    ) -> anyhow::Result<ProjectWorkspaceSnapshot> {
+        self.build_and_publish_snapshot_with_fp(
+            project,
+            state,
+            repos,
+            metas,
+            per_repo,
+            repo_errors,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn build_and_publish_snapshot_with_fp(
+        &self,
+        project: &ProjectId,
+        state: &ProjectState,
+        repos: &[ListedProjectRepo],
+        metas: &[OpenRootRunMeta],
+        per_repo: &[(
+            ListedProjectRepo,
+            Arc<dyn Repository>,
+            MegamergeStatus,
+        )],
+        repo_errors: Vec<(String, String)>,
+        pre_snapshot_fp: Option<(u64, BTreeMap<String, Vec<String>>)>,
     ) -> anyhow::Result<ProjectWorkspaceSnapshot> {
         let mut conflicts = Vec::new();
         let mut dirty_files = Vec::new();
@@ -1356,17 +1416,27 @@ impl Host {
 
         let repo_names: Vec<String> =
             repos.iter().map(|r| r.name.clone()).collect();
-        let ws_root = self.config.project_workspace_dir(project);
-        let repo_names_for_fp = repo_names.clone();
-        if let Ok(fp) = tokio::task::spawn_blocking(move || {
-            compute_project_workspace_fingerprint(
-                &ws_root,
-                &repo_names_for_fp,
-                &tracked_ignored_by_repo,
-            )
-        })
-        .await
-        {
+        let next_fp = match pre_snapshot_fp {
+            Some((fp, prev_tracked))
+                if prev_tracked == tracked_ignored_by_repo =>
+            {
+                Some(fp)
+            }
+            _ => {
+                let ws_root = self.config.project_workspace_dir(project);
+                let repo_names_for_fp = repo_names.clone();
+                tokio::task::spawn_blocking(move || {
+                    compute_project_workspace_fingerprint(
+                        &ws_root,
+                        &repo_names_for_fp,
+                        &tracked_ignored_by_repo,
+                    )
+                })
+                .await
+                .ok()
+            }
+        };
+        if let Some(fp) = next_fp {
             *state.last_disk_fingerprint.lock().expect("not poisoned") =
                 Some(fp);
         }

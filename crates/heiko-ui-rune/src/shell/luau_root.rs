@@ -1613,7 +1613,7 @@ impl Live {
     }
 
     fn install(&mut self, input: &Input, frame: Frame) -> Result<(), String> {
-        if input.ui_state.contains_key("pair_flow")
+        if (input.ui_state.contains_key("pair_flow")
             && !self.mounts.native.contains_any(
                 &frame,
                 &[native_slots::widgets::PAIR_FLOW_CONTROLS_SLOT],
@@ -1627,7 +1627,32 @@ impl Live {
                             .and_then(serde_json::Value::as_str)
                             .is_some_and(|k| k.starts_with("pair_flow_"))
                 )
-            })
+            }))
+            || (input.ui_state.contains_key("setup")
+                && !self.mounts.native.contains_any(
+                    &frame,
+                    &[
+                        native_slots::setup::SLOT,
+                        ui_state::models::openrouter_account::SIGNIN_SLOT,
+                        ui_state::models::google_account::SIGNIN_SLOT,
+                        ui_state::models::chatgpt_account::SIGNIN_SLOT,
+                    ],
+                )
+                && !frame.targets.values().any(|effect| {
+                    matches!(
+                        effect,
+                        Effect::Dispatch(value)
+                            if value
+                                .get("kind")
+                                .and_then(serde_json::Value::as_str)
+                                .is_some_and(|k| {
+                                    k.starts_with("setup_")
+                                        || k.starts_with("openrouter_")
+                                        || k.starts_with("google_")
+                                        || k.starts_with("chatgpt_")
+                                })
+                    )
+                }))
         {
             return Err(format!(
                 "{} · setup, pairing, models, and repository routes cannot fall back to the legacy body",

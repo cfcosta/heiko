@@ -17,8 +17,8 @@ use super::*;
 const ROOT: &str = r#"
 local h = require("heiko")
 local title = require("title")
-return h.ui.root({ id = "window", render = function(window, nav, _, children)
-    local pair = window.pair_flow
+return h.ui.root({ id = "window", render = function(window, _nav, _, children)
+    local pair = window.state and window.state.pair_flow
     if pair then
         if pair.step == "address" then
             return h.ui.stack({
@@ -28,7 +28,7 @@ return h.ui.root({ id = "window", render = function(window, nav, _, children)
         end
         return h.ui.stack({
             h.ui.text("Pair with your computer"),
-            h.ui.button("Enter address", nav.pair_flow({ kind = "address" }), "address"),
+            h.ui.button("Enter address", { kind = "pair_flow_address" }, "address"),
         })
     end
     return { piece = "text", text = title }

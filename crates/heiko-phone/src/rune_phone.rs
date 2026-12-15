@@ -1148,9 +1148,20 @@ mod tests {
         });
     }
 
-    fn click_phone_button(phone: &mut PhoneRuneState, key: &str) {
+    fn click_phone_button(phone: &mut PhoneRuneState, label_or_key: &str) {
         with_phone_runner(&mut phone.shell, |runner| {
-            runner.click(key).expect("click phone button");
+            let key = runner
+                .elements()
+                .iter()
+                .find(|node| {
+                    !node.exiting
+                        && (node.key.as_deref() == Some(label_or_key)
+                            || (node.role == "button"
+                                && node.label.as_deref() == Some(label_or_key)))
+                })
+                .and_then(|node| node.key.clone())
+                .unwrap_or_else(|| label_or_key.to_owned());
+            runner.click(&key).expect("click phone button");
         });
     }
 
@@ -1189,8 +1200,11 @@ mod tests {
             }),
             name: "Pixel 9".to_owned(),
         };
-        let mut phone =
-            PhoneRuneState::connect(platform).expect("connect remote driver");
+        let mut phone = PhoneRuneState::connect_with_embedded_client(platform)
+            .expect("connect remote driver");
+        phone
+            .shell
+            .navigate_workspace(Route::Pair(PairStep::Welcome));
         let wakes = Arc::new(AtomicUsize::new(0));
         let wakes_ref = Arc::clone(&wakes);
         phone.attach_waker(Arc::new(move || {
@@ -1199,7 +1213,7 @@ mod tests {
         let wakes_after_attach = wakes.load(Ordering::SeqCst);
         assert!(wakes_after_attach >= 1);
 
-        click_phone_button(&mut phone, "pair-scan-btn");
+        click_phone_button(&mut phone, "Scan QR code");
         assert_eq!(
             phone.shell.with_workspace(|ws| ws.route().clone()),
             Route::Pair(PairStep::Scan)
@@ -1242,15 +1256,18 @@ mod tests {
             }),
             name: "Pixel 9".to_owned(),
         };
-        let mut phone =
-            PhoneRuneState::connect(platform).expect("connect remote driver");
+        let mut phone = PhoneRuneState::connect_with_embedded_client(platform)
+            .expect("connect remote driver");
+        phone
+            .shell
+            .navigate_workspace(Route::Pair(PairStep::Welcome));
         assert_eq!(
             phone.shell.with_workspace(|ws| ws.route().clone()),
             Route::Pair(PairStep::Welcome)
         );
 
         // First scan cancelled -> returns cleanly to Welcome with Idle progress.
-        click_phone_button(&mut phone, "pair-scan-btn");
+        click_phone_button(&mut phone, "Scan QR code");
         poll_until(&mut phone, |p| {
             scan_calls.load(Ordering::SeqCst) == 1
                 && p.shell.with_workspace(|ws| {
@@ -1261,7 +1278,7 @@ mod tests {
 
         // Second scan attempt after cancelling also invokes `platform.scan`
         // and returns cleanly to Welcome without getting stuck.
-        click_phone_button(&mut phone, "pair-scan-btn");
+        click_phone_button(&mut phone, "Scan QR code");
         poll_until(&mut phone, |p| {
             scan_calls.load(Ordering::SeqCst) == 2
                 && p.shell.with_workspace(|ws| {
@@ -1284,9 +1301,12 @@ mod tests {
             scan: Arc::new(|| Err("camera permission denied".to_owned())),
             name: "Pixel 9".to_owned(),
         };
-        let mut phone =
-            PhoneRuneState::connect(platform).expect("connect remote driver");
-        click_phone_button(&mut phone, "pair-scan-btn");
+        let mut phone = PhoneRuneState::connect_with_embedded_client(platform)
+            .expect("connect remote driver");
+        phone
+            .shell
+            .navigate_workspace(Route::Pair(PairStep::Welcome));
+        click_phone_button(&mut phone, "Scan QR code");
         poll_until(&mut phone, |p| {
             p.shell.with_workspace(|ws| {
                 ws.route() == &Route::Pair(PairStep::Scan)
@@ -1307,8 +1327,12 @@ mod tests {
             name: "Pixel 9".to_owned(),
         };
         let mut phone2 =
-            PhoneRuneState::connect(platform2).expect("connect remote driver");
-        click_phone_button(&mut phone2, "pair-scan-btn");
+            PhoneRuneState::connect_with_embedded_client(platform2)
+                .expect("connect remote driver");
+        phone2
+            .shell
+            .navigate_workspace(Route::Pair(PairStep::Welcome));
+        click_phone_button(&mut phone2, "Scan QR code");
         poll_until(&mut phone2, |p| {
             p.shell.with_workspace(|ws| {
                 ws.route() == &Route::Pair(PairStep::Scan)

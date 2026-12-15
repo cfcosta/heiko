@@ -183,13 +183,13 @@ fn client_setup_steps_retires_replies_and_secret_drafts_and_rejects_unknown_ids(
 local ui = require("heiko").ui
 local unknown = { kind = "plugin", package = "setup-first", step = "unknown" }
 return ui.root { id = "window", render = function(window, nav, body, children)
-    local setup = window.setup
+    local setup = window.state and window.state.setup
     if not setup then return body end
     local bar = { ui.button("Try unknown route", nav.go({route = "setup", step = unknown}), "unknown") }
     for _, row in setup.providers do
-        table.insert(bar, ui.button(row.label, nav.setup({kind = "select", step = row.step}), row.label))
+        table.insert(bar, ui.button(row.label, {kind = "setup_select", package = row.step.package, step = row.step.step}, row.label))
     end
-    if setup.skip then table.insert(bar, ui.button(setup.skip, nav.setup({kind = "skip"}), "skip")) end
+    if setup.skip then table.insert(bar, ui.button(setup.skip, {kind = "setup_skip"}, "skip")) end
     local child = if setup.slot then children[setup.slot] else ui.text("Contribution removed")
     return ui.with_header(ui.stack(bar), child)
 end }

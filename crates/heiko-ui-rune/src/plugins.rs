@@ -273,6 +273,7 @@ pub fn plugin_tree(
     draw_plugin_tree(state, plugin, id, node, origin, width, None)
 }
 
+#[derive(Clone)]
 pub(crate) struct TreeScope {
     pub permits: Rc<dyn Fn(&RuneShellState) -> bool>,
     pub fetch_prefix: String,
@@ -444,6 +445,50 @@ fn scoped_input_key(
     key
 }
 
+#[allow(clippy::too_many_arguments)]
+fn draw_fetched_subtree(
+    state: &RuneShellState,
+    plugin: &'static str,
+    id: &str,
+    key: &str,
+    fetch: &Value,
+    origin: Origin,
+    width: f32,
+    scope: Option<TreeScope>,
+) -> El {
+    let fetch_prefix = scope
+        .as_ref()
+        .map(|scope| scope.fetch_prefix.as_str())
+        .unwrap_or_default();
+    let full_key = format!("{fetch_prefix}{key}");
+    let cache_key = (plugin.to_owned(), full_key.clone());
+    let cached = {
+        let mut cache = state
+            .fetched_trees
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(entry) = cache.get(&cache_key) {
+            entry.clone()
+        } else {
+            cache.insert(cache_key, None);
+            if let Ok(mut pending) = state.pending_fetches.lock() {
+                pending.push((plugin.to_owned(), full_key, fetch.clone()));
+            }
+            None
+        }
+    };
+    match cached {
+        Some(Ok(resolved)) => {
+            draw_plugin_tree(state, plugin, id, &resolved, origin, width, scope)
+        }
+        Some(Err(err)) => {
+            let t = Theme::heiko();
+            text(err).font(text_style(Type::CAPTION)).color(t.red)
+        }
+        None => col(),
+    }
+}
+
 fn draw_plugin_tree(
     state: &RuneShellState,
     plugin: &'static str,
@@ -457,43 +502,16 @@ fn draw_plugin_tree(
 
     // Resolve async fetched subtrees via `fetched_trees` / `pending_fetches`.
     if let Node::Fetched { key, fetch } = node {
-        let fetch_prefix = scope
-            .as_ref()
-            .map(|scope| scope.fetch_prefix.as_str())
-            .unwrap_or_default();
-        let full_key = format!("{fetch_prefix}{key}");
-        let cache_key = (plugin.to_owned(), full_key.clone());
-        let cached = {
-            let mut cache = state
-                .fetched_trees
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if let Some(entry) = cache.get(&cache_key) {
-                entry.clone()
-            } else {
-                cache.insert(cache_key, None);
-                if let Ok(mut pending) = state.pending_fetches.lock() {
-                    pending.push((plugin.to_owned(), full_key, fetch.clone()));
-                }
-                None
-            }
-        };
-        return match cached {
-            Some(Ok(resolved)) => draw_plugin_tree(
-                state, plugin, id, &resolved, origin, width, scope,
-            ),
-            Some(Err(err)) => {
-                let t = Theme::heiko();
-                text(err).font(text_style(Type::CAPTION)).color(t.red)
-            }
-            None => col(),
-        };
+        return draw_fetched_subtree(
+            state, plugin, id, key, fetch, origin, width, scope,
+        );
     }
 
     let Node::Plan {
         root,
         bindings,
         inputs,
+        fetches,
     } = node
     else {
         return col();
@@ -706,6 +724,20 @@ fn draw_plugin_tree(
         Some(ti)
     };
 
+    let child_hook = |token: heiko_ui_client::plan::MountToken| -> Option<El> {
+        let spec = fetches.get(&token.0)?;
+        Some(draw_fetched_subtree(
+            state,
+            plugin,
+            id,
+            &spec.key,
+            &spec.fetch,
+            origin.clone(),
+            width,
+            scope.clone(),
+        ))
+    };
+
     Draw {
         palette,
         registry: registry_rc.as_ref(),
@@ -713,7 +745,7 @@ fn draw_plugin_tree(
         bindings: &collected.binding_map,
         on_press,
         preserve_focus: None,
-        child: &|_| None,
+        child: &child_hook,
         on_virtual_range: None,
         virtual_scroll: None,
         compact,
