@@ -3418,6 +3418,8 @@ impl Live {
                 selected_run: [$($rv:ident => $rt:ty),* $(,)?],
                 oauth: [$($ov:ident => ($ot:ty, $of:ident, $ol:literal)),* $(,)?],
                 key_entry: [$($kv:ident => ($kt:ty, $kf:ident)),* $(,)?],
+                state_mut_field: [$($smv:ident => ($smt:ty, $smf:ident)),* $(,)?],
+                state_ref_field: [$($srv:ident => ($srt:ty, $srf:ident)),* $(,)?],
             ) => {
                 match &effect {
                     $(Effect::$sv(b) => {
@@ -3468,6 +3470,16 @@ impl Live {
                     $(Effect::$kv(b) => {
                         let index = state.with_workspace(|ws| <$kt>::capture(state, ws, Some(&self.$kf)));
                         self.activate_slice(&owner, &event, &effect, index, |h| h.admits(b), |live, h| h.apply(state, b, &live.$kf));
+                        return;
+                    })*
+                    $(Effect::$smv(b) => {
+                        let host = <$smt>::capture(state, &self.$smf);
+                        self.activate_slice(&owner, &event, &effect, host, |h| h.admits(b), |live, h| discard(h.apply(state, b, &mut live.$smf)));
+                        return;
+                    })*
+                    $(Effect::$srv(b) => {
+                        let host = <$srt>::capture(state, &self.$srf);
+                        self.activate_slice(&owner, &event, &effect, host, |h| h.admits(b), |live, h| discard(h.apply(state, b, &live.$srf)));
                         return;
                     })*
                     _ => {}
@@ -3536,6 +3548,13 @@ impl Live {
                 DecideSettings => (decide_settings::Index, decide_key_entry),
                 AgentKeys => (agent_keys::Index, agent_keys_entry),
             ],
+            state_mut_field: [
+                PlanScreen => (plan_screen::PlanScreen, approved_plans),
+                WorkspaceExtract => (workspace_extract::WorkspaceExtract, workspace_extract),
+            ],
+            state_ref_field: [
+                CompareForks => (compare_forks::CompareForks, compare_drop_confirm),
+            ],
         );
         match &effect {
             Effect::TranscriptPage(binding) => {
@@ -3588,38 +3607,6 @@ impl Live {
                 }
                 return;
             }
-            Effect::PlanScreen(binding) => {
-                let plan = plan_screen::PlanScreen::capture(
-                    state,
-                    &self.approved_plans,
-                );
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    plan,
-                    |p| p.admits(binding),
-                    |live, p| p.apply(state, binding, &mut live.approved_plans),
-                );
-                return;
-            }
-            Effect::WorkspaceExtract(binding) => {
-                let extract = workspace_extract::WorkspaceExtract::capture(
-                    state,
-                    &self.workspace_extract,
-                );
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    extract,
-                    |e| e.admits(binding),
-                    |live, e| {
-                        e.apply(state, binding, &mut live.workspace_extract)
-                    },
-                );
-                return;
-            }
             Effect::ReviewStatus(binding) => {
                 let selected_repo = self
                     .review_selected_repo
@@ -3643,23 +3630,6 @@ impl Live {
                     |r| r.admits(binding),
                     |live, r| {
                         r.apply(state, binding, &mut live.review_selected_repo)
-                    },
-                );
-                return;
-            }
-            Effect::CompareForks(binding) => {
-                let compare = compare_forks::CompareForks::capture(
-                    state,
-                    &self.compare_drop_confirm,
-                );
-                self.activate_slice(
-                    &owner,
-                    &event,
-                    &effect,
-                    compare,
-                    |c| c.admits(binding),
-                    |live, c| {
-                        c.apply(state, binding, &live.compare_drop_confirm)
                     },
                 );
                 return;
