@@ -335,7 +335,7 @@ pub(super) fn plugin_scope_denied(
         .plugins
         .iter()
         .any(|entry| entry.name == plugin && !entry.enabled);
-    let scope_revoked = state.remote_page_connection().is_some()
+    let scope_revoked = state.remote_connection().is_some()
         && (state.client_scope.is_none()
             || state.client_scope.as_ref() != workspace.client_peer());
     disabled || scope_revoked
@@ -362,7 +362,7 @@ pub(super) fn is_desktop_local(
 ) -> bool {
     (!check_phone_preview || !state.phone_preview)
         && !cfg!(any(target_os = "android", target_os = "ios"))
-        && state.remote_page_connection().is_none()
+        && state.remote_connection().is_none()
         && state.client_scope.is_none()
 }
 

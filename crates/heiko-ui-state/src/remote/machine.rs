@@ -60,7 +60,7 @@ use heiko_ui_client::{
         ClientStatusReply,
     },
 };
-use heiko_ui_plugin::{client_services::Origin, wire::legacy_page};
+use heiko_ui_plugin::client_services::Origin;
 use statig::blocking::{IntoStateMachineExt as _, StateMachine};
 
 pub use self::{
@@ -359,10 +359,6 @@ pub enum MachineEvent {
     },
     /// A scoped native read observed a record after or before its answer.
     ClientObserved(Observation),
-    LegacyPage {
-        scope: ClientScope,
-        request: legacy_page::Request,
-    },
     ClientRead {
         scope: ClientScope,
         input: ReadInput,
@@ -518,11 +514,6 @@ pub enum RemoteOut {
     },
     ClientScopeChanged(Option<ClientScope>),
     ClientReleaseConnection(Option<(u64, ClientScope)>),
-    LegacyPageReply {
-        correlation: u64,
-        reply: Box<legacy_page::Reply>,
-    },
-    LegacyPageDisconnected,
     ClientRead {
         scope: ClientScope,
         notice: ReadNotice,
@@ -1919,14 +1910,8 @@ impl RemoteMachine {
     /// Advances the state machine synchronously by one [`MachineEvent`],
     /// returning ordered [`RemoteOut`]s and [`DriverCommand`]s.
     pub fn handle(&mut self, event: MachineEvent) -> MachineStep {
-        let before = self
-            .active_connection()
-            .filter(|_| self.active_client_services().is_some());
         let mut step = self.step(event);
         self.settle(&mut step);
-        if before.is_some() && before != self.active_connection() {
-            step.outs.push(RemoteOut::LegacyPageDisconnected);
-        }
         step
     }
 
@@ -2024,27 +2009,6 @@ impl RemoteMachine {
             MachineEvent::ClientObserved(observation) => {
                 self.client_observed(&observation, &mut step);
             }
-            MachineEvent::LegacyPage { scope, request } => {
-                let correlation = match &request {
-                    legacy_page::Request::Bind { correlation, .. }
-                    | legacy_page::Request::Invoke { correlation, .. } => {
-                        *correlation
-                    }
-                };
-                let connection = self.active_connection().filter(|_| {
-                    !super::client_chunk::owns_correlation(correlation)
-                        && self.active_client_services().is_some()
-                        && self.operations_scope.as_ref() == Some(&scope)
-                });
-                if let Some(conn_id) = connection
-                    && let Ok(body) = Payload::encode_wire(&request)
-                {
-                    step.commands.push(DriverCommand::SendEphemeral {
-                        conn_id,
-                        up: Up::Client { id: None, body },
-                    });
-                }
-            }
             MachineEvent::ClientRead { scope, input } => {
                 self.reads.input(&scope, input, &mut step);
             }
@@ -2085,11 +2049,6 @@ impl RemoteMachine {
                         body,
                         &mut step,
                     );
-                } else if let Ok(reply) = body.decode::<legacy_page::Reply>() {
-                    step.outs.push(RemoteOut::LegacyPageReply {
-                        correlation,
-                        reply: Box::new(reply),
-                    });
                 } else if let Ok(reply) = body.decode::<ClientReadReply>() {
                     if let Some(((package, pin), page)) = self.reads.answer(
                         conn_id,

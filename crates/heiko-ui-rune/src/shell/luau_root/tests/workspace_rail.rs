@@ -92,7 +92,7 @@ fn setup_runner(
 ) -> (RuneScreenRunner, Arc<Mutex<Live>>) {
     let mut state = workspace(width);
     if remote {
-        state.use_remote_legacy_pages();
+        state.use_remote_shell();
     }
     install_default_root_with(
         &mut state,

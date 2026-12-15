@@ -478,25 +478,6 @@ impl UiPlugin for AgentsUi {
             .map(|purpose| purpose.trim().to_owned())
     }
 
-    fn bound_phone_page_action(
-        &self,
-        page: &str,
-        action: &str,
-        args: &Value,
-    ) -> Option<Value> {
-        (page == OVERVIEW
-            && action == ACT
-            && self.requires_phone_page_binding(args))
-        .then(|| args.clone())
-    }
-
-    fn requires_phone_page_binding(&self, intent: &Value) -> bool {
-        matches!(
-            serde_json::from_value::<Act>(intent.clone()),
-            Ok(Act::Dismiss { .. })
-        )
-    }
-
     fn declaration(&self) -> heiko_ui_plugin::Declaration {
         heiko_ui_plugin::Declaration::new()
             .provides(&[heiko_ui_plugin::services::names::AGENTS])
@@ -537,9 +518,6 @@ impl UiPlugin for AgentsUi {
         Manifest::new()
             .page(
                 Page::new(OVERVIEW, page::overview)
-                    .phone_read(|params| {
-                        params.keys().all(|key| key == "project")
-                    })
                     .framed()
                     .title(page::title),
             )

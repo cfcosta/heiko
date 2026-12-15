@@ -257,7 +257,7 @@ impl PhoneBridge {
         });
         if reset {
             shell.client_scope = None;
-            shell.set_legacy_page_connection(false);
+            shell.set_remote_connection(false);
             self.paired_computer = None;
             shell.composer_images.clear();
         }
@@ -288,7 +288,7 @@ impl PhoneBridge {
                 self.phone_name = name;
             }
             RemoteOut::StartPairing(step) => {
-                shell.set_legacy_page_connection(false);
+                shell.set_remote_connection(false);
                 shell.navigate_workspace(Route::Pair(step));
                 self.connection_status = "Pairing required".to_owned();
             }
@@ -329,13 +329,6 @@ impl PhoneBridge {
                 shell.client_operations.clear();
                 self.client_read = None;
                 shell.clear_client_reads();
-                shell.clear_legacy_page_bindings();
-            }
-            RemoteOut::LegacyPageDisconnected => {
-                shell.set_legacy_page_connection(false);
-            }
-            RemoteOut::LegacyPageReply { correlation, reply } => {
-                return shell.apply_legacy_page_reply(correlation, *reply);
             }
             RemoteOut::ClientRead { scope, notice } => {
                 return shell.client_scope.as_ref() == Some(&scope)
@@ -370,18 +363,18 @@ impl PhoneBridge {
                 self.connection_status = format!("{progress:?}");
             }
             PairingUpdate::Reaching { address } => {
-                shell.set_legacy_page_connection(false);
+                shell.set_remote_connection(false);
                 self.connection_status = format!("Reaching {address}");
             }
             PairingUpdate::Paired(computer)
             | PairingUpdate::Connected(computer) => {
-                shell.set_legacy_page_connection(true);
+                shell.set_remote_connection(true);
                 self.paired_computer = Some(computer.name.clone());
                 self.connection_status =
                     format!("Connected to {}", computer.name);
             }
             PairingUpdate::Unreachable { computer, tries } => {
-                shell.set_legacy_page_connection(false);
+                shell.set_remote_connection(false);
                 self.paired_computer = Some(computer.name.clone());
                 self.connection_status =
                     format!("Unreachable: {} (attempt {tries})", computer.name);
@@ -389,7 +382,7 @@ impl PhoneBridge {
             PairingUpdate::Rejected {
                 computer, reason, ..
             } => {
-                shell.set_legacy_page_connection(false);
+                shell.set_remote_connection(false);
                 self.paired_computer = Some(computer.name.clone());
                 self.connection_status = format!("Rejected: {reason}");
             }
@@ -485,12 +478,6 @@ impl PhoneBridge {
             send(&remote.events_tx, ev);
             forwarded = true;
         }
-        if let Some(scope) = shell.client_scope.clone()
-            && let Some(request) = shell.take_legacy_page_request()
-        {
-            remote.events_tx.legacy_page(scope, request);
-            forwarded = true;
-        }
         forwarded
     }
 }
@@ -513,7 +500,7 @@ impl PhoneRuneState {
     /// [`PHONE_VIEWPORT`].
     pub fn new(phone_name: impl Into<String>) -> Self {
         let mut shell = RuneShellState::new_workspace(PHONE_VIEWPORT.0);
-        shell.use_remote_legacy_pages();
+        shell.use_remote_shell();
         shell.local_repo_folders_available = false;
         shell.window_size = PHONE_VIEWPORT;
         shell.apply(ShellAction::Resize(PHONE_VIEWPORT.0));

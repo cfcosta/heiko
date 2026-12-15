@@ -163,7 +163,7 @@ t.screen("client_mcp_summary keeps the existing desktop management route explici
 	app:assert_hittable("Manage MCP servers")
 	app:click("Manage MCP servers")
 	assert(app:route():find('"manage": "true"', 1, true))
-	assert(app:root().body_adapter)
+	assert(not app:root().body_adapter)
 	assert(#app:take_events() == 0)
 	app:preview()
 	assert_summary(app)

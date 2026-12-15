@@ -7,7 +7,6 @@ use heiko_luau_plugins_host::{
         client_authority::{Grant, Operation, Policy},
     },
     runtime::{self, Loaded},
-    store::Stores,
 };
 use heiko_ui_client::{graph::GraphResult, read::FieldValue};
 use heiko_ui_plugin::points::IssueBook;

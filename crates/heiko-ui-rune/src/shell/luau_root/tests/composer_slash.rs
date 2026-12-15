@@ -168,7 +168,7 @@ fn client_composer_slash_unicode_draft_preserved_across_escape_tap_away_and_proj
 fn client_composer_slash_plugin_command_dispatches_once_and_rejects_removed_or_revoked()
  {
     let mut state = workspace(1440.0);
-    state.use_remote_legacy_pages();
+    state.use_remote_shell();
     state.navigate_workspace(Route::NewRun);
     let layout = Layout::of(false, state.screen_width());
     let work_key = ViewKey {

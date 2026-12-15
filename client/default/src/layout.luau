@@ -2,7 +2,7 @@ local heiko = require("heiko")
 
 local layout = {}
 
-local function main(window: heiko.Window, navigation: heiko.Navigation, body: heiko.Piece, children: heiko.RootChildren): heiko.Piece
+local function main(window: heiko.Window, navigation: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	if window.inbox then
 		return require("inbox-list").render(window.inbox, window, navigation, children)
 	end
@@ -166,7 +166,7 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 		end
 		return run_view
 	end
-	return { piece = "stack", key = "heiko-window", children = { body } }
+	return { piece = "stack", key = "heiko-window", children = {} }
 end
 
 local function sidebar_has_link(sidebar_view: heiko.Sidebar, label: string): boolean
@@ -178,7 +178,7 @@ local function sidebar_has_link(sidebar_view: heiko.Sidebar, label: string): boo
 	return false
 end
 
-function layout.render(window: heiko.Window, navigation: heiko.Navigation, body: heiko.Piece, children: heiko.RootChildren): heiko.Piece | heiko.WindowLayout
+function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body: heiko.Piece, children: heiko.RootChildren): heiko.Piece | heiko.WindowLayout
 	if window.pair_flow then
 		return require("pair-flow").render(window.pair_flow, navigation, children)
 	end
@@ -189,7 +189,7 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, body:
 	if window.setup then
 		return require("setup").render(window, window.setup, navigation, children)
 	end
-	local content = main(window, navigation, body, children)
+	local content = main(window, navigation, children)
 	local name_field = children["native/project-create-name"]
 	local picker: heiko.Piece? = nil
 	local overlays: {heiko.Overlay} = {}

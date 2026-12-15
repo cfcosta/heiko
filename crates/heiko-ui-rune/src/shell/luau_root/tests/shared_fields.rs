@@ -141,7 +141,7 @@ fn client_shared_field_merges_actual_rune_edits_without_echo_and_keeps_local_ime
 
     let (mut desktop, desktop_live) = editor_runner();
     let (mut phone, phone_live) = editor_runner();
-    phone.state_mut().use_remote_legacy_pages();
+    phone.state_mut().use_remote_shell();
     phone.state_mut().client_scope = Some(heiko_remote::outbox::ClientScope {
         host: ReplicaId::from_bytes([11; 16]),
         pairing: "paired-phone".to_owned(),

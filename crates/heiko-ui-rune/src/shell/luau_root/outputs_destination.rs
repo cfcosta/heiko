@@ -377,7 +377,7 @@ impl OutputsDestination {
             resolve_host_identity(state, workspace, plugin_meta);
         let dest_label = destination_label(&host_label);
 
-        let remote_conn = state.remote_page_connection();
+        let remote_conn = state.remote_connection();
         let scope_denied = plugin_scope_denied(state, workspace, PLUGIN);
         let file_grant_revoked = plugin_meta.is_some_and(|json| {
             json["file_grant"].as_bool() == Some(false)

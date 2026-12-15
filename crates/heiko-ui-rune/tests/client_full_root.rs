@@ -261,7 +261,7 @@ fn build_fixture_state(mode: FixtureMode, route: Route) -> RuneShellState {
     );
     state.select_workspace_project(&ProjectId::from("heiko"));
     if mode.is_phone() {
-        state.use_remote_legacy_pages();
+        state.use_remote_shell();
     }
     if matches!(mode, FixtureMode::PhonePaired | FixtureMode::PhoneOffline) {
         state.client_scope = Some(ClientScope {

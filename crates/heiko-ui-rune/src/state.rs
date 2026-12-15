@@ -696,8 +696,8 @@ pub struct RuneShellState {
     /// Outgoing [`WorkspaceEvent`]s produced by UI interactions for `Host::drive`
     /// or `remote::drive` (and inspected by Luau `t.screen` tests).
     pub pending_workspace_events: Vec<WorkspaceEvent>,
-    pub(crate) remote_legacy_pages:
-        Option<crate::legacy_pages::RemoteLegacyPages>,
+    /// Remote shell connection state: `None` on desktop, `Some(connected)` on phone.
+    pub(crate) remote_connection: Option<bool>,
     pub(crate) client_pages: BTreeMap<
         (heiko_ui_client::PackageId, heiko_ui_client::ContributionId),
         std::sync::Arc<crate::shell::client_page::Mounted>,
@@ -882,7 +882,7 @@ impl RuneShellState {
             packaged_root_recovery_reason: None,
             workspace: Arc::new(Mutex::new(workspace)),
             pending_workspace_events: Vec::new(),
-            remote_legacy_pages: None,
+            remote_connection: None,
             client_pages: BTreeMap::new(),
             release_project_pages: None,
             public_children: Default::default(),
@@ -1627,10 +1627,25 @@ impl RuneShellState {
         events
     }
 
+    /// Marks this shell as a remote phone shell, starting offline until connected.
+    pub fn use_remote_shell(&mut self) {
+        self.remote_connection.get_or_insert(false);
+    }
+
+    /// Updates whether the remote phone shell is currently connected to its host.
+    pub fn set_remote_connection(&mut self, connected: bool) {
+        if let Some(remote) = &mut self.remote_connection {
+            *remote = connected;
+        }
+    }
+
+    pub(crate) fn remote_connection(&self) -> Option<bool> {
+        self.remote_connection
+    }
+
     /// Drains pending [`WorkspaceEvent`]s produced by the UI.
     pub fn take_workspace_events(&mut self) -> Vec<WorkspaceEvent> {
         let mut events = std::mem::take(&mut self.pending_workspace_events);
-        events.extend(self.legacy_page_events());
         if let Ok(mut fetches) = self.pending_fetches.lock() {
             events.extend(fetches.drain(..).map(plugin_fetch_event));
         }

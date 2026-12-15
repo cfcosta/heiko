@@ -426,7 +426,7 @@ fn build_workspace_runner(
     );
     state.select_workspace_project(&ProjectId::from("heiko"));
     if platform == Platform::Phone {
-        state.use_remote_legacy_pages();
+        state.use_remote_shell();
     }
     state.navigate_workspace(Route::inbox());
     state.take_workspace_events();

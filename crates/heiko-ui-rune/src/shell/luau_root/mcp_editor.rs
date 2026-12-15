@@ -172,7 +172,7 @@ fn bump_draft_version(state: &mut RuneShellState, scope: &Scope) {
 fn management_available(state: &RuneShellState) -> bool {
     !state.phone_preview
         && !cfg!(any(target_os = "android", target_os = "ios"))
-        && state.remote_page_connection().is_none()
+        && state.remote_connection().is_none()
 }
 
 pub(super) fn mcp_route_project(
@@ -512,7 +512,7 @@ impl McpEditor {
             }
         }
         let window_id = workspace.replica().to_string();
-        let offline = state.remote_page_connection() == Some(false);
+        let offline = state.remote_connection() == Some(false);
         let editable_servers = editable_servers_from(data);
         let scoped = load_scoped(state, &scope);
 

@@ -137,7 +137,7 @@ impl McpActions {
                 .map_or(Scope::Global, |project| Scope::Project {
                     project: project.clone(),
                 });
-        let offline = state.remote_page_connection() == Some(false);
+        let offline = state.remote_connection() == Some(false);
 
         let empty_view = || {
             let revision =

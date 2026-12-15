@@ -504,10 +504,6 @@ impl Mounted {
         })
     }
 
-    fn draw(self: &Arc<Self>, compact: bool, width: f32) -> El {
-        self.draw_scoped(compact, width, None)
-    }
-
     pub(super) fn draw_scoped(
         self: &Arc<Self>,
         compact: bool,
@@ -1157,21 +1153,6 @@ impl RuneShellState {
     ) -> bool {
         self.client_pages
             .contains_key(&(PackageId::new(package), ContributionId::new(page)))
-    }
-
-    pub(crate) fn draw_client_page(
-        &self,
-        plugin: &str,
-        page: &str,
-        compact: bool,
-    ) -> Option<El> {
-        let mounted = self
-            .client_pages
-            .get(&(PackageId::new(plugin), ContributionId::new(page)))?;
-        let project =
-            self.with_workspace(|workspace| workspace.active_project_id());
-        self.page_in_scope(mounted, project.as_ref().map(|id| id.as_str()))
-            .then(|| mounted.draw(compact, self.window_size.0))
     }
 
     fn page_in_scope(&self, mounted: &Mounted, project: Option<&str>) -> bool {
@@ -2014,7 +1995,7 @@ return h.ui.button("Finish " .. row.title, h.services.tasks.finish(row), "finish
                     "client".into(),
                     r#"
 local h = require("heiko")
-return h.ui.root { id = "window", render = function(window, nav, body)
+return h.ui.root { id = "window", render = function(window, nav, _, children)
     local links = {}
     for _, entry in ipairs(window.project_pages) do
         assert(entry.mount == nil and entry.address.params.project == "work")
@@ -2024,7 +2005,9 @@ return h.ui.root { id = "window", render = function(window, nav, body)
             "open-" .. entry.address.package
         ))
     end
-    return h.ui.stack({h.ui.row(links), body})
+    local slot = window.settings and window.settings.slot
+    local page = (slot and children[slot]) or h.ui.stack({})
+    return h.ui.stack({h.ui.row(links), page})
 end }
 
 "#

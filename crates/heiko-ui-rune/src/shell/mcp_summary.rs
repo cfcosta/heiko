@@ -50,7 +50,7 @@ pub(super) fn capture(
             servers,
         }
     };
-    let connection = state.remote_page_connection();
+    let connection = state.remote_connection();
     if state
         .plugins
         .iter()
@@ -194,5 +194,5 @@ pub(super) fn management_destination(
 fn management_available(state: &RuneShellState) -> bool {
     !state.phone_preview
         && !cfg!(any(target_os = "android", target_os = "ios"))
-        && state.remote_page_connection().is_none()
+        && state.remote_connection().is_none()
 }

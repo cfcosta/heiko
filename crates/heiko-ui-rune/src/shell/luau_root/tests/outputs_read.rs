@@ -117,8 +117,8 @@ fn setup_seeded_runner(width: f32) -> (RuneScreenRunner, Arc<Mutex<Live>>) {
         pairing: "outputs-peer".into(),
     };
     state.client_scope = Some(peer.clone());
-    state.use_remote_legacy_pages();
-    state.set_legacy_page_connection(true);
+    state.use_remote_shell();
+    state.set_remote_connection(true);
     state.update_workspace(|ws| {
         ws.bind_client_graph_peer(Some(peer));
         ((), Vec::new())
@@ -212,7 +212,7 @@ fn client_outputs_read_identical_names_across_runs_offline_reorder_open_second_a
         );
 
         // Disconnect after read -> stale cached indicator appears.
-        runner.state_mut().set_legacy_page_connection(false);
+        runner.state_mut().set_remote_connection(false);
         runner.invalidate();
         runner.settle();
         assert!(runner.overflow_boxes().is_empty(), "width={width}");

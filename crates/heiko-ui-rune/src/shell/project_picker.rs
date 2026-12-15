@@ -74,7 +74,7 @@ impl RuneShellState {
                 == Some(&self.project_picker_scope(installation));
         let phase = if same && picker.request.is_some() {
             Phase::Saving
-        } else if self.remote_page_connection() == Some(false) {
+        } else if self.remote_connection() == Some(false) {
             Phase::Offline
         } else if same && picker.rejected {
             Phase::Rejected

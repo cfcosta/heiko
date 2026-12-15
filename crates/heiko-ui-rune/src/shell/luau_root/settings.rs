@@ -1,13 +1,9 @@
-//! Settings page metadata and the lifetime of its provider-owned child.
+//! Plugin and settings page metadata and the lifetime of its provider-owned child.
 
 use std::sync::Arc;
 
 use heiko_ui_client::points::Point;
-use heiko_ui_plugin::{
-    ENTRY,
-    tree::Node,
-    wire::{Built, Layout},
-};
+use heiko_ui_plugin::{ENTRY, tree::Node};
 use heiko_ui_state::{
     plugins::Origin,
     route::{PROJECT_PARAM, Route},
@@ -22,12 +18,7 @@ use super::{
 };
 use crate::{
     RuneShellState,
-    ShellLayout,
-    plugin_page::{
-        local_plugin_page,
-        plugin_page_width,
-        remote_plugin_page_body,
-    },
+    plugin_page::{local_plugin_page, plugin_page_width},
     plugins,
 };
 
@@ -35,12 +26,10 @@ pub(super) const SLOT: &str = "native/plugin-settings";
 pub(super) const FETCH_PREFIX: &str = "heiko-settings-child/";
 
 #[derive(PartialEq)]
-enum Body {
-    Local {
-        provider: &'static str,
-        tree: Arc<Node>,
-    },
-    Remote,
+struct LocalBody {
+    provider: &'static str,
+    tree: Arc<Node>,
+    content_framed: bool,
 }
 
 #[derive(PartialEq, serde::Serialize)]
@@ -57,7 +46,7 @@ pub(super) struct View {
 pub(super) struct Page {
     scope: Scope,
     pub view: View,
-    body: Option<Body>,
+    body: Option<LocalBody>,
 }
 
 impl Page {
@@ -67,7 +56,6 @@ impl Page {
         project: Option<&str>,
         pages: &[PageEntry],
         public_slots: &[Slot],
-        layout: ShellLayout,
     ) -> Option<Self> {
         let Route::Plugin {
             plugin,
@@ -89,9 +77,6 @@ impl Page {
                 && page == "luau-plugins"
                 && params.contains_key(ENTRY)
                 && params.get("page").is_none_or(|page| page == "settings"));
-        if !is_settings && !is_client_page {
-            return None;
-        }
         let panel = |title: String, framed, slot, message, body| Self {
             scope: scope.clone(),
             view: View {
@@ -128,52 +113,25 @@ impl Page {
                 None,
             ));
         }
-        if state.remote_page_connection().is_some() {
-            let [body, title] = crate::legacy_pages::keys(
-                plugin,
-                page,
-                params,
-                Layout::of(layout.is_phone(), state.screen_width()),
-            );
-            return Some(state.with_workspace(|workspace| {
-                let title = match workspace.views.get(&title) {
-                    Some(Built::Title { title }) => title.clone(),
-                    _ => page.clone(),
-                };
-                match workspace.views.get(&body) {
-                    Some(Built::Page { framed, .. }) => panel(
-                        title,
-                        *framed,
-                        native_slot(),
-                        None,
-                        Some(Body::Remote),
-                    ),
-                    Some(_) => panel(
-                        title,
-                        true,
-                        None,
-                        Some("This page is unavailable on the phone.".into()),
-                        None,
-                    ),
-                    None => panel(
-                        title,
-                        true,
-                        None,
-                        Some("Waiting for the page from your computer.".into()),
-                        None,
-                    ),
-                }
-            }));
+        if state.remote_connection().is_some() {
+            return Some(panel(
+                page.clone(),
+                true,
+                None,
+                Some("This page is unavailable on the phone.".into()),
+                None,
+            ));
         }
         Some(match local_plugin_page(state, plugin, page, params) {
             Some((provider, title, Some((tree, framed)))) => panel(
                 title,
-                framed,
+                is_settings && framed,
                 native_slot(),
                 None,
-                Some(Body::Local {
+                Some(LocalBody {
                     provider,
                     tree: Arc::new(tree),
+                    content_framed: framed,
                 }),
             ),
             Some((_, title, None)) => panel(
@@ -202,9 +160,7 @@ impl Page {
         state: &RuneShellState,
         installation: u64,
     ) -> Option<Mounted> {
-        let Body::Local { provider, .. } = self.body.as_ref()? else {
-            return None;
-        };
+        let LocalBody { provider, .. } = self.body.as_ref()?;
         Mounted::new(
             state,
             self.scope.clone(),
@@ -215,7 +171,7 @@ impl Page {
     }
 
     pub(super) fn matches(&self, mounted: &Mounted) -> bool {
-        matches!(&self.body, Some(Body::Local { provider, .. })
+        matches!(&self.body, Some(LocalBody { provider, .. })
             if mounted.matches(&self.scope, provider))
     }
 
@@ -225,43 +181,28 @@ impl Page {
         frame: &ContentFrame<'_>,
         mounted: Option<&Mounted>,
     ) -> Option<El> {
-        let Route::Plugin {
-            plugin,
-            page,
-            params,
-        } = &self.scope.route
-        else {
+        let Route::Plugin { params, .. } = &self.scope.route else {
             return None;
         };
-        let body = match self.body.as_ref()? {
-            Body::Local { provider, tree } => {
-                let mounted = mounted?;
-                plugins::plugin_tree_scoped(
-                    state,
-                    provider,
-                    mounted.key(),
-                    tree,
-                    Origin {
-                        run: None,
-                        params: params.clone(),
-                    },
-                    plugin_page_width(state, frame.layout, self.view.framed),
-                    Some(frame.mount_modal),
-                    mounted.tree_scope(),
-                )
-            }
-            Body::Remote => {
-                remote_plugin_page_body(
-                    state,
-                    plugin,
-                    page,
-                    params,
-                    frame.layout,
-                    frame.theme,
-                )
-                .2
-            }
-        };
+        let LocalBody {
+            provider,
+            tree,
+            content_framed,
+        } = self.body.as_ref()?;
+        let mounted = mounted?;
+        let body = plugins::plugin_tree_scoped(
+            state,
+            provider,
+            mounted.key(),
+            tree,
+            Origin {
+                run: None,
+                params: params.clone(),
+            },
+            plugin_page_width(state, frame.layout, *content_framed),
+            Some(frame.mount_modal),
+            mounted.tree_scope(),
+        );
         Some(
             col()
                 .key("plugin-settings-child")

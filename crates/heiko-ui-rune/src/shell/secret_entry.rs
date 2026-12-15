@@ -114,7 +114,7 @@ impl RuneShellState {
             }
         ) || self.phone_preview
             || cfg!(any(target_os = "android", target_os = "ios"))
-            || self.remote_page_connection().is_some()
+            || self.remote_connection().is_some()
             || self.client_scope.is_some()
         {
             return None;

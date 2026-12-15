@@ -212,22 +212,11 @@ fn route_variant_name(route: &Route) -> &'static str {
     }
 }
 
-fn expected_screen_decision(name: &str) -> SurfaceDecision {
-    match name {
-        // Custom Luau plugin `app.page` screens intentionally render through
-        // `legacy-root-body` (see `plugin_details.rs`).
-        "memory"
-        | "memory-you"
-        | "memory-note"
-        | "memory-block"
-        | "memory-import-banner"
-        | "suggestions" => compat(
-            "custom Luau plugin app.page rendered through legacy-root-body adapter",
-        ),
-        // Every other fixture screen in `heiko-demo` is rendered natively in
-        // Luau by `client/default/src/layout.luau` with zero `legacy-root-body`.
-        _ => SurfaceDecision::LuauPackageOwned,
-    }
+fn expected_screen_decision(_name: &str) -> SurfaceDecision {
+    // Every fixture screen in `heiko-demo` (including `heiko-memory` and
+    // `heiko-suggestions`) is rendered natively in Luau by
+    // `client/default/src/layout.luau` with zero `legacy-root-body`.
+    SurfaceDecision::LuauPackageOwned
 }
 
 fn production_policy() -> Policy {
@@ -676,8 +665,6 @@ fn collect_and_validate(
                 ));
             };
             let plugin_computer_only = plugin.declaration().reach.computer_only;
-            let allows_phone =
-                plugin.allows_phone_page(page.name, &BTreeMap::new());
             for platform in [Platform::Desktop, Platform::Phone] {
                 let decision = match platform {
                     Platform::Desktop => page_policy.desktop.clone(),
@@ -689,16 +676,6 @@ fn collect_and_validate(
                                     SurfaceDecision::ComputerOnly { .. }
                                 ),
                                 "computer_only plugin {}/{} must be ComputerOnly on phone",
-                                key.0,
-                                key.1
-                            );
-                        } else if !allows_phone {
-                            assert!(
-                                matches!(
-                                    page_policy.phone,
-                                    SurfaceDecision::MissingPhoneWork { .. }
-                                ),
-                                "non-computer-only plugin page {}/{} without phone_read must be MissingPhoneWork",
                                 key.0,
                                 key.1
                             );
@@ -832,7 +809,7 @@ fn collect_and_validate(
         let _ = ws.navigate(Route::Pair(PairStep::Welcome));
         let mut state = RuneShellState::from_workspace(ws, PHONE.0);
         state.window_size = PHONE;
-        state.use_remote_legacy_pages();
+        state.use_remote_shell();
         state.start_phone_client_root(b"corrupt-archive", "bad-digest");
         let runner = RuneScreenRunner::new(state, PHONE);
         let decision = native("native-phone-recovery-bootstrap");
@@ -885,10 +862,7 @@ impl UiPlugin for ExtraMcpPagePlugin {
 
     fn manifest(&self) -> Manifest<Self> {
         Manifest::new()
-            .page(
-                Page::new("agents", |_| Node::text("Agents"))
-                    .phone_read(|_| true),
-            )
+            .page(Page::new("agents", |_| Node::text("Agents")))
             .page(Page::new("second-page", |_| Node::text("Unexpected")))
     }
 }

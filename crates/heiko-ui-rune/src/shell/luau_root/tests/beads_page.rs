@@ -392,8 +392,8 @@ fn client_beads_page_malformed_jsonl_missing_grant_project_switch_offline_and_gr
     );
 
     // 4. Offline mode disables export/import and never labels graph-only data a full backup.
-    runner.state_mut().use_remote_legacy_pages();
-    runner.state_mut().set_legacy_page_connection(false);
+    runner.state_mut().use_remote_shell();
+    runner.state_mut().set_remote_connection(false);
     runner.invalidate();
     runner.settle();
     {

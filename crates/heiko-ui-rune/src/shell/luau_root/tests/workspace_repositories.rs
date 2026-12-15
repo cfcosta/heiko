@@ -50,7 +50,7 @@ fn refresh(state: &mut RuneShellState, revision: u64, repositories: &[&str]) {
 
 fn disconnected(width: f32) -> RuneShellState {
     let mut state = workspace(width);
-    state.use_remote_legacy_pages();
+    state.use_remote_shell();
     state.navigate_workspace(Route::Workspace);
     refresh(&mut state, 10, &["api", "web"]);
     state.take_workspace_events();

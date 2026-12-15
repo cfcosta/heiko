@@ -219,7 +219,7 @@ fn client_management_ownership_dual_root_routes_and_fault_rejection() {
             );
         }
 
-        // 3. Compatibility adapter is retained for unconverted external plugin pages.
+        // 3. External plugin pages also reject the removed legacy body slot.
         let mut compat_state =
             seeded_management_state(width, height, phone, "v1");
         compat_state.navigate_workspace(Route::Plugin {
@@ -227,14 +227,16 @@ fn client_management_ownership_dual_root_routes_and_fault_rejection() {
             page: "custom".into(),
             params: BTreeMap::new(),
         });
-        let mut compat = RuneScreenRunner::with_root(
-            compat_state,
-            (width, height),
-            &roots,
-            &Choice::Installed(body_fault.clone()),
-        )
-        .expect("unconverted external plugin page retains compat adapter");
-        compat.settle();
+        assert!(
+            RuneScreenRunner::with_root(
+                compat_state,
+                (width, height),
+                &roots,
+                &Choice::Installed(body_fault.clone()),
+            )
+            .is_err(),
+            "legacy body slot is removed for all plugin pages"
+        );
     }
 }
 

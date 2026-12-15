@@ -249,18 +249,6 @@ pub trait ErasedPlugin: Send + Sync {
     /// `env.params`.
     fn draw_settings(&self, env: Env<'_>) -> Option<Node>;
     fn pages(&self) -> Vec<PageInfo>;
-    fn allows_phone_page(
-        &self,
-        page: &str,
-        params: &BTreeMap<String, String>,
-    ) -> bool;
-    fn bound_phone_page_action(
-        &self,
-        page: &str,
-        action: &str,
-        args: &Value,
-    ) -> Option<Value>;
-    fn requires_phone_page_binding(&self, intent: &Value) -> bool;
     fn page_title(&self, page: &str, env: Env<'_>) -> Option<String>;
     /// The page's tree, and whether the interface frames it.
     fn draw_page(&self, page: &str, env: Env<'_>) -> Option<(Node, bool)>;
@@ -786,30 +774,6 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
             .iter()
             .map(|page| PageInfo { name: page.name })
             .collect()
-    }
-
-    fn allows_phone_page(
-        &self,
-        page: &str,
-        params: &BTreeMap<String, String>,
-    ) -> bool {
-        !self.declaration().reach.computer_only
-            && self.manifest.pages.iter().any(|entry| {
-                entry.name == page && entry.allows_phone_read(params)
-            })
-    }
-
-    fn bound_phone_page_action(
-        &self,
-        page: &str,
-        action: &str,
-        args: &Value,
-    ) -> Option<Value> {
-        self.plugin.bound_phone_page_action(page, action, args)
-    }
-
-    fn requires_phone_page_binding(&self, intent: &Value) -> bool {
-        self.plugin.requires_phone_page_binding(intent)
     }
 
     fn page_title(&self, page: &str, env: Env<'_>) -> Option<String> {

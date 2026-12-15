@@ -213,9 +213,6 @@ impl HeadlessState {
         for (event, commit) in step.events {
             events_tx.send_with_commit(event, commit);
         }
-        if let Some(delivery) = step.page_reply {
-            events_tx.page_reply(delivery);
-        }
         for feed in step.feeds {
             self.send_feed(feed);
         }

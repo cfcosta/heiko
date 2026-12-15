@@ -33,7 +33,7 @@ impl RuneShellState {
         !cfg!(any(target_os = "android", target_os = "ios"))
             && !self.phone_preview
             && !self.layout.is_phone()
-            && self.remote_legacy_pages.is_none()
+            && self.remote_connection.is_none()
     }
 
     /// Pointer, keyboard and accessibility capture the same native handle.

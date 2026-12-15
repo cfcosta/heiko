@@ -321,6 +321,6 @@ t.screen(
 		app:click("desktop-layout-revert-root")
 		t.equal(app:root().kind, "native", "native recovery must remain available")
 		app:assert_visible("recovery-shell")
-		app:assert_text("Fix billing")
+		app:assert_visible("recovery-retry-client")
 	end
 )

@@ -163,8 +163,8 @@ fn setup_paired_runner(
         pairing: "outputs-phone-peer".into(),
     };
     state.client_scope = Some(peer.clone());
-    state.use_remote_legacy_pages();
-    state.set_legacy_page_connection(true);
+    state.use_remote_shell();
+    state.set_remote_connection(true);
     state.update_workspace(|ws| {
         ws.bind_client_graph_peer(Some(peer.clone()));
         ws.apply_pairing(PairingUpdate::Paired(paired_computer(
@@ -325,7 +325,7 @@ fn client_outputs_destination_connected_confirm_save_and_offline_reconnected_acr
         ));
 
         // Disconnect -> Offline disables Save with explicit reason and 0 offline queueing.
-        runner.state_mut().set_legacy_page_connection(false);
+        runner.state_mut().set_remote_connection(false);
         runner.invalidate();
         runner.settle();
         assert!(runner.overflow_boxes().is_empty(), "width={width}");
@@ -344,7 +344,7 @@ fn client_outputs_destination_connected_confirm_save_and_offline_reconnected_acr
         );
 
         // Reconnect -> Connected restores Save cleanly.
-        runner.state_mut().set_legacy_page_connection(true);
+        runner.state_mut().set_remote_connection(true);
         runner.invalidate();
         runner.settle();
         let reconnected = OutputsDestination::capture(runner.state()).unwrap();

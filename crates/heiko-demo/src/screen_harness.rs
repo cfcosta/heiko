@@ -201,7 +201,7 @@ impl ScreenProfile {
     fn activate(&self, state: &mut RuneShellState) -> Result<(), String> {
         if self.platform == ScreenPlatform::Phone {
             require_empty_registry()?;
-            state.use_remote_legacy_pages();
+            state.use_remote_shell();
             state.local_repo_folders_available = false;
         }
         match &self.root {
@@ -1005,7 +1005,7 @@ impl RuneSession {
                     self.ensure_packaged_fixture_root()?;
                     let state = self.runner.state_mut();
                     if phone {
-                        state.set_legacy_page_connection(true);
+                        state.set_remote_connection(true);
                     }
                     match screen {
                         "client-settings-back" => {

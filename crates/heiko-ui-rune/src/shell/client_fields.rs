@@ -237,7 +237,7 @@ impl RuneShellState {
 }
 
 fn peer_matches(state: &RuneShellState, session: &Session) -> bool {
-    state.remote_page_connection().is_none()
+    state.remote_connection().is_none()
         || state
             .client_scope
             .as_ref()

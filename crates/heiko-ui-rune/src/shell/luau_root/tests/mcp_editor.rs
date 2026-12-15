@@ -372,8 +372,8 @@ fn client_mcp_save_stale_project_switch_offline_malformed_credentials_and_ack_on
             revision: global_cap.view.revision.clone(),
         })
         .expect("online request save binds");
-    runner.state_mut().use_remote_legacy_pages();
-    runner.state_mut().set_legacy_page_connection(false);
+    runner.state_mut().use_remote_shell();
+    runner.state_mut().set_remote_connection(false);
     runner.invalidate();
     runner.settle();
     let offline_cap = capture(&runner);

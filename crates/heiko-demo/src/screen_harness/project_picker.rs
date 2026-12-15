@@ -41,8 +41,8 @@ impl Scenario {
         match self {
             Self::Ready => {
                 if phone {
-                    state.use_remote_legacy_pages();
-                    state.set_legacy_page_connection(true);
+                    state.use_remote_shell();
+                    state.set_remote_connection(true);
                 }
                 let mut catalog =
                     state.with_workspace(|ws| ws.synced.catalog.clone());
@@ -85,8 +85,8 @@ impl Scenario {
                 );
             }
             Self::Offline | Self::Online => {
-                state.use_remote_legacy_pages();
-                state.set_legacy_page_connection(matches!(self, Self::Online));
+                state.use_remote_shell();
+                state.set_remote_connection(matches!(self, Self::Online));
             }
             Self::Reject | Self::Accept | Self::OldReply => {
                 let mut requests = state

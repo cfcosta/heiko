@@ -72,7 +72,7 @@ impl RunSteer {
             active_project.clone()
         };
 
-        let offline = state.remote_page_connection() == Some(false);
+        let offline = state.remote_connection() == Some(false);
         let ended = run
             .ending
             .as_ref()
@@ -169,7 +169,7 @@ impl RunSteer {
         match &binding.action {
             Action::CancelRun { run, .. } => {
                 if run.as_str() != self.run_id.0.as_ref()
-                    || state.remote_page_connection() == Some(false)
+                    || state.remote_connection() == Some(false)
                     || !state.can_cancel_active_run()
                     || state.is_cancelling_active_run()
                 {

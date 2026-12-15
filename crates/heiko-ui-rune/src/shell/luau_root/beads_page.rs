@@ -242,7 +242,7 @@ impl BeadsPage {
             route_project
         };
 
-        let remote_conn = state.remote_page_connection();
+        let remote_conn = state.remote_connection();
         let offline = remote_conn == Some(false);
 
         let (
@@ -407,7 +407,7 @@ impl BeadsPage {
         if !self.admits(binding) {
             return;
         }
-        let offline = state.remote_page_connection() == Some(false);
+        let offline = state.remote_connection() == Some(false);
         let live_active_matches = state.with_workspace(|ws| {
             !self.project.is_empty()
                 && ws

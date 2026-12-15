@@ -58,7 +58,7 @@ impl Projection {
     ) -> Option<Self> {
         let peer = state.client_scope.as_ref();
         if !matches!(workspace.route(), Route::Workspace)
-            || (state.remote_page_connection().is_some()
+            || (state.remote_connection().is_some()
                 && (peer.is_none() || peer != workspace.client_peer()))
         {
             return None;

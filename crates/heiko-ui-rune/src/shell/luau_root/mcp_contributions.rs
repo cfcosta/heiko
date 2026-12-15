@@ -456,7 +456,7 @@ impl McpContributions {
         {
             return None;
         }
-        let connection = state.remote_page_connection();
+        let connection = state.remote_connection();
         if connection.is_some()
             && (state.client_scope.is_none()
                 || state.client_scope.as_ref() != workspace.client_peer())
@@ -538,7 +538,7 @@ impl McpContributions {
         if live.view.revision != self.view.revision || !live.admits(binding) {
             return;
         }
-        let offline = state.remote_page_connection() == Some(false);
+        let offline = state.remote_connection() == Some(false);
 
         match &binding.action {
             Action::OpenServers { project } => {

@@ -426,8 +426,8 @@ fn default_policy() -> Policy {
     add(
         &mut routes,
         "route::plugin",
-        compat("plugin page rendered through legacy-root-body adapter"),
-        compat("plugin page rendered through legacy-root-body adapter"),
+        SurfaceDecision::LuauPackageOwned,
+        SurfaceDecision::LuauPackageOwned,
         "native-bundled-shell",
     );
 
@@ -591,7 +591,7 @@ fn build_state(platform: Platform, route: Route) -> RuneShellState {
     );
     state.select_workspace_project(&ProjectId::from("heiko"));
     if platform == Platform::Phone {
-        state.use_remote_legacy_pages();
+        state.use_remote_shell();
     }
     state.navigate_workspace(route);
     state.take_workspace_events();
@@ -932,8 +932,6 @@ fn collect_and_validate(
                 ));
             };
             let plugin_computer_only = plugin.declaration().reach.computer_only;
-            let allows_phone =
-                plugin.allows_phone_page(page.name, &BTreeMap::new());
             for platform in [Platform::Desktop, Platform::Phone] {
                 let decision = match platform {
                     Platform::Desktop => page_policy.desktop.clone(),
@@ -945,16 +943,6 @@ fn collect_and_validate(
                                     SurfaceDecision::ComputerOnly { .. }
                                 ),
                                 "computer_only plugin {}/{} must be classified ComputerOnly on phone",
-                                key.0,
-                                key.1
-                            );
-                        } else if !allows_phone {
-                            assert!(
-                                matches!(
-                                    page_policy.phone,
-                                    SurfaceDecision::MissingPhoneWork { .. }
-                                ),
-                                "non-computer-only plugin page {}/{} without phone support must be classified MissingPhoneWork",
                                 key.0,
                                 key.1
                             );

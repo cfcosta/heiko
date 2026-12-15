@@ -6,7 +6,6 @@ mod composer;
 mod format;
 mod inbox_controls;
 mod issue_controls;
-mod legacy_pages;
 pub mod machines;
 mod pairing_controls;
 mod pending_changes;

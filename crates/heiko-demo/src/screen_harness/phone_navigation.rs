@@ -26,8 +26,8 @@ impl Scenario {
             state.apply(ShellAction::GoBack);
             return;
         }
-        state.use_remote_legacy_pages();
-        state.set_legacy_page_connection(false);
+        state.use_remote_shell();
+        state.set_remote_connection(false);
         let mut catalog = state.with_workspace(|ws| ws.synced.catalog.clone());
         catalog.projects = vec![
             Project::new("phone-nav-a", "Phone project A", []),

@@ -672,7 +672,7 @@ fn confirm_remove(
 /// Enforces device and host-connection restrictions so disconnected or remote
 /// clients cannot open secret entry or queue secret writes in a general outbox.
 fn can_manage_keys(state: &RuneShellState) -> Result<(), &'static str> {
-    if state.remote_page_connection() == Some(false) {
+    if state.remote_connection() == Some(false) {
         return Err(OFFLINE_REASON);
     }
     if !is_desktop_local(state, true) {

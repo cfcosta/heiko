@@ -22,7 +22,6 @@
 
 mod client_releases;
 mod issue_journey;
-mod legacy_pages;
 
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},

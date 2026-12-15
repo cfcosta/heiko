@@ -22,7 +22,7 @@ fn state() -> RuneShellState {
     let mut state = workspace(390.);
     state.window_size = (390., 844.);
     state.switch_workspace_tab(heiko_ui_state::route::Tab::Inbox);
-    state.use_remote_legacy_pages();
+    state.use_remote_shell();
     state.apply_host_update(
         &HostUpdate::Run(Box::new(
             RunView::new(

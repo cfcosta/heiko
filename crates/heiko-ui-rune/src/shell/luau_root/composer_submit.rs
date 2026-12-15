@@ -132,7 +132,7 @@ impl ComposerSubmit {
             &model_choice,
         );
 
-        let offline_blocked = state.remote_page_connection() == Some(false);
+        let offline_blocked = state.remote_connection() == Some(false);
         let enter_owned = ime_or_menu_owns_enter(state);
         let has_content = !text.trim().is_empty() || !images.is_empty();
         let can_send = target_available

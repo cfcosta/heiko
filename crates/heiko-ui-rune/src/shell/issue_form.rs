@@ -158,7 +158,7 @@ fn field<'a>(row: &'a Record, name: &str) -> Option<&'a str> {
 
 impl RuneShellState {
     pub fn uses_bundled_issue_form(&self) -> bool {
-        self.remote_page_connection().is_none()
+        self.remote_connection().is_none()
             && matches!(
                 &self.window_root,
                 super::root::ActiveRoot::Installed { id, .. }
@@ -172,7 +172,7 @@ impl RuneShellState {
     ) -> bool {
         let owner = self.client_text_field_owner();
         let connection = connection.filter(|candidate| {
-            self.remote_page_connection().is_none()
+            self.remote_connection().is_none()
                 && owner.as_ref().is_some_and(|owner| {
                     owner.package == candidate.origin.package
                 })
@@ -292,7 +292,7 @@ impl RuneShellState {
 
     fn active_issue_form(&self) -> Option<&Editor> {
         let editor = self.issue_form.editor.as_ref()?;
-        (self.remote_page_connection().is_none()
+        (self.remote_connection().is_none()
             && self
                 .issue_form
                 .connection

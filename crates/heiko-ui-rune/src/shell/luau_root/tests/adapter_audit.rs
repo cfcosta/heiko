@@ -590,7 +590,7 @@ fn seeded_cards_state(width: f32, height: f32, phone: bool) -> RuneShellState {
     state.window_size = (width, height);
     state.phone_preview = phone;
     if phone {
-        state.use_remote_legacy_pages();
+        state.use_remote_shell();
     }
     let mut catalog = Catalog {
         projects: vec![Project::new("work", "Work", [])],

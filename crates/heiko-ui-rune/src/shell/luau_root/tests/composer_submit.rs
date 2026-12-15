@@ -272,8 +272,8 @@ fn composer_submit_blocks_ime_and_command_menu_enter_and_preserves_offline_eligi
 
     // Close slash popover, then go offline: Send/Save blocked, draft intact.
     runner.state_mut().composer_popover.close();
-    runner.state_mut().use_remote_legacy_pages();
-    runner.state_mut().set_legacy_page_connection(false);
+    runner.state_mut().use_remote_shell();
+    runner.state_mut().set_remote_connection(false);
     let offline_cap = ComposerSubmit::capture(runner.state(), false).unwrap();
     assert!(offline_cap.view.offline_blocked);
     assert!(!offline_cap.view.can_send);
@@ -282,7 +282,7 @@ fn composer_submit_blocks_ime_and_command_menu_enter_and_preserves_offline_eligi
     assert!(runner.state_mut().take_workspace_events().is_empty());
 
     // Reconnect: offline eligibility restored and submit succeeds.
-    runner.state_mut().set_legacy_page_connection(true);
+    runner.state_mut().set_remote_connection(true);
     let online_cap = ComposerSubmit::capture(runner.state(), false).unwrap();
     assert!(!online_cap.view.offline_blocked);
     assert!(online_cap.view.can_send);

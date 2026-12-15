@@ -147,7 +147,7 @@ fn collect_plugin_commands(
     project: Option<&str>,
     compact: bool,
 ) -> Vec<(String, heiko_ui_plugin::registry::CommandInfo)> {
-    if state.remote_page_connection().is_some() {
+    if state.remote_connection().is_some() {
         let key = ViewKey {
             view: WireView::Commands {
                 project: project.map(str::to_owned),
@@ -209,7 +209,7 @@ fn resolve_provider_popover(
         run: run_id.clone(),
         params: BTreeMap::new(),
     };
-    if state.remote_page_connection().is_some() {
+    if state.remote_connection().is_some() {
         let key = ViewKey {
             view: WireView::Popover {
                 plugin: plugin_name.to_owned(),
@@ -548,7 +548,7 @@ impl ComposerSlash {
                     state.set_composer_text(format!("{name} "));
                     return true;
                 }
-                if state.remote_page_connection().is_some() {
+                if state.remote_connection().is_some() {
                     reset_slash_ui(state, cursor);
                     state.clear_composer_draft_in_workspace();
                     emit_plugin_act(

@@ -207,9 +207,10 @@ fn open_page(page: &Arc<Mounted>, reverse: bool) -> RuneScreenRunner {
     page.publish(&rows(page, reverse, None)).unwrap();
     let root_source = r#"
 local ui = require("heiko").ui
-return ui.root { id = "window", render = function(window, _, body)
-    if window.navigation.route.route == "plugin" then
-        return ui.stack({ body })
+return ui.root { id = "window", render = function(window, _, _, children)
+    local slot = window.settings and window.settings.slot
+    if slot and children[slot] then
+        return ui.stack({ children[slot] })
     end
     return ui.stack({})
 end }
@@ -406,10 +407,12 @@ fn client_page_component_reports_only_the_accepted_native_editor_action(
     let mut runner = open_page(&page, reverse);
     let programs = BTreeMap::from([("client".into(), r#"
         local ui = require("heiko").ui
-        return ui.root { id = "window", render = function(_, nav, body)
+        return ui.root { id = "window", render = function(window, nav, _, children)
+            local slot = window.settings and window.settings.slot
+            local page = (slot and children[slot]) or ui.stack({})
             return ui.window(ui.stack({
                 ui.button("Cover page", nav.open_overlay("cover"), "cover-trigger"),
-                body,
+                page,
             }), {ui.overlay {
                 id = "cover", anchor = "cover-trigger", label = "Page cover", kind = "sheet",
                 content = ui.button("Uncover page", nav.dismiss_overlay("cover"), "uncover"),
@@ -661,8 +664,12 @@ fn editor_preview_root(runner: &mut RuneScreenRunner) {
                 "client".into(),
                 r#"
                 local ui = require("heiko").ui
-                return ui.root { id = "window", render = function(_, _, body)
-                    return ui.stack({body})
+                return ui.root { id = "window", render = function(window, _, _, children)
+                    local slot = window.settings and window.settings.slot
+                    if slot and children[slot] then
+                        return ui.stack({children[slot]})
+                    end
+                    return ui.stack({})
                 end }
             "#
                 .to_owned(),

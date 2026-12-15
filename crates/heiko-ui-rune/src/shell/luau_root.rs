@@ -260,11 +260,7 @@ fn handle_slash_key_preview(
         let has_composer = guard.failure.is_none()
             && guard.overlays.top().is_none()
             && (guard.has_native_slot(new_run::COMPOSER_SLOT)
-                || guard.has_native_slot(transcript_page::FOOTER)
-                || guard
-                    .rendered
-                    .as_ref()
-                    .is_some_and(|r| r.frame.body.is_some()));
+                || guard.has_native_slot(transcript_page::FOOTER));
         has_composer.then(|| guard.slash_cursor.clone())
     }) else {
         return false;
@@ -856,7 +852,7 @@ impl Input {
                 workspace.client_graph_page(
                     address.project,
                     address.epic.as_ref(),
-                    state.remote_page_connection(),
+                    state.remote_connection(),
                 )
             });
             let fields = mounting.and_then(|(identity, installation)| {
@@ -876,8 +872,8 @@ impl Input {
                     .cloned()
             });
             let selected_run = workspace.selected_client_run();
-            let run_header = selected_run
-                .header(state.remote_page_connection().unwrap_or(true));
+            let run_header =
+                selected_run.header(state.remote_connection().unwrap_or(true));
             let run_chrome =
                 run_header::RunHeader::capture(state, workspace, &selected_run);
             let selected_item_for_run = ctx
@@ -1089,20 +1085,40 @@ impl Input {
         let plugin_directory_releases = plugin_directory.is_some()
             && !compact
             && state.desktop_layouts.is_some();
-        let settings = (direnv_settings.is_none()
-            && agent_settings.is_none()
-            && plugin_details.is_none())
-        .then(|| {
-            settings::Page::capture(
-                state,
-                &route,
-                project,
-                &project_pages,
-                &public_slots,
-                layout,
-            )
-        })
-        .flatten();
+        let dedicated_plugin_route = mcp_summary.is_some()
+            || state.agent_form_view(selected).is_some()
+            || beads_page.is_some()
+            || issues_board.is_some()
+            || issues_graph.is_some()
+            || phones_management.is_some()
+            || decide_settings.as_ref().is_some_and(|d| {
+                d.placement
+                    == heiko_ui_client::decide_settings::Placement::KeyPage
+            })
+            || outputs_read.is_some()
+            || outputs_destination.is_some()
+            || direnv_settings.is_some()
+            || agent_wakes.as_ref().is_some_and(|w| {
+                w.view.placement
+                    == heiko_ui_client::agent_wakes::Placement::FullPage
+            })
+            || agent_keys.as_ref().is_some_and(|k| {
+                k.placement == heiko_ui_client::agent_keys::Placement::FullPage
+            })
+            || agents_overview.is_some()
+            || agent_settings.is_some()
+            || plugin_details.is_some();
+        let settings = (!dedicated_plugin_route)
+            .then(|| {
+                settings::Page::capture(
+                    state,
+                    &route,
+                    project,
+                    &project_pages,
+                    &public_slots,
+                )
+            })
+            .flatten();
         let repository_add = state.with_workspace(|ws| {
             repository_add::Entry::capture(
                 state,
@@ -2032,7 +2048,9 @@ impl Live {
                     "direnv settings route cannot fall back to the legacy body",
                 )
             }
-            Route::Plugin { .. } => None,
+            Route::Plugin { .. } => Some(
+                "legacy body slot has been removed; render plugin pages via native Luau views or window.settings",
+            ),
         }
     }
 
@@ -2437,36 +2455,7 @@ impl Live {
             }),
             child: &|token| {
                 if current.frame.body == Some(token) {
-                    if self
-                        .input
-                        .as_ref()
-                        .and_then(Self::legacy_body_prohibition)
-                        .is_some()
-                    {
-                        return None;
-                    }
-                    state
-                        .with_workspace(|ws| match ws.route() {
-                            heiko_ui_state::route::Route::Plugin {
-                                plugin,
-                                page,
-                                params,
-                            } => Some((
-                                plugin.clone(),
-                                page.clone(),
-                                params.clone(),
-                            )),
-                            _ => None,
-                        })
-                        .map(|(plugin, page, params)| {
-                            crate::plugin_page::render_plugin_page(
-                                state,
-                                &plugin,
-                                &page,
-                                &params,
-                                &child_frame,
-                            )
-                        })
+                    None
                 } else {
                     let mount = current.frame.children.get(&token)?;
                     let placement = current.children.get(mount)?;
@@ -2882,8 +2871,7 @@ impl Live {
                 );
             if self.input.as_ref().is_some_and(|input| {
                 input.setup.is_some() || input.pair_flow.is_some()
-            }) && current.frame.body.is_none()
-            {
+            }) {
                 view = view.pt(frame.titlebar_inset).px(sp(4.)).pb(sp(4.));
             }
             if agent_form {
@@ -4770,8 +4758,8 @@ end }
             );
         };
         shown(&runner, "ready:work:Open alpha");
-        runner.state_mut().use_remote_legacy_pages();
-        runner.state_mut().set_legacy_page_connection(false);
+        runner.state_mut().use_remote_shell();
+        runner.state_mut().set_remote_connection(false);
         runner.invalidate();
         runner.settle();
         shown(&runner, "stale:work:Open alpha");

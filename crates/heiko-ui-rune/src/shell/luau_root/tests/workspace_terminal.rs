@@ -52,7 +52,7 @@ fn prepared(
         .unwrap();
     let mut state = workspace(width);
     if remote {
-        state.use_remote_legacy_pages();
+        state.use_remote_shell();
     }
     state.navigate_workspace(Route::Workspace);
     refresh(&mut state, 1, repos);

@@ -73,8 +73,6 @@ pub(crate) struct Contribution<P: UiPlugin> {
 type Draw<P> = Box<dyn for<'a> Fn(&mut ViewCx<'a, P>) -> Node + Send + Sync>;
 type Title<P> = Box<dyn for<'a> Fn(&mut ViewCx<'a, P>) -> String + Send + Sync>;
 
-type PhonePage = fn(&std::collections::BTreeMap<String, String>) -> bool;
-
 /// A page: a place of the plugin's own, opened by a
 /// [`Link`](crate::Link) with its parameters.
 pub struct Page<P: UiPlugin> {
@@ -83,7 +81,6 @@ pub struct Page<P: UiPlugin> {
     draw: Draw<P>,
     /// Whether the interface puts it in a page's frame (ADR 0045).
     framed: bool,
-    phone_read: Option<PhonePage>,
 }
 
 impl<P: UiPlugin> Page<P> {
@@ -96,7 +93,6 @@ impl<P: UiPlugin> Page<P> {
             title: Box::new(move |_| name.to_owned()),
             draw: Box::new(draw),
             framed: false,
-            phone_read: None,
         }
     }
 
@@ -106,19 +102,6 @@ impl<P: UiPlugin> Page<P> {
     pub fn framed(mut self) -> Self {
         self.framed = true;
         self
-    }
-
-    /// Approve a subset of this page's parameters for read-only phone rendering.
-    pub fn phone_read(mut self, permits: PhonePage) -> Self {
-        self.phone_read = Some(permits);
-        self
-    }
-
-    pub(crate) fn allows_phone_read(
-        &self,
-        params: &std::collections::BTreeMap<String, String>,
-    ) -> bool {
-        self.phone_read.is_some_and(|permits| permits(params))
     }
 
     /// The page's title, for the title bar and history.

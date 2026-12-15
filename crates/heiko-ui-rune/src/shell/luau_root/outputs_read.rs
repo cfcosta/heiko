@@ -305,7 +305,7 @@ impl OutputsRead {
             ));
         };
 
-        let offline = state.remote_page_connection() == Some(false);
+        let offline = state.remote_connection() == Some(false);
         let plugin_meta = project_row.plugins.get(PLUGIN).map(|v| v.json());
         if !offline
             && plugin_meta

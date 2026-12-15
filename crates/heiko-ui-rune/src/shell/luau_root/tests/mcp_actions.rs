@@ -405,8 +405,8 @@ fn mcp_actions_rejects_stale_confirm_after_replacement_scope_switch_offline_deni
         host: ReplicaId::from_bytes([42; 16]),
         pairing: "test-phone".into(),
     };
-    runner.state_mut().use_remote_legacy_pages();
-    runner.state_mut().set_legacy_page_connection(false);
+    runner.state_mut().use_remote_shell();
+    runner.state_mut().set_remote_connection(false);
     runner.state_mut().client_scope = Some(client_scope.clone());
     runner.state_mut().update_workspace(|ws| {
         ws.bind_client_graph_peer(Some(client_scope));
@@ -428,7 +428,7 @@ fn mcp_actions_rejects_stale_confirm_after_replacement_scope_switch_offline_deni
     );
 
     // 6. Withdrawn grant clears rows completely.
-    runner.state_mut().set_legacy_page_connection(true);
+    runner.state_mut().set_remote_connection(true);
     runner.state_mut().update_workspace(|ws| {
         ws.bind_client_graph_peer(None);
         ((), Vec::new())

@@ -288,6 +288,7 @@ impl OAuthAccountAdapter {
         emit_plugin_act(self.config, state, action);
     }
 
+    #[cfg(test)]
     pub(super) fn submit_callback<P: Copy + PartialEq + Eq>(
         &self,
         state: &mut RuneShellState,

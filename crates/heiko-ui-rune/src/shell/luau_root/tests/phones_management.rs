@@ -342,7 +342,7 @@ fn client_phones_management_rejects_stale_revoke_hides_expired_and_blocks_phone_
     push_phones_data(&mut runner, fresh_again, 4);
     let pre_phone_allow_off = control_handle(&live, "phones-allow-off");
 
-    runner.state_mut().use_remote_legacy_pages();
+    runner.state_mut().use_remote_shell();
     runner.state_mut().client_scope = Some(heiko_remote::outbox::ClientScope {
         host: ReplicaId::from_bytes([7; 16]),
         pairing: "paired-phone".to_owned(),

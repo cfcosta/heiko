@@ -270,8 +270,8 @@ fn client_run_steer_offline_unavailable_and_ended_run_bars() {
     let live = live_root(&runner);
 
     let online_cancel = control_handle(&live, "run-steer-cancel");
-    runner.state_mut().use_remote_legacy_pages();
-    runner.state_mut().set_legacy_page_connection(false);
+    runner.state_mut().use_remote_shell();
+    runner.state_mut().set_remote_connection(false);
     runner.invalidate();
     runner.settle();
 
@@ -290,7 +290,7 @@ fn client_run_steer_offline_unavailable_and_ended_run_bars() {
     );
 
     // Reconnect and check Ended bars: Merged, Landed, Dropped.
-    runner.state_mut().set_legacy_page_connection(true);
+    runner.state_mut().set_remote_connection(true);
 
     let mut merged = RunView::new(
         RunId("run-merged".into()),

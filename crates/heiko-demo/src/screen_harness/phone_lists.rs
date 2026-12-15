@@ -35,8 +35,8 @@ impl Scenario {
             state.select_workspace_project(&"phone-lists-other".into());
             return;
         }
-        state.use_remote_legacy_pages();
-        state.set_legacy_page_connection(false);
+        state.use_remote_shell();
+        state.set_remote_connection(false);
         let mut catalog = state.with_workspace(|ws| ws.synced.catalog.clone());
         catalog.projects = vec![
             Project::new("phone-lists-work", "Lists work", []),

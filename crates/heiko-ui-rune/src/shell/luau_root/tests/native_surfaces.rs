@@ -251,7 +251,7 @@ fn client_native_surface_rejects_replayed_or_duplicate_slots_and_bounds_material
     let original = region(&first);
     assert_ne!(original.key, region(&second).key);
     assert!(second.elements().iter().all(|el| el.key != original.key));
-    first.state_mut().use_remote_legacy_pages();
+    first.state_mut().use_remote_shell();
     repaint(&mut first);
     assert!(shown(&first, "Workspace toolbar"));
     assert!(!shown(&first, "Actual receipt line 001 at revision 1"));
