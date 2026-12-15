@@ -154,7 +154,6 @@ impl Inner {
             .map(|transcript| Arc::from(transcript.to_vec()));
         let base: Arc<dyn Reach> = if !uses.infer
             && !uses.decide
-            && !uses.archive
             && !uses.chats
             && !uses.agents
             && transcript.is_none()
@@ -174,7 +173,6 @@ impl Inner {
                 conversation: conversation.filter(|_| uses.infer),
                 rewriting: rewriting
                     .map(|messages| Arc::from(messages.to_vec())),
-                archive: self.archive.clone(),
                 chats: self.dispatch.as_ref().and_then(|d| d.chats.clone()),
                 agents: self
                     .dispatch

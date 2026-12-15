@@ -4,7 +4,6 @@ local heiko = require("heiko")
 local t = heiko.test
 local support = require("test_support")
 local tree = require("tree")
-local ui_import = require("ui_import")
 local ui_notes = require("ui_notes")
 
 local NOW = 1790000000000
@@ -150,63 +149,6 @@ local SUMMARIES = {
 	["#0-7"] = "heiko-ai WS pool drains 16-lane sockets with jitter, call_id|item_id continuations, full resend on rewrite, and retry-after on 429/503",
 }
 
-local function place(name)
-	return { folder = "/home/demo/Code/cfcosta/" .. name, remote = "git@github.com:cfcosta/" .. name .. ".git" }
-end
-
-local function imports()
-	local function folder(name, saved, chats)
-		return {
-			place = place(name),
-			label = "~/Code/cfcosta/" .. name,
-			saved = saved,
-			chats = chats,
-			unread_saved = saved,
-			unread_chats = chats,
-		}
-	end
-	local function found(tool, saved, chats, about_you, own, others, others_saved)
-		local folders = own
-		for i = 0, others - 1 do
-			table.insert(folders, {
-				place = { folder = "/home/demo/scratch/project-" .. i, remote = json.null },
-				label = "~/scratch/project-" .. i,
-				saved = others_saved,
-				chats = 2,
-				unread_saved = others_saved,
-				unread_chats = 2,
-			})
-		end
-		return { tool = tool, saved = saved, chats = chats, about_you = about_you, folders = folders }
-	end
-	return {
-		found = {
-			found("claude_code", 501, 180, 18, { folder("heiko-agent", 41, 64), folder("docbert", 9, 23) }, 52, 8),
-			found("codex", 93, 748, 0, { folder("heiko-agent", 14, 120), folder("docbert", 4, 30) }, 31, 2),
-		},
-		held = 0,
-		progress = json.null,
-		tally = {
-			read = { ["claude_code.saved"] = 501, ["codex.saved"] = 17 },
-			kept = 14,
-			left_out = 380,
-			merged = 15,
-			known = 0,
-			refused = 0,
-		},
-		failed = {},
-		banners = {
-			docbert = {
-				folder = "~/Code/cfcosta/docbert",
-				places = { place("docbert") },
-				saved = { { "claude_code", 9 }, { "codex", 4 } },
-				unread_chats = 23,
-				unread_saved = 0,
-			},
-		},
-	}
-end
-
 local PROJECTS = {
 	["heiko-agent"] = { repos = { "heiko-agent", "heiko-plugins" }, budget = 5 },
 	docbert = { repos = { "docbert" }, budget = 96 },
@@ -284,48 +226,32 @@ local function build_demo()
 		populate(user, YOU, false)
 	end)
 
-	local all = imports()
-	local button = ui_import.import_button(all)
 	local pages, project_data = {}, {}
 	for project, cfg in pairs(PROJECTS) do
 		with_project(project, function(scope)
 			local meta = scope:meta()
-			local top, banners = {}, {}
-			for _, name in ipairs(cfg.repos) do
-				if all.banners[name] then
-					table.insert(top, ui_import.banner(name, all))
-					table.insert(banners, { repository = name, banner = all.banners[name] })
-				end
-			end
-			pages[project] = ui_notes.page(scope, cfg.budget, NOW, { project = project }, top, button)
+			pages[project] = ui_notes.page(scope, cfg.budget, NOW, { project = project }, {})
 			project_data[project] = {
 				nav = { detail = heiko.count.plural(meta.count, "memory", "memories") },
 				notes = meta.count,
 				edited = meta.updated,
-				banners = #banners > 0 and banners or nil,
 			}
 		end)
 	end
 
 	local app = with_project("heiko-agent", function(ha_scope, user)
-		pages["heiko-agent/0"] = ui_notes.page(ha_scope, 5, NOW, { project = "heiko-agent", note = "0" }, {}, button)
-		pages["heiko-agent/0-3"] = ui_notes.page(ha_scope, 5, NOW, { project = "heiko-agent", note = "0-3" }, {}, button)
-		pages.you = ui_notes.page(user, 32, NOW, {}, { ui_notes.yours() }, button)
-		pages["you/0"] = ui_notes.page(user, 32, NOW, { note = "0" }, { ui_notes.yours() }, button)
+		pages["heiko-agent/0"] = ui_notes.page(ha_scope, 5, NOW, { project = "heiko-agent", note = "0" }, {})
+		pages["heiko-agent/0-3"] = ui_notes.page(ha_scope, 5, NOW, { project = "heiko-agent", note = "0-3" }, {})
+		pages.you = ui_notes.page(user, 32, NOW, {}, { ui_notes.yours() })
+		pages["you/0"] = ui_notes.page(user, 32, NOW, { note = "0" }, { ui_notes.yours() })
 
 		local user_meta = user:meta()
 		return {
 			nav = { detail = heiko.count.plural(user_meta.count, "memory", "memories") },
 			you = { notes = user_meta.count, edited = user_meta.updated },
-			imports = all,
-			menu = ui_import.menu(all),
 		}
 	end)
 
-	local picked = {
-		{ name = "heiko-agent", folder = place("heiko-agent").folder, remote = place("heiko-agent").remote },
-		{ name = "docbert", folder = place("docbert").folder, remote = place("docbert").remote },
-	}
 	local function run_mark(log_entries)
 		local state = { notes = #ENTRIES["heiko-agent"], log = log_entries }
 		return {
@@ -348,7 +274,6 @@ local function build_demo()
 		pages = pages,
 		project_data = project_data,
 		app = app,
-		setup = ui_import.setup(all, picked, ui_import.choice(nil)),
 		settings = settings,
 		run = { run_mark({ RECALLED }), run_mark({ RECALLED, SAVED }) },
 	}

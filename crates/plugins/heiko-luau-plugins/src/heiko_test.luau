@@ -1144,25 +1144,6 @@ function test.run(spec)
 			return { ok = true, value = { text = text, calls = calls, message = { text = text, calls = calls } } }
 		end
 	end
-	-- Archive files written with `cmd.archive`: `spec.archive` may give
-	-- `{ path = fn, write = fn }`, or an in-memory map kept in `run.archive`.
-	local archive = {}
-	if plugin.uses and plugin.uses.archive then
-		local made = 0
-		fakes.archive_path = function(args)
-			if spec.archive and type(spec.archive.path) == "function" then
-				return spec.archive.path(args)
-			end
-			made += 1
-			return "/archive/" .. tostring(args.kind or "file") .. "-" .. made .. ".txt"
-		end
-		fakes.archive_write = function(args)
-			if spec.archive and type(spec.archive.write) == "function" then
-				return spec.archive.write(args)
-			end
-			archive[args.path] = args.text
-		end
-	end
 	-- What a job reaches with uses.chats: each project's store, and
 	-- waking chats. Only a job gets them: `job` says when one runs.
 	local in_job = false
@@ -1368,7 +1349,6 @@ function test.run(spec)
 		-- The files, as the plugin wrote them, and the folders it made.
 		files = files,
 		folders = folders_made,
-		archive = archive,
 		-- Each round `infer{ tools }` asked.
 		infers = infers,
 		woken = woken,

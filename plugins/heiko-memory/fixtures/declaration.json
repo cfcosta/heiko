@@ -11,15 +11,8 @@
     "store": true,
     "search": true,
     "transcript": true,
-    "archive": false,
     "chats": true,
-    "files": [
-      "repository",
-      "~/.claude",
-      "~/.codex",
-      "~/.gemini/antigravity",
-      "~/.gemini/antigravity-cli"
-    ]
+    "files": []
   },
   "settings": {
     "default": {
@@ -205,15 +198,11 @@
     "settings_view": true,
     "app": true,
     "page": false,
-    "setup": true,
+    "setup": false,
     "models": false
   },
   "actions": [
-    "act",
-    "forget",
-    "import",
-    "setup_choose",
-    "setup_start"
+    "forget"
   ],
   "events": [],
   "fills": [],
@@ -225,11 +214,6 @@
   },
   "commands": [],
   "jobs": [
-    {
-      "name": "import",
-      "every": 1,
-      "label": "Importing memories"
-    },
     {
       "name": "memory",
       "every": 2,

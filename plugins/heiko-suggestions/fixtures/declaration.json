@@ -10,7 +10,6 @@
     "model": "fast",
     "store": true,
     "transcript": true,
-    "archive": false,
     "chats": true,
     "files": []
   },

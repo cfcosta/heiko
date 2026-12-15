@@ -105,9 +105,6 @@ struct Inner {
     stores: Option<Arc<crate::store::Stores>>,
     /// Each plugin's full-text search index in each project (`uses.search`).
     searches: Option<Arc<crate::search::SearchIndexes>>,
-    /// Where `ctx.archive` keeps its files: heiko's archive of the run's
-    /// repository, else the system's temporary directory.
-    archive: std::path::PathBuf,
     /// The run's workspace, which `ctx.files` reads relative paths in,
     /// and where each plugin's blobs are kept (`uses.files`).
     workspace: Option<std::path::PathBuf>,
@@ -211,7 +208,6 @@ impl LuauPlugins {
             config: None,
             stores: None,
             searches: None,
-            archive: std::env::temp_dir(),
             workspace: None,
             blobs: None,
             skills: None,
@@ -258,14 +254,6 @@ impl LuauPlugins {
         Arc::get_mut(&mut self.0)
             .expect("the project is given before the plugins are shared")
             .project = Some(project.clone());
-        self
-    }
-
-    /// The plugins, `ctx.archive` keeping its files in `dir`.
-    pub fn with_archive(mut self, dir: std::path::PathBuf) -> Self {
-        Arc::get_mut(&mut self.0)
-            .expect("the archive is given before the plugins are shared")
-            .archive = dir;
         self
     }
 
@@ -369,7 +357,6 @@ impl LuauPlugins {
             config: None,
             stores: None,
             searches: None,
-            archive: std::env::temp_dir(),
             workspace: None,
             blobs: None,
             skills: None,

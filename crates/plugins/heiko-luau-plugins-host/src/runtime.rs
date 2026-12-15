@@ -2754,8 +2754,6 @@ struct PluginHost {
     app_search: Option<SearchRef>,
     /// Whether it reads the run's conversation (`uses.transcript`).
     transcript: bool,
-    /// Whether it keeps files of what it cuts (`uses.archive`).
-    archive: bool,
     /// Whether its tools read folders it declares (`uses.files`).
     files: bool,
     /// Whether it starts, steers, or wakes chats (`uses.chats`).
@@ -2793,7 +2791,6 @@ impl PluginHost {
             search,
             app_search,
             transcript: uses.transcript,
-            archive: uses.archive,
             files: !uses.files.is_empty(),
             chats: uses.chats,
             agents: uses.agents,
@@ -2909,7 +2906,6 @@ impl PluginHost {
     fn allowed(&self, name: &str) -> bool {
         (self.infer && matches!(name, "infer" | "infer_turn"))
             || (self.transcript && name == "transcript")
-            || (self.archive && matches!(name, "archive_path" | "archive_write"))
             || (self.files && crate::files::Files::handles(name))
             || (self.chats && matches!(name, "chat_start" | "chat_steer"))
             || (self.agents && crate::agents_bridge::handles(name))
@@ -3090,7 +3086,6 @@ impl PluginHost {
             let field = match call.name.as_str() {
                 "infer" | "infer_turn" => "uses.infer",
                 "transcript" => "uses.transcript",
-                "archive_path" | "archive_write" => "uses.archive",
                 "chat_start" | "chat_steer" => "uses.chats",
                 name if crate::agents_bridge::handles(name) => "uses.agents",
                 "files_write" | "files_remove" | "files_rename"

@@ -1633,7 +1633,6 @@ fn reveal_blocks_symlinks_outside_root_and_reaches_lists_all_uses() {
     decl.uses.files = vec!["workspace".into()];
     decl.uses.writes = vec!["workspace".into()];
     decl.uses.transcript = true;
-    decl.uses.archive = true;
     let listed = decl
         .uses
         .grown_from(&crate::Uses::default(), &decl.name)
@@ -1645,7 +1644,6 @@ fn reveal_blocks_symlinks_outside_root_and_reaches_lists_all_uses() {
         "store",
         "workspace",
         "conversation",
-        "cuts",
     ] {
         assert!(
             listed.contains(expected),

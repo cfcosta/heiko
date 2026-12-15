@@ -115,30 +115,22 @@ impl AgentTool for LuauTool {
         };
         let files = inner.files_of(&active);
         let uses = &active.loaded.declaration.uses;
-        let run = (uses.infer || uses.archive || uses.chats || uses.agents)
-            .then(|| RunReach {
-                plugin: plugin.clone(),
-                decide: inner.decide.clone(),
-                named: uses.model.clone(),
-                run_model: inner.run["model"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .into(),
-                transcript: None,
-                conversation: None,
-                rewriting: None,
-                archive: inner.archive.clone(),
-                chats: inner.dispatch.as_ref().and_then(|d| d.chats.clone()),
-                agents: inner
-                    .dispatch
-                    .as_ref()
-                    .and_then(|d| d.registry.agents()),
-                place: inner.place(),
-                listed: inner
-                    .dispatch
-                    .as_ref()
-                    .map(|dispatch| dispatch.registry.clone()),
-            });
+        let run = (uses.infer || uses.chats || uses.agents).then(|| RunReach {
+            plugin: plugin.clone(),
+            decide: inner.decide.clone(),
+            named: uses.model.clone(),
+            run_model: inner.run["model"].as_str().unwrap_or_default().into(),
+            transcript: None,
+            conversation: None,
+            rewriting: None,
+            chats: inner.dispatch.as_ref().and_then(|d| d.chats.clone()),
+            agents: inner.dispatch.as_ref().and_then(|d| d.registry.agents()),
+            place: inner.place(),
+            listed: inner
+                .dispatch
+                .as_ref()
+                .map(|dispatch| dispatch.registry.clone()),
+        });
         let reach: Arc<dyn Reach> = Arc::new(ToolReach {
             plugin_name: self.plugin.clone(),
             ctx: ctx.clone(),

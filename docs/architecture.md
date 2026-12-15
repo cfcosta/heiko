@@ -65,19 +65,16 @@ heiko/
 │       └── heiko-vcs/                  # version control on jj-lib, landing queue, pushes (`default = ["host"]`)
 ├── plugins/                 # built-in Luau plugins loaded at startup (ADR 0050, 0051, 0056)
 │   ├── heiko-ask/           # agent questions panel in the composer's place
-│   ├── heiko-compaction/    # summarizing compaction
-│   ├── heiko-compaction-chain/ # pruning, tree, and summary compaction chain
-│   ├── heiko-fast-compaction/ # decider-driven pruning of tool history
+│   ├── heiko-compaction/    # emergency overflow + idle-cache compaction backstop
 │   ├── heiko-github/        # GitHub sign-in, repository listing, pull requests
 │   ├── heiko-issues/        # a project's issues, the runs on each, the moves runs propose
-│   ├── heiko-memory/        # linked notes kept across a project's runs
+│   ├── heiko-memory/        # SQLite-backed hierarchical chronological memory (OptMem)
 │   ├── heiko-notify/        # desktop notices while heiko is in the background
-│   ├── heiko-skills/        # loads instructions from `~/.agents/skills`
+│   ├── heiko-skills/        # loads instructions from `~/.agents/skills` + Tantivy search
 │   ├── heiko-std/           # shared Luau helper library
 │   ├── heiko-suggestions/   # composer next-run suggestions
 │   ├── heiko-titles/        # run title generation
-│   ├── heiko-todo/          # per-chat working checklist above the composer
-│   └── heiko-tree-compaction/ # hierarchical summary compaction
+│   └── heiko-todo/          # per-chat working checklist above the composer
 └── docs/
 ```
 

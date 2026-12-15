@@ -1,32 +1,23 @@
--- Memory UI (`src/ui_notes.luau`, `src/ui_import.luau`, `src/ui_settings.luau`):
+-- Memory UI (`src/ui_notes.luau`, `src/ui_settings.luau`):
 -- - Two-tab Memory page (`Wake view` and `All memories`),
 -- - Entry detail card (staleness, supersession links, Markdown detail, file pills),
 -- - Summary block detail card (`Halves`, covered memories, `Rebuild summary`),
 -- - Transcript marks (`Woke with …`, `Saved …`),
--- - External agent import banner, progress bar, and first-run setup step,
 -- - Settings pane (`after_each_run`, `wake_lines`, model family, reasoning).
 local heiko = require("heiko")
 local t = heiko.test
 local support = require("test_support")
 
-local HOME = support.HOME
-local SHOP = HOME .. "/work/shop"
+local SHOP = "/home/p/work/shop"
 
 local function run_with(spec)
 	spec = spec or {}
-	spec.roots = spec.roots or support.ROOTS
 	spec.project = spec.project or "the-shop"
 	spec.run_repos = spec.run_repos or { { id = "id-shop", name = "shop", path = SHOP } }
 	spec.repos = spec.repos or { { id = "id-shop", project = spec.project, name = "shop", folder = SHOP } }
 	spec.projects = spec.projects or { { id = spec.project, name = "Shop" } }
 	spec.models = spec.models or support.MODELS
-	spec.files = spec.files or {}
-	spec.files[SHOP .. "/.keep"] = ""
 	return t.run(spec)
-end
-
-local function claude_note(files, folder, name, kind, body)
-	files[support.claude_memory_path(folder, name, HOME)] = support.claude_note(name, kind, body)
 end
 
 t.case("Memory page renders Wake view and All memories tabs, block inspection, and Rebuild summary action", function()
@@ -93,36 +84,18 @@ t.case("Memory page renders Wake view and All memories tabs, block inspection, a
 	t.equal(t.ui.has_text(b03_after, "Merging in background…"), true)
 end)
 
-t.case("Your notes page, transcript marks, settings pane, and import setup render cleanly from SQLite", function()
-	local files = {}
-	claude_note(files, SHOP, "no-git-commit", "project", "Use jj commit with explicit paths.")
-	claude_note(files, SHOP, "concise-style", "user", "Keep responses direct.")
-
-	local run = run_with({ files = files })
+t.case("Your notes page, transcript marks, and settings pane render cleanly from SQLite", function()
+	local run = run_with({})
 	run:tool("memory_note", { text = "Prefer concise answers with clickable file links", scope = "user" })
 
 	-- App data & "Your notes" page (`project = nil`).
-	run:job("import")
 	local app = run:app()
 	t.equal(app.you.notes, 1)
 	t.equal(app.nav.detail, "1 memory")
-	t.equal(app.menu ~= nil, true, "project menu offers external import when Claude Code is detected")
 
 	local yours = run:app_page_of("notes", {})
 	t.equal(t.ui.has_text(yours, "Your notes"), true)
 	t.equal(t.ui.has_text(yours, "Prefer concise answers"), true)
-
-	-- Project banner & setup step persist choices in `app_store` (`import:setup`), zero disk writes.
-	local proj_page = run:page("notes", { project = "the-shop" })
-	t.equal(t.ui.has_text(proj_page, "Other agents know this repository"), true)
-
-	local setup = run:setup(app, { { id = "id-shop", name = "shop", folder = SHOP } })
-	t.equal(setup ~= nil, true)
-	t.equal(setup.step, "memories")
-	run:action("setup_choose", { choice = { parts = { claude_chats = false }, others = true } })
-	local updated_app = run:app()
-	t.equal(updated_app.choice.others, true)
-	t.equal(updated_app.choice.parts.claude_chats, false)
 
 	-- Settings pane includes `wake_lines` number input and writer model description.
 	local settings = run:settings_view({

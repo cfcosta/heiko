@@ -1562,7 +1562,6 @@ return heiko.plugin({
             "files_read",
             "blobs_put",
             "secret_has",
-            "archive_write",
         ];
         let name = tc.draw(gs::sampled_from(reserved.to_vec()));
         let source = format!(

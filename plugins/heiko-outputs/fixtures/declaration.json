@@ -10,7 +10,6 @@
     "model": null,
     "store": true,
     "transcript": false,
-    "archive": false,
     "chats": false,
     "files": [
       "workspace",

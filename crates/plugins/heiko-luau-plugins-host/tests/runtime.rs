@@ -141,7 +141,6 @@ async fn a_plugin_declares_what_it_is() {
             store: false,
             search: false,
             transcript: false,
-            archive: false,
             chats: false,
             agents: false,
             files: Vec::new(),

@@ -364,7 +364,6 @@ impl Looped {
                 .is_object()
                 .then(|| self.dir.join("skills")),
         )
-        .with_archive(self.dir.join("archive"))
         .with_folders(
             Some(self.dir.join("repository")),
             Some(self.dir.join("data")),
@@ -442,7 +441,7 @@ impl Looped {
         }
         came["error"] = outcome.get("error").cloned().unwrap_or(Value::Null);
         came["outcome"] = outcome;
-        came["archive"] = archive(&self.dir.join("archive"));
+        // Keep `came["archive"]` omitted; `cmd.archive` was removed.
         (came, last)
     }
 }
@@ -574,35 +573,6 @@ async fn stored(
         came["state"] = state;
     }
     came["logs"] = json!(logs);
-}
-
-/// The files the plugin archived under `dir`: each one's path to its text
-/// and its permission bits.
-fn archive(dir: &Path) -> Value {
-    let mut out = serde_json::Map::new();
-    let mut dirs = vec![dir.to_owned()];
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                dirs.push(path);
-                continue;
-            }
-            use std::os::unix::fs::PermissionsExt as _;
-            let mode = entry
-                .metadata()
-                .map(|meta| meta.permissions().mode() & 0o777)
-                .unwrap_or_default();
-            let text = std::fs::read(&path)
-                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                .unwrap_or_default();
-            out.insert(
-                path.display().to_string(),
-                json!({ "text": text, "mode": mode }),
-            );
-        }
-    }
-    Value::Object(out)
 }
 
 /// What the model was sent, each request in order: its settings, and

@@ -1542,18 +1542,14 @@ fn a_rewrite_drops_calls_and_replaces_texts() {
     assert!(after < before, "{measured}");
 }
 
-const ARCHIVER: &str = r#"
+const TRANSCRIPT_READER: &str = r#"
 local heiko = require("heiko")
-return heiko.plugin { uses = { transcript = true, archive = true },
+return heiko.plugin { uses = { transcript = true },
   after_tool_result = function(result, model, env)
     local seen = heiko.await(heiko.cmd.transcript())
-    local path = heiko.await(heiko.cmd.archive.path("output"))
-    heiko.give(heiko.cmd.archive.write(path, result.text))
     model.saw = {
       nested = result.nested, images = result.images, seen = #seen,
-      last = seen[#seen].role, path = path,
-      again = select(2, pcall(heiko.await, heiko.cmd.archive.write(path, "x"))),
-      elsewhere = select(2, pcall(heiko.await, heiko.cmd.archive.write("/tmp/heiko-x.txt", "x"))),
+      last = seen[#seen].role,
     }
     return heiko.result("short", { flag = false })
   end,
@@ -1561,18 +1557,15 @@ return heiko.plugin { uses = { transcript = true, archive = true },
 "#;
 
 /// `after_tool_result` reads what the model had read when it made the
-/// call, and whether a tool made it; it archives the whole result where
-/// heiko names, once; and a result it shortens with `flag = false` is not
-/// marked for review (ADR 0050, for heiko-fast-compaction).
+/// call, and whether a tool made it; and a result it shortens with
+/// `flag = false` is not marked for review (ADR 0050).
 #[test]
-fn a_result_is_archived_and_shortened_unflagged() {
-    let dir = tempfile::tempdir().unwrap();
+fn a_result_is_shortened_unflagged() {
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("exec_command", json!({ "cmd": "build" })))
         .turn(|t| t.text("done"));
     let store = memory_store();
-    let plugins =
-        main_plugin("reader", ARCHIVER).with_archive(dir.path().to_owned());
+    let plugins = main_plugin("reader", TRANSCRIPT_READER);
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
     let outcome = block_on_io(agent.run("go", &store)).unwrap();
     assert_eq!(tool_results(&llm), [("short".to_owned(), false)]);
@@ -1589,38 +1582,6 @@ fn a_result_is_archived_and_shortened_unflagged() {
     // The prompt and the answer that made the call.
     assert_eq!(saw["seen"], 2);
     assert_eq!(saw["last"], "assistant");
-    let path = saw["path"].as_str().unwrap();
-    assert!(path.starts_with(dir.path().to_str().unwrap()), "{path}");
-    assert_eq!(std::fs::read_to_string(path).unwrap(), "ran \"build\"");
-    assert!(
-        saw["again"].as_str().unwrap().contains("cannot archive"),
-        "{saw}"
-    );
-    assert!(
-        saw["elsewhere"]
-            .as_str()
-            .unwrap()
-            .contains("cmd.archive.path"),
-        "{saw}"
-    );
-}
-
-/// A plugin that does not name `uses.archive` has no archive.
-#[test]
-fn an_archive_needs_its_use() {
-    let source = ARCHIVER.replace("archive = true", "archive = false");
-    let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("exec_command", json!({ "cmd": "build" })))
-        .turn(|t| t.text("done"));
-    let store = memory_store();
-    let plugins = main_plugin("reader", &source);
-    let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
-    let outcome = block_on_io(agent.run("go", &store)).unwrap();
-    assert_eq!(tool_results(&llm), [("ran \"build\"".to_owned(), false)]);
-    let failed = records(&store, &outcome.run).into_iter().any(|record| {
-        matches!(record, Record::Error { error, .. } if error.contains("uses.archive"))
-    });
-    assert!(failed);
 }
 
 /// A plugin whose action awaits the decider before it notes the answer, and

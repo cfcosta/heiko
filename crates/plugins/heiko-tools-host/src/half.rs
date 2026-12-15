@@ -115,14 +115,18 @@ impl HostHalf for ToolsHost {
         let Some(WorkspaceDir(dir)) = run.services.get::<WorkspaceDir>() else {
             return Ok(Vec::new());
         };
-        // heiko's directory for the repository, not the checkout's root: a
-        // local repository's is the person's folder.
-        let artifacts_dir = run.home().dir.join("artifacts");
-        let artifacts = tokio::task::spawn_blocking(move || {
-            Bytes::new(artifacts_dir, Quotas::default())
-        })
-        .await
-        .map_err(anyhow::Error::from)??;
+        // Reuse the repository's shared artifact store offered by the host,
+        // falling back to opening `artifacts/` when run standalone in tests.
+        let artifacts = if let Some(bytes) = run.services.get::<Bytes>() {
+            bytes.clone()
+        } else {
+            let artifacts_dir = run.home().dir.join("artifacts");
+            tokio::task::spawn_blocking(move || {
+                Bytes::new(artifacts_dir, Quotas::default())
+            })
+            .await
+            .map_err(anyhow::Error::from)??
+        };
         // The commands it leaves running stay for its next turn.
         let running = host
             .processes

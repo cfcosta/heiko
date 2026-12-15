@@ -101,7 +101,6 @@ return heiko.plugin {
   fills = { "heiko.title" },  -- the slots it fills
   title = function(run, model, env) end,
   notify = function(notice, model, env) end,
-  compaction = { rewriters = { "heiko-fast-compaction" } },
 }
 ```
 
@@ -397,7 +396,6 @@ The commands, in `heiko.cmd`:
 | `cmd.app_search.*`                                                                                                             | with `uses.search`: the plugin's app-wide full-text search index across projects, with the same commands as `cmd.search`                                                                                                            |
 | `cmd.transcript()`                                                                                                             | with `uses.transcript`, in `before_request`, `after_tool_result` and `rewrite_context`: the run's conversation, whole (below); in `rewritten`, what the rewrite replaced; in `run_end`, the run's conversation as it ended; awaited |
 | `cmd.measure(rewrite)`                                                                                                         | in `rewrite_context`: the bytes of JSON before and after `rewrite` (above); awaited                                                                                                                                                 |
-| `cmd.archive.path(kind)`; `cmd.archive.write(path, text)`                                                                      | with `uses.archive`: a new file's path in heiko's archive of the run's home repository, awaited; and writing it, once, for its owner alone, given                                                                                   |
 | `cmd.files.*`                                                                                                                  | with `uses.files`: `read`, `list`, `image`, `frontmatter`, `roots`, `remote`, `decode_path`, `repositories`, `repository`, `write`, `remove`, `rename`, `mkdir` (below)                                                             |
 | `cmd.blobs.put_file(path)`                                                                                                     | with `uses.files`: keeps a file's bytes in the run's project, for `ui.image` (below); awaited                                                                                                                                       |
 | `cmd.time.format(at)` (`cmd.time["local"]`), `parse(text)`, `duration(text)`                                                   | the host's local time: formats `at` (Unix seconds) as `YYYY-MM-DD HH:MM`, parses one back, and parses `90m`, `2h` or `3d`; `nil` when invalid; awaited                                                                              |
@@ -509,12 +507,7 @@ value, and `heiko.give(cmd.secrets.forget(name))` empties it: signing
 out. A test gives `spec.secrets = { github = true }` and reads
 `run.secrets`.
 
-### The archive and the transcript
-
-`cmd.archive` keeps what a plugin cuts from the context, whole, for the
-model to read back: tell the model the path. It writes only a path
-`cmd.archive.path` gave, and never writes one twice. `uses.archive` is
-new reach: the plugin writes files on the computer.
+### The transcript
 
 A decider request's `state_json`, JSON text, may stand for its `state`:
 its keys keep the order the text gives them, which a table cannot

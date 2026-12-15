@@ -18,12 +18,9 @@
 --   `after_tool_result`).
 
 local heiko = require("heiko")
-local host = require("host")
-local import = require("import")
 local memory = require("memory")
 local render = require("render")
 local tree = require("tree")
-local ui_import = require("ui_import")
 local ui_notes = require("ui_notes")
 local ui_settings = require("ui_settings")
 local ui = heiko.ui
@@ -350,107 +347,6 @@ local function mark_stale(model, env, paths, why, written_by)
 	end
 end
 
--- External agent import wiring (ADR 0044) -------------------------------------
-
-local CLAUDE, CODEX, ANTIGRAVITY, ANTIGRAVITY_CLI =
-	"~/.claude", "~/.codex", "~/.gemini/antigravity", "~/.gemini/antigravity-cli"
-
-local function repositories_of(env)
-	local names, seen = {}, {}
-	local list = nil
-	if env and type(env.project) == "table" and env.project ~= json.null and type(env.project.repos) == "table" then
-		list = env.project.repos
-	elseif env and type(env.run) == "table" and type(env.run.repos) == "table" then
-		list = env.run.repos
-	end
-	for _, repo in ipairs(list or {}) do
-		if type(repo) == "table" and type(repo.name) == "string" and repo.name ~= "" and not seen[repo.name] then
-			seen[repo.name] = true
-			table.insert(names, repo.name)
-		end
-	end
-	return names
-end
-
-local function env_of(env, roots)
-	local files = host.files
-	roots = roots or files.roots()
-	local home = nil
-	if roots[CLAUDE] then
-		home = string.sub(roots[CLAUDE], 1, #roots[CLAUDE] - #"/.claude")
-	elseif roots[CODEX] then
-		home = string.sub(roots[CODEX], 1, #roots[CODEX] - #"/.codex")
-	elseif roots[ANTIGRAVITY] then
-		home = string.sub(roots[ANTIGRAVITY], 1, #roots[ANTIGRAVITY] - #"/.gemini/antigravity")
-	elseif roots[ANTIGRAVITY_CLI] then
-		home = string.sub(roots[ANTIGRAVITY_CLI], 1, #roots[ANTIGRAVITY_CLI] - #"/.gemini/antigravity-cli")
-	end
-	local repos = files.repositories and files.repositories() or {}
-	local at_ms = now_ms(env)
-	local date_str = memory.date_of(env, at_ms)
-	local function opened(scope)
-		if scope == nil then
-			return nil
-		end
-		local notes = import.notes(scope)
-		notes.write = function(draft, _now)
-			local written, why, kind = scope:note(draft, at_ms, date_str)
-			if written == nil and kind == "refused" then
-				return nil, { refused = why }
-			end
-			return written, why
-		end
-		return notes
-	end
-	return {
-		files = files,
-		app_store = heiko.store.app,
-		home = home,
-		now = heiko.now(env),
-		repos = repos,
-		scope = function(scope)
-			if scope == "you" then
-				return opened(memory.user_scope())
-			end
-			local by = import.claim(scope.place, import.normalize_repos(repos))
-			if by == nil then
-				return nil
-			end
-			local project_id = by.project or by.id or by.name
-			if type(project_id) ~= "string" or project_id == "" then
-				return nil
-			end
-			return opened(memory.project_scope(project_id))
-		end,
-		infer = heiko.infer,
-		writer = ui_settings.model(env.settings, env.models),
-		signed_in = #(env.models or {}) > 0,
-	}
-end
-
-local function saved_setup_choice()
-	local raw = import.saved_setup_choice({ app_store = heiko.store.app })
-	if raw == nil then
-		return nil
-	end
-	return ui_import.choice(raw)
-end
-
-local function setup_choice()
-	return saved_setup_choice() or ui_import.choice(nil)
-end
-
-local function banners_of(env, imports)
-	local out = {}
-	for _, name in ipairs(repositories_of(env)) do
-		local banner = (imports.banners or {})[name]
-		if banner then
-			table.insert(out, { repository = name, banner = banner })
-		end
-	end
-	return out
-end
-
 -- Renders newly appended lines (`from_id .. count - 1`) for follow-up chat
 -- turns so the Turn-1 wake prefix stays cached while post-run additions still
 -- reach the next user message.
@@ -483,13 +379,6 @@ local plugin = heiko.plugin({
 		store = true,
 		search = true,
 		chats = true,
-		files = {
-			"repository",
-			CLAUDE,
-			CODEX,
-			ANTIGRAVITY,
-			ANTIGRAVITY_CLI,
-		},
 		infer = true,
 		transcript = true,
 	},
@@ -777,67 +666,37 @@ local plugin = heiko.plugin({
 	drafts = { ui_notes.SEARCH },
 	tabs = { ui_notes.TABS },
 
-	app = function(_, _model, env)
+	app = function(_, _model, _env)
 		local user = memory.user_scope()
 		local meta = user and user:meta() or { count = 0 }
-		local imports = import.imports(env_of(env))
 		return {
 			nav = { detail = heiko.count.plural(meta.count, "memory", "memories") },
 			you = { notes = meta.count, edited = meta.updated },
-			imports = imports,
-			menu = ui_import.menu(imports),
-			choice = setup_choice(),
 		}
-	end,
-
-	setup = function(app, _model, env)
-		if app == nil or app == json.null or app.imports == nil then
-			return nil
-		end
-		local picked = {}
-		for _, repo in ipairs(env.run.picked or {}) do
-			table.insert(picked, {
-				name = repo.name,
-				folder = repo.folder ~= json.null and repo.folder or nil,
-				remote = repo.remote ~= json.null and repo.remote or nil,
-			})
-		end
-		return ui_import.setup(app.imports, picked, ui_import.choice(app.choice))
 	end,
 
 	project_data = function(_, _model, env)
 		local scopes = memory.scopes(env)
 		local meta = scopes.project and scopes.project:meta() or { count = 0 }
-		local imports = import.imports(env_of(env))
-		local banners = banners_of(env, imports)
 		return {
 			nav = { detail = heiko.count.plural(meta.count, "memory", "memories") },
 			notes = meta.count,
 			edited = meta.updated,
-			banners = #banners > 0 and banners or nil,
 		}
 	end,
 
 	pages = {
 		notes = function(params, _model, env)
 			local scopes = memory.scopes(env)
-			local imports = import.imports(env_of(env))
 			local top = {}
-			local progress = ui_import.progress(imports)
-			if progress ~= nil then
-				table.insert(top, progress)
-			end
 			local now = now_ms(env)
 			if params.project == nil then
 				table.insert(top, ui_notes.yours())
 				local u_budget = ui_settings.user_wake_lines(env.settings)
-				return ui_notes.page(scopes.user, u_budget, now, params, top, ui_import.import_button(imports))
-			end
-			for _, known in ipairs(banners_of(env, imports)) do
-				table.insert(top, ui_import.banner(known.repository, imports))
+				return ui_notes.page(scopes.user, u_budget, now, params, top)
 			end
 			local p_budget = ui_settings.wake_lines(env.settings)
-			return ui_notes.page(scopes.project, p_budget, now, params, top, ui_import.import_button(imports))
+			return ui_notes.page(scopes.project, p_budget, now, params, top)
 		end,
 	},
 
@@ -872,20 +731,6 @@ local plugin = heiko.plugin({
 				end
 			end,
 		},
-		[import.JOB] = {
-			every = 1,
-			label = import.LABEL,
-			run = function(_, model, env)
-				local now = heiko.now(env)
-				if not model.flushing_held and type(model.scan_at) == "number" and now - model.scan_at < import.RESCAN then
-					local checkpoint = import.checkpoint({ app_store = heiko.store.app })
-					if checkpoint.running == nil then
-						return
-					end
-				end
-				import.tick(env_of(env), model)
-			end,
-		},
 	},
 
 	actions = {
@@ -899,43 +744,6 @@ local plugin = heiko.plugin({
 				scope:forget(target)
 			end
 			return nil
-		end,
-		act = function(args, _model, env)
-			if type(args.act) ~= "table" and type(args.act) ~= "string" then
-				return nil
-			end
-			import.act(env_of(env), args.act)
-			return nil
-		end,
-		import = function(args, _model, env)
-			local request = table.clone(args.request or {})
-			request.act = "import"
-			import.act(env_of(env), request)
-			return nil
-		end,
-		setup_choose = function(args)
-			import.save_setup_choice({ app_store = heiko.store.app }, args.choice or {})
-			return nil
-		end,
-		setup_start = function(args, _model, env)
-			local saved = saved_setup_choice()
-			local request = nil
-			if saved ~= nil then
-				if ui_import.any_part(saved) then
-					request = {
-						parts = saved.parts,
-						others = saved.others,
-						only = (type(args.request) == "table" and args.request.only) or nil,
-					}
-				end
-			elseif args.request ~= nil and args.request ~= json.null then
-				request = table.clone(args.request)
-			end
-			if request ~= nil then
-				request.act = "import"
-				import.act(env_of(env), request)
-			end
-			heiko.give(heiko.cmd.interface("setup_done"))
 		end,
 	},
 

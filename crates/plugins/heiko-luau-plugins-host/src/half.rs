@@ -228,9 +228,6 @@ impl HostHalf for LuauPluginsHost {
             .with_stores(host.stores())
             .with_searches(host.searches())
             .with_project(&run.project);
-        // What they cut from the context, archived in heiko's directory
-        // for the run's home repository, readable by the person alone.
-        let luau = luau.with_archive(home.dir.join("archive"));
         // What their tools read, relative to the run's workspace, and
         // the blobs they keep (`uses.files`).
         let workspace = run

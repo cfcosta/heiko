@@ -1333,7 +1333,6 @@ function heiko._describe(plugin)
 			store = uses.store == true,
 			search = uses.search == true,
 			transcript = uses.transcript == true,
-			archive = uses.archive == true,
 			chats = uses.chats == true,
 			agents = uses.agents == true,
 			files = files,

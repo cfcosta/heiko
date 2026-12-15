@@ -318,15 +318,6 @@ function cmd.measure(rewrite)
 	return command("measure", heiko.rewrite(rewrite).rewrite)
 end
 
-cmd.archive = {
-	path = function(kind)
-		return command("archive_path", { kind = tostring(kind or "file") })
-	end,
-	write = function(path, text)
-		return command("archive_write", { path = tostring(path), text = tostring(text) })
-	end,
-}
-
 function cmd.notice(notice)
 	return command("desktop_notice", {
 		title = tostring(notice.title),

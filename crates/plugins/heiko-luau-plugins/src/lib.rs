@@ -126,10 +126,6 @@ pub struct Uses {
     /// The run's conversation, read whole (`ctx.transcript()`).
     #[serde(default)]
     pub transcript: bool,
-    /// Files of what it cuts from the context, which only their owner
-    /// can read (`ctx.archive`), for the model to read back.
-    #[serde(default)]
-    pub archive: bool,
     /// Its jobs wake chats (`ctx.chats.wake`), and reach its store in
     /// every project (ADR 0050, gap D).
     #[serde(default)]
@@ -242,9 +238,6 @@ impl Uses {
             .filter(|tool| !before.tools.contains(tool))
             .map(|tool| format!("the `{tool}` tool"))
             .collect();
-        if self.archive && !before.archive {
-            grown.push("files of what it cuts".into());
-        }
         if self.decide && !before.decide {
             grown.push("The decider".into());
         }
@@ -1373,7 +1366,6 @@ mod tests {
                 store: false,
                 search: false,
                 transcript: false,
-                archive: false,
                 chats: false,
                 agents: false,
                 files: Vec::new(),
@@ -1489,7 +1481,6 @@ mod tests {
             d.uses.search = tc.draw(gs::booleans());
             d.uses.chats = tc.draw(gs::booleans());
             d.uses.transcript = tc.draw(gs::booleans());
-            d.uses.archive = tc.draw(gs::booleans());
             if tc.draw(gs::booleans()) {
                 d.uses.network.push("example.com".into());
             }

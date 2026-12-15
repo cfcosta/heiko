@@ -136,10 +136,7 @@ impl Reach for ToolReach {
             return reply;
         }
         if let Some(run) = &self.run
-            && matches!(
-                call.name.as_str(),
-                "infer" | "infer_turn" | "archive_path" | "archive_write"
-            )
+            && matches!(call.name.as_str(), "infer" | "infer_turn")
         {
             return run.call(call).await;
         }
@@ -186,8 +183,6 @@ pub(super) struct RunReach {
     /// The transcript `ctx.measure` sizes rewrites of, in
     /// `rewrite_context`.
     pub(super) rewriting: Option<Arc<[Message]>>,
-    /// Where `ctx.archive` keeps its files.
-    pub(super) archive: std::path::PathBuf,
     /// The host's chats, for `chat_start` / `chat_steer` (`uses.chats`).
     pub(super) chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
     /// Autonomous-agent runtime control bridge (`uses.agents`, ADR 0071).
@@ -224,26 +219,6 @@ impl Reach for RunReach {
         {
             return crate::rewrite::measure(transcript, &call.args)
                 .map(ToolReply::success);
-        }
-        match call.name.as_str() {
-            "archive_path" => {
-                let kind = call.args["kind"].as_str().unwrap_or("file");
-                return Ok(ToolReply::success(json!(
-                    crate::archive::new_path(&self.archive, kind)
-                        .display()
-                        .to_string()
-                )));
-            }
-            "archive_write" => {
-                let (Some(path), Some(text)) =
-                    (call.args["path"].as_str(), call.args["text"].as_str())
-                else {
-                    return Err("archive_write needs `path` and `text`".into());
-                };
-                crate::archive::write(&self.archive, path, text).await?;
-                return Ok(ToolReply::success(Value::Null));
-            }
-            _ => {}
         }
         if let Some(reply) = crate::runtime::dispatch_host_command(
             &call,
