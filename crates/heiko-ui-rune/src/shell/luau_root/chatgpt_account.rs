@@ -45,7 +45,6 @@ pub(super) const PASTE_INPUT_ID: &str = "chatgpt-callback";
 const CONFIG: OAuthProviderConfig = OAuthProviderConfig {
     plugin: PLUGIN,
     step: STEP,
-    signin_slot: SIGNIN_SLOT,
     slot_dom_key: "chatgpt-signin-slot",
     paste_input_id: PASTE_INPUT_ID,
     paste_buffer_key: "chatgpt-signin/paste",

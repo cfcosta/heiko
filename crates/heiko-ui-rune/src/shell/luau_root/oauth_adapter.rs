@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Shared computer-local OAuth account adapter primitives for
 //! `openrouter_account`, `google_account`, and `chatgpt_account`.
 //!
@@ -17,11 +15,7 @@ use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
     theme::{Theme, Type, sp, text_style},
 };
-use heiko_ui_state::{
-    route::Route,
-    setup::SetupStep,
-    workspace::WorkspaceEvent,
-};
+use heiko_ui_state::{route::Route, setup::SetupStep};
 use rune::{El, TextEdit, col, edit_access, row, text_input};
 use serde_json::{Value, json};
 
@@ -29,6 +23,11 @@ use super::{
     ContentFrame,
     canonical_digest as digest,
     display_capped as capped,
+    plugin_helpers::{
+        catalog_plugin_data_raw,
+        emit_plugin_act as emit_act,
+        is_desktop_local,
+    },
 };
 use crate::state::{DesktopAction, RuneShellState};
 
@@ -47,7 +46,6 @@ pub(super) struct OAuthExternalLink {
 pub(super) struct OAuthProviderConfig {
     pub(super) plugin: &'static str,
     pub(super) step: &'static str,
-    pub(super) signin_slot: &'static str,
     pub(super) slot_dom_key: &'static str,
     pub(super) paste_input_id: &'static str,
     pub(super) paste_buffer_key: &'static str,
@@ -98,10 +96,6 @@ impl<P> OAuthTracker<P> {
     pub(super) fn waiting_attempt(&self) -> u64 {
         self.active_attempt
             .unwrap_or_else(|| self.next_attempt.saturating_add(1))
-    }
-
-    pub(super) fn active_account(&self) -> Option<&str> {
-        self.active_account.as_deref()
     }
 
     pub(super) fn accepts_callback(
@@ -177,26 +171,6 @@ impl<P: Copy + PartialEq + Eq> OAuthTracker<P> {
             }
         }
         clear
-    }
-
-    pub(super) fn sync(
-        &mut self,
-        config: &OAuthProviderConfig,
-        state: &mut RuneShellState,
-        next_placement: Option<P>,
-        is_waiting: bool,
-        waiting_digest: Option<&str>,
-        next_account: Option<String>,
-    ) {
-        if self.sync_without_clearing(
-            config,
-            next_placement,
-            is_waiting,
-            waiting_digest,
-            next_account,
-        ) {
-            clear_paste(config, state);
-        }
     }
 
     pub(super) fn on_sign_in(
@@ -359,28 +333,22 @@ impl OAuthAccountAdapter {
     }
 }
 
-pub(super) fn clear_paste(
-    config: &OAuthProviderConfig,
-    state: &mut RuneShellState,
-) {
+fn clear_paste(config: &OAuthProviderConfig, state: &mut RuneShellState) {
     state.plugin_inputs.remove(config.paste_buffer_key);
 }
 
-pub(super) fn computer_local(
+fn computer_local(
     config: &OAuthProviderConfig,
     state: &RuneShellState,
 ) -> bool {
-    (!config.checks_phone_preview || !state.phone_preview)
-        && !cfg!(any(target_os = "android", target_os = "ios"))
-        && state.client_scope.is_none()
-        && state.remote_page_connection().is_none()
+    is_desktop_local(state, config.checks_phone_preview)
         && !state
             .plugins
             .iter()
             .any(|plugin| plugin.name == config.plugin && !plugin.enabled)
 }
 
-pub(super) fn route_placement<P>(
+fn route_placement<P>(
     config: &OAuthProviderConfig,
     route: &Route,
     setup: P,
@@ -397,20 +365,12 @@ pub(super) fn route_placement<P>(
     }
 }
 
-pub(super) fn emit_plugin_act(
+fn emit_plugin_act(
     config: &OAuthProviderConfig,
     state: &mut RuneShellState,
     action: Value,
 ) {
-    state
-        .pending_workspace_events
-        .push(WorkspaceEvent::PluginAct {
-            plugin: config.plugin.to_owned(),
-            action,
-            asker: None,
-            setup_scope: None,
-            request: None,
-        });
+    emit_act(state, config.plugin, action);
 }
 
 pub(super) fn emit_cancel<P: Copy + PartialEq + Eq>(
@@ -497,13 +457,7 @@ pub(super) fn submit_callback<P: Copy + PartialEq + Eq>(
     let (active_surface, live_account) = state.with_workspace(|ws| {
         let on_surface = route_placement(config, ws.route(), (), ()).is_some();
         let live_account = if config.tracks_active_account {
-            let raw = ws
-                .synced
-                .catalog
-                .plugin_data
-                .get(config.plugin)
-                .map(|value| value.json());
-            live_active_account_key(raw)
+            live_active_account_key(catalog_plugin_data_raw(ws, config.plugin))
         } else {
             None
         };
@@ -708,7 +662,7 @@ pub(super) fn parse_waiting<P>(
     }
 }
 
-pub(super) fn contains_sensitive_material(
+fn contains_sensitive_material(
     config: &OAuthProviderConfig,
     text: &str,
 ) -> bool {
@@ -719,40 +673,30 @@ pub(super) fn contains_sensitive_material(
         .any(|token| lower.contains(token))
 }
 
-pub(super) fn sanitize_label(
+fn sanitize_field(
     config: &OAuthProviderConfig,
     raw: &str,
+    limit: usize,
+    fallback: &str,
 ) -> String {
-    let cleaned = capped(raw.trim(), 96);
+    let cleaned = capped(raw.trim(), limit);
     if cleaned.is_empty() || contains_sensitive_material(config, &cleaned) {
-        config.default_account_label.to_owned()
+        fallback.to_owned()
     } else {
         cleaned
     }
 }
 
-pub(super) fn sanitize_error(
-    config: &OAuthProviderConfig,
-    raw: &str,
-) -> String {
-    let cleaned = capped(raw.trim(), 200);
-    if cleaned.is_empty() || contains_sensitive_material(config, &cleaned) {
-        config.default_error_message.to_owned()
-    } else {
-        cleaned
-    }
+fn sanitize_label(config: &OAuthProviderConfig, raw: &str) -> String {
+    sanitize_field(config, raw, 96, config.default_account_label)
 }
 
-pub(super) fn sanitize_detail(
-    config: &OAuthProviderConfig,
-    raw: &str,
-) -> String {
-    let cleaned = capped(raw.trim(), 240);
-    if cleaned.is_empty() || contains_sensitive_material(config, &cleaned) {
-        String::new()
-    } else {
-        cleaned
-    }
+fn sanitize_error(config: &OAuthProviderConfig, raw: &str) -> String {
+    sanitize_field(config, raw, 200, config.default_error_message)
+}
+
+fn sanitize_detail(config: &OAuthProviderConfig, raw: &str) -> String {
+    sanitize_field(config, raw, 240, "")
 }
 
 pub(super) struct SimpleAccount {

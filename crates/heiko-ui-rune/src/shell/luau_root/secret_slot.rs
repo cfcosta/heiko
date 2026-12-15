@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Unified trusted native secret-entry state and slot renderer shared by
 //! `agent_keys` and `decide_settings`.
 //!

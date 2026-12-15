@@ -34,7 +34,13 @@ use serde_json::json;
 use super::{
     canonical_digest as digest,
     display_capped as display,
-    plugin_helpers::{emit_plugin_act, project_agent_name, read_overview},
+    plugin_helpers::{
+        agent_status_label as status_label,
+        agent_used_share as used_share,
+        emit_plugin_act,
+        project_agent_name,
+        read_overview,
+    },
 };
 use crate::{ShellAction, state::RuneShellState};
 
@@ -58,23 +64,6 @@ fn status_kind(status: &StatusData) -> StatusKind {
         StatusData::AtCap => StatusKind::AtCap,
         StatusData::Broken { .. } => StatusKind::Broken,
     }
-}
-
-fn status_label(status: &StatusData) -> &'static str {
-    match status {
-        StatusData::Working => "working",
-        StatusData::Waiting => "waiting",
-        StatusData::Paused => "paused",
-        StatusData::AtCap => "at its cap",
-        StatusData::Broken { .. } => "broken",
-    }
-}
-
-fn used_share(used_today: u64, cap_today: u64) -> f32 {
-    if cap_today == 0 {
-        return 1.0;
-    }
-    (used_today as f64 / cap_today as f64).min(1.0) as f32
 }
 
 fn waits_on_you(agent: &AgentData) -> usize {

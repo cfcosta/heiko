@@ -279,22 +279,28 @@ fn handle_slash_key_preview(
     handled
 }
 
+const SCOPED_FETCH_PREFIXES: &[&str] = &[
+    settings::FETCH_PREFIX,
+    setup::FETCH_PREFIX,
+    models_page::FETCH_PREFIX,
+    inbox_preview::FETCH_PREFIX,
+    inspector::FETCH_PREFIX,
+    composer_slash::FETCH_PREFIX,
+    composer_context::FETCH_PREFIX,
+    transcript_text::FETCH_PREFIX,
+    transcript_tools::FETCH_PREFIX,
+    agents_overview::FETCH_PREFIX,
+    plugin_details::FETCH_PREFIX,
+];
+
 pub(crate) fn accepts_scoped_plugin_fetch(
     state: &RuneShellState,
     plugin: &str,
     key: &str,
 ) -> bool {
-    if !key.starts_with(settings::FETCH_PREFIX)
-        && !key.starts_with(setup::FETCH_PREFIX)
-        && !key.starts_with(models_page::FETCH_PREFIX)
-        && !key.starts_with(inbox_preview::FETCH_PREFIX)
-        && !key.starts_with(inspector::FETCH_PREFIX)
-        && !key.starts_with(composer_slash::FETCH_PREFIX)
-        && !key.starts_with(composer_context::FETCH_PREFIX)
-        && !key.starts_with(transcript_text::FETCH_PREFIX)
-        && !key.starts_with(transcript_tools::FETCH_PREFIX)
-        && !key.starts_with(agents_overview::FETCH_PREFIX)
-        && !key.starts_with(plugin_details::FETCH_PREFIX)
+    if !SCOPED_FETCH_PREFIXES
+        .iter()
+        .any(|prefix| key.starts_with(prefix))
     {
         return true;
     }

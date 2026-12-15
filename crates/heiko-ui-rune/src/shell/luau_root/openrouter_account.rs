@@ -43,7 +43,6 @@ pub(super) const PASTE_INPUT_ID: &str = "openrouter-paste";
 const CONFIG: OAuthProviderConfig = OAuthProviderConfig {
     plugin: PLUGIN,
     step: STEP,
-    signin_slot: SIGNIN_SLOT,
     slot_dom_key: "openrouter-signin-slot",
     paste_input_id: PASTE_INPUT_ID,
     paste_buffer_key: "openrouter-signin/paste",

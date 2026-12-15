@@ -56,6 +56,7 @@ use super::{
         local_ui_remove,
         local_ui_set_raw,
         local_ui_str,
+        short_change_id,
     },
 };
 use crate::state::RuneShellState;
@@ -168,10 +169,6 @@ pub(super) struct VcsLanded {
     pub(super) view: View,
     diffs: BTreeMap<(String, String, String), DiffContent>,
     inline_diff_keys: BTreeSet<(String, String, String)>,
-}
-
-fn short_change_id(id: &str) -> String {
-    id.chars().take(8).collect()
 }
 
 fn first_description_line(text: &str) -> String {

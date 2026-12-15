@@ -44,7 +44,6 @@ pub(super) const PASTE_INPUT_ID: &str = "google-paste";
 const CONFIG: OAuthProviderConfig = OAuthProviderConfig {
     plugin: PLUGIN,
     step: STEP,
-    signin_slot: SIGNIN_SLOT,
     slot_dom_key: "google-signin-slot",
     paste_input_id: PASTE_INPUT_ID,
     paste_buffer_key: "google-signin/paste",

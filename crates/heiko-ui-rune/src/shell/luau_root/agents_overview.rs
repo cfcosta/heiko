@@ -23,7 +23,6 @@ use heiko_ui_plugin::{
         OverviewData,
         PLUGIN,
         StatusData,
-        TriggerKindData,
     },
 };
 use heiko_ui_state::{
@@ -38,7 +37,16 @@ use super::{
     ContentFrame,
     canonical_digest as digest,
     display_capped as display,
-    plugin_helpers::{emit_plugin_act, read_overview as read_overview_opt},
+    plugin_helpers::{
+        agent_status_label as status_label,
+        agent_trigger_kind_label as trigger_kind_label,
+        agent_trigger_label as trigger_label,
+        agent_used_share,
+        emit_plugin_act,
+        find_agent_project,
+        merged_plugin_ui,
+        read_overview as read_overview_opt,
+    },
     scoped_plugin::{Mounted, Scope},
 };
 use crate::{RuneShellState, plugins};
@@ -73,16 +81,6 @@ fn status_kind(status: &StatusData) -> StatusKind {
     }
 }
 
-fn status_label(status: &StatusData) -> &'static str {
-    match status {
-        StatusData::Working => "working",
-        StatusData::Waiting => "waiting",
-        StatusData::Paused => "paused",
-        StatusData::AtCap => "at its cap",
-        StatusData::Broken { .. } => "broken",
-    }
-}
-
 fn events_label(count: usize) -> String {
     match count {
         0 => "no events".to_owned(),
@@ -97,10 +95,7 @@ fn waits_on_you(agent: &AgentData) -> usize {
 }
 
 fn used_share(agent: &AgentData) -> f32 {
-    if agent.cap_today == 0 {
-        return 1.0;
-    }
-    (agent.used_today as f64 / agent.cap_today as f64).min(1.0) as f32
+    agent_used_share(agent.used_today, agent.cap_today)
 }
 
 fn next_wake(agent: &AgentData) -> Option<i64> {
@@ -110,65 +105,6 @@ fn next_wake(agent: &AgentData) -> Option<i64> {
         .filter_map(|trigger| trigger.next)
         .chain(agent.scheduled.iter().map(|scheduled| scheduled.next))
         .min()
-}
-
-fn trigger_kind_label(kind: &TriggerKindData) -> &'static str {
-    match kind {
-        TriggerKindData::Schedule { .. } => "schedule",
-        TriggerKindData::Command { .. } => "command",
-        TriggerKindData::Poll { .. } => "poll",
-        TriggerKindData::Stream { .. } => "stream",
-        TriggerKindData::Mcp { .. } => "mcp",
-        TriggerKindData::Message => "message",
-    }
-}
-
-fn trigger_label(kind: &TriggerKindData) -> String {
-    match kind {
-        TriggerKindData::Schedule { every, at, days } => {
-            let when = match (every, at) {
-                (Some(every), _) => format!("every {every}"),
-                (None, Some(at)) => at.clone(),
-                (None, None) => "on a schedule".to_owned(),
-            };
-            if days.is_empty() {
-                when
-            } else {
-                format!("{when} {}", days.join(" "))
-            }
-        }
-        TriggerKindData::Command { command, hint } => match hint {
-            Some(hint) if !hint.is_empty() => format!("/{command} {hint}"),
-            _ => format!("/{command}"),
-        },
-        TriggerKindData::Poll { source, every } => {
-            format!("{source} every {every}")
-        }
-        TriggerKindData::Stream { url } => url.clone(),
-        TriggerKindData::Mcp { server, uri } => format!("{server} {uri}"),
-        TriggerKindData::Message => "messages from agents".to_owned(),
-    }
-}
-
-fn find_agent_project(
-    workspace: &HeadlessWorkspace,
-    agent_name: &str,
-) -> Option<String> {
-    workspace
-        .synced
-        .catalog
-        .projects
-        .iter()
-        .find(|project| {
-            !project.hidden
-                && project
-                    .plugins
-                    .get(PLUGIN)
-                    .and_then(|value| value.json().get("agent"))
-                    .and_then(Value::as_str)
-                    == Some(agent_name)
-        })
-        .map(|project| project.id.as_str().to_owned())
 }
 
 fn live_chat_run(
@@ -470,10 +406,7 @@ impl NeedsYou {
         let waits: usize =
             waiting.iter().map(|agent| waits_on_you(agent)).sum();
         let compact = state.is_compact();
-        let mut ui_snapshot = workspace.synced.ui_state.of(PLUGIN).clone();
-        if let Some(local) = state.local_plugin_ui.get(PLUGIN) {
-            ui_snapshot.extend(local.clone());
-        }
+        let ui_snapshot = merged_plugin_ui(state, workspace, PLUGIN);
         let draft = |key: &str| {
             ui_snapshot
                 .get(key)

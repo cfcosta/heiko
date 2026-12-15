@@ -27,10 +27,7 @@ use heiko_ui_plugin::{
     tree::draft_key,
     wire_dto::agents::{OverviewData, PLUGIN, StatusData},
 };
-use heiko_ui_state::{
-    route::Route,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
-};
+use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
 use rune::{El, TextEdit, edit_access, text_input};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -39,6 +36,7 @@ use super::{
     canonical_digest as digest,
     display_capped as display,
     plugin_helpers::{
+        emit_plugin_act_with_request,
         local_ui_get_or_default,
         local_ui_get_raw,
         local_ui_remove,
@@ -440,15 +438,7 @@ fn dispatch_notice_action(
             error: None,
         },
     );
-    state
-        .pending_workspace_events
-        .push(WorkspaceEvent::PluginAct {
-            plugin: PLUGIN.to_owned(),
-            action,
-            asker: None,
-            setup_scope: None,
-            request: Some(request),
-        });
+    emit_plugin_act_with_request(state, PLUGIN, action, Some(request));
 }
 
 #[derive(PartialEq)]

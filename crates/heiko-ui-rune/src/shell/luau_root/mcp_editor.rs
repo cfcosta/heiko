@@ -26,10 +26,7 @@ use heiko_ui_client::{
     },
 };
 use heiko_ui_kit_rune::theme::Theme;
-use heiko_ui_state::{
-    route::Route,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
-};
+use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
 use rune::El;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -39,10 +36,12 @@ use super::{
     plugin_helpers::{
         PluginInputBoxSpec,
         draw_plugin_input_box,
+        emit_plugin_act_with_request,
         local_ui_get_or_default,
         local_ui_set,
         plugin_input_set,
         plugin_input_text,
+        plugin_scope_denied,
     },
 };
 use crate::{RuneShellState, plugins::plugin_input_key};
@@ -176,10 +175,10 @@ fn management_available(state: &RuneShellState) -> bool {
         && state.remote_page_connection().is_none()
 }
 
-fn route_scope(
+pub(super) fn mcp_route_project(
     state: &RuneShellState,
     workspace: &HeadlessWorkspace,
-) -> Option<Scope> {
+) -> Option<Option<String>> {
     let Route::Plugin {
         plugin,
         page,
@@ -195,35 +194,35 @@ fn route_scope(
     {
         return None;
     }
-    let scope = params
-        .get("project")
-        .filter(|project| !project.is_empty())
-        .map_or(Scope::Global, |project| Scope::Project {
-            project: project.clone(),
-        });
-    Some(scope)
+    Some(
+        params
+            .get("project")
+            .filter(|project| !project.is_empty())
+            .cloned(),
+    )
 }
 
-fn scope_plugin_data<'a>(
+fn route_scope(
+    state: &RuneShellState,
+    workspace: &HeadlessWorkspace,
+) -> Option<Scope> {
+    mcp_route_project(state, workspace).map(|project| {
+        project.map_or(Scope::Global, |project| Scope::Project { project })
+    })
+}
+
+pub(super) fn mcp_scoped_plugin_data<'a>(
     state: &RuneShellState,
     workspace: &'a HeadlessWorkspace,
-    scope: &Scope,
+    project: Option<&str>,
 ) -> Option<&'a Value> {
-    let connection = state.remote_page_connection();
-    if state
-        .plugins
-        .iter()
-        .any(|plugin| plugin.name == PLUGIN && !plugin.enabled)
-        || (connection.is_some()
-            && (state.client_scope.is_none()
-                || state.client_scope.as_ref() != workspace.client_peer()))
-    {
+    if plugin_scope_denied(state, workspace, PLUGIN) {
         return None;
     }
     let catalog = &workspace.synced.catalog;
-    match scope {
-        Scope::Global => catalog.plugin_data.get(PLUGIN).map(|v| v.json()),
-        Scope::Project { project } => {
+    match project {
+        None => catalog.plugin_data.get(PLUGIN).map(|v| v.json()),
+        Some(project) => {
             let active = workspace.active_project_id();
             let row = catalog
                 .listed_projects()
@@ -237,6 +236,18 @@ fn scope_plugin_data<'a>(
             row.plugins.get(PLUGIN).map(|v| v.json())
         }
     }
+}
+
+fn scope_plugin_data<'a>(
+    state: &RuneShellState,
+    workspace: &'a HeadlessWorkspace,
+    scope: &Scope,
+) -> Option<&'a Value> {
+    let project = match scope {
+        Scope::Global => None,
+        Scope::Project { project } => Some(project.as_str()),
+    };
+    mcp_scoped_plugin_data(state, workspace, project)
 }
 
 fn editable_servers_from(data: Option<&Value>) -> Vec<String> {
@@ -719,19 +730,16 @@ fn submit_save(
                 abandoned: false,
                 acked: false,
             });
-            state
-                .pending_workspace_events
-                .push(WorkspaceEvent::PluginAct {
-                    plugin: PLUGIN.to_owned(),
-                    action: json!({
-                        "act": act_kind,
-                        "name": name,
-                        "entry": entry,
-                    }),
-                    asker: None,
-                    setup_scope: None,
-                    request: Some(request_id),
-                });
+            emit_plugin_act_with_request(
+                state,
+                PLUGIN,
+                json!({
+                    "act": act_kind,
+                    "name": name,
+                    "entry": entry,
+                }),
+                Some(request_id),
+            );
         }
         Err(message) => scoped.set_invalid(message),
     }

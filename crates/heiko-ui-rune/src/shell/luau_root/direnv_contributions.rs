@@ -46,7 +46,7 @@ use heiko_ui_plugin::wire_dto::direnv::{
 use heiko_ui_state::{
     route::Route,
     view::RunView,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::headless::HeadlessWorkspace,
 };
 use rune::{El, col, row, text};
 use serde::{Deserialize, Serialize};
@@ -57,6 +57,7 @@ use super::{
     display_capped as display,
     plugin_helpers::{
         catalog_settings_or_default,
+        emit_plugin_act_with_request,
         local_ui_get,
         local_ui_remove,
         local_ui_set,
@@ -147,15 +148,12 @@ fn is_already_decided(
 }
 
 fn emit_direnv_act(state: &mut RuneShellState, action: Value) {
-    state
-        .pending_workspace_events
-        .push(WorkspaceEvent::PluginAct {
-            plugin: PLUGIN.to_owned(),
-            action,
-            asker: None,
-            setup_scope: None,
-            request: Some(OperationId::new().to_string()),
-        });
+    emit_plugin_act_with_request(
+        state,
+        PLUGIN,
+        action,
+        Some(OperationId::new().to_string()),
+    );
 }
 
 #[derive(PartialEq)]

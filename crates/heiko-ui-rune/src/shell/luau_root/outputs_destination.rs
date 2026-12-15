@@ -2,7 +2,7 @@
 //! completion tracking for Outputs save destination & phone offline behavior
 //! (issue #308).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use heiko_ui_client::{
     operation::OperationId,
@@ -16,15 +16,15 @@ use heiko_ui_client::{
         SaveRowStatus,
         View,
         destination_label,
-        output_key,
         safe_saved_label,
     },
+    outputs_read::{OutputRow, SavedStatus, SortOrder},
 };
 use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
     theme::Theme,
 };
-use heiko_ui_state::workspace::{WorkspaceEvent, headless::HeadlessWorkspace};
+use heiko_ui_state::workspace::headless::HeadlessWorkspace;
 use rune::El;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -32,8 +32,18 @@ use serde_json::Value;
 use super::{
     canonical_digest as digest,
     display_capped as display,
-    outputs_read::{is_outputs_route, route_project_param},
-    plugin_helpers::{local_ui_get_or_default, local_ui_set},
+    outputs_read::{
+        collect_active_outputs,
+        is_outputs_route,
+        route_project_param,
+        sort_rows,
+    },
+    plugin_helpers::{
+        emit_plugin_act_with_request,
+        local_ui_get_or_default,
+        local_ui_set,
+        plugin_scope_denied,
+    },
 };
 use crate::{RuneShellState, state::ShellLayout};
 
@@ -93,64 +103,6 @@ fn write_tracker(state: &mut RuneShellState, tracker: &Tracker) {
     local_ui_set(state, UI_NAMESPACE, TRACKER_KEY, tracker);
 }
 
-#[derive(Clone, Debug)]
-struct RawOutputRow {
-    key: String,
-    run: String,
-    path: String,
-    version: u32,
-    handed_at: i64,
-    saved_label: Option<String>,
-}
-
-fn parse_raw_row(
-    raw: &Value,
-    fallback_run: Option<&str>,
-) -> Option<RawOutputRow> {
-    let run = raw["run"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .or(fallback_run)?;
-    let path_raw = raw["path"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())?;
-    let path = display(path_raw, 256);
-    if path.is_empty() {
-        return None;
-    }
-    let version = raw["version"]
-        .as_u64()
-        .and_then(|v| u32::try_from(v).ok())
-        .unwrap_or(1)
-        .max(1);
-    let handed_at = raw["at"]
-        .as_i64()
-        .or_else(|| raw["handed_at"].as_i64())
-        .unwrap_or(0);
-    let saved_label = raw["saved"].as_str().and_then(safe_saved_label);
-    Some(RawOutputRow {
-        key: output_key(run, &path),
-        run: run.to_owned(),
-        path,
-        version,
-        handed_at,
-        saved_label,
-    })
-}
-
-fn insert_latest(rows: &mut BTreeMap<String, RawOutputRow>, row: RawOutputRow) {
-    match rows.get(&row.key) {
-        Some(existing)
-            if (existing.version, existing.handed_at)
-                > (row.version, row.handed_at) => {}
-        _ => {
-            rows.insert(row.key.clone(), row);
-        }
-    }
-}
-
 fn resolve_host_identity(
     state: &RuneShellState,
     workspace: &HeadlessWorkspace,
@@ -199,56 +151,9 @@ fn resolve_host_identity(
 fn collect_active_rows(
     workspace: &HeadlessWorkspace,
     plugin_meta: Option<&Value>,
-) -> Vec<RawOutputRow> {
-    let foreign_runs: BTreeSet<&str> = workspace
-        .synced
-        .runs
-        .iter()
-        .filter(|run| !workspace.run_in_active_project(run))
-        .map(|run| run.id.0.as_ref())
-        .collect();
-
-    let mut deduped: BTreeMap<String, RawOutputRow> = BTreeMap::new();
-
-    if let Some(list) = plugin_meta.and_then(|json| json["outputs"].as_array())
-    {
-        for entry in list {
-            if let Some(row) = parse_raw_row(entry, None)
-                && !foreign_runs.contains(row.run.as_str())
-            {
-                insert_latest(&mut deduped, row);
-            }
-        }
-    }
-
-    for run in workspace
-        .synced
-        .runs
-        .iter()
-        .filter(|run| workspace.run_in_active_project(run))
-    {
-        let Some(plugin_state) = run.plugin_states.get(PLUGIN) else {
-            continue;
-        };
-        let Some(list) = plugin_state.json()["outputs"].as_array() else {
-            continue;
-        };
-        for entry in list {
-            if let Some(row) = parse_raw_row(entry, Some(run.id.0.as_ref()))
-                && !foreign_runs.contains(row.run.as_str())
-            {
-                insert_latest(&mut deduped, row);
-            }
-        }
-    }
-
-    let mut rows: Vec<RawOutputRow> = deduped.into_values().collect();
-    rows.sort_by(|a, b| {
-        b.handed_at
-            .cmp(&a.handed_at)
-            .then_with(|| a.path.cmp(&b.path))
-            .then_with(|| a.run.cmp(&b.run))
-    });
+) -> Vec<OutputRow> {
+    let mut rows = collect_active_outputs(workspace, plugin_meta);
+    sort_rows(&mut rows, SortOrder::NewestFirst);
     rows.truncate(MAX_ROWS);
     rows
 }
@@ -333,26 +238,23 @@ fn confirm_save_if_current(state: &mut RuneShellState, expected: &SaveTarget) {
 
     // Emit exactly ONE version- and host-pinned save action via #307 binding.
     // Zero local filesystem writes on phone; zero offline queueing.
-    state
-        .pending_workspace_events
-        .push(WorkspaceEvent::PluginAct {
-            plugin: PLUGIN.to_owned(),
-            action: serde_json::json!({
-                "action": "save",
-                "args": {
-                    "run": expected.run,
-                    "path": expected.path,
-                    "version": expected.version,
-                    "host_id": expected.host_id,
-                    "host": expected.host_label,
-                    "operation_id": expected.operation_id,
-                    "destination": expected.destination_label,
-                }
-            }),
-            asker: None,
-            setup_scope: None,
-            request: Some(expected.operation_id.clone()),
-        });
+    emit_plugin_act_with_request(
+        state,
+        PLUGIN,
+        serde_json::json!({
+            "action": "save",
+            "args": {
+                "run": expected.run,
+                "path": expected.path,
+                "version": expected.version,
+                "host_id": expected.host_id,
+                "host": expected.host_label,
+                "operation_id": expected.operation_id,
+                "destination": expected.destination_label,
+            }
+        }),
+        Some(expected.operation_id.clone()),
+    );
 }
 
 /// Correlates `HostUpdate::PluginActionFinished` for `heiko-outputs` against
@@ -484,13 +386,7 @@ impl OutputsDestination {
         let dest_label = destination_label(&host_label);
 
         let remote_conn = state.remote_page_connection();
-        let plugin_disabled = state
-            .plugins
-            .iter()
-            .any(|plugin| plugin.name == PLUGIN && !plugin.enabled);
-        let scope_revoked = remote_conn.is_some()
-            && (state.client_scope.is_none()
-                || state.client_scope.as_ref() != workspace.client_peer());
+        let scope_denied = plugin_scope_denied(state, workspace, PLUGIN);
         let file_grant_revoked = plugin_meta.is_some_and(|json| {
             json["file_grant"].as_bool() == Some(false)
                 || json["downloads_grant"].as_bool() == Some(false)
@@ -504,10 +400,7 @@ impl OutputsDestination {
                 || json["stale"].as_bool() == Some(true)
         });
 
-        let connection = if plugin_disabled
-            || scope_revoked
-            || project_denied
-            || file_grant_revoked
+        let connection = if scope_denied || project_denied || file_grant_revoked
         {
             Connection::Denied
         } else if remote_conn == Some(false) || plugin_offline {
@@ -516,7 +409,7 @@ impl OutputsDestination {
             Connection::Connected
         };
 
-        let raw_rows = if project_denied || scope_revoked || plugin_disabled {
+        let raw_rows = if project_denied || scope_denied {
             Vec::new()
         } else {
             collect_active_rows(workspace, plugin_meta)
@@ -541,7 +434,7 @@ impl OutputsDestination {
                 }
             } else if let Some(outcome) = local_outcome {
                 outcome
-            } else if let Some(label) = raw.saved_label {
+            } else if let SavedStatus::Saved { label } = raw.saved {
                 SaveRowStatus::Saved {
                     label,
                     host_label: host_label.clone(),

@@ -20,7 +20,11 @@ use heiko_ui_client::outputs_read::{
 use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
 use serde_json::Value;
 
-use super::{canonical_digest as digest, display_capped as display};
+use super::{
+    canonical_digest as digest,
+    display_capped as display,
+    plugin_helpers::plugin_scope_denied,
+};
 use crate::state::RuneShellState;
 
 const PLUGIN: &str = "heiko-outputs";
@@ -142,7 +146,7 @@ fn insert_latest(rows: &mut BTreeMap<String, OutputRow>, row: OutputRow) {
     }
 }
 
-fn sort_rows(rows: &mut [OutputRow], sort: SortOrder) {
+pub(super) fn sort_rows(rows: &mut [OutputRow], sort: SortOrder) {
     match sort {
         SortOrder::NewestFirst => rows.sort_by(|a, b| {
             b.handed_at
@@ -164,6 +168,55 @@ fn sort_rows(rows: &mut [OutputRow], sort: SortOrder) {
                 .then_with(|| a.run.cmp(&b.run))
         }),
     }
+}
+
+pub(super) fn collect_active_outputs(
+    workspace: &HeadlessWorkspace,
+    plugin_meta: Option<&Value>,
+) -> Vec<OutputRow> {
+    let foreign_runs: BTreeSet<&str> = workspace
+        .synced
+        .runs
+        .iter()
+        .filter(|run| !workspace.run_in_active_project(run))
+        .map(|run| run.id.0.as_ref())
+        .collect();
+
+    let mut deduped: BTreeMap<String, OutputRow> = BTreeMap::new();
+
+    if let Some(list) = plugin_meta.and_then(|json| json["outputs"].as_array())
+    {
+        for entry in list {
+            if let Some(row) = parse_output_row(entry, None)
+                && !foreign_runs.contains(row.run.as_str())
+            {
+                insert_latest(&mut deduped, row);
+            }
+        }
+    }
+
+    for run in workspace
+        .synced
+        .runs
+        .iter()
+        .filter(|run| workspace.run_in_active_project(run))
+    {
+        let Some(plugin_state) = run.plugin_states.get(PLUGIN) else {
+            continue;
+        };
+        let Some(list) = plugin_state.json()["outputs"].as_array() else {
+            continue;
+        };
+        for entry in list {
+            if let Some(row) = parse_output_row(entry, Some(run.id.0.as_ref()))
+                && !foreign_runs.contains(row.run.as_str())
+            {
+                insert_latest(&mut deduped, row);
+            }
+        }
+    }
+
+    deduped.into_values().collect()
 }
 
 impl OutputsRead {
@@ -212,15 +265,7 @@ impl OutputsRead {
         let requested_selected =
             scoped_state.and_then(|st| st.selected_key.as_deref());
 
-        let connection = state.remote_page_connection();
-        let plugin_disabled = state
-            .plugins
-            .iter()
-            .any(|plugin| plugin.name == PLUGIN && !plugin.enabled);
-        let scope_revoked = connection.is_some()
-            && (state.client_scope.is_none()
-                || state.client_scope.as_ref() != workspace.client_peer());
-        if plugin_disabled || scope_revoked {
+        if plugin_scope_denied(state, workspace, PLUGIN) {
             return Some(Self::status_view(
                 project,
                 Phase::Denied,
@@ -260,7 +305,7 @@ impl OutputsRead {
             ));
         };
 
-        let offline = connection == Some(false);
+        let offline = state.remote_page_connection() == Some(false);
         let plugin_meta = project_row.plugins.get(PLUGIN).map(|v| v.json());
         if !offline
             && plugin_meta
@@ -275,51 +320,7 @@ impl OutputsRead {
             ));
         }
 
-        let foreign_runs: BTreeSet<&str> = workspace
-            .synced
-            .runs
-            .iter()
-            .filter(|run| !workspace.run_in_active_project(run))
-            .map(|run| run.id.0.as_ref())
-            .collect();
-
-        let mut deduped: BTreeMap<String, OutputRow> = BTreeMap::new();
-
-        if let Some(list) =
-            plugin_meta.and_then(|json| json["outputs"].as_array())
-        {
-            for entry in list {
-                if let Some(row) = parse_output_row(entry, None)
-                    && !foreign_runs.contains(row.run.as_str())
-                {
-                    insert_latest(&mut deduped, row);
-                }
-            }
-        }
-
-        for run in workspace
-            .synced
-            .runs
-            .iter()
-            .filter(|run| workspace.run_in_active_project(run))
-        {
-            let Some(plugin_state) = run.plugin_states.get(PLUGIN) else {
-                continue;
-            };
-            let Some(list) = plugin_state.json()["outputs"].as_array() else {
-                continue;
-            };
-            for entry in list {
-                if let Some(row) =
-                    parse_output_row(entry, Some(run.id.0.as_ref()))
-                    && !foreign_runs.contains(row.run.as_str())
-                {
-                    insert_latest(&mut deduped, row);
-                }
-            }
-        }
-
-        let mut all_rows: Vec<OutputRow> = deduped.into_values().collect();
+        let mut all_rows = collect_active_outputs(workspace, plugin_meta);
         sort_rows(&mut all_rows, sort);
         all_rows.truncate(MAX_OUTPUTS);
 

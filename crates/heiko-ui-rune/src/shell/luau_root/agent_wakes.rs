@@ -30,17 +30,18 @@ use heiko_ui_plugin::wire_dto::agents::{
     TriggerKindData,
     WhenData,
 };
-use heiko_ui_state::{
-    route::Route,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
-};
+use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::{
     canonical_digest as digest,
     display_capped as display,
     plugin_helpers::{
+        agent_trigger_kind_label as trigger_kind_label,
+        agent_trigger_label as trigger_label,
+        emit_plugin_act_with_request,
+        find_agent_project,
         local_ui_get,
         local_ui_remove,
         local_ui_set,
@@ -137,27 +138,6 @@ fn remove_pending_item(state: &mut RuneShellState, agent: &str, name: &str) {
     local_ui_remove(state, WAKES_UI_NAMESPACE, &pending_item_key(agent, name));
 }
 
-fn find_agent_project(
-    workspace: &HeadlessWorkspace,
-    agent_name: &str,
-) -> Option<String> {
-    workspace
-        .synced
-        .catalog
-        .projects
-        .iter()
-        .find(|project| {
-            !project.hidden
-                && project
-                    .plugins
-                    .get(PLUGIN)
-                    .and_then(|value| value.json().get("agent"))
-                    .and_then(Value::as_str)
-                    == Some(agent_name)
-        })
-        .map(|project| project.id.as_str().to_owned())
-}
-
 fn active_placement(
     workspace: &HeadlessWorkspace,
     overview: &OverviewData,
@@ -220,44 +200,6 @@ fn active_placement(
                 })
         }
         _ => None,
-    }
-}
-
-fn trigger_kind_label(kind: &TriggerKindData) -> &'static str {
-    match kind {
-        TriggerKindData::Schedule { .. } => "schedule",
-        TriggerKindData::Command { .. } => "command",
-        TriggerKindData::Poll { .. } => "poll",
-        TriggerKindData::Stream { .. } => "stream",
-        TriggerKindData::Mcp { .. } => "mcp",
-        TriggerKindData::Message => "message",
-    }
-}
-
-fn trigger_label(kind: &TriggerKindData) -> String {
-    match kind {
-        TriggerKindData::Schedule { every, at, days } => {
-            let when = match (every, at) {
-                (Some(every), _) => format!("every {every}"),
-                (None, Some(at)) => at.clone(),
-                (None, None) => "on a schedule".to_owned(),
-            };
-            if days.is_empty() {
-                when
-            } else {
-                format!("{when} {}", days.join(" "))
-            }
-        }
-        TriggerKindData::Command { command, hint } => match hint {
-            Some(hint) if !hint.is_empty() => format!("/{command} {hint}"),
-            _ => format!("/{command}"),
-        },
-        TriggerKindData::Poll { source, every } => {
-            format!("{source} every {every}")
-        }
-        TriggerKindData::Stream { url } => url.clone(),
-        TriggerKindData::Mcp { server, uri } => format!("{server} {uri}"),
-        TriggerKindData::Message => "messages from agents".to_owned(),
     }
 }
 
@@ -585,18 +527,15 @@ impl AgentWakes {
                         pending_request: request.clone(),
                     },
                 );
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::PluginAct {
-                        plugin: PLUGIN.to_owned(),
-                        action: json!({
-                            "act": "unschedule",
-                            "agent": row.agent,
-                            "name": row.name,
-                        }),
-                        asker: None,
-                        setup_scope: None,
-                        request: Some(request),
-                    },
+                emit_plugin_act_with_request(
+                    state,
+                    PLUGIN,
+                    json!({
+                        "act": "unschedule",
+                        "agent": row.agent,
+                        "name": row.name,
+                    }),
+                    Some(request),
                 );
             }
         }

@@ -16,17 +16,17 @@ use heiko_ui_client::{
     },
 };
 use heiko_ui_plugin::wire_dto::mcp::McpServerRow;
-use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
+use heiko_ui_state::workspace::headless::HeadlessWorkspace;
 use serde_json::{Value, json};
 
 use super::{
     canonical_digest as digest,
+    mcp_editor::{mcp_route_project, mcp_scoped_plugin_data},
     plugin_helpers::{emit_plugin_act, local_ui_get, local_ui_set},
 };
 use crate::state::RuneShellState;
 
 const PLUGIN: &str = "heiko-mcp";
-const PAGE: &str = "servers";
 const PENDING_REMOVAL_KEY: &str = "client-mcp-actions-removing";
 
 #[derive(PartialEq)]
@@ -41,12 +41,6 @@ fn transient_key(scope: &Scope) -> String {
             format!("{PENDING_REMOVAL_KEY}.project.{project}")
         }
     }
-}
-
-fn management_available(state: &RuneShellState) -> bool {
-    !state.phone_preview
-        && !cfg!(any(target_os = "android", target_os = "ios"))
-        && state.remote_page_connection().is_none()
 }
 
 fn row_capabilities(
@@ -136,29 +130,14 @@ impl McpActions {
         state: &RuneShellState,
         workspace: &HeadlessWorkspace,
     ) -> Option<Self> {
-        let Route::Plugin {
-            plugin,
-            page,
-            params,
-        } = workspace.route()
-        else {
-            return None;
-        };
-        if plugin != PLUGIN
-            || page != PAGE
-            || (management_available(state)
-                && params.get("manage").is_some_and(|value| value == "true"))
-        {
-            return None;
-        }
-        let scope = params
-            .get("project")
-            .filter(|project| !project.is_empty())
-            .map_or(Scope::Global, |project| Scope::Project {
-                project: project.clone(),
-            });
-        let connection = state.remote_page_connection();
-        let offline = connection == Some(false);
+        let project = mcp_route_project(state, workspace)?;
+        let scope =
+            project
+                .as_ref()
+                .map_or(Scope::Global, |project| Scope::Project {
+                    project: project.clone(),
+                });
+        let offline = state.remote_page_connection() == Some(false);
 
         let empty_view = || {
             let revision =
@@ -174,43 +153,15 @@ impl McpActions {
             }
         };
 
-        if state
-            .plugins
-            .iter()
-            .any(|plugin| plugin.name == PLUGIN && !plugin.enabled)
-            || (connection.is_some()
-                && (state.client_scope.is_none()
-                    || state.client_scope.as_ref() != workspace.client_peer()))
-        {
-            return Some(empty_view());
-        }
-
-        let catalog = &workspace.synced.catalog;
-        let raw = match &scope {
-            Scope::Global => catalog.plugin_data.get(PLUGIN),
-            Scope::Project { project } => {
-                let active = workspace.active_project_id();
-                let row = catalog
-                    .listed_projects()
-                    .find(|row| row.id.as_str() == project);
-                let Some(row) = row.filter(|_| {
-                    active
-                        .as_ref()
-                        .is_some_and(|active| active.as_str() == project)
-                }) else {
-                    return Some(empty_view());
-                };
-                row.plugins.get(PLUGIN)
-            }
-        };
-        let Some(raw) = raw else {
+        let Some(raw) =
+            mcp_scoped_plugin_data(state, workspace, project.as_deref())
+        else {
             return Some(empty_view());
         };
-        let Some(servers) = raw.json()["servers"].as_array() else {
+        let Some(servers) = raw["servers"].as_array() else {
             return Some(empty_view());
         };
-        let pending_count =
-            raw.json()["pending"].as_array().map_or(0, Vec::len);
+        let pending_count = raw["pending"].as_array().map_or(0, Vec::len);
         if servers.len().saturating_add(pending_count) > MAX_SERVERS {
             return Some(empty_view());
         }

@@ -505,41 +505,57 @@ pub(super) fn draw(
     }
 }
 
+struct ExtractedTicket {
+    agent: String,
+    kind: KeyEntryMode,
+    name_field_key: String,
+    value_field_key: String,
+    status_revision: String,
+}
+
+fn extract_matching_ticket(
+    state: &mut RuneShellState,
+    entry_state: &Arc<Mutex<KeyEntryState>>,
+    ticket: MountId,
+) -> Option<ExtractedTicket> {
+    let mut guard = entry_state.lock().expect("agent keys entry state");
+    let extracted = {
+        let session = guard.inner.session()?;
+        if session.ticket != ticket {
+            return None;
+        }
+        if !session.scope.matches(state) {
+            None
+        } else {
+            Some(ExtractedTicket {
+                agent: session.scope.agent.clone(),
+                kind: session.mode.kind.clone(),
+                name_field_key: session.field_keys[0].clone(),
+                value_field_key: session.field_keys[1].clone(),
+                status_revision: session.scope.status_revision.clone(),
+            })
+        }
+    };
+    if extracted.is_none() {
+        guard.clear(state);
+    }
+    extracted
+}
+
 fn confirm_set(
     state: &mut RuneShellState,
     entry_state: &Arc<Mutex<KeyEntryState>>,
     ticket: MountId,
 ) {
-    let (agent, fixed_name, name_field_key, value_field_key, status_revision) = {
-        let mut guard = entry_state.lock().expect("agent keys entry state");
-        let extracted = {
-            let Some(session) = guard.inner.session() else {
-                return;
-            };
-            if session.ticket != ticket {
-                return;
-            }
-            if !session.scope.matches(state) {
-                None
-            } else {
-                let KeyEntryMode::Set { fixed_name } = &session.mode.kind
-                else {
-                    return;
-                };
-                Some((
-                    session.scope.agent.clone(),
-                    fixed_name.clone(),
-                    session.field_keys[0].clone(),
-                    session.field_keys[1].clone(),
-                    session.scope.status_revision.clone(),
-                ))
-            }
-        };
-        let Some(extracted) = extracted else {
-            guard.clear(state);
-            return;
-        };
-        extracted
+    let Some(ExtractedTicket {
+        agent,
+        kind: KeyEntryMode::Set { fixed_name },
+        name_field_key,
+        value_field_key,
+        status_revision,
+    }) = extract_matching_ticket(state, entry_state, ticket)
+    else {
+        return;
     };
 
     let raw_value = take_and_wipe_input(state, &value_field_key);
@@ -605,36 +621,15 @@ fn confirm_remove(
     entry_state: &Arc<Mutex<KeyEntryState>>,
     ticket: MountId,
 ) {
-    let (agent, name, name_field_key, value_field_key, status_revision) = {
-        let mut guard = entry_state.lock().expect("agent keys entry state");
-        let extracted = {
-            let Some(session) = guard.inner.session() else {
-                return;
-            };
-            if session.ticket != ticket {
-                return;
-            }
-            if !session.scope.matches(state) {
-                None
-            } else {
-                let KeyEntryMode::ConfirmRemove { name } = &session.mode.kind
-                else {
-                    return;
-                };
-                Some((
-                    session.scope.agent.clone(),
-                    name.clone(),
-                    session.field_keys[0].clone(),
-                    session.field_keys[1].clone(),
-                    session.scope.status_revision.clone(),
-                ))
-            }
-        };
-        let Some(extracted) = extracted else {
-            guard.clear(state);
-            return;
-        };
-        extracted
+    let Some(ExtractedTicket {
+        agent,
+        kind: KeyEntryMode::ConfirmRemove { name },
+        name_field_key,
+        value_field_key,
+        status_revision,
+    }) = extract_matching_ticket(state, entry_state, ticket)
+    else {
+        return;
     };
 
     wipe_input(state, &name_field_key);

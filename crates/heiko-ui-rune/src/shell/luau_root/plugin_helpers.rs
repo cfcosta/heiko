@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Shared state, UI, input, catalog, scoped-plugin, and workspace helpers for
 //! `luau_root/*.rs` host adapters.
 
@@ -11,7 +9,10 @@ use std::{
 use heiko_agent::tool::RunId;
 use heiko_ui_data::diff::ChangeKind as DataChangeKind;
 use heiko_ui_kit_rune::theme::{Theme, Type, radius, size, sp, text_style};
-use heiko_ui_plugin::tree::Node;
+use heiko_ui_plugin::{
+    tree::Node,
+    wire_dto::agents::{StatusData, TriggerKindData},
+};
 use heiko_ui_state::{
     models::{ModelChoice, Speed},
     plugins::Origin,
@@ -141,14 +142,6 @@ pub(super) fn plugin_input_set(
         TextEdit::new(value)
     };
     state.plugin_inputs.insert(key.into(), edit);
-}
-
-pub(super) fn plugin_input_wipe(state: &mut RuneShellState, key: &str) {
-    if let Some(edit) = state.plugin_inputs.get_mut(key) {
-        edit.clear();
-    }
-    state.plugin_inputs.remove(key);
-    state.synced_plugin_inputs.remove(key);
 }
 
 /// Wraps a `text_input` inside the standard flat bordered control box.
@@ -306,10 +299,11 @@ pub(super) fn catalog_settings_or_default<T: DeserializeOwned + Default>(
     }
 }
 
-pub(super) fn emit_plugin_act(
+pub(super) fn emit_plugin_act_with_request(
     state: &mut RuneShellState,
     plugin: impl Into<String>,
     action: Value,
+    request: Option<String>,
 ) {
     state
         .pending_workspace_events
@@ -318,8 +312,46 @@ pub(super) fn emit_plugin_act(
             action,
             asker: None,
             setup_scope: None,
-            request: None,
+            request,
         });
+}
+
+pub(super) fn emit_plugin_act(
+    state: &mut RuneShellState,
+    plugin: impl Into<String>,
+    action: Value,
+) {
+    emit_plugin_act_with_request(state, plugin, action, None);
+}
+
+/// Returns `true` when `plugin` is disabled locally or the remote page
+/// connection's client scope no longer matches the workspace peer.
+pub(super) fn plugin_scope_denied(
+    state: &RuneShellState,
+    workspace: &HeadlessWorkspace,
+    plugin: &str,
+) -> bool {
+    let disabled = state
+        .plugins
+        .iter()
+        .any(|entry| entry.name == plugin && !entry.enabled);
+    let scope_revoked = state.remote_page_connection().is_some()
+        && (state.client_scope.is_none()
+            || state.client_scope.as_ref() != workspace.client_peer());
+    disabled || scope_revoked
+}
+
+/// Merges synced workspace UI state for `plugin` with window-local overrides.
+pub(super) fn merged_plugin_ui(
+    state: &RuneShellState,
+    workspace: &HeadlessWorkspace,
+    plugin: &str,
+) -> BTreeMap<String, Value> {
+    let mut ui = workspace.synced.ui_state.of(plugin).clone();
+    if let Some(local) = state.local_plugin_ui.get(plugin) {
+        ui.extend(local.clone());
+    }
+    ui
 }
 
 /// Returns `true` when running on a local desktop host without an active
@@ -335,53 +367,8 @@ pub(super) fn is_desktop_local(
 }
 
 // ---------------------------------------------------------------------------
-// `scoped_plugin` mount & draw helpers
+// `scoped_plugin` draw helper
 // ---------------------------------------------------------------------------
-
-pub(super) fn sync_scoped_mount(
-    slot: &mut Option<scoped_plugin::Mounted>,
-    state: &RuneShellState,
-    scope: &scoped_plugin::Scope,
-    provider: &'static str,
-    installation: u64,
-    prefix: &str,
-) {
-    if slot
-        .as_ref()
-        .is_some_and(|mounted| mounted.matches(scope, provider))
-    {
-        return;
-    }
-    *slot = scoped_plugin::Mounted::new(
-        state,
-        scope.clone(),
-        provider,
-        installation,
-        prefix,
-    );
-}
-
-pub(super) fn sync_scoped_mount_opt(
-    slot: &mut Option<scoped_plugin::Mounted>,
-    state: &RuneShellState,
-    target: Option<(&scoped_plugin::Scope, &'static str)>,
-    installation: u64,
-    prefix: &str,
-) {
-    match target {
-        Some((scope, provider)) => sync_scoped_mount(
-            slot,
-            state,
-            scope,
-            provider,
-            installation,
-            prefix,
-        ),
-        None => {
-            *slot = None;
-        }
-    }
-}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_scoped_plugin_node(
@@ -617,4 +604,88 @@ pub(super) fn project_agent_name(
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .map(str::to_owned)
+}
+
+pub(super) fn find_agent_project(
+    workspace: &HeadlessWorkspace,
+    agent_name: &str,
+) -> Option<String> {
+    workspace
+        .synced
+        .catalog
+        .projects
+        .iter()
+        .find(|project| {
+            !project.hidden
+                && project
+                    .plugins
+                    .get(heiko_ui_plugin::wire_dto::agents::PLUGIN)
+                    .and_then(|value| value.json().get("agent"))
+                    .and_then(Value::as_str)
+                    == Some(agent_name)
+        })
+        .map(|project| project.id.as_str().to_owned())
+}
+
+pub(super) fn agent_status_label(status: &StatusData) -> &'static str {
+    match status {
+        StatusData::Working => "working",
+        StatusData::Waiting => "waiting",
+        StatusData::Paused => "paused",
+        StatusData::AtCap => "at its cap",
+        StatusData::Broken { .. } => "broken",
+    }
+}
+
+pub(super) fn agent_used_share(used_today: u64, cap_today: u64) -> f32 {
+    if cap_today == 0 {
+        return 1.0;
+    }
+    (used_today as f64 / cap_today as f64).min(1.0) as f32
+}
+
+pub(super) fn agent_trigger_kind_label(kind: &TriggerKindData) -> &'static str {
+    match kind {
+        TriggerKindData::Schedule { .. } => "schedule",
+        TriggerKindData::Command { .. } => "command",
+        TriggerKindData::Poll { .. } => "poll",
+        TriggerKindData::Stream { .. } => "stream",
+        TriggerKindData::Mcp { .. } => "mcp",
+        TriggerKindData::Message => "message",
+    }
+}
+
+pub(super) fn agent_trigger_label(kind: &TriggerKindData) -> String {
+    match kind {
+        TriggerKindData::Schedule { every, at, days } => {
+            let when = match (every, at) {
+                (Some(every), _) => format!("every {every}"),
+                (None, Some(at)) => at.clone(),
+                (None, None) => "on a schedule".to_owned(),
+            };
+            if days.is_empty() {
+                when
+            } else {
+                format!("{when} {}", days.join(" "))
+            }
+        }
+        TriggerKindData::Command { command, hint } => match hint {
+            Some(hint) if !hint.is_empty() => format!("/{command} {hint}"),
+            _ => format!("/{command}"),
+        },
+        TriggerKindData::Poll { source, every } => {
+            format!("{source} every {every}")
+        }
+        TriggerKindData::Stream { url } => url.clone(),
+        TriggerKindData::Mcp { server, uri } => format!("{server} {uri}"),
+        TriggerKindData::Message => "messages from agents".to_owned(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// VCS formatting helpers (`vcs_cards.rs`, `vcs_landed.rs`)
+// ---------------------------------------------------------------------------
+
+pub(super) fn short_change_id(id: &str) -> String {
+    id.chars().take(8).collect()
 }

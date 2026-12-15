@@ -524,20 +524,17 @@ impl BeadsPage {
 
                 set_import_phase(state, project, &ImportPhase::Submitting);
                 let request_id = uuid::Uuid::new_v4().to_string();
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::PluginAct {
-                        plugin: LUAU_PLUGINS.to_owned(),
-                        action: serde_json::json!({
-                            "act": "project_action",
-                            "plugin": ISSUES_PLUGIN,
-                            "project": project,
-                            "action": "import",
-                            "args": { "text": text },
-                        }),
-                        asker: None,
-                        setup_scope: None,
-                        request: Some(request_id),
-                    },
+                super::plugin_helpers::emit_plugin_act_with_request(
+                    state,
+                    LUAU_PLUGINS,
+                    serde_json::json!({
+                        "act": "project_action",
+                        "plugin": ISSUES_PLUGIN,
+                        "project": project,
+                        "action": "import",
+                        "args": { "text": text },
+                    }),
+                    Some(request_id),
                 );
             }
             Action::CancelImport { project, .. } => {

@@ -59,7 +59,7 @@ use super::{
     canonical_digest as digest,
     display_capped as display,
     native_diff::file_diff_bounded,
-    plugin_helpers::map_change_kind,
+    plugin_helpers::{map_change_kind, merged_plugin_ui, short_change_id},
 };
 use crate::state::RuneShellState;
 
@@ -229,10 +229,7 @@ impl VcsCards {
         let run = ws.synced.runs.iter().find(|run| run.id == *run_id)?;
         let run_str = run.id.0.to_string();
 
-        let mut ui_state = ws.synced.ui_state.of(OWNER).clone();
-        if let Some(local) = state.local_plugin_ui.get(OWNER) {
-            ui_state.extend(local.clone());
-        }
+        let ui_state = merged_plugin_ui(state, ws, OWNER);
 
         let mut cards = Vec::new();
         let mut diffs = BTreeMap::new();
@@ -319,10 +316,6 @@ impl VcsCards {
             }
         }
     }
-}
-
-fn short_change_id(id: &str) -> String {
-    id.chars().take(8).collect()
 }
 
 fn first_line_of(description: &str) -> String {
