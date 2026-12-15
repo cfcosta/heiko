@@ -814,8 +814,8 @@ fn client_pack_validation_preserves_cached_root_and_validates_exact_sources() {
     assert_eq!(fs::read(&out).unwrap(), working);
     assert_eq!(fs::read(out.with_extension("sha256")).unwrap(), digest);
 
-    let status = "local ui = require('heiko').ui; return ui.run_status { id='line', render=function() return ui.status_line('Available offline') end }";
-    fs::write(&entry, status).unwrap();
+    let minimal = "local ui = require('heiko').ui; return ui.root { id='alt', render=function() return ui.text('Available offline') end }";
+    fs::write(&entry, minimal).unwrap();
     assert_ok(&run_pack_cli(&folder, &["check", "."]));
     assert_ok(&pack(&fresh));
     let first = fs::read(&fresh).unwrap();

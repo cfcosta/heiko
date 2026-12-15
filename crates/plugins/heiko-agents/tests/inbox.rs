@@ -231,26 +231,36 @@ fn an_agents_inbox_holds_its_missing_keys_once(tc: hegel::TestCase) {
 
 /// Every text set in mono in `node`, in order.
 fn mono(node: &Node) -> Vec<String> {
-    fn walk(value: &serde_json::Value, out: &mut Vec<String>) {
+    fn walk(value: &serde_json::Value, in_mono: bool, out: &mut Vec<String>) {
         match value {
             serde_json::Value::Object(piece) => {
-                if piece.get("piece").and_then(|p| p.as_str()) == Some("mono") {
-                    out.extend(
-                        piece
-                            .get("text")
-                            .and_then(|text| text.as_str())
-                            .map(str::to_owned),
-                    );
+                let kind = piece.get("piece").and_then(|p| p.as_str());
+                if in_mono
+                    && kind == Some("text")
+                    && let Some(text) =
+                        piece.get("text").and_then(|text| text.as_str())
+                {
+                    out.push(text.to_owned());
                 }
-                piece.values().for_each(|value| walk(value, out));
+                let next_mono = if kind == Some("styled")
+                    && let Some(text_style) = piece
+                        .get("style")
+                        .and_then(|style| style.get("text"))
+                        .and_then(|text| text.as_str())
+                {
+                    text_style == "mono"
+                } else {
+                    in_mono
+                };
+                piece.values().for_each(|value| walk(value, next_mono, out));
             }
             serde_json::Value::Array(children) => {
-                children.iter().for_each(|value| walk(value, out));
+                children.iter().for_each(|value| walk(value, in_mono, out));
             }
             _ => {}
         }
     }
     let mut out = Vec::new();
-    walk(&node.value(), &mut out);
+    walk(&node.value(), false, &mut out);
     out
 }

@@ -510,64 +510,66 @@ t.case("LOG.txt import/export round-trips both formats and enforces strict date 
 	t.equal(memory.is_valid_date("2026-04-31"), false)
 	t.equal(memory.is_valid_date("not-a-date"), false)
 
+	local plain, with_ids
 	with_scope(function(project)
 		project:note({ text = "First café note" }, 1000, "2024-02-29")
 		project:note({ text = "Second note — with em-dash" }, 2000, "2026-12-11")
 
-		local plain = project:export_log()
+		plain = project:export_log()
 		t.equal(plain, "2024-02-29 First café note\n2026-12-11 Second note — with em-dash\n")
 
-		local with_ids = project:export_log({ with_ids = true })
+		with_ids = project:export_log({ with_ids = true })
 		t.equal(with_ids, "#0 2024-02-29 First café note\n#1 2026-12-11 Second note — with em-dash\n")
+	end)
 
-		-- Round-trip both formats into a fresh scope.
-		with_scope(function(dst)
-			local res1 = dst:import_log(plain, 5000, { strict = true })
-			t.equal(res1.imported, 2)
-			t.equal(res1.skipped, 0)
-			t.equal(#res1.errors, 0)
-			t.equal(dst:get(0).date, "2024-02-29")
-			t.equal(dst:get(0).text, "First café note")
-			t.equal(dst:get(1).text, "Second note — with em-dash")
+	-- Round-trip both formats into a fresh scope.
+	with_scope(function(dst)
+		local res1 = dst:import_log(plain, 5000, { strict = true })
+		t.equal(res1.imported, 2)
+		t.equal(res1.skipped, 0)
+		t.equal(#res1.errors, 0)
+		t.equal(dst:get(0).date, "2024-02-29")
+		t.equal(dst:get(0).text, "First café note")
+		t.equal(dst:get(1).text, "Second note — with em-dash")
 
-			local res2 = dst:import_log(with_ids, 6000, { strict = true })
-			t.equal(res2.imported, 2)
-			t.equal(dst:count(), 4)
-		end)
+		local res2 = dst:import_log(with_ids, 6000, { strict = true })
+		t.equal(res2.imported, 2)
+		t.equal(dst:count(), 4)
+	end)
 
-		-- Invalid date and >280B UTF-8 lines are rejected cleanly (strict aborts atomically).
-		local bad_log = table.concat({
-			"2026-12-11 Valid line",
-			"2026-02-29 Impossible leap day",
-			"2026-12-11 " .. string.rep("—", 94), -- 282 UTF-8 bytes > 280
-		}, "\n")
-		with_scope(function(dst_strict)
-			local res = dst_strict:import_log(bad_log, 7000, { strict = true })
-			t.equal(res.imported, 0)
-			t.equal(res.skipped, 2)
-			t.equal(#res.errors, 2)
-			t.equal(dst_strict:count(), 0)
-		end)
-		with_scope(function(dst_lenient)
-			local res = dst_lenient:import_log(bad_log, 7000)
-			t.equal(res.imported, 1)
-			t.equal(res.skipped, 2)
-			t.equal(dst_lenient:count(), 1)
-		end)
+	-- Invalid date and >280B UTF-8 lines are rejected cleanly (strict aborts atomically).
+	local bad_log = table.concat({
+		"2026-12-11 Valid line",
+		"2026-02-29 Impossible leap day",
+		"2026-12-11 " .. string.rep("—", 94), -- 282 UTF-8 bytes > 280
+	}, "\n")
+	with_scope(function(dst_strict)
+		local res = dst_strict:import_log(bad_log, 7000, { strict = true })
+		t.equal(res.imported, 0)
+		t.equal(res.skipped, 2)
+		t.equal(#res.errors, 2)
+		t.equal(dst_strict:count(), 0)
+	end)
+	with_scope(function(dst_lenient)
+		local res = dst_lenient:import_log(bad_log, 7000)
+		t.equal(res.imported, 1)
+		t.equal(res.skipped, 2)
+		t.equal(dst_lenient:count(), 1)
 	end)
 end)
 
 t.property("LOG.txt export/import round-trips arbitrary valid headlines", function(draw)
 	local lines = draw(g.lists(g.from_regex("^[A-Za-z0-9 _-]{5,40}$"), { min = 1, max = 5 }))
+	local exported
 	with_scope(function(src)
 		for i, text in ipairs(lines) do
 			src:note({ text = text }, 1000 * i, string.format("2026-12-%02d", i))
 		end
-		local exported = src:export_log()
-		with_scope(function(dst)
-			local res = dst:import_log(exported, 9000, { strict = true })
-			t.equal(res.imported, #lines)
-			t.equal(dst:export_log(), exported)
-		end)
+		exported = src:export_log()
+	end)
+	with_scope(function(dst)
+		local res = dst:import_log(exported, 9000, { strict = true })
+		t.equal(res.imported, #lines)
+		t.equal(dst:export_log(), exported)
 	end)
 end, { cases = 20 })

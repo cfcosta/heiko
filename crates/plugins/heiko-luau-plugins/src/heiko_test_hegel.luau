@@ -614,12 +614,13 @@ end
 -- run, its stores, files and state), `world.under_way` (the ways in
 -- waiting, each `{ hook, kind }`) and `world.failed`.
 function test.hooks(name, spec, opts)
+	local WAIT = {}
 	local function waiting(kind, answer)
 		return function(...)
 			if not coroutine.isyieldable() then
 				return answer(...)
 			end
-			local given = coroutine.yield({ kind = kind, args = table.pack(...), answer = answer })
+			local given = coroutine.yield(WAIT, { kind = kind, args = table.pack(...), answer = answer })
 			if not given.ok then
 				error(given.why, 0)
 			end
@@ -637,31 +638,42 @@ function test.hooks(name, spec, opts)
 		return out
 	end
 	-- Runs `way` on until it waits or ends, with the reaches it had.
-	local function go_on(world, way, value)
-		world.run:_in_job(way.in_job)
-		local ok, out = coroutine.resume(way.co, value)
-		way.in_job = world.run:_in_job()
-		world.run:_in_job(false)
-		if coroutine.status(way.co) ~= "dead" then
-			way.wait = out
-			table.insert(world.under_way, way)
-			test.note("  " .. way.hook .. " waits on " .. out.kind)
-			return
+	local function go_on(world, way, ...)
+		local args = table.pack(...)
+		while true do
+			world.run:_in_job(way.in_job)
+			local results = table.pack(coroutine.resume(way.co, table.unpack(args, 1, args.n)))
+			way.in_job = world.run:_in_job()
+			world.run:_in_job(false)
+			if coroutine.status(way.co) ~= "dead" then
+				if results[2] == WAIT then
+					local out = results[3]
+					way.wait = out
+					table.insert(world.under_way, way)
+					test.note("  " .. way.hook .. " waits on " .. out.kind)
+					return
+				end
+				-- Relay host-op yields (e.g. tools.hegel, tools.search) up to
+				-- the enclosing codemode coroutine scheduler.
+				args = table.pack(coroutine.yield(table.unpack(results, 2, results.n)))
+			else
+				local ok, out = results[1], results[2]
+				if ok then
+					return
+				end
+				if out == ASSUMED then
+					error(ASSUMED, 0)
+				end
+				if spec.may_fail and spec.may_fail(way.hook, out) then
+					table.insert(world.failed, { hook = way.hook, why = tostring(out) })
+					return
+				end
+				if last_origin == nil then
+					last_origin = capture_origin(out, "hooks:" .. way.hook)
+				end
+				error(way.hook .. " raised: " .. tostring(out), 0)
+			end
 		end
-		if ok then
-			return
-		end
-		if out == ASSUMED then
-			error(ASSUMED, 0)
-		end
-		if spec.may_fail and spec.may_fail(way.hook, out) then
-			table.insert(world.failed, { hook = way.hook, why = tostring(out) })
-			return
-		end
-		if last_origin == nil then
-			last_origin = capture_origin(out, "hooks:" .. way.hook)
-		end
-		error(way.hook .. " raised: " .. tostring(out), 0)
 	end
 	local rules = {}
 	for hook, entry in pairs(spec.hooks or {}) do
