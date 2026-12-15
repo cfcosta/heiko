@@ -406,7 +406,9 @@ impl Machine {
     /// Closes `run` as the host does after landing or dropping it.
     fn close(&mut self, run: usize, state: State) {
         let name = self.runs[run].name.clone();
-        self.checkout.forget_workspace(&name).unwrap();
+        self.checkout
+            .forget_workspace(&heiko_vcs::RunWorkspaceName::new(&name).unwrap())
+            .unwrap();
         self.checkout
             .remove_head(&self.runs[run].moves_head)
             .unwrap();
@@ -1273,7 +1275,9 @@ impl Machine {
         let run = tc.draw(gs::sampled_from(candidates));
         tc.event("a workspace forgotten");
         let name = self.runs[run].name.clone();
-        self.checkout.forget_workspace(&name).unwrap();
+        self.checkout
+            .forget_workspace(&heiko_vcs::RunWorkspaceName::new(&name).unwrap())
+            .unwrap();
         assert!(!self.checkout.workspace_dir(&name).exists());
         self.runs[run].state = State::Forgotten;
     }

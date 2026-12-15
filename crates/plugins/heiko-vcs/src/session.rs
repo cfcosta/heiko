@@ -7,10 +7,7 @@
     reason = "runs only inside a job in spawn_blocking (ADR 0028)"
 )]
 
-use std::{
-    path::{Component, Path, PathBuf},
-    sync::Arc,
-};
+use std::{path::Path, sync::Arc};
 
 use futures_util::StreamExt as _;
 use jj_lib::{
@@ -20,10 +17,9 @@ use jj_lib::{
     matchers::{EverythingMatcher, Matcher, PrefixMatcher},
     merge::Merge,
     merged_tree::MergedTree,
-    object_id::{HexPrefix, ObjectId as _, PrefixResolution},
+    object_id::{ObjectId as _, PrefixResolution},
     ref_name::WorkspaceName,
     repo::{ReadonlyRepo, Repo, RepoLoader},
-    repo_path::RepoPathBuf,
     revset::ResolvedRevsetExpression,
     transaction::Transaction,
     working_copy::{UntrackedReason, WorkingCopyFreshness},
@@ -37,6 +33,7 @@ use crate::{
     lock::{GitLock, lock_repo},
     revsets::ConfigRevsets,
     snapshot_config::SnapshotConfig,
+    types::{ChangeRef, NonEmptyVec, RepoPath},
     vcs::Worker,
 };
 
@@ -643,99 +640,58 @@ impl Immutable {
     }
 }
 
-/// Finds the commit a change id or a commit id (or a unique prefix of
-/// either) names. Nothing else is accepted: no revsets, no names.
-pub(crate) fn resolve(repo: &dyn Repo, rev: &str) -> Result<Commit, VcsError> {
-    let rev = rev.trim();
-    let not_an_id = || VcsError::NotAnId(rev.to_owned());
-    if rev.is_empty() {
-        return Err(not_an_id());
-    }
-    if rev.bytes().all(|b| (b'k'..=b'z').contains(&b)) {
-        let prefix =
-            HexPrefix::try_from_reverse_hex(rev).ok_or_else(not_an_id)?;
-        return match block_on(repo.resolve_change_id_prefix(&prefix))? {
-            PrefixResolution::NoMatch => {
-                Err(VcsError::NoChange(rev.to_owned()))
-            }
-            PrefixResolution::AmbiguousMatch => {
-                Err(VcsError::AmbiguousChange(rev.to_owned()))
-            }
-            PrefixResolution::SingleMatch(targets) => {
-                let visible: Vec<&CommitId> =
-                    targets.visible_with_offsets().map(|(_, id)| id).collect();
-                match visible.as_slice() {
-                    [] => Err(VcsError::Hidden(rev.to_owned())),
-                    [id] => Ok(repo.store().get_commit(id)?),
-                    _ => Err(VcsError::DivergentChange(rev.to_owned())),
+/// Finds the commit a validated [`ChangeRef`] names.
+pub(crate) fn resolve(
+    repo: &dyn Repo,
+    change: &ChangeRef,
+) -> Result<Commit, VcsError> {
+    match change {
+        ChangeRef::ChangePrefix { raw, prefix } => {
+            match block_on(repo.resolve_change_id_prefix(prefix))? {
+                PrefixResolution::NoMatch => {
+                    Err(VcsError::NoChange(raw.clone()))
+                }
+                PrefixResolution::AmbiguousMatch => {
+                    Err(VcsError::AmbiguousChange(raw.clone()))
+                }
+                PrefixResolution::SingleMatch(targets) => {
+                    let visible: Vec<&CommitId> = targets
+                        .visible_with_offsets()
+                        .map(|(_, id)| id)
+                        .collect();
+                    match visible.as_slice() {
+                        [] => Err(VcsError::Hidden(raw.clone())),
+                        [id] => Ok(repo.store().get_commit(id)?),
+                        _ => Err(VcsError::DivergentChange(raw.clone())),
+                    }
                 }
             }
-        };
+        }
+        ChangeRef::CommitPrefix { raw, prefix } => {
+            match block_on(repo.index().resolve_commit_id_prefix(prefix))? {
+                PrefixResolution::NoMatch => {
+                    Err(VcsError::NoCommit(raw.clone()))
+                }
+                PrefixResolution::AmbiguousMatch => {
+                    Err(VcsError::AmbiguousCommit(raw.clone()))
+                }
+                PrefixResolution::SingleMatch(id) => {
+                    Ok(repo.store().get_commit(&id)?)
+                }
+            }
+        }
     }
-    if rev
-        .bytes()
-        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        let prefix = HexPrefix::try_from_hex(rev).ok_or_else(not_an_id)?;
-        return match block_on(repo.index().resolve_commit_id_prefix(&prefix))? {
-            PrefixResolution::NoMatch => {
-                Err(VcsError::NoCommit(rev.to_owned()))
-            }
-            PrefixResolution::AmbiguousMatch => {
-                Err(VcsError::AmbiguousCommit(rev.to_owned()))
-            }
-            PrefixResolution::SingleMatch(id) => {
-                Ok(repo.store().get_commit(&id)?)
-            }
-        };
-    }
-    Err(not_an_id())
 }
 
-/// A path the model gave, as a path in the repo. Relative paths are
-/// relative to the workspace root; absolute ones must be inside it.
-pub(crate) fn repo_path(
-    workspace: &Workspace,
-    given_root: &Path,
-    input: &str,
-) -> Result<RepoPathBuf, VcsError> {
-    repo_path_from_roots(workspace.workspace_root(), given_root, input)
-}
-
-fn repo_path_from_roots(
-    workspace_root: &Path,
-    given_root: &Path,
-    input: &str,
-) -> Result<RepoPathBuf, VcsError> {
-    if input.is_empty() {
-        return Err(VcsError::EmptyPath);
-    }
-    let path = Path::new(input);
-    let relative = if path.is_absolute() {
-        path.strip_prefix(workspace_root)
-            .or_else(|_| path.strip_prefix(given_root))
-            .map_err(|_| VcsError::OutsideRepo(input.to_owned()))?
-    } else {
-        path
-    };
-    let cleaned: PathBuf = relative
-        .components()
-        .filter(|component| !matches!(component, Component::CurDir))
-        .collect();
-    if cleaned.as_os_str().is_empty() {
-        return Ok(RepoPathBuf::root());
-    }
-    RepoPathBuf::from_relative_path(&cleaned)
-        .map_err(|_| VcsError::NotInRepo(input.to_owned()))
-}
-
-/// Matches `paths` and everything under them; everything when there are
-/// none.
-pub(crate) fn matcher(paths: Vec<RepoPathBuf>) -> Box<dyn Matcher> {
-    if paths.is_empty() {
-        Box::new(EverythingMatcher)
-    } else {
-        Box::new(PrefixMatcher::new(paths))
+/// Matches `paths` and everything under them; everything when `None`.
+pub(crate) fn matcher(
+    paths: Option<NonEmptyVec<RepoPath>>,
+) -> Box<dyn Matcher> {
+    match paths {
+        None => Box::new(EverythingMatcher),
+        Some(paths) => Box::new(PrefixMatcher::new(
+            paths.into_vec().into_iter().map(RepoPath::into_jj),
+        )),
     }
 }
 
@@ -828,7 +784,7 @@ mod tests {
             .max_size(4),
         );
         let input = pieces.concat();
-        let res = repo_path_from_roots(root, root, &input);
+        let res = RepoPath::try_from_input(root, &input);
         if input.is_empty() {
             assert!(matches!(res, Err(VcsError::EmptyPath)));
             return;
@@ -870,20 +826,19 @@ mod tests {
                 std::fs::write(dir.path().join(name), "v2\n").unwrap();
             }
 
-            // Empty string is rejected with a clear error.
-            let err = vcs
-                .call(|w| crate::ops::restore(w, vec![String::new()], None))
-                .await
-                .err()
-                .expect("empty path must error");
+            // Empty string is rejected at the boundary with a clear error.
+            let err = RepoPath::try_from_input(dir.path(), "")
+                .expect_err("empty path must error");
             assert_eq!(
                 err.to_string(),
                 "Path must not be empty (pass \".\" to match everything)"
             );
 
             // Whitespace-only selector must NOT restore unrelated tracked files.
+            let ws_path = RepoPath::try_from_input(dir.path(), "   ").unwrap();
+            let paths = NonEmptyVec::new(vec![ws_path]).unwrap();
             let report = vcs
-                .call(|w| crate::ops::restore(w, vec!["   ".into()], None))
+                .call(move |w| crate::ops::restore(w, paths, None))
                 .await
                 .unwrap();
             assert_eq!(report.details["restored"].as_array().unwrap().len(), 0);
@@ -911,16 +866,11 @@ mod tests {
             std::fs::write(dir.path().join(" padded.txt "), "after\n").unwrap();
             std::fs::write(dir.path().join("other.txt"), "after\n").unwrap();
 
+            let padded =
+                RepoPath::try_from_input(dir.path(), " padded.txt ").unwrap();
+            let paths = NonEmptyVec::new(vec![padded]);
             let report = vcs
-                .call(|w| {
-                    crate::ops::diff(
-                        w,
-                        None,
-                        vec![" padded.txt ".into()],
-                        None,
-                        None,
-                    )
-                })
+                .call(move |w| crate::ops::diff(w, None, paths, None, None))
                 .await
                 .unwrap();
             let files = report.details["files"].as_array().unwrap();

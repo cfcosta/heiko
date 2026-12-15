@@ -25,7 +25,7 @@ use gix::{
     sec::identity::Account,
 };
 
-use crate::checkout::REMOTE;
+use crate::{checkout::REMOTE, types::NonEmptyToken};
 
 /// Why a clone or a fetch failed, and from where.
 #[derive(Debug, thiserror::Error)]
@@ -93,7 +93,7 @@ const REFSPECS: [&str; 2] = [
 pub(crate) fn fetch_into(
     git_dir: &Path,
     url: &str,
-    token: Option<&str>,
+    token: Option<&NonEmptyToken>,
 ) -> Result<(), CloneError> {
     let repo = open(git_dir).map_err(|source| CloneError::Open {
         path: git_dir.to_owned(),
@@ -120,7 +120,7 @@ pub(crate) fn open(git_dir: &Path) -> Result<gix::Repository, gix::Error> {
 pub(crate) fn fetch(
     repo: &gix::Repository,
     url: &str,
-    token: Option<&str>,
+    token: Option<&NonEmptyToken>,
 ) -> Result<(), TransferError> {
     // reqwest's rustls needs a process-wide provider; a second install
     // is refused, which is fine.
@@ -411,9 +411,9 @@ pub(crate) fn set_remote(
 }
 
 fn credentials_callback(
-    token: Option<&str>,
+    token: Option<&NonEmptyToken>,
 ) -> impl FnMut(Action) -> Result<Option<Outcome>, gix::Error> + 'static {
-    let token = token.filter(|token| !token.is_empty()).map(str::to_owned);
+    let token = token.map(|token| token.as_str().to_owned());
     move |action| match action {
         Action::Get(context) => {
             Ok(token.as_deref().map(|token| answer(token, context)))
@@ -439,7 +439,8 @@ mod tests {
 
     #[test]
     fn credentials_callback_answers_with_token_and_never_stores() {
-        let mut cb = credentials_callback(Some("ghp_secret"));
+        let token = NonEmptyToken::new("ghp_secret").unwrap();
+        let mut cb = credentials_callback(Some(&token));
         let outcome = cb(Action::Get(Context::default()))
             .unwrap()
             .expect("returns credentials when token is set");
@@ -447,13 +448,5 @@ mod tests {
         assert_eq!(outcome.identity.password, "ghp_secret");
         assert!(cb(outcome.next.store()).unwrap().is_none());
         assert!(cb(Action::Erase(BString::default())).unwrap().is_none());
-    }
-
-    #[test]
-    fn credentials_callback_returns_none_without_token() {
-        for token in [None, Some("")] {
-            let mut cb = credentials_callback(token);
-            assert!(cb(Action::Get(Context::default())).unwrap().is_none());
-        }
     }
 }

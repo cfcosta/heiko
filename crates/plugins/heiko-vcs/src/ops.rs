@@ -52,6 +52,7 @@ use crate::{
         UNDO_ATTRIBUTE,
         resolve,
     },
+    types::{ChangeRef, NonEmptyVec, RepoPath},
     vcs::Worker,
 };
 
@@ -126,19 +127,6 @@ fn first_line(description: &str) -> &str {
         Some(line) if !line.is_empty() => line,
         _ => "(no description set)",
     }
-}
-
-/// The paths the model gave, in the repo.
-fn repo_paths(
-    worker: &mut Worker,
-    paths: &[String],
-) -> Result<Vec<RepoPathBuf>, VcsError> {
-    let root = worker.root().to_owned();
-    let workspace = worker.workspace()?;
-    paths
-        .iter()
-        .map(|path| session::repo_path(workspace, &root, path))
-        .collect()
 }
 
 fn workspace_name(
@@ -246,13 +234,12 @@ pub(crate) fn changes(
 
 pub(crate) fn diff(
     worker: &mut Worker,
-    change: Option<String>,
-    paths: Vec<String>,
+    change: Option<ChangeRef>,
+    paths: Option<NonEmptyVec<RepoPath>>,
     offset: Option<usize>,
     limit: Option<usize>,
 ) -> Result<Report, VcsError> {
-    let requested_paths = !paths.is_empty();
-    let paths = repo_paths(worker, &paths)?;
+    let requested_paths = paths.is_some();
     let settings = worker.workspace()?.settings().clone();
     let snapshot = session::snapshot(worker)?;
     let repo = snapshot.repo.as_ref();
@@ -354,7 +341,7 @@ pub(crate) fn log(worker: &mut Worker, limit: u32) -> Result<Report, VcsError> {
 
 pub(crate) fn show(
     worker: &mut Worker,
-    change: String,
+    change: ChangeRef,
 ) -> Result<Report, VcsError> {
     let settings = worker.workspace()?.settings().clone();
     let snapshot = session::snapshot(worker)?;
@@ -461,17 +448,17 @@ pub(crate) fn describe(
 pub(crate) fn commit(
     worker: &mut Worker,
     message: String,
-    paths: Option<Vec<String>>,
+    paths: Option<NonEmptyVec<RepoPath>>,
     head: Option<Head>,
 ) -> Result<(Report, Option<TurnCommit>), VcsError> {
     if message.trim().is_empty() {
         return Err(VcsError::EmptyDescription);
     }
-    let matcher = match &paths {
-        None => None,
-        Some(paths) if paths.is_empty() => return Err(VcsError::NoPaths),
-        Some(paths) => Some(session::matcher(repo_paths(worker, paths)?)),
-    };
+    let raw_paths: Vec<String> = paths
+        .as_ref()
+        .map(|paths| paths.iter().map(|path| path.raw().to_owned()).collect())
+        .unwrap_or_default();
+    let matcher = paths.map(|paths| session::matcher(Some(paths)));
     let name = workspace_name(worker)?;
     let settings = worker.workspace()?.settings().clone();
     let (snapshot, (committed, left)) =
@@ -505,7 +492,7 @@ pub(crate) fn commit(
                 let changed: Vec<&str> =
                     all.iter().map(|file| file.path.as_str()).collect();
                 return Err(VcsError::NothingToCommit(
-                    paths.clone().unwrap_or_default().join(", "),
+                    raw_paths.join(", "),
                     if changed.is_empty() {
                         "nothing".to_owned()
                     } else {
@@ -922,14 +909,10 @@ pub(crate) fn working_copy(
 
 pub(crate) fn restore(
     worker: &mut Worker,
-    paths: Vec<String>,
-    from: Option<String>,
+    paths: NonEmptyVec<RepoPath>,
+    from: Option<ChangeRef>,
 ) -> Result<Report, VcsError> {
-    if paths.is_empty() {
-        return Err(VcsError::NoPaths);
-    }
-    let paths = repo_paths(worker, &paths)?;
-    let matcher = session::matcher(paths);
+    let matcher = session::matcher(Some(paths));
     let (snapshot, restored) = session::mutate(worker, "restore", |tx, wc| {
         let source = match &from {
             Some(rev) => resolve(tx.repo(), rev)?.tree(),
@@ -974,13 +957,9 @@ pub(crate) fn restore(
 /// The native builder writes only after every selected conflict validates.
 pub(crate) fn resolve_conflicts(
     worker: &mut Worker,
-    paths: Vec<String>,
+    paths: NonEmptyVec<RepoPath>,
 ) -> Result<Report, VcsError> {
-    if paths.is_empty() {
-        return Err(VcsError::NoPaths);
-    }
-    let paths = repo_paths(worker, &paths)?;
-    let matcher = session::matcher(paths);
+    let matcher = session::matcher(Some(paths));
     let (snapshot, resolved) = session::mutate(worker, "resolve", |tx, wc| {
         let tree = wc.tree();
         let mut builder = MergedTreeBuilder::new(tree.clone());
@@ -1249,7 +1228,10 @@ pub(crate) fn tree_list_files(
     let snapshot = session::snapshot(worker).map_err(|e| e.to_string())?;
     let repo = snapshot.repo.as_ref();
     let commit = match rev {
-        Some(rev) => resolve(repo, rev).map_err(|e| e.to_string())?,
+        Some(rev) => {
+            let change = ChangeRef::parse(rev).map_err(|e| e.to_string())?;
+            resolve(repo, &change).map_err(|e| e.to_string())?
+        }
         None => snapshot.wc.clone(),
     };
     let normalized_prefix = prefix
@@ -1300,7 +1282,10 @@ pub(crate) fn tree_read_file(
     let snapshot = session::snapshot(worker).map_err(|e| e.to_string())?;
     let repo = snapshot.repo.as_ref();
     let commit = match rev {
-        Some(rev) => resolve(repo, rev).map_err(|e| e.to_string())?,
+        Some(rev) => {
+            let change = ChangeRef::parse(rev).map_err(|e| e.to_string())?;
+            resolve(repo, &change).map_err(|e| e.to_string())?
+        }
         None => snapshot.wc.clone(),
     };
     let resolved_rev = commit.change_id().reverse_hex();
@@ -1422,9 +1407,14 @@ mod tests {
 
             // Page 1 with explicit single path: must show content beyond the
             // ~100-byte headers and must not tell the caller to pass `paths`.
+            let big = crate::NonEmptyVec::new(vec![
+                crate::RepoPath::try_from_input(dir.path(), "big.json")
+                    .unwrap(),
+            ]);
             let first = vcs
-                .call(|w| {
-                    ops::diff(w, None, vec!["big.json".into()], None, None)
+                .call({
+                    let big = big.clone();
+                    move |w| ops::diff(w, None, big, None, None)
                 })
                 .await
                 .unwrap();
@@ -1454,12 +1444,13 @@ mod tests {
             let mut rebuilt = first_diff.to_owned();
             let mut next = first.details["next_offset"].as_u64();
             while let Some(offset) = next {
+                let page_paths = big.clone();
                 let page = vcs
                     .call(move |w| {
                         ops::diff(
                             w,
                             None,
-                            vec!["big.json".into()],
+                            page_paths,
                             Some(offset as usize),
                             None,
                         )
@@ -1475,7 +1466,7 @@ mod tests {
 
             // With no `paths` filter at offset 0, the notice may suggest `paths`.
             let unfiltered = vcs
-                .call(|w| ops::diff(w, None, Vec::new(), None, None))
+                .call(|w| ops::diff(w, None, None, None, None))
                 .await
                 .unwrap();
             assert!(

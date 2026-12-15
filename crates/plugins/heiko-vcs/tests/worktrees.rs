@@ -488,7 +488,9 @@ impl Machine {
             return;
         };
         let dir = self.dir(&name);
-        self.checkout.forget_workspace(&name).unwrap();
+        self.checkout
+            .forget_workspace(&heiko_vcs::RunWorkspaceName::new(&name).unwrap())
+            .unwrap();
         self.runs.remove(&name);
         let main = self.checkout.main_dir().to_owned();
         assert!(!dir.exists(), "{name}'s workspace stays");

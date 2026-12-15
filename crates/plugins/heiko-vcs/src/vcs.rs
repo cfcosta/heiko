@@ -222,7 +222,7 @@ impl Vcs {
     /// tools' size.
     pub async fn working_copy_diff(&self) -> Result<String, VcsError> {
         self.call(|worker| {
-            crate::ops::diff(worker, None, Vec::new(), None, None)
+            crate::ops::diff(worker, None, None, None, None)
                 .map(|report| report.text)
         })
         .await
@@ -342,11 +342,6 @@ impl Worker {
             self.workspace = Some(load(&self.identity, &self.root)?);
         }
         Ok(self.workspace.as_mut().expect("loaded above"))
-    }
-
-    /// The directory the workspace was opened at, as given.
-    pub(crate) fn root(&self) -> &Path {
-        &self.root
     }
 
     /// Where the workspace's jj config comes from.

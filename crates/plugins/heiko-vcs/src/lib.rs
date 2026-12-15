@@ -57,6 +57,8 @@ mod sub_agents;
 pub mod sweep;
 #[cfg(feature = "host")]
 pub mod tools;
+#[cfg(feature = "host")]
+pub mod types;
 pub mod ui;
 #[cfg(feature = "host")]
 mod vcs;
@@ -130,6 +132,14 @@ pub use run_workspace::{
 };
 #[cfg(feature = "host")]
 pub use session::MAX_NEW_FILE_SIZE;
+#[cfg(feature = "host")]
+pub use types::{
+    ChangeRef,
+    NonEmptyToken,
+    NonEmptyVec,
+    RepoPath,
+    RunWorkspaceName,
+};
 pub use ui::VcsUi;
 #[cfg(feature = "host")]
 pub use vcs::{Identity, Vcs};

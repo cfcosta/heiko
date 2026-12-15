@@ -2429,7 +2429,9 @@ impl CheckoutRepo {
         dir: &Path,
     ) -> Result<(), VcsError> {
         let ws_name = megamerge_workspace_name(project);
-        self.forget_workspace_at(&ws_name, dir)?;
+        if let Some(ws_name) = crate::RunWorkspaceName::new(&ws_name) {
+            self.forget_workspace_at(&ws_name, dir)?;
+        }
         self.remove_head(&Head::Megamerge(project.clone()))
     }
 }

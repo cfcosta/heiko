@@ -390,7 +390,10 @@ fn heiko_forgets_a_run_as_jj_workspace_remove_does(tc: TestCase) {
     let [by_heiko, by_remove, by_forget] = &worlds[..] else {
         unreachable!()
     };
-    by_heiko.checkout.forget_workspace(&gone).unwrap();
+    by_heiko
+        .checkout
+        .forget_workspace(&heiko_vcs::RunWorkspaceName::new(&gone).unwrap())
+        .unwrap();
     let main = |shared: &Shared| shared.checkout.main_dir().to_owned();
     by_heiko
         .world
@@ -522,7 +525,9 @@ fn a_sweep_never_forgets_the_persons_workspaces(tc: TestCase) {
             Turn::Forget(at) => {
                 let names: Vec<String> = shared.names().into_iter().collect();
                 let name = &names[at % names.len()];
-                shared.checkout.forget_workspace(name).unwrap();
+                if let Some(ws) = heiko_vcs::RunWorkspaceName::new(name) {
+                    shared.checkout.forget_workspace(&ws).unwrap();
+                }
                 shared.runs.remove(name);
             }
         }

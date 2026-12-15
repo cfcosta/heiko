@@ -28,9 +28,10 @@ fn a_clone_imports_like_a_clone() {
     let head = source(src.path());
     let home = tempfile::tempdir().unwrap();
     let url = format!("file://{}", src.path().display());
+    let unused = heiko_vcs::NonEmptyToken::new("unused").unwrap();
     let checkout = heiko_vcs::CheckoutRepo::clone(
         &url,
-        Some("unused"),
+        Some(&unused),
         home.path().join("owner/clone"),
         Identity::default(),
     )
@@ -494,14 +495,10 @@ fn the_main_chats_workspace_is_heiko_main() {
         .unwrap();
     assert_eq!(vcs.root(), dir);
     assert!(checkout.workspaces().unwrap().is_empty());
-
-    checkout
-        .forget_workspace(heiko_vcs::MAIN_WORKSPACE)
-        .unwrap();
-    checkout.forget_workspace_at("not-main", &dir).unwrap();
-    assert!(dir.join(".jj").is_dir(), "it stays");
-    // The checkout still opens.
-    assert_eq!(checkout.trunk().unwrap(), head);
+    assert!(
+        heiko_vcs::RunWorkspaceName::new(heiko_vcs::MAIN_WORKSPACE).is_none()
+    );
+    assert!(heiko_vcs::RunWorkspaceName::new("default").is_none());
 }
 
 /// What a crash inside making a `.jj` leaves: the mark it is born with,
@@ -758,28 +755,14 @@ fn http_fetch_never_prompts_and_sends_token_when_provided() {
     assert!(msg.contains("No credentials were returned"), "{msg}");
     assert_eq!(seen, vec![None]);
 
-    // 2. Empty token: treated as no token, fails immediately without prompting.
-    let server = UnauthorizedServer::start();
-    let err = CheckoutRepo::clone(
-        &server.url,
-        Some(""),
-        home.path().join("empty-token"),
-        Identity::default(),
-    )
-    .unwrap_err();
-    let seen = server.finish();
-    let msg = format!("{err:?}");
-    assert!(format!("{err}").contains("Cannot clone"), "{err}");
-    assert!(msg.contains("No credentials were returned"), "{msg}");
-    assert_eq!(seen, vec![None]);
-
-    // 3. Token provided: credentials callback supplies the token to gix
+    // 2. Token provided: credentials callback supplies the token to gix
     //    (gix then refuses to transmit it over cleartext http://, proving
     //    the identity was populated rather than returning no credentials).
     let server = UnauthorizedServer::start();
+    let token = heiko_vcs::NonEmptyToken::new("ghp_test_secret").unwrap();
     let err = CheckoutRepo::clone(
         &server.url,
-        Some("ghp_test_secret"),
+        Some(&token),
         home.path().join("with-token"),
         Identity::default(),
     )

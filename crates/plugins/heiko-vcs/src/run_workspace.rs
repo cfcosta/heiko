@@ -896,7 +896,9 @@ impl kernel::RunWorkspace for JjRunWorkspace {
                         Some(head) => p.changes_between(&base, &head)?,
                         None => Vec::new(),
                     };
-                    p.forget_workspace(&name)?;
+                    if let Some(name) = crate::RunWorkspaceName::new(&name) {
+                        p.forget_workspace(&name)?;
+                    }
                     Ok::<_, VcsError>(changes)
                 })
                 .await?;
@@ -921,7 +923,9 @@ impl kernel::RunWorkspace for JjRunWorkspace {
                     if let Some(wc) = p.workspace_head(&name)? {
                         p.abandon_between(&base, &wc)?;
                     }
-                    p.forget_workspace(&name)?;
+                    if let Some(name) = crate::RunWorkspaceName::new(&name) {
+                        p.forget_workspace(&name)?;
+                    }
                     p.remove_head(&head)?;
                     Ok::<_, VcsError>(())
                 })

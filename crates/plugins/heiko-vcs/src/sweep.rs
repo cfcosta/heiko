@@ -161,7 +161,9 @@ impl CheckoutRepo {
             }
         }
         for name in &sweep.forget {
-            self.forget_workspace(name)?;
+            if let Some(name) = crate::RunWorkspaceName::new(name) {
+                self.forget_workspace(&name)?;
+            }
         }
         for name in &sweep.remove {
             if let Some(run) = Head::run_of(name) {

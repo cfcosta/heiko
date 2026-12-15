@@ -121,8 +121,13 @@ impl vcs::Vcs for JjVcs {
         root: &'a Path,
     ) -> HostFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
-            Checkout::clone(from.url, from.token, root, self.identity.clone())
-                .await?;
+            Checkout::clone(
+                from.url,
+                from.token.and_then(crate::NonEmptyToken::new),
+                root,
+                self.identity.clone(),
+            )
+            .await?;
             Ok(())
         })
     }
@@ -335,9 +340,11 @@ impl vcs::Repository for JjRepository {
     fn update(&self, from: Remote) -> HostFuture<'_, anyhow::Result<Updated>> {
         Box::pin(async move {
             let updated = self.checkout.run(move |checkout| {
+                let token =
+                    from.token.as_deref().and_then(crate::NonEmptyToken::new);
                 checkout.update(UpdateFrom::Remote {
                     url: &from.url,
-                    token: from.token.as_deref(),
+                    token: token.as_ref(),
                 })
             });
             Ok(updated.await?)
@@ -532,9 +539,12 @@ impl vcs::Repository for JjRepository {
         Box::pin(async move {
             self.checkout
                 .run(move |checkout| {
-                    names
-                        .iter()
-                        .try_for_each(|name| checkout.forget_workspace(name))
+                    names.iter().try_for_each(|name| {
+                        match crate::RunWorkspaceName::new(name) {
+                            Some(name) => checkout.forget_workspace(&name),
+                            None => Ok(()),
+                        }
+                    })
                 })
                 .await?;
             Ok(())
@@ -589,7 +599,9 @@ impl vcs::Repository for JjRepository {
                         };
                         checkout.abandon_between(&keep, &head)?;
                     }
-                    if let Some(name) = workspace {
+                    if let Some(name) =
+                        workspace.and_then(crate::RunWorkspaceName::new)
+                    {
                         checkout.forget_workspace(&name)?;
                     }
                     checkout.remove_head(&child_head)?;

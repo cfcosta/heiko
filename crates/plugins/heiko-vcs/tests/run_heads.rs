@@ -265,7 +265,12 @@ impl World {
                     let name = run_head(&run_name(run)).to_string();
                     git(&self.main(), &["update-ref", &name, &self.trunk]);
                 }
-                self.checkout.forget_workspace(&run_name(run)).unwrap();
+                self.checkout
+                    .forget_workspace(
+                        &heiko_vcs::RunWorkspaceName::new(run_name(run))
+                            .unwrap(),
+                    )
+                    .unwrap();
                 self.settled();
                 let r = &mut self.runs[run];
                 r.tools = None;
@@ -282,7 +287,11 @@ impl World {
                 if let Some(wc) = self.checkout.workspace_head(&name).unwrap() {
                     self.checkout.abandon_between(&self.trunk, &wc).unwrap();
                 }
-                self.checkout.forget_workspace(&name).unwrap();
+                self.checkout
+                    .forget_workspace(
+                        &heiko_vcs::RunWorkspaceName::new(&name).unwrap(),
+                    )
+                    .unwrap();
                 self.checkout.remove_head(&run_head(&name)).unwrap();
                 // Forgetting an open run's workspace is an operation;
                 // a kept one's drop may abandon nothing.
@@ -522,7 +531,9 @@ fn a_ref_to_an_abandoned_commit_names_no_head() {
         .unwrap();
     let committed =
         block_on(vcs.commit_all("feat: run", run_head("r0"))).unwrap();
-    checkout.forget_workspace("r0").unwrap();
+    checkout
+        .forget_workspace(&heiko_vcs::RunWorkspaceName::new("r0").unwrap())
+        .unwrap();
     assert_eq!(
         checkout.head(&run_head("r0")).unwrap(),
         Some(committed.commit_id.clone())
@@ -560,7 +571,9 @@ fn a_ref_left_behind_is_written_before_the_workspace_goes() {
         checkout.head(&run_head("r0")).unwrap(),
         Some(committed.commit_id.clone())
     );
-    checkout.forget_workspace("r0").unwrap();
+    checkout
+        .forget_workspace(&heiko_vcs::RunWorkspaceName::new("r0").unwrap())
+        .unwrap();
     assert_eq!(
         checkout.head(&run_head("r0")).unwrap(),
         Some(committed.commit_id.clone())
@@ -602,7 +615,9 @@ fn forgetting_a_workspace_keeps_what_it_held(tc: TestCase) {
         std::fs::write(file, text).unwrap();
     }
 
-    checkout.forget_workspace("r0").unwrap();
+    checkout
+        .forget_workspace(&heiko_vcs::RunWorkspaceName::new("r0").unwrap())
+        .unwrap();
     assert!(!dir.exists());
     let head = checkout.head(&run_head("r0")).unwrap().unwrap();
     if stray.is_empty() {
@@ -635,7 +650,9 @@ fn a_file_written_after_the_last_turn_outlives_the_workspace() {
     block_on(vcs.commit_all("feat: run", run_head("r0"))).unwrap();
     std::fs::write(dir.join("out.txt"), "late\n").unwrap();
 
-    checkout.forget_workspace("r0").unwrap();
+    checkout
+        .forget_workspace(&heiko_vcs::RunWorkspaceName::new("r0").unwrap())
+        .unwrap();
     let head = checkout.head(&run_head("r0")).unwrap().unwrap();
     assert_eq!(
         checkout.file_at(&head, "out.txt").unwrap().map(|(b, _)| b),

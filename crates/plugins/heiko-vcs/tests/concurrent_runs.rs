@@ -368,7 +368,9 @@ impl Model {
                     let landing = block_on(parent.land(head, trunk_name, true))
                         .map_err(|e| format!("land: {e}"))?;
                     checkout
-                        .forget_workspace(&name)
+                        .forget_workspace(
+                            &heiko_vcs::RunWorkspaceName::new(&name).unwrap(),
+                        )
                         .map_err(|e| format!("forget: {e}"))?;
                     checkout
                         .remove_head(&chat_head)
@@ -399,7 +401,9 @@ impl Model {
                             .map_err(|e| format!("abandon: {e}"))?;
                     }
                     checkout
-                        .forget_workspace(&name)
+                        .forget_workspace(
+                            &heiko_vcs::RunWorkspaceName::new(&name).unwrap(),
+                        )
                         .map_err(|e| format!("forget: {e}"))?;
                     checkout
                         .remove_head(&chat_head)
@@ -1373,7 +1377,11 @@ fn the_repository_lock_never_deadlocks() {
                     block_on(vcs.commit_all("scratch", run_head("scratch")))
                         .unwrap();
                 drop(vcs);
-                checkout.forget_workspace(&name).unwrap();
+                checkout
+                    .forget_workspace(
+                        &heiko_vcs::RunWorkspaceName::new(&name).unwrap(),
+                    )
+                    .unwrap();
                 checkout.abandon_between(&trunk, &head.commit_id).unwrap();
                 checkout.remove_head(&run_head("scratch")).unwrap();
             }

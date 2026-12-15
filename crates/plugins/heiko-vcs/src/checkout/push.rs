@@ -275,9 +275,10 @@ impl CheckoutRepo {
             targets: Diff::new(before.map(oid), Some(oid(after))),
         };
         let settings = self.settings();
+        let token = remote.token.as_deref().and_then(crate::NonEmptyToken::new);
         let stats = push_updates(
             repo,
-            git_options(&settings, remote.token.as_deref())?,
+            git_options(&settings, token.as_ref())?,
             RemoteName::new(REMOTE),
             &[update],
             &mut Quiet,
@@ -372,7 +373,7 @@ fn commit_name(commit: &Commit) -> String {
 /// own helpers, so none of them stores the token.
 fn git_options(
     settings: &UserSettings,
-    token: Option<&str>,
+    token: Option<&crate::NonEmptyToken>,
 ) -> Result<GitSubprocessOptions, VcsError> {
     let mut options = GitSubprocessOptions::from_settings(settings)?;
     let environment = &mut options.environment;
@@ -380,14 +381,14 @@ fn git_options(
     environment.insert("GIT_ASKPASS".into(), "".into());
     environment.insert("SSH_ASKPASS".into(), "".into());
     environment.insert("GCM_INTERACTIVE".into(), "never".into());
-    if let Some(token) = token.filter(|token| !token.is_empty()) {
+    if let Some(token) = token {
         for (key, value) in [
             ("GIT_CONFIG_COUNT", "2"),
             ("GIT_CONFIG_KEY_0", "credential.helper"),
             ("GIT_CONFIG_VALUE_0", ""),
             ("GIT_CONFIG_KEY_1", "credential.helper"),
             ("GIT_CONFIG_VALUE_1", HELPER),
-            ("HEIKO_GIT_TOKEN", token),
+            ("HEIKO_GIT_TOKEN", token.as_str()),
         ] {
             environment.insert(key.into(), value.into());
         }
@@ -479,7 +480,8 @@ mod tests {
     #[test]
     fn the_credential_helper_answers_with_the_token_and_stores_nothing() {
         let home = tempfile::tempdir().unwrap();
-        let options = git_options(&settings(), Some("ghs_secret")).unwrap();
+        let token = crate::NonEmptyToken::new("ghs_secret").unwrap();
+        let options = git_options(&settings(), Some(&token)).unwrap();
         let asked = "protocol=https\nhost=github.com\n\n";
         let filled = credential(home.path(), &options, "fill", asked);
         assert!(filled.contains("username=x-access-token\n"), "{filled}");
@@ -496,32 +498,5 @@ mod tests {
             key != "HEIKO_GIT_TOKEN"
                 && value.to_string_lossy().contains("ghs_secret")
         }));
-    }
-
-    /// Without a token (or with an empty token), no credential helper is set,
-    /// and interactive prompting and askpass programs are disabled.
-    #[test]
-    fn no_token_sets_no_helper() {
-        for token in [None, Some("")] {
-            let options = git_options(&settings(), token).unwrap();
-            assert_eq!(options.environment.len(), 4);
-            assert_eq!(
-                options.environment
-                    [std::ffi::OsStr::new("GIT_TERMINAL_PROMPT")],
-                *"0"
-            );
-            assert_eq!(
-                options.environment[std::ffi::OsStr::new("GIT_ASKPASS")],
-                *""
-            );
-            assert_eq!(
-                options.environment[std::ffi::OsStr::new("SSH_ASKPASS")],
-                *""
-            );
-            assert_eq!(
-                options.environment[std::ffi::OsStr::new("GCM_INTERACTIVE")],
-                *"never"
-            );
-        }
     }
 }

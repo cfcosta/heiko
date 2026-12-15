@@ -210,13 +210,13 @@ impl Checkout {
     /// Makes a checkout by cloning a remote. See [`CheckoutRepo::clone`].
     pub async fn clone(
         url: impl Into<String>,
-        token: Option<String>,
+        token: Option<crate::NonEmptyToken>,
         root: impl Into<PathBuf>,
         identity: Identity,
     ) -> Result<Self, VcsError> {
         let (url, root) = (url.into(), root.into());
         Self::make(move || {
-            CheckoutRepo::clone(&url, token.as_deref(), root, identity)
+            CheckoutRepo::clone(&url, token.as_ref(), root, identity)
         })
         .await
     }
@@ -692,7 +692,7 @@ impl CheckoutRepo {
     /// removed without touching any existing contents at `root`.
     pub fn clone(
         url: &str,
-        token: Option<&str>,
+        token: Option<&crate::NonEmptyToken>,
         root: impl Into<PathBuf>,
         identity: Identity,
     ) -> Result<Self, VcsError> {
@@ -2007,18 +2007,21 @@ impl CheckoutRepo {
     /// the person put where a run's would be. A removal cut off part way
     /// is finished by the next. What it held that no turn recorded is
     /// committed first ([`Self::commit_unrecorded`]).
-    pub fn forget_workspace(&self, name: &str) -> Result<(), VcsError> {
-        self.forget_workspace_at(name, &self.workspace_dir(name))
+    pub fn forget_workspace(
+        &self,
+        name: &crate::RunWorkspaceName,
+    ) -> Result<(), VcsError> {
+        self.forget_workspace_at(name, &self.workspace_dir(name.as_str()))
     }
 
     /// Removes workspace `name` at an explicit `dir`, preserving the same
     /// ownership and Git-worktree safety rules as [`Self::forget_workspace`].
     pub fn forget_workspace_at(
         &self,
-        name: &str,
+        name: &crate::RunWorkspaceName,
         dir: &Path,
     ) -> Result<(), VcsError> {
-        if name == self.main_workspace()
+        if name.as_str() == self.main_workspace()
             || crate::colocate::same_dir(dir, self.main_dir())
             || crate::colocate::same_dir(dir, &self.inner.layout.repo_root)
         {
@@ -2029,7 +2032,7 @@ impl CheckoutRepo {
         let git = lock.git()?;
         let repo = self.load_to_write(&git)?;
         let store = repo.loader().workspace_store().clone();
-        let name_buf = WorkspaceNameBuf::from(name);
+        let name_buf = WorkspaceNameBuf::from(name.as_str());
         let mut someone_elses = false;
         for other in repo.view().wc_commit_ids().keys() {
             let here = is_at(store.get_workspace_path(other)?, dir);
@@ -2355,7 +2358,7 @@ pub enum UpdateFrom<'a> {
     /// A remote, over HTTPS, with a token if it needs one.
     Remote {
         url: &'a str,
-        token: Option<&'a str>,
+        token: Option<&'a crate::NonEmptyToken>,
     },
 }
 
@@ -2599,7 +2602,8 @@ mod tests {
         assert!(crate::worktree::is_linked(&checkout.git_dir(), &custom_dir));
 
         drop(vcs);
-        checkout.forget_workspace_at(name, &custom_dir).unwrap();
+        let ws = crate::RunWorkspaceName::new(name).unwrap();
+        checkout.forget_workspace_at(&ws, &custom_dir).unwrap();
         assert!(!custom_dir.exists());
         assert!(checkout.workspace_head(name).unwrap().is_none());
         assert!(checkout.main_dir().exists());

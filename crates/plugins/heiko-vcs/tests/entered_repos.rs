@@ -49,17 +49,7 @@ use heiko_testing::scripted::ScriptedModel;
 use heiko_tools_host::{path::Root, plugin::CodingTools};
 use heiko_ui_plugin::{
     RunKind,
-    TurnHooks,
-    registry::HostFuture,
-    vcs::{
-        self,
-        ChildWorkspace,
-        Link,
-        Newest,
-        Repository as _,
-        RunSpec,
-        WORKSPACE_PLUGIN,
-    },
+    vcs::{self, Link, Newest, Repository as _, RunSpec, WORKSPACE_PLUGIN},
 };
 use heiko_vcs::{
     COMMIT_THERE,
@@ -1051,121 +1041,6 @@ fn a_fork_starts_on_the_homes_link_not_an_entered_repositorys() {
             Tree::from([("a.txt", "one\n"), ("b.txt", "one\n")]),
             "turn 1's files at home"
         );
-    });
-}
-
-/// A run's workspace kept by another VCS.
-struct Foreign;
-
-impl vcs::RunWorkspace for Foreign {
-    fn name(&self) -> &str {
-        RUN
-    }
-
-    fn dir(&self) -> PathBuf {
-        PathBuf::from("/nowhere")
-    }
-
-    fn turns(&self) -> TurnHooks {
-        TurnHooks::default()
-    }
-
-    fn agent_plugins(&self) -> Vec<Box<dyn Plugin>> {
-        Vec::new()
-    }
-
-    fn enter<'a>(
-        &'a self,
-        _repo: &'a str,
-        _name: &'a str,
-        _other: Workspace,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn conflicts(&self) -> HostFuture<'_, anyhow::Result<Vec<String>>> {
-        Box::pin(async { Ok(Vec::new()) })
-    }
-
-    fn fork_child(
-        &self,
-        _name: String,
-    ) -> HostFuture<'_, Result<ChildWorkspace, String>> {
-        Box::pin(async { Err("no".to_owned()) })
-    }
-
-    fn unlandable(&self) -> HostFuture<'_, Option<String>> {
-        Box::pin(async { None })
-    }
-
-    fn keep_work<'a>(
-        &'a self,
-        _run: &'a RunId,
-        _base: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Vec<String>>> {
-        Box::pin(async { Ok(Vec::new()) })
-    }
-
-    fn drop_work<'a>(
-        &'a self,
-        _run: &'a RunId,
-        _base: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        Box::pin(async { Ok(()) })
-    }
-}
-
-/// What cannot be entered: a workspace another VCS keeps, one under
-/// another name than the run's, and the home's own checkout. None of
-/// them is kept: the run's turn links only its home.
-#[test]
-fn a_workspace_that_is_not_the_runs_in_another_checkout_is_refused() {
-    let root = tempfile::tempdir().unwrap();
-    let project = Arc::new(Project::new(root.path()));
-    runtime().block_on(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
-        let home = project.workspace(0).await;
-        let refused = |other: Workspace| {
-            let home = home.clone();
-            async move {
-                let error = home.enter("repo-docs", "docs", other).await;
-                error.unwrap_err().to_string()
-            }
-        };
-        assert_eq!(
-            refused(Arc::new(Foreign)).await,
-            "the run's workspace in docs is not a jj workspace"
-        );
-        let renamed = project.repositories[1]
-            .run_workspace(RunSpec {
-                name: "other".into(),
-                kind: RunKind::Chat,
-            })
-            .await
-            .unwrap();
-        assert_eq!(
-            refused(renamed).await,
-            "the run's workspace in docs is named other, not run"
-        );
-        assert_eq!(
-            refused(project.workspace(0).await).await,
-            "docs is the repository the run started in"
-        );
-        let llm = ScriptedModel::new().turn(|t| t.text("done"));
-        let outcome =
-            project.agent(llm, &home).run("work", &store).await.unwrap();
-        let entries = store
-            .plugin_entries(&outcome.run.0, WORKSPACE_PLUGIN)
-            .await
-            .unwrap();
-        let linked = links(&entries);
-        assert_eq!(linked.len(), 1);
-        assert_eq!(linked[0].1.repo, None);
-        assert_eq!(project.checkouts[1].workspaces().unwrap(), [""; 0]);
     });
 }
 

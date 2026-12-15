@@ -109,43 +109,6 @@ fn show_the_root_commit() {
     assert_eq!(details["change"]["immutable"], json!(true));
 }
 
-/// Paths outside the repository are refused.
-#[test]
-fn restore_refuses_paths_outside() {
-    let repo = Repo::new();
-    let err = repo
-        .call("vcs_restore", json!({"paths": ["../x"]}))
-        .unwrap_err();
-    assert_eq!(err, "`../x` is not a path inside the repository");
-    let err = repo
-        .call("vcs_restore", json!({"paths": ["/etc/passwd"]}))
-        .unwrap_err();
-    assert_eq!(err, "`/etc/passwd` is outside the repository");
-    let err = repo.call("vcs_restore", json!({"paths": []})).unwrap_err();
-    assert!(err.starts_with("Name at least one path"), "{err}");
-}
-
-/// Explicit acceptance needs named paths inside the workspace, refused
-/// as `vcs_restore` refuses them, and is a no-op when the selected files
-/// are already resolved. (Its cancellation is
-/// `every_tool_cancelled_before_starting_does_nothing`.)
-#[test]
-fn explicit_resolution_needs_paths_inside_and_resolves_nothing_resolved() {
-    let repo = Repo::new();
-    let err = repo
-        .call("vcs_resolve", json!({"paths": ["../outside.txt"]}))
-        .unwrap_err();
-    assert_eq!(err, "`../outside.txt` is not a path inside the repository");
-    let err = repo
-        .call("vcs_resolve", json!({"paths": ["/outside.txt"]}))
-        .unwrap_err();
-    assert_eq!(err, "`/outside.txt` is outside the repository");
-    let err = repo.call("vcs_resolve", json!({"paths": []})).unwrap_err();
-    assert!(err.starts_with("Name at least one path"), "{err}");
-    let (_, details) = repo.ok("vcs_resolve", json!({"paths": ["."]}));
-    assert_eq!(details["resolved"], json!([]));
-}
-
 /// Every tool, called with its run already cancelled, fails with the
 /// shared abort message and does nothing: the repository is as it was.
 #[test]

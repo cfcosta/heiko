@@ -951,7 +951,9 @@ impl Machine {
                 1
             );
         }
-        self.checkout.forget_workspace(&name).unwrap();
+        self.checkout
+            .forget_workspace(&heiko_vcs::RunWorkspaceName::new(&name).unwrap())
+            .unwrap();
         self.other();
     }
 

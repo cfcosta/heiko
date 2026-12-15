@@ -745,7 +745,9 @@ impl MegamergeMachine {
         if !fork_committed.changed {
             self.repos[repo_idx]
                 .checkout
-                .forget_workspace(&fork_name)
+                .forget_workspace(
+                    &heiko_vcs::RunWorkspaceName::new(&fork_name).unwrap(),
+                )
                 .unwrap();
             self.repos[repo_idx]
                 .checkout
@@ -784,7 +786,9 @@ impl MegamergeMachine {
 
         self.repos[repo_idx]
             .checkout
-            .forget_workspace(&fork_name)
+            .forget_workspace(
+                &heiko_vcs::RunWorkspaceName::new(&fork_name).unwrap(),
+            )
             .unwrap();
         self.repos[repo_idx]
             .checkout
@@ -900,7 +904,9 @@ impl MegamergeMachine {
 
         self.repos[repo_idx]
             .checkout
-            .forget_workspace(&fork_name)
+            .forget_workspace(
+                &heiko_vcs::RunWorkspaceName::new(&fork_name).unwrap(),
+            )
             .unwrap();
         self.repos[repo_idx]
             .checkout
@@ -1833,7 +1839,11 @@ impl MegamergeMachine {
 
         for (repo_idx, repo) in self.repos.iter().enumerate() {
             let ws_name = &self.runs[run_idx].per_repo[repo_idx].ws_name;
-            repo.checkout.forget_workspace(ws_name).unwrap();
+            repo.checkout
+                .forget_workspace(
+                    &heiko_vcs::RunWorkspaceName::new(ws_name).unwrap(),
+                )
+                .unwrap();
             repo.checkout
                 .remove_head(&Head::Run(dropping_id.clone()))
                 .unwrap();
@@ -1898,7 +1908,11 @@ impl MegamergeMachine {
                     repo.commits[c_idx].abandoned = true;
                 }
             }
-            repo.checkout.forget_workspace(&rstate.ws_name).unwrap();
+            repo.checkout
+                .forget_workspace(
+                    &heiko_vcs::RunWorkspaceName::new(&rstate.ws_name).unwrap(),
+                )
+                .unwrap();
             repo.checkout
                 .remove_head(&Head::Run(dropping_id.clone()))
                 .unwrap();

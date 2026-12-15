@@ -2,7 +2,7 @@
 //! is a [`TypedTool`] on a run's [`Workspaces`], run one call at a time:
 //! all but `vcs_land` take the `repository` they act in.
 
-use std::{fmt, sync::Arc};
+use std::{fmt, path::Path, sync::Arc};
 
 use async_trait::async_trait;
 use heiko_agent::{
@@ -28,6 +28,7 @@ use crate::{
     heads::Head,
     ops::{self, DEFAULT_LOG_LIMIT, Report},
     run_workspace::EnteredRepos,
+    types::{ChangeRef, NonEmptyVec, RepoPath},
     vcs::{Vcs, Worker},
 };
 
@@ -120,6 +121,29 @@ pub fn not_entered(name: &str) -> String {
     )
 }
 
+/// Checks cancellation and resolves the workspace a tool call acts on.
+fn resolve_workspace(
+    workspaces: &Workspaces,
+    repository: Option<&str>,
+    ctx: &ToolCtx,
+) -> Result<Vcs, ToolError> {
+    if ctx.cancel.is_cancelled() {
+        return Err(ABORTED.into());
+    }
+    workspaces.of(repository)
+}
+
+/// Runs `op` on `vcs`'s worker thread and turns its report into tool output.
+async fn run_on(
+    vcs: &Vcs,
+    op: impl FnOnce(&mut Worker) -> Result<Report, VcsError> + Send + 'static,
+) -> Result<ToolOutput, ToolError> {
+    let report = vcs.call(op).await?;
+    let mut output = ToolOutput::text(report.text);
+    output.details = Some(report.details);
+    Ok(output)
+}
+
 /// Runs `op` on the thread of the workspace `repository` names and turns
 /// its report into the output.
 async fn run(
@@ -128,14 +152,37 @@ async fn run(
     ctx: &ToolCtx,
     op: impl FnOnce(&mut Worker) -> Result<Report, VcsError> + Send + 'static,
 ) -> Result<ToolOutput, ToolError> {
-    if ctx.cancel.is_cancelled() {
-        return Err(ABORTED.into());
-    }
-    let vcs = workspaces.of(repository.as_deref())?;
-    let report = vcs.call(op).await?;
-    let mut output = ToolOutput::text(report.text);
-    output.details = Some(report.details);
-    Ok(output)
+    let vcs = resolve_workspace(workspaces, repository.as_deref(), ctx)?;
+    run_on(&vcs, op).await
+}
+
+/// Parses a required non-empty list of repository-relative paths at the tool
+/// boundary.
+fn parse_non_empty_paths(
+    root: &Path,
+    raw: Vec<String>,
+) -> Result<NonEmptyVec<RepoPath>, VcsError> {
+    let parsed: Vec<RepoPath> = raw
+        .iter()
+        .map(|path| RepoPath::try_from_input(root, path))
+        .collect::<Result<_, _>>()?;
+    NonEmptyVec::new(parsed).ok_or(VcsError::NoPaths)
+}
+
+/// Parses an optional path filter at the tool boundary (`None` or empty `[]`
+/// means unfiltered).
+fn parse_optional_paths(
+    root: &Path,
+    raw: Option<Vec<String>>,
+) -> Result<Option<NonEmptyVec<RepoPath>>, VcsError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let parsed: Vec<RepoPath> = raw
+        .iter()
+        .map(|path| RepoPath::try_from_input(root, path))
+        .collect::<Result<_, _>>()?;
+    Ok(NonEmptyVec::new(parsed))
 }
 
 /// `vcs_status`'s arguments.
@@ -199,14 +246,12 @@ impl TypedTool for Diff {
         args: DiffArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        run(&self.0, args.repository, &ctx, move |worker| {
-            ops::diff(
-                worker,
-                args.change,
-                args.paths.unwrap_or_default(),
-                args.offset,
-                args.limit,
-            )
+        let vcs = resolve_workspace(&self.0, args.repository.as_deref(), &ctx)?;
+        let change =
+            args.change.as_deref().map(ChangeRef::parse).transpose()?;
+        let paths = parse_optional_paths(vcs.root(), args.paths)?;
+        run_on(&vcs, move |worker| {
+            ops::diff(worker, change, paths, args.offset, args.limit)
         })
         .await
     }
@@ -268,10 +313,9 @@ impl TypedTool for Show {
         args: ShowArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        run(&self.0, args.repository, &ctx, move |worker| {
-            ops::show(worker, args.change)
-        })
-        .await
+        let vcs = resolve_workspace(&self.0, args.repository.as_deref(), &ctx)?;
+        let change = ChangeRef::parse(&args.change)?;
+        run_on(&vcs, move |worker| ops::show(worker, change)).await
     }
 }
 
@@ -335,15 +379,14 @@ impl TypedTool for Commit {
         args: CommitArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        if ctx.cancel.is_cancelled() {
-            return Err(ABORTED.into());
-        }
-        let vcs = self.0.of(args.repository.as_deref())?;
+        let vcs = resolve_workspace(&self.0, args.repository.as_deref(), &ctx)?;
+        let paths = match args.paths {
+            None => None,
+            Some(raw) => Some(parse_non_empty_paths(vcs.root(), raw)?),
+        };
         let head = self.0.claims_run.then(|| Head::Run(ctx.run.clone()));
         let (report, committed) = vcs
-            .call(move |worker| {
-                ops::commit(worker, args.message, args.paths, head)
-            })
+            .call(move |worker| ops::commit(worker, args.message, paths, head))
             .await?;
         if let (Some(hook), Some(commit)) = (&self.0.on_commit, &committed) {
             hook(commit);
@@ -464,10 +507,10 @@ impl TypedTool for Restore {
         args: RestoreArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        run(&self.0, args.repository, &ctx, move |worker| {
-            ops::restore(worker, args.paths, args.from)
-        })
-        .await
+        let vcs = resolve_workspace(&self.0, args.repository.as_deref(), &ctx)?;
+        let paths = parse_non_empty_paths(vcs.root(), args.paths)?;
+        let from = args.from.as_deref().map(ChangeRef::parse).transpose()?;
+        run_on(&vcs, move |worker| ops::restore(worker, paths, from)).await
     }
 }
 
@@ -494,10 +537,9 @@ impl TypedTool for Resolve {
         args: ResolveArgs,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        run(&self.0, args.repository, &ctx, move |worker| {
-            ops::resolve_conflicts(worker, args.paths)
-        })
-        .await
+        let vcs = resolve_workspace(&self.0, args.repository.as_deref(), &ctx)?;
+        let paths = parse_non_empty_paths(vcs.root(), args.paths)?;
+        run_on(&vcs, move |worker| ops::resolve_conflicts(worker, paths)).await
     }
 }
 
