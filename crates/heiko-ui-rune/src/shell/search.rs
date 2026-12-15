@@ -42,15 +42,12 @@ impl SearchTarget {
                 let already_open = state
                     .with_workspace(|ws| ws.route() == &Route::Repositories);
                 state.apply(ShellAction::Navigate(ShellRoute::Repositories));
-                state.repo_row_menu = state
-                    .repositories
-                    .iter()
-                    .any(|repo| repo.id == id)
-                    .then(|| id.clone());
+                let repo_index = state.with_workspace(|ws| {
+                    ws.synced.catalog.listed().position(|entry| entry.id == id)
+                });
+                state.repo_row_menu = repo_index.map(|_| id.clone());
                 let was_picking = state.repository_operations.close_picker();
-                if let Some(index) =
-                    state.repositories.iter().position(|entry| entry.id == id)
-                {
+                if let Some(index) = repo_index {
                     if !already_open || was_picking {
                         state.repository_focus = Some(id.clone());
                     }
@@ -366,15 +363,22 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
     }
 
     // 3. Runs (match by title or id).
-    for run in &s.runs {
-        if matches(&run.title) || matches(&run.id) {
-            push_result(
-                run.title.clone(),
-                run.status.label(),
-                SearchTarget::Shell(ShellRoute::Run(run.id.clone())),
-            );
+    s.with_workspace(|ws| {
+        for run in &ws.synced.runs {
+            let run_id = run.id.0.as_ref();
+            if matches(&run.title) || matches(run_id) {
+                let status = crate::format::project_run_status(
+                    &run.status,
+                    &heiko_ui_state::workspace::headless::run_attention(run),
+                );
+                push_result(
+                    run.title.clone(),
+                    status.label(),
+                    SearchTarget::Shell(ShellRoute::Run(run_id.to_owned())),
+                );
+            }
         }
-    }
+    });
 
     // 4. Project issues (match by title or id).
     if let Some(proj_id) = s.selected_project.clone() {
@@ -407,24 +411,27 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
 
     // 6. Projects & repositories (shown when filtering so default list stays focused).
     if !query.is_empty() {
-        for proj in &s.projects {
-            if matches(&proj.name) || matches(&proj.id) {
-                push_result(
-                    proj.name.clone(),
-                    "project",
-                    SearchTarget::Project(proj.id.clone()),
-                );
+        s.with_workspace(|ws| {
+            for proj in ws.synced.catalog.listed_projects() {
+                if matches(&proj.name) || matches(proj.id.as_str()) {
+                    push_result(
+                        proj.name.clone(),
+                        "project",
+                        SearchTarget::Project(proj.id.0.clone()),
+                    );
+                }
             }
-        }
-        for repo in &s.repositories {
-            if matches(&repo.name) || matches(&repo.branch) {
-                push_result(
-                    repo.name.clone(),
-                    "repo",
-                    SearchTarget::Repository(repo.id.clone()),
-                );
+            for repo in ws.synced.catalog.listed() {
+                let branch = repo.trunk.as_deref().unwrap_or("main");
+                if matches(&repo.name) || matches(branch) {
+                    push_result(
+                        repo.name.clone(),
+                        "repo",
+                        SearchTarget::Repository(repo.id.clone()),
+                    );
+                }
             }
-        }
+        });
     }
     found
 }

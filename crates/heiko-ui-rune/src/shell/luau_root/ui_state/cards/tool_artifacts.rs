@@ -33,7 +33,7 @@ use super::{
     unique_tool_cards,
 };
 use crate::{
-    bridge::resolve_run_repository_names,
+    format::resolve_run_repository_names,
     shell::luau_root::{
         display_capped as display,
         plugin_helpers::{local_ui_str, merged_plugin_ui},

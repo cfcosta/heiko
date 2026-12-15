@@ -15,6 +15,7 @@ use heiko_ui_plugin::{
 use heiko_ui_state::{
     route::Route,
     view::{Item, RunStatus as ViewRunStatus, RunView, ToolCard, ToolState},
+    workspace::headless::run_attention,
 };
 use serde_json::{Map, Value, json};
 
@@ -27,16 +28,16 @@ use super::{
 };
 use crate::{
     RuneShellState,
-    bridge::{
+    format::{
         format_retry_label,
         format_stop_notice,
-        project_tool_card,
+        format_tokens,
+        project_run_status,
         resolve_run_repository_names,
+        status_display_label,
     },
-    format::{format_tokens, status_display_label},
     plugins::contributions_by,
     shell::luau_root::{canonical_digest as digest, display_capped as capped},
-    state::SpineStepState,
 };
 
 const MAX_TEXT_BYTES: usize = 4096;
@@ -179,7 +180,7 @@ fn capture_transcript_page(
 
 fn project_page_row_kind(
     item: &Item,
-    index: usize,
+    _index: usize,
     ended: bool,
     fork_status: Option<&str>,
 ) -> Value {
@@ -197,20 +198,24 @@ fn project_page_row_kind(
             "text": capped(&note.text, MAX_TEXT_BYTES),
         }),
         Item::Tool(card) => {
-            let step = project_tool_card(index + 1, card);
-            let status = match step.state {
-                SpineStepState::Running => "running",
-                SpineStepState::Done => "done",
-                SpineStepState::Failed => "failed",
-                SpineStepState::Refused => "refused",
-                SpineStepState::Stopped => "stopped",
-                SpineStepState::WaitsOnYou => "waits_on_you",
+            let (receipt, status) = match &card.state {
+                ToolState::Running => (String::new(), "running"),
+                ToolState::Done { summary } => {
+                    (summary.clone().unwrap_or_default(), "done")
+                }
+                ToolState::Failed(error) => (error.clone(), "failed"),
+                ToolState::Blocked { reason, .. } => {
+                    (reason.clone(), "refused")
+                }
+                ToolState::Flagged { plugin } => {
+                    (format!("flagged by {plugin}"), "waits_on_you")
+                }
             };
             json!({
                 "kind": "tool",
-                "verb": capped(&step.verb, MAX_LABEL_BYTES),
-                "subject": capped(&step.subject, MAX_LABEL_BYTES),
-                "receipt": capped(&step.receipt, MAX_LABEL_BYTES),
+                "verb": capped(&card.tool, MAX_LABEL_BYTES),
+                "subject": capped(&card.summary, MAX_LABEL_BYTES),
+                "receipt": capped(&receipt, MAX_LABEL_BYTES),
                 "status": status,
             })
         }
@@ -790,10 +795,6 @@ fn capture_inspector(
     } else {
         state.inspector_drawer_open
     };
-    let active_ui_run = state
-        .runs
-        .iter()
-        .find(|entry| entry.id == live_run.id.0.as_ref());
     let event_count = live_run.items.len();
     let events_open = state.inspector_events_open;
 
@@ -826,11 +827,12 @@ fn capture_inspector(
         }
 
         if active_selected == DETAILS_SECTION {
-            let status = active_ui_run
-                .map(|r| status_display_label(r.status).to_owned())
-                .unwrap_or_else(|| {
-                    live_status_label(&live_run.status).to_owned()
-                });
+            let attention = run_attention(live_run);
+            let status = status_display_label(project_run_status(
+                &live_run.status,
+                &attention,
+            ))
+            .to_owned();
             let turns = live_run
                 .items
                 .iter()
@@ -841,10 +843,7 @@ fn capture_inspector(
                     )
                 })
                 .count();
-            let model = active_ui_run
-                .map(|r| r.model.as_str())
-                .filter(|m| !m.is_empty())
-                .unwrap_or(live_run.model.as_str());
+            let model = live_run.model.as_str();
             let agent = if live_run.agent.is_empty() {
                 "coder"
             } else {
@@ -864,8 +863,7 @@ fn capture_inspector(
                     _ => None,
                 }),
             };
-            let tokens_used =
-                active_ui_run.map_or(live_run.usage.tokens, |r| r.tokens_used);
+            let tokens_used = live_run.context.used.max(live_run.usage.tokens);
             let limits: Vec<Value> = live_run
                 .meters()
                 .into_iter()
@@ -964,18 +962,4 @@ fn format_meter_ratio(share: f32) -> String {
         ((clamped * METER_TICKS as f32).round() as usize).clamp(1, METER_TICKS)
     };
     format!("{filled}/{METER_TICKS}")
-}
-
-fn live_status_label(status: &ViewRunStatus) -> &'static str {
-    match status {
-        ViewRunStatus::Planning | ViewRunStatus::Running => "Working",
-        ViewRunStatus::Interrupted => "Stopped",
-        ViewRunStatus::Finished(heiko_agent::event::StopReason::Error(_)) => {
-            "Failed"
-        }
-        ViewRunStatus::Finished(heiko_agent::event::StopReason::Cancelled) => {
-            "Stopped"
-        }
-        ViewRunStatus::Finished(_) => "Done",
-    }
 }

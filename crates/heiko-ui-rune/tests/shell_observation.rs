@@ -72,8 +72,14 @@ fn shell_observation_lifetime_matches_capture_and_delivery_schedules(
         .max_size(45),
     );
     let mut shell = RuneShellState::sample();
-    let a = ShellRoute::Run(shell.runs[0].id.clone());
-    let b = ShellRoute::Run(shell.runs[1].id.clone());
+    let (a_id, b_id) = shell.with_workspace(|ws| {
+        (
+            ws.synced.runs[0].id.0.to_string(),
+            ws.synced.runs[1].id.0.to_string(),
+        )
+    });
+    let a = ShellRoute::Run(a_id);
+    let b = ShellRoute::Run(b_id);
     shell.apply(ShellAction::Navigate(a.clone()));
     shell.take_workspace_events();
     let mut route = a.clone();

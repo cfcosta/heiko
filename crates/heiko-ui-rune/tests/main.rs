@@ -16,13 +16,7 @@ use common::{DESKTOP, make_run_state};
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{event::StopReason, tool::RunId};
 use heiko_ui_data::theme::{NARROW_MAX_PX, PHONE_MAX_PX};
-use heiko_ui_rune::{
-    MAX_BACK_STACK,
-    RuneShellState,
-    ShellAction,
-    ShellLayout,
-    ShellRoute,
-};
+use heiko_ui_rune::{RuneShellState, ShellAction, ShellLayout, ShellRoute};
 use heiko_ui_state::{view::RunView, workspace::WorkspaceEvent};
 
 const ALL_ROUTES: &[&str] = &[
@@ -53,8 +47,10 @@ fn always_workspace_keeps_empty_and_restored_targets_authoritative() {
         RuneShellState::sample().with_workspace(|ws| ws.synced.clone());
     for width in [1440.0, 900.0, 390.0] {
         let mut state = RuneShellState::new(width);
-        assert!(state.projects.is_empty());
-        assert!(state.runs.is_empty());
+        assert!(
+            state.with_workspace(|ws| ws.synced.catalog.projects.is_empty())
+        );
+        assert!(state.with_workspace(|ws| ws.synced.runs.is_empty()));
         assert!(state.active_workspace_project_id().is_none());
         assert!(state.active_model_choice().model.is_empty());
 
@@ -64,7 +60,7 @@ fn always_workspace_keeps_empty_and_restored_targets_authoritative() {
         state.apply(ShellAction::SubmitPrompt);
         assert!(state.take_workspace_events().is_empty());
         assert_eq!(state.composer_text(), "before the catalog arrives");
-        assert!(state.runs.is_empty());
+        assert!(state.with_workspace(|ws| ws.synced.runs.is_empty()));
 
         let missing = RunId("missing-run".into());
         state.navigate_workspace(Route::Run(missing));
@@ -73,14 +69,19 @@ fn always_workspace_keeps_empty_and_restored_targets_authoritative() {
         state.apply(ShellAction::SubmitPrompt);
         assert!(state.take_workspace_events().is_empty());
         assert_eq!(state.composer_text(), "keep this draft");
-        assert!(state.active_run().is_none());
+        assert!(state.with_workspace(|ws| {
+            !ws.synced
+                .runs
+                .iter()
+                .any(|r| r.id.0.as_ref() == "missing-run")
+        }));
 
         state.apply_host_update(
             &HostUpdate::Snapshot(Box::new(snapshot.clone())),
             1,
         );
         assert_eq!(state.route, ShellRoute::Inbox);
-        assert!(state.active_run().is_none());
+        assert!(state.active_run_id().is_none());
         let own = RunId("run-2".into());
         state.navigate_workspace(Route::Run(own.clone()));
         state.set_composer_text("send to the restored run");
@@ -121,12 +122,19 @@ struct ShellStateMachine {
     expected_layout: ShellLayout,
 }
 
+const MAX_BACK_STACK: usize = 64;
+
 impl ShellStateMachine {
     fn new() -> Self {
         let state = RuneShellState::sample();
+        let expected_back_stack = state.with_workspace(|ws| {
+            ws.back_stack()
+                .map(ShellRoute::from_workspace_route)
+                .collect()
+        });
         Self {
             expected_route: state.route.clone(),
-            expected_back_stack: state.back_stack.clone(),
+            expected_back_stack,
             expected_layout: state.layout,
             state,
         }
@@ -192,10 +200,15 @@ impl ShellStateMachine {
 
     #[invariant(always_run)]
     fn invariants_hold(&self, _tc: TestCase) {
+        let back_stack: Vec<ShellRoute> = self.state.with_workspace(|ws| {
+            ws.back_stack()
+                .map(ShellRoute::from_workspace_route)
+                .collect()
+        });
         assert_eq!(self.state.route, self.expected_route);
-        assert_eq!(self.state.back_stack, self.expected_back_stack);
+        assert_eq!(back_stack, self.expected_back_stack);
         assert_eq!(self.state.layout, self.expected_layout);
-        assert!(self.state.back_stack.len() <= MAX_BACK_STACK);
+        assert!(back_stack.len() <= MAX_BACK_STACK);
 
         // Phone drawer can never remain open outside Phone layout.
         if !self.state.layout.is_phone() {

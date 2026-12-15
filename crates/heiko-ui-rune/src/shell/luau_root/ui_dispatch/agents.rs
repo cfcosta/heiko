@@ -1307,10 +1307,9 @@ fn apply_mcp_actions_confirm_remove(
 // ---------------------------------------------------------------------------
 
 fn mcp_contrib_allowed(state: &RuneShellState) -> bool {
-    !state
-        .plugins
-        .iter()
-        .any(|p| p.name == st::MCP_PLUGIN && !p.enabled)
+    !state.with_workspace(|ws| {
+        crate::plugins::is_plugin_disabled(&ws.synced.catalog, st::MCP_PLUGIN)
+    })
 }
 
 fn apply_mcp_contrib_open_servers(state: &mut RuneShellState, project: &str) {

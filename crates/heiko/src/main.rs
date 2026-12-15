@@ -2028,7 +2028,7 @@ mod tests {
         assert!(!forward_desktop_events(state, |_| panic!(
             "second poll emitted a command"
         )));
-        assert_eq!(state.runs.len(), 3);
+        assert_eq!(state.with_workspace(|ws| ws.synced.runs.len()), 3);
     }
 
     #[test]
@@ -2332,7 +2332,10 @@ mod tests {
             &MirrorPublisher::default(),
             HostOut::Update(HostUpdate::Catalog(Box::new(catalog))),
         ));
-        assert_eq!(state.projects.len(), 1);
+        assert_eq!(
+            state.with_workspace(|ws| ws.synced.catalog.projects.len()),
+            1
+        );
         assert_eq!(state.selected_project.as_deref(), Some("heiko"));
 
         let view = heiko_ui_state::view::RunView::new(

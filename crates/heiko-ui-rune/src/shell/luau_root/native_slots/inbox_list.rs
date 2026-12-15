@@ -56,7 +56,10 @@ impl Page {
                 .cloned()
                 .collect()
         };
-        let has_run_rows = !done && !state.waiting_inbox_items().is_empty();
+        let has_run_rows = !done
+            && state.with_workspace(|ws| {
+                ws.synced.runs.iter().any(|run| ws.run_in_inbox(run))
+            });
         Some(Self {
             view: View {
                 has_plugin_rows: !plugin_rows.is_empty(),

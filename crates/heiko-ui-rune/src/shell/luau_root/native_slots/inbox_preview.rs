@@ -7,7 +7,7 @@ use heiko_ui_state::{plugins::Origin, route::Route};
 use crate::{
     RuneShellState,
     shell::luau_root::{ActiveRoot, ContentFrame, scoped_plugin},
-    state::{InboxItem, ResolvedInboxItem, inbox_plugin_resolution_id},
+    state::{ResolvedInboxItem, WaitingInboxRun, inbox_plugin_resolution_id},
 };
 
 pub(crate) const BODY: &str = "native/inbox-preview-body";
@@ -30,7 +30,7 @@ pub(crate) struct Preview {
 
 #[derive(PartialEq)]
 enum Target {
-    Waiting(InboxItem),
+    Waiting(WaitingInboxRun),
     Done(ResolvedInboxItem),
     Plugin {
         owner: &'static str,
@@ -70,7 +70,7 @@ impl Preview {
                 item: Box::new(item),
             }
         } else {
-            Target::Waiting(state.inbox_preview_item()?.clone())
+            Target::Waiting(state.inbox_preview_run_entry()?)
         };
         let run = match &target {
             Target::Waiting(item) => Some(item.run_id.as_str()),
@@ -122,7 +122,8 @@ impl Preview {
             Target::Waiting(item) => {
                 Some(crate::inbox_controls::inbox_waiting_body(
                     state,
-                    item,
+                    &item.run_id,
+                    &item.summary,
                     frame.layout,
                     frame.theme,
                 ))

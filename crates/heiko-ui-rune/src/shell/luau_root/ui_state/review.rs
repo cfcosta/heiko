@@ -1060,17 +1060,15 @@ fn branch_files_summary(files: &[FileStat]) -> String {
 }
 
 fn build_branch_card(
-    state: &RuneShellState,
+    _state: &RuneShellState,
     role: &'static str,
     run_id: &RunId,
     run_view: Option<&RunView>,
     diff_summary: &str,
 ) -> Value {
-    let summary = state.runs.iter().find(|r| r.id == run_id.0.as_ref());
     let title = run_view
         .map(|r| r.title.as_str())
         .filter(|t| !t.is_empty())
-        .or_else(|| summary.map(|r| r.title.as_str()))
         .unwrap_or(run_id.0.as_ref());
     let status = run_view
         .map(|r| match &r.status {
@@ -1079,12 +1077,10 @@ fn build_branch_card(
             RunStatus::Finished(_) => "Finished",
             RunStatus::Interrupted => "Interrupted",
         })
-        .or_else(|| summary.map(|r| r.status.label()))
         .unwrap_or("Ready");
     let model = run_view
         .map(|r| r.model.as_str())
         .filter(|m| !m.is_empty())
-        .or_else(|| summary.map(|r| r.model.as_str()))
         .unwrap_or("");
     let turn_summary = match run_view {
         Some(r) => {

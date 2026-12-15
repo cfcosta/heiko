@@ -190,10 +190,11 @@ fn format_plugin_route_title(plugin: &str, page: &str) -> String {
 
 fn active_route_title(s: &RuneShellState) -> String {
     s.with_workspace(|ws| match ws.route() {
-        Route::Run(id) => s
+        Route::Run(id) => ws
+            .synced
             .runs
             .iter()
-            .find(|r| r.id == id.0.as_ref())
+            .find(|r| &r.id == id)
             .map(|r| r.title.clone())
             .unwrap_or_else(|| id.0.to_string()),
         Route::Issues { .. } => "Issues".to_owned(),
@@ -260,11 +261,18 @@ fn sidebar_brand(titlebar_inset: f32, t: &Theme) -> El {
 }
 
 fn project_selector(s: &RuneShellState, key_prefix: &str, t: &Theme) -> El {
+    let projects: Vec<(String, String)> = s.with_workspace(|ws| {
+        ws.synced
+            .catalog
+            .listed_projects()
+            .map(|p| (p.id.0.clone(), p.name.clone()))
+            .collect()
+    });
     let current_project = s
         .selected_project
         .as_deref()
-        .and_then(|id| s.projects.iter().find(|p| p.id == id))
-        .or_else(|| s.projects.first());
+        .and_then(|id| projects.iter().find(|(pid, _)| pid == id))
+        .or_else(|| projects.first());
 
     let mut used_letters: Vec<char> = Vec::new();
     let mut project_row = row()
@@ -276,17 +284,17 @@ fn project_selector(s: &RuneShellState, key_prefix: &str, t: &Theme) -> El {
         .px(sp(1.0))
         .mb(sp(1.5));
 
-    if let Some(cur) = current_project {
-        let cur_initials = project_initials(&cur.name, &used_letters);
-        if let Some(ch) = cur.name.chars().next() {
+    if let Some((cur_id_ref, cur_name)) = current_project {
+        let cur_initials = project_initials(cur_name, &used_letters);
+        if let Some(ch) = cur_name.chars().next() {
             used_letters.push(ch.to_ascii_uppercase());
         }
-        let cur_id = cur.id.clone();
+        let cur_id = cur_id_ref.clone();
         project_row = project_row.child(
             row()
-                .key(format!("{key_prefix}project-{}", cur.id))
+                .key(format!("{key_prefix}project-{cur_id_ref}"))
                 .role("button")
-                .label(cur.name.clone())
+                .label(cur_name.clone())
                 .focusable(true)
                 .grow(1.0)
                 .min_w(0.0)
@@ -302,7 +310,7 @@ fn project_selector(s: &RuneShellState, key_prefix: &str, t: &Theme) -> El {
                     t,
                 ))
                 .child(
-                    text(&cur.name)
+                    text(cur_name)
                         .font(text_style(Type::CONTROL))
                         .color(t.text)
                         .truncate()
@@ -312,20 +320,20 @@ fn project_selector(s: &RuneShellState, key_prefix: &str, t: &Theme) -> El {
         );
     }
 
-    for proj in &s.projects {
-        if current_project.is_some_and(|c| c.id == proj.id) {
+    for (proj_id_ref, proj_name) in &projects {
+        if current_project.is_some_and(|(c_id, _)| c_id == proj_id_ref) {
             continue;
         }
-        let initials = project_initials(&proj.name, &used_letters);
-        if let Some(ch) = proj.name.chars().next() {
+        let initials = project_initials(proj_name, &used_letters);
+        if let Some(ch) = proj_name.chars().next() {
             used_letters.push(ch.to_ascii_uppercase());
         }
-        let proj_id = proj.id.clone();
+        let proj_id = proj_id_ref.clone();
         project_row = project_row.child(
             pieces::project_square(initials, SquareLook::Dim, t)
-                .key(format!("{key_prefix}project-{}", proj.id))
+                .key(format!("{key_prefix}project-{proj_id_ref}"))
                 .role("button")
-                .label(proj.name.clone())
+                .label(proj_name.clone())
                 .focusable(true)
                 .cursor(Cursor::Pointer)
                 .hover_fill(t.border_strong)

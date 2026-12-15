@@ -78,18 +78,26 @@ fn capture_new_run(state: &RuneShellState) -> Option<Value> {
     })?;
 
     let recent_runs: Vec<Value> = if project.is_some() {
-        state
-            .runs
-            .iter()
-            .take(MAX_RECENT_RUNS)
-            .map(|run| {
-                json!({
-                    "run": run.id,
-                    "title": capped(&run.title, 200),
-                    "status_label": run.status.label(),
+        state.with_workspace(|ws| {
+            ws.synced
+                .runs
+                .iter()
+                .take(MAX_RECENT_RUNS)
+                .map(|run| {
+                    let status = crate::format::project_run_status(
+                        &run.status,
+                        &heiko_ui_state::workspace::headless::run_attention(
+                            run,
+                        ),
+                    );
+                    json!({
+                        "run": run.id.0.as_ref(),
+                        "title": capped(&run.title, 200),
+                        "status_label": status.label(),
+                    })
                 })
-            })
-            .collect()
+                .collect()
+        })
     } else {
         Vec::new()
     };
@@ -144,21 +152,14 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<Value> {
                     .iter()
                     .find(|entry| entry.id.0.as_str() == id)
                     .map(|entry| entry.name.clone())
-                    .or_else(|| {
-                        state
-                            .projects
-                            .iter()
-                            .find(|entry| entry.id == id)
-                            .map(|entry| entry.name.clone())
-                    })
                     .unwrap_or_else(|| id.to_owned())
             })
             .unwrap_or_default();
-        let branch = state
-            .runs
-            .iter()
-            .find(|entry| entry.id == run.id.0.as_ref())
-            .map(|entry| entry.branch.clone())
+        let branch = run
+            .repos
+            .first()
+            .and_then(|id| workspace.synced.catalog.repo_by_id(id))
+            .and_then(|repo| repo.trunk.clone())
             .unwrap_or_else(|| "main".to_owned());
         let can_cancel = run.status.is_live();
         let cancelling =

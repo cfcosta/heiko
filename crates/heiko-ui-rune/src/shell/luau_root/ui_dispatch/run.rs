@@ -217,9 +217,15 @@ pub(super) fn try_apply(
             apply_new_run_dismiss(state, &request);
         }
         RunAction::NewRunOpenRecentRun { run } => {
-            let on_new_run =
-                state.with_workspace(|ws| matches!(ws.route(), Route::NewRun));
-            if on_new_run && state.runs.iter().any(|entry| entry.id == run) {
+            let can_open = state.with_workspace(|ws| {
+                matches!(ws.route(), Route::NewRun)
+                    && ws
+                        .synced
+                        .runs
+                        .iter()
+                        .any(|entry| entry.id.0.as_ref() == run)
+            });
+            if can_open {
                 state.apply(ShellAction::Navigate(ShellRoute::Run(run)));
             }
         }
@@ -502,11 +508,19 @@ pub(super) fn try_apply(
             apply_model_toggle(state, &menu);
         }
         RunAction::ComposerModelSelectModel { id, provider } => {
-            if state
-                .models
-                .iter()
-                .any(|entry| entry.id == id && entry.provider == provider)
-            {
+            let offered = state.with_workspace(|ws| {
+                let models = &ws.synced.catalog.models;
+                models.options.iter().any(|option| {
+                    let label = models.provider_label_for(&option.id);
+                    let resolved = if label.is_empty() {
+                        option.provider.as_str()
+                    } else {
+                        label
+                    };
+                    option.id == id && resolved == provider
+                })
+            });
+            if offered {
                 state.request_default_model(&id, None);
                 restore_composer_focus(state, tx);
             }
@@ -895,13 +909,21 @@ fn apply_select_effort(
     if !COMPOSER_EFFORTS.contains(&parsed) {
         return;
     }
-    let model_label = state
-        .models
-        .iter()
-        .find(|entry| entry.active)
-        .or_else(|| state.models.first())
-        .map(|entry| entry.id.clone())
-        .unwrap_or_else(|| DEFAULT_MODEL_LABEL.to_owned());
+    let model_label = state.with_workspace(|ws| {
+        let catalog = &ws.synced.catalog;
+        let active_model = catalog
+            .models
+            .default_for(crate::state::default_agent(catalog))
+            .model;
+        catalog
+            .models
+            .options
+            .iter()
+            .find(|option| option.id == active_model)
+            .or_else(|| catalog.models.options.first())
+            .map(|option| option.id.clone())
+            .unwrap_or_else(|| DEFAULT_MODEL_LABEL.to_owned())
+    });
     if !offered_efforts(state, &model_label).contains(&parsed) {
         return;
     }

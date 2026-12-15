@@ -1,22 +1,21 @@
 //! Native inbox plugin row and transcript preview helpers for Luau inbox slices.
 
+use heiko_ui_data::theme::ToolKind;
 use heiko_ui_kit_rune::{
     assets::{Icon, State},
     pieces::{self, BtnKind, BtnSize, Hang},
     theme::{Theme, Type, Weight, size, sp, text_style, text_style_weighted},
 };
-use heiko_ui_state::{plugins::Origin, route::Route};
+use heiko_ui_state::{
+    plugins::Origin,
+    route::Route,
+    view::{Item, ToolCard, ToolState},
+};
 use rune::{El, ScrollSpec, col, el, row, text};
 
-use crate::state::{
-    InboxItem,
-    ResolvedInboxItem,
-    RuneShellState,
-    ShellAction,
-    ShellLayout,
-    SpineStep,
-    SpineStepState,
-    TranscriptItem,
+use crate::{
+    format::{format_retry_label, format_stop_notice},
+    state::{ResolvedInboxItem, RuneShellState, ShellAction, ShellLayout},
 };
 
 pub(crate) fn inbox_plugin_row(
@@ -182,8 +181,14 @@ pub(crate) fn inbox_done_body(
     layout: ShellLayout,
     t: &Theme,
 ) -> El {
-    let transcript = entry.run_id.as_deref().and_then(|id| {
-        s.with_workspace(|ws| crate::bridge::project_run_transcript(ws, id))
+    let items: Option<Vec<Item>> = entry.run_id.as_deref().and_then(|id| {
+        s.with_workspace(|ws| {
+            ws.synced
+                .runs
+                .iter()
+                .find(|run| run.id.0.as_ref() == id)
+                .map(|run| run.items.clone())
+        })
     });
     let mut detail = col().w_full().max_w(size::THREAD).min_w(0.0).gap(sp(2.5));
     if !entry.resolution.is_empty() {
@@ -202,13 +207,11 @@ pub(crate) fn inbox_done_body(
                 .wrap(),
         );
     }
-    if let Some(items) = &transcript {
-        for item in items {
-            detail = detail.child(render_transcript_item(
-                item,
-                layout.is_phone(),
-                t,
-            ));
+    if let Some(items) = &items {
+        for (idx, item) in items.iter().enumerate() {
+            if let Some(el) = render_run_item(idx, item, layout.is_phone(), t) {
+                detail = detail.child(el);
+            }
         }
     }
 
@@ -228,24 +231,28 @@ pub(crate) fn inbox_done_body(
 
 pub(crate) fn inbox_waiting_body(
     s: &RuneShellState,
-    item: &InboxItem,
+    run_id: &str,
+    summary: &str,
     layout: ShellLayout,
     t: &Theme,
 ) -> El {
-    let transcript = s.with_workspace(|ws| {
-        crate::bridge::project_run_transcript(ws, &item.run_id)
+    let items: Option<Vec<Item>> = s.with_workspace(|ws| {
+        ws.synced
+            .runs
+            .iter()
+            .find(|run| run.id.0.as_ref() == run_id)
+            .map(|run| run.items.clone())
     });
     let mut feed_items: Vec<El> = Vec::new();
-    if let Some(items) = &transcript {
-        for entry in items {
-            feed_items.push(render_transcript_item(
-                entry,
-                layout.is_phone(),
-                t,
-            ));
+    if let Some(items) = &items {
+        for (idx, entry) in items.iter().enumerate() {
+            if let Some(el) = render_run_item(idx, entry, layout.is_phone(), t)
+            {
+                feed_items.push(el);
+            }
         }
     } else {
-        feed_items.push(pieces::you_message("C", &item.summary, t));
+        feed_items.push(pieces::you_message("C", summary, t));
     }
 
     col()
@@ -272,51 +279,77 @@ fn transcript_user_row() -> El {
     col().w_full().min_w(0.0).py(sp(3.5))
 }
 
-fn render_transcript_item(
-    item: &TranscriptItem,
+fn render_run_item(
+    idx: usize,
+    item: &Item,
     is_phone: bool,
     t: &Theme,
-) -> El {
+) -> Option<El> {
     match item {
-        TranscriptItem::User { body, .. } => {
-            transcript_user_row().child(pieces::you_message("C", body, t))
+        Item::User(body) => {
+            Some(transcript_user_row().child(pieces::you_message("C", body, t)))
         }
-        TranscriptItem::Assistant { body, .. } => col()
-            .w_full()
-            .min_w(0.0)
-            .pt(sp(2.0))
-            .pb(sp(3.0))
-            .child(pieces::feed_line(true, t))
-            .child(pieces::feed_said(
-                heiko_ui_tree_rune::prose::draw_markdown_prose_with_links(
-                    body,
-                    &heiko_ui_data::theme::Palette::HEIKO,
-                    |state: &mut RuneShellState, url| {
-                        state.push_desktop_action(
-                            crate::DesktopAction::OpenUrl(url.to_owned()),
-                        );
-                    },
-                ),
+        Item::Heiko(body) | Item::Text(body) => {
+            Some(render_assistant_body(body, is_phone, t))
+        }
+        Item::Plugin(note) => {
+            Some(render_assistant_body(&note.text, is_phone, t))
+        }
+        Item::Tool(card) => Some(render_tool_card(card, is_phone, t)),
+        Item::Retry {
+            attempt,
+            delay,
+            error,
+        } => {
+            let key = format!("retry-{idx}");
+            let label = format_retry_label(*attempt, *delay);
+            let detail = (!error.trim().is_empty()).then_some(error.as_str());
+            Some(render_transcript_notice(
+                &key, &label, detail, false, is_phone, t,
+            ))
+        }
+        Item::Stop { stop, .. } => {
+            let (label, detail, is_error) = format_stop_notice(stop)?;
+            let key = format!("stop-{idx}");
+            Some(render_transcript_notice(
+                &key,
+                &label,
+                detail.as_deref(),
+                is_error,
                 is_phone,
                 t,
-            )),
-        TranscriptItem::Step { step, .. } => {
-            render_spine_step(step, is_phone, t)
+            ))
         }
-        TranscriptItem::Notice {
-            id,
-            label,
-            detail,
-            is_error,
-        } => render_transcript_notice(
-            id,
-            label,
-            detail.as_deref(),
-            *is_error,
+        Item::Pictures(_)
+        | Item::Thinking { .. }
+        | Item::Anchor { .. }
+        | Item::Landed(_)
+        | Item::ForkReady { .. }
+        | Item::Rewrite { .. }
+        | Item::TurnEnd { .. } => None,
+    }
+}
+
+fn render_assistant_body(body: &str, is_phone: bool, t: &Theme) -> El {
+    col()
+        .w_full()
+        .min_w(0.0)
+        .pt(sp(2.0))
+        .pb(sp(3.0))
+        .child(pieces::feed_line(true, t))
+        .child(pieces::feed_said(
+            heiko_ui_tree_rune::prose::draw_markdown_prose_with_links(
+                body,
+                &heiko_ui_data::theme::Palette::HEIKO,
+                |state: &mut RuneShellState, url| {
+                    state.push_desktop_action(crate::DesktopAction::OpenUrl(
+                        url.to_owned(),
+                    ));
+                },
+            ),
             is_phone,
             t,
-        ),
-    }
+        ))
 }
 
 fn render_transcript_notice(
@@ -358,26 +391,34 @@ fn render_transcript_notice(
     out
 }
 
-fn render_spine_step(step: &SpineStep, is_phone: bool, t: &Theme) -> El {
+fn render_tool_card(card: &ToolCard, is_phone: bool, t: &Theme) -> El {
     let hang = if is_phone { Hang::Phone } else { Hang::Feed };
-    let receipt_el = (!step.receipt.is_empty()).then(|| {
-        text(&step.receipt)
+    let kind = ToolKind::of(&card.tool).unwrap_or(ToolKind::Run);
+    let receipt = match &card.state {
+        ToolState::Running => String::new(),
+        ToolState::Done { summary } => summary.clone().unwrap_or_default(),
+        ToolState::Failed(error) => error.clone(),
+        ToolState::Blocked { reason, .. } => reason.clone(),
+        ToolState::Flagged { plugin } => format!("flagged by {plugin}"),
+    };
+    let receipt_el = (!receipt.is_empty()).then(|| {
+        text(&receipt)
             .font(text_style(Type::CAPTION))
             .color(t.dim)
             .truncate()
             .min_w(0.0)
     });
 
-    if step.state == SpineStepState::WaitsOnYou {
+    if matches!(card.state, ToolState::Flagged { .. }) {
         let ask_row = pieces::feed_row_saying(
             pieces::status_icon(State::Asks, t),
-            &step.verb,
+            &card.tool,
             el().w(0.0).h(0.0),
             None,
             t,
         );
         let card = pieces::ask_card(
-            &step.subject,
+            &card.summary,
             vec![
                 pieces::btn("Confirm", BtnKind::Primary, BtnSize::Medium, t),
                 pieces::btn("Decline", BtnKind::Secondary, BtnSize::Medium, t),
@@ -413,23 +454,21 @@ fn render_spine_step(step: &SpineStep, is_phone: bool, t: &Theme) -> El {
             .child(card);
     }
 
-    let glyph = match step.state {
-        SpineStepState::Running => pieces::status_icon(State::Working, t),
-        SpineStepState::Failed | SpineStepState::Refused => {
+    let glyph = match &card.state {
+        ToolState::Running => pieces::status_icon(State::Working, t),
+        ToolState::Failed(_) | ToolState::Blocked { .. } => {
             pieces::status_icon(State::Failing, t)
         }
-        SpineStepState::Done
-        | SpineStepState::Stopped
-        | SpineStepState::WaitsOnYou => {
-            pieces::feed_icon(pieces::tool_icon(&step.verb, Some(step.kind)), t)
+        ToolState::Done { .. } | ToolState::Flagged { .. } => {
+            pieces::feed_icon(pieces::tool_icon(&card.tool, Some(kind)), t)
         }
     };
 
-    let is_path = step.subject.contains('/') || step.subject.contains('.');
+    let is_path = card.summary.contains('/') || card.summary.contains('.');
     let row_el = pieces::feed_row(
         glyph,
-        &step.verb,
-        &step.subject,
+        &card.tool,
+        &card.summary,
         is_path,
         receipt_el,
         t,

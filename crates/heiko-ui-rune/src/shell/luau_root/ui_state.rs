@@ -53,20 +53,22 @@ pub(super) fn capture(
             "desktop_workspace_terminal": state.supports_client_workspace_terminal(),
         }),
     );
-    if !state.plugins.is_empty() {
-        let mut enabled_plugins: Vec<String> = Vec::new();
-        let mut seen: BTreeSet<String> = BTreeSet::new();
-        let mut disabled: BTreeSet<&str> = BTreeSet::new();
-        for plugin in &state.plugins {
-            if plugin.enabled {
-                if seen.insert(plugin.name.clone()) {
-                    enabled_plugins.push(plugin.name.clone());
+    state.with_workspace(|ws| {
+        let catalog_plugins =
+            crate::plugins::catalog_plugins(&ws.synced.catalog);
+        if !catalog_plugins.is_empty() {
+            let mut enabled_plugins: Vec<String> = Vec::new();
+            let mut seen: BTreeSet<String> = BTreeSet::new();
+            let mut disabled: BTreeSet<&str> = BTreeSet::new();
+            for plugin in &catalog_plugins {
+                if plugin.enabled {
+                    if seen.insert(plugin.name.clone()) {
+                        enabled_plugins.push(plugin.name.clone());
+                    }
+                } else {
+                    disabled.insert(plugin.name.as_str());
                 }
-            } else {
-                disabled.insert(plugin.name.as_str());
             }
-        }
-        state.with_workspace(|ws| {
             for name in ws.synced.catalog.plugin_data.keys() {
                 if !disabled.contains(name.as_str())
                     && seen.insert(name.clone())
@@ -89,9 +91,9 @@ pub(super) fn capture(
             {
                 enabled_plugins.push("heiko-tools".to_owned());
             }
-        });
-        map.insert("enabled_plugins".into(), json!(enabled_plugins));
-    }
+            map.insert("enabled_plugins".into(), json!(enabled_plugins));
+        }
+    });
     workspace::insert(&mut map, state, compact);
     review::insert(&mut map, state);
     models::populate(&mut map, state, navigation);
@@ -107,11 +109,16 @@ pub(super) fn capture(
 #[cfg(test)]
 mod tests {
     use heiko_ui_client::{Revision, route::Route};
-    use heiko_ui_state::client_navigation::NavigationSnapshot;
+    use heiko_ui_plugin::PluginValue;
+    use heiko_ui_state::{
+        catalog::{Catalog, PluginInfo},
+        client_navigation::NavigationSnapshot,
+        update::HostUpdate,
+    };
     use serde_json::json;
 
     use super::capture;
-    use crate::{PluginEntry, RuneShellState};
+    use crate::RuneShellState;
 
     fn empty_navigation() -> NavigationSnapshot {
         NavigationSnapshot {
@@ -134,44 +141,46 @@ mod tests {
         let captured = capture(&state, &nav, (1280.0, 800.0));
         assert!(
             !captured.contains_key("enabled_plugins"),
-            "empty state.plugins should omit enabled_plugins so built-ins remain enabled"
+            "empty catalog plugins should omit enabled_plugins so built-ins remain enabled"
         );
     }
 
     #[test]
     fn capture_populates_enabled_plugins_from_enabled_entries() {
         let mut state = RuneShellState::default();
-        state.plugins = vec![
-            PluginEntry {
-                name: "heiko-mcp".into(),
-                summary: "MCP".into(),
-                enabled: true,
-                accent: None,
-                is_luau: false,
-                status_note: None,
-            },
-            PluginEntry {
-                name: "heiko-issues".into(),
-                summary: "Issues".into(),
-                enabled: false,
-                accent: None,
-                is_luau: true,
-                status_note: None,
-            },
-            PluginEntry {
-                name: "heiko-agents".into(),
-                summary: "Agents".into(),
-                enabled: true,
-                accent: None,
-                is_luau: false,
-                status_note: None,
-            },
-        ];
+        let mut catalog = Catalog {
+            plugins: vec![
+                PluginInfo {
+                    name: "heiko-mcp".into(),
+                    description: "MCP".into(),
+                    ..PluginInfo::default()
+                },
+                PluginInfo {
+                    name: "heiko-agents".into(),
+                    description: "Agents".into(),
+                    ..PluginInfo::default()
+                },
+            ],
+            ..Catalog::default()
+        };
+        catalog.plugin_data.insert(
+            "heiko-luau-plugins".into(),
+            PluginValue::from_json(json!({
+                "plugins": [
+                    {
+                        "name": "heiko-issues",
+                        "description": "Issues",
+                        "standing": { "state": "disabled" }
+                    }
+                ]
+            })),
+        );
+        state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);
         let nav = empty_navigation();
         let captured = capture(&state, &nav, (1280.0, 800.0));
         assert_eq!(
             captured.get("enabled_plugins"),
-            Some(&json!(["heiko-mcp", "heiko-agents"]))
+            Some(&json!(["heiko-mcp", "heiko-agents", "heiko-luau-plugins"]))
         );
     }
 }

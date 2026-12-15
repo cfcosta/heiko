@@ -608,10 +608,12 @@ impl OAuthProviderConfig {
 
     pub(crate) fn computer_local(&self, state: &RuneShellState) -> bool {
         is_desktop_local(state, self.checks_phone_preview)
-            && !state
-                .plugins
-                .iter()
-                .any(|plugin| plugin.name == self.plugin && !plugin.enabled)
+            && !state.with_workspace(|ws| {
+                crate::plugins::is_plugin_disabled(
+                    &ws.synced.catalog,
+                    self.plugin,
+                )
+            })
     }
 
     fn placement(&self, route: &Route) -> Option<Placement> {

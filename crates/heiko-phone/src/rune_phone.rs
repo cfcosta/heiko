@@ -926,13 +926,12 @@ mod tests {
         phone
             .shell
             .navigate_workspace(Route::Run(AgentRunId("bridge-run".into())));
-        assert!(
-            phone
-                .shell
+        assert!(phone.shell.with_workspace(|ws| {
+            ws.synced
                 .runs
                 .iter()
                 .any(|run| run.title == "Persisted bridge run")
-        );
+        }));
         phone.shell.set_composer_text("Continue live");
         phone.shell.take_workspace_events();
         phone.shell.apply(ShellAction::SubmitPrompt);
@@ -1063,7 +1062,12 @@ mod tests {
         assert!(phone.apply_remote_out(RemoteOut::Host(HostUpdate::Catalog(
             Box::new(catalog)
         ))));
-        assert_eq!(phone.shell.projects.len(), 1);
+        assert_eq!(
+            phone
+                .shell
+                .with_workspace(|ws| ws.synced.catalog.projects.len()),
+            1
+        );
         assert_eq!(phone.shell.selected_project.as_deref(), Some("heiko"));
 
         assert!(phone.apply_remote_out(RemoteOut::Alert {
@@ -1562,8 +1566,6 @@ mod tests {
             assert_eq!(ws.synced.runs[0].id, AgentRunId("r-restored".into()));
             assert_eq!(ws.views, views);
         });
-        assert_eq!(phone.shell.runs.len(), 1);
-        assert_eq!(phone.shell.runs[0].id, "r-restored");
         assert_eq!(phone.shell.composer_text(), "Draft from Replica");
     }
 
@@ -1653,8 +1655,6 @@ mod tests {
                     >= (saved_hlc_time.millis, saved_hlc_time.logical)
             );
         });
-        assert_eq!(reopened.shell.runs.len(), 1);
-        assert_eq!(reopened.shell.runs[0].id, "r-offline");
         assert_eq!(reopened.shell.composer_text(), "Persisted offline draft");
         reopened.stop();
     }
@@ -1710,7 +1710,7 @@ mod tests {
             )],
         }));
         assert_eq!(phone.shell.composer_text(), "Host A secret draft");
-        assert_eq!(phone.shell.runs.len(), 1);
+        assert_eq!(phone.shell.with_workspace(|ws| ws.synced.runs.len()), 1);
 
         // Same-host reconnect (no ResetCrdt): phone retains & merges its state
         // with Host A's next snapshot.
@@ -1729,7 +1729,7 @@ mod tests {
             Box::new(synced_a_reconnect),
         )));
         assert_eq!(phone.shell.composer_text(), "Host A secret draft");
-        assert_eq!(phone.shell.runs.len(), 2);
+        assert_eq!(phone.shell.with_workspace(|ws| ws.synced.runs.len()), 2);
         phone.shell.with_workspace(|ws| {
             assert_eq!(
                 ws.synced.ui_state.get("plugin-a", "mode"),
@@ -1749,8 +1749,7 @@ mod tests {
             assert_ne!(ws.replica(), replica_before_reset);
             assert_eq!(ws.hlc().last().millis, 0);
         });
-        assert!(phone.shell.runs.is_empty());
-        assert!(phone.shell.inbox.is_empty());
+        assert_eq!(phone.shell.attention_count(), 0);
         assert_eq!(phone.shell.composer_text(), "");
         assert_eq!(phone.paired_computer(), None);
 
@@ -1788,9 +1787,9 @@ mod tests {
 
         // Phone UI shows ONLY B's state; A is completely absent.
         assert_eq!(phone.shell.composer_text(), "Host B clean draft");
-        assert_eq!(phone.shell.runs.len(), 1);
-        assert_eq!(phone.shell.runs[0].id, "run-B");
         phone.shell.with_workspace(|ws| {
+            assert_eq!(ws.synced.runs.len(), 1);
+            assert_eq!(ws.synced.runs[0].id.0.as_ref(), "run-B");
             assert_eq!(ws.synced.ui_state.get("plugin-a", "mode"), None);
             assert_eq!(
                 ws.synced.ui_state.get("plugin-b", "mode"),
@@ -1874,11 +1873,11 @@ mod tests {
         // Trigger Forget on the live driver and wait until ResetCrdt + Welcome arrive.
         phone.forget();
         poll_until(&mut phone, |p| {
-            p.shell.runs.is_empty()
-                && p.shell.with_workspace(|ws| {
-                    ws.synced.crdt.is_empty()
-                        && ws.route() == &Route::Pair(PairStep::Welcome)
-                })
+            p.shell.with_workspace(|ws| {
+                ws.synced.runs.is_empty()
+                    && ws.synced.crdt.is_empty()
+                    && ws.route() == &Route::Pair(PairStep::Welcome)
+            })
         });
         phone.stop();
 
@@ -2018,11 +2017,15 @@ mod tests {
             Some(&serde_json::json!(true))
         );
         assert_eq!(phone.shell.composer_text(), "Host drifted draft");
-        assert_eq!(phone.shell.projects.len(), 2);
-        assert_eq!(phone.shell.runs.len(), 2);
-        assert!(phone.shell.runs.iter().any(|r| r.id == "r-missed"));
-        assert!(!phone.shell.runs.iter().any(|r| r.id == "r-stale"));
         phone.shell.with_workspace(|ws| {
+            assert_eq!(ws.synced.catalog.projects.len(), 2);
+            assert_eq!(ws.synced.runs.len(), 2);
+            assert!(
+                ws.synced.runs.iter().any(|r| r.id.0.as_ref() == "r-missed")
+            );
+            assert!(
+                !ws.synced.runs.iter().any(|r| r.id.0.as_ref() == "r-stale")
+            );
             assert!(ws.views.contains_key(&vk_new));
             assert!(!ws.views.contains_key(&vk_stale));
         });
@@ -2444,7 +2447,12 @@ mod tests {
                 "borrowed shell body",
             )))),
         ));
-        assert!(shell.runs.iter().any(|run| run.id == "direct-run"));
+        assert!(shell.with_workspace(|ws| {
+            ws.synced
+                .runs
+                .iter()
+                .any(|run| run.id.0.as_ref() == "direct-run")
+        }));
         shell.navigate_workspace(Route::Run(AgentRunId("direct-run".into())));
         shell.set_composer_text("borrowed submit");
         shell.take_workspace_events();

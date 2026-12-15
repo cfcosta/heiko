@@ -24,11 +24,21 @@ use heiko_ui_state::{
 use serde_json::{Map, Value, json};
 
 use crate::{
-    PluginEntry,
     RuneShellState,
-    bridge::{luau_title_policy, plugin_roles},
-    format::{format_tokens, run_state, status_display_label},
-    plugins::{contributions_by, link_to_route},
+    format::{
+        format_tokens,
+        project_run_status,
+        run_state,
+        status_display_label,
+    },
+    plugins::{
+        CatalogPlugin,
+        catalog_plugins,
+        contributions_by,
+        link_to_route,
+        luau_title_policy,
+        plugin_roles,
+    },
     shell::luau_root::{
         canonical_digest as digest,
         display_capped as display,
@@ -36,11 +46,10 @@ use crate::{
         plugin_helpers::catalog_plugin_data_raw,
     },
     state::{
-        InboxItem,
         ResolvedInboxItem,
         RunStatus,
-        RunSummary,
         ShellRoute,
+        WaitingInboxRun,
         inbox_plugin_resolution_id,
     },
 };
@@ -259,11 +268,12 @@ fn capture_active_work(
                 use heiko_ui_kit_rune::assets::State as S;
                 let cancelling = item.live
                     && state.cancelling_runs.contains(item.run.0.as_ref());
-                let tone = match state
+                let tone = match workspace
+                    .synced
                     .runs
                     .iter()
-                    .find(|run| run.id == item.run.0.as_ref())
-                    .map_or(S::Idle, run_state)
+                    .find(|run| run.id == item.run)
+                    .map_or(S::Idle, |run| run_state(workspace, run))
                 {
                     S::Working => "info",
                     S::Asks | S::Flagged | S::Held | S::Limit | S::Cap => {
@@ -319,33 +329,63 @@ fn capture_active_work(
 }
 
 fn capture_history(
-    state: &RuneShellState,
+    _state: &RuneShellState,
     workspace: &HeadlessWorkspace,
 ) -> Option<Value> {
     if workspace.route() != &Route::History {
         return None;
     }
+    let catalog = &workspace.synced.catalog;
     let active = workspace.active_project_id();
     let active_str = active.as_ref().map(|id| id.as_str());
-    let scoped: Vec<&RunSummary> = state
+    let scoped: Vec<(&RunView, String)> = workspace
+        .synced
         .runs
         .iter()
-        .filter(|run| active_str.is_none_or(|p| run.project_id == p))
+        .filter_map(|run| {
+            let project_id = workspace.project_of(run).0;
+            active_str
+                .is_none_or(|p| project_id == p)
+                .then_some((run, project_id))
+        })
         .collect();
     let identity: Vec<(&str, &str)> = scoped
         .iter()
-        .map(|run| (run.id.as_str(), run.project_id.as_str()))
+        .map(|(run, project_id)| (run.id.0.as_ref(), project_id.as_str()))
         .collect();
     let rows: Vec<Value> = scoped
         .iter()
-        .map(|run| {
-            let status = status_display_label(run.status).to_owned();
-            let subtitle =
-                format!("{} · {} · {}", run.repository, run.branch, run.model);
-            let meta = format!("{} · {status}", format_tokens(run.tokens_used));
+        .map(|(run, project_id)| {
+            let attention = run_attention(run);
+            let status = status_display_label(project_run_status(
+                &run.status,
+                &attention,
+            ))
+            .to_owned();
+            let (repository, branch) = run
+                .repos
+                .first()
+                .and_then(|id| catalog.repo_by_id(id))
+                .map(|repo| {
+                    (
+                        repo.name.as_str(),
+                        repo.trunk.as_deref().unwrap_or("main"),
+                    )
+                })
+                .unwrap_or_else(|| {
+                    let repo_name = if project_id.is_empty() {
+                        "workspace"
+                    } else {
+                        project_id.as_str()
+                    };
+                    (repo_name, "main")
+                });
+            let tokens_used = run.context.used.max(run.usage.tokens);
+            let subtitle = format!("{repository} · {branch} · {}", run.model);
+            let meta = format!("{} · {status}", format_tokens(tokens_used));
             json!({
-                "id": run.id,
-                "project": display(&run.project_id, 120),
+                "id": run.id.0.as_ref(),
+                "project": display(project_id, 120),
                 "title": display(&run.title, 120),
                 "subtitle": display(&subtitle, 160),
                 "meta": display(&meta, 80),
@@ -366,17 +406,22 @@ fn capture_history(
 }
 
 pub(in crate::shell::luau_root) fn project_run_tree<'a>(
-    runs: &'a [RunSummary],
+    workspace: &'a HeadlessWorkspace,
     project: &str,
-) -> (Vec<&'a RunSummary>, BTreeMap<&'a str, Vec<&'a RunSummary>>) {
-    let scoped: Vec<&RunSummary> =
-        runs.iter().filter(|r| r.project_id == project).collect();
-    let present: HashSet<&str> = scoped.iter().map(|r| r.id.as_str()).collect();
-    let mut children: BTreeMap<&str, Vec<&RunSummary>> = BTreeMap::new();
+) -> (Vec<&'a RunView>, BTreeMap<&'a str, Vec<&'a RunView>>) {
+    let scoped: Vec<&RunView> = workspace
+        .synced
+        .runs
+        .iter()
+        .filter(|r| workspace.project_of(r).0 == project)
+        .collect();
+    let present: HashSet<&str> =
+        scoped.iter().map(|r| r.id.0.as_ref()).collect();
+    let mut children: BTreeMap<&str, Vec<&RunView>> = BTreeMap::new();
     let mut roots = Vec::new();
     for run in scoped {
-        if let Some(parent) = run.parent_id.as_deref()
-            && parent != run.id
+        if let Some(parent) = run.origin.parent().map(|p| p.0.as_ref())
+            && parent != run.id.0.as_ref()
             && present.contains(parent)
         {
             children.entry(parent).or_default().push(run);
@@ -507,19 +552,22 @@ fn capture_sidebar(
     compact: bool,
 ) -> Value {
     let mut sb = SidebarBuilder::default();
-    if compact && !state.projects.is_empty() {
-        sb.heading("heading-projects", "Projects");
-        for entry in &state.projects {
-            sb.link(
-                false,
-                &address_id("nav-project", &entry.id),
-                &entry.name,
-                None,
-                project == Some(entry.id.as_str()),
-            );
+    let (route, work, repo_count) = state.with_workspace(|ws| {
+        if compact {
+            let mut projects = ws.synced.catalog.listed_projects().peekable();
+            if projects.peek().is_some() {
+                sb.heading("heading-projects", "Projects");
+                for entry in projects {
+                    sb.link(
+                        false,
+                        &address_id("nav-project", &entry.id.0),
+                        &entry.name,
+                        None,
+                        project == Some(entry.id.as_str()),
+                    );
+                }
+            }
         }
-    }
-    let (route, work) = state.with_workspace(|ws| {
         let work = active_work_runs(ws);
         let needs_you = work
             .iter()
@@ -528,6 +576,7 @@ fn capture_sidebar(
         (
             ws.route().clone(),
             if needs_you > 0 { needs_you } else { work.len() },
+            ws.synced.catalog.listed().count(),
         )
     });
     for (id, label, detail, selected) in [
@@ -561,33 +610,40 @@ fn capture_sidebar(
     sb.heading("heading-runs", "Runs");
 
     if let Some(project) = project {
-        let (roots, children) = project_run_tree(&state.runs, project);
-        let push_run = |sb: &mut SidebarBuilder,
-                        run: &RunSummary,
-                        child: bool,
-                        collapsed: Option<bool>| {
-            let id = address_id("nav-run", &run.id);
-            let row = nav_run_row(
-                &id,
-                &run.title,
-                state.route == ShellRoute::Run(run.id.clone()),
-                run.status.label(),
-                child,
-                collapsed,
-            );
-            sb.push(false, id, row);
-        };
-        for run in roots {
-            let grouped = children.get(run.id.as_str());
-            let collapsed =
-                grouped.map(|_| state.collapsed_run_trees.contains(&run.id));
-            push_run(&mut sb, run, false, collapsed);
-            if let Some(group) = grouped.filter(|_| collapsed == Some(false)) {
-                for child in group {
-                    push_run(&mut sb, child, true, None);
+        state.with_workspace(|ws| {
+            let (roots, children) = project_run_tree(ws, project);
+            let push_run = |sb: &mut SidebarBuilder,
+                            run: &RunView,
+                            child: bool,
+                            collapsed: Option<bool>| {
+                let run_id = run.id.0.as_ref();
+                let id = address_id("nav-run", run_id);
+                let status =
+                    project_run_status(&run.status, &run_attention(run));
+                let row = nav_run_row(
+                    &id,
+                    &run.title,
+                    matches!(&state.route, ShellRoute::Run(active) if active == run_id),
+                    status.label(),
+                    child,
+                    collapsed,
+                );
+                sb.push(false, id, row);
+            };
+            for run in roots {
+                let run_id = run.id.0.as_ref();
+                let grouped = children.get(run_id);
+                let collapsed = grouped
+                    .map(|_| state.collapsed_run_trees.contains(run_id));
+                push_run(&mut sb, run, false, collapsed);
+                if let Some(group) = grouped.filter(|_| collapsed == Some(false))
+                {
+                    for child in group {
+                        push_run(&mut sb, child, true, None);
+                    }
                 }
             }
-        }
+        });
         sb.heading("heading-project", "Project");
         let workspace_status =
             state.active_workspace_sidebar_indicator().map(|v| {
@@ -608,7 +664,7 @@ fn capture_sidebar(
             false,
             "nav-repositories",
             "Repositories",
-            count_opt(state.repositories.len()),
+            count_opt(repo_count),
             state.route == ShellRoute::Repositories,
         );
         sb.link(
@@ -783,7 +839,7 @@ fn capture_inbox_list(state: &RuneShellState, compact: bool) -> Option<Value> {
         }
     }
     let resolved = state.done_inbox_entries_with(&plugins);
-    let wait = state.waiting_inbox_items();
+    let wait = state.waiting_inbox_runs();
     let visible_plugins = plugins
         .iter()
         .filter(|(owner, entry)| {
@@ -802,11 +858,8 @@ fn capture_inbox_list(state: &RuneShellState, compact: bool) -> Option<Value> {
         .map(|e| e.id.as_str())
     } else {
         match item.as_ref() {
-            Some(id) => wait
-                .iter()
-                .find(|e| &e.id == id || &e.run_id == id)
-                .copied(),
-            None => wait.first().copied(),
+            Some(id) => wait.iter().find(|e| &e.id == id || &e.run_id == id),
+            None => wait.first(),
         }
         .map(|e| e.id.as_str())
     };
@@ -844,7 +897,7 @@ fn capture_inbox_list(state: &RuneShellState, compact: bool) -> Option<Value> {
                     timestamp,
                 )
             } else {
-                let entry = wait[index];
+                let entry = &wait[index];
                 let meta = run_meta.get(entry.run_id.as_str());
                 let mark = meta
                     .and_then(|(_, m)| *m)
@@ -888,7 +941,7 @@ fn capture_inbox_list(state: &RuneShellState, compact: bool) -> Option<Value> {
 }
 
 pub(in crate::shell::luau_root) enum InboxPreviewTarget {
-    Waiting(InboxItem),
+    Waiting(WaitingInboxRun),
     Done(ResolvedInboxItem),
     Plugin {
         owner: &'static str,
@@ -935,7 +988,7 @@ pub(in crate::shell::luau_root) fn resolve_inbox_preview(
             item: Box::new(plugin_item),
         }
     } else {
-        InboxPreviewTarget::Waiting(state.inbox_preview_item()?.clone())
+        InboxPreviewTarget::Waiting(state.inbox_preview_run_entry()?)
     };
     Some((done, item, project, target))
 }
@@ -1202,7 +1255,7 @@ pub(in crate::shell::luau_root) fn managed_plugin_builds(
 
 pub(in crate::shell::luau_root) fn directory_package_revision(
     id: &str,
-    plugin: &PluginEntry,
+    plugin: &CatalogPlugin,
     route: Option<&Route>,
     builds: &BTreeMap<&str, PluginBuildMeta<'_>>,
 ) -> String {
@@ -1235,7 +1288,7 @@ fn capture_plugin_directory(
     let mut selected_assigned = false;
 
     let mut push_package =
-        |plugin: &PluginEntry,
+        |plugin: &CatalogPlugin,
          group_label: Option<&str>,
          rows: &mut Vec<(String, Value)>| {
             let id = digest(("package", plugin.is_luau, &plugin.name));
@@ -1278,15 +1331,16 @@ fn capture_plugin_directory(
         ));
         };
 
+    let all_plugins = catalog_plugins(catalog);
     let (luau_plugins, rust_plugins): (Vec<_>, Vec<_>) =
-        state.plugins.iter().partition(|p| p.is_luau);
+        all_plugins.iter().partition(|p| p.is_luau);
     let has_catalog_groups = rust_plugins
         .iter()
         .any(|p| catalog_groups.contains_key(p.name.as_str()));
     let show_groups = !rust_plugins.is_empty() && !luau_plugins.is_empty();
 
     let mut push_group =
-        |label: &str, heading: bool, members: &[&PluginEntry]| {
+        |label: &str, heading: bool, members: &[&CatalogPlugin]| {
             if members.is_empty() {
                 return;
             }
@@ -1351,7 +1405,7 @@ fn capture_plugin_directory(
 }
 
 pub(in crate::shell::luau_root) fn directory_plugin_route(
-    plugin: &PluginEntry,
+    plugin: &CatalogPlugin,
 ) -> Option<Route> {
     if plugin.is_luau {
         Some(Route::Plugin {
@@ -1490,22 +1544,28 @@ fn capture_phone_list(
         }
     };
     if kind == "runs" {
-        for run in state
-            .runs
-            .iter()
-            .filter(|r| project == Some(r.project_id.as_str()))
-        {
-            let id = address_id("nav-run", &run.id);
-            let row = nav_run_row(
-                &id,
-                &display(&run.title, 120),
-                state.route == ShellRoute::Run(run.id.clone()),
-                run_status_mark(run.status),
-                false,
-                None,
-            );
-            push(id, row);
-        }
+        state.with_workspace(|ws| {
+            for run in ws
+                .synced
+                .runs
+                .iter()
+                .filter(|r| project == Some(ws.project_of(r).0.as_str()))
+            {
+                let run_id = run.id.0.as_ref();
+                let id = address_id("nav-run", run_id);
+                let status =
+                    project_run_status(&run.status, &run_attention(run));
+                let row = nav_run_row(
+                    &id,
+                    &display(&run.title, 120),
+                    matches!(&state.route, ShellRoute::Run(active) if active == run_id),
+                    run_status_mark(status),
+                    false,
+                    None,
+                );
+                push(id, row);
+            }
+        });
     } else {
         let route = state.with_workspace(|ws| ws.route().clone());
         for (id, label, target) in [

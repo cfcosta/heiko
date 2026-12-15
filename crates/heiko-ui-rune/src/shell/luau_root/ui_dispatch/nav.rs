@@ -23,13 +23,15 @@ use crate::{
     RuneShellState,
     ShellAction,
     ShellRoute,
-    bridge::{
+    plugins::{
+        catalog_plugins,
         choose_luau_title_policy,
         choose_plugin_role,
+        contributions_by,
+        link_to_route,
         luau_title_policy,
         plugin_roles,
     },
-    plugins::{contributions_by, link_to_route},
     shell::luau_root::{
         canonical_digest as digest,
         phone_layout,
@@ -50,7 +52,6 @@ use crate::{
             resolve_plugin_chats,
         },
     },
-    state::RunSummary,
 };
 
 const WRITE_DRAFT_PREFIX: &str = "/plugin ";
@@ -391,15 +392,21 @@ fn validate_history_fields(
         if project.is_some() && project != active_str {
             return None;
         }
-        let scoped: Vec<&RunSummary> = state
+        let scoped: Vec<(&str, String)> = workspace
+            .synced
             .runs
             .iter()
-            .filter(|r| active_str.is_none_or(|p| r.project_id == p))
+            .filter_map(|r| {
+                let project_id = workspace.project_of(r).0;
+                active_str
+                    .is_none_or(|p| project_id == p)
+                    .then_some((r.id.0.as_ref(), project_id))
+            })
             .collect();
         if let Some(expected_rev) = revision {
             let identity: Vec<(&str, &str)> = scoped
                 .iter()
-                .map(|r| (r.id.as_str(), r.project_id.as_str()))
+                .map(|(id, project_id)| (*id, project_id.as_str()))
                 .collect();
             if digest((active_str, identity)) != expected_rev {
                 return None;
@@ -407,8 +414,8 @@ fn validate_history_fields(
         }
         scoped
             .iter()
-            .find(|c| c.id == run)
-            .map(|c| (active.map(|id| id.0), c.id.clone()))
+            .find(|(id, _)| *id == run)
+            .map(|(id, _)| (active.map(|p| p.0), (*id).to_owned()))
     })
 }
 
@@ -509,12 +516,15 @@ fn resolve_sidebar_target(
     row_id: &str,
 ) -> Option<SidebarTarget> {
     if compact
-        && let Some(entry) = state
-            .projects
-            .iter()
-            .find(|e| address_id("nav-project", &e.id) == row_id)
+        && let Some(project_id) = state.with_workspace(|ws| {
+            ws.synced
+                .catalog
+                .listed_projects()
+                .find(|e| address_id("nav-project", &e.id.0) == row_id)
+                .map(|e| e.id.0.clone())
+        })
     {
-        return Some(SidebarTarget::Project(entry.id.clone()));
+        return Some(SidebarTarget::Project(project_id));
     }
     match row_id {
         "nav-new-run" => return Some(SidebarTarget::Shell(ShellRoute::NewRun)),
@@ -561,27 +571,34 @@ fn resolve_sidebar_target(
             }
             _ => {}
         }
-        let (roots, children) = project_run_tree(&state.runs, project);
-        for run in roots {
-            let grouped = children.get(run.id.as_str());
-            let collapsed =
-                grouped.map(|_| state.collapsed_run_trees.contains(&run.id));
-            if address_id("nav-run", &run.id) == row_id {
-                return Some(SidebarTarget::Run {
-                    id: run.id.clone(),
-                    grouped: collapsed.is_some(),
-                });
+        if let Some(target) = state.with_workspace(|ws| {
+            let (roots, children) = project_run_tree(ws, project);
+            for run in roots {
+                let run_id = run.id.0.as_ref();
+                let grouped = children.get(run_id);
+                let collapsed =
+                    grouped.map(|_| state.collapsed_run_trees.contains(run_id));
+                if address_id("nav-run", run_id) == row_id {
+                    return Some(SidebarTarget::Run {
+                        id: run_id.to_owned(),
+                        grouped: collapsed.is_some(),
+                    });
+                }
+                if let Some(group) =
+                    grouped.filter(|_| collapsed == Some(false))
+                    && let Some(child) = group.iter().find(|c| {
+                        address_id("nav-run", c.id.0.as_ref()) == row_id
+                    })
+                {
+                    return Some(SidebarTarget::Run {
+                        id: child.id.0.to_string(),
+                        grouped: false,
+                    });
+                }
             }
-            if let Some(group) = grouped.filter(|_| collapsed == Some(false))
-                && let Some(child) = group
-                    .iter()
-                    .find(|c| address_id("nav-run", &c.id) == row_id)
-            {
-                return Some(SidebarTarget::Run {
-                    id: child.id.clone(),
-                    grouped: false,
-                });
-            }
+            None
+        }) {
+            return Some(target);
         }
         if let Some(target) = find_plugin_sidebar_target(
             state,
@@ -665,9 +682,9 @@ fn apply_inbox_row(state: &mut RuneShellState, row_id: &str, preview: bool) {
                     .then_some((entry.id, entry.run_id))
             })
     } else {
-        state.waiting_inbox_items().into_iter().find_map(|entry| {
+        state.waiting_inbox_runs().into_iter().find_map(|entry| {
             (digest((&project, done, &entry.id, &entry.run_id)) == row_id)
-                .then_some((entry.id.clone(), Some(entry.run_id.clone())))
+                .then_some((entry.id, Some(entry.run_id)))
         })
     };
     let Some((item_id, run_id)) = found else {
@@ -730,8 +747,8 @@ fn resolve_directory_package(
         }
         let builds =
             managed_plugin_builds(catalog_plugin_data_raw(ws, MANAGER));
-        let plugin = state
-            .plugins
+        let plugins = catalog_plugins(&ws.synced.catalog);
+        let plugin = plugins
             .iter()
             .find(|p| digest(("package", p.is_luau, &p.name)) == package_id)?;
         let route = directory_plugin_route(plugin);

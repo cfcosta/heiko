@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_agent::event::StopReason;
-use heiko_ui_kit_rune::assets::State;
 use heiko_ui_plugin::points::{self, AtProject, IssueHead};
 use heiko_ui_state::{
     attention::Attention,
@@ -21,7 +20,7 @@ use super::super::{
     display_capped as display,
     plugin_helpers::local_ui_get,
 };
-use crate::{RuneShellState, format::run_state, plugins::contributions_by};
+use crate::{RuneShellState, plugins::contributions_by};
 
 const TRIAGE_UI_NAMESPACE: &str = "heiko-issue-triage";
 const PRIORITIES: &[&str] = &["P0", "P1", "P2", "P3"];
@@ -77,20 +76,6 @@ fn run_view_status_mark(run: &RunView) -> &'static str {
                 StopReason::Cancelled | StopReason::Limit(_),
             ) => "stopped",
         },
-    }
-}
-
-fn state_mark(state: State) -> &'static str {
-    match state {
-        State::Working => "working",
-        State::Asks => "asks",
-        State::Failing => "failed",
-        State::ReadyToLand => "ready_to_land",
-        State::Met => "done",
-        State::Idle | State::Limit | State::Cap => "stopped",
-        State::Held => "held",
-        State::Flagged => "flagged",
-        State::Goal => "goal",
     }
 }
 
@@ -344,13 +329,6 @@ fn capture_issues_board(state: &RuneShellState) -> Option<Value> {
             let rid = last_run.0.as_ref();
             if let Some((r_title, r_status)) = ws_runs.get(rid) {
                 (Some(r_title.clone()), Some((*r_status).to_owned()))
-            } else if let Some(summary) =
-                state.runs.iter().find(|r| r.id == rid)
-            {
-                (
-                    Some(label_or(&summary.title, &summary.id, 180)),
-                    Some(state_mark(run_state(summary)).to_owned()),
-                )
             } else {
                 (Some(display(rid, 180)), None)
             }
@@ -502,10 +480,13 @@ fn capture_issue_detail(state: &RuneShellState) -> Option<Value> {
         }
         for (rid, kind) in raw_runs {
             let run_title = state
-                .runs
-                .iter()
-                .find(|r| r.id == rid)
-                .map(|r| display(&r.title, 180))
+                .with_workspace(|ws| {
+                    ws.synced
+                        .runs
+                        .iter()
+                        .find(|r| r.id.0.as_ref() == rid)
+                        .map(|r| display(&r.title, 180))
+                })
                 .unwrap_or_else(|| rid.clone());
             run_ids.push(rid.clone());
             runs.push(json!({

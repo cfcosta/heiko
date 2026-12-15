@@ -394,25 +394,40 @@ fn capture_composer_media(state: &RuneShellState) -> Option<Value> {
 }
 
 fn capture_composer_model(state: &RuneShellState) -> Value {
-    let models: Vec<Value> = state
-        .models
-        .iter()
-        .map(|entry| {
-            json!({
-                "id": entry.id,
-                "provider": entry.provider,
-                "active": entry.active,
+    let (models, model_label) = state.with_workspace(|ws| {
+        let catalog = &ws.synced.catalog;
+        let active_model = catalog
+            .models
+            .default_for(crate::state::default_agent(catalog))
+            .model;
+        let models: Vec<Value> = catalog
+            .models
+            .options
+            .iter()
+            .map(|option| {
+                let provider = catalog.models.provider_label_for(&option.id);
+                let provider = if provider.is_empty() {
+                    option.provider.as_str()
+                } else {
+                    provider
+                };
+                json!({
+                    "id": option.id,
+                    "provider": provider,
+                    "active": option.id == active_model,
+                })
             })
-        })
-        .collect();
-
-    let model_label = state
-        .models
-        .iter()
-        .find(|entry| entry.active)
-        .or_else(|| state.models.first())
-        .map(|entry| entry.id.clone())
-        .unwrap_or_else(|| DEFAULT_MODEL_LABEL.to_owned());
+            .collect();
+        let model_label = catalog
+            .models
+            .options
+            .iter()
+            .find(|option| option.id == active_model)
+            .or_else(|| catalog.models.options.first())
+            .map(|option| option.id.clone())
+            .unwrap_or_else(|| DEFAULT_MODEL_LABEL.to_owned());
+        (models, model_label)
+    });
 
     let efforts: Vec<Value> = offered_efforts(state, &model_label)
         .into_iter()

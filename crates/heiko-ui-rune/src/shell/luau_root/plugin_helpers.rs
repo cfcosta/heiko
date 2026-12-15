@@ -319,10 +319,8 @@ pub(super) fn plugin_scope_denied(
     workspace: &HeadlessWorkspace,
     plugin: &str,
 ) -> bool {
-    let disabled = state
-        .plugins
-        .iter()
-        .any(|entry| entry.name == plugin && !entry.enabled);
+    let disabled =
+        crate::plugins::is_plugin_disabled(&workspace.synced.catalog, plugin);
     let scope_revoked = state.remote_connection().is_some()
         && (state.client_scope.is_none()
             || state.client_scope.as_ref() != workspace.client_peer());

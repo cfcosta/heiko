@@ -1337,6 +1337,231 @@ pub fn link_to_route(
     }
 }
 
+/// On-demand plugin directory view derived directly from `Catalog`.
+pub(crate) struct CatalogPlugin {
+    pub(crate) name: String,
+    pub(crate) summary: String,
+    pub(crate) enabled: bool,
+    pub(crate) is_luau: bool,
+    pub(crate) status_note: Option<String>,
+}
+
+/// Derives the plugin directory entries directly from `catalog` without caching.
+pub(crate) fn catalog_plugins(
+    catalog: &heiko_ui_state::catalog::Catalog,
+) -> Vec<CatalogPlugin> {
+    let luau_entries = luau_plugin_entries(catalog);
+    let has_luau = !luau_entries.is_empty();
+    let mut plugins: Vec<CatalogPlugin> = catalog
+        .plugins
+        .iter()
+        .filter(|plugin| !(has_luau && plugin.name == "heiko-luau-plugins"))
+        .map(|plugin| CatalogPlugin {
+            name: plugin.name.clone(),
+            summary: plugin.description.clone(),
+            enabled: true,
+            is_luau: false,
+            status_note: plugin.note.as_ref().map(|n| n.text.clone()),
+        })
+        .collect();
+    plugins.extend(luau_entries);
+    plugins
+}
+
+/// Returns whether a Luau plugin is currently enabled in `catalog`, or `None` if absent.
+pub(crate) fn luau_plugin_enabled(
+    catalog: &heiko_ui_state::catalog::Catalog,
+    name: &str,
+) -> Option<bool> {
+    luau_plugin_entries(catalog)
+        .into_iter()
+        .find(|entry| entry.name == name)
+        .map(|entry| entry.enabled)
+}
+
+/// Returns `true` when `name` is explicitly disabled in `catalog`.
+pub(crate) fn is_plugin_disabled(
+    catalog: &heiko_ui_state::catalog::Catalog,
+    name: &str,
+) -> bool {
+    luau_plugin_enabled(catalog, name) == Some(false)
+}
+
+fn luau_plugin_entries(
+    catalog: &heiko_ui_state::catalog::Catalog,
+) -> Vec<CatalogPlugin> {
+    if let Some(overview) = catalog.plugin_data.get("heiko-luau-plugins")
+        && let Some(entries) =
+            overview.json().get("plugins").and_then(|v| v.as_array())
+        && !entries.is_empty()
+    {
+        let mut out = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let Some(name) = entry
+                .get("name")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            let description = entry
+                .get("description")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_owned();
+            let standing = entry
+                .get("standing")
+                .and_then(|s| s.get("state"))
+                .and_then(|s| s.as_str())
+                .unwrap_or("active");
+            let enabled = standing != "disabled";
+            let status_note = match standing {
+                "waiting" => Some("waiting for you".to_owned()),
+                "failing" => Some("tests failing".to_owned()),
+                "broken" => Some("does not load".to_owned()),
+                _ => None,
+            };
+            out.push(CatalogPlugin {
+                name: name.to_owned(),
+                summary: description,
+                enabled,
+                is_luau: true,
+                status_note,
+            });
+        }
+        return out;
+    }
+
+    catalog
+        .plugins
+        .iter()
+        .find(|p| p.name == "heiko-luau-plugins")
+        .map(|host| {
+            host.entries
+                .iter()
+                .map(|entry| {
+                    let is_disabled = entry
+                        .note
+                        .as_ref()
+                        .is_some_and(|n| n.text == "disabled");
+                    let status_note = entry
+                        .note
+                        .as_ref()
+                        .filter(|n| n.text != "disabled")
+                        .map(|n| n.text.clone());
+                    CatalogPlugin {
+                        name: entry.name.clone(),
+                        summary: entry.description.clone(),
+                        enabled: !is_disabled,
+                        is_luau: true,
+                        status_note,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The choices a plugin directory can show for a contested host slot.
+pub(crate) struct PluginRole {
+    pub(crate) slot: String,
+    pub(crate) candidates: Vec<String>,
+    pub(crate) preferred: String,
+}
+
+pub(crate) fn plugin_roles(
+    ws: &heiko_ui_state::workspace::headless::HeadlessWorkspace,
+) -> Vec<PluginRole> {
+    let mut out = Vec::new();
+    for slot in &ws.synced.catalog.slots {
+        let mut seen = std::collections::HashSet::new();
+        let candidates: Vec<_> = slot
+            .candidates
+            .iter()
+            .filter(|name| seen.insert(name.as_str()))
+            .cloned()
+            .collect();
+        if candidates.len() < 2 {
+            continue;
+        }
+        let pick = ws
+            .synced
+            .ui_state
+            .get(heiko_ui_plugin::slots::PICKS, &slot.name)
+            .and_then(Value::as_str);
+        let preferred = heiko_ui_plugin::slots::chosen(&candidates, pick)
+            .map(str::to_owned);
+        if let Some(preferred) = preferred {
+            out.push(PluginRole {
+                slot: slot.name.clone(),
+                candidates,
+                preferred,
+            });
+        }
+    }
+    out
+}
+
+/// A control can survive a catalog update between rendering and pressing.
+pub(crate) fn choose_plugin_role(
+    ws: &mut heiko_ui_state::workspace::headless::HeadlessWorkspace,
+    slot: &str,
+    candidate: &str,
+    now: u64,
+) -> Option<WorkspaceEvent> {
+    let candidates = &ws
+        .synced
+        .catalog
+        .slots
+        .iter()
+        .find(|item| item.name == slot)?
+        .candidates;
+    let value = Value::String(candidate.to_owned());
+    if !candidates.iter().any(|name| name == candidate)
+        || !candidates.iter().any(|name| name != candidate)
+        || ws.synced.ui_state.get(heiko_ui_plugin::slots::PICKS, slot)
+            == Some(&value)
+    {
+        return None;
+    }
+    Some(ws.set_plugin_ui(
+        heiko_ui_plugin::slots::PICKS,
+        slot,
+        Some(value),
+        now,
+    ))
+}
+
+pub(crate) fn luau_title_policy(
+    ws: &heiko_ui_state::workspace::headless::HeadlessWorkspace,
+) -> Option<heiko_ui_plugin::title::TitlePolicy> {
+    let overview = ws.synced.catalog.plugin_data.get("heiko-luau-plugins")?;
+    serde_json::from_value(overview.json().get("title_policy")?.clone()).ok()
+}
+
+pub(crate) fn choose_luau_title_policy(
+    ws: &heiko_ui_state::workspace::headless::HeadlessWorkspace,
+    choice: &heiko_ui_plugin::title::TitlePolicyChoice,
+) -> Option<WorkspaceEvent> {
+    let policy = luau_title_policy(ws)?;
+    let changed = match choice {
+        heiko_ui_plugin::title::TitlePolicyChoice::Select { package } => {
+            policy.candidates.contains(package)
+                && policy.preferred.as_ref() != Some(package)
+        }
+        heiko_ui_plugin::title::TitlePolicyChoice::Reset => {
+            policy.preferred.is_some()
+        }
+    };
+    changed.then(|| WorkspaceEvent::PluginAct {
+        plugin: "heiko-luau-plugins".to_owned(),
+        action: json!({ "act": "set_title_policy", "choice": choice }),
+        asker: None,
+        setup_scope: None,
+        request: None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1766,5 +1991,112 @@ end }
         let pending = state.pending_fetches.lock().unwrap();
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].0, "other-plugin");
+    }
+
+    #[hegel::test(test_cases = 24)]
+    fn plugin_role_choices_survive_class_a_and_reject_stale_clicks(
+        tc: hegel::TestCase,
+    ) {
+        use std::sync::Arc;
+
+        use hegel::generators as gs;
+        use heiko_crdt::dot::ReplicaId;
+        use heiko_ui_plugin::slots::{Fills, PICKS, Slot};
+        use heiko_ui_state::{
+            catalog::{Catalog, SlotInfo},
+            update::HostUpdate,
+            workspace::{ClassAStamp, headless::HeadlessWorkspace},
+        };
+
+        const SLOT: Slot<()> = Slot::new("heiko.provider");
+        let orders = vec![
+            vec![],
+            vec!["alpha"],
+            vec!["alpha", "alpha"],
+            vec!["alpha", "beta"],
+            vec!["beta", "alpha"],
+            vec!["gamma", "alpha", "beta"],
+            vec!["gamma", "alpha"],
+        ];
+        let removed = tc.draw(gs::sampled_from(orders));
+        let clicked = tc.draw(gs::sampled_from(vec!["alpha", "beta", "gamma"]));
+        let mut workspace =
+            HeadlessWorkspace::new(ReplicaId::from_bytes([7; 16]));
+        let mut peer = HeadlessWorkspace::new(ReplicaId::from_bytes([8; 16]));
+        let publish = |ws: &mut HeadlessWorkspace, names: &[&str]| {
+            ws.apply(
+                &HostUpdate::Catalog(Box::new(Catalog {
+                    slots: vec![SlotInfo {
+                        name: SLOT.name().into(),
+                        candidates: names
+                            .iter()
+                            .map(|name| (*name).into())
+                            .collect(),
+                    }],
+                    ..Catalog::default()
+                })),
+                1,
+            );
+        };
+        publish(&mut workspace, &["alpha", "beta", "gamma"]);
+        let captured = plugin_roles(&workspace)[0]
+            .candidates
+            .iter()
+            .find(|name| *name == clicked)
+            .unwrap()
+            .clone();
+        publish(&mut workspace, &removed);
+        publish(&mut peer, &removed);
+        let mut distinct = Vec::new();
+        for name in &removed {
+            if !distinct.contains(name) {
+                distinct.push(*name);
+            }
+        }
+        let approved = distinct.len() > 1 && distinct.contains(&clicked);
+        let output =
+            choose_plugin_role(&mut workspace, SLOT.name(), &captured, 2);
+        assert_eq!(output.is_some(), approved);
+        if let Some(WorkspaceEvent::Ui {
+            event,
+            class_a:
+                Some(ClassAStamp {
+                    delta: Some(delta), ..
+                }),
+        }) = output
+        {
+            assert_eq!(event.plugin, PICKS);
+            assert_eq!(event.key, SLOT.name());
+            assert_eq!(event.value, Some(json!(clicked)));
+            peer.apply(&HostUpdate::ClassADelta(delta), 3);
+            assert!(
+                choose_plugin_role(&mut workspace, SLOT.name(), &captured, 4)
+                    .is_none()
+            );
+        } else {
+            assert!(!approved);
+        }
+        let mut priority = distinct;
+        if approved {
+            priority.retain(|name| *name != clicked);
+            priority.insert(0, clicked);
+        }
+        for replica in [&workspace, &peer] {
+            let mut fills = Fills::default();
+            fills.declare(SLOT.name(), &removed);
+            for name in &removed {
+                fills.filling(name, &[SLOT.name().into()]);
+                fills.fill(&SLOT, Arc::new(()));
+            }
+            fills.picks_from(&replica.synced.ui_state);
+            let actual: Vec<_> =
+                fills.all(&SLOT).into_iter().map(|(name, _)| name).collect();
+            assert_eq!(actual, priority);
+            let roles = plugin_roles(replica);
+            assert_eq!(roles.len(), usize::from(priority.len() > 1));
+            if let Some(role) = roles.first() {
+                assert_eq!(role.preferred, priority[0]);
+            }
+        }
     }
 }

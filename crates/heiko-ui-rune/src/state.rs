@@ -7,24 +7,39 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use heiko_agent::event::RunEvent;
+use heiko_agent::{event::RunEvent, tool::RunId as AgentRunId};
 use heiko_crdt::dot::ReplicaId;
-use heiko_ui_data::theme::{Accent, NARROW_MAX_PX, PHONE_MAX_PX, ToolKind};
+use heiko_ui_data::theme::{NARROW_MAX_PX, PHONE_MAX_PX};
 use heiko_ui_plugin::{ProjectId, RepoId};
 use heiko_ui_state::{
-    models::{ModelChoice, Speed},
+    catalog::Catalog,
+    models::{Effort, ModelChoice, Speed},
+    pairing::PairStep,
     project_workspace::WorkspaceSidebarIndicator,
     route::Route,
+    setup::SetupStep,
     update::HostUpdate,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::{
+        WorkspaceEvent,
+        headless::{HeadlessWorkspace, run_attention},
+    },
 };
 use rune::TextEdit;
 use serde::{Deserialize, Serialize};
 
-use crate::machines::{ComposerPopover, ShellOverlay, SyncedEdit};
+use crate::{
+    format::{attention_summary, project_run_status},
+    machines::{ComposerPopover, ShellOverlay, SyncedEdit},
+};
 
-/// Maximum depth of the navigation back stack.
-pub const MAX_BACK_STACK: usize = 64;
+/// Returns the active default agent name from the catalog, falling back to `"coder"`.
+pub(crate) fn default_agent(catalog: &Catalog) -> &str {
+    if catalog.agent.is_empty() {
+        "coder"
+    } else {
+        catalog.agent.as_str()
+    }
+}
 
 /// Stable identifier for a run.
 pub type RunId = String;
@@ -194,6 +209,69 @@ impl ShellRoute {
             Self::Pairing => "Pairing",
         }
     }
+
+    /// Projects a toolkit-free [`Route`] into a [`ShellRoute`].
+    pub fn from_workspace_route(route: &Route) -> Self {
+        match route {
+            Route::Inbox { .. } => Self::Inbox,
+            Route::Issues { .. } => Self::Issues,
+            Route::Issue { issue } => Self::Issue(issue.clone()),
+            Route::Runs => Self::Runs,
+            Route::More => Self::More,
+            Route::NewRun => Self::NewRun,
+            Route::Run(id) => Self::Run(id.0.to_string()),
+            Route::PullRequest(id) => Self::PullRequest(id.0.to_string()),
+            Route::Compare { main, fork } => Self::Compare {
+                main: main.0.to_string(),
+                fork: fork.0.to_string(),
+            },
+            Route::Plugin { plugin, page, .. } => Self::Plugin {
+                plugin: plugin.clone(),
+                page: page.clone(),
+            },
+            Route::History => Self::History,
+            Route::Models => Self::Models,
+            Route::Plugins => Self::Plugins,
+            Route::Repositories => Self::Repositories,
+            Route::Workspace => Self::Workspace,
+            Route::Active => Self::Active,
+            Route::Setup(_) => Self::Setup,
+            Route::Pair(_) => Self::Pairing,
+        }
+    }
+
+    /// Translates this [`ShellRoute`] into a toolkit-free [`Route`].
+    pub fn to_workspace_route(&self) -> Route {
+        match self {
+            Self::Inbox => Route::inbox(),
+            Self::Issues => Route::board(),
+            Self::Issue(issue) => Route::issue(issue.clone()),
+            Self::Runs => Route::Runs,
+            Self::More => Route::More,
+            Self::NewRun => Route::NewRun,
+            Self::Run(id) => Route::Run(AgentRunId(id.as_str().into())),
+            Self::PullRequest(id) => {
+                Route::PullRequest(AgentRunId(id.as_str().into()))
+            }
+            Self::Compare { main, fork } => Route::Compare {
+                main: AgentRunId(main.as_str().into()),
+                fork: AgentRunId(fork.as_str().into()),
+            },
+            Self::Plugin { plugin, page } => Route::Plugin {
+                plugin: plugin.clone(),
+                page: page.clone(),
+                params: Default::default(),
+            },
+            Self::History => Route::History,
+            Self::Models => Route::Models,
+            Self::Plugins => Route::Plugins,
+            Self::Repositories => Route::Repositories,
+            Self::Workspace => Route::Workspace,
+            Self::Active => Route::Active,
+            Self::Setup => Route::Setup(SetupStep::Welcome),
+            Self::Pairing => Route::Pair(PairStep::Welcome),
+        }
+    }
 }
 
 /// Host-local desktop action requested by the Rune shell or a plugin.
@@ -236,104 +314,14 @@ impl RunStatus {
     }
 }
 
-/// Execution state of one spine step (ADR 0060 / ADR 0074).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SpineStepState {
-    Running,
-    Done,
-    Failed,
-    Refused,
-    WaitsOnYou,
-    Stopped,
-}
-
-/// One tool call row on a run's vertical spine.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SpineStep {
-    pub index: usize,
-    pub kind: ToolKind,
-    pub verb: String,
-    pub subject: String,
-    pub receipt: String,
-    pub state: SpineStepState,
-}
-
-/// One row in a run's virtualized transcript feed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "kind")]
-pub enum TranscriptItem {
-    User {
-        id: String,
-        author: String,
-        body: String,
-    },
-    Assistant {
-        id: String,
-        agent: String,
-        body: String,
-    },
-    Step {
-        id: String,
-        step: SpineStep,
-    },
-    Notice {
-        id: String,
-        label: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        detail: Option<String>,
-        #[serde(default)]
-        is_error: bool,
-    },
-}
-
-impl TranscriptItem {
-    pub fn id(&self) -> &str {
-        match self {
-            Self::User { id, .. }
-            | Self::Assistant { id, .. }
-            | Self::Step { id, .. }
-            | Self::Notice { id, .. } => id,
-        }
-    }
-}
-
-/// Summary of a project in the sidebar switcher.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProjectSummary {
-    pub id: String,
-    pub name: String,
-    pub repo_count: usize,
-    pub active_runs: usize,
-}
-
-/// Summary and transcript of one run.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RunSummary {
-    pub id: RunId,
-    #[serde(default)]
-    pub parent_id: Option<RunId>,
-    pub project_id: String,
-    pub title: String,
-    pub status: RunStatus,
-    pub needs_attention: bool,
-    pub model: String,
-    pub repository: String,
-    pub branch: String,
-    pub tokens_used: u64,
-    pub token_budget: u64,
-}
-
-/// Pending attention item in the Inbox screen.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InboxItem {
-    pub id: String,
-    pub run_id: RunId,
-    #[serde(default)]
-    pub project_id: String,
-    pub title: String,
-    pub summary: String,
-    pub status: RunStatus,
+/// On-demand view of a waiting run in the Inbox, computed from [`HeadlessWorkspace`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WaitingInboxRun {
+    pub(crate) id: String,
+    pub(crate) run_id: RunId,
+    pub(crate) title: String,
+    pub(crate) summary: String,
+    pub(crate) status: RunStatus,
 }
 
 /// Resolved attention item shown on the Inbox Done tab.
@@ -351,44 +339,6 @@ pub struct ResolvedInboxItem {
 
 pub(crate) fn inbox_plugin_resolution_id(plugin: &str, item: &str) -> String {
     format!("inbox-plugin/{plugin}/{item}")
-}
-
-/// Model entry shown on the Models screen.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ModelEntry {
-    pub id: String,
-    pub name: String,
-    pub provider: String,
-    pub context_tokens: u64,
-    pub active: bool,
-    #[serde(default)]
-    pub speeds: Vec<Speed>,
-}
-
-/// Plugin entry shown on the Plugins screen.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PluginEntry {
-    pub name: String,
-    pub summary: String,
-    pub enabled: bool,
-    pub accent: Option<Accent>,
-    /// Whether this entry represents an individual Luau plugin managed by
-    /// `heiko-luau-plugins` rather than a top-level Rust plugin.
-    #[serde(default)]
-    pub is_luau: bool,
-    /// Optional status note (e.g. `"waiting for you"`, `"tests failing"`,
-    /// `"does not load"`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub status_note: Option<String>,
-}
-
-/// Repository entry shown on the Repositories screen.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RepoEntry {
-    pub id: RepoId,
-    pub name: String,
-    pub branch: String,
-    pub changed_files: usize,
 }
 
 /// One slash command suggested by the composer popover.
@@ -830,18 +780,11 @@ pub struct RuneShellState {
     pub route: ShellRoute,
     pub layout: ShellLayout,
     pub viewport_width: f32,
-    pub back_stack: Vec<ShellRoute>,
     /// Mutually exclusive full-shell overlay (`Search` or `PhoneDrawer`).
     pub overlay: ShellOverlay,
     pub inspector_open: bool,
     pub selected_project: Option<String>,
-    pub projects: Vec<ProjectSummary>,
-    pub runs: Vec<RunSummary>,
-    pub inbox: Vec<InboxItem>,
     pub resolved_inbox: Vec<ResolvedInboxItem>,
-    pub models: Vec<ModelEntry>,
-    pub plugins: Vec<PluginEntry>,
-    pub repositories: Vec<RepoEntry>,
     pub composer: TextEdit,
     /// Images attached to the active composer draft (via clipboard paste).
     pub composer_images: Vec<ComposerImage>,
@@ -971,17 +914,10 @@ impl RuneShellState {
             route: ShellRoute::Inbox,
             layout: ShellLayout::from_width(viewport_width),
             viewport_width,
-            back_stack: Vec::new(),
             overlay: ShellOverlay::None,
             inspector_open: true,
             selected_project: None,
-            projects: Vec::new(),
-            runs: Vec::new(),
-            inbox: Vec::new(),
             resolved_inbox: Vec::new(),
-            models: Vec::new(),
-            plugins: Vec::new(),
-            repositories: Vec::new(),
             composer: TextEdit::default(),
             composer_images: Vec::new(),
             draft_media:
@@ -1005,7 +941,7 @@ impl RuneShellState {
             search_revision: 0,
             observation: ShellObservation::default(),
         };
-        state.sync_from_workspace();
+        state.reconcile_workspace();
         state
     }
 
@@ -1240,7 +1176,7 @@ impl RuneShellState {
             f(&mut ws)
         };
         self.pending_workspace_events.extend(events);
-        self.sync_from_workspace();
+        self.reconcile_workspace();
         out
     }
 
@@ -1583,7 +1519,7 @@ impl RuneShellState {
         }
         self.observe_ship_update(update);
         self.pending_workspace_events.extend(events);
-        self.sync_from_workspace();
+        self.reconcile_workspace();
         if let HostUpdate::ProjectCreationFinished { request, project } = update
         {
             self.finish_project_picker(request, project.as_ref());
@@ -1603,7 +1539,7 @@ impl RuneShellState {
         let applied = self.lock_workspace().apply_streamed(event, now_nanos);
         self.pending_workspace_events.extend(applied.close_run);
         self.apply_steering_event(event);
-        self.sync_from_workspace();
+        self.reconcile_workspace();
         applied.mirror_updates
     }
 
@@ -1612,9 +1548,9 @@ impl RuneShellState {
         self.transient_plugin_settings.clear();
     }
 
-    /// Projects [`HeadlessWorkspace`] state into the flat shell summary fields
-    /// and syncs `TextEdit` fields.
-    pub fn sync_from_workspace(&mut self) {
+    /// Reconciles local UI controllers and `TextEdit` fields against
+    /// [`HeadlessWorkspace`].
+    fn reconcile_workspace(&mut self) {
         let ws_arc = Arc::clone(&self.workspace);
         let ws = ws_arc
             .lock()
@@ -1679,7 +1615,33 @@ impl RuneShellState {
                 unchanged
             });
         }
-        crate::bridge::project_workspace_into_shell(&ws, self);
+        self.route = ShellRoute::from_workspace_route(ws.route());
+        self.selected_project = ws.project.as_ref().map(|p| p.0.clone());
+        if self.repo_row_menu.as_ref().is_some_and(|id| {
+            !ws.synced.catalog.listed().any(|repo| &repo.id == id)
+        }) {
+            self.repo_row_menu = None;
+        }
+        let default_choice = ws
+            .synced
+            .catalog
+            .models
+            .default_for(default_agent(&ws.synced.catalog));
+        self.selected_effort = match default_choice.effort {
+            Effort::Auto => Effort::Medium,
+            effort => effort,
+        };
+        self.selected_speed = default_choice.speed;
+        self.cancelling_runs.retain(|run_id| {
+            ws.synced
+                .runs
+                .iter()
+                .any(|r| r.id.0.as_ref() == run_id && r.status.is_live())
+        });
+        self.project_composer_from_workspace(
+            ws.composer_draft_key(),
+            ws.fields.composer.text(),
+        );
         self.setup_project_name
             .pull_from_workspace(ws.fields.project_name.text().to_owned());
         self.setup_repo_filter
@@ -2236,12 +2198,21 @@ impl RuneShellState {
     }
 
     /// Speeds for the composer's model, in picker order.
-    pub fn composer_speeds(&self) -> impl Iterator<Item = Speed> + '_ {
-        let active = self.models.iter().find(|model| model.active);
-        Speed::ALL.into_iter().filter(move |speed| {
-            speed.is_standard()
-                || active.is_some_and(|model| model.speeds.contains(speed))
-        })
+    pub fn composer_speeds(&self) -> impl Iterator<Item = Speed> {
+        let offered: Vec<Speed> = self.with_workspace(|ws| {
+            let catalog = &ws.synced.catalog;
+            let active =
+                catalog.models.default_for(default_agent(catalog)).model;
+            let option = catalog.models.options.iter().find(|o| o.id == active);
+            Speed::ALL
+                .into_iter()
+                .filter(|speed| {
+                    speed.is_standard()
+                        || option.is_some_and(|o| o.speeds.contains(speed))
+                })
+                .collect()
+        });
+        offered.into_iter()
     }
 
     fn set_default_model(
@@ -2250,8 +2221,7 @@ impl RuneShellState {
         build: impl FnOnce(&heiko_ui_state::models::Models, &str) -> ModelChoice,
     ) {
         self.update_workspace(|ws| {
-            let agent =
-                crate::bridge::default_agent(&ws.synced.catalog).to_owned();
+            let agent = default_agent(&ws.synced.catalog).to_owned();
             let choice = build(&ws.synced.catalog.models, &agent);
             if catalog_provider.is_none() {
                 ws.synced
@@ -2290,7 +2260,7 @@ impl RuneShellState {
     /// Active model, reasoning effort, and generation speed for a turn.
     pub fn active_model_choice(&self) -> ModelChoice {
         let mut choice = self.with_workspace(|ws| {
-            let agent = crate::bridge::default_agent(&ws.synced.catalog);
+            let agent = default_agent(&ws.synced.catalog);
             ws.synced.catalog.models.default_for(agent)
         });
         choice.effort = self.selected_effort;
@@ -2349,8 +2319,7 @@ impl RuneShellState {
             ShellAction::Navigate(target) => {
                 self.composer_popover.close();
                 let prev = self.route.clone();
-                let ws_target =
-                    crate::bridge::shell_route_to_workspace(&target);
+                let ws_target = target.to_workspace_route();
                 self.navigate_workspace(ws_target);
                 if prev != target {
                     self.observation.record(|| ShellEvent::Navigated {
@@ -2692,15 +2661,15 @@ impl RuneShellState {
                 self.composer_popover.close();
             }
             ShellAction::TogglePlugin(plugin_name) => {
-                let Some(plugin) = self
-                    .plugins
-                    .iter_mut()
-                    .find(|p| p.name == plugin_name && p.is_luau)
-                else {
+                let Some(currently_enabled) = self.with_workspace(|ws| {
+                    crate::plugins::luau_plugin_enabled(
+                        &ws.synced.catalog,
+                        &plugin_name,
+                    )
+                }) else {
                     return;
                 };
-                plugin.enabled = !plugin.enabled;
-                let enabled = plugin.enabled;
+                let enabled = !currently_enabled;
                 let name = plugin_name;
                 if heiko_ui_state::plugins::registry()
                     .get("heiko-luau-plugins")
@@ -2818,9 +2787,27 @@ impl RuneShellState {
         })
     }
 
-    /// Waiting run items in the Inbox scoped to the active project.
-    pub fn waiting_inbox_items(&self) -> Vec<&InboxItem> {
-        self.inbox.iter().collect()
+    /// Waiting run items in the Inbox computed directly from [`HeadlessWorkspace`].
+    pub(crate) fn waiting_inbox_runs(&self) -> Vec<WaitingInboxRun> {
+        self.with_workspace(|ws| {
+            ws.synced
+                .runs
+                .iter()
+                .filter(|run| ws.run_in_inbox(run))
+                .map(|run| {
+                    let attention = run_attention(run);
+                    let unread = ws.unread(run);
+                    let status = project_run_status(&run.status, &attention);
+                    WaitingInboxRun {
+                        id: format!("inbox-{}", run.id.0),
+                        run_id: run.id.0.to_string(),
+                        title: run.title.clone(),
+                        summary: attention_summary(&attention, unread),
+                        status,
+                    }
+                })
+                .collect()
+        })
     }
 
     /// Project-scoped plugin items waiting in `points::INBOX`.
@@ -2863,11 +2850,6 @@ impl RuneShellState {
             .iter()
             .map(|(plugin, item)| inbox_plugin_resolution_id(plugin, &item.id))
             .collect();
-        let active_waiting_runs: HashSet<&str> = self
-            .waiting_inbox_items()
-            .into_iter()
-            .map(|item| item.run_id.as_str())
-            .collect();
 
         let matches_project = |project_id: &str| {
             active_proj
@@ -2889,15 +2871,29 @@ impl RuneShellState {
             }
         }
 
-        let done_runs =
-            self.with_workspace(crate::bridge::project_done_inbox_items);
+        let done_runs: Vec<ResolvedInboxItem> = self.with_workspace(|ws| {
+            ws.synced
+                .runs
+                .iter()
+                .filter(|run| {
+                    !ws.run_in_inbox(run) && ws.run_in_inbox_done(run)
+                })
+                .map(|run| {
+                    let attention = run_attention(run);
+                    let status = project_run_status(&run.status, &attention);
+                    ResolvedInboxItem {
+                        id: format!("inbox-done-{}", run.id.0),
+                        project_id: ws.project_of(run).0,
+                        run_id: Some(run.id.0.to_string()),
+                        title: run.title.clone(),
+                        summary: attention_summary(&attention, 0),
+                        resolution: status.label().to_owned(),
+                    }
+                })
+                .collect()
+        });
         for item in done_runs {
-            if item
-                .run_id
-                .as_deref()
-                .is_some_and(|id| active_waiting_runs.contains(id))
-                || !matches_project(&item.project_id)
-            {
+            if !matches_project(&item.project_id) {
                 continue;
             }
             if seen_ids.insert(item.id.clone()) {
@@ -2911,31 +2907,40 @@ impl RuneShellState {
     /// Number of items currently requiring attention in the active project's
     /// Inbox (waiting runs plus project-scoped plugin inbox items).
     pub fn attention_count(&self) -> usize {
-        self.waiting_inbox_items().len() + self.plugin_inbox_items().len()
-    }
-
-    /// The run targeted by the active route, when present in the workspace.
-    pub fn active_run(&self) -> Option<&RunSummary> {
-        match &self.route {
-            ShellRoute::Run(id)
-            | ShellRoute::PullRequest(id)
-            | ShellRoute::Compare { main: id, .. } => {
-                self.runs.iter().find(|r| &r.id == id)
-            }
-            _ => None,
-        }
+        let waiting_runs = self.with_workspace(|ws| {
+            ws.synced
+                .runs
+                .iter()
+                .filter(|run| ws.run_in_inbox(run))
+                .count()
+        });
+        waiting_runs + self.plugin_inbox_items().len()
     }
 
     /// The inbox item currently shown in the desktop preview pane, resolved
     /// from [`HeadlessWorkspace::inbox_preview_run`].
-    pub fn inbox_preview_item(&self) -> Option<&InboxItem> {
+    pub(crate) fn inbox_preview_run_entry(&self) -> Option<WaitingInboxRun> {
         if self.is_inbox_done_tab() {
             return None;
         }
-        let run_id = self.with_workspace(|ws| ws.inbox_preview_run())?;
-        self.inbox
-            .iter()
-            .find(|item| item.run_id == run_id.0.as_ref())
+        self.with_workspace(|ws| {
+            let run_id = ws.inbox_preview_run()?;
+            let run = ws
+                .synced
+                .runs
+                .iter()
+                .find(|run| run.id == run_id && ws.run_in_inbox(run))?;
+            let attention = run_attention(run);
+            let unread = ws.unread(run);
+            let status = project_run_status(&run.status, &attention);
+            Some(WaitingInboxRun {
+                id: format!("inbox-{}", run.id.0),
+                run_id: run.id.0.to_string(),
+                title: run.title.clone(),
+                summary: attention_summary(&attention, unread),
+                status,
+            })
+        })
     }
 
     /// The resolved Done item currently shown in the desktop Done preview pane.
@@ -3568,4 +3573,50 @@ fn plugin_fetch_event(
 pub(crate) fn merge_remote_text(edit: &mut TextEdit, text: String) {
     edit.amend_text(text);
     edit.clear_history();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shell_route_roundtrips_with_workspace_route() {
+        let shell_routes = [
+            ShellRoute::Inbox,
+            ShellRoute::Issues,
+            ShellRoute::Issue("is-3f2a".into()),
+            ShellRoute::Runs,
+            ShellRoute::More,
+            ShellRoute::NewRun,
+            ShellRoute::Run("retry-after".into()),
+            ShellRoute::PullRequest("retry-after".into()),
+            ShellRoute::Compare {
+                main: "retry-after".into(),
+                fork: "backoff".into(),
+            },
+            ShellRoute::Plugin {
+                plugin: "heiko-memory".into(),
+                page: "notes".into(),
+            },
+            ShellRoute::History,
+            ShellRoute::Models,
+            ShellRoute::Plugins,
+            ShellRoute::Repositories,
+            ShellRoute::Workspace,
+            ShellRoute::Active,
+            ShellRoute::Setup,
+            ShellRoute::Pairing,
+        ];
+        for sr in &shell_routes {
+            let ws_route = sr.to_workspace_route();
+            assert_eq!(&ShellRoute::from_workspace_route(&ws_route), sr);
+            if *sr != ShellRoute::Inbox {
+                assert_ne!(
+                    ShellRoute::from_workspace_route(&ws_route),
+                    ShellRoute::Inbox,
+                    "{ws_route:?} must not collapse onto ShellRoute::Inbox"
+                );
+            }
+        }
+    }
 }

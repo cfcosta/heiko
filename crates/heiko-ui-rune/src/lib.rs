@@ -1,6 +1,5 @@
 //! heiko's cross-platform Rune interface.
 
-pub mod bridge;
 mod composer;
 mod format;
 mod inbox_controls;
@@ -27,17 +26,10 @@ pub use shell::{
 pub use state::{
     ComposerImage,
     DesktopAction,
-    InboxItem,
-    MAX_BACK_STACK,
-    ModelEntry,
     PendingSteer,
-    PluginEntry,
-    ProjectSummary,
-    RepoEntry,
     RunAlert,
     RunId,
     RunStatus,
-    RunSummary,
     RuneShellState,
     SLASH_COMMANDS,
     ShellAction,
@@ -45,10 +37,7 @@ pub use state::{
     ShellLayout,
     ShellRoute,
     SlashCommand,
-    SpineStep,
-    SpineStepState,
     SteeringDelivery,
-    TranscriptItem,
 };
 #[cfg(test)]
 #[allow(unused_imports)]

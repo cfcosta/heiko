@@ -404,11 +404,19 @@ mod tests {
         host.init(&mut state, 1).expect("default demo initializes");
 
         assert!(
-            state.projects.iter().any(|p| p.id == "acme-app"),
+            state.with_workspace(|ws| {
+                ws.synced
+                    .catalog
+                    .projects
+                    .iter()
+                    .any(|p| p.id.0 == "acme-app")
+            }),
             "default demo seeds acme-app project"
         );
         assert!(
-            state.runs.iter().any(|r| r.id == "demo-1"),
+            state.with_workspace(|ws| {
+                ws.synced.runs.iter().any(|r| r.id.0.as_ref() == "demo-1")
+            }),
             "default demo seeds demo-1 run"
         );
         assert_eq!(state.route, ShellRoute::Run("demo-1".to_owned()));
@@ -419,17 +427,21 @@ mod tests {
         state.apply(ShellAction::SubmitPrompt);
         assert!(host.poll(&mut state, 2), "Luau host reacts to NewRun");
         assert!(
-            state.runs.iter().any(|r| r.id == "demo-3"),
+            state.with_workspace(|ws| {
+                ws.synced.runs.iter().any(|r| r.id.0.as_ref() == "demo-3")
+            }),
             "Luau host creates demo-3 run"
         );
         assert_eq!(state.route, ShellRoute::Run("demo-3".to_owned()));
         host.poll(&mut state, 2);
         assert_eq!(
-            state
-                .runs
-                .iter()
-                .filter(|run| run.id.starts_with("demo-"))
-                .count(),
+            state.with_workspace(|ws| {
+                ws.synced
+                    .runs
+                    .iter()
+                    .filter(|run| run.id.0.starts_with("demo-"))
+                    .count()
+            }),
             3
         );
 

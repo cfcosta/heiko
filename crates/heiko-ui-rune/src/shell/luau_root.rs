@@ -1859,7 +1859,12 @@ impl Live {
                 .then(|| state.repository_focus.take())
                 .flatten()
                 .and_then(|id| {
-                    state.repositories.iter().position(|repo| repo.id == id)
+                    state.with_workspace(|ws| {
+                        ws.synced
+                            .catalog
+                            .listed()
+                            .position(|repo| repo.id == id)
+                    })
                 });
             let offset =
                 requested.map_or(restore, |index| index as f32 * height);
@@ -3433,7 +3438,10 @@ end }
             assert!(root.search_control(id).is_some());
         }
 
-        runner.state_mut().runs.retain(|run| run.id != "run-b");
+        runner.state_mut().update_workspace(|ws| {
+            ws.synced.runs.retain(|run| run.id.0.as_ref() != "run-b");
+            ((), Vec::new())
+        });
         runner.state_mut().take_events();
         runner.state_mut().take_workspace_events();
         press(&mut runner, Key::Enter);

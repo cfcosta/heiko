@@ -32,14 +32,23 @@ use crate::{
     state::{RuneShellState, ShellAction, ShellLayout},
 };
 
-fn composer_model_name(s: &RuneShellState) -> &str {
+fn composer_model_name(s: &RuneShellState) -> String {
     // This is the model for the next turn, not the model of the last reply.
-    s.models
-        .iter()
-        .find(|m| m.active)
-        .or_else(|| s.models.first())
-        .map(|m| m.id.as_str())
-        .unwrap_or("gpt-6.2-sol")
+    s.with_workspace(|ws| {
+        let catalog = &ws.synced.catalog;
+        let active = catalog
+            .models
+            .default_for(crate::state::default_agent(catalog))
+            .model;
+        catalog
+            .models
+            .options
+            .iter()
+            .find(|m| m.id == active)
+            .or_else(|| catalog.models.options.first())
+            .map(|m| m.id.clone())
+            .unwrap_or_else(|| "gpt-6.2-sol".to_owned())
+    })
 }
 
 fn render_ended_run_bar(
@@ -437,38 +446,62 @@ fn draw_composer(
         container = container.child(popover);
     }
 
-    if s.composer_popover.is(ComposerPopover::Model) && !s.models.is_empty() {
-        let mut picker = popover_box("model-picker-popover", Some(260.0), t);
-        for m in &s.models {
-            let id = m.id.clone();
-            let active = m.active;
-            picker = picker.child(
-                popover_option(
-                    format!("pick-model-{}", m.id),
-                    m.id.clone(),
-                    active,
-                    t,
-                    move |state| {
-                        state.apply(ShellAction::ActivateModel(id.clone()));
-                    },
-                )
-                .child(
-                    text(&m.id)
-                        .font(text_style(Type::CONTROL))
-                        .color(if active { t.accent_text } else { t.text })
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
-                )
-                .child(
-                    text(&m.provider)
-                        .font(text_style(Type::CAPTION))
-                        .color(t.muted)
-                        .shrink_by(0.0),
-                ),
-            );
+    if s.composer_popover.is(ComposerPopover::Model) {
+        let models: Vec<(String, String, bool)> = s.with_workspace(|ws| {
+            let catalog = &ws.synced.catalog;
+            let active_model = catalog
+                .models
+                .default_for(crate::state::default_agent(catalog))
+                .model;
+            catalog
+                .models
+                .options
+                .iter()
+                .map(|option| {
+                    let provider =
+                        catalog.models.provider_label_for(&option.id);
+                    let provider = if provider.is_empty() {
+                        option.provider.clone()
+                    } else {
+                        provider.to_owned()
+                    };
+                    (option.id.clone(), provider, option.id == active_model)
+                })
+                .collect()
+        });
+        if !models.is_empty() {
+            let mut picker =
+                popover_box("model-picker-popover", Some(260.0), t);
+            for (model_id, provider, active) in models {
+                let id = model_id.clone();
+                picker = picker.child(
+                    popover_option(
+                        format!("pick-model-{model_id}"),
+                        model_id.clone(),
+                        active,
+                        t,
+                        move |state| {
+                            state.apply(ShellAction::ActivateModel(id.clone()));
+                        },
+                    )
+                    .child(
+                        text(&model_id)
+                            .font(text_style(Type::CONTROL))
+                            .color(if active { t.accent_text } else { t.text })
+                            .truncate()
+                            .grow(1.0)
+                            .min_w(0.0),
+                    )
+                    .child(
+                        text(&provider)
+                            .font(text_style(Type::CAPTION))
+                            .color(t.muted)
+                            .shrink_by(0.0),
+                    ),
+                );
+            }
+            container = container.child(picker);
         }
-        container = container.child(picker);
     }
 
     if s.composer_popover.is(ComposerPopover::Effort) {
@@ -600,40 +633,50 @@ fn draw_composer(
         container = container.child(picker);
     }
 
-    if s.composer_popover.is(ComposerPopover::Mention)
-        && !s.repositories.is_empty()
-    {
-        let mut picker = popover_box("mention-popover", Some(200.0), t);
-        for repo in s.repositories.iter().take(12) {
-            let repo_name = repo.name.clone();
-            picker = picker.child(
-                popover_option(
-                    format!("mention-repo-{}", repo.name),
-                    repo.name.clone(),
-                    false,
-                    t,
-                    move |state| {
-                        let cur = state.composer.text.to_owned();
-                        let next = if cur.ends_with('@') {
-                            format!("{cur}{repo_name} ")
-                        } else if cur.is_empty() {
-                            format!("@{repo_name} ")
-                        } else {
-                            format!("{cur} @{repo_name} ")
-                        };
-                        state.set_composer_text(next);
-                        state.composer_popover.close();
-                    },
-                )
-                .child(
-                    text(format!("@{}", repo.name))
-                        .font(text_style(Type::CONTROL))
-                        .color(t.text)
-                        .truncate(),
-                ),
-            );
+    if s.composer_popover.is(ComposerPopover::Mention) {
+        let repo_names: Vec<String> = s.with_workspace(|ws| {
+            ws.synced
+                .catalog
+                .listed()
+                .take(12)
+                .map(|repo| repo.name.clone())
+                .collect()
+        });
+        if !repo_names.is_empty() {
+            let mut picker = popover_box("mention-popover", Some(200.0), t);
+            for repo_name in repo_names {
+                let mention_label = format!("@{repo_name}");
+                let mention_key = format!("mention-repo-{repo_name}");
+                let display_name = repo_name.clone();
+                picker = picker.child(
+                    popover_option(
+                        mention_key,
+                        display_name,
+                        false,
+                        t,
+                        move |state| {
+                            let cur = state.composer.text.to_owned();
+                            let next = if cur.ends_with('@') {
+                                format!("{cur}{repo_name} ")
+                            } else if cur.is_empty() {
+                                format!("@{repo_name} ")
+                            } else {
+                                format!("{cur} @{repo_name} ")
+                            };
+                            state.set_composer_text(next);
+                            state.composer_popover.close();
+                        },
+                    )
+                    .child(
+                        text(mention_label)
+                            .font(text_style(Type::CONTROL))
+                            .color(t.text)
+                            .truncate(),
+                    ),
+                );
+            }
+            container = container.child(picker);
         }
-        container = container.child(picker);
     }
 
     let _ = (wrap_field, mode);
