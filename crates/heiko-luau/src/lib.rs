@@ -2,6 +2,7 @@
 //! host bridge, and script execution engine used by both
 //! `heiko-codemode-host` and `heiko-luau-plugins-host`.
 
+pub mod actor;
 pub mod bytecode;
 pub mod decide;
 mod engine;

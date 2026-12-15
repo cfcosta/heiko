@@ -15,6 +15,7 @@ heiko-agent.workspace = true
 heiko-ai.workspace = true
 heiko-codemode.workspace = true
 heiko-decide.workspace = true
+heiko-perf.workspace = true
 jiff = { workspace = true, default-features = false, features = ["alloc"] }
 jsonschema.workspace = true
 lru.workspace = true
