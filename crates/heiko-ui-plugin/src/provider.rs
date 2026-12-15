@@ -6,8 +6,10 @@
 
 use std::{
     future::Future,
+    path::{Path, PathBuf},
     pin::Pin,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use futures_util::future::BoxFuture;
@@ -24,10 +26,11 @@ use serde_json::Value;
 use tokio::sync::oneshot;
 
 use crate::{
+    Group,
     Handle,
-    points::{LinkState, SetupLink},
+    HostCx,
+    PluginInfo,
     slots::{Fills, Slot},
-    tree::{ButtonSize, Kind, Node, State},
 };
 
 /// The slot.
@@ -255,40 +258,6 @@ impl OAuthSignIn {
             |account| Self::Connected { account },
         )
     }
-
-    /// Summary line and status icon for a provider's Models-screen card.
-    pub fn models_summary(
-        &self,
-        provider_label: &str,
-        active: Option<&OAuthAccount>,
-        idle_line: &str,
-        idle_status_label: &str,
-    ) -> (String, Node) {
-        match (self, active) {
-            (_, Some(account)) => (
-                format!("Runs use {provider_label} ({})", account.label),
-                Node::status(State::Met, "Connected"),
-            ),
-            (Self::Connected { account }, None) => (
-                format!("Runs use {provider_label} ({account})"),
-                Node::status(State::Met, "Connected"),
-            ),
-            (Self::Waiting { .. }, None) => (
-                format!(
-                    "Waiting for {provider_label} sign-in in your browser…"
-                ),
-                Node::status(State::Working, "Signing in"),
-            ),
-            (Self::Failed { error }, None) => (
-                format!("{provider_label} sign-in failed: {error}"),
-                Node::status(State::Stopped, "Failed"),
-            ),
-            (Self::None, None) => (
-                idle_line.to_owned(),
-                Node::status(State::Idle, idle_status_label),
-            ),
-        }
-    }
 }
 
 /// Hydrates an idle `None` sign-in state to `Connected` when `active_id` is
@@ -317,37 +286,6 @@ pub struct OAuthAccount {
     pub label: String,
     pub signed_in: bool,
     pub active: bool,
-}
-
-/// One account row rendered in [`oauth_models_card`].
-pub struct OAuthAccountRow<A> {
-    pub status: Node,
-    pub label: String,
-    /// When `Some`, renders a small ghost `"Switch"` button firing this action.
-    pub switch_act: Option<A>,
-}
-
-impl OAuthAccount {
-    /// Builds a standard [`OAuthAccountRow`] for [`oauth_models_card`].
-    pub fn row<A>(
-        &self,
-        switch_act: impl FnOnce(String) -> A,
-    ) -> OAuthAccountRow<A> {
-        let status = if self.active && self.signed_in {
-            Node::status(State::Met, "Active")
-        } else if self.signed_in {
-            Node::status(State::Done, "Signed in")
-        } else {
-            Node::status(State::Idle, "Signed out")
-        };
-        let switch_act = (self.signed_in && !self.active)
-            .then(|| switch_act(self.id.clone()));
-        OAuthAccountRow {
-            status,
-            label: self.label.clone(),
-            switch_act,
-        }
-    }
 }
 
 /// Serialized payload of an [`OAUTH_CLICK`] button action.
@@ -387,214 +325,6 @@ pub fn handle_oauth_action<A>(
     }
 }
 
-/// Builds a button firing [`OAUTH_CLICK`] with `click`.
-pub fn oauth_button<A: Serialize>(
-    label: impl Into<String>,
-    kind: Kind,
-    size: ButtonSize,
-    click: OAuthClick<A>,
-) -> Node {
-    Node::button(
-        label,
-        kind,
-        size,
-        OAUTH_CLICK,
-        serde_json::to_value(click).unwrap_or_default(),
-    )
-}
-
-/// Builds a small row/footer button firing [`OAUTH_CLICK`].
-pub fn oauth_small_button<A: Serialize>(
-    label: impl Into<String>,
-    kind: Kind,
-    click: OAuthClick<A>,
-) -> Node {
-    oauth_button(label, kind, ButtonSize::Small, click)
-}
-
-/// Builds a full-width large primary onboarding button firing [`OAUTH_CLICK`].
-pub fn oauth_wide_primary<A: Serialize>(
-    label: impl Into<String>,
-    click: OAuthClick<A>,
-) -> Node {
-    Node::Button {
-        label: label.into(),
-        action: OAUTH_CLICK.into(),
-        args: serde_json::to_value(click).unwrap_or_default(),
-        kind: Kind::Primary,
-        icon: None,
-        size: ButtonSize::Large,
-        wide: true,
-    }
-}
-
-/// Secret single-line input submitting pasted OAuth redirect URLs via
-/// [`OAUTH_PASTE`].
-pub fn oauth_paste_input(
-    id: impl Into<String>,
-    placeholder: impl Into<String>,
-) -> Node {
-    Node::Input {
-        id: id.into(),
-        placeholder: Some(placeholder.into()),
-        multiline: false,
-        submit: Some(OAUTH_PASTE.into()),
-        keep: false,
-        secret: true,
-        local: false,
-        focus: None,
-    }
-}
-
-/// Standard waiting-for-browser onboarding body: secret callback paste input +
-/// `"Open browser again"` and `"Cancel"` buttons.
-pub fn oauth_waiting_body<A: Serialize>(
-    input_id: &str,
-    placeholder: &str,
-    url: &str,
-    cancel_act: A,
-) -> Vec<Node> {
-    vec![
-        oauth_paste_input(input_id, placeholder),
-        Node::row([
-            oauth_button(
-                "Open browser again",
-                Kind::Plain,
-                ButtonSize::Medium,
-                OAuthClick::<A>::Open {
-                    url: url.to_owned(),
-                },
-            ),
-            oauth_button(
-                "Cancel",
-                Kind::Ghost,
-                ButtonSize::Medium,
-                OAuthClick::Act { act: cancel_act },
-            ),
-        ]),
-    ]
-}
-
-/// Provider-specific copy for the 4 standard [`OAuthSignIn`] setup screens.
-pub struct OAuthSetupCopy<'a, A> {
-    pub idle_heading: &'a str,
-    pub idle_detail: &'a str,
-    pub idle_body: Vec<Node>,
-    pub waiting_heading: &'a str,
-    pub waiting_detail: &'a str,
-    pub paste_input_id: &'a str,
-    pub paste_placeholder: &'a str,
-    pub cancel_act: A,
-    pub connected_heading: &'a str,
-    pub connected_detail: &'a str,
-    pub failed_heading: &'a str,
-    pub failed_detail: &'a str,
-    pub retry_act: A,
-}
-
-/// Builds `(heading, detail, link, body)` for a standard [`OAuthSignIn`] setup
-/// step.
-pub fn oauth_setup_step<'a, A: Serialize>(
-    sign_in: &OAuthSignIn,
-    copy: OAuthSetupCopy<'a, A>,
-) -> (&'a str, &'a str, Option<SetupLink>, Vec<Node>) {
-    match sign_in {
-        OAuthSignIn::None => (
-            copy.idle_heading,
-            copy.idle_detail,
-            Some(SetupLink {
-                state: LinkState::Idle,
-                above: None,
-                below: Some("not connected".into()),
-            }),
-            copy.idle_body,
-        ),
-        OAuthSignIn::Waiting { url } => (
-            copy.waiting_heading,
-            copy.waiting_detail,
-            Some(SetupLink {
-                state: LinkState::Waiting,
-                above: Some("waiting".into()),
-                below: Some("in browser".into()),
-            }),
-            oauth_waiting_body(
-                copy.paste_input_id,
-                copy.paste_placeholder,
-                url,
-                copy.cancel_act,
-            ),
-        ),
-        OAuthSignIn::Connected { account } => (
-            copy.connected_heading,
-            copy.connected_detail,
-            Some(SetupLink {
-                state: LinkState::Connected,
-                above: Some("connected".into()),
-                below: Some(account.clone()),
-            }),
-            vec![oauth_wide_primary("Continue", OAuthClick::<A>::Continue)],
-        ),
-        OAuthSignIn::Failed { error } => (
-            copy.failed_heading,
-            copy.failed_detail,
-            Some(SetupLink {
-                state: LinkState::Failed,
-                above: Some("failed".into()),
-                below: Some("try again".into()),
-            }),
-            vec![
-                Node::problem(error.clone()),
-                oauth_wide_primary(
-                    "Try again",
-                    OAuthClick::Act {
-                        act: copy.retry_act,
-                    },
-                ),
-            ],
-        ),
-    }
-}
-
-/// Builds a provider's Models-screen account card: header with status + bold
-/// title + optional add-account button, quiet summary line, ruled account rows
-/// with `"Switch"` buttons, and optional ruled footer action row.
-pub fn oauth_models_card<A: Serialize>(
-    status: Node,
-    title: &str,
-    summary: impl Into<String>,
-    add_button: Option<Node>,
-    accounts: impl IntoIterator<Item = OAuthAccountRow<A>>,
-    footer: Vec<Node>,
-) -> Node {
-    let mut header =
-        vec![status, Node::rich(format!("**{title}**")), Node::Spacer];
-    if let Some(add) = add_button {
-        header.push(add);
-    }
-    let mut children = vec![Node::row(header), Node::quiet(summary)];
-    let mut flat_rows = Vec::new();
-    for account in accounts {
-        let mut row =
-            vec![account.status, Node::text(account.label), Node::Spacer];
-        if let Some(act) = account.switch_act {
-            row.push(oauth_small_button(
-                "Switch",
-                Kind::Ghost,
-                OAuthClick::Act { act },
-            ));
-        }
-        flat_rows.push(Node::row(row));
-    }
-    if !footer.is_empty() {
-        flat_rows.push(Node::row(footer));
-    }
-    if !flat_rows.is_empty() {
-        children.push(Node::Rule);
-        children.extend(Node::ruled(flat_rows));
-    }
-    Node::Card { children }
-}
-
 /// In-flight browser sign-in channels held by [`OAuthSignInTracker`]; dropping
 /// cancels the background listener task.
 pub struct OAuthPending {
@@ -619,9 +349,16 @@ impl OAuthPending {
 }
 
 /// Thread-safe host-half sign-in state machine shared by OAuth provider plugins.
-#[derive(Clone)]
 pub struct OAuthSignInTracker<S> {
     inner: Arc<Mutex<SignInMachine<S, OAuthPending>>>,
+}
+
+impl<S> Clone for OAuthSignInTracker<S> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+        }
+    }
 }
 
 impl<S: Default> Default for OAuthSignInTracker<S> {
@@ -678,6 +415,186 @@ impl<S> OAuthSignInTracker<S> {
             .expect("not poisoned")
             .finish(attempt, next)
     }
+}
+
+/// Mutex-cached provider client keyed by the currently active account id.
+pub struct AccountClientCache<Id, C> {
+    inner: Mutex<Option<(Id, C)>>,
+}
+
+impl<Id, C> Default for AccountClientCache<Id, C> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<Id, C> AccountClientCache<Id, C> {
+    pub const fn new() -> Self {
+        Self {
+            inner: Mutex::new(None),
+        }
+    }
+
+    pub fn clear(&self) {
+        self.inner.lock().expect("not poisoned").take();
+    }
+}
+
+impl<Id: PartialEq, C: Clone> AccountClientCache<Id, C> {
+    /// Returns the cached client when it matches `account`, or builds and
+    /// caches a new one outside the mutex.
+    pub fn get_or_try_init(
+        &self,
+        account: Id,
+        build: impl FnOnce(&Id) -> Option<C>,
+    ) -> Option<C> {
+        if let Some((id, client)) =
+            self.inner.lock().expect("not poisoned").as_ref()
+            && *id == account
+        {
+            return Some(client.clone());
+        }
+        let client = build(&account)?;
+        *self.inner.lock().expect("not poisoned") =
+            Some((account, client.clone()));
+        Some(client)
+    }
+}
+
+/// Shared host state for OAuth-backed provider plugins: the provider filling
+/// `heiko.provider`, the host context, and the in-flight sign-in tracker.
+pub struct OAuthHost<P, S> {
+    pub provider: Arc<P>,
+    pub cx: HostCx,
+    pub state: OAuthSignInTracker<S>,
+}
+
+impl<P, S: Default> OAuthHost<P, S> {
+    pub fn new(provider: P, cx: &HostCx) -> Self {
+        Self {
+            provider: Arc::new(provider),
+            cx: cx.clone(),
+            state: OAuthSignInTracker::default(),
+        }
+    }
+}
+
+impl<P: Provider + 'static, S> OAuthHost<P, S> {
+    pub fn fill_provider(&self, fills: &mut Fills) {
+        fills.fill(&PROVIDER, self.provider.clone() as Arc<dyn Provider>);
+    }
+}
+
+impl<P, S> OAuthHost<P, S> {
+    pub fn set(&self, next: S) {
+        self.state.reset(next);
+        self.cx.refresh();
+    }
+
+    pub fn cancel(&self, idle: S) {
+        self.state.cancel(idle);
+        self.cx.refresh();
+    }
+
+    pub fn paste(&self, url: String) {
+        self.state.paste(url);
+    }
+
+    /// Starts an interactive browser OAuth flow: records `waiting`, opens `url`,
+    /// refreshes the UI, and spawns `run` on the host runtime. Returning `None`
+    /// from `run` treats the attempt as cancelled and leaves state untouched.
+    pub fn spawn_sign_in<Fut>(
+        &self,
+        url: String,
+        waiting: S,
+        run: impl FnOnce(oneshot::Receiver<String>, oneshot::Receiver<()>) -> Fut,
+    ) where
+        S: Send + 'static,
+        Fut: Future<Output = Option<S>> + Send + 'static,
+    {
+        let (number, pasted, cancelled) = self.state.begin(waiting);
+        self.cx.open_url(url);
+        self.cx.refresh();
+        let state = self.state.clone();
+        let cx = self.cx.clone();
+        let fut = run(pasted, cancelled);
+        self.cx.runtime.spawn(async move {
+            let Some(next) = fut.await else {
+                return;
+            };
+            if !state.finish(number, next) {
+                return;
+            }
+            cx.refresh();
+        });
+    }
+}
+
+/// Returns `config.join(subdir)` when it already exists as a directory,
+/// without creating it.
+pub async fn existing_subdir(
+    config: Option<&Path>,
+    subdir: &str,
+) -> Option<PathBuf> {
+    let dir = config?.join(subdir);
+    tokio::fs::metadata(&dir)
+        .await
+        .is_ok_and(|meta| meta.is_dir())
+        .then_some(dir)
+}
+
+/// Standard [`PluginInfo`] description for an OAuth provider plugin.
+pub fn provider_catalog_info(signed_in: bool, summary: &str) -> PluginInfo {
+    let description = if signed_in {
+        format!("{summary}.")
+    } else {
+        format!("{summary} — sign in on the Models screen.")
+    };
+    PluginInfo {
+        description,
+        group: Group::App,
+        ..Default::default()
+    }
+}
+
+/// Default timeout for background live model-catalog syncs.
+pub const MODEL_SYNC_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Spawns a background live model-catalog sync and refreshes the UI when the
+/// offered model list changes.
+pub fn spawn_model_sync(provider: Arc<dyn Provider>, cx: HostCx) {
+    let runtime = cx.runtime.clone();
+    runtime.spawn(async move {
+        if let Ok(true) = provider.sync_models(&[]).await {
+            cx.refresh();
+        }
+    });
+}
+
+/// Runs a timeout-bounded live model fetch and updates `catalog` while checking
+/// that `account_id` is still the active account when the fetch finishes.
+pub async fn sync_account_models<FetchFut, ActiveFut, E>(
+    catalog: &ModelCatalogCache,
+    provider_name: &str,
+    empty_error: &str,
+    account_id: &str,
+    fetch: FetchFut,
+    is_still_active: impl FnOnce() -> ActiveFut,
+) -> Result<bool, String>
+where
+    FetchFut: Future<Output = Result<Vec<ModelOption>, E>>,
+    ActiveFut: Future<Output = bool>,
+    E: std::fmt::Display,
+{
+    let live = tokio::time::timeout(MODEL_SYNC_TIMEOUT, fetch)
+        .await
+        .map_err(|_| format!("{provider_name} model sync timed out"))?
+        .map_err(|e| format!("{provider_name} model sync failed: {e}"))?;
+    if live.is_empty() {
+        return Err(empty_error.to_owned());
+    }
+    let still_active = is_still_active().await;
+    Ok(catalog.apply_synced(account_id, live, still_active))
 }
 
 /// When a conversation's prompt cache lapses, as the provider knows it.

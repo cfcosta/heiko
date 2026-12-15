@@ -1,10 +1,7 @@
 //! heiko-google's host half: fills `heiko.provider` with the Gemini
 //! Interactions per-user-quota client from saved Google AI Ultra sign-ins.
 
-use std::{
-    path::PathBuf,
-    sync::{Arc, Mutex},
-};
+use std::{path::PathBuf, sync::Arc};
 
 use heiko_agent::plugin::Plugin;
 use heiko_ai::{
@@ -25,22 +22,24 @@ use heiko_ai::{
     refusal::Refusal,
 };
 use heiko_ui_plugin::{
-    Group,
     HostCx,
     HostHalf,
     PluginHost,
     PluginInfo,
     RunCtx,
     provider::{
+        AccountClientCache,
         Lapse,
         ModelOption,
         OAUTH_CANCELLED,
+        OAuthHost,
         OAuthSignInTracker,
-        PROVIDER,
         Provider,
         StopAction,
         Stopped,
         StoppingRecovery,
+        existing_subdir,
+        provider_catalog_info,
         refusal_stopped,
     },
     slots::Fills,
@@ -60,27 +59,21 @@ pub struct GoogleHost;
 
 /// What the host half keeps: the provider filling `heiko.provider` and
 /// in-flight sign-in state.
-pub struct Host {
-    provider: Arc<Plan>,
-    cx: HostCx,
-    state: OAuthSignInTracker<SignIn>,
-}
+pub struct Host(OAuthHost<Plan, SignIn>);
 
 impl PluginHost for Host {
     async fn new(cx: &HostCx) -> anyhow::Result<Self> {
-        Ok(Self {
-            provider: Arc::new(Plan::new(
-                cx.config_dir().map(ToOwned::to_owned),
-            )),
-            cx: cx.clone(),
-            state: OAuthSignInTracker::default(),
-        })
+        Ok(Self(OAuthHost::new(
+            Plan::new(cx.config_dir().map(ToOwned::to_owned)),
+            cx,
+        )))
     }
 }
 
 impl Host {
     async fn auth(&self) -> Result<GoogleAuth, String> {
         let config = self
+            .0
             .provider
             .config
             .as_ref()
@@ -100,44 +93,39 @@ impl Host {
             .start_sign_in(loopback.redirect_uri(), None, force_consent)
             .await;
         let url = attempt.url().to_owned();
-        let (number, pasted, cancelled) =
-            self.state.begin(SignIn::Waiting { url: url.clone() });
-        self.cx.open_url(url);
-        self.cx.refresh();
-
-        let (state, cx, provider) =
-            (self.state.clone(), self.cx.clone(), self.provider.clone());
-        self.cx.runtime.spawn(async move {
-            let done: Result<SignedIn, String> = async {
-                let callback = tokio::select! {
-                    callback = loopback.wait(&attempt) => callback,
-                    Ok(url) = pasted => attempt.callback(&url),
-                    _ = cancelled => return Err(OAUTH_CANCELLED.to_owned()),
+        let provider = self.0.provider.clone();
+        self.0.spawn_sign_in(
+            url.clone(),
+            SignIn::Waiting { url },
+            move |pasted, cancelled| async move {
+                let done: Result<SignedIn, String> = async {
+                    let callback = tokio::select! {
+                        callback = loopback.wait(&attempt) => callback,
+                        Ok(url) = pasted => attempt.callback(&url),
+                        _ = cancelled => return Err(OAUTH_CANCELLED.to_owned()),
+                    };
+                    let callback = callback.map_err(|e| e.to_string())?;
+                    auth.finish_sign_in(&attempt, &callback)
+                        .await
+                        .map_err(|e| e.to_string())
+                }
+                .await;
+                let next = match done {
+                    Err(error) if error == OAUTH_CANCELLED => return None,
+                    Err(error) => SignIn::Failed { error },
+                    Ok(signed_in) => SignIn::Connected {
+                        account: signed_in.label,
+                    },
                 };
-                let callback = callback.map_err(|e| e.to_string())?;
-                auth.finish_sign_in(&attempt, &callback)
-                    .await
-                    .map_err(|e| e.to_string())
-            }
-            .await;
-            let next = match done {
-                Err(error) if error == OAUTH_CANCELLED => return,
-                Err(error) => SignIn::Failed { error },
-                Ok(signed_in) => SignIn::Connected {
-                    account: signed_in.label,
-                },
-            };
-            provider.clear_client();
-            if !state.finish(number, next) {
-                return;
-            }
-            cx.refresh();
-        });
+                provider.client.clear();
+                Some(next)
+            },
+        );
         Ok(())
     }
 
     async fn sign_out(&self) -> Result<(), String> {
-        let Some(store) = self.provider.saved().await else {
+        let Some(store) = self.0.provider.saved().await else {
             return Ok(());
         };
         let Some(account) = store.active_async().await.ok().flatten() else {
@@ -148,7 +136,7 @@ impl Host {
         let auth = GoogleAuth::new(store, client);
         let revocation =
             auth.sign_out(&account).await.map_err(|e| e.to_string())?;
-        self.provider.clear_client();
+        self.0.provider.client.clear();
         let next = match revocation {
             Revocation::Revoked => SignIn::None,
             Revocation::Unconfirmed { .. } => SignIn::Failed {
@@ -158,14 +146,16 @@ impl Host {
                 ),
             },
         };
-        self.state.reset(next);
-        self.cx.refresh();
+        self.0.set(next);
         Ok(())
     }
 
     async fn switch(&self, account: &str) -> Result<(), String> {
-        self.provider.switch_account(&self.state, account).await?;
-        self.cx.refresh();
+        self.0
+            .provider
+            .switch_account(&self.0.state, account)
+            .await?;
+        self.0.cx.refresh();
         Ok(())
     }
 }
@@ -184,7 +174,7 @@ impl HostHalf for GoogleHost {
     }
 
     fn fill(&self, host: &Host, fills: &mut Fills) {
-        fills.fill(&PROVIDER, host.provider.clone() as Arc<dyn Provider>);
+        host.0.fill_provider(fills);
     }
 
     async fn catalog(
@@ -193,22 +183,14 @@ impl HostHalf for GoogleHost {
         _cx: &HostCx,
         _settings: &(),
     ) -> PluginInfo {
-        let signed_in = host.provider.account().is_some();
-        PluginInfo {
-            description: if signed_in {
-                "Runs agents using your Google AI Ultra plan.".into()
-            } else {
-                "Runs agents using your Google AI Ultra plan — sign in on the \
-                 Models screen."
-                    .into()
-            },
-            group: Group::App,
-            ..Default::default()
-        }
+        provider_catalog_info(
+            host.0.provider.account().is_some(),
+            "Runs agents using your Google AI Ultra plan",
+        )
     }
 
     async fn data(&self, host: &Host, _cx: &HostCx) -> Data {
-        let (sign_in, accounts) = host.provider.snapshot(&host.state).await;
+        let (sign_in, accounts) = host.0.provider.snapshot(&host.0.state).await;
         Data {
             sign_in,
             accounts,
@@ -222,31 +204,22 @@ impl HostHalf for GoogleHost {
         action: Value,
         _cx: &HostCx,
     ) -> anyhow::Result<Option<Value>> {
-        let act: Act = serde_json::from_value(action)?;
-        match act {
+        match serde_json::from_value::<Act>(action)? {
             Act::SignIn { force_consent } => {
                 if let Err(error) = host.sign_in(force_consent).await {
-                    host.state.reset(SignIn::Failed { error });
-                    host.cx.refresh();
+                    host.0.set(SignIn::Failed { error });
                 }
             }
-            Act::Callback { url } => {
-                host.state.paste(url);
-            }
-            Act::Cancel => {
-                host.state.cancel(SignIn::None);
-                host.cx.refresh();
-            }
+            Act::Callback { url } => host.0.paste(url),
+            Act::Cancel => host.0.cancel(SignIn::None),
             Act::Switch { account } => {
                 if let Err(error) = host.switch(&account).await {
-                    host.state.reset(SignIn::Failed { error });
-                    host.cx.refresh();
+                    host.0.set(SignIn::Failed { error });
                 }
             }
             Act::SignOut => {
                 if let Err(error) = host.sign_out().await {
-                    host.state.reset(SignIn::Failed { error });
-                    host.cx.refresh();
+                    host.0.set(SignIn::Failed { error });
                 }
             }
         }
@@ -256,14 +229,14 @@ impl HostHalf for GoogleHost {
 
 struct Plan {
     config: Option<PathBuf>,
-    client: Mutex<Option<(AccountId, Google)>>,
+    client: AccountClientCache<AccountId, Google>,
 }
 
 impl Plan {
     fn new(config: Option<PathBuf>) -> Self {
         Self {
             config,
-            client: Mutex::new(None),
+            client: AccountClientCache::new(),
         }
     }
 
@@ -271,16 +244,10 @@ impl Plan {
         plan_account(self.config.as_deref()?)
     }
 
-    fn clear_client(&self) {
-        self.client.lock().expect("not poisoned").take();
-    }
-
     async fn saved(&self) -> Option<Store> {
-        let dir = self.config.as_ref()?.join("google");
-        tokio::fs::metadata(&dir)
+        existing_subdir(self.config.as_deref(), "google")
             .await
-            .is_ok_and(|meta| meta.is_dir())
-            .then(|| Store::at(dir))
+            .map(Store::at)
     }
 
     async fn accounts(&self) -> Vec<Account> {
@@ -338,26 +305,18 @@ impl Plan {
             .set_active_async(&id)
             .await
             .map_err(|e| e.to_string())?;
-        self.clear_client();
+        self.client.clear();
         tracker.reset(SignIn::None);
         Ok(())
     }
 
     fn client(&self) -> Option<Google> {
         let account = self.account()?;
-        if let Some((id, client)) =
-            self.client.lock().expect("not poisoned").as_ref()
-            && *id == account
-        {
-            return Some(client.clone());
-        }
-        let oauth = OAuthClientConfig::from_env().ok()?;
-        let store = Store::at(self.config.as_ref()?.join("google"));
-        let client =
-            Google::new(GoogleAuth::new(store, oauth), account.clone());
-        *self.client.lock().expect("not poisoned") =
-            Some((account, client.clone()));
-        Some(client)
+        self.client.get_or_try_init(account, |account| {
+            let oauth = OAuthClientConfig::from_env().ok()?;
+            let store = Store::at(self.config.as_ref()?.join("google"));
+            Some(Google::new(GoogleAuth::new(store, oauth), account.clone()))
+        })
     }
 }
 
