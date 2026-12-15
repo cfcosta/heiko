@@ -11,6 +11,7 @@ use crate::RuneShellState;
 mod issues;
 mod models;
 pub(super) mod review;
+mod setup;
 mod workspace;
 
 /// Captures the shared direct-bridge state map exposed to Luau as `window.state`.
@@ -49,5 +50,6 @@ pub(super) fn capture(
     review::insert(&mut map, state);
     models::populate(&mut map, state, navigation);
     issues::insert(state, &mut map);
+    setup::populate(state, navigation, &mut map);
     map
 }

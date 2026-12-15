@@ -134,14 +134,7 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 		return require("plugin-details").render(window.plugin_details, window, navigation, children)
 	end
 	if window.settings then
-		local settings = window.settings
-		local slot = settings.slot
-		local content = if slot then children[slot] else nil
-		content = content or heiko.ui.text(settings.message or "This settings page is unavailable.")
-		if settings.framed then
-			return heiko.ui.with_header(heiko.ui.style(heiko.ui.text(settings.title), {text = "heading"}), content)
-		end
-		return content
+		return require("settings").render(window, children)
 	end
 	if window.new_run then
 		return require("new-run").render(window.new_run, window, navigation, children)
@@ -180,7 +173,7 @@ end
 
 function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body: heiko.Piece, children: heiko.RootChildren): heiko.Piece | heiko.WindowLayout
 	if window.pair_flow then
-		return require("pair-flow").render(window.pair_flow, navigation, children)
+		return require("pair-flow").render(window.pair_flow, navigation, children, window)
 	end
 	local adding = window.repository_add
 	if adding and adding.clones then

@@ -47,7 +47,7 @@ pub(crate) enum Flow {
 }
 
 impl Flow {
-    fn status(&self) -> Option<Status> {
+    pub(super) fn status(&self) -> Option<Status> {
         match self {
             Self::Idle => None,
             Self::Choosing(_) => Some(Status::Choosing),

@@ -2113,10 +2113,17 @@ impl Live {
                 .mounts
                 .native
                 .contains_any(&frame, &[pair_flow::CONTROLS])
-            && !frame
-                .targets
-                .values()
-                .any(|effect| matches!(effect, Effect::PairFlow(_)))
+            && !frame.targets.values().any(|effect| {
+                matches!(effect, Effect::PairFlow(_))
+                    || matches!(
+                        effect,
+                        Effect::Dispatch(value)
+                            if value
+                                .get("kind")
+                                .and_then(serde_json::Value::as_str)
+                                .is_some_and(|k| k.starts_with("pair_flow_"))
+                    )
+            })
         {
             return Err(format!(
                 "{} · setup, pairing, models, and repository routes cannot fall back to the legacy body",
@@ -3311,6 +3318,11 @@ impl Live {
                         binding.action,
                         heiko_ui_client::setup_ready::Action::Start {}
                     )
+            ) || matches!(
+                effect,
+                Effect::Dispatch(value)
+                    if value.get("kind").and_then(serde_json::Value::as_str)
+                        == Some("setup_ready_start")
             )
         });
     }

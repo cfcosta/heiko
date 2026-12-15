@@ -101,7 +101,19 @@ impl Operations {
             .map(|op| &op.state)
     }
 
-    fn pending(&self, catalog: &Catalog, repo: &Repo) -> Option<&'static str> {
+    pub(super) fn picker(&self) -> Option<&(RepoId, ProjectId)> {
+        self.picker.as_ref()
+    }
+
+    pub(super) fn set_picker(&mut self, picker: Option<(RepoId, ProjectId)>) {
+        self.picker = picker;
+    }
+
+    pub(super) fn pending(
+        &self,
+        catalog: &Catalog,
+        repo: &Repo,
+    ) -> Option<&'static str> {
         let local = match self.state_for(repo) {
             Some(OperationState::Pending(label)) => Some(*label),
             _ => None,
@@ -112,7 +124,7 @@ impl Operations {
         })
     }
 
-    fn error(&self, repo: &Repo) -> Option<String> {
+    pub(super) fn error(&self, repo: &Repo) -> Option<String> {
         match self.state_for(repo) {
             Some(OperationState::Failed(error)) => Some(error.clone()),
             _ => None,
@@ -316,7 +328,7 @@ pub(super) fn apply(
 }
 
 impl Operations {
-    fn begin(
+    pub(super) fn begin(
         &mut self,
         repository: RepoId,
         owner: ProjectId,

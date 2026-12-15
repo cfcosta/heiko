@@ -10,6 +10,7 @@ use crate::RuneShellState;
 mod issues;
 mod models;
 mod review;
+mod setup;
 mod workspace;
 
 /// Tagged dispatch events sent directly from Luau UI controls.
@@ -41,6 +42,9 @@ pub(super) fn apply(
         return;
     }
     if issues::try_apply(state, tx.as_deref_mut(), &value) {
+        return;
+    }
+    if setup::try_apply(state, tx.as_deref_mut(), &value) {
         return;
     }
     let Ok(event) = serde_json::from_value::<UiDispatchEvent>(value) else {

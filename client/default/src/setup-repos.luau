@@ -3,7 +3,11 @@ local ui = heiko.ui
 local kit = require("ui-kit")
 local KEY = "setup-repositories"
 
-local function render(repos: heiko.SetupRepositories, viewport: heiko.VirtualViewport?, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+local function dispatch(payload: { [string]: any }): heiko.Action
+	return payload :: any
+end
+
+local function render(repos: any, viewport: heiko.VirtualViewport?, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local header: { heiko.Piece } = { kit.heading(repos.title) }
 	local name = children["native/setup-project-name"]
 	if repos.show_project_name and name then
@@ -19,10 +23,10 @@ local function render(repos: heiko.SetupRepositories, viewport: heiko.VirtualVie
 		table.insert(header, ui.text("Loading repositories from GitHub"))
 	elseif state.kind == "failed" then
 		table.insert(header, ui.style(ui.text("Could not load repositories: " .. state.message), { tone = "bad" }))
-		table.insert(header, ui.button("Try again", nav.setup_repos({ kind = "retry" }), "retry"))
+		table.insert(header, ui.button("Try again", dispatch({ kind = "setup_repos_retry" }), "retry"))
 	elseif state.kind == "empty" then
 		table.insert(header, ui.text("No repositories found."))
-		table.insert(header, ui.button("Try again", nav.setup_repos({ kind = "retry" }), "retry"))
+		table.insert(header, ui.button("Try again", dispatch({ kind = "setup_repos_retry" }), "retry"))
 	end
 	local list = kit.virtual_list({
 		key = KEY,
@@ -31,14 +35,21 @@ local function render(repos: heiko.SetupRepositories, viewport: heiko.VirtualVie
 		row_height = 72,
 		start = repos.start,
 		rows = repos.rows,
-		anchor_index = repos.anchor_index,
+		locate = function(anchor: string): number?
+			for i, entry in repos.rows do
+				if entry.id == anchor then
+					return repos.start + i - 1
+				end
+			end
+			return nil
+		end,
 		viewport = viewport,
-		render_row = function(entry)
+		render_row = function(entry: any)
 			local items: { heiko.Piece } = {
-				ui.style(ui.button(entry.name, nav.setup_repos({ kind = "toggle", row = entry.id }), "pick"), { selected = entry.selected }),
+				ui.style(ui.button(entry.name, dispatch({ kind = "setup_repos_toggle", row = entry.id }), "pick"), { selected = entry.selected }),
 			}
 			local details = if entry.available then entry.description else "Unavailable · previously selected"
-			if entry.available and entry.branch ~= "" then
+			if entry.available and type(entry.branch) == "string" and #entry.branch > 0 then
 				details = if details ~= "" then details .. " · " .. entry.branch else entry.branch
 			end
 			if details ~= "" then
@@ -48,17 +59,18 @@ local function render(repos: heiko.SetupRepositories, viewport: heiko.VirtualVie
 		end,
 	})
 	local footer: { heiko.Piece } = {}
-	if repos.more then
-		table.insert(footer, ui.button(repos.more, nav.setup_repos({ kind = "more" }), "more"))
+	local more_label = kit.non_empty(repos.more)
+	if more_label then
+		table.insert(footer, ui.button(more_label, dispatch({ kind = "setup_repos_more" }), "more"))
 	end
-	table.insert(footer, ui.style(ui.button(repos.submit, nav.setup_repos({ kind = "submit" }), "clone"), { disabled = not repos.can_submit }))
+	table.insert(footer, ui.style(ui.button(repos.submit, dispatch({ kind = "setup_repos_submit" }), "clone"), { disabled = not repos.can_submit }))
 	if not repos.can_submit and repos.unavailable_selected > 0 then
 		table.insert(header, kit.caption("Review unavailable selections before cloning."))
 	elseif not repos.can_submit and repos.show_project_name then
 		table.insert(header, kit.caption("Enter a project name to continue."))
 	end
 	if repos.can_skip then
-		table.insert(footer, ui.button("Skip for now", nav.setup_repos({ kind = "skip" }), "skip"))
+		table.insert(footer, ui.button("Skip for now", dispatch({ kind = "setup_repos_skip" }), "skip"))
 	end
 	return ui.with_header(kit.stack(header, "small"), ui.with_footer(list, kit.row(footer, "small")))
 end
