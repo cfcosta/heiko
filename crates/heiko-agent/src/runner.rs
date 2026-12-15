@@ -110,6 +110,9 @@ use crate::{
 };
 
 mod batch;
+pub(crate) use batch::is_nested_in;
+#[cfg(test)]
+pub(crate) use batch::nested_id;
 pub mod driver;
 pub(crate) mod respond;
 

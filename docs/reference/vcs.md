@@ -1471,7 +1471,8 @@ effort the model does not take.
 2. The sub-agent starts through `Agent::as_tool(…).forking().spawn(…)`:
    a `Subagent` run of the caller with a `fork_seq`, with its own events
    and its own cancel token. It is asked on the caller's transcript, the
-   turn that made the call with an output for each call in it, and then
+   turn that made the call with an output for each call in it (its own,
+   or the script's that made it, says that it is the sub-agent), and then
    its task. With `fresh: true` it starts without `forking()`: its first
    message is its task alone, so a reviewer or a judge does not carry
    the caller's leanings. It commits its work on its own stack, under its own

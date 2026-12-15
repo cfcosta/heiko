@@ -251,6 +251,13 @@ pub(crate) fn nested_id(parent: &str, n: u32) -> String {
     format!("{parent}/{n}")
 }
 
+/// Whether the call `id` was made by the call `ancestor`, or by one it
+/// made.
+pub(crate) fn is_nested_in(id: &str, ancestor: &str) -> bool {
+    id.strip_prefix(ancestor)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
 /// A running tool call.
 pub(super) type ToolFuture =
     std::pin::Pin<Box<dyn std::future::Future<Output = Finished> + Send>>;

@@ -47,7 +47,15 @@ use crate::{
     limits::Limits,
     plugin::{FinishedRun, Plugin, RunPlan, RunShared},
     record::{Ending, RunRecord},
-    runner::{ActivePlugin, Clock, LoopTool, Runner, Toolbox, system_clock},
+    runner::{
+        ActivePlugin,
+        Clock,
+        LoopTool,
+        Runner,
+        Toolbox,
+        is_nested_in,
+        system_clock,
+    },
     schema::to_strict,
     tool::{AgentTool, RunId, ToolCtx, ToolError, ToolOutput, ToolSource},
     validation::ArgumentSchema,
@@ -1520,7 +1528,8 @@ fn first_message(
 /// What a forking sub-agent stores before its input: its caller's turn,
 /// which the caller stores only once its tools are done, and an output
 /// for each of that turn's calls, so the sub-agent sees the whole batch
-/// and knows its own part in it. `tool` is the sub-agent's tool name:
+/// and knows its own part in it. `call` is one of them, or a call one of
+/// them made, as a script does. `tool` is the sub-agent's tool name:
 /// calls to it are its siblings.
 fn fork_prelude(
     turn: &AssistantMessage,
@@ -1533,6 +1542,9 @@ fn fork_prelude(
                 "You are the sub-agent running this call. Your task \
                  follows: do that task alone, then answer with what you \
                  did."
+            } else if is_nested_in(call, &each.id) {
+                "You are a sub-agent this call started. Your task follows: \
+                 do that task alone, then answer with what you did."
             } else if each.name == tool {
                 "Another sub-agent runs this call."
             } else {
@@ -1765,6 +1777,87 @@ mod tests {
             kept
         };
         assert_eq!(format_name(&name), expected, "{name:?}");
+    }
+
+    /// A caller's turn with one call for each `(id, tool)`.
+    fn calling(calls: &[(String, &str)]) -> AssistantMessage {
+        AssistantMessage {
+            content: calls
+                .iter()
+                .map(|(id, name)| {
+                    AssistantBlock::ToolCall(heiko_ai::message::ToolCall {
+                        id: id.clone(),
+                        name: (*name).to_owned(),
+                        arguments: Default::default(),
+                        arguments_error: None,
+                    })
+                })
+                .collect(),
+            model: "m".into(),
+            response_id: None,
+            usage: Usage::default(),
+            stop_reason: heiko_ai::message::StopReason::ToolUse,
+            error_message: None,
+            timestamp: 0,
+        }
+    }
+
+    /// What a sub-agent started by `call` reads as each call's output.
+    fn told(turn: &AssistantMessage, call: &str) -> Vec<String> {
+        fork_prelude(turn, call, "spawn")[1..]
+            .iter()
+            .map(|message| match message {
+                Message::ToolResult(result) => {
+                    heiko_ai::message::text_of(&result.content)
+                }
+                other => panic!("an output: {other:?}"),
+            })
+            .collect()
+    }
+
+    /// A script's `spawn` has an id of its own, which is no call of the
+    /// turn. Its sub-agent was told that no output was available, and
+    /// never that it was the sub-agent.
+    #[test]
+    fn a_sub_agent_a_script_starts_is_told_it_is_one() {
+        let turn = calling(&[
+            ("call_1".into(), "codemode"),
+            ("call_10".into(), "codemode"),
+        ]);
+        assert_eq!(
+            told(&turn, "call_1/0"),
+            [
+                "You are a sub-agent this call started. Your task follows: \
+                 do that task alone, then answer with what you did.",
+                "This call's result is not available to you.",
+            ]
+        );
+    }
+
+    /// Whichever call of a turn starts a sub-agent, itself or through
+    /// calls nested in it, that one call's output says so and no other's.
+    #[hegel::test(test_cases = 200)]
+    fn one_call_tells_a_sub_agent_that_it_is_its_own(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        let tools: Vec<&str> = tc.draw(
+            gs::vecs(gs::sampled_from(vec!["spawn", "codemode", "read"]))
+                .min_size(1)
+                .max_size(12),
+        );
+        let calls: Vec<(String, &str)> = tools
+            .iter()
+            .enumerate()
+            .map(|(n, tool)| (format!("call_{n}"), *tool))
+            .collect();
+        let own = tc.draw(gs::integers::<usize>().max_value(calls.len() - 1));
+        let path: Vec<u32> =
+            tc.draw(gs::vecs(gs::integers::<u32>().max_value(20)).max_size(3));
+        let call = path.iter().fold(calls[own].0.clone(), |id, n| {
+            crate::runner::nested_id(&id, *n)
+        });
+        for (n, text) in told(&calling(&calls), &call).iter().enumerate() {
+            assert_eq!(text.starts_with("You are "), n == own, "{n}: {text}");
+        }
     }
 
     /// Only another model's reasoning goes: this model's messages, and
