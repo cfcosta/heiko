@@ -199,6 +199,30 @@ impl ContextMirror {
         Ok(())
     }
 
+    /// Why the edit on disk would be rejected by
+    /// [`Self::sync_if_modified`], without touching the file. `None` when
+    /// the file is unchanged or its edit is valid.
+    ///
+    /// The runner asks before it stores the turn, so the turn's last tool
+    /// result can tell the model its edit did not apply.
+    pub async fn pending_rejection(
+        &self,
+        base_transcript: &[Message],
+        trailing_turn: &[Message],
+    ) -> Option<MirrorError> {
+        let expected = self.last_written.as_deref()?;
+        match tokio::fs::read_to_string(&self.path).await {
+            Ok(disk) if disk == expected => None,
+            Ok(disk) => {
+                apply_mirror_edit(base_transcript, &disk, trailing_turn).err()
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                Some(MirrorError::EmptyTranscript)
+            }
+            Err(err) => Some(MirrorError::Io(err.to_string())),
+        }
+    }
+
     /// Checks whether `.heiko/context.md` was modified during the turn.
     ///
     /// `base_transcript` is the transcript snapshot mirrored before the turn

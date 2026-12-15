@@ -181,8 +181,16 @@ fn malformed_mirror_edit_rolls_back_cleanly_and_emits_diagnostic() {
         assert_eq!(errors.len(), 1);
         assert!(errors[0].contains("rolled back"), "{}", errors[0]);
 
-        // Turn 2 still saw the uncorrupted original user request.
+        // Turn 2 still saw the uncorrupted original user request, and was
+        // told that the edit did not apply.
         let requests = llm.requests();
+        let Some(Message::ToolResult(result)) = requests[1].transcript.last()
+        else {
+            panic!("expected the edit's tool result last");
+        };
+        let meter = result.meter.as_deref().unwrap_or_default();
+        assert!(meter.contains("context edit rejected"), "{meter}");
+        assert!(meter.contains("invalid role `system`"), "{meter}");
         match &requests[1].transcript[0] {
             Message::User(u) => {
                 assert_eq!(u.content.text(), "original user request")
@@ -254,7 +262,7 @@ fn model_edit_archives_pre_edit_turns_into_artifacts_and_persists_grant() {
             })
             .turn(|t| t.text("done after archive"));
 
-        let agent = Agent::new(llm)
+        let agent = Agent::new(llm.clone())
             .context_mirror_dir(work_dir.path())
             .symbolic_io(heiko_agent::symbolic_io::SymbolicIoConfig::new(
                 art_store.clone(),
@@ -309,6 +317,18 @@ fn model_edit_archives_pre_edit_turns_into_artifacts_and_persists_grant() {
             has_handle_in_details,
             "expected archive_handle in Entry::Context details"
         );
+
+        // The model is told where they went, before the turn that edited.
+        let requests = llm.requests();
+        let [task, notice, rest @ ..] = &requests[1].transcript[..] else {
+            panic!("short transcript: {:?}", requests[1].transcript);
+        };
+        assert_eq!(user_text(task), "condensed task");
+        assert!(user_text(notice).contains(&handle.handle), "{notice:?}");
+        assert!(matches!(
+            rest,
+            [Message::Assistant(_), Message::ToolResult(_)]
+        ));
     });
 }
 

@@ -235,9 +235,40 @@ impl Runner {
         }
     }
 
+    /// Tells the model, on the turn's last tool result, that its edit of
+    /// `.heiko/context.md` is malformed and will not apply. It would
+    /// otherwise go on as if it had freed the space.
+    pub(super) async fn tell_rejected_edit(
+        &mut self,
+        transcript: &[Message],
+        new: &mut [Message],
+    ) {
+        let Some(mirror) = &self.context_mirror else {
+            return;
+        };
+        if !matches!(new.last(), Some(Message::ToolResult(_))) {
+            return;
+        }
+        let Some(error) = mirror.pending_rejection(transcript, new).await
+        else {
+            return;
+        };
+        let notice = format!(
+            "[context edit rejected: {error}. Nothing was changed and \
+             .heiko/context.md was restored; read it again before editing.]"
+        );
+        if let Some(Message::ToolResult(last)) = new.last_mut() {
+            last.meter = Some(match last.meter.take() {
+                Some(meter) => format!("{meter}\n{notice}"),
+                None => notice,
+            });
+        }
+    }
+
     /// Checks whether `.heiko/context.md` was modified by the model during
     /// the turn. Valid edits are synced into `transcript` via `apply_rewrite`
-    /// with `Trigger::Model`; malformed edits are rolled back on disk and
+    /// with `Trigger::Model`, with a notice naming the artifact that holds
+    /// the turns it dropped; malformed edits are rolled back on disk and
     /// reported as a `PluginError`.
     pub(super) async fn sync_context_mirror(
         &mut self,
@@ -272,6 +303,16 @@ impl Runner {
                         .await
                         {
                             Ok(handle) => {
+                                // Before the turn that made the edit, so
+                                // what the person said last stays last.
+                                let at = sync.rewrite.messages.len()
+                                    - (transcript.len() - split);
+                                let notice = self.user(format!(
+                                    "[Context edited: what you dropped or \
+                                     changed is archived as {}]",
+                                    handle.handle,
+                                ));
+                                sync.rewrite.messages.insert(at, notice);
                                 if let Some(obj) =
                                     sync.rewrite.details.as_object_mut()
                                 {

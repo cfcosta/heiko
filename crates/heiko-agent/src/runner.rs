@@ -478,6 +478,7 @@ impl Runner {
                 prefix_invalidated,
             );
         }
+        self.tell_rejected_edit(transcript, &mut new).await;
         if symbolic_handles.is_empty() {
             self.persist_turn(&new, &paid).await?;
         } else {
