@@ -14,7 +14,6 @@ use heiko_ui_state::{
     models::{Effort, Speed},
     plugins::registry,
     route::Route,
-    ship::offers_review,
     view::Item,
 };
 use rune::Tx;
@@ -232,7 +231,10 @@ pub(super) fn try_apply(
                 };
                 let run = ws.selected_client_run().run()?;
                 let pr = ws.synced.pull_requests.get(&run.id);
-                offers_review(run, pr).then(|| run.id.clone())
+                crate::shell::luau_root::ui_state::review::offers_review(
+                    run, pr,
+                )
+                .then(|| run.id.clone())
             });
             if let Some(run_id) = review_run {
                 state.navigate_workspace(Route::PullRequest(run_id));

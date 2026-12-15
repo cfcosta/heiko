@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 use heiko_ui_state::{
     launch::LaunchState,
     route::Route,
-    ship::{offers_review, review_ship},
     view::{Item, Origin},
 };
 use serde_json::{Map, Value, json};
@@ -169,28 +168,11 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<Value> {
             Origin::Root | Origin::SubAgent { .. } => None,
         };
         let pr = workspace.synced.pull_requests.get(&run.id);
-        let review = offers_review(run, pr).then(|| {
-            let ship = review_ship(Some(run), pr, workspace.ship.get(&run.id));
-            let unpushed: u32 = pr
-                .map(|pr| {
-                    if !pr.is_open() {
-                        pr.commits.len()
-                            + pr.siblings
-                                .iter()
-                                .map(|sib| sib.commits.len())
-                                .sum::<usize>()
-                    } else {
-                        ship.behind.len()
-                    }
-                })
-                .unwrap_or(0)
-                .try_into()
-                .unwrap_or(u32::MAX);
-            json!({
-                "stage": ship.stage.label(),
-                "unpushed": unpushed,
-            })
-        });
+        let review = crate::shell::luau_root::ui_state::review::review_chrome(
+            run,
+            pr,
+            state.ship_requests.get(&run.id),
+        );
         let alert = state
             .run_alert
             .as_ref()

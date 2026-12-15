@@ -1,11 +1,7 @@
 //! Direct dispatch handlers for Review & ship and Compare forks.
 
 use heiko_agent::tool::RunId;
-use heiko_ui_state::{
-    route::Route,
-    ship::{Pending, ShipIntent, Stage},
-    workspace::WorkspaceEvent,
-};
+use heiko_ui_state::{route::Route, workspace::WorkspaceEvent};
 use rune::Tx;
 use serde::Deserialize;
 use serde_json::Value;
@@ -13,12 +9,14 @@ use serde_json::Value;
 use crate::{
     shell::luau_root::ui_state::review::{
         MAX_REPOS,
+        can_write_review,
         collect_pr_repos,
         evaluate_review_merge,
         evaluate_review_open,
         is_safe_external_url,
+        pull_request_text,
     },
-    state::{DesktopAction, RuneShellState},
+    state::{DesktopAction, RuneShellState, ShipPending},
 };
 
 #[derive(Debug, Deserialize)]
@@ -163,27 +161,25 @@ pub(super) fn try_apply(
                 if run_id.0.as_ref() != run {
                     return None;
                 }
-                let ship = ws.review_ship(run_id);
-                let pending_write = matches!(
-                    ws.ship.get(run_id).and_then(|flow| flow.pending),
-                    Some(Pending::Writing)
-                );
-                let can_write = ship.actions.contains(&ShipIntent::Write)
-                    && ship.stage != Stage::Writing
-                    && !pending_write;
-                can_write.then(|| run_id.clone())
+                can_write_review(ws, run_id, state.ship_requests.get(run_id))
+                    .then(|| run_id.clone())
             });
             if let Some(run_id) = admitted_run {
-                state.update_workspace(|ws| {
-                    ((), ws.ship(&run_id, ShipIntent::Write))
-                });
+                let flow =
+                    state.ship_requests.entry(run_id.clone()).or_default();
+                flow.pending = Some(ShipPending::Writing);
+                flow.error = None;
+                flow.edits.clear();
+                state
+                    .pending_workspace_events
+                    .push(WorkspaceEvent::PreparePullRequest { run: run_id });
             }
         }
         ReviewDispatchEvent::ReviewOpen {
             run,
             proposal_version,
         } => {
-            let admitted_run = state.with_workspace(|ws| {
+            let admitted = state.with_workspace(|ws| {
                 let Route::PullRequest(run_id) = ws.route() else {
                     return None;
                 };
@@ -191,14 +187,48 @@ pub(super) fn try_apply(
                     return None;
                 }
                 let (_, host_allows_open, live_proposal_version) =
-                    evaluate_review_open(ws, run_id);
-                (host_allows_open && live_proposal_version == proposal_version)
-                    .then(|| run_id.clone())
+                    evaluate_review_open(ws, &state.ship_requests, run_id);
+                if !host_allows_open
+                    || live_proposal_version != proposal_version
+                {
+                    return None;
+                }
+                let pr = ws.synced.pull_requests.get(run_id)?;
+                let (title, body) = pull_request_text(
+                    ws,
+                    &state.ship_requests,
+                    run_id,
+                    &pr.repo,
+                )
+                .unwrap_or_default();
+                let sibling_edits = state
+                    .ship_requests
+                    .get(run_id)
+                    .map_or_else(Vec::new, |flow| {
+                        flow.edits
+                            .iter()
+                            .filter(|e| e.repo != pr.repo)
+                            .cloned()
+                            .collect()
+                    });
+                Some((
+                    run_id.clone(),
+                    WorkspaceEvent::CreatePullRequest {
+                        run: run_id.clone(),
+                        title,
+                        body,
+                        draft: pr.draft,
+                        keep_pushing: pr.keep_pushing,
+                        reviewers: Vec::new(),
+                        sibling_edits,
+                    },
+                ))
             });
-            if let Some(run_id) = admitted_run {
-                state.update_workspace(|ws| {
-                    ((), ws.ship(&run_id, ShipIntent::Open))
-                });
+            if let Some((run_id, event)) = admitted {
+                let flow = state.ship_requests.entry(run_id).or_default();
+                flow.pending = Some(ShipPending::Opening);
+                flow.error = None;
+                state.pending_workspace_events.push(event);
             }
         }
         ReviewDispatchEvent::ReviewMerge {
@@ -213,14 +243,22 @@ pub(super) fn try_apply(
                     return None;
                 }
                 let (_, host_allows_merge, live_revisions_digest) =
-                    evaluate_review_merge(ws, run_id);
+                    evaluate_review_merge(
+                        ws,
+                        state.ship_requests.get(run_id),
+                        run_id,
+                    );
                 (host_allows_merge && live_revisions_digest == revisions_digest)
                     .then(|| run_id.clone())
             });
             if let Some(run_id) = admitted_run {
-                state.update_workspace(|ws| {
-                    ((), ws.ship(&run_id, ShipIntent::Merge))
-                });
+                let flow =
+                    state.ship_requests.entry(run_id.clone()).or_default();
+                flow.pending = Some(ShipPending::Merging);
+                flow.error = None;
+                state
+                    .pending_workspace_events
+                    .push(WorkspaceEvent::MergePullRequest { run: run_id });
             }
         }
         ReviewDispatchEvent::CompareKeepMain { main_id, fork_id } => {

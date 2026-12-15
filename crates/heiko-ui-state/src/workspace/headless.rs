@@ -54,7 +54,6 @@ use crate::{
     },
     route::{Route, Tab},
     setup::{CloneState, RepoClone, Setup, SetupStep, SetupUpdate, Stage},
-    ship::{ReviewShip, ShipFlows, ShipIntent, review_ship},
     update::HostUpdate,
     view::RunView,
 };
@@ -618,9 +617,6 @@ pub struct HeadlessWorkspace {
     pub switcher_open: bool,
     /// Per-project local UI view state for the Workspace screen (ADR 0078).
     pub project_workspace_views: BTreeMap<ProjectId, ProjectWorkspaceViewState>,
-    /// Each run's shipping requests this device sent and has no answer
-    /// to yet, and their last error (ADR 0082).
-    pub ship: ShipFlows,
     pub fields: WorkspaceFields,
     /// The text last loaded into or read from the composer for the
     /// loaded draft key: what tells a local edit from a remote one.
@@ -696,7 +692,6 @@ impl HeadlessWorkspace {
             project: None,
             switcher_open: false,
             project_workspace_views: BTreeMap::new(),
-            ship: ShipFlows::default(),
             fields: WorkspaceFields::default(),
             composer_draft_shown: String::new(),
             composer_draft_key_loaded: None,
@@ -710,64 +705,6 @@ impl HeadlessWorkspace {
         };
         workspace.composer_draft_key_loaded = workspace.composer_draft_key();
         workspace
-    }
-
-    /// The Review & ship screen's state for `run` (ADR 0082).
-    pub fn review_ship(&self, run: &RunId) -> ReviewShip {
-        review_ship(
-            self.synced.runs.iter().find(|view| &view.id == run),
-            self.synced.pull_requests.get(run),
-            self.ship.get(run),
-        )
-    }
-
-    /// `repo`'s pull request title and description in `run`, as opening
-    /// will send them: the person's edit, else the draft (issue #104).
-    pub fn pull_request_text(
-        &self,
-        run: &RunId,
-        repo: &str,
-    ) -> Option<(String, String)> {
-        let pr = self.synced.pull_requests.get(run)?;
-        self.ship
-            .text(run, pr, repo)
-            .map(|(title, body)| (title.to_owned(), body.to_owned()))
-    }
-
-    /// Whether `run`'s draft can be edited now: while it can be opened.
-    pub fn can_edit_pull_request(&self, run: &RunId) -> bool {
-        self.review_ship(run).actions.contains(&ShipIntent::Open)
-    }
-
-    /// Edits `repo`'s pull request title and description in `run` before
-    /// it opens (issue #104).
-    pub fn edit_pull_request(
-        &mut self,
-        run: &RunId,
-        repo: &str,
-        title: String,
-        body: String,
-    ) {
-        if !self.can_edit_pull_request(run) {
-            return;
-        }
-        if let Some(pr) = self.synced.pull_requests.get(run) {
-            self.ship.edit(run, pr, repo, title, body);
-        }
-    }
-
-    /// Asks the host for `intent` on `run`, when its Review & ship
-    /// screen offers it and no request is waiting for an answer.
-    pub fn ship(
-        &mut self,
-        run: &RunId,
-        intent: ShipIntent,
-    ) -> Vec<WorkspaceEvent> {
-        let view = self.review_ship(run);
-        self.ship
-            .request(run, intent, &view, self.synced.pull_requests.get(run))
-            .into_iter()
-            .collect()
     }
 
     pub fn route(&self) -> &Route {
@@ -928,7 +865,6 @@ impl HeadlessWorkspace {
         self.open_projects.clear();
         self.project = None;
         self.project_workspace_views.clear();
-        self.ship = ShipFlows::default();
         self.fields.composer.clear();
         self.composer_draft_shown.clear();
         self.composer_draft_key_loaded = None;
@@ -1322,7 +1258,6 @@ impl HeadlessWorkspace {
         );
         let mut events: Vec<WorkspaceEvent> =
             out.close_run.into_iter().collect();
-        self.ship.observe(update);
         match update {
             HostUpdate::Setup(SetupUpdate::CloneForProject {
                 project,

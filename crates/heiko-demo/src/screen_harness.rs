@@ -1014,6 +1014,7 @@ impl RuneSession {
                     }
                     true
                 } else if let Some(host) = &self.host {
+                    self.runner.state_mut().clear_ship_requests();
                     self.runner.state_mut().update_workspace(|ws| {
                         (crate::open(screen, ws, host), Vec::new())
                     })

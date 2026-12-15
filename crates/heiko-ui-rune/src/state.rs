@@ -655,6 +655,23 @@ pub type FetchedTreeCache = Arc<
     >,
 >;
 
+/// In-flight shipping request sent to the host for one run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShipPending {
+    Writing,
+    Opening,
+    Merging,
+}
+
+/// Minimal per-run client-side shipping state: in-flight request, last error,
+/// and unsent draft title/body edits before opening.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ShipRequest {
+    pub(crate) pending: Option<ShipPending>,
+    pub(crate) error: Option<String>,
+    pub(crate) edits: Vec<heiko_ui_state::pull_request::PrDraftEdit>,
+}
+
 /// One pull request's title and description fields (issue #104).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PrInput {
@@ -733,6 +750,9 @@ pub struct RuneShellState {
     pub expanded_cards: HashSet<(String, String)>,
     /// Selected repository on the Review & ship screen (`(run_id, repo)`).
     pub(crate) review_selected_repo: Option<(heiko_agent::tool::RunId, String)>,
+    /// Per-run in-flight ship requests, last ship errors, and unsent draft edits.
+    pub(crate) ship_requests:
+        std::collections::BTreeMap<heiko_agent::tool::RunId, ShipRequest>,
     /// Pending drop-fork confirmation on Compare forks (`(main_id, fork_id)`).
     pub(crate) compare_drop_confirm:
         Option<(heiko_agent::tool::RunId, heiko_agent::tool::RunId)>,
@@ -908,6 +928,7 @@ impl RuneShellState {
             slash_dismissed: None,
             expanded_cards: HashSet::new(),
             review_selected_repo: None,
+            ship_requests: std::collections::BTreeMap::new(),
             compare_drop_confirm: None,
             pending_steers: HashMap::new(),
             next_steer_id: 1,
@@ -1466,6 +1487,7 @@ impl RuneShellState {
             }
             _ => {}
         }
+        self.observe_ship_update(update);
         self.pending_workspace_events.extend(events);
         self.sync_from_workspace();
         if let HostUpdate::ProjectCreationFinished { request, project } = update
@@ -1570,8 +1592,36 @@ impl RuneShellState {
             .pull_from_workspace(ws.fields.repo_filter.text().to_owned());
         self.setup_first_task
             .pull_from_workspace(ws.fields.first_task.text().to_owned());
+        self.ship_requests.retain(|run, flow| {
+            if let Some(pr) = ws.synced.pull_requests.get(run) {
+                if pr.is_open() {
+                    flow.edits.clear();
+                    if matches!(
+                        flow.pending,
+                        Some(ShipPending::Writing | ShipPending::Opening)
+                    ) {
+                        flow.pending = None;
+                        flow.error = None;
+                    }
+                }
+                if pr.all_merged()
+                    && matches!(flow.pending, Some(ShipPending::Merging))
+                {
+                    flow.pending = None;
+                    flow.error = None;
+                }
+            }
+            *flow != ShipRequest::default()
+        });
         self.pr_inputs.retain(|(run, repo), input| {
-            let Some((title, body)) = ws.pull_request_text(run, repo) else {
+            let Some((title, body)) =
+                crate::shell::luau_root::ui_state::review::pull_request_text(
+                    &ws,
+                    &self.ship_requests,
+                    run,
+                    repo,
+                )
+            else {
                 return false;
             };
             if input.title.text != title {
@@ -2949,9 +2999,8 @@ impl RuneShellState {
     ) -> &mut PrInput {
         let key = (run.clone(), repo.to_owned());
         if !self.pr_inputs.contains_key(&key) {
-            let (title, body) = self
-                .with_workspace(|ws| ws.pull_request_text(run, repo))
-                .unwrap_or_default();
+            let (title, body) =
+                self.pull_request_text(run, repo).unwrap_or_default();
             self.pr_inputs.insert(
                 key.clone(),
                 PrInput {
@@ -2963,7 +3012,29 @@ impl RuneShellState {
         self.pr_inputs.get_mut(&key).expect("inserted above")
     }
 
-    /// Writes `repo`'s pull request fields in `run` into the workspace,
+    /// Clears transient per-run client-side ship requests and unsent edits.
+    pub fn clear_ship_requests(&mut self) {
+        self.ship_requests.clear();
+    }
+
+    /// `repo`'s pull request title and description in `run`, as opening will
+    /// send them: the person's edit, else the drafted text.
+    pub fn pull_request_text(
+        &self,
+        run: &heiko_agent::tool::RunId,
+        repo: &str,
+    ) -> Option<(String, String)> {
+        self.with_workspace(|ws| {
+            crate::shell::luau_root::ui_state::review::pull_request_text(
+                ws,
+                &self.ship_requests,
+                run,
+                repo,
+            )
+        })
+    }
+
+    /// Writes `repo`'s pull request fields in `run` into client ship edits,
     /// which is what opening sends (issue #104).
     pub(crate) fn sync_pr_input(
         &mut self,
@@ -2972,10 +3043,124 @@ impl RuneShellState {
     ) {
         let input = self.pr_input(run, repo);
         let (title, body) = (input.title.text.clone(), input.body.text.clone());
-        self.update_workspace(|ws| {
-            ws.edit_pull_request(run, repo, title, body);
-            ((), Vec::new())
+        let drafted = self.with_workspace(|ws| {
+            let req = self.ship_requests.get(run);
+            if !crate::shell::luau_root::ui_state::review::can_edit_pull_request(
+                ws, run, req,
+            ) {
+                return None;
+            }
+            let pr = ws.synced.pull_requests.get(run)?;
+            crate::shell::luau_root::ui_state::review::drafted_text(pr, repo)
+                .map(|(t, b)| (t.to_owned(), b.to_owned()))
         });
+        let Some((d_title, d_body)) = drafted else {
+            return;
+        };
+        let changed = title != d_title || body != d_body;
+        let entry = self.ship_requests.entry(run.clone()).or_default();
+        entry.edits.retain(|e| e.repo != repo);
+        if changed {
+            entry.edits.push(heiko_ui_state::pull_request::PrDraftEdit {
+                repo: repo.to_owned(),
+                title,
+                body,
+            });
+        }
+        if *entry == ShipRequest::default() {
+            self.ship_requests.remove(run);
+        }
+    }
+
+    fn observe_ship_update(&mut self, update: &HostUpdate) {
+        use heiko_ui_state::pull_request::PrState;
+        let (run, answers, error, clear_edits): (
+            &heiko_agent::tool::RunId,
+            &[ShipPending],
+            Option<String>,
+            bool,
+        ) = match update {
+            HostUpdate::Snapshot(_) => {
+                self.ship_requests.clear();
+                return;
+            }
+            HostUpdate::PullRequest { run, pr } => {
+                let failed = match &pr.state {
+                    PrState::Failed(msg) if !pr.is_open() => Some(msg.clone()),
+                    _ => None,
+                };
+                let answers: &[ShipPending] =
+                    if pr.is_open() || failed.is_some() {
+                        &[ShipPending::Writing, ShipPending::Opening]
+                    } else {
+                        &[ShipPending::Writing]
+                    };
+                (run, answers, failed, pr.is_open())
+            }
+            HostUpdate::PullRequestState { run, state } => {
+                let failed = match state {
+                    PrState::Failed(msg) => Some(msg.clone()),
+                    _ => None,
+                };
+                (
+                    run,
+                    &[ShipPending::Writing, ShipPending::Opening],
+                    failed,
+                    state.is_open_or_done(),
+                )
+            }
+            HostUpdate::PullRequestMerged { run, .. } => (
+                run,
+                &[
+                    ShipPending::Writing,
+                    ShipPending::Opening,
+                    ShipPending::Merging,
+                ],
+                None,
+                false,
+            ),
+            HostUpdate::ShipFailed { run, error } => (
+                run,
+                &[
+                    ShipPending::Writing,
+                    ShipPending::Opening,
+                    ShipPending::Merging,
+                ],
+                Some(error.clone()),
+                false,
+            ),
+            _ => return,
+        };
+        let Some(flow) = self.ship_requests.get_mut(run) else {
+            if let Some(error) = error {
+                self.ship_requests.insert(
+                    run.clone(),
+                    ShipRequest {
+                        pending: None,
+                        error: Some(error),
+                        edits: Vec::new(),
+                    },
+                );
+            }
+            return;
+        };
+        if clear_edits {
+            flow.edits.clear();
+        }
+        match flow.pending {
+            Some(pending) if answers.contains(&pending) => {
+                flow.pending = None;
+                flow.error = error;
+            }
+            Some(_) => {}
+            None if error.is_some() => {
+                flow.error = error;
+            }
+            None => {}
+        }
+        if *flow == ShipRequest::default() {
+            self.ship_requests.remove(run);
+        }
     }
 
     /// Mirrors a live non-secret plugin input edit into `HeadlessWorkspace`'s

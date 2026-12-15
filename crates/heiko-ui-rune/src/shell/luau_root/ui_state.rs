@@ -15,7 +15,7 @@ pub(crate) mod cards;
 mod issues;
 pub(crate) mod models;
 pub(super) mod nav;
-pub(super) mod review;
+pub(crate) mod review;
 pub(crate) mod run;
 pub(crate) mod setup;
 pub(crate) mod setup_helpers;

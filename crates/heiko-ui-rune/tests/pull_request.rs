@@ -123,7 +123,7 @@ fn every_repo_shows_its_whole_draft_and_an_edit_reaches_only_its_repo() {
     type_str(&mut runner, " Screenshots.");
     let shown = runner
         .state()
-        .with_workspace(|ws| ws.pull_request_text(&run(), "org/web"))
+        .pull_request_text(&run(), "org/web")
         .expect("web draft");
     assert!(shown.1.contains("Screenshots."), "{shown:?}");
 

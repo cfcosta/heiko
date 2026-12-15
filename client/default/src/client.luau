@@ -3,11 +3,11 @@
 local heiko = require("heiko")
 local builtin_plugins = require("builtin-plugins")
 local layout = require("layout")
-local composer = require("composer")
 
 builtin_plugins.register()
 
 local function _bundle_composer_modules()
+	local _composer = require("composer")
 	local _composer_context = require("composer-context")
 	local _composer_media = require("composer-media")
 	local _composer_model = require("composer-model")
@@ -20,5 +20,4 @@ return heiko.ui.contributions({
 		id = "window",
 		render = layout.render,
 	}),
-	composer.contribution,
 })

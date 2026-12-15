@@ -124,9 +124,8 @@ fn draw_draft_field(
     field: DraftFieldKind,
     t: &Theme,
 ) -> El {
-    let (title, body) = state
-        .with_workspace(|ws| ws.pull_request_text(run, repo_id))
-        .unwrap_or_default();
+    let (title, body) =
+        state.pull_request_text(run, repo_id).unwrap_or_default();
     let key = (run.clone(), repo_id.to_owned());
     let stored = state.pr_inputs.get(&key);
     let edit = match field {

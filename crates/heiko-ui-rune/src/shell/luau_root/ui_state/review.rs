@@ -1,23 +1,16 @@
 //! Direct `window.state` projections for Review & ship and Compare forks.
 
+use std::collections::BTreeMap;
+
 use heiko_agent::tool::RunId;
 use heiko_ui_state::{
     pull_request::{Checks, PrCommit, PrState, PullRequest, Review, Revisions},
     route::Route,
-    ship::{
-        Freshness as ShipFreshness,
-        Pending,
-        STEPS,
-        ShipIntent,
-        Stage,
-        ValidationKind,
-        short,
-    },
-    view::{CodeState, FileKind, FileStat, RunStatus, RunView},
+    view::{CodeState, Ending, FileKind, FileStat, Origin, RunStatus, RunView},
     workspace::{headless::HeadlessWorkspace, replies},
 };
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::{
     shell::luau_root::{
@@ -25,7 +18,7 @@ use crate::{
         display_capped as display,
         native_diff,
     },
-    state::RuneShellState,
+    state::{RuneShellState, ShipPending, ShipRequest},
 };
 
 pub(in crate::shell::luau_root) const MAX_REPOS: usize = 32;
@@ -33,6 +26,438 @@ const MAX_COMMITS: usize = 64;
 const MAX_VALIDATIONS: usize = 64;
 const MAX_BLOCKERS: usize = 32;
 const MAX_BETWEEN_FILES: usize = 64;
+const STEPS: [&str; 4] = ["Review", "Open", "Checks", "Merge"];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Working,
+    Review,
+    Writing,
+    Draft,
+    Outdated,
+    Opening,
+    InReview,
+    Ready,
+    Merging,
+    Merged,
+    Closed,
+    Failed,
+}
+
+impl Stage {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Working => "Working",
+            Self::Review => "Ready for review",
+            Self::Writing => "Writing",
+            Self::Draft => "Draft",
+            Self::Outdated => "Draft out of date",
+            Self::Opening => "Opening",
+            Self::InReview => "In review",
+            Self::Ready => "Ready to merge",
+            Self::Merging => "Merging",
+            Self::Merged => "Merged",
+            Self::Closed => "Closed",
+            Self::Failed => "Failed",
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Working => "working",
+            Self::Review => "review",
+            Self::Writing => "writing",
+            Self::Draft => "draft",
+            Self::Outdated => "outdated",
+            Self::Opening => "opening",
+            Self::InReview => "in_review",
+            Self::Ready => "ready",
+            Self::Merging => "merging",
+            Self::Merged => "merged",
+            Self::Closed => "closed",
+            Self::Failed => "failed",
+        }
+    }
+
+    fn step(self) -> usize {
+        match self {
+            Self::Working
+            | Self::Review
+            | Self::Writing
+            | Self::Outdated
+            | Self::Failed => 0,
+            Self::Draft | Self::Opening => 1,
+            Self::InReview | Self::Closed => 2,
+            Self::Ready | Self::Merging => 3,
+            Self::Merged => STEPS.len(),
+        }
+    }
+}
+
+struct ReviewSummary {
+    stage: Stage,
+    validations: Vec<Value>,
+    blockers: Vec<String>,
+    behind: Vec<String>,
+    error: Option<String>,
+    can_write: bool,
+    can_open: bool,
+    can_merge: bool,
+}
+
+fn short(revision: &str) -> &str {
+    revision.get(..8).unwrap_or(revision)
+}
+
+fn freshness_json(on: Option<&str>, now: Option<&str>) -> (Value, bool) {
+    match (on, now) {
+        (Some(on), Some(now)) if on == now => {
+            (json!({ "kind": "current" }), true)
+        }
+        (Some(_), Some(now)) => (
+            json!({
+                "kind": "stale",
+                "now_revision": now,
+                "now_short": short(now),
+            }),
+            false,
+        ),
+        _ => (json!({ "kind": "unknown" }), false),
+    }
+}
+
+fn summarize_review(
+    run: Option<&RunView>,
+    pr: Option<&PullRequest>,
+    req: Option<&ShipRequest>,
+) -> ReviewSummary {
+    let live = run.is_some_and(|r| r.status.is_live());
+    let pending = req.and_then(|r| r.pending);
+    let error = req.and_then(|r| r.error.clone());
+
+    let mut validations = Vec::new();
+    let mut behind = Vec::new();
+    let mut checks_blockers = Vec::new();
+    let mut all_checks_vouch = true;
+
+    if let Some(pr) = pr {
+        let primary_name = if pr.repo_name.is_empty() {
+            pr.repo.as_str()
+        } else {
+            pr.repo_name.as_str()
+        };
+        let iter = std::iter::once((
+            primary_name,
+            pr.repo.as_str(),
+            pr.draft,
+            pr.tests.as_deref(),
+            &pr.state,
+            &pr.revisions,
+        ))
+        .chain(pr.siblings.iter().map(|s| {
+            let name = if s.repo_name.is_empty() {
+                s.repo.as_str()
+            } else {
+                s.repo_name.as_str()
+            };
+            (
+                name,
+                s.repo.as_str(),
+                s.draft,
+                s.tests.as_deref(),
+                &s.state,
+                &s.revisions,
+            )
+        }));
+
+        for (name, repo, draft, tests, state, revisions) in iter {
+            let settled = matches!(
+                state,
+                PrState::Merged { .. } | PrState::Closed { .. }
+            );
+            let head_rev = head_revision_for(run, repo, name);
+            let head_str = head_rev.as_deref();
+
+            if let Some(tests) = tests.filter(|t| !t.is_empty()) {
+                let on = revisions.tests_on.as_deref();
+                let (freshness, is_current) = freshness_json(on, head_str);
+                if validations.len() < MAX_VALIDATIONS {
+                    let mut item = Map::new();
+                    item.insert("repo".into(), json!(display(name, 120)));
+                    item.insert("kind".into(), json!("Tests"));
+                    item.insert("outcome".into(), json!(display(tests, 160)));
+                    insert_opt(&mut item, "on_revision", on.map(|v| json!(v)));
+                    item.insert(
+                        "on_short".into(),
+                        json!(on.map_or("-", short)),
+                    );
+                    item.insert("freshness".into(), freshness);
+                    item.insert("vouches".into(), json!(is_current));
+                    validations.push(Value::Object(item));
+                }
+            }
+
+            if let PrState::Opened { checks, number, .. } = state {
+                let on = revisions.checks_on.as_deref();
+                let pushed = revisions.pushed.as_deref();
+                let (freshness, is_current) = freshness_json(on, pushed);
+                let vouches = is_current
+                    && matches!(checks, Checks::Passed | Checks::None);
+                all_checks_vouch &= vouches;
+
+                let at = format!("{name}#{number}");
+                match (on, pushed) {
+                    (Some(on), Some(pushed)) if on != pushed => {
+                        checks_blockers.push(format!(
+                            "{at}: checks ran on {}, the branch is at {}",
+                            short(on),
+                            short(pushed),
+                        ));
+                    }
+                    (Some(_), Some(_)) if *checks == Checks::Running => {
+                        checks_blockers.push(format!("{at}: checks running"));
+                    }
+                    (Some(_), Some(_)) => {}
+                    (_, Some(pushed)) => {
+                        checks_blockers.push(format!(
+                            "{at}: no checks reported for {} yet",
+                            short(pushed),
+                        ));
+                    }
+                    (_, None) => {
+                        checks_blockers
+                            .push(format!("{at}: no checks reported yet"));
+                    }
+                }
+                if draft {
+                    checks_blockers
+                        .push(format!("{at}: still a draft on the forge"));
+                }
+                if validations.len() < MAX_VALIDATIONS {
+                    let mut item = Map::new();
+                    item.insert("repo".into(), json!(display(name, 120)));
+                    item.insert("kind".into(), json!("Checks"));
+                    item.insert("outcome".into(), json!(checks.as_issue_str()));
+                    insert_opt(&mut item, "on_revision", on.map(|v| json!(v)));
+                    item.insert(
+                        "on_short".into(),
+                        json!(on.map_or("-", short)),
+                    );
+                    item.insert("freshness".into(), freshness);
+                    item.insert("vouches".into(), json!(vouches));
+                    validations.push(Value::Object(item));
+                }
+            }
+
+            if !settled
+                && let (Some(carried), Some(now)) =
+                    (revisions.revision.as_deref(), head_str)
+                && carried != now
+            {
+                behind.push(name.to_owned());
+            }
+        }
+    }
+
+    let merged = run
+        .is_some_and(|r| matches!(r.ending, Some(Ending::Merged { .. })))
+        || pr.is_some_and(|p| {
+            p.all_merged()
+                || (p.total_prs() == 0
+                    && matches!(p.state, PrState::Merged { .. }))
+        });
+
+    let stage = if merged {
+        Stage::Merged
+    } else if let Some(pending) = pending {
+        match pending {
+            ShipPending::Writing => Stage::Writing,
+            ShipPending::Opening => Stage::Opening,
+            ShipPending::Merging => Stage::Merging,
+        }
+    } else {
+        match pr {
+            None if live => Stage::Working,
+            None if error.is_some() => Stage::Failed,
+            None => Stage::Review,
+            Some(pr) if !pr.is_open() => match &pr.state {
+                PrState::Creating => Stage::Opening,
+                PrState::Failed(_) => Stage::Failed,
+                _ if !behind.is_empty() => Stage::Outdated,
+                _ => Stage::Draft,
+            },
+            Some(pr) => {
+                let merging = matches!(pr.state, PrState::Merging { .. })
+                    || pr
+                        .siblings
+                        .iter()
+                        .any(|s| matches!(s.state, PrState::Merging { .. }));
+                if merging {
+                    Stage::Merging
+                } else if !pr.has_live_prs() {
+                    Stage::Closed
+                } else if pr.ready_to_merge()
+                    && !live
+                    && behind.is_empty()
+                    && checks_blockers.is_empty()
+                    && all_checks_vouch
+                {
+                    Stage::Ready
+                } else {
+                    Stage::InReview
+                }
+            }
+        }
+    };
+
+    let mut blockers = Vec::new();
+    if matches!(
+        stage,
+        Stage::Draft | Stage::Outdated | Stage::InReview | Stage::Review
+    ) && live
+    {
+        blockers.push("The run is still working".to_owned());
+    }
+    if stage == Stage::Outdated {
+        blockers.push(format!(
+            "The run changed in {} after the draft was written",
+            behind.join(", ")
+        ));
+    }
+    if stage == Stage::InReview {
+        for repo in &behind {
+            blockers.push(format!(
+                "{repo} has commits the pull request does not carry"
+            ));
+        }
+        if let Some(attention) = pr.and_then(PullRequest::needs_attention) {
+            blockers.push(attention);
+        }
+        for blocker in checks_blockers {
+            if !blockers.contains(&blocker) {
+                blockers.push(blocker);
+            }
+        }
+    }
+
+    let can_write = matches!(
+        stage,
+        Stage::Review | Stage::Failed | Stage::Outdated | Stage::Draft
+    ) && !live;
+    let can_open = stage == Stage::Draft && !live;
+    let can_merge = stage == Stage::Ready;
+
+    ReviewSummary {
+        stage,
+        validations,
+        blockers,
+        behind,
+        error,
+        can_write,
+        can_open,
+        can_merge,
+    }
+}
+
+/// Whether `run` has a Review & ship screen to offer: a top-level run that is
+/// not live and did not end, or one with a pull request set.
+pub(in crate::shell::luau_root) fn offers_review(
+    run: &RunView,
+    pr: Option<&PullRequest>,
+) -> bool {
+    pr.is_some()
+        || (matches!(run.origin, Origin::Root)
+            && !run.status.is_live()
+            && !matches!(
+                run.ending,
+                Some(Ending::Landed { .. } | Ending::Dropped)
+            ))
+}
+
+/// Compact `{ stage, unpushed }` summary for `run_chrome.review`.
+pub(in crate::shell::luau_root) fn review_chrome(
+    run: &RunView,
+    pr: Option<&PullRequest>,
+    req: Option<&ShipRequest>,
+) -> Option<Value> {
+    offers_review(run, pr).then(|| {
+        let summary = summarize_review(Some(run), pr, req);
+        let unpushed: u32 = pr
+            .map(|pr| {
+                if !pr.is_open() {
+                    pr.commits.len()
+                        + pr.siblings
+                            .iter()
+                            .map(|sib| sib.commits.len())
+                            .sum::<usize>()
+                } else {
+                    summary.behind.len()
+                }
+            })
+            .unwrap_or(0)
+            .try_into()
+            .unwrap_or(u32::MAX);
+        json!({
+            "stage": summary.stage.label(),
+            "unpushed": unpushed,
+        })
+    })
+}
+
+/// `repo`'s title and description as drafted in `pr`.
+pub(crate) fn drafted_text<'a>(
+    pr: &'a PullRequest,
+    repo: &str,
+) -> Option<(&'a str, &'a str)> {
+    if pr.repo == repo {
+        return Some((pr.title.as_str(), pr.body.as_str()));
+    }
+    pr.siblings
+        .iter()
+        .find(|sib| sib.repo == repo)
+        .map(|sib| (sib.title.as_str(), sib.body.as_str()))
+}
+
+/// `repo`'s pull request title and description in `run`: the user's edit, else
+/// the drafted text.
+pub(crate) fn pull_request_text(
+    workspace: &HeadlessWorkspace,
+    ship_requests: &BTreeMap<RunId, ShipRequest>,
+    run: &RunId,
+    repo: &str,
+) -> Option<(String, String)> {
+    let pr = workspace.synced.pull_requests.get(run)?;
+    if let Some(edit) = ship_requests
+        .get(run)
+        .and_then(|req| req.edits.iter().find(|e| e.repo == repo))
+    {
+        return Some((edit.title.clone(), edit.body.clone()));
+    }
+    drafted_text(pr, repo).map(|(t, b)| (t.to_owned(), b.to_owned()))
+}
+
+pub(crate) fn can_edit_pull_request(
+    workspace: &HeadlessWorkspace,
+    run_id: &RunId,
+    req: Option<&ShipRequest>,
+) -> bool {
+    let run = workspace.synced.runs.iter().find(|r| &r.id == run_id);
+    let pr = workspace.synced.pull_requests.get(run_id);
+    summarize_review(run, pr, req).can_open
+}
+
+pub(in crate::shell::luau_root) fn can_write_review(
+    workspace: &HeadlessWorkspace,
+    run_id: &RunId,
+    req: Option<&ShipRequest>,
+) -> bool {
+    let run = workspace.synced.runs.iter().find(|r| &r.id == run_id);
+    let pr = workspace.synced.pull_requests.get(run_id);
+    let pending_write =
+        matches!(req.and_then(|r| r.pending), Some(ShipPending::Writing));
+    let summary = summarize_review(run, pr, req);
+    summary.can_write && summary.stage != Stage::Writing && !pending_write
+}
 
 /// Inserts `review_status`, `review_draft`, `review_open`, `review_merge`,
 /// and `compare_forks` into `window.state` when their routes are active.
@@ -42,48 +467,54 @@ pub(super) fn insert(map: &mut Map<String, Value>, state: &RuneShellState) {
             return None;
         };
         let run_id = run_id.clone();
+        let run = workspace.synced.runs.iter().find(|r| r.id == run_id);
+        let pr = workspace.synced.pull_requests.get(&run_id);
+        let req = state.ship_requests.get(&run_id);
+        let summary = summarize_review(run, pr, req);
         let has_native_diff =
             native_diff::Projection::capture(state, workspace).is_some();
         let selected_repo = state
             .review_selected_repo
             .as_ref()
-            .map(|(id, repo)| (id, repo.as_str()));
-        let status = capture_review_status(
-            workspace,
+            .filter(|(id, _)| *id == run_id)
+            .map(|(_, repo)| repo.as_str());
+
+        let status = build_review_status(
             &run_id,
+            run,
+            pr,
+            &summary,
             selected_repo,
             has_native_diff,
         );
-        let draft = capture_review_draft(workspace, &run_id);
-        let open = capture_review_open(workspace, &run_id);
-        let merge = capture_review_merge(workspace, &run_id);
+        let draft = build_review_draft(
+            workspace,
+            &state.ship_requests,
+            &run_id,
+            pr,
+            req,
+            &summary,
+        );
+        let open = build_review_open(
+            workspace,
+            &state.ship_requests,
+            &run_id,
+            pr,
+            &summary,
+        );
+        let merge = build_review_merge(workspace, &run_id, pr, &summary);
         Some((status, draft, open, merge))
     });
 
     if let Some((status, draft, open, merge)) = review_bundle {
-        map.insert(
-            "review_status".into(),
-            serde_json::to_value(status).expect("ui_state review_status"),
-        );
-        map.insert(
-            "review_draft".into(),
-            serde_json::to_value(draft).expect("ui_state review_draft"),
-        );
-        map.insert(
-            "review_open".into(),
-            serde_json::to_value(open).expect("ui_state review_open"),
-        );
-        map.insert(
-            "review_merge".into(),
-            serde_json::to_value(merge).expect("ui_state review_merge"),
-        );
+        map.insert("review_status".into(), status);
+        map.insert("review_draft".into(), draft);
+        map.insert("review_open".into(), open);
+        map.insert("review_merge".into(), merge);
     }
 
     if let Some(compare) = capture_compare_forks(state) {
-        map.insert(
-            "compare_forks".into(),
-            serde_json::to_value(compare).expect("ui_state compare_forks"),
-        );
+        map.insert("compare_forks".into(), compare);
     }
 }
 
@@ -163,7 +594,7 @@ pub(in crate::shell::luau_root) fn collect_pr_repos(
     entries
 }
 
-pub(in crate::shell::luau_root) fn head_revision_for(
+fn head_revision_for(
     run: Option<&RunView>,
     repo: &str,
     name: &str,
@@ -187,23 +618,6 @@ fn pr_state_label(state: &PrState) -> String {
     }
 }
 
-fn stage_key(stage: Stage) -> &'static str {
-    match stage {
-        Stage::Working => "working",
-        Stage::Review => "review",
-        Stage::Writing => "writing",
-        Stage::Draft => "draft",
-        Stage::Outdated => "outdated",
-        Stage::Opening => "opening",
-        Stage::InReview => "in_review",
-        Stage::Ready => "ready",
-        Stage::Merging => "merging",
-        Stage::Merged => "merged",
-        Stage::Closed => "closed",
-        Stage::Failed => "failed",
-    }
-}
-
 fn review_label(review: Review) -> &'static str {
     match review {
         Review::None => "Review: none",
@@ -213,112 +627,20 @@ fn review_label(review: Review) -> &'static str {
     }
 }
 
-fn checks_outcome_label(checks: Checks) -> &'static str {
-    match checks {
-        Checks::Running => "running",
-        Checks::Passed => "passed",
-        Checks::Failed => "failed",
-        Checks::None => "none",
+fn insert_opt(map: &mut Map<String, Value>, key: &str, val: Option<Value>) {
+    if let Some(v) = val {
+        map.insert(key.into(), v);
     }
 }
 
-fn title_slot_name(run: &str, repo: &str) -> String {
-    format!("native/pr-title/{run}/{repo}")
-}
-
-fn body_slot_name(run: &str, repo: &str) -> String {
-    format!("native/pr-body/{run}/{repo}")
-}
-
-#[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum Freshness {
-    Current {},
-    Stale {
-        now_revision: String,
-        now_short: String,
-    },
-    Unknown {},
-}
-
-#[derive(Serialize)]
-struct Link {
-    label: String,
-    target: String,
-}
-
-#[derive(Serialize)]
-struct RepoStatus {
-    repo: String,
-    name: String,
-    head_branch: String,
-    base_branch: String,
-    state_label: String,
-    selected: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    revision: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pushed: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    head_revision: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    link: Option<Link>,
-}
-
-#[derive(Serialize)]
-struct ValidationItem {
-    repo: String,
-    kind: String,
-    outcome: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    on_revision: Option<String>,
-    on_short: String,
-    freshness: Freshness,
-    vouches: bool,
-}
-
-#[derive(Serialize)]
-struct CommitItem {
-    title: String,
-    added: u32,
-    removed: u32,
-}
-
-#[derive(Serialize)]
-struct ReviewStatusState {
-    run: String,
-    title: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    summary: Option<String>,
-    stage: String,
-    stage_key: String,
-    step: usize,
-    steps: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    review_label: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
-    blockers: Vec<String>,
-    behind: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    selected_repo: Option<String>,
-    repos: Vec<RepoStatus>,
-    validations: Vec<ValidationItem>,
-    commits: Vec<CommitItem>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    diff_slot: Option<String>,
-}
-
-fn capture_review_status(
-    workspace: &HeadlessWorkspace,
+fn build_review_status(
     run_id: &RunId,
-    selected_repo: Option<(&RunId, &str)>,
+    run: Option<&RunView>,
+    pr: Option<&PullRequest>,
+    summary: &ReviewSummary,
+    requested_repo: Option<&str>,
     has_native_diff: bool,
-) -> ReviewStatusState {
-    let run = workspace.synced.runs.iter().find(|r| &r.id == run_id);
-    let pr = workspace.synced.pull_requests.get(run_id);
-    let ship = workspace.review_ship(run_id);
-
+) -> Value {
     let title_raw = pr
         .map(|p| p.title.as_str())
         .filter(|t| !t.is_empty())
@@ -326,7 +648,7 @@ fn capture_review_status(
         .filter(|t| !t.is_empty())
         .unwrap_or("Run");
     let title = display(title_raw, 200);
-    let summary = pr
+    let pr_summary = pr
         .map(|p| p.summary.as_str())
         .filter(|s| !s.is_empty())
         .map(|s| display(s, 320));
@@ -334,9 +656,6 @@ fn capture_review_status(
     let raw_repos = pr
         .map(|p| collect_pr_repos(p, MAX_REPOS))
         .unwrap_or_default();
-    let requested_repo = selected_repo
-        .filter(|(id, _)| *id == run_id)
-        .map(|(_, repo)| repo);
     let chosen_repo = requested_repo
         .filter(|wanted| raw_repos.iter().any(|entry| entry.repo == *wanted))
         .map(str::to_owned)
@@ -349,10 +668,8 @@ fn capture_review_status(
     for entry in &raw_repos {
         let selected = chosen_repo.as_deref() == Some(entry.repo);
         let link = entry.state.number_and_url().and_then(|(_, url)| {
-            is_safe_external_url(url).then(|| Link {
-                label: "Open on GitHub".to_owned(),
-                target: url.to_owned(),
-            })
+            is_safe_external_url(url)
+                .then(|| json!({ "label": "Open on GitHub", "target": url }))
         });
         let head_revision = head_revision_for(run, entry.repo, entry.name);
         if selected {
@@ -360,210 +677,155 @@ fn capture_review_status(
                 .commits
                 .iter()
                 .take(MAX_COMMITS)
-                .map(|c| CommitItem {
-                    title: display(&c.title, 200),
-                    added: c.added,
-                    removed: c.removed,
+                .map(|c| {
+                    json!({
+                        "title": display(&c.title, 200),
+                        "added": c.added,
+                        "removed": c.removed,
+                    })
                 })
                 .collect();
             if let PrState::Opened { review, .. } = entry.state {
-                active_review = Some(review_label(*review).to_owned());
+                active_review = Some(review_label(*review));
             }
         }
-        repos.push(RepoStatus {
-            repo: entry.repo.to_owned(),
-            name: display(entry.name, 120),
-            head_branch: display(entry.head, 120),
-            base_branch: display(entry.base, 120),
-            state_label: pr_state_label(entry.state),
-            selected,
-            revision: entry.revisions.revision.clone(),
-            pushed: entry.revisions.pushed.clone(),
-            head_revision,
-            link,
-        });
+        let mut obj = Map::new();
+        obj.insert("repo".into(), json!(entry.repo));
+        obj.insert("name".into(), json!(display(entry.name, 120)));
+        obj.insert("head_branch".into(), json!(display(entry.head, 120)));
+        obj.insert("base_branch".into(), json!(display(entry.base, 120)));
+        obj.insert("state_label".into(), json!(pr_state_label(entry.state)));
+        obj.insert("selected".into(), json!(selected));
+        insert_opt(
+            &mut obj,
+            "revision",
+            entry.revisions.revision.as_ref().map(|v| json!(v)),
+        );
+        insert_opt(
+            &mut obj,
+            "pushed",
+            entry.revisions.pushed.as_ref().map(|v| json!(v)),
+        );
+        insert_opt(&mut obj, "head_revision", head_revision.map(|v| json!(v)));
+        insert_opt(&mut obj, "link", link);
+        repos.push(Value::Object(obj));
     }
 
     if active_review.is_none()
         && let Some(pr) = pr
         && let PrState::Opened { review, .. } = &pr.state
     {
-        active_review = Some(review_label(*review).to_owned());
+        active_review = Some(review_label(*review));
     }
 
-    let validations: Vec<ValidationItem> = ship
-        .validations
-        .iter()
-        .take(MAX_VALIDATIONS)
-        .map(|v| {
-            let outcome = match v.kind {
-                ValidationKind::Tests => {
-                    display(v.summary.as_deref().unwrap_or(""), 160)
-                }
-                ValidationKind::Checks => {
-                    checks_outcome_label(v.outcome).to_owned()
-                }
-            };
-            let on_short =
-                v.on.as_deref()
-                    .map_or_else(|| "-".to_owned(), |r| short(r).to_owned());
-            let freshness = match &v.freshness {
-                ShipFreshness::Current => Freshness::Current {},
-                ShipFreshness::Stale { now } => Freshness::Stale {
-                    now_revision: now.clone(),
-                    now_short: short(now).to_owned(),
-                },
-                ShipFreshness::Unknown => Freshness::Unknown {},
-            };
-            ValidationItem {
-                repo: display(&v.repo, 120),
-                kind: v.kind.label().to_owned(),
-                outcome,
-                on_revision: v.on.clone(),
-                on_short,
-                freshness,
-                vouches: v.vouches(),
-            }
-        })
-        .collect();
-
-    let blockers: Vec<String> = ship
+    let blockers: Vec<String> = summary
         .blockers
         .iter()
         .take(MAX_BLOCKERS)
         .map(|b| display(b, 320))
         .collect();
-    let behind: Vec<String> = ship
+    let behind: Vec<String> = summary
         .behind
         .iter()
         .take(MAX_REPOS)
         .map(|r| display(r, 120))
         .collect();
-    let error = format_ship_error(ship.error.as_deref());
-    let diff_slot = has_native_diff.then(|| native_diff::SLOT.to_owned());
 
-    ReviewStatusState {
-        run: run_id.0.to_string(),
-        title,
-        summary,
-        stage: ship.stage.label().to_owned(),
-        stage_key: stage_key(ship.stage).to_owned(),
-        step: ship.stage.step(),
-        steps: STEPS.iter().map(|s| (*s).to_owned()).collect(),
-        review_label: active_review,
-        error,
-        blockers,
-        behind,
-        selected_repo: chosen_repo,
-        repos,
-        validations,
-        commits,
-        diff_slot,
-    }
-}
-
-#[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum WriteState {
-    Unavailable {},
-    Ready {},
-    Writing {},
-    Failed { message: String },
-}
-
-#[derive(Serialize)]
-struct RepoDraft {
-    repo: String,
-    name: String,
-    head_branch: String,
-    base_branch: String,
-    editable: bool,
-    title_slot: String,
-    body_slot: String,
-    title: String,
-    body: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    state_label: Option<String>,
-}
-
-#[derive(Serialize)]
-struct ReviewDraftState {
-    run: String,
-    write_state: WriteState,
-    can_write: bool,
-    write_label: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
-    repos: Vec<RepoDraft>,
-}
-
-fn capture_review_draft(
-    workspace: &HeadlessWorkspace,
-    run_id: &RunId,
-) -> ReviewDraftState {
-    let run_str = run_id.0.to_string();
-    let pr = workspace.synced.pull_requests.get(run_id);
-    let ship = workspace.review_ship(run_id);
-    let editable = workspace.can_edit_pull_request(run_id);
-    let can_write = ship.actions.contains(&ShipIntent::Write);
-    let pending_write = matches!(
-        workspace.ship.get(run_id).and_then(|flow| flow.pending),
-        Some(Pending::Writing)
+    let mut out = Map::new();
+    out.insert("run".into(), json!(run_id.0.as_ref()));
+    out.insert("title".into(), json!(title));
+    insert_opt(&mut out, "summary", pr_summary.map(|v| json!(v)));
+    out.insert("stage".into(), json!(summary.stage.label()));
+    out.insert("stage_key".into(), json!(summary.stage.key()));
+    out.insert("step".into(), json!(summary.stage.step()));
+    out.insert("steps".into(), json!(STEPS));
+    insert_opt(&mut out, "review_label", active_review.map(|v| json!(v)));
+    insert_opt(
+        &mut out,
+        "error",
+        format_ship_error(summary.error.as_deref()).map(|v| json!(v)),
     );
-    let error = format_ship_error(ship.error.as_deref());
+    out.insert("blockers".into(), json!(blockers));
+    out.insert("behind".into(), json!(behind));
+    insert_opt(&mut out, "selected_repo", chosen_repo.map(|v| json!(v)));
+    out.insert("repos".into(), Value::Array(repos));
+    out.insert(
+        "validations".into(),
+        Value::Array(summary.validations.clone()),
+    );
+    out.insert("commits".into(), Value::Array(commits));
+    insert_opt(
+        &mut out,
+        "diff_slot",
+        has_native_diff.then(|| json!(native_diff::SLOT)),
+    );
+    Value::Object(out)
+}
 
-    let write_state = if ship.stage == Stage::Writing || pending_write {
-        WriteState::Writing {}
-    } else if ship.stage == Stage::Failed {
-        WriteState::Failed {
-            message: error
-                .clone()
-                .unwrap_or_else(|| "Pull request write failed.".to_owned()),
-        }
-    } else if can_write {
-        WriteState::Ready {}
+fn build_review_draft(
+    workspace: &HeadlessWorkspace,
+    ship_requests: &BTreeMap<RunId, ShipRequest>,
+    run_id: &RunId,
+    pr: Option<&PullRequest>,
+    req: Option<&ShipRequest>,
+    summary: &ReviewSummary,
+) -> Value {
+    let run_str = run_id.0.as_ref();
+    let pending_write =
+        matches!(req.and_then(|r| r.pending), Some(ShipPending::Writing));
+    let error = format_ship_error(summary.error.as_deref());
+
+    let write_state = if summary.stage == Stage::Writing || pending_write {
+        json!({ "kind": "writing" })
+    } else if summary.stage == Stage::Failed {
+        json!({
+            "kind": "failed",
+            "message": error.as_deref().unwrap_or("Pull request write failed."),
+        })
+    } else if summary.can_write {
+        json!({ "kind": "ready" })
     } else {
-        WriteState::Unavailable {}
+        json!({ "kind": "unavailable" })
     };
 
-    let write_label = match ship.stage {
-        Stage::Draft | Stage::Outdated | Stage::Failed => {
-            "Write again".to_owned()
-        }
-        _ => "Write".to_owned(),
+    let write_label = match summary.stage {
+        Stage::Draft | Stage::Outdated | Stage::Failed => "Write again",
+        _ => "Write",
     };
 
-    let raw_repos = pr
+    let repos: Vec<Value> = pr
         .map(|p| collect_pr_repos(p, MAX_REPOS))
-        .unwrap_or_default();
-    let mut repos = Vec::with_capacity(raw_repos.len());
+        .unwrap_or_default()
+        .into_iter()
+        .map(|entry| {
+            let (title, body) =
+                pull_request_text(workspace, ship_requests, run_id, entry.repo)
+                    .unwrap_or_else(|| {
+                        (entry.title.to_owned(), entry.body.to_owned())
+                    });
+            json!({
+                "repo": entry.repo,
+                "name": display(entry.name, 120),
+                "head_branch": display(entry.head, 120),
+                "base_branch": display(entry.base, 120),
+                "editable": summary.can_open,
+                "title_slot": format!("native/pr-title/{run_str}/{}", entry.repo),
+                "body_slot": format!("native/pr-body/{run_str}/{}", entry.repo),
+                "title": title,
+                "body": body,
+                "state_label": pr_state_label(entry.state),
+            })
+        })
+        .collect();
 
-    for entry in &raw_repos {
-        let (title, body) = workspace
-            .pull_request_text(run_id, entry.repo)
-            .unwrap_or_else(|| (entry.title.to_owned(), entry.body.to_owned()));
-        repos.push(RepoDraft {
-            repo: entry.repo.to_owned(),
-            name: display(entry.name, 120),
-            head_branch: display(entry.head, 120),
-            base_branch: display(entry.base, 120),
-            editable,
-            title_slot: title_slot_name(&run_str, entry.repo),
-            body_slot: body_slot_name(&run_str, entry.repo),
-            title,
-            body,
-            state_label: Some(pr_state_label(entry.state)),
-        });
-    }
-
-    ReviewDraftState {
-        run: run_str,
-        write_state,
-        can_write,
-        write_label,
-        error,
-        repos,
-    }
+    let mut out = Map::new();
+    out.insert("run".into(), json!(run_str));
+    out.insert("write_state".into(), write_state);
+    out.insert("can_write".into(), json!(summary.can_write));
+    out.insert("write_label".into(), json!(write_label));
+    insert_opt(&mut out, "error", error.map(|v| json!(v)));
+    out.insert("repos".into(), Value::Array(repos));
+    Value::Object(out)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -589,12 +851,30 @@ impl OpenRepoSnapshot {
 
 pub(in crate::shell::luau_root) fn evaluate_review_open(
     workspace: &HeadlessWorkspace,
+    ship_requests: &BTreeMap<RunId, ShipRequest>,
     run_id: &RunId,
 ) -> (Vec<OpenRepoSnapshot>, bool, String) {
     let run = workspace.synced.runs.iter().find(|r| &r.id == run_id);
     let pr = workspace.synced.pull_requests.get(run_id);
-    let ship = workspace.review_ship(run_id);
+    let summary = summarize_review(run, pr, ship_requests.get(run_id));
+    evaluate_review_open_with(
+        workspace,
+        ship_requests,
+        run_id,
+        run,
+        pr,
+        &summary,
+    )
+}
 
+fn evaluate_review_open_with(
+    workspace: &HeadlessWorkspace,
+    ship_requests: &BTreeMap<RunId, ShipRequest>,
+    run_id: &RunId,
+    run: Option<&RunView>,
+    pr: Option<&PullRequest>,
+    summary: &ReviewSummary,
+) -> (Vec<OpenRepoSnapshot>, bool, String) {
     let (repos, all_current) = pr
         .map(|p| {
             let mut all_current = p.total_prs() <= MAX_REPOS;
@@ -613,11 +893,15 @@ pub(in crate::shell::luau_root) fn evaluate_review_open(
                     }
                     _ => false,
                 };
-                let (title, body) = workspace
-                    .pull_request_text(run_id, entry.repo)
-                    .unwrap_or_else(|| {
-                        (entry.title.to_owned(), entry.body.to_owned())
-                    });
+                let (title, body) = pull_request_text(
+                    workspace,
+                    ship_requests,
+                    run_id,
+                    entry.repo,
+                )
+                .unwrap_or_else(|| {
+                    (entry.title.to_owned(), entry.body.to_owned())
+                });
                 let snapshot = OpenRepoSnapshot {
                     repo: entry.repo.to_owned(),
                     head_revision,
@@ -634,11 +918,8 @@ pub(in crate::shell::luau_root) fn evaluate_review_open(
         })
         .unwrap_or_else(|| (Vec::new(), false));
 
-    let host_allows_open = ship.stage == Stage::Draft
-        && ship.actions.contains(&ShipIntent::Open)
-        && ship.behind.is_empty()
-        && all_current;
-
+    let host_allows_open =
+        summary.can_open && summary.behind.is_empty() && all_current;
     let proposal_version = digest((
         run_id.0.as_ref(),
         pr.map(|p| (p.draft, p.keep_pushing)),
@@ -648,135 +929,70 @@ pub(in crate::shell::luau_root) fn evaluate_review_open(
     (repos, host_allows_open, proposal_version)
 }
 
-#[derive(Clone, Copy, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum OpenState {
-    Unavailable,
-    Ready,
-    Opening,
-    Failed,
-    Opened,
-}
-
-#[derive(Serialize)]
-struct ReviewOpenState {
-    run: String,
-    proposal_version: String,
-    state: OpenState,
-    can_open: bool,
-    can_retry: bool,
-    label: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    outcome: Option<String>,
-}
-
-fn capture_review_open(
+fn build_review_open(
     workspace: &HeadlessWorkspace,
+    ship_requests: &BTreeMap<RunId, ShipRequest>,
     run_id: &RunId,
-) -> ReviewOpenState {
-    let pr = workspace.synced.pull_requests.get(run_id);
-    let ship = workspace.review_ship(run_id);
-    let (repos, host_allows_open, proposal_version) =
-        evaluate_review_open(workspace, run_id);
+    pr: Option<&PullRequest>,
+    summary: &ReviewSummary,
+) -> Value {
+    let run = workspace.synced.runs.iter().find(|r| &r.id == run_id);
+    let (repos, host_allows_open, proposal_version) = evaluate_review_open_with(
+        workspace,
+        ship_requests,
+        run_id,
+        run,
+        pr,
+        summary,
+    );
 
     let pr_open = pr.is_some_and(PullRequest::is_open);
-    let run_error =
-        format_ship_error(ship.error.as_deref()).or_else(|| {
-            match pr.map(|p| &p.state) {
-                Some(PrState::Failed(msg)) if !msg.is_empty() => {
-                    Some(display(msg, 320))
-                }
-                _ => None,
+    let run_error = format_ship_error(summary.error.as_deref()).or_else(|| {
+        match pr.map(|p| &p.state) {
+            Some(PrState::Failed(msg)) if !msg.is_empty() => {
+                Some(display(msg, 320))
             }
-        });
+            _ => None,
+        }
+    });
 
-    let (state, can_open, can_retry, label, error, outcome) =
-        if matches!(ship.stage, Stage::Merging | Stage::Merged | Stage::Closed)
-        {
-            (
-                OpenState::Unavailable,
-                false,
-                false,
-                "Open pull request".to_owned(),
-                None,
-                None,
-            )
-        } else if pr_open {
-            let count = repos.len().max(1);
-            let text = if count > 1 {
-                format!("Opened {count} pull requests")
-            } else {
-                "Opened pull request".to_owned()
-            };
-            (
-                OpenState::Opened,
-                false,
-                false,
-                "Opened".to_owned(),
-                None,
-                Some(text),
-            )
-        } else if ship.stage == Stage::Opening {
-            (
-                OpenState::Opening,
-                false,
-                false,
-                "Opening...".to_owned(),
-                None,
-                None,
-            )
-        } else if pr.is_some() && run_error.is_some() {
-            if host_allows_open {
-                (
-                    OpenState::Failed,
-                    true,
-                    true,
-                    "Retry open".to_owned(),
-                    run_error,
-                    None,
-                )
-            } else {
-                (
-                    OpenState::Failed,
-                    false,
-                    false,
-                    "Open pull request".to_owned(),
-                    run_error,
-                    None,
-                )
-            }
-        } else if host_allows_open {
-            (
-                OpenState::Ready,
-                true,
-                false,
-                "Open pull request".to_owned(),
-                None,
-                None,
-            )
+    let (state, can_open, can_retry, label, error, outcome) = if matches!(
+        summary.stage,
+        Stage::Merging | Stage::Merged | Stage::Closed
+    ) {
+        ("unavailable", false, false, "Open pull request", None, None)
+    } else if pr_open {
+        let count = repos.len().max(1);
+        let text = if count > 1 {
+            format!("Opened {count} pull requests")
         } else {
-            (
-                OpenState::Unavailable,
-                false,
-                false,
-                "Open pull request".to_owned(),
-                None,
-                None,
-            )
+            "Opened pull request".to_owned()
         };
+        ("opened", false, false, "Opened", None, Some(text))
+    } else if summary.stage == Stage::Opening {
+        ("opening", false, false, "Opening...", None, None)
+    } else if pr.is_some() && run_error.is_some() {
+        if host_allows_open {
+            ("failed", true, true, "Retry open", run_error, None)
+        } else {
+            ("failed", false, false, "Open pull request", run_error, None)
+        }
+    } else if host_allows_open {
+        ("ready", true, false, "Open pull request", None, None)
+    } else {
+        ("unavailable", false, false, "Open pull request", None, None)
+    };
 
-    ReviewOpenState {
-        run: run_id.0.to_string(),
-        proposal_version,
-        state,
-        can_open,
-        can_retry,
-        label,
-        error,
-        outcome,
-    }
+    let mut out = Map::new();
+    out.insert("run".into(), json!(run_id.0.as_ref()));
+    out.insert("proposal_version".into(), json!(proposal_version));
+    out.insert("state".into(), json!(state));
+    out.insert("can_open".into(), json!(can_open));
+    out.insert("can_retry".into(), json!(can_retry));
+    out.insert("label".into(), json!(label));
+    insert_opt(&mut out, "error", error.map(|v| json!(v)));
+    insert_opt(&mut out, "outcome", outcome.map(|v| json!(v)));
+    Value::Object(out)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -813,12 +1029,21 @@ impl MergeRepoRevision {
 
 pub(in crate::shell::luau_root) fn evaluate_review_merge(
     workspace: &HeadlessWorkspace,
+    req: Option<&ShipRequest>,
     run_id: &RunId,
 ) -> (Vec<MergeRepoRevision>, bool, String) {
     let run = workspace.synced.runs.iter().find(|r| &r.id == run_id);
     let pr = workspace.synced.pull_requests.get(run_id);
-    let ship = workspace.review_ship(run_id);
+    let summary = summarize_review(run, pr, req);
+    evaluate_review_merge_with(run_id, run, pr, &summary)
+}
 
+fn evaluate_review_merge_with(
+    run_id: &RunId,
+    run: Option<&RunView>,
+    pr: Option<&PullRequest>,
+    summary: &ReviewSummary,
+) -> (Vec<MergeRepoRevision>, bool, String) {
     let mut revisions: Vec<MergeRepoRevision> = pr
         .map(|p| {
             collect_pr_repos(p, MAX_REPOS)
@@ -840,185 +1065,57 @@ pub(in crate::shell::luau_root) fn evaluate_review_merge(
         && revisions
             .iter()
             .all(MergeRepoRevision::is_validated_current);
-    let host_allows_merge = ship.stage == Stage::Ready
-        && ship.actions.contains(&ShipIntent::Merge)
-        && all_validated;
+    let host_allows_merge = summary.can_merge && all_validated;
     let revisions_digest = digest((run_id.0.as_ref(), &revisions));
     (revisions, host_allows_merge, revisions_digest)
 }
 
-#[derive(Clone, Copy, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum MergeState {
-    Unavailable,
-    Ready,
-    Merging,
-    Failed,
-    Merged,
-}
-
-#[derive(Serialize)]
-struct ReviewMergeState {
-    run: String,
-    revisions_digest: String,
-    state: MergeState,
-    can_merge: bool,
-    can_retry: bool,
-    label: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    outcome: Option<String>,
-}
-
-fn capture_review_merge(
+fn build_review_merge(
     workspace: &HeadlessWorkspace,
     run_id: &RunId,
-) -> ReviewMergeState {
-    let pr = workspace.synced.pull_requests.get(run_id);
-    let ship = workspace.review_ship(run_id);
+    pr: Option<&PullRequest>,
+    summary: &ReviewSummary,
+) -> Value {
+    let run = workspace.synced.runs.iter().find(|r| &r.id == run_id);
     let (revisions, host_allows_merge, revisions_digest) =
-        evaluate_review_merge(workspace, run_id);
+        evaluate_review_merge_with(run_id, run, pr, summary);
 
     let pr_open = pr.is_some_and(PullRequest::is_open);
-    let run_error = format_ship_error(ship.error.as_deref());
+    let run_error = format_ship_error(summary.error.as_deref());
 
     let (state, can_merge, can_retry, label, error, outcome) =
-        if ship.stage == Stage::Merged {
+        if summary.stage == Stage::Merged {
             let count = revisions.len().max(1);
             let text = if count > 1 {
                 format!("Merged {count} pull requests")
             } else {
                 "Merged pull request".to_owned()
             };
-            (
-                MergeState::Merged,
-                false,
-                false,
-                "Merged".to_owned(),
-                None,
-                Some(text),
-            )
-        } else if ship.stage == Stage::Merging {
-            (
-                MergeState::Merging,
-                false,
-                false,
-                "Merging...".to_owned(),
-                None,
-                None,
-            )
+            ("merged", false, false, "Merged", None, Some(text))
+        } else if summary.stage == Stage::Merging {
+            ("merging", false, false, "Merging...", None, None)
         } else if pr_open && run_error.is_some() {
             if host_allows_merge {
-                (
-                    MergeState::Failed,
-                    true,
-                    true,
-                    "Retry merge".to_owned(),
-                    run_error,
-                    None,
-                )
+                ("failed", true, true, "Retry merge", run_error, None)
             } else {
-                (
-                    MergeState::Failed,
-                    false,
-                    false,
-                    "Merge".to_owned(),
-                    run_error,
-                    None,
-                )
+                ("failed", false, false, "Merge", run_error, None)
             }
         } else if host_allows_merge {
-            (
-                MergeState::Ready,
-                true,
-                false,
-                "Merge".to_owned(),
-                None,
-                None,
-            )
+            ("ready", true, false, "Merge", None, None)
         } else {
-            (
-                MergeState::Unavailable,
-                false,
-                false,
-                "Merge".to_owned(),
-                None,
-                None,
-            )
+            ("unavailable", false, false, "Merge", None, None)
         };
 
-    ReviewMergeState {
-        run: run_id.0.to_string(),
-        revisions_digest,
-        state,
-        can_merge,
-        can_retry,
-        label,
-        error,
-        outcome,
-    }
-}
-
-#[derive(Clone, Copy, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum BranchRole {
-    Main,
-    Fork,
-}
-
-#[derive(Clone, Copy, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum FileChangeKind {
-    Added,
-    Modified,
-    Removed,
-}
-
-#[derive(Serialize)]
-struct FileDiffSummary {
-    path: String,
-    kind: FileChangeKind,
-    added: usize,
-    removed: usize,
-}
-
-#[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum DiffState {
-    Idle,
-    Loading,
-    Unavailable { reason: String },
-    Ready { between: Vec<FileDiffSummary> },
-}
-
-#[derive(Serialize)]
-struct BranchCard {
-    role: BranchRole,
-    run_id: String,
-    title: String,
-    status: String,
-    model: String,
-    turn_summary: String,
-    diff_summary: String,
-}
-
-#[derive(Serialize)]
-struct ConfirmDrop {
-    main_id: String,
-    fork_id: String,
-}
-
-#[derive(Serialize)]
-struct CompareForksState {
-    main_id: String,
-    fork_id: String,
-    main_card: BranchCard,
-    fork_card: BranchCard,
-    diff_state: DiffState,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pending_confirm: Option<ConfirmDrop>,
-    can_back: bool,
+    let mut out = Map::new();
+    out.insert("run".into(), json!(run_id.0.as_ref()));
+    out.insert("revisions_digest".into(), json!(revisions_digest));
+    out.insert("state".into(), json!(state));
+    out.insert("can_merge".into(), json!(can_merge));
+    out.insert("can_retry".into(), json!(can_retry));
+    out.insert("label".into(), json!(label));
+    insert_opt(&mut out, "error", error.map(|v| json!(v)));
+    insert_opt(&mut out, "outcome", outcome.map(|v| json!(v)));
+    Value::Object(out)
 }
 
 fn run_status_label(status: &RunStatus) -> &'static str {
@@ -1030,11 +1127,11 @@ fn run_status_label(status: &RunStatus) -> &'static str {
     }
 }
 
-fn map_file_kind(kind: FileKind) -> FileChangeKind {
+fn file_kind_str(kind: FileKind) -> &'static str {
     match kind {
-        FileKind::Added => FileChangeKind::Added,
-        FileKind::Modified => FileChangeKind::Modified,
-        FileKind::Removed => FileChangeKind::Removed,
+        FileKind::Added => "added",
+        FileKind::Modified => "modified",
+        FileKind::Removed => "removed",
     }
 }
 
@@ -1050,28 +1147,26 @@ fn branch_files_summary(files: &[FileStat]) -> String {
 
 fn build_branch_card(
     state: &RuneShellState,
-    role: BranchRole,
+    role: &'static str,
     run_id: &RunId,
     run_view: Option<&RunView>,
-    diff_summary: String,
-) -> BranchCard {
+    diff_summary: &str,
+) -> Value {
     let summary = state.runs.iter().find(|r| r.id == run_id.0.as_ref());
-    let fallback_title = summary
-        .map(|r| r.title.as_str())
-        .unwrap_or(run_id.0.as_ref());
-    let fallback_model = summary.map(|r| r.model.as_str()).unwrap_or("");
-    let fallback_status = summary.map(|r| r.status.label()).unwrap_or("Ready");
     let title = run_view
         .map(|r| r.title.as_str())
         .filter(|t| !t.is_empty())
-        .unwrap_or(fallback_title);
+        .or_else(|| summary.map(|r| r.title.as_str()))
+        .unwrap_or(run_id.0.as_ref());
     let status = run_view
         .map(|r| run_status_label(&r.status))
-        .unwrap_or(fallback_status);
+        .or_else(|| summary.map(|r| r.status.label()))
+        .unwrap_or("Ready");
     let model = run_view
         .map(|r| r.model.as_str())
         .filter(|m| !m.is_empty())
-        .unwrap_or(fallback_model);
+        .or_else(|| summary.map(|r| r.model.as_str()))
+        .unwrap_or("");
     let turn_summary = match run_view {
         Some(r) => {
             let reply_count = replies(r);
@@ -1082,18 +1177,18 @@ fn build_branch_card(
         None => format!("Run {}", run_id.0),
     };
 
-    BranchCard {
-        role,
-        run_id: run_id.0.to_string(),
-        title: display(title, 200),
-        status: display(status, 60),
-        model: display(model, 120),
-        turn_summary: display(&turn_summary, 120),
-        diff_summary: display(&diff_summary, 240),
-    }
+    json!({
+        "role": role,
+        "run_id": run_id.0.as_ref(),
+        "title": display(title, 200),
+        "status": display(status, 60),
+        "model": display(model, 120),
+        "turn_summary": display(&turn_summary, 120),
+        "diff_summary": display(diff_summary, 240),
+    })
 }
 
-fn capture_compare_forks(state: &RuneShellState) -> Option<CompareForksState> {
+fn capture_compare_forks(state: &RuneShellState) -> Option<Value> {
     let (main_id, fork_id, main_view, fork_view, code_state, can_back) = state
         .with_workspace(|ws| {
             let Route::Compare { main, fork } = ws.route() else {
@@ -1121,71 +1216,76 @@ fn capture_compare_forks(state: &RuneShellState) -> Option<CompareForksState> {
     let pending_confirm = (both_active
         && state.compare_drop_confirm.as_ref()
             == Some(&(main_id.clone(), fork_id.clone())))
-    .then(|| ConfirmDrop {
-        main_id: main_id.0.to_string(),
-        fork_id: fork_id.0.to_string(),
+    .then(|| {
+        json!({
+            "main_id": main_id.0.as_ref(),
+            "fork_id": fork_id.0.as_ref(),
+        })
     });
 
     let (main_diff, fork_diff, diff_state) = match code_state {
         Some(CodeState::Ready(code)) => {
-            let between = code
+            let between: Vec<Value> = code
                 .between
                 .iter()
                 .take(MAX_BETWEEN_FILES)
-                .map(|change| FileDiffSummary {
-                    path: display(&change.stat.path, 240),
-                    kind: map_file_kind(change.stat.kind),
-                    added: change.stat.added,
-                    removed: change.stat.removed,
+                .map(|change| {
+                    json!({
+                        "path": display(&change.stat.path, 240),
+                        "kind": file_kind_str(change.stat.kind),
+                        "added": change.stat.added,
+                        "removed": change.stat.removed,
+                    })
                 })
                 .collect();
             (
                 branch_files_summary(&code.main),
                 branch_files_summary(&code.fork),
-                DiffState::Ready { between },
+                json!({ "kind": "ready", "between": between }),
             )
         }
         Some(CodeState::Loading) => (
             "Loading main branch diff...".to_owned(),
             "Loading fork branch diff...".to_owned(),
-            DiffState::Loading,
+            json!({ "kind": "loading" }),
         ),
         Some(CodeState::Unavailable(reason)) => (
             "Diff unavailable.".to_owned(),
             "Diff unavailable.".to_owned(),
-            DiffState::Unavailable {
-                reason: display(&reason, 240),
-            },
+            json!({ "kind": "unavailable", "reason": display(&reason, 240) }),
         ),
         None => (
             "Main branch ready for comparison.".to_owned(),
             "Fork branch ready for comparison.".to_owned(),
-            DiffState::Idle,
+            json!({ "kind": "idle" }),
         ),
     };
 
-    let main_card = build_branch_card(
-        state,
-        BranchRole::Main,
-        &main_id,
-        main_view.as_ref(),
-        main_diff,
+    let mut out = Map::new();
+    out.insert("main_id".into(), json!(main_id.0.as_ref()));
+    out.insert("fork_id".into(), json!(fork_id.0.as_ref()));
+    out.insert(
+        "main_card".into(),
+        build_branch_card(
+            state,
+            "main",
+            &main_id,
+            main_view.as_ref(),
+            &main_diff,
+        ),
     );
-    let fork_card = build_branch_card(
-        state,
-        BranchRole::Fork,
-        &fork_id,
-        fork_view.as_ref(),
-        fork_diff,
+    out.insert(
+        "fork_card".into(),
+        build_branch_card(
+            state,
+            "fork",
+            &fork_id,
+            fork_view.as_ref(),
+            &fork_diff,
+        ),
     );
-
-    Some(CompareForksState {
-        main_id: main_id.0.to_string(),
-        fork_id: fork_id.0.to_string(),
-        main_card,
-        fork_card,
-        diff_state,
-        pending_confirm,
-        can_back,
-    })
+    out.insert("diff_state".into(), diff_state);
+    insert_opt(&mut out, "pending_confirm", pending_confirm);
+    out.insert("can_back".into(), json!(can_back));
+    Some(Value::Object(out))
 }

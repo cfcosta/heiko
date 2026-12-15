@@ -24,7 +24,6 @@ pub mod queue;
 pub mod remote;
 pub mod route;
 pub mod setup;
-pub mod ship;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub mod titles;
