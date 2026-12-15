@@ -318,6 +318,7 @@ fn start_worker<S: FnMut(Value) -> Result<Value, String> + 'static>(
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
     std::thread::Builder::new()
         .name("heiko-rune-screen-test".into())
+        .stack_size(8 * 1024 * 1024)
         .spawn(move || match create() {
             Ok(mut session) => {
                 let _ = ready_tx.send(Ok(()));

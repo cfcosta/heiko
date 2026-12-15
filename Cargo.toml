@@ -254,12 +254,18 @@ debug-assertions = false
 opt-level = 0
 
 [profile.ci-tests.package.heiko-luau]
-opt-level = 1
+opt-level = 2
 
 [profile.ci-tests.package.heiko-luau-plugins-host]
-opt-level = 1
+opt-level = 2
 
 [profile.ci-tests.package.heiko-built-in-tests]
+opt-level = 2
+
+[profile.ci-tests.package.heiko-ui-rune]
+opt-level = 1
+
+[profile.ci-tests.package.heiko-ui-tree-rune]
 opt-level = 1
 
 [profile.ci-tests.package.mlua]

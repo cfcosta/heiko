@@ -80,7 +80,7 @@ destinations, drafts and effect counts. Keep layout assertions specific
 to each design.
 Reuse [workspace intents](../../crates/heiko-ui-state/src/project_workspace.rs),
 [launch tracking](../../crates/heiko-ui-state/src/launch.rs) and
-[shipping checks](../../crates/heiko-ui-state/src/ship.rs) behind the new
+shipping checks (`crates/heiko-ui-state/src/ship.rs`) behind the new
 interface. Their invariants should hold for every package.
 
 ## The smallest useful cut
@@ -106,7 +106,7 @@ require rebuilding Rust to change how someone edits an issue.
 
 **Feasibility check.** A separate headless experiment used the existing
 `heiko.ui.button`, [`Node`](../../crates/heiko-ui-plugin/src/tree.rs) and
-[`Draw`](../../crates/heiko-ui-tree-rune/src/render.rs). Two small Luau
+`Draw` (`crates/heiko-ui-tree-rune/src/render.rs`). Two small Luau
 files placed real navigation controls above or below the mounted run screen.
 At 390, 719, 720, 960, 1099, 1100 and 1440 px, both swap directions passed.
 The test opened a run by clicking, typed `ab`, started Japanese preedit,
@@ -203,7 +203,7 @@ pointer activation.
 
 - **Full routes.** Encode every [`Route`](../../crates/heiko-ui-state/src/route.rs)
   field as a tagged value. Resolve setup plugin IDs against known entries.
-  A full route passed through [`project_route` and back](../../crates/heiko-ui-rune/src/bridge.rs)
+  A full route passed through `project_route` and back (`crates/heiko-ui-rune/src/bridge.rs`)
   changed in **39 of 124** demo fixtures. These comprised 15 plugin pages
   with parameters, 12 setup steps, 6 inbox selections or modes, 5 pairing
   steps and 1 Issues view. This measures information lost by the conversion.
@@ -234,7 +234,7 @@ pointer activation.
 
 [ADR 0071](../decisions/0071-agents-ui-and-orchestration-in-luau.md)
 already calls for moving Agents UI. It exercises a failure that a read-only
-example cannot expose. [`new_agent`](../../crates/plugins/heiko-agents/src/ui/page.rs)
+example cannot expose. `new_agent` (`crates/plugins/heiko-agents/src/ui/page.rs`)
 tries to open the conversation and reset the form during drawing.
 `plugin_page_screen` discards the requests collected by
 [`with_plugin`](../../crates/heiko-ui-rune/src/plugins.rs) on that path
@@ -329,7 +329,7 @@ but would have limited offline behavior for custom workflows.
   plugin or grant new permissions.
 - Version the package API, declare required capabilities and generate
   Luau types and exhaustive coverage checks from the same definitions.
-  Follow the [plugin parity checks](../../crates/plugins/heiko-luau-plugins-host/tests/parity_table.rs).
+  Follow the plugin parity checks (`crates/plugins/heiko-luau-plugins-host/tests/parity_table.rs`).
   Reject incompatible versions, unknown effects and invalid bindings
   before activation. Keep Rust validation for every intent, including
   native file access and revision-bound shipping. Reserve a trusted

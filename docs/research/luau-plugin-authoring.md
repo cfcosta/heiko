@@ -714,7 +714,7 @@ nvim /tmp/garden/src/client.luau
 ```
 
 With a package source open, start the language server for that package.
-[Neovim documents this configuration in its LSP reference.](<https://neovim.io/doc/user/lsp/#vim.lsp.start()>)
+[Neovim documents this configuration in its LSP reference.](https://neovim.io/doc/user/lsp/#vim.lsp.start%28%29)
 
 ```lua
 local root = assert(vim.fs.root(0, "heiko.toml"))
@@ -787,7 +787,8 @@ research checkout at `490b181069f2`. Use the commands above for the current SDK.
    its reachable sources, allowed assets and public contract data. A test
    change can rerun tests without changing the installed UI digest.
 3. Generate both sides from the contract. Check sample packages and
-   deliberately broken variants alongside [the existing parity tests](../../crates/plugins/heiko-luau-plugins-host/tests/parity_table.rs).
+   deliberately broken variants alongside the existing parity tests
+   (`crates/plugins/heiko-luau-plugins-host/tests/parity_table.rs`).
    Make the [authoring instructions](../../crates/plugins/heiko-luau-plugins-host/skill/SKILL.md),
    CLI starter, editor examples and test fixtures use the same examples.
    Treat every documented sample as a test. Preserve the existing
@@ -847,7 +848,7 @@ accepting an expired click made the corresponding test fail.
 
 **Control identity.** A ninth test saved the second button's Rune ID,
 reversed the rows, refreshed task B and clicked that ID again. With
-[positional keys](../../crates/heiko-ui-tree-rune/src/render.rs) it
+positional keys (`crates/heiko-ui-tree-rune/src/render.rs`) it
 selected A. This demonstrates what happens when a headless test reuses
 an element ID. A fresh tap on the live app was outside the experiment.
 In a disposable build, keying the button by mount and control made all

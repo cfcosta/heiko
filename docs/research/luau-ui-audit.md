@@ -46,7 +46,7 @@ Two smaller checks caught omissions in the plan.
 ## What can change about the agent?
 
 The [host slot list](../../crates/heiko-ui-plugin/src/slots.rs) and
-[Luau parity table](../../crates/plugins/heiko-luau-plugins-host/tests/parity_table.rs)
+Luau parity table (`crates/plugins/heiko-luau-plugins-host/tests/parity_table.rs`)
 give a separate boundary. At the audit revision Luau can supply seven of
 eleven roles. Storage, version control, the streaming model provider and
 the run loop have native implementations. A UI package can request only

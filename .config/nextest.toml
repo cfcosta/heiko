@@ -17,6 +17,7 @@ setup = "no-disk-syncs"
 [profile.ci]
 default-filter = """
 not (test(/(^|::)[a-z0-9_]*_model::/)
+  | (package(heiko-remote) & binary(=tests) & test(=crash_window::crash_window_model_preserves_durability_and_replay_invariants))
   | (package(heiko-ui) & binary(=tests))
   | (package(heiko-mcp) & binary(=stdio))
   | (package(heiko-phone) & test(/qr::tests::a_code_reads_turned_and_at_any_size/))
@@ -36,6 +37,7 @@ not (test(/(^|::)[a-z0-9_]*_model::/)
 [profile.models]
 default-filter = """
 test(/(^|::)[a-z0-9_]*_model::/)
+  | (package(heiko-remote) & binary(=tests) & test(=crash_window::crash_window_model_preserves_durability_and_replay_invariants))
   | (package(heiko-ui) & binary(=tests))
   | (package(heiko-mcp) & binary(=stdio))
   | (package(heiko-phone) & test(/qr::tests::a_code_reads_turned_and_at_any_size/))
