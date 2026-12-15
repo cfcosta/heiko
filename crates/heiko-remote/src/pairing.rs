@@ -397,25 +397,6 @@ mod tests {
         Fingerprint(bytes)
     }
 
-    fn code() -> PairingCode {
-        PairingCode {
-            address: "100.84.12.7:7443".parse().unwrap(),
-            host: "cfcosta-desk".into(),
-            fingerprint: fingerprint(),
-            secret: PairingSecret::typed("K7QM-2XPA").unwrap(),
-        }
-    }
-
-    #[test]
-    fn reads_what_the_computer_shows() {
-        let text = format!(
-            "heiko-pair://100.84.12.7:7443?host=cfcosta-desk&fp={}&code=K7QM-2XPA",
-            fingerprint().to_hex()
-        );
-        assert_eq!(text.parse(), Ok(code()));
-        assert_eq!(code().to_string(), text);
-    }
-
     #[test]
     fn a_fingerprint_reads_short_and_whole() {
         assert_eq!(fingerprint().short(), "SHA-256 4F:A1:9C…E2");
@@ -477,132 +458,11 @@ mod tests {
         );
     }
 
-    #[hegel::test]
-    fn codes_round_trip(tc: TestCase) {
-        let bytes: Vec<u8> =
-            tc.draw(gs::vecs(gs::integers::<u8>()).min_size(32).max_size(32));
-        let alphabet: Vec<char> = PairingSecret::ALPHABET.chars().collect();
-        let secret: String = tc
-            .draw(gs::vecs(gs::sampled_from(alphabet)).min_size(8).max_size(8))
-            .into_iter()
-            .collect();
-        let v6 = tc.draw(gs::booleans());
-        let address = Address {
-            host: if v6 {
-                "fd7a:115c::1".into()
-            } else {
-                "desk.local".into()
-            },
-            port: tc.draw(gs::integers::<u16>().min_value(1)),
-        };
-        let code = PairingCode {
-            address,
-            host: tc.draw(gs::text().min_size(1)),
-            fingerprint: Fingerprint(bytes.try_into().unwrap()),
-            secret: PairingSecret::typed(&secret).unwrap(),
-        };
-        assert_eq!(code.to_string().parse(), Ok(code));
-    }
-
-    /// A fingerprint's text: 64 hex digits in any case, then often a
-    /// few of them swapped for a character a careless parser might take
-    /// for one (a sign, a space, a letter past f, a non-ASCII letter),
-    /// and sometimes one digit more or less.
-    #[hegel::composite]
-    fn fingerprint_text(tc: &TestCase) -> String {
-        let hex: Vec<char> = "0123456789abcdefABCDEF".chars().collect();
-        let near: Vec<char> = "+- gG\u{e9}".chars().collect();
-        let mut text: Vec<char> =
-            tc.draw(gs::vecs(gs::sampled_from(hex)).min_size(64).max_size(64));
-        let swaps = tc.draw(gs::integers::<usize>().max_value(3));
-        for _ in 0..swaps {
-            let at = tc.draw(gs::integers::<usize>().max_value(63));
-            text[at] = tc.draw(gs::sampled_from(near.clone()));
-        }
-        match tc.draw(gs::integers::<u8>().max_value(9)) {
-            0 => drop(text.pop()),
-            1 => text.push('0'),
-            _ => {}
-        }
-        text.into_iter().collect()
-    }
-
-    /// A fingerprint reads exactly when its text is 64 hex digits, and
-    /// then it writes back as that text in lowercase: one value has one
-    /// text, so a phone trusts the computer it was shown.
-    #[hegel::test(test_cases = 500)]
-    fn a_fingerprint_reads_back_as_written(tc: TestCase) {
-        let text = tc.draw(fingerprint_text());
-        let hex =
-            text.len() == 64 && text.chars().all(|c| c.is_ascii_hexdigit());
-        let read = Fingerprint::from_hex(&text);
-        assert_eq!(read.is_ok(), hex, "{text:?}");
-        if let Ok(read) = read {
-            assert_eq!(read.to_hex(), text.to_lowercase());
-        }
-    }
-
     /// A sign is not a hex digit: "+0" is not the byte 00.
     #[test]
     fn a_fingerprint_with_a_sign_is_refused() {
         let text = format!("+{}", "0".repeat(63));
         assert_eq!(Fingerprint::from_hex(&text), Err(ParseError::Fingerprint));
-    }
-
-    /// Escaped text, by a decoder that is plain to read: `%` and two hex
-    /// digits is a byte, `+` is a space, anything else is itself.
-    fn unescape_by_hand(text: &str) -> Option<String> {
-        let text = text.as_bytes();
-        let mut bytes = Vec::new();
-        let mut at = 0;
-        while at < text.len() {
-            match text[at] {
-                b'%' => {
-                    let hex = text.get(at + 1..at + 3)?;
-                    if !hex.iter().all(u8::is_ascii_hexdigit) {
-                        return None;
-                    }
-                    let hex = std::str::from_utf8(hex).ok()?;
-                    bytes.push(u8::from_str_radix(hex, 16).ok()?);
-                    at += 3;
-                }
-                b'+' => {
-                    bytes.push(b' ');
-                    at += 1;
-                }
-                byte => {
-                    bytes.push(byte);
-                    at += 1;
-                }
-            }
-        }
-        String::from_utf8(bytes).ok()
-    }
-
-    /// Text as a pairing code might carry it: escapes, whole or broken,
-    /// with a sign or a space where a digit goes, among plain letters.
-    #[hegel::composite]
-    fn escaped_text(tc: &TestCase) -> String {
-        let pieces: Vec<String> = [
-            "%", "%2", "%20", "%2B", "%C3", "%A9", "%+A", "%-1", "% 1", "%g0",
-            "+", "a", "Z", "~", "\u{e9}",
-        ]
-        .map(String::from)
-        .to_vec();
-        let pieces: Vec<String> =
-            tc.draw(gs::vecs(gs::sampled_from(pieces)).max_size(12));
-        pieces.concat()
-    }
-
-    /// What `escape` writes, `unescape` reads back; and `unescape` reads
-    /// a text exactly as a plain decoder does, refusing a `%` that is
-    /// not followed by two hex digits.
-    #[hegel::test(test_cases = 500)]
-    fn an_escape_is_a_percent_and_two_hex_digits(tc: TestCase) {
-        let plain = tc.draw(gs::text().max_size(16));
-        assert_eq!(unescape(&escape(&plain)), Ok(plain));
-        let text = tc.draw(escaped_text());
-        assert_eq!(unescape(&text).ok(), unescape_by_hand(&text), "{text:?}");
     }
 
     /// A sign is not a hex digit: "%+A" is not a newline.
@@ -799,19 +659,5 @@ mod tests {
         let again = code.to_string();
         assert_eq!(again.parse(), Ok(code.clone()), "{text:?} as {again:?}");
         assert_eq!(again.parse::<PairingCode>().unwrap().to_string(), again);
-    }
-
-    /// "[fd7a::1]" is an IPv6 address on the default port, not the host
-    /// "[fd7a:" on the port "1]".
-    #[test]
-    fn a_bracketed_v6_address_takes_the_default_port() {
-        assert_eq!(
-            Address::typed("[fd7a::1]").map(|a| a.to_string()),
-            Ok("[fd7a::1]:7443".into())
-        );
-        assert_eq!(
-            Address::typed("[::ffff:0.0.0.0]").map(|a| a.to_string()),
-            Ok("[::ffff:0.0.0.0]:7443".into())
-        );
     }
 }

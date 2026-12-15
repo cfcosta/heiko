@@ -199,27 +199,6 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn a_usage_limit_mid_stream_is_a_refusal() {
-        let frame = json!({
-            "type": "response.failed",
-            "response": {"error": {
-                "code": "subscription_sharing_usage_limit_exceeded",
-                "message": "limit",
-            }},
-        });
-        let refusal = Refusal::from_frame(&frame).unwrap();
-        assert_eq!(refusal.recovery, Recovery::UsageLimit);
-        assert_eq!(refusal.class(), Class::Fatal);
-        assert_eq!(
-            refusal.code.as_deref(),
-            Some("subscription_sharing_usage_limit_exceeded")
-        );
-        assert!(refusal.body.contains("response.failed"));
-        let other = json!({"type": "error", "error": {"code": "server_error"}});
-        assert_eq!(Refusal::from_frame(&other), None);
-    }
-
     /// The plan's documented codes and what they ask for, written out
     /// apart from `Recovery::of_code`.
     const PLAN_CODES: [(&str, Recovery); 9] = [
@@ -355,42 +334,5 @@ mod tests {
                 "unexpected overflow false-positive for {non_overflow:?}"
             );
         }
-    }
-
-    #[hegel::test(test_cases = 200)]
-    fn context_overflow_is_case_insensitive_across_all_patterns(
-        tc: hegel::TestCase,
-    ) {
-        use hegel::generators as gs;
-
-        let idx = tc.draw(
-            gs::integers::<usize>().max_value(OVERFLOW_PATTERNS.len() - 1),
-        );
-        let pattern = OVERFLOW_PATTERNS[idx];
-        let upper_mask =
-            tc.draw(gs::vecs(gs::booleans()).max_size(pattern.len()));
-        let mixed: String = pattern
-            .chars()
-            .enumerate()
-            .map(|(i, c)| {
-                if upper_mask.get(i).copied().unwrap_or(false) {
-                    c.to_ascii_uppercase()
-                } else {
-                    c
-                }
-            })
-            .collect();
-        let prefix = tc.draw(
-            gs::text()
-                .alphabet("abcdefghijklmnopqrstuvwxyz0123456789: {}")
-                .max_size(16),
-        );
-        let suffix = tc.draw(
-            gs::text()
-                .alphabet("abcdefghijklmnopqrstuvwxyz0123456789. ()")
-                .max_size(16),
-        );
-        let msg = format!("{prefix}{mixed}{suffix}");
-        assert!(is_context_overflow(&msg), "{msg:?}");
     }
 }

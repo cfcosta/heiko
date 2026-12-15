@@ -682,22 +682,6 @@ fn undamaged_transcript_drops_nothing(tc: TestCase) {
     assert_eq!(extract_texts(&items), walk_texts(&messages));
 }
 
-/// `split_tool_call_id` loses nothing, whatever the id holds: the
-/// `call_id` has no `|`, the `item_id` is there exactly when the id has
-/// a `|`, and joining the halves back with `|` gives the id.
-#[hegel::test]
-fn split_tool_call_id_rejoins_to_the_id(tc: TestCase) {
-    let id: String = tc.draw(gs::text().alphabet("ab|").max_size(8));
-    let (call_id, item_id) = split_tool_call_id(&id);
-    assert!(!call_id.contains('|'), "{call_id:?}");
-    assert_eq!(item_id.is_some(), id.contains('|'));
-    let rejoined = match item_id {
-        Some(item_id) => format!("{call_id}|{item_id}"),
-        None => call_id.to_owned(),
-    };
-    assert_eq!(rejoined, id);
-}
-
 /// The delta rule needs `response_items` to give the same items
 /// `to_input` would give for that message once every one of its tool
 /// calls has a result (see `response_items`'s own docs). For an

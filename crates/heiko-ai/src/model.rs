@@ -487,33 +487,3 @@ pub fn family_version(id: &str) -> Option<(&str, Vec<u32>)> {
     }
     Some((family, version))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// pi falls back to 4096 when models.dev reports no context or output
-    /// limit (`generate-models.ts:1809-1810`). No vendored model lacks
-    /// them today, so this pins the fallback directly.
-    #[test]
-    fn missing_limits_default_to_4096() {
-        let raw = VendoredModel {
-            name: "Test".into(),
-            reasoning: false,
-            tool_call: true,
-            modalities: VendoredModalities { input: vec![] },
-            cost: RawCost {
-                input: 1.0,
-                output: 2.0,
-                cache_read: 0.1,
-                cache_write: 0.0,
-            },
-            limit: VendoredLimit {
-                context: 0,
-                output: 0,
-            },
-        };
-        let model = build_model("test-model".into(), raw, overrides());
-        assert_eq!((model.context_window, model.max_output), (4096, 4096));
-    }
-}

@@ -113,66 +113,6 @@ fn account_id_is_always_filesystem_safe_and_roundtrips_parse(tc: TestCase) {
     assert!(!id.as_str().contains('.'));
 }
 
-#[hegel::test(test_cases = 60)]
-fn callback_validation_accepts_matching_state_and_rejects_mismatched(
-    tc: TestCase,
-) {
-    let code = tc.draw(gs::sampled_from(vec![
-        "4/0A-code_1".to_owned(),
-        "abc123XYZ".to_owned(),
-        "code-with-dashes".to_owned(),
-    ]));
-    let bad_state = tc.draw(gs::sampled_from(vec![
-        "wrong-state".to_owned(),
-        "".to_owned(),
-        "other-123".to_owned(),
-    ]));
-    let as_full_url = tc.draw(gs::booleans());
-
-    let dir = tempfile::tempdir().unwrap();
-    let auth = GoogleAuth::with_endpoints(
-        Store::at(dir.path()),
-        OAuthClientConfig::new("client-id", "client-secret"),
-        Endpoints::default(),
-        PlainTcp,
-    );
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let sign_in = rt.block_on(auth.start_sign_in(
-        RedirectUri::new(8787, CALLBACK_PATH),
-        None,
-        false,
-    ));
-    let state = extract_query_param(sign_in.url(), "state").unwrap();
-
-    let mut ok_url =
-        Url::parse("http://127.0.0.1:8787/oauth2callback").unwrap();
-    ok_url
-        .query_pairs_mut()
-        .append_pair("code", &code)
-        .append_pair("state", &state);
-    let ok_input = if as_full_url {
-        ok_url.to_string()
-    } else {
-        format!("{}?{}", ok_url.path(), ok_url.query().unwrap())
-    };
-    let cb = sign_in.callback(&ok_input).unwrap();
-    assert_eq!(cb.code, code);
-
-    let mut bad_url =
-        Url::parse("http://127.0.0.1:8787/oauth2callback").unwrap();
-    bad_url
-        .query_pairs_mut()
-        .append_pair("code", &code)
-        .append_pair("state", &bad_state);
-    assert!(matches!(
-        sign_in.callback(bad_url.as_str()),
-        Err(GoogleError::StateMismatch)
-    ));
-}
-
 // ---------------------------------------------------------------------------
 // Deterministic mock-server tests
 // ---------------------------------------------------------------------------

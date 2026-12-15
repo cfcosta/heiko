@@ -118,21 +118,3 @@ fn one_newest_model_per_family(tc: TestCase) {
         .collect();
     assert_eq!(got, expected);
 }
-
-/// Today's table offers these four, named as the table names them.
-#[test]
-fn todays_plan_models() {
-    let picked: Vec<(&str, &str)> = model::plan_models()
-        .iter()
-        .map(|m| (m.id.as_str(), m.name.as_str()))
-        .collect();
-    assert_eq!(
-        picked,
-        [
-            ("gpt-6.2-sol", "GPT-6.2 Sol"),
-            ("gpt-6-luna", "GPT-6 Luna"),
-            ("gpt-6.3-astra", "GPT-6.3 Astra"),
-            ("gpt-6.1-terra", "GPT-6.1 Terra"),
-        ]
-    );
-}

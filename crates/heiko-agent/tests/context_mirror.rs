@@ -399,7 +399,7 @@ fn clm_overflow_rolls_back_last_turn_archives_it_and_retries() {
         let art_dir = tempfile::tempdir().unwrap();
         let store = memory_store().await;
         let artifacts = heiko_artifacts::Bytes::new(
-            art_dir.path().to_path_buf(),
+            art_dir.path(),
             heiko_artifacts::Quotas::default(),
         )
         .unwrap();
@@ -528,7 +528,7 @@ fn context_rewind_preserves_prefix_and_archives_dropped_turns_losslessly() {
     block_on(async {
         let art_dir = tempfile::tempdir().unwrap();
         let bytes = heiko_artifacts::Bytes::new(
-            art_dir.path().to_path_buf(),
+            art_dir.path(),
             heiko_artifacts::Quotas::default(),
         )
         .unwrap();

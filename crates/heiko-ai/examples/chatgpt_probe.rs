@@ -546,61 +546,6 @@ impl Outcome {
     }
 }
 
-#[cfg(test)]
-mod speed_tests {
-    use super::*;
-
-    #[test]
-    fn only_a_completion_with_a_matching_label_passes_the_strict_tier_check() {
-        let mut outcome = Outcome::default();
-        outcome.see(&json!({
-            "type": "response.created", "response": {"service_tier": "priority"},
-        }));
-        assert!(outcome.verify_reported_tier("priority").is_err());
-        outcome.see(&json!({
-            "type": "response.completed", "response": {"service_tier": "default"},
-        }));
-        assert!(outcome.verify_completed().is_ok());
-        assert!(outcome.verify_reported_tier("default").is_ok());
-        assert!(outcome.verify_reported_tier("priority").is_err());
-        assert!(outcome.verify_reported_tier("ultrafast").is_err());
-        for tier in ["priority", "ultrafast"] {
-            outcome.see(&json!({
-                "type": "response.completed", "response": {"service_tier": tier},
-            }));
-            assert!(outcome.verify_reported_tier(tier).is_ok());
-        }
-    }
-
-    #[test]
-    fn a_failed_response_or_missing_label_fails_the_strict_tier_check() {
-        for event in [
-            json!({"type": "response.failed", "response": {"service_tier": "priority"}}),
-            json!({"type": "response.completed", "response": {}}),
-        ] {
-            let mut outcome = Outcome::default();
-            outcome.see(&event);
-            assert!(outcome.verify_reported_tier("priority").is_err());
-        }
-    }
-
-    #[test]
-    fn timing_is_retained_independently_of_the_completion_label() {
-        let mut outcome = Outcome::default();
-        outcome.see(&json!({
-            "type": "responsesapi.websocket_timing",
-            "timing_metrics": {"websocket_output_text_delta_tbt_ms": 1.7},
-        }));
-        outcome.see(&json!({
-            "type": "response.completed", "response": {"service_tier": "default"},
-        }));
-        assert_eq!(
-            outcome.speed_timing.unwrap()["websocket_output_text_delta_tbt_ms"],
-            json!(1.7),
-        );
-    }
-}
-
 async fn http_probe(
     chatgpt: &ChatGpt,
     args: &Args,

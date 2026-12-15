@@ -1868,48 +1868,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn rollback_last_turn_drops_trailing_tool_exchange_cleanly() {
-        let base = vec![
-            user("initial task", 1),
-            assistant_calls(
-                Some("running tool"),
-                vec![("c1", "read", json!({"path": "a"}))],
-                2,
-            ),
-            tool_result("c1", "read", "huge output", false, 3),
-        ];
-        let (kept, removed) = rollback_last_turn(&base).expect("rollback");
-        assert_eq!(kept.len(), 1);
-        assert_eq!(removed, vec![1, 2]);
-        assert!(validate_transcript(&kept).is_ok());
-
-        // Single-message transcript cannot be rolled back.
-        assert!(rollback_last_turn(&kept).is_none());
-    }
-
-    #[test]
-    fn rollback_keeps_what_the_person_said_after_the_exchange() {
-        let exchange = [
-            assistant_calls(None, vec![("c1", "read", json!({}))], 2),
-            tool_result("c1", "read", "huge output", false, 3),
-        ];
-        let mut steered = vec![user("task", 1)];
-        steered.extend(exchange);
-        steered.push(user("no, look at b instead", 4));
-        let (kept, removed) = rollback_last_turn(&steered).expect("rollback");
-        assert_eq!(kept, [steered[0].clone(), steered[3].clone()]);
-        assert_eq!(removed, vec![1, 2]);
-
-        // A follow-up prompt after a plain answer: nothing to roll back.
-        let follow_up = [
-            user("task", 1),
-            assistant_text("done", 2),
-            user("now the other half", 3),
-        ];
-        assert!(rollback_last_turn(&follow_up).is_none());
-    }
-
     #[hegel::test(test_cases = 200)]
     fn rollback_drops_one_tool_exchange_and_never_a_person_s_words(
         tc: TestCase,

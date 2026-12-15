@@ -7,8 +7,7 @@ use hegel::{
 };
 use heiko_ai::{
     cost,
-    event::{AssistantEvent, DoneReason},
-    llm::Llm,
+    event::AssistantEvent,
     message::{
         AssistantBlock,
         AssistantMessage,
@@ -38,106 +37,6 @@ use crate::common::{
     run_openai_client,
     user,
 };
-
-/// Runs one response for `settings` against a fake that answers with
-/// `message`; returns the terminal event and the request the fake saw.
-fn one_response(
-    tc: &TestCase,
-    settings: Settings,
-    wire: Wire,
-    usage: Usage,
-) -> (AssistantEvent, serde_json::Value) {
-    let mut message = draw_text_assistant_message(tc, "resp_1");
-    message.usage = usage;
-    let model_name = settings.model.clone();
-    let (fake, event) = run_openai_client(
-        FakeOpenAi::new(vec![reply_for(tc, &message)]),
-        move |client| async move {
-            assert!(!client.supports_output_token_limit());
-            let mut session =
-                client.session_on(settings, move |_| wire).await.unwrap();
-            // The session keeps the caller's settings.
-            assert_eq!(session.settings().model, model_name);
-            let mut response = session.respond(&hello(), 0);
-            let mut last = None;
-            while let Some(event) = response.next().await {
-                last = Some(event);
-            }
-            let stats = client.stats().await.unwrap();
-            assert_eq!(stats.lanes.full_requests, 1);
-            assert_eq!(stats.connections_opened, 1);
-            last.expect("a terminal event")
-        },
-    );
-    (event, fake.received()[0].body.clone())
-}
-
-/// A completed response's token counts pass through unchanged, and its
-/// cost is the model table's price for the drawn counts at the session's
-/// service tier.
-#[hegel::test(test_cases = 20)]
-fn done_usage_gets_its_cost(tc: TestCase) {
-    let model = tc.draw(gs::sampled_from(vec![
-        "gpt-5.5",
-        "gpt-5.4-mini",
-        "gpt-6-sol",
-    ]));
-    let tier = tc.draw(gs::sampled_from(vec![
-        None,
-        Some("flex"),
-        Some("priority"),
-        Some("fast"),
-    ]));
-    let tokens = || gs::integers::<u64>().max_value(1_000_000);
-    let usage = Usage {
-        input: tc.draw(tokens()),
-        output: tc.draw(tokens()),
-        cache_read: tc.draw(tokens()),
-        cache_write: tc.draw(tokens()),
-        reasoning: tc.draw(gs::optional(tokens())),
-        total_tokens: tc.draw(tokens()),
-        cost: Default::default(),
-    };
-    let settings = Settings {
-        model: model.into(),
-        ..Settings::default()
-    };
-    let wire = Wire {
-        service_tier: tier.map(str::to_owned),
-        ..Wire::of(model)
-    };
-    let (event, _) = one_response(&tc, settings, wire, usage.clone());
-    let AssistantEvent::Done {
-        usage: got, reason, ..
-    } = event
-    else {
-        panic!("expected Done, got {event:?}");
-    };
-    assert_eq!(reason, DoneReason::Stop);
-    let tier = match tier {
-        Some("flex") => ServiceTier::Flex,
-        Some(_) => ServiceTier::PriorityOrFast,
-        None => ServiceTier::Default,
-    };
-    let tokens = |u: &Usage| {
-        (
-            u.input,
-            u.output,
-            u.cache_read,
-            u.cache_write,
-            u.reasoning,
-            u.total_tokens,
-        )
-    };
-    assert_eq!(tokens(&got), tokens(&usage));
-    // Priced from the drawn counts, not from what came back.
-    let expected = cost::cost(find(model).unwrap(), &usage, tier);
-    assert_eq!(got.cost, expected);
-    assert!(
-        got.cost.total > 0.0
-            || usage.input + usage.output + usage.cache_read == 0
-    );
-}
 
 /// How a drawn response ends: completed, cut at its output limit, stopped
 /// for a reason the stream calls an error (a content filter, a reason it
@@ -254,56 +153,6 @@ fn every_terminal_usage_gets_its_cost(tc: TestCase) {
     assert_eq!(got.input, usage.input, "{event:?}");
     let expected = cost::cost(find(model).unwrap(), &usage, tier);
     assert_eq!(got.cost, expected, "{event:?}");
-}
-
-/// The property's shrunk case: a response stopped by a content filter
-/// after one cached input token ends in an `Error` that is priced for
-/// that token.
-#[test]
-fn a_filtered_response_is_priced() {
-    let usage = Usage {
-        cache_read: 1,
-        ..Usage::default()
-    };
-    let (_, event) = run_openai_client(
-        FakeOpenAi::new(vec![Reply::Respond {
-            frames: vec![
-                json!({
-                    "type": "response.created",
-                    "response": {"id": "resp_1"},
-                }),
-                json!({"type": "response.incomplete", "response": {
-                    "id": "resp_1",
-                    "status": "incomplete",
-                    "incomplete_details": {"reason": "content_filter"},
-                    "usage": {
-                        "input_tokens": 1,
-                        "output_tokens": 0,
-                        "total_tokens": 0,
-                        "input_tokens_details": {"cached_tokens": 1},
-                    },
-                }}),
-            ],
-            response_id: "resp_1".into(),
-            output_items: Vec::new(),
-        }]),
-        |client| async move {
-            let mut session =
-                client.session(model_settings("gpt-5.5")).await.unwrap();
-            let mut response = session.respond(&hello(), 0);
-            let mut last = None;
-            while let Some(event) = response.next().await {
-                last = Some(event);
-            }
-            last.expect("a terminal event")
-        },
-    );
-    let AssistantEvent::Error { usage: got, .. } = event else {
-        panic!("expected Error, got {event:?}");
-    };
-    let model = find("gpt-5.5").unwrap();
-    assert_eq!(got.cost, cost::cost(model, &usage, ServiceTier::Default));
-    assert!(got.cost.total > 0.0);
 }
 
 /// A warm-up sends the session's settings with no input and

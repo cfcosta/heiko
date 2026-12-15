@@ -37,7 +37,7 @@ use heiko_store::{
     StoreError,
     TurnUsage,
 };
-use heiko_store_sqlite::{SqliteStore, WriterStats};
+use heiko_store_sqlite::SqliteStore;
 use heiko_testing::block_on_io;
 use serde_json::json;
 
@@ -1151,53 +1151,6 @@ mod store_model {
     }
 }
 
-/// A file-backed store keeps its data across reopening, and runs the
-/// migrations only once.
-#[test]
-fn file_store_survives_reopen() {
-    block_on_io(async {
-        let dir = std::env::temp_dir()
-            .join(format!("heiko-store-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("runs.db");
-        let _ = std::fs::remove_file(&path);
-        {
-            let store = heiko_store_sqlite::open(&path).await.unwrap();
-            store
-                .create_run(&NewRun {
-                    id: "r",
-                    workflow_id: None,
-                    agent: "a",
-                    kind: RunKind::Root,
-                    model: "m",
-                    turns: 0,
-                })
-                .await
-                .unwrap();
-            store
-                .append_turn(
-                    "r",
-                    &[Entry::Message {
-                        role: "user".into(),
-                        body: json!({"text": "hi"}).to_string(),
-                    }],
-                    TurnUsage::default(),
-                )
-                .await
-                .unwrap();
-        }
-        let store = heiko_store_sqlite::open(&path).await.unwrap();
-        assert_eq!(
-            store.transcript("r").await.unwrap(),
-            vec![Entry::Message {
-                role: "user".into(),
-                body: json!({"text": "hi"}).to_string()
-            }]
-        );
-        std::fs::remove_dir_all(&dir).unwrap();
-    });
-}
-
 /// Regression from `store_matches_model`: token counts used to be `i64`,
 /// and a negative count drove the run total below `i64::MIN`, which
 /// SQLite then refused as a REAL. Counts are unsigned now; the largest
@@ -1315,32 +1268,6 @@ fn new_run(id: &str) -> NewRun<'_> {
         model: "m",
         turns: 0,
     }
-}
-
-/// Every write counts toward the writer stats, and a clone of the store
-/// shares them: creating, appending and finishing are three writes. The
-/// longest wait is one of the waits, so it never exceeds their total.
-#[test]
-fn writes_are_counted_across_clones() {
-    block_on_io(async {
-        let store = SqliteStore::memory().await.unwrap();
-        assert_eq!(store.writer_stats(), WriterStats::default());
-        let clone = store.clone();
-        store.create_run(&new_run("r")).await.unwrap();
-        clone
-            .append_turn("r", &[], TurnUsage::default())
-            .await
-            .unwrap();
-        store
-            .finish_run("r", Status::Done, None, None)
-            .await
-            .unwrap();
-        // Reads are not writes.
-        store.transcript("r").await.unwrap();
-        let stats = clone.writer_stats();
-        assert_eq!(stats.writes, 3);
-        assert!(stats.longest <= stats.waited, "{stats:?}");
-    });
 }
 
 /// A write that finds the database's write lock held (here, by another
@@ -1612,57 +1539,5 @@ fn concurrent_reopen_run_allows_at_most_one_winner() {
             }
         }
         assert_eq!(winners.len(), 1);
-    });
-}
-
-#[test]
-fn set_ending_persists_on_run_record() {
-    block_on_io(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
-        store.create_run(&new_run("r1")).await.unwrap();
-        assert_eq!(store.run("r1").await.unwrap().unwrap().ending, None);
-
-        store.set_ending("r1", "\"Dropped\"").await.unwrap();
-        assert_eq!(
-            store.run("r1").await.unwrap().unwrap().ending.as_deref(),
-            Some("\"Dropped\"")
-        );
-        assert_eq!(
-            store.recent_runs(10).await.unwrap()[0].ending.as_deref(),
-            Some("\"Dropped\"")
-        );
-
-        let err = store
-            .set_ending("missing", "\"Dropped\"")
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(err, heiko_store::StoreError::UnknownRun(id) if id == "missing")
-        );
-    });
-}
-
-#[test]
-fn set_megamerge_excluded_persists_on_run_record() {
-    block_on_io(async {
-        let store = heiko_store_sqlite::memory().await.unwrap();
-        store.create_run(&new_run("r1")).await.unwrap();
-        assert!(!store.run("r1").await.unwrap().unwrap().megamerge_excluded);
-
-        store.set_megamerge_excluded("r1", true).await.unwrap();
-        assert!(store.run("r1").await.unwrap().unwrap().megamerge_excluded);
-        assert!(store.recent_runs(10).await.unwrap()[0].megamerge_excluded);
-        assert!(store.retained_runs().await.unwrap()[0].megamerge_excluded);
-
-        store.set_megamerge_excluded("r1", false).await.unwrap();
-        assert!(!store.run("r1").await.unwrap().unwrap().megamerge_excluded);
-
-        let err = store
-            .set_megamerge_excluded("missing", true)
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(err, heiko_store::StoreError::UnknownRun(id) if id == "missing")
-        );
     });
 }

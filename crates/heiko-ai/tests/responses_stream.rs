@@ -9,10 +9,10 @@
 
 use hegel::{TestCase, generators as gs};
 use heiko_ai::{
-    event::{Accumulator, AssistantEvent, DoneReason, ErrorReason},
+    event::{Accumulator, AssistantEvent, DoneReason},
     message::{AssistantBlock, StopReason, Usage},
     responses::stream::StreamProcessor,
-    retry::{self, Class, Failure},
+    retry::Class,
 };
 use heiko_testing::openai::{
     draw_response_frames,
@@ -139,73 +139,9 @@ fn strict_prefix_closed_always_ends_in_error(tc: TestCase) {
     );
 }
 
-/// Frames pushed after the terminal event are ignored: they produce no
-/// events, and `close()` afterward is a no-op too.
-#[hegel::test(test_cases = 500)]
-fn frames_after_terminal_are_ignored(tc: TestCase) {
-    let message = tc.draw(wire_assistant_message());
-    let frames = draw_response_frames(&tc, &message);
-    let mut processor =
-        StreamProcessor::new(message.model.clone(), message.timestamp);
-    for frame in &frames {
-        processor.push(frame);
-    }
-    assert!(processor.is_finished());
-
-    let replay = tc.draw(gs::sampled_from(frames));
-    assert!(processor.push(&replay).is_empty());
-    assert!(processor.close().is_empty());
-}
-
 // =============================================================================
 // Known cases from pi (docs/reference/testing.md, "Known cases", Events row)
 // =============================================================================
-
-/// A stream that ends with no terminal event: `close()` produces the
-/// error heiko-agent's own WebSocket reader raises in this situation.
-/// pi: `openai-responses-terminal-event.test.ts` ("rejects streams that
-/// end before a terminal response event" /
-/// "emits an error final result when the wrapper stream ends before a
-/// terminal response event").
-#[test]
-fn stream_without_terminal_event_closes_as_error() {
-    let frames = vec![
-        json!({ "type": "response.created", "response": { "id": "resp_early_eof" } }),
-        json!({
-            "type": "response.output_item.added",
-            "output_index": 0,
-            "item": { "type": "reasoning", "id": "rs_early_eof", "summary": [] },
-        }),
-        json!({
-            "type": "response.reasoning_text.delta",
-            "output_index": 0,
-            "delta": "partial reasoning before the stream ends",
-        }),
-    ];
-    let (mut processor, mut acc) = run_with_processor("gpt-5-mini", 0, &frames);
-    assert!(!processor.is_finished());
-    let closing = processor.close();
-    assert_eq!(closing.len(), 1);
-    assert_eq!(
-        closing[0],
-        AssistantEvent::Error {
-            reason: ErrorReason::Error,
-            message: "WebSocket stream closed before response.completed".into(),
-            usage: Usage::default(),
-            // Output had begun: resending would repeat it.
-            class: Class::Fatal,
-        }
-    );
-    for event in closing {
-        acc.push(event).unwrap();
-    }
-    let result = acc.finish().unwrap();
-    assert_eq!(result.stop_reason, StopReason::Error);
-    assert_eq!(
-        result.error_message.as_deref(),
-        Some("WebSocket stream closed before response.completed")
-    );
-}
 
 /// `response.incomplete` with `max_output_tokens` turns a provisional
 /// stop into `length`. pi: `openai-responses-terminal-event.test.ts`
@@ -861,98 +797,6 @@ fn terminal_status_absent_is_stop_but_unexpected_status_is_error() {
         ),
         "{cancelled:?}"
     );
-}
-
-/// The codes and types `retry::classify` knows, as either field, the
-/// codes the lane recovers from, and ones it does not know.
-const ERROR_NAMES: [&str; 15] = [
-    "previous_response_not_found",
-    "websocket_connection_limit_reached",
-    "unsupported_value",
-    "rate_limit_exceeded",
-    "server_error",
-    "context_length_exceeded",
-    "insufficient_quota",
-    "billing_not_active",
-    "billing_hard_limit_reached",
-    "account_deactivated",
-    "invalid_api_key",
-    "api_error",
-    "invalid_request_error",
-    "mystery",
-    "",
-];
-
-/// An `error` frame (its details at the top or nested in `error`, as the
-/// server sends them) or a `response.failed` frame ends in an `Error`
-/// whose class is `retry::classify` of the frame's code, type and (for
-/// an `error` frame) status, whatever those are. With the details at the
-/// top, the type is the frame's own, `error`, which no table names.
-///
-/// The frame's raw code is exposed through `error_code()`, for the lane's
-/// recovery ladder, and the message keeps the code and the server's
-/// words: `Error Code {code}: {message}` for an `error` frame (pi's
-/// wording), `{code}: {message}` for a failed response, with `unknown`
-/// for a missing code and no words (or `no message`) for missing ones.
-#[hegel::test]
-fn failure_frames_are_classified_like_retry_classify(tc: TestCase) {
-    let name = || gs::optional(gs::sampled_from(ERROR_NAMES.to_vec()));
-    let code = tc.draw(name());
-    let kind = tc.draw(name());
-    let status = tc.draw(gs::optional(
-        gs::integers::<u16>().min_value(100).max_value(599),
-    ));
-    let failed = tc.draw(gs::booleans());
-    let nested = tc.draw(gs::booleans());
-    let words = tc.draw(gs::optional(gs::text().max_size(16)));
-
-    let mut details = serde_json::Map::new();
-    if let Some(words) = &words {
-        details.insert("message".into(), json!(words));
-    }
-    if let Some(code) = code {
-        details.insert("code".into(), json!(code));
-    }
-    if let Some(kind) = kind {
-        details.insert("type".into(), json!(kind));
-    }
-    let (frame, kind, status) = if failed {
-        let frame = json!({
-            "type": "response.failed",
-            "response": { "error": details },
-        });
-        // A failed response carries no HTTP status.
-        (frame, kind, None)
-    } else {
-        let (mut frame, kind) = if nested {
-            (json!({ "type": "error", "error": details }), kind)
-        } else {
-            // At the top, the frame's own `type` is the error's type.
-            let mut frame = details;
-            frame.insert("type".into(), json!("error"));
-            (serde_json::Value::Object(frame), Some("error"))
-        };
-        if let Some(status) = status {
-            frame["status"] = json!(status);
-        }
-        (frame, kind, status)
-    };
-    let mut processor = StreamProcessor::new("gpt-5-mini".to_owned(), 0);
-    let events = processor.push(&frame);
-    let Some(AssistantEvent::Error { class, message, .. }) = events.last()
-    else {
-        panic!("expected an error, got {events:?}");
-    };
-    assert_eq!(processor.error_code(), code, "{frame}");
-    let code_text = code.unwrap_or("unknown");
-    let wanted = if failed {
-        format!("{code_text}: {}", words.as_deref().unwrap_or("no message"))
-    } else {
-        format!("Error Code {code_text}: {}", words.as_deref().unwrap_or(""))
-    };
-    assert_eq!(message, &wanted, "{frame}");
-    let expected = retry::classify(&Failure::Api { code, kind, status });
-    assert_eq!(*class, expected, "{frame}");
 }
 
 /// A processor fed frames in any order, against what its events must

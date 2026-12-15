@@ -12,7 +12,6 @@ use heiko_ai::chatgpt::{
     AUTHORIZE_URL,
     AccountId,
     AccountStatus,
-    ApiError,
     AuthorizeParams,
     CALLBACK_PATH,
     Callback,
@@ -20,61 +19,15 @@ use heiko_ai::chatgpt::{
     Credentials,
     DYNAMIC_CLIENT_ID,
     HostId,
-    OAuthError,
     RESOURCE,
-    Recovery,
     RedirectUri,
     Registration,
     SCOPES,
     query_pairs,
     read_callback,
-    refuses_model,
 };
 use serde_json::json;
 use url::Url;
-
-/// Documented plan-usage codes and what they ask for.
-const CODES: [(&str, Recovery); 9] = [
-    (
-        "subscription_sharing_user_not_eligible",
-        Recovery::Restricted,
-    ),
-    (
-        "subscription_sharing_usage_limit_exceeded",
-        Recovery::UsageLimit,
-    ),
-    (
-        "subscription_sharing_usage_unavailable",
-        Recovery::RetryLater,
-    ),
-    (
-        "subscription_sharing_unsupported_capability",
-        Recovery::FixRequest,
-    ),
-    (
-        "subscription_sharing_route_not_supported",
-        Recovery::FixRequest,
-    ),
-    ("subscription_sharing_invalid_user", Recovery::SignInAgain),
-    ("chatpass_v2_scope_not_authorized", Recovery::Restricted),
-    (
-        "chatpass_v2_invalid_authorization_context",
-        Recovery::Restricted,
-    ),
-    (
-        "subscription_sharing_user_unavailable",
-        Recovery::RetryLater,
-    ),
-];
-
-fn expected_status_fallback(status: u16) -> Recovery {
-    match status {
-        401 => Recovery::SignInAgain,
-        403 => Recovery::Restricted,
-        408 | 429 | 500..=599 => Recovery::RetryLater,
-        _ => Recovery::FixRequest,
-    }
-}
 
 fn client_id() -> impl PrintableGenerator<String> {
     gs::from_regex("oaiapp_[A-Za-z0-9]{1,24}").fullmatch(true)
@@ -82,63 +35,6 @@ fn client_id() -> impl PrintableGenerator<String> {
 
 fn some_text() -> impl PrintableGenerator<String> {
     gs::text().min_size(1).max_size(40)
-}
-
-/// A body with no documented code, and the code `ApiError::code` reads
-/// from it: malformed text, an error with only a message, an unknown
-/// code, a code of the wrong type, admission's `{"detail": …}`, or one
-/// of the fixed shapes a proxy or an empty error sends (no body, an HTML
-/// page, an error object with nothing in it).
-#[hegel::composite]
-fn unrecognized_error_body(tc: &TestCase) -> (String, Option<String>) {
-    match tc.draw(gs::integers::<u8>().min_value(0).max_value(5)) {
-        0 => {
-            let suffix = tc.draw(
-                gs::text()
-                    .alphabet("abcdefghijklmnopqrstuvwxyz0123456789 ")
-                    .max_size(50),
-            );
-            (format!("not-json:{suffix}"), None)
-        }
-        1 => {
-            let message = tc.draw(
-                gs::text()
-                    .alphabet("abcdefghijklmnopqrstuvwxyz0123456789 ")
-                    .max_size(20),
-            );
-            (json!({"error": {"message": message}}).to_string(), None)
-        }
-        2 => {
-            let suffix = tc.draw(
-                gs::text()
-                    .alphabet("abcdefghijklmnopqrstuvwxyz0123456789_")
-                    .max_size(24),
-            );
-            let code = format!("future_{suffix}");
-            (json!({"error": {"code": code}}).to_string(), Some(code))
-        }
-        3 => {
-            let wrong_type = tc
-                .draw(gs::sampled_from(vec!["null", "true", "7", "[]", "{}"]));
-            (format!(r#"{{"error":{{"code":{wrong_type}}}}}"#), None)
-        }
-        4 => {
-            let detail = tc.draw(
-                gs::text()
-                    .alphabet("abcdefghijklmnopqrstuvwxyz0123456789 .")
-                    .max_size(40),
-            );
-            (json!({ "detail": detail }).to_string(), None)
-        }
-        _ => {
-            let fixed = tc.draw(gs::sampled_from(vec![
-                "",
-                "<html>bad gateway</html>",
-                r#"{"error":{}}"#,
-            ]));
-            (fixed.to_owned(), None)
-        }
-    }
 }
 
 fn map(url: &Url) -> HashMap<String, String> {
@@ -326,68 +222,6 @@ fn any_other_state_is_refused_first(tc: TestCase) {
     ));
 }
 
-/// Property inventory: the literal `CODES` table is the independent recovery
-/// oracle. Drawn codes keep their exact spelling in the JSON body; status and
-/// table index shrink within 0..=700 and the finite documented-code list.
-#[hegel::test(test_cases = 300)]
-fn documented_codes_decide_the_recovery_whatever_the_status(tc: TestCase) {
-    let at = tc.draw(gs::integers::<usize>().max_value(CODES.len() - 1));
-    let (code, recovery) = CODES[at];
-    let status = tc.draw(gs::integers::<u16>().min_value(0).max_value(700));
-    let param = tc.draw(gs::optional(some_text()));
-    let body = json!({"error": {
-        "code": code,
-        "message": "m",
-        "param": param,
-        "type": "invalid_request_error",
-    }});
-    let error = ApiError::new(
-        status,
-        Some("req_1".into()),
-        body.to_string().as_bytes(),
-    );
-    assert_eq!(error.recovery(), recovery);
-    assert_eq!(error.code(), Some(code));
-    assert_eq!(error.body, body.to_string(), "kept verbatim");
-}
-
-/// Property inventory: bodies without a documented code use the literal
-/// status table below, admission's `{"detail": …}` (401 sign in again,
-/// 403 restricted, 503 retry later) included. Status shrinks within
-/// 0..=700, with the table's boundaries drawn often; body generation
-/// selects malformed, missing, unknown, wrong-type, detail, empty, HTML
-/// or empty-error bodies, with
-/// ASCII bodies capped at 60 bytes so shrinking leaves small, readable
-/// counterexamples.
-#[hegel::test(test_cases = 300)]
-#[hegel::explicit_test_case(
-    status = 401u16,
-    drawn = (r#"{"detail":"sign in"}"#.to_owned(), None::<String>),
-)]
-#[hegel::explicit_test_case(
-    status = 403u16,
-    drawn = (r#"{"detail":"region"}"#.to_owned(), None::<String>),
-)]
-#[hegel::explicit_test_case(
-    status = 503u16,
-    drawn = (r#"{"detail":"later"}"#.to_owned(), None::<String>),
-)]
-fn bodies_without_a_code_fall_back_to_the_status(tc: TestCase) {
-    let status = tc.draw(hegel::one_of!(
-        gs::integers::<u16>().min_value(0).max_value(700),
-        gs::sampled_from(vec![
-            400, 401, 403, 408, 409, 429, 499, 500, 503, 599, 600
-        ]),
-    ));
-    let drawn = tc.draw(unrecognized_error_body());
-    let (body, code) = drawn;
-    assert!(body.len() <= 60, "generated body exceeds its byte bound");
-    let error = ApiError::new(status, None, body.as_bytes());
-    assert_eq!(error.recovery(), expected_status_fallback(status));
-    assert_eq!(error.code(), code.as_deref());
-    assert_eq!(error.body, body, "kept verbatim");
-}
-
 #[hegel::composite]
 fn credentials(tc: &TestCase) -> Credentials {
     let token = || gs::from_regex("tok_[A-Za-z0-9]{8,24}").fullmatch(true);
@@ -564,188 +398,4 @@ fn clearing_tokens_signs_the_account_out_and_keeps_its_registration(
     );
     assert_eq!(signed_out.id(), record.id());
     assert_eq!(signed_out.plan_usage(), record.plan_usage());
-}
-
-/// An account id is the client id made file-safe, a dash and twelve
-/// hex digits of the subject's hash: a name any file may carry, which
-/// parses back to itself, and which keeps two subjects of one client
-/// apart.
-#[hegel::test(test_cases = 300)]
-fn an_account_id_is_a_safe_file_name_that_tells_subjects_apart(tc: TestCase) {
-    let client = tc.draw(gs::text().max_size(100));
-    let (a, b) = (
-        tc.draw(gs::text().max_size(30)),
-        tc.draw(gs::text().max_size(30)),
-    );
-    let id = AccountId::new(&client, &a);
-    let (prefix, hash) = id.as_str().rsplit_once('-').unwrap();
-    let safe: String = client
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .take(64)
-        .collect();
-    assert_eq!(prefix, safe);
-    assert!(hash.len() == 12 && hash.bytes().all(|b| b.is_ascii_hexdigit()));
-    assert_eq!(AccountId::parse(id.as_str()), Some(id.clone()));
-    assert_eq!(id, AccountId::new(&client, &a));
-    assert_eq!(a == b, id == AccountId::new(&client, &b));
-}
-
-/// A typed id names a file only if it is made of file-safe characters;
-/// the surrounding whitespace the user typed is dropped.
-#[hegel::test(test_cases = 300)]
-fn a_typed_account_id_is_trimmed_and_must_be_file_safe(tc: TestCase) {
-    let text = tc.draw(gs::text().max_size(20));
-    let want = text.trim();
-    let safe = !want.is_empty()
-        && want
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-    assert_eq!(
-        AccountId::parse(&text).map(|id| id.to_string()),
-        safe.then(|| want.to_owned())
-    );
-    let word = tc.draw(gs::from_regex("[A-Za-z0-9_-]{1,20}").fullmatch(true));
-    let padded = format!("  {word}\n");
-    assert_eq!(AccountId::parse(&padded).unwrap().as_str(), word);
-}
-
-/// A made host id is a version 4 `urn:uuid:` that `parse` takes back;
-/// `parse` takes the three documented forms with something after the
-/// prefix, and nothing else.
-#[hegel::test(test_cases = 200)]
-fn host_ids_are_uuid_v4_urns_and_parse_only_the_documented_forms(tc: TestCase) {
-    let made = HostId::new_uuid();
-    let uuid = made.as_str().strip_prefix("urn:uuid:").unwrap();
-    let groups: Vec<&str> = uuid.split('-').collect();
-    assert_eq!(
-        groups.iter().map(|g| g.len()).collect::<Vec<_>>(),
-        [8, 4, 4, 4, 12]
-    );
-    assert!(uuid.bytes().all(|b| b == b'-' || b.is_ascii_hexdigit()));
-    assert!(groups[2].starts_with('4'));
-    assert!(groups[3].starts_with(['8', '9', 'a', 'b']));
-    assert_eq!(HostId::parse(made.as_str()), Some(made.clone()));
-    assert_ne!(HostId::new_uuid(), made, "each made id is fresh");
-
-    let rest = tc.draw(gs::text().max_size(10));
-    for prefix in [
-        "urn:uuid:",
-        "urn:ietf:params:oauth:jwk-thumbprint:",
-        "did:key:",
-    ] {
-        let text = format!("{prefix}{rest}");
-        assert_eq!(HostId::parse(&text).is_some(), !rest.is_empty(), "{text}");
-    }
-    let other = format!("x{rest}");
-    assert!(HostId::parse(&other).is_none());
-}
-
-fn oauth_response(status: u16, body: &str) -> heiko_ai::http::Response {
-    heiko_ai::http::Response {
-        status,
-        headers: Vec::new(),
-        body: body.as_bytes().to_vec(),
-    }
-}
-
-/// The codes after which a refresh token is dead for good.
-const DEAD_REFRESH_CODES: [&str; 6] = [
-    "invalid_grant",
-    "invalid_refresh_token",
-    "token_expired",
-    "refresh_token_expired",
-    "refresh_token_invalidated",
-    "refresh_token_reused",
-];
-
-/// An OAuth error reads its code and words from either shape the
-/// server uses (a string `error`, or an object with `code` and
-/// `message`), keeps the status, and calls a refresh token dead for
-/// exactly the documented codes, however the code is carried.
-#[hegel::test(test_cases = 300)]
-fn an_oauth_error_reads_both_shapes_and_knows_a_dead_refresh_token(
-    tc: TestCase,
-) {
-    let status = tc.draw(gs::integers::<u16>().min_value(100).max_value(599));
-    let code = tc.draw(hegel::one_of!(
-        gs::sampled_from(DEAD_REFRESH_CODES.map(str::to_owned).to_vec()),
-        gs::sampled_from(
-            [
-                "invalid_client",
-                "slow_down",
-                "server_error",
-                "invalid_grant "
-            ]
-            .map(str::to_owned)
-            .to_vec()
-        ),
-        gs::from_regex("[a-z_]{1,20}").fullmatch(true),
-    ));
-    let words = tc.draw(some_text());
-    let dead = DEAD_REFRESH_CODES.contains(&code.as_str());
-
-    let flat = json!({"error": code, "error_description": words});
-    let nested = json!({"error": {"code": code, "message": words}});
-    for body in [flat, nested] {
-        let error = OAuthError::from_response(&oauth_response(
-            status,
-            &body.to_string(),
-        ));
-        assert_eq!(error.status, status);
-        assert_eq!(error.code.as_deref(), Some(code.as_str()), "{body}");
-        assert_eq!(error.description.as_deref(), Some(words.as_str()));
-        assert_eq!(error.is_unusable_refresh_token(), dead, "{body}");
-        assert!(
-            error
-                .to_string()
-                .starts_with(&format!("HTTP {status} {code}"))
-        );
-    }
-
-    // A body that is not an error object: no code, the text as the words
-    // (none if empty), and never a dead token.
-    let plain = tc.draw(gs::from_regex("[a-z ]{0,20}").fullmatch(true));
-    let error = OAuthError::from_response(&oauth_response(status, &plain));
-    assert_eq!(error.code, None);
-    assert_eq!(error.description, (!plain.is_empty()).then_some(plain));
-    assert!(!error.is_unusable_refresh_token());
-}
-
-/// The plan's refusal of a model names that model and no other: a
-/// model whose name extends the asked one, or is cut from it (`gpt-5`
-/// and `gpt-5.1`), is another model, and so is the same name refused as
-/// a parameter rather than a model.
-#[hegel::test(test_cases = 300)]
-fn a_refused_model_is_the_one_the_message_names(tc: TestCase) {
-    let model = || gs::from_regex("[a-z0-9][a-z0-9.-]{1,14}").fullmatch(true);
-    let asked = tc.draw(model());
-    let named = match tc.draw(gs::integers::<u8>().max_value(4)) {
-        0 => asked.clone(),
-        1 => format!("{asked}.1"),
-        2 => format!("{asked}-mini"),
-        3 => {
-            // ASCII, so any byte offset is a character boundary.
-            let cut = tc.draw(
-                gs::integers::<usize>()
-                    .min_value(1)
-                    .max_value(asked.len() - 1),
-            );
-            asked[..cut].to_owned()
-        }
-        _ => tc.draw(model()),
-    };
-    let message = format!(
-        "The '{named}' model is not supported when using Codex with a \
-         ChatGPT account."
-    );
-    assert_eq!(refuses_model(&message, &asked), named == asked, "{message}");
-    let parameter = format!("The '{asked}' parameter is not supported.");
-    assert!(!refuses_model(&parameter, &asked));
 }

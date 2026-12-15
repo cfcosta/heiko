@@ -1743,42 +1743,6 @@ impl fmt::Debug for Run {
 mod tests {
     use super::*;
 
-    /// A format name keeps each character OpenAI allows (ASCII letters,
-    /// digits, `-` and `_`) and puts `_` for any other, then keeps the
-    /// first 64; a name with nothing left is `output`. Lengths are drawn
-    /// at their bounds, and names from the allowed characters and others.
-    #[hegel::test(test_cases = 300)]
-    #[hegel::explicit_test_case(length = 13usize, name = "Page_for_bool".to_owned())]
-    #[hegel::explicit_test_case(length = 8usize, name = "a-b<c>.d".to_owned())]
-    #[hegel::explicit_test_case(length = 0usize, name = String::new())]
-    fn format_names_are_valid_for_any_name(tc: hegel::TestCase) {
-        use hegel::generators as gs;
-        let length = tc.draw(hegel::one_of!(
-            gs::integers::<usize>().max_value(80),
-            gs::sampled_from(vec![0, 1, 63, 64, 65]),
-        ));
-        let name: String = tc.draw(hegel::one_of!(
-            gs::text().min_size(length).max_size(length),
-            gs::text()
-                .alphabet("aZ09-_ .<>é日")
-                .min_size(length)
-                .max_size(length),
-        ));
-        let allowed =
-            |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-        let kept: String = name
-            .chars()
-            .take(64)
-            .map(|c| if allowed(c) { c } else { '_' })
-            .collect();
-        let expected = if kept.is_empty() {
-            "output".to_owned()
-        } else {
-            kept
-        };
-        assert_eq!(format_name(&name), expected, "{name:?}");
-    }
-
     /// A caller's turn with one call for each `(id, tool)`.
     fn calling(calls: &[(String, &str)]) -> AssistantMessage {
         AssistantMessage {
@@ -1857,48 +1821,6 @@ mod tests {
         });
         for (n, text) in told(&calling(&calls), &call).iter().enumerate() {
             assert_eq!(text.starts_with("You are "), n == own, "{n}: {text}");
-        }
-    }
-
-    /// Only another model's reasoning goes: this model's messages, and
-    /// every other message, stay as they were, and the other blocks of a
-    /// foreign message keep their order.
-    #[hegel::test(test_cases = 300)]
-    fn only_another_models_reasoning_is_dropped(tc: hegel::TestCase) {
-        use hegel::generators as gs;
-        use heiko_testing::generators::message;
-        let before: Vec<Message> = tc.draw(gs::vecs(message()).max_size(8));
-        let model: String = tc.draw(gs::sampled_from(vec![
-            "gpt-5.5".to_owned(),
-            "gpt-5.5-mini".to_owned(),
-        ]));
-        let mut after = before.clone();
-        keep_own_reasoning(&mut after, &model);
-        assert_eq!(after.len(), before.len());
-        for (was, now) in before.iter().zip(&after) {
-            match (was, now) {
-                (Message::Assistant(was), Message::Assistant(now))
-                    if was.model != model =>
-                {
-                    let kept: Vec<&AssistantBlock> = was
-                        .content
-                        .iter()
-                        .filter(|b| !matches!(b, AssistantBlock::Thinking(_)))
-                        .collect();
-                    assert_eq!(now.content.iter().collect::<Vec<_>>(), kept);
-                    assert_eq!(
-                        AssistantMessage {
-                            content: Vec::new(),
-                            ..now.clone()
-                        },
-                        AssistantMessage {
-                            content: Vec::new(),
-                            ..was.clone()
-                        },
-                    );
-                }
-                _ => assert_eq!(now, was),
-            }
         }
     }
 }

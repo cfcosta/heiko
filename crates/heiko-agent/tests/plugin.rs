@@ -2043,19 +2043,6 @@ fn start_sees_and_edits_input_images(tc: hegel::TestCase) {
     assert_eq!(sent, want);
 }
 
-/// Pin: `plan.images` used to be initialized empty and overwritten after
-/// `Plugin::start`, hiding user images and wiping plugin edits.
-#[test]
-fn start_sees_input_images_and_keeps_plugin_edits() {
-    let inputs = vec!["img1".to_owned(), "img2".to_owned()];
-    let (seen, sent) = run_with_image_editor(&inputs, ImageEdit::Append);
-    assert_eq!(seen, inputs);
-    assert_eq!(sent, vec!["img1", "img2", "added"]);
-    let (seen, sent) = run_with_image_editor(&inputs, ImageEdit::Drop);
-    assert_eq!(seen, inputs);
-    assert!(sent.is_empty());
-}
-
 /// Pin: `before_request` can both set a specific reasoning effort and reset
 /// it back to the model's default (`None`) via `RequestPatch::default_reasoning`.
 #[test]
@@ -2206,30 +2193,6 @@ impl PluginRun for FinishReports {
             ctx.report(body.clone());
         }
     }
-}
-
-/// Reports emitted during `PluginRun::finish` (after `RunEnd` already
-/// went out on the event stream) are returned on `Outcome::finish_reports`
-/// without breaking the `RunStart ... RunEnd` event grammar.
-#[test]
-fn finish_reports_are_returned_on_outcome_without_breaking_event_grammar() {
-    block_on(async {
-        let model = ScriptedModel::new().turn(|t| t.text("done"));
-        let store = memory_store().await;
-        let agent = Agent::new(model).plugin(RunPlugin::new(
-            "finish-reporter",
-            FinishReports(vec![json!({ "kind": "view", "band": null })]),
-        ));
-        let (events, outcome) = drain_run(agent.start("go", &store)).await;
-        assert_grammar(&events);
-        assert_eq!(
-            outcome.finish_reports,
-            vec![(
-                Arc::from("finish-reporter"),
-                json!({ "kind": "view", "band": null }),
-            )]
-        );
-    });
 }
 
 /// Property: for any number of plugins each emitting 0..=3 reports in

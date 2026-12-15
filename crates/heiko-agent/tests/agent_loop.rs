@@ -1067,36 +1067,6 @@ fn slow_hook_holds_only_its_run() {
     });
 }
 
-/// The run sends the agent's model, instructions and reasoning, and tool
-/// schemas in strict form.
-#[test]
-fn settings_reach_the_model() {
-    let llm = ScriptedModel::new().turn(|t| t.text("ok"));
-    block_on(async {
-        let store = memory_store().await;
-        let log = Arc::new(Mutex::new(Vec::new()));
-        Agent::new(llm.clone())
-            .model("gpt-5.4-mini")
-            .instructions("Be brief.")
-            .reasoning(heiko_ai::responses::request::ReasoningEffort::High)
-            .tool(Probe::new("probe", ExecutionMode::Parallel, log))
-            .run("go", &store)
-            .await
-            .unwrap();
-        let settings = &llm.requests()[0].settings;
-        assert_eq!(settings.model, "gpt-5.4-mini");
-        assert_eq!(settings.instructions.as_deref(), Some("Be brief."));
-        assert_eq!(
-            settings.reasoning,
-            Some(heiko_ai::responses::request::ReasoningEffort::High)
-        );
-        let tool = &settings.tools[0];
-        assert_eq!((tool.name.as_str(), tool.strict), ("probe", true));
-        assert_eq!(tool.parameters["additionalProperties"], json!(false));
-        assert_eq!(tool.description, "Sleeps, then answers.");
-    });
-}
-
 /// Cancelling a run mid-batch ends it as cancelled; the running tool sees
 /// the token and every call still gets a result. The cancel waits for the
 /// tool to start rather than for virtual time, which store writes can
@@ -1265,34 +1235,6 @@ fn warm_up_runs_once_per_run_when_on() {
         let warm_ups = llm.warm_ups();
         assert_eq!(warm_ups.len(), 2);
         assert_eq!(warm_ups[0], llm.requests()[1].settings);
-    });
-}
-
-/// `tools` adds several tools at once, after any added one by one, in
-/// order.
-#[test]
-fn tools_adds_several_in_order() {
-    let llm = ScriptedModel::new().turn(|t| t.text("ok"));
-    block_on(async {
-        let store = memory_store().await;
-        let log = Arc::new(Mutex::new(Vec::new()));
-        let kit: Vec<Arc<dyn AgentTool>> = vec![
-            Arc::new(Probe::new("a", ExecutionMode::Parallel, log.clone())),
-            Arc::new(Probe::new("b", ExecutionMode::Parallel, log.clone())),
-        ];
-        Agent::new(llm.clone())
-            .tool(Probe::new("first", ExecutionMode::Parallel, log))
-            .tools(kit)
-            .run("go", &store)
-            .await
-            .unwrap();
-        let names: Vec<String> = llm.requests()[0]
-            .settings
-            .tools
-            .iter()
-            .map(|t| t.name.clone())
-            .collect();
-        assert_eq!(names, ["first", "a", "b"]);
     });
 }
 

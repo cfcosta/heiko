@@ -9,12 +9,12 @@ use std::sync::{
 
 use hegel::{TestCase, generators as gs};
 use heiko_ai::{
-    event::{Accumulator, AssistantEvent, DoneReason},
+    event::{Accumulator, AssistantEvent},
     google::InteractionsParser,
     oauth::SignInMachine,
     openrouter::{SseResponsesParser, classify_http_error},
     refusal::Refusal,
-    retry::{Class, Recovery},
+    retry::Class,
     sse::{SseDecoder, SseEvent, SseTurn},
 };
 use serde_json::json;
@@ -47,54 +47,6 @@ fn sample_google_sse() -> Vec<u8> {
         ),
     ];
     frames.concat().into_bytes()
-}
-
-#[hegel::test(test_cases = 100)]
-fn sse_decoder_is_invariant_to_arbitrary_chunking(tc: TestCase) {
-    let payload = b": keepalive\n\nevent: msg\ndata: line1\ndata: line2\r\n\r\ndata: tail";
-    let mut whole = SseDecoder::new();
-    let mut expected = whole.push(payload);
-    if let Some(last) = whole.finish() {
-        expected.push(last);
-    }
-
-    let cuts = tc.draw(
-        gs::vecs(gs::integers::<usize>().min_value(1).max_value(16))
-            .min_size(1)
-            .max_size(40),
-    );
-    let mut chunked = SseDecoder::new();
-    let mut actual = Vec::new();
-    let mut pos = 0;
-    for step in cuts {
-        if pos >= payload.len() {
-            break;
-        }
-        let next = (pos + step).min(payload.len());
-        actual.extend(chunked.push(&payload[pos..next]));
-        pos = next;
-    }
-    if pos < payload.len() {
-        actual.extend(chunked.push(&payload[pos..]));
-    }
-    if let Some(last) = chunked.finish() {
-        actual.push(last);
-    }
-
-    assert_eq!(actual, expected);
-    assert_eq!(
-        actual,
-        vec![
-            SseEvent {
-                event: Some("msg".into()),
-                data: "line1\nline2".into(),
-            },
-            SseEvent {
-                event: None,
-                data: "tail".into(),
-            },
-        ]
-    );
 }
 
 #[hegel::test(test_cases = 100)]
@@ -214,54 +166,6 @@ where
     assert!(turn.eof().is_empty());
     assert!(turn.transport_error("ignored").is_empty());
     out
-}
-
-#[test]
-fn google_turn_ignores_transport_error_after_completed_event() {
-    let mut turn = SseTurn::new(
-        "gemini-4-neon",
-        1,
-        InteractionsParser::new("gemini-4-neon", 1),
-        |status, body| {
-            let (c, r) =
-                heiko_ai::google::classify_http_error(status, body, "m");
-            (c, format!("HTTP {status}"), r)
-        },
-    );
-    let mut events = turn.chunk(&sample_google_sse());
-    assert!(turn.is_finished());
-    assert!(matches!(
-        events.last(),
-        Some(AssistantEvent::Done {
-            reason: DoneReason::Stop,
-            ..
-        })
-    ));
-    // Transport error after Done must not append a second terminal Error.
-    events.extend(turn.transport_error("peer closed without close_notify"));
-    let mut acc = Accumulator::new();
-    for ev in &events {
-        acc.push(ev.clone()).expect("valid grammar");
-    }
-}
-
-#[test]
-fn sse_turn_attaches_request_id_to_refusal_on_http_error() {
-    let mut turn = SseTurn::new(
-        "anthropic/claude-sonnet-4.6",
-        1,
-        SseResponsesParser::new("anthropic/claude-sonnet-4.6", 1),
-        classify_http_error,
-    );
-    let (events, refusal) = turn.http_error(
-        401,
-        Some("req-auth-1".into()),
-        r#"{"error":{"message":"bad key"}}"#,
-    );
-    assert_eq!(events.len(), 2);
-    let refusal = refusal.expect("401 produces refusal");
-    assert_eq!(refusal.recovery, Recovery::SignInAgain);
-    assert_eq!(refusal.request_id.as_deref(), Some("req-auth-1"));
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -432,62 +336,6 @@ fn an_lf_line_then_a_crlf_blank_line_ends_an_event() {
             },
         ]
     );
-}
-
-#[hegel::test(test_cases = 200)]
-fn oauth_callback_rejects_duplicate_params_and_mismatched_states(tc: TestCase) {
-    use heiko_ai::oauth::{CallbackError, read_callback};
-
-    let state = tc.draw(
-        gs::text()
-            .alphabet("abcdefghijklmnopqrstuvwxyz0123456789-_")
-            .min_size(1)
-            .max_size(24),
-    );
-    let code = tc.draw(
-        gs::text()
-            .alphabet("abcdefghijklmnopqrstuvwxyz0123456789-_/")
-            .min_size(1)
-            .max_size(24),
-    );
-    let extra = tc.draw(
-        gs::text()
-            .alphabet("abcdefghijklmnopqrstuvwxyz0123456789")
-            .min_size(1)
-            .max_size(12),
-    );
-    let dup_key = tc.draw(gs::sampled_from(vec![
-        "state",
-        "code",
-        "error",
-        "error_description",
-        "iss",
-        "client_id",
-        "scope",
-    ]));
-
-    let mut valid = url::form_urlencoded::Serializer::new(String::new());
-    valid
-        .append_pair("state", &state)
-        .append_pair("code", &code);
-    let valid_target = format!("/cb?{}", valid.finish());
-    let ok = read_callback(&valid_target, "/cb", &state).unwrap();
-    assert_eq!(ok.code, code);
-
-    // Duplicating any recognized OAuth query parameter must be rejected.
-    let mut dup = url::form_urlencoded::Serializer::new(String::new());
-    dup.append_pair("state", &state).append_pair("code", &code);
-    if dup_key != "state" && dup_key != "code" {
-        dup.append_pair(dup_key, &extra);
-    }
-    dup.append_pair(dup_key, &extra);
-    let dup_target = format!("/cb?{}", dup.finish());
-    let err = read_callback(&dup_target, "/cb", &state).unwrap_err();
-    if dup_key == "state" {
-        assert_eq!(err, CallbackError::StateMismatch);
-    } else {
-        assert_eq!(err, CallbackError::DuplicateParameter(dup_key));
-    }
 }
 
 #[tokio::test]

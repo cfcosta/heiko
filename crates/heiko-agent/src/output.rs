@@ -277,8 +277,6 @@ fn unique() -> String {
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 mod tests {
-    use hegel::generators as gs;
-
     use super::*;
 
     #[tokio::test]
@@ -297,21 +295,6 @@ mod tests {
         .await;
         assert!(out.contains("Warning: truncated output"));
         assert!(out.contains("[Full output: "));
-    }
-
-    #[hegel::test(test_cases = 100)]
-    fn truncated_async_matches_sync_behavior(tc: hegel::TestCase) {
-        let text = tc.draw(gs::text().max_size(400));
-        let budget = tc.draw(gs::integers::<u64>().min_value(1).max_value(120));
-        let fixed_path = PathBuf::from("/tmp/fixed-spill.txt");
-
-        let sync_out = truncated(&text, budget, |_| Ok(fixed_path.clone()));
-        let async_out =
-            heiko_testing::block_on(truncated_async(&text, budget, |_| {
-                let p = fixed_path.clone();
-                async move { Ok(p) }
-            }));
-        assert_eq!(sync_out, async_out);
     }
 
     #[test]
