@@ -44,16 +44,11 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 mod packaged_root;
-mod pin_client;
-mod preview;
-mod sdk_examples;
-mod ui_starter;
 
 use heiko_demo::screen_harness::{
     ScreenPlatform,
     ScreenProfile,
     ScreenRoot,
-    preview::Connection,
     screen_runner_with,
 };
 
@@ -61,20 +56,13 @@ const USAGE: &str = "\
 usage: heiko-plugin <command> [<folder>...] [options]
 
 commands:
-  new      write a package that passes its tests: heiko-plugin new <name>
-  install  test a package, then commit it to your plugins repository
-  check    load each package and say what it declares and reaches
-  test     run each package's tests
-  types    write Luau type declarations or a package role map
-  editor   run a Luau language server for one package over stdio
-  preview  open a layout with disposable fixture records
-  pin-client   resolve a package's public schema lock
+  new          write a package that passes its tests: heiko-plugin new <name>
+  install      test a package, then commit it to your plugins repository
+  check        load each package and say what it declares and reaches
+  test         run each package's tests
+  types        write Luau type declarations
   pack-client  pack a self-contained client layout with --out <file.bundle>
   check-root   render the configured packaged Luau root headlessly
-  examples     list or print the SDK sources used by the guide
-
-Layouts with required external imports use `pin-client . --provider <provider-folder>`
-and `install .` with an approved matching provider.
 
 options:
   -h, --help          show this help message and exit
@@ -84,38 +72,21 @@ options:
   --seed <u64>        test: override the Hegel seed for every property
   --screen-root <native|packaged|file.bundle>
                       test: select and verify the root used for application screens
-  --screen-root-matrix <root1,root2,...>
-                      test: run the same enumerated suite under each root and compare traces
-  --selector-map <file.json>
-                      test --screen-root-matrix: explicit semantic selector mappings per root
-  --exclude-layout-only
-                      test --screen-root-matrix: exclude intentional layout-only checks
   --screen-contribution <id>
                       test: require this contribution in an explicit bundle
   --screen-platform <desktop|phone>
                       test: select desktop fixtures or a registry-free phone session
   --cases <n>         test: override the Hegel case count (1..=1000)
-  --reproduce <blob>  test: replay a Hegel blob, preview: replay a preview-reproduce token
+  --reproduce <blob>  test: replay a Hegel blob
   --timeout <secs>    test: override the per-property timeout in seconds
   --allow-no-tests    test: exit 0 even when a filter or replay matches no tests
   --verbose           test: every test, also under packages that pass
   --bless             test: write the fixtures the tests make
-  --watch             test: rerun after edits, preview: reload valid edits
+  --watch             test: rerun after edits
   --jobs <n>          test: run n tests at once, else one a core
   --in <dir>          new: the folder to write it in, else the one it is run in
   --built-in          new: one of heiko's own, in the checkout's plugins/
-  --ui                new: a client layout with offline fixtures
-  --row-editor        new --ui: include the stateful editor and its matching fixtures
-  --contribution <id> preview: select a public root or project page
-  --fixture <name>    preview: open preview/<name>.json (default: default)
-  --viewport <WxH>    preview: window dimensions (default: 1440x900)
-  --connection <mode> preview: online, stale, or disconnected
-  --headless          preview: print the rendered elements as JSON
-  --click <X,Y>       preview --headless: click at window coordinates
-  --inspect           preview --headless: report a control and any refusal
-  --provider <folder> pin-client: use this provider's public contract (repeatable)
-  --update            pin-client: replace an existing schema lock after reporting changes
-  --out <path>        types: write declarations to a file or package SDKs to a folder
+  --out <path>        types: write declarations to a file; pack-client: output bundle
 
 With no folder: every plugin package (and, for test, every Luau test suite)
 under the current folder.";
@@ -124,16 +95,11 @@ under the current folder.";
 struct Asked {
     command: String,
     folders: Vec<PathBuf>,
-    providers: Vec<PathBuf>,
-    update: bool,
     json: bool,
     verbose: bool,
     bless: bool,
     watch: bool,
     built_in: bool,
-    ui: bool,
-    row_editor: bool,
-    preview: PreviewOptions,
     within: Option<PathBuf>,
     out: Option<PathBuf>,
     filter: Option<String>,
@@ -144,22 +110,8 @@ struct Asked {
     allow_no_tests: bool,
     jobs: Option<usize>,
     screen_root: Option<String>,
-    screen_root_matrix: Option<String>,
-    selector_map: Option<PathBuf>,
-    exclude_layout_only: bool,
     screen_contribution: Option<String>,
     screen_platform: Option<ScreenPlatform>,
-}
-
-#[derive(Default)]
-struct PreviewOptions {
-    contribution: Option<String>,
-    fixture: Option<String>,
-    viewport: Option<(f32, f32)>,
-    connection: Option<Connection>,
-    headless: bool,
-    click: Option<(f32, f32)>,
-    inspect: bool,
 }
 
 enum Cli {
@@ -179,16 +131,11 @@ fn parse(args: &[String]) -> Result<Cli, String> {
     let mut asked = Asked {
         command,
         folders: Vec::new(),
-        providers: Vec::new(),
-        update: false,
         json: false,
         verbose: false,
         bless: false,
         watch: false,
         built_in: false,
-        ui: false,
-        row_editor: false,
-        preview: PreviewOptions::default(),
         within: None,
         out: None,
         filter: None,
@@ -199,9 +146,6 @@ fn parse(args: &[String]) -> Result<Cli, String> {
         allow_no_tests: false,
         jobs: None,
         screen_root: None,
-        screen_root_matrix: None,
-        selector_map: None,
-        exclude_layout_only: false,
         screen_contribution: None,
         screen_platform: None,
     };
@@ -210,61 +154,10 @@ fn parse(args: &[String]) -> Result<Cli, String> {
             "-h" | "--help" => return Ok(Cli::Help),
             "-V" | "--version" => return Ok(Cli::Version),
             "--json" => asked.json = true,
-            "--provider" => {
-                asked.providers.push(PathBuf::from(
-                    args.next().ok_or("--provider takes a folder")?,
-                ));
-            }
-            "--update" => asked.update = true,
             "--verbose" | "-v" => asked.verbose = true,
             "--bless" => asked.bless = true,
             "--watch" => asked.watch = true,
             "--built-in" => asked.built_in = true,
-            "--ui" => asked.ui = true,
-            "--row-editor" => asked.row_editor = true,
-            "--headless" => asked.preview.headless = true,
-            "--inspect" => asked.preview.inspect = true,
-            "--contribution" => {
-                asked.preview.contribution = Some(
-                    args.next()
-                        .ok_or(
-                            "--contribution takes an ID or a placement and ID",
-                        )?
-                        .clone(),
-                );
-            }
-            "--fixture" => {
-                let fixture = args.next().ok_or("--fixture takes a name")?;
-                heiko_luau_plugins_host::scaffold::check_name(fixture, false)?;
-                asked.preview.fixture = Some(fixture.clone());
-            }
-            "--viewport" => {
-                let (width, height) = pair(args.next(), 'x')
-                    .filter(|(w, h)| (200.0..=4096.0).contains(w) && (200.0..=4096.0).contains(h))
-                    .ok_or("--viewport takes a size like 390x844, with sides between 200 and 4096")?;
-                asked.preview.viewport = Some((width, height));
-            }
-            "--connection" => {
-                asked.preview.connection =
-                    Some(match args.next().map(String::as_str) {
-                        Some("online") => Connection::Online,
-                        Some("stale") => Connection::Stale,
-                        Some("disconnected") => Connection::Disconnected,
-                        _ => return Err(
-                            "--connection takes online, stale, or disconnected"
-                                .to_owned(),
-                        ),
-                    });
-            }
-            "--click" => {
-                asked.preview.click = Some(
-                    pair(args.next(), ',')
-                        .filter(|(x, y)| *x >= 0.0 && *y >= 0.0)
-                        .ok_or(
-                            "--click takes nonnegative coordinates like 80,120",
-                        )?,
-                );
-            }
             "--allow-no-tests" => asked.allow_no_tests = true,
             "--in" => {
                 asked.within = Some(PathBuf::from(
@@ -283,20 +176,6 @@ fn parse(args: &[String]) -> Result<Cli, String> {
             "--screen-root" => {
                 asked.screen_root = Some(args.next().ok_or("--screen-root takes native, packaged, or a bundle file")?.clone());
             }
-            "--screen-root-matrix" => {
-                asked.screen_root_matrix = Some(
-                    args.next()
-                        .ok_or("--screen-root-matrix takes comma-separated roots like native,packaged")?
-                        .clone(),
-                );
-            }
-            "--selector-map" => {
-                asked.selector_map = Some(PathBuf::from(
-                    args.next()
-                        .ok_or("--selector-map takes a JSON file path")?,
-                ));
-            }
-            "--exclude-layout-only" => asked.exclude_layout_only = true,
             "--screen-contribution" => {
                 asked.screen_contribution = Some(
                     args.next()
@@ -365,90 +244,22 @@ fn parse(args: &[String]) -> Result<Cli, String> {
     if asked.bless && asked.filter.is_some() {
         return Err("--bless cannot be used with --filter".to_owned());
     }
-    if asked.row_editor && !asked.ui {
-        return Err("--row-editor requires new with --ui".to_owned());
-    }
-    if asked.ui && (asked.command != "new" || asked.built_in) {
-        return Err(
-            "--ui is only available for new without --built-in".to_owned()
-        );
-    }
     if asked.command != "test"
         && (asked.screen_root.is_some()
-            || asked.screen_root_matrix.is_some()
-            || asked.selector_map.is_some()
-            || asked.exclude_layout_only
             || asked.screen_contribution.is_some()
             || asked.screen_platform.is_some())
     {
         return Err("screen options require the test command".to_owned());
     }
-    if asked.screen_root_matrix.is_some() && asked.screen_root.is_some() {
-        return Err(
-            "--screen-root-matrix cannot be combined with --screen-root"
-                .to_owned(),
-        );
-    }
-    if asked.screen_root_matrix.is_some() && (asked.bless || asked.watch) {
-        return Err(
-            "--screen-root-matrix cannot be combined with --bless or --watch"
-                .to_owned(),
-        );
-    }
-    if (asked.selector_map.is_some() || asked.exclude_layout_only)
-        && asked.screen_root_matrix.is_none()
-    {
-        return Err(
-            "--selector-map and --exclude-layout-only require --screen-root-matrix"
-                .to_owned(),
-        );
-    }
     let has_explicit_bundle = asked
         .screen_root
         .as_deref()
-        .is_some_and(|root| !matches!(root, "native" | "packaged"))
-        || asked.screen_root_matrix.as_deref().is_some_and(|list| {
-            list.split(',').map(str::trim).any(|root| {
-                !root.is_empty() && !matches!(root, "native" | "packaged")
-            })
-        });
+        .is_some_and(|root| !matches!(root, "native" | "packaged"));
     if asked.screen_contribution.is_some() && !has_explicit_bundle {
         return Err("--screen-contribution requires an explicit screen bundle"
             .to_owned());
     }
-    if asked.command != "pin-client"
-        && (!asked.providers.is_empty() || asked.update)
-    {
-        return Err("--provider and --update require pin-client".to_owned());
-    }
-    let preview = &asked.preview;
-    if asked.command == "preview" {
-        if preview.click.is_some() && !preview.headless {
-            return Err("--click requires --headless".to_owned());
-        }
-        if preview.inspect && !preview.headless && asked.reproduce.is_none() {
-            return Err(
-                "--inspect requires --headless or --reproduce".to_owned()
-            );
-        }
-    } else if preview.contribution.is_some()
-        || preview.fixture.is_some()
-        || preview.viewport.is_some()
-        || preview.connection.is_some()
-        || preview.headless
-        || preview.click.is_some()
-        || preview.inspect
-    {
-        return Err("preview options require the preview command".to_owned());
-    }
     Ok(Cli::Run(Box::new(asked)))
-}
-
-fn pair(value: Option<&String>, separator: char) -> Option<(f32, f32)> {
-    let (first, second) = value?.split_once(separator)?;
-    let (first, second): (f32, f32) =
-        (first.parse().ok()?, second.parse().ok()?);
-    (first.is_finite() && second.is_finite()).then_some((first, second))
 }
 
 fn main() -> ExitCode {
@@ -472,58 +283,10 @@ fn main() -> ExitCode {
             | "check"
             | "test"
             | "types"
-            | "editor"
-            | "preview"
-            | "pin-client"
             | "pack-client"
             | "check-root"
-            | "examples"
     ) {
         return asked_wrongly(&format!("{} is not a command", asked.command));
-    }
-    if asked.command == "examples" {
-        let name = match asked.folders.as_slice() {
-            [] => None,
-            [name] => name.to_str(),
-            _ => {
-                return asked_wrongly(
-                    "examples takes at most one example name",
-                );
-            }
-        };
-        return match sdk_examples::show(name) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => asked_wrongly(&error),
-        };
-    }
-    if asked.command == "editor" {
-        let [folder] = asked.folders.as_slice() else {
-            return asked_wrongly("editor takes one package folder");
-        };
-        return match heiko_plugin::client_editor::lsp::run(folder) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("heiko-plugin: {error}");
-                ExitCode::FAILURE
-            }
-        };
-    }
-    if asked.command == "pin-client" {
-        let [folder] = asked.folders.as_slice() else {
-            return asked_wrongly("pin-client takes one package folder");
-        };
-        return match pin_client::run(
-            folder,
-            &asked.providers,
-            asked.update,
-            asked.json,
-        ) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("heiko-plugin: {error}");
-                ExitCode::FAILURE
-            }
-        };
     }
     if matches!(asked.command.as_str(), "pack-client" | "check-root") {
         let result = match (
@@ -555,40 +318,11 @@ fn main() -> ExitCode {
             }
         };
     }
-    if asked.command == "preview" {
-        let [folder] = asked.folders.as_slice() else {
-            return asked_wrongly("preview takes one package folder");
-        };
-        let result = match asked.reproduce.as_deref() {
-            Some(replay) => preview::replay(folder, replay, asked.json),
-            None => preview::open(folder, asked.preview, asked.watch),
-        };
-        return match result {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("heiko-plugin: {error}");
-                ExitCode::FAILURE
-            }
-        };
-    }
     if asked.command == "types" {
-        let result = match asked.folders.as_slice() {
-            [] => write_types(asked.out.as_deref()),
-            [folder] => {
-                let default = folder.join(".heiko");
-                let out = asked.out.as_deref().unwrap_or(&default);
-                heiko_plugin::client_editor::Project::read(folder)
-                    .and_then(|project| project.write(out))
-                    .map(|()| {
-                        println!("wrote package SDKs to {}", out.display())
-                    })
-                    .map_err(|error| error.to_string())
-            }
-            _ => {
-                return asked_wrongly("types takes at most one package folder");
-            }
-        };
-        return match result {
+        if !asked.folders.is_empty() {
+            return asked_wrongly("types takes no package folder");
+        }
+        return match write_types(asked.out.as_deref()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("heiko-plugin: {error}");
@@ -615,19 +349,7 @@ fn main() -> ExitCode {
         },
         "new" => match new(&asked, &here) {
             Ok(folder) => runtime.block_on(async {
-                let chosen =
-                    || packages::chosen(std::slice::from_ref(&folder), &here);
-                if asked.ui {
-                    match chosen() {
-                        Ok(made) => {
-                            if !check(&asked, made).await {
-                                return false;
-                            }
-                        }
-                        Err(error) => return fail(&error),
-                    }
-                }
-                match chosen() {
+                match packages::chosen(std::slice::from_ref(&folder), &here) {
                     Ok(made) => test(&asked, made).await,
                     Err(error) => fail(&error),
                 }
@@ -683,37 +405,11 @@ async fn install(asked: &Asked, folder: &std::path::Path) -> bool {
     };
     let read = folder.to_owned();
     let prepared = match tokio::task::spawn_blocking(move || {
-        let prepared = packages::prepare_install(&read)?;
-        let diagnostics = if prepared.files().manifest.client.is_some() {
-            heiko_plugin::client_check::check(
-                prepared.folder(),
-                prepared.files(),
-            )
-        } else {
-            Vec::new()
-        };
-        Ok::<_, String>((prepared, diagnostics))
+        packages::prepare_install(&read)
     })
     .await
     {
-        Ok(Ok((prepared, diagnostics))) if diagnostics.is_empty() => prepared,
-        Ok(Ok((prepared, diagnostics))) => {
-            if asked.json {
-                println!(
-                    "{}",
-                    json!({
-                        "name": prepared.files().manifest.name,
-                        "error": "strict client check failed",
-                        "diagnostics": diagnostics,
-                    })
-                );
-            } else {
-                for diagnostic in diagnostics {
-                    eprintln!("{diagnostic}");
-                }
-            }
-            return false;
-        }
+        Ok(Ok(prepared)) => prepared,
         Ok(Err(error)) => return fail(&error),
         Err(error) => return fail(&error.to_string()),
     };
@@ -803,17 +499,7 @@ fn new(asked: &Asked, here: &std::path::Path) -> Result<PathBuf, Wrong> {
     } else {
         asked.within.clone().unwrap_or_else(|| here.to_owned())
     };
-    let folder = if asked.ui {
-        let template = if asked.row_editor {
-            ui_starter::Template::RowEditor
-        } else {
-            ui_starter::Template::Checklist
-        };
-        ui_starter::write(&dir, &name, template)
-    } else {
-        scaffold::write(&dir, &name)
-    }
-    .map_err(Wrong::Failed)?;
+    let folder = scaffold::write(&dir, &name).map_err(Wrong::Failed)?;
     if asked.built_in {
         scaffold::list(&dir, &name).map_err(Wrong::Failed)?;
     }
@@ -859,51 +545,8 @@ fn asked_wrongly(error: &str) -> ExitCode {
 async fn check(asked: &Asked, packages: Vec<Package>) -> bool {
     let mut all = true;
     let mut found = Vec::new();
-    for Package { folder, files } in packages {
+    for Package { files, .. } in packages {
         let name = files.manifest.name.clone();
-        let files = if files.manifest.client.is_some() {
-            let checked = tokio::task::spawn_blocking(move || {
-                use heiko_plugin::client_check;
-
-                let mut diagnostics = client_check::check(&folder, &files);
-                if diagnostics.is_empty() {
-                    diagnostics.extend(client_check::layout_descriptor(
-                        &folder, &files,
-                    ));
-                }
-                (files, diagnostics)
-            })
-            .await;
-            let (files, diagnostics) = match checked {
-                Ok(checked) => checked,
-                Err(_) => {
-                    all = false;
-                    let message = "strict client check could not finish";
-                    if !asked.json {
-                        eprintln!("{name}: {message}");
-                    }
-                    found.push(json!({ "name": name, "error": message }));
-                    continue;
-                }
-            };
-            if !diagnostics.is_empty() {
-                all = false;
-                if !asked.json {
-                    for diagnostic in &diagnostics {
-                        eprintln!("{diagnostic}");
-                    }
-                }
-                found.push(json!({
-                    "name": name,
-                    "error": "strict client check failed",
-                    "diagnostics": diagnostics,
-                }));
-                continue;
-            }
-            files
-        } else {
-            files
-        };
         match packages::summary(files).await {
             Ok(summary) => {
                 if !asked.json {
@@ -1010,9 +653,6 @@ fn screen_profile(asked: &Asked) -> Result<ScreenProfile, String> {
 
 /// `test`: whether every package loads and passes.
 async fn test(asked: &Asked, packages: Vec<Package>) -> bool {
-    if asked.screen_root_matrix.is_some() {
-        return test_matrix(asked, packages).await;
-    }
     let profile = match screen_profile(asked) {
         Ok(profile) => profile,
         Err(error) => {
@@ -1131,70 +771,6 @@ async fn test(asked: &Asked, packages: Vec<Package>) -> bool {
     all
 }
 
-async fn test_matrix(asked: &Asked, packages: Vec<Package>) -> bool {
-    use heiko_plugin::suite_matrix::{
-        MatrixConfig,
-        RootSpec,
-        SelectorMapSet,
-        format_summary,
-        run_matrix,
-    };
-
-    let matrix_spec = asked
-        .screen_root_matrix
-        .as_deref()
-        .expect("test_matrix requires --screen-root-matrix");
-    let roots = match RootSpec::parse_list(
-        matrix_spec,
-        asked.screen_contribution.as_deref(),
-    ) {
-        Ok(roots) => roots,
-        Err(error) => return fail(&error),
-    };
-    let selector_maps = match asked.selector_map.as_deref() {
-        Some(path) => match SelectorMapSet::load(path) {
-            Ok(maps) => maps,
-            Err(error) => return fail(&error),
-        },
-        None => SelectorMapSet::default(),
-    };
-    let jobs = asked.jobs.unwrap_or_else(|| {
-        std::thread::available_parallelism()
-            .map(std::num::NonZeroUsize::get)
-            .unwrap_or(1)
-    });
-    let config = MatrixConfig {
-        roots,
-        platform: asked.screen_platform.unwrap_or_default(),
-        filter: asked.filter.clone(),
-        exact: None,
-        seed: asked.seed,
-        cases: asked.cases,
-        reproduce: asked.reproduce.clone(),
-        timeout: asked.timeout,
-        jobs,
-        exclude_layout_only: asked.exclude_layout_only,
-        layout_exclusions: Default::default(),
-        selector_maps,
-        allow_no_tests: asked.allow_no_tests,
-    };
-    match run_matrix(&packages, &config).await {
-        Ok(report) => {
-            if asked.json {
-                println!(
-                    "{}",
-                    serde_json::to_string(&report)
-                        .expect("serialize matrix report")
-                );
-            } else {
-                print!("{}", format_summary(&report));
-            }
-            report.passed
-        }
-        Err(error) => fail(&error),
-    }
-}
-
 /// Diagnostic when a user-requested filter or replay selected zero tests.
 fn empty_selection_diagnostic(asked: &Asked) -> Option<String> {
     match (asked.filter.as_deref(), asked.reproduce.is_some()) {
@@ -1309,44 +885,5 @@ mod tests {
         assert!(parse(&args(&["test", "--cases", "0"])).is_err());
         assert!(parse(&args(&["test", "--timeout", "0"])).is_err());
         assert!(parse(&args(&["test", "--seed", "not-a-num"])).is_err());
-    }
-
-    #[test]
-    fn parse_screen_root_matrix_options() {
-        let Cli::Run(asked) = parse(&args(&[
-            "test",
-            "tests/ui",
-            "--screen-root-matrix",
-            "native,packaged",
-            "--selector-map",
-            "selectors.json",
-            "--exclude-layout-only",
-            "--seed",
-            "7",
-        ]))
-        .expect("valid matrix flags") else {
-            panic!("expected Run");
-        };
-        assert_eq!(
-            asked.screen_root_matrix.as_deref(),
-            Some("native,packaged")
-        );
-        assert_eq!(
-            asked.selector_map.as_deref(),
-            Some(std::path::Path::new("selectors.json"))
-        );
-        assert!(asked.exclude_layout_only);
-        assert_eq!(asked.seed, Some(7));
-        assert!(
-            parse(&args(&[
-                "test",
-                "--screen-root",
-                "native",
-                "--screen-root-matrix",
-                "native,packaged",
-            ]))
-            .is_err()
-        );
-        assert!(parse(&args(&["test", "--exclude-layout-only"])).is_err());
     }
 }

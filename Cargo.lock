@@ -3748,18 +3748,13 @@ dependencies = [
  "heiko-luau-plugins-host",
  "heiko-ui-client",
  "heiko-ui-client-luau",
- "heiko-ui-plugin",
  "heiko-ui-rune",
- "heiko-ui-state",
  "heiko-vcs",
- "rune",
  "rustix 1.1.6",
- "serde",
  "serde_json",
  "tempfile",
  "tokio",
  "tokio-util",
- "url",
 ]
 
 [[package]]

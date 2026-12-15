@@ -3,8 +3,3 @@
 mod common;
 
 mod cli;
-mod client_point_types;
-
-mod ui_starter;
-
-mod preview;

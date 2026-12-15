@@ -12,7 +12,6 @@ autotests = false
 # Packages tested at once.
 futures-util.workspace = true
 rustix.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 heiko-demo = { workspace = true, features = ["test-harness"] }
 heiko-luau-plugins.workspace = true
@@ -23,31 +22,9 @@ heiko-ui-rune.workspace = true
 heiko-vcs.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
-url.workspace = true
 
 tempfile.workspace = true
-
-[dev-dependencies]
-heiko-ui-plugin.workspace = true
-heiko-ui-state.workspace = true
-rune.workspace = true
 
 [[test]]
 name = "tests"
 path = "tests/main.rs"
-
-[[test]]
-name = "client_semantic_trace"
-path = "tests/client_semantic_trace.rs"
-
-[[test]]
-name = "client_suite_matrix"
-path = "tests/client_suite_matrix.rs"
-
-[[test]]
-name = "client_fault_matrix"
-path = "tests/client_fault_matrix.rs"
-
-[[test]]
-name = "client_dual_root_ci"
-path = "tests/client_dual_root_ci.rs"
