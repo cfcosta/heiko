@@ -20,8 +20,6 @@
 //! (heiko-ui-state) for the outbox file, and heiko-remote's server tests
 //! for the socket.
 
-mod issue_journey;
-
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{Arc, Mutex},
@@ -36,7 +34,6 @@ use heiko_crdt::{
 };
 use heiko_remote::{
     Address,
-    ClientReplyTarget,
     Clock,
     CommitUpDecision,
     ConnId,
@@ -143,18 +140,10 @@ struct PendingHostUp {
     event: WorkspaceEvent,
 }
 
-struct PendingClientUp {
-    dot: Option<Dot>,
-    device: String,
-    target: ClientReplyTarget,
-    body: Payload,
-}
-
 /// Fault-injecting in-memory bus wiring production `RemoteMachine` +
 /// `HeadlessWorkspace` to production `ServerCore` + `MirrorReactor` with an
 /// independent oracle.
 struct SyncSeamHarness {
-    client_protocol: bool,
     clock: VirtualClock,
     hlc_now: u64,
 
@@ -197,8 +186,6 @@ struct SyncSeamHarness {
     up_wire: VecDeque<(ConnId, Up)>,
     down_wire: VecDeque<(ConnId, Down)>,
     pending_host_ups: VecDeque<PendingHostUp>,
-    pending_client_ups: VecDeque<PendingClientUp>,
-    client_timers: VecDeque<MachineEvent>,
 
     // Independent oracle
     oracle_acked_ids: BTreeSet<u64>,
@@ -222,10 +209,6 @@ impl Drop for SyncSeamHarness {
 
 impl SyncSeamHarness {
     fn new() -> Self {
-        Self::with_client_protocol(false)
-    }
-
-    fn with_client_protocol(client_protocol: bool) -> Self {
         let clock = VirtualClock::new();
         let devices = Devices::in_memory(Arc::new(clock.clone()));
         let persisted_devices_cbor = devices.encode().expect("encode devices");
@@ -277,7 +260,6 @@ impl SyncSeamHarness {
 
         let persisted_host_synced = host_synced.clone();
         let mut harness = Self {
-            client_protocol,
             clock,
             hlc_now: 2_000,
             phone_machine,
@@ -307,8 +289,6 @@ impl SyncSeamHarness {
             up_wire: VecDeque::new(),
             down_wire: VecDeque::new(),
             pending_host_ups: VecDeque::new(),
-            pending_client_ups: VecDeque::new(),
-            client_timers: VecDeque::new(),
             oracle_acked_ids: BTreeSet::new(),
             oracle_durable_edits: BTreeMap::new(),
             oracle_last_ack_per_conn: BTreeMap::new(),
@@ -632,18 +612,6 @@ impl SyncSeamHarness {
                 DriverCommand::WaitSaveRetry { .. } => {
                     self.phone_save_retry = true;
                 }
-                DriverCommand::WaitClientLookup { conn_id, token, .. } => {
-                    assert!(self.client_protocol);
-                    self.client_timers.push_back(
-                        MachineEvent::ClientLookupReady { conn_id, token },
-                    );
-                }
-                DriverCommand::WaitClientRead { conn_id, token, .. } => {
-                    assert!(self.client_protocol);
-                    self.client_timers.push_back(
-                        MachineEvent::ClientReadExpired { conn_id, token },
-                    );
-                }
                 DriverCommand::SendEphemeral { conn_id, up } => {
                     self.up_wire.push_back((ConnId::new(conn_id), up));
                 }
@@ -742,16 +710,7 @@ impl SyncSeamHarness {
                 client,
                 ..
             } => {
-                if let Some(target) = client {
-                    assert!(self.client_protocol);
-                    self.pending_client_ups.push_back(PendingClientUp {
-                        dot,
-                        device: device.id,
-                        target,
-                        body,
-                    });
-                    return;
-                }
+                assert!(client.is_none(), "unexpected client request");
                 let Some(phone_up) = from_phone(body.into_vec()) else {
                     if let Some(dot) = dot {
                         self.commit_dot_now(dot, true, true);
@@ -984,16 +943,7 @@ impl SyncSeamHarness {
             self.phone_feed_id.map(|feed| FeedCursor { feed, seq })
         });
         let from = From::Session(self.phone_machine.session_gen());
-        let event = match down {
-            Down::ClientReply { correlation, body } => {
-                MachineEvent::ClientReply {
-                    conn_id: conn.0,
-                    correlation,
-                    body,
-                }
-            }
-            down => MachineEvent::SessionDown { from, cursor, down },
-        };
+        let event = MachineEvent::SessionDown { from, cursor, down };
         let step = self.phone_machine.handle(event);
         self.process_machine_step(step);
         // A phone that gave up on the session (a sequence gap or an
@@ -1188,8 +1138,6 @@ impl SyncSeamHarness {
     /// `host_synced` are reloaded strictly from simulated durable disk.
     fn host_restart(&mut self) {
         self.pending_host_ups.clear();
-        self.pending_client_ups.clear();
-        self.client_timers.clear();
         self.up_wire.clear();
         self.down_wire.clear();
         self.disconnect_phone();

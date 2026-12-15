@@ -416,18 +416,7 @@ mod uploads;
 pub use self::{
     attach::MirrorPublisher,
     config::{HostConfig, megamerge_workspace_name},
-    driver::{
-        Admission,
-        CommandAnswer,
-        HostChannels,
-        HostEventsTx,
-        HostOut,
-        LocalClient,
-        LocalEffectSession,
-        LocalSubmission,
-        ReadAnswer,
-        StatusAnswer,
-    },
+    driver::{HostChannels, HostEventsTx, HostOut, LocalEffectSession},
     forecast::RepoForecast,
     history::history,
     landing::{LANDING_INTENT, LandingStep, LandingTarget},
@@ -2309,128 +2298,6 @@ impl Host {
         });
         self.catalog_changed();
         receiver
-    }
-
-    /// Retrieves installed client layouts for this process's desktop UI.
-    pub fn installed_client_presentations(
-        &self,
-    ) -> Vec<heiko_ui_plugin::client_services::InstalledPresentation> {
-        let services = self.provided(heiko_ui_plugin::Services::default());
-        heiko_ui_plugin::client_services::port(&services)
-            .map(|port| port.installed_presentations())
-            .unwrap_or_default()
-    }
-
-    pub fn approved_client_release_builds(
-        &self,
-    ) -> Vec<heiko_ui_plugin::client_services::ReleaseBuild> {
-        let services = self.provided(heiko_ui_plugin::Services::default());
-        heiko_ui_plugin::client_services::port(&services)
-            .map(|port| port.release_builds())
-            .unwrap_or_default()
-    }
-
-    pub async fn publish_installed_client_release(
-        &self,
-        reviewed: heiko_ui_plugin::client_services::ReleaseBuild,
-    ) -> Result<
-        heiko_ui_client::release::Notice,
-        heiko_ui_plugin::client_services::Error,
-    > {
-        let services = self.provided(heiko_ui_plugin::Services::default());
-        heiko_ui_plugin::client_services::port(&services)?
-            .publish_installed_release(self.replica_id().to_string(), reviewed)
-            .await
-    }
-
-    pub fn watch_installed_client_read(
-        &self,
-        origin: &heiko_ui_plugin::client_services::Origin,
-        read: &heiko_ui_plugin::client_services::Read,
-    ) -> Option<tokio::sync::watch::Receiver<()>> {
-        use heiko_ui_plugin::client_services;
-        if !self.accepts_installed_origin(origin) {
-            return None;
-        }
-        let services = self.provided(heiko_ui_plugin::Services::default());
-        client_services::port(&services)
-            .ok()?
-            .watch_installed_read(origin, read)
-    }
-
-    fn accepts_installed_origin(
-        &self,
-        origin: &heiko_ui_plugin::client_services::Origin,
-    ) -> bool {
-        origin.principal
-            == heiko_ui_plugin::client_services::INSTALLED_PRINCIPAL
-            && (origin.host == self.replica_id().to_string()
-                || origin.host == self.effect_host.to_string())
-    }
-
-    pub fn watch_cached_client_read(
-        &self,
-        origin: &heiko_ui_plugin::client_services::Origin,
-        read: &heiko_ui_plugin::client_services::Read,
-    ) -> Option<tokio::sync::watch::Receiver<()>> {
-        if origin.host != self.replica_id().to_string() {
-            return None;
-        }
-        let services = self.provided(heiko_ui_plugin::Services::default());
-        heiko_ui_plugin::client_services::port(&services)
-            .ok()?
-            .watch_read(origin, read)
-    }
-
-    pub async fn read_cached_client(
-        &self,
-        origin: heiko_ui_plugin::client_services::Origin,
-        call: heiko_ui_plugin::client_services::Read,
-    ) -> heiko_ui_client::read::ReadState {
-        self.read_desktop_client(origin, call, false).await
-    }
-
-    pub async fn read_installed_client(
-        &self,
-        origin: heiko_ui_plugin::client_services::Origin,
-        call: heiko_ui_plugin::client_services::Read,
-    ) -> heiko_ui_client::read::ReadState {
-        self.read_desktop_client(origin, call, true).await
-    }
-
-    async fn read_desktop_client(
-        &self,
-        origin: heiko_ui_plugin::client_services::Origin,
-        call: heiko_ui_plugin::client_services::Read,
-        installed: bool,
-    ) -> heiko_ui_client::read::ReadState {
-        use heiko_ui_client::read::{Failure, ReadState};
-        use heiko_ui_plugin::client_services::{self, Error};
-        if (installed && !self.accepts_installed_origin(&origin))
-            || (!installed && origin.host != self.replica_id().to_string())
-        {
-            return ReadState::Denied;
-        }
-        let services = self.provided(heiko_ui_plugin::Services::default());
-        let Ok(port) = client_services::port(&services) else {
-            return ReadState::Unavailable;
-        };
-        let result = if installed {
-            port.read_installed(origin, call).await
-        } else {
-            port.read(origin, call).await
-        };
-        match result {
-            Ok(page) => ReadState::Ready(page),
-            Err(Error::Denied) => ReadState::Denied,
-            Err(Error::Overflow { limit }) => {
-                ReadState::Error(Failure::Overflow { limit })
-            }
-            Err(Error::RefreshRequired) => {
-                ReadState::Error(Failure::RefreshRequired)
-            }
-            Err(_) => ReadState::Unavailable,
-        }
     }
 
     /// The catalog now, for the process's entry point to open its window

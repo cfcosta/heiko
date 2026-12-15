@@ -2851,21 +2851,6 @@ impl HeadlessWorkspace {
         Some(client_edit_event(session.index_key(), stamp, delta))
     }
 
-    /// Records native confirmation as a synchronized display marker.
-    pub fn mark_client_form_saved(
-        &mut self,
-        saved: &crate::client_saved_frontier::SavedForm,
-        now: u64,
-    ) -> Option<WorkspaceEvent> {
-        let stamp = self.hlc.tick(now);
-        let (key, delta) = self.synced.crdt.mark_client_form_saved(
-            saved,
-            self.hlc.replica(),
-            stamp,
-        )?;
-        Some(client_edit_event(key, stamp, *delta))
-    }
-
     fn client_edit_project(&self, scope: &crate::client_fields::Scope) -> bool {
         self.active_project_id().as_ref().map(ProjectId::as_str)
             == Some(scope.project.as_str())

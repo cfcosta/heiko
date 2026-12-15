@@ -480,9 +480,6 @@ pub(crate) fn pairing_body(
     if unsent > 0 && matches!(step, PairStep::Paired | PairStep::Unreachable) {
         body = body.children(outbox_section(s, layout, t));
     }
-    if matches!(step, PairStep::Paired | PairStep::Unreachable) {
-        body = body.children(crate::pending_changes::section(s, t));
-    }
     body
 }
 
@@ -497,11 +494,6 @@ fn outbox_section(
         ws.pairing
             .unsent
             .iter()
-            .filter(|entry| {
-                !s.client_operations
-                    .values()
-                    .any(|notice| notice.delivery == entry.id)
-            })
             .map(|entry| {
                 let run = entry.run.as_ref().and_then(|run| {
                     ws.synced

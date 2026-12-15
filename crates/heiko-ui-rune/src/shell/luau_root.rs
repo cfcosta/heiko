@@ -611,7 +611,6 @@ struct Input {
 
     project_picker: heiko_ui_client::project_picker::View,
     agent_form: Option<heiko_ui_client::agent_form::View>,
-    issue_form: Option<heiko_ui_client::issue_form::View>,
     secret_entry: Option<heiko_ui_client::secret_entry::Offer>,
     native_diff: Option<native_diff::Projection>,
     viewport: (f32, f32),
@@ -1127,7 +1126,6 @@ impl Input {
                     mounting.map_or(0, |(_, installation)| installation),
                 ),
                 agent_form: state.agent_form_view(selected),
-                issue_form: state.issue_form_view(selected),
                 secret_entry: mounting.and_then(|(id, installation)| {
                     matches!(&state.window_root, ActiveRoot::Installed { id: active, installation: current, .. } if active == id && *current == installation)
                         .then(|| state.secret_entry_offer().cloned()).flatten()
@@ -1288,7 +1286,7 @@ impl Input {
                 workspace_repositories, workspace_terminal, mcp_summary,
                 phone_list, repository_add, repository_rows, models_page,
                 pair_flow, setup_ready, setup_repos, plugin_directory,
-                phone_drawer, phone_navigation, sidebar, agent_form, issue_form,
+                phone_drawer, phone_navigation, sidebar, agent_form,
             ],
             field: [
                 run_chrome => chrome,
@@ -3809,13 +3807,7 @@ impl Live {
                 }
                 return;
             }
-            Effect::IssueForm(binding) => {
-                let valid = state
-                    .issue_form_view(&owner.package)
-                    .is_some_and(|view| view.admits(binding));
-                if valid && self.activate_direct(&owner, &event, &effect) {
-                    state.apply_issue_form(binding.clone());
-                }
+            Effect::IssueForm(_) => {
                 return;
             }
             Effect::SecretEntry(binding) => {
@@ -4031,7 +4023,6 @@ fn draw_text_field(
     let edit_live = Arc::downgrade(live);
     let change_live = edit_live.clone();
     let restore_live = edit_live.clone();
-    let layout_live = edit_live.clone();
     let mut input = text_input(&edit, text_style(Type::BODY))
         .key(key)
         .label(label)
@@ -4047,18 +4038,6 @@ fn draw_text_field(
                 && authorized_field(&restore_live, state, &resumed).is_some()
             {
                 state.client_editors.restore_preedit(&resumed);
-            }
-        })
-        .on_layout_tx({
-            let field = field.clone();
-            move |state: &mut RuneShellState, _, tx| {
-                if state.client_editors.wants_shared_focus(&field)
-                    && authorized_field(&layout_live, state, &field).is_some()
-                {
-                    state.client_editors.restore_shared_focus(&field);
-                    tx.focus_when_shown(field.key(), true);
-                    tx.live_only();
-                }
             }
         })
         .on_input_change({
@@ -5196,7 +5175,6 @@ end}
             ["abc日本", "abc日本🧪é", "Accessibility β"]
         );
         assert!(runner.state_mut().take_workspace_events().is_empty());
-        assert!(runner.state().pending_client_submissions().is_empty());
     }
 
     #[test]

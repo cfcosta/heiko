@@ -997,12 +997,7 @@ fn apply_detail_open_edit(
     else {
         return;
     };
-    let Some(edit_action) = book.edit.as_deref() else {
-        return;
-    };
-    let bundled_editor = plugin == LUAU_PLUGINS
-        && edit_action == "luau-project/heiko-issues/edit";
-    if bundled_editor && state.open_client_issue_form(project, issue_id) {
+    if book.edit.is_none() {
         return;
     }
     crate::issue_controls::open_issue_edit(state, plugin, &head);

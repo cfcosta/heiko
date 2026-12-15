@@ -343,17 +343,9 @@ impl IssueDetail {
                 if *project != self.project || *issue != self.issue_id {
                     return;
                 }
-                if let (Some((plugin, edit_action)), Some(head)) =
+                if let (Some((plugin, _edit_action)), Some(head)) =
                     (self.keeper, self.found_issue)
                 {
-                    let bundled_editor = plugin == "heiko-luau-plugins"
-                        && edit_action.as_deref()
-                            == Some("luau-project/heiko-issues/edit");
-                    if bundled_editor
-                        && state.open_client_issue_form(project, issue)
-                    {
-                        return;
-                    }
                     crate::issue_controls::open_issue_edit(
                         state, plugin, &head,
                     );

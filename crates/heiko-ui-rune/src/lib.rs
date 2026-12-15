@@ -7,7 +7,6 @@ mod inbox_controls;
 mod issue_controls;
 pub mod machines;
 mod pairing_controls;
-mod pending_changes;
 mod plugin_page;
 pub mod plugins;
 mod sample;

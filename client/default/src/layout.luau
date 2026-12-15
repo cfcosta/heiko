@@ -83,13 +83,6 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 	if type(window.issues_graph) == "table" then
 		return require("issues_graph").render(window.issues_graph, window.viewport.width, navigation)
 	end
-	if window.issue_form then
-		return require("issue-edit-form").render(window.issue_form, {
-			choose = function(session) return navigation.issue_form({ kind = "choose_draft", session = session }) end,
-			save = function() return navigation.issue_form({ kind = "save" }) end,
-			cancel = function() return navigation.issue_form({ kind = "cancel" }) end,
-		})
-	end
 	if window.issue_detail then
 		return require("issue-detail").render(window.issue_detail, window, navigation, children)
 	end

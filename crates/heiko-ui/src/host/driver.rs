@@ -17,19 +17,8 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::*;
 
-mod client;
 mod create_confirmation;
 pub use create_confirmation::LocalEffectSession;
-#[cfg(test)]
-mod client_tests;
-pub use client::{
-    Admission,
-    CommandAnswer,
-    LocalClient,
-    LocalSubmission,
-    ReadAnswer,
-    StatusAnswer,
-};
 
 /// What a running [`Host`] emits to its attached frontend (desktop Rune
 /// [`Workspace`] or headless `heiko serve` mirror).
@@ -2746,7 +2735,6 @@ impl Host {
         };
 
         show_catalogs(&host, &out_tx, closed.clone());
-        client::recover(&host, closed.clone());
         // Non-blocking startup model sync across all signed-in providers:
         // replaces cached catalogs on success and silently keeps the disk
         // cache / compiled baseline when offline.
@@ -3261,13 +3249,13 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    pub(super) use crate::test_support::test_host;
     use crate::test_support::{
         multi_thread_runtime,
         test_host_config,
         test_host_multi_thread,
         test_host_with_config,
     };
-    pub(super) use crate::test_support::{test_host, test_host_on};
 
     type OutRx = mpsc::UnboundedReceiver<(HostOut, Option<Job>)>;
 

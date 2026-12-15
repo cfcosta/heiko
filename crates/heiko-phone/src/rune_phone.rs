@@ -18,7 +18,6 @@ use std::{
 #[cfg(test)]
 use heiko_agent::tool::RunId as AgentRunId;
 use heiko_remote::PairingCode;
-use heiko_ui_client::operation::OperationId;
 use heiko_ui_kit_rune::assets::with_heiko_fonts;
 use heiko_ui_rune::{
     RuneShellState,
@@ -29,7 +28,6 @@ use heiko_ui_rune::{
     view,
 };
 use heiko_ui_state::{
-    client_operations::State as ClientOperationState,
     pairing::{PairRequest, PairStep, PairingUpdate},
     phones::PhoneUp,
     remote::{
@@ -275,20 +273,6 @@ impl PhoneBridge {
             }
             RemoteOut::ClientScopeChanged(scope) => {
                 shell.client_scope = scope;
-                shell.client_operations.clear();
-            }
-            RemoteOut::ClientOperation { origin, notice } => {
-                if !shell.client_scope.as_ref().is_some_and(|scope| {
-                    scope.host.to_string() == origin.host
-                        && scope.pairing == origin.principal
-                }) {
-                    return false;
-                }
-                shell.client_operations.insert(notice.id, notice);
-            }
-            RemoteOut::ClientOperationDiscarded { scope, operation } => {
-                return shell.client_scope.as_ref() == Some(&scope)
-                    && shell.client_operations.remove(&operation).is_some();
             }
             _ => return false,
         }
@@ -519,16 +503,6 @@ impl PhoneRuneState {
         if let Some(remote) = &self.bridge.remote {
             remote.events_tx.forget();
         }
-    }
-
-    pub fn client_operation_state(
-        &self,
-        id: OperationId,
-    ) -> Option<&ClientOperationState> {
-        self.shell
-            .client_operations
-            .get(&id)
-            .map(|notice| &notice.state)
     }
 
     /// Drains any outbound anti-entropy [`PhoneUp`] requests produced while

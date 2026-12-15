@@ -207,9 +207,6 @@ impl HeadlessState {
         if let Some((reply, bytes)) = step.snapshot {
             reply(bytes);
         }
-        if let Some(request) = step.client_service {
-            events_tx.client_request(request);
-        }
         for (event, commit) in step.events {
             events_tx.send_with_commit(event, commit);
         }

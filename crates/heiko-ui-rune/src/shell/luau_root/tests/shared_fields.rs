@@ -41,7 +41,6 @@ fn edit_delta(
         assert_eq!(delta.drafts.len(), 1);
         assert!(delta.drafts.contains_key(&(event.plugin, event.key)));
     }
-    assert!(runner.state().pending_client_submissions().is_empty());
     delta
 }
 

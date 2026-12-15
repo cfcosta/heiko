@@ -9,23 +9,33 @@
 //! time, so clock rollbacks, app restarts, and re-pairings with the same
 //! computer never lose or duplicate requests (ADR 0072).
 
-use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
-    io,
-    path::Path,
-};
+use std::{collections::VecDeque, io, path::Path};
 
 use heiko_crdt::{
     canonical,
     dot::{Dot, DotContext, ReplicaId},
 };
-use heiko_ui_client::operation::OperationId;
 use serde::{Deserialize, Serialize};
 
-use crate::wire::{Payload, Up};
+use crate::{
+    Credentials,
+    wire::{Payload, Up},
+};
 
-mod client;
-pub use client::{ClientScope, PendingClientOperation, QueueClientError};
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientScope {
+    pub host: ReplicaId,
+    pub pairing: String,
+}
+
+impl From<&Credentials> for ClientScope {
+    fn from(credentials: &Credentials) -> Self {
+        Self {
+            host: credentials.host_id,
+            pairing: credentials.device.clone(),
+        }
+    }
+}
 
 /// File name of the persisted outbox + stable replica identity on a phone.
 pub const OUTBOX_FILE: &str = "outbox.cbor";
@@ -49,12 +59,6 @@ pub struct Outbox {
     /// The last request's number (`0` before any request was made).
     last: u64,
     pending: VecDeque<(u64, Payload)>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    target_pairing: Option<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    client_operations: BTreeMap<u64, PendingClientOperation>,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    discarded_client_operations: BTreeSet<OperationId>,
 }
 
 impl Outbox {
@@ -75,10 +79,21 @@ impl Outbox {
             target_host: None,
             last: 0,
             pending: VecDeque::new(),
-            target_pairing: None,
-            client_operations: BTreeMap::new(),
-            discarded_client_operations: BTreeSet::new(),
         }
+    }
+
+    fn validate(&self) -> Result<(), &'static str> {
+        if self.version != FORMAT_VERSION {
+            return Err("unsupported outbox format");
+        }
+        let mut previous = 0;
+        for (id, _) in &self.pending {
+            if *id <= previous || *id > self.last {
+                return Err("inconsistent delivery number");
+            }
+            previous = *id;
+        }
+        Ok(())
     }
 
     /// Loads an existing persisted outbox from `dir`, returning `None` if
@@ -147,7 +162,6 @@ impl Outbox {
         let switched = self.target_host.is_some_and(|prev| prev != host_id);
         if switched {
             self.pending.clear();
-            self.clear_client_scope();
         }
         self.target_host = Some(host_id);
         switched
@@ -169,9 +183,6 @@ impl Outbox {
         while self.pending.front().is_some_and(|(first, _)| *first <= id) {
             self.pending.pop_front();
         }
-        for (_, operation) in self.client_operations.range_mut(..=id) {
-            operation.delivery_confirmed = true;
-        }
     }
 
     /// Prunes every pending request already confirmed in the host's
@@ -181,51 +192,21 @@ impl Outbox {
         let replica = self.replica;
         self.pending
             .retain(|(id, _)| !executed.contains(Dot::new(replica, *id)));
-        for operation in self.client_operations.values_mut() {
-            if executed.contains(operation.dot) {
-                operation.delivery_confirmed = true;
-            }
-        }
         self.last = self.last.max(executed.max_counter(replica));
     }
 
     /// What to send again on a new connection, in order.
     pub fn pending(&self) -> impl Iterator<Item = Up> + '_ {
-        self.entries().map(|(id, body)| {
-            if self.client_operations.contains_key(&id) {
-                Up::Client {
-                    id: Some(id),
-                    body: body.clone(),
-                }
-            } else {
-                Up::Up {
-                    id,
-                    body: body.clone(),
-                }
-            }
+        self.entries().map(|(id, body)| Up::Up {
+            id,
+            body: body.clone(),
         })
     }
 
     /// The requests the computer has not taken, oldest first, with
     /// their numbers: what the phone's Outbox lists (ADR 0081).
     pub fn entries(&self) -> impl Iterator<Item = (u64, &Payload)> + '_ {
-        let mut legacy =
-            self.pending.iter().map(|(id, body)| (*id, body)).peekable();
-        let mut client = self
-            .client_operations
-            .values()
-            .filter(|operation| !operation.delivery_confirmed)
-            .map(|operation| (operation.dot.counter, operation.payload()))
-            .peekable();
-        std::iter::from_fn(move || match (legacy.peek(), client.peek()) {
-            (Some((legacy_id, _)), Some((client_id, _)))
-                if client_id < legacy_id =>
-            {
-                client.next()
-            }
-            (None, Some(_)) => client.next(),
-            _ => legacy.next(),
-        })
+        self.pending.iter().map(|(id, body)| (*id, body))
     }
 
     /// Gives up request `id`: it is never sent again. Its number is not
@@ -239,15 +220,10 @@ impl Outbox {
 
     pub fn len(&self) -> usize {
         self.pending.len()
-            + self
-                .client_operations
-                .values()
-                .filter(|operation| !operation.delivery_confirmed)
-                .count()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entries().next().is_none()
+        self.pending.is_empty()
     }
 }
 

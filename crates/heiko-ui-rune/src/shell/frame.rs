@@ -1,7 +1,7 @@
 //! Native window framing and interaction around the selected content.
 
-use heiko_ui_kit_rune::theme::{Theme, radius, size, sp};
-use rune::{ClipboardContent, Cx, El, Tx, col, el, row};
+use heiko_ui_kit_rune::theme::{Theme, radius, size};
+use rune::{ClipboardContent, Cx, El, Tx, col, el};
 
 use crate::state::{RuneShellState, ShellAction, ShellLayout};
 
@@ -100,23 +100,6 @@ pub(super) fn render(
             .h_full()
             .child(el().w_full().min_h(0.0).grow(1.0).child(base))
             .child(controls);
-    }
-
-    if layout.is_phone()
-        && let Some(entry) = crate::pending_changes::entry(s, &t)
-    {
-        base = col()
-            .w_full()
-            .h_full()
-            .child(el().w_full().min_h(0.0).grow(1.0).child(base))
-            .child(
-                row()
-                    .w_full()
-                    .justify_end()
-                    .px(sp(2.0))
-                    .py(sp(1.0))
-                    .child(entry),
-            );
     }
 
     let base = el()

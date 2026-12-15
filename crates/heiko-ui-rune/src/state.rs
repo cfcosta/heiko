@@ -2,7 +2,7 @@
 //! and workspace dispatch for Heiko's Rune interface (ADR 0045, ADR 0075).
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex},
 };
@@ -677,7 +677,6 @@ pub struct RuneShellState {
     pub pending_workspace_events: Vec<WorkspaceEvent>,
     /// Remote shell connection state: `None` on desktop, `Some(connected)` on phone.
     pub(crate) remote_connection: Option<bool>,
-    pub(crate) client_submissions: Vec<crate::shell::issue_form::Submission>,
     /// Cached [`heiko_ui_plugin::tree::Node::Fetched`] subtrees keyed by
     /// `(plugin, key)`. `None` means a fetch is currently in flight.
     pub fetched_trees: FetchedTreeCache,
@@ -749,11 +748,6 @@ pub struct RuneShellState {
     pub(crate) transcript_merkle:
         Option<(u64, heiko_ui_state::class_b::ClassBMerkle)>,
     pub(crate) models_page_error: Option<&'static str>,
-    /// Safe status from the current phone pairing, independent of its layout.
-    pub client_operations: BTreeMap<
-        heiko_ui_client::operation::OperationId,
-        heiko_ui_state::client_operations::Notice,
-    >,
     pub client_scope: Option<heiko_ui_state::pairing::ClientScope>,
     pub(crate) setup_route: Option<heiko_ui_state::setup::SetupStep>,
     pub(crate) setup_revision: u64,
@@ -764,7 +758,6 @@ pub struct RuneShellState {
     )>,
     pub(crate) pair_revision: u64,
     pub(crate) agent_form: crate::shell::agent_form::Form,
-    pub(crate) issue_form: crate::shell::issue_form::Form,
     pub(crate) secret_entry: crate::shell::secret_entry::Entry,
     pub(crate) effect_confirmations:
         crate::shell::create_confirmation::Confirmations,
@@ -880,7 +873,6 @@ impl RuneShellState {
             workspace: Arc::new(Mutex::new(workspace)),
             pending_workspace_events: Vec::new(),
             remote_connection: None,
-            client_submissions: Vec::new(),
             fetched_trees: Arc::new(Mutex::new(HashMap::new())),
             pending_fetches: Arc::new(Mutex::new(Vec::new())),
             pending_open_fork: None,
@@ -917,7 +909,6 @@ impl RuneShellState {
             run_alert: None,
             transcript_merkle: None,
             models_page_error: None,
-            client_operations: BTreeMap::new(),
             project_picker: Default::default(),
             client_scope: None,
             setup_route: None,
@@ -925,7 +916,6 @@ impl RuneShellState {
             pair_scope: None,
             pair_revision: 0,
             agent_form: Default::default(),
-            issue_form: Default::default(),
             effect_confirmations: Default::default(),
             secret_entry: Default::default(),
             collapsed_run_trees: HashSet::new(),
@@ -1608,7 +1598,6 @@ impl RuneShellState {
             }
         }
         drop(ws);
-        self.sync_issue_form();
         self.sync_agent_form();
         self.reconcile_secret_entry();
         crate::shell::reconcile_account_slices(self);

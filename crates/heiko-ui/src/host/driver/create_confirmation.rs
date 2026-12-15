@@ -15,15 +15,23 @@ use heiko_ui_client::{
         confirmation::{Context, Gate, GrantRevision, Refusal, Review, Ticket},
     },
 };
-use heiko_ui_plugin::client_services::{
-    EffectAuthority,
-    Error,
-    INSTALLED_PRINCIPAL,
-    Origin,
-    Port,
+use heiko_ui_plugin::{
+    Services,
+    client_services::{
+        self,
+        EffectAuthority,
+        Error,
+        INSTALLED_PRINCIPAL,
+        Origin,
+        Port,
+    },
 };
 
-use super::{Host, HostEventsTx, client::port};
+use super::{Host, HostEventsTx};
+
+fn port(host: &Host) -> Result<Port, Error> {
+    client_services::port(&host.provided(Services::default())).cloned()
+}
 
 /// A live native mount's entry point for host-scoped effect confirmation.
 pub struct LocalEffectSession {

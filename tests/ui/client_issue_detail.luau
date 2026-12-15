@@ -70,42 +70,6 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 	)
 end
 
-t.screen("client_issue_detail keeps shared edit session alive in second layout", function(app)
-	app:issue_form("init")
-	app:issue_form("go", { project = "edit-work", issue = "42" })
-	require_client_root(app, 'Issue { issue: "42" }')
-
-	-- Open shared editor from Issue detail triage bar, edit title, then switch to second layout.
-	click_button(app, "Edit", 244)
-	assert(app:issue_form("refresh"))
-	require_client_root(app)
-
-	local title = app:issue_form("field", { label = "Title" })
-	app:click(title)
-	for _ = 1, #"edit-work title 42" do
-		app:key("right")
-	end
-	app:type(" edited")
-	assert(find_kind(app, "textbox", "edit-work title 42 edited") ~= nil, "draft updated in default layout")
-
-	app:issue_form("layout", { name = "sheet" })
-	click_button(app, "Open issue sheet")
-	local root = app:root()
-	t.equal(root.kind, "luau")
-	t.equal(root.owner.package, "client-issue-sheet")
-	t.equal(root.body_adapter, false)
-	assert(find_kind(app, "textbox", "edit-work title 42 edited") ~= nil, "shared edit draft survives switch to sheet layout")
-
-	click_button(app, "Save from sheet")
-	local requests = app:issue_form("take")
-	t.equal(#requests, 1)
-	assert(app:issue_form("apply", { id = requests[1].id }).status == "applied")
-	assert(app:issue_form("reply", { id = requests[1].id }))
-	assert(app:issue_form("refresh"))
-	local stored = app:issue_form("stored", { project = "edit-work", issue = "42" })
-	t.equal(stored.title, "edit-work title 42 edited")
-end)
-
 t.screen("client_issue_detail rejects removed issue, project switch with same id, late A result, and preserves draft on failed launch", function(app)
 	app:desktop()
 	app:open("client-inbox")

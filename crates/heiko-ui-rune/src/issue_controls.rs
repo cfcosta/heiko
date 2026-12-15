@@ -307,19 +307,11 @@ pub(crate) fn issue_triage_bar(
     }
     if edit_action.is_some() {
         let head = issue.clone();
-        let project = project.to_owned();
-        let bundled_editor = plugin == "heiko-luau-plugins"
-            && edit_action == Some("luau-project/heiko-issues/edit");
         actions = actions.child(
             pieces::btn("Edit", BtnKind::Secondary, BtnSize::Small, t)
                 .key("issue-edit")
                 .focusable(true)
                 .on_press(move |state: &mut RuneShellState| {
-                    if bundled_editor
-                        && state.open_client_issue_form(&project, &head.id)
-                    {
-                        return;
-                    }
                     open_issue_edit(state, plugin, &head);
                 }),
         );

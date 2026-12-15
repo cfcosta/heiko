@@ -13,7 +13,6 @@ base64.workspace = true
 constant_time_eq.workspace = true
 heiko-ai.workspace = true
 heiko-crdt.workspace = true
-heiko-ui-client.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 hex.workspace = true

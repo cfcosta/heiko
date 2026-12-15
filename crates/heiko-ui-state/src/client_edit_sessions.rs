@@ -150,7 +150,6 @@ impl ClassAState {
                     entry,
                 })
             })
-            .filter(|session| !self.is_client_form_saved(session))
             .collect()
     }
 

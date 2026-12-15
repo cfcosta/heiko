@@ -25,7 +25,6 @@ use heiko_agent::tool::RunId as AgentRunId;
 use heiko_ui::{
     accounts::Credentials,
     host::{
-        Admission,
         Host,
         HostChannels,
         HostConfig,
@@ -35,14 +34,9 @@ use heiko_ui::{
     },
     mirror::Mirrored,
 };
-use heiko_ui_client::operation::{
-    Outcome as ClientOutcome,
-    Status as ClientStatus,
-};
 use heiko_ui_kit_rune::assets::{register_fonts, with_heiko_fonts};
 #[cfg(test)]
 use heiko_ui_plugin::ProjectId;
-use heiko_ui_plugin::client_services::Error as ClientServiceError;
 use heiko_ui_rune::{
     ComposerImage,
     DesktopAction,
@@ -51,13 +45,6 @@ use heiko_ui_rune::{
     ShellLayout,
     ShellRoute,
     handle_key,
-    shell::issue_form::{
-        CommandAuthority,
-        CommandKey,
-        CommandReport,
-        DesktopRead,
-        InstalledReadReply,
-    },
     view,
 };
 use heiko_ui_state::{
@@ -68,8 +55,7 @@ use heiko_ui_state::{
     workspace::WorkspaceEvent,
 };
 use rune::{App, AppSpec, Env, Runtime, TextEdit, Tx, Waker};
-use tokio::sync::watch;
-use tokio_util::sync::{CancellationToken, DropGuard};
+use tokio_util::sync::CancellationToken;
 
 const DESKTOP_SIZE: (f32, f32) = (1440.0, 900.0);
 const PHONE_SIZE: (f32, f32) = (390.0, 844.0);
@@ -297,11 +283,6 @@ fn parse_args(raw: &[String]) -> Result<CliOutcome, String> {
     Ok(CliOutcome::Run(parsed))
 }
 
-struct InstalledReadChanges {
-    receiver: watch::Receiver<()>,
-    _stop_listener: DropGuard,
-}
-
 /// Live host connection owned by the desktop Rune process.
 struct LiveBridge {
     host: Arc<Host>,
@@ -314,13 +295,6 @@ struct LiveBridge {
     waker_slot: Arc<Mutex<Option<Waker>>>,
     closed: CancellationToken,
     agent_forms: agent_form::Driver,
-    installed_read: Option<DesktopRead>,
-    installed_read_changes: Option<InstalledReadChanges>,
-    installed_read_generation: u64,
-    installed_reads_tx: std_mpsc::Sender<InstalledReadReply>,
-    installed_reads_rx: std_mpsc::Receiver<InstalledReadReply>,
-    client_reports_tx: std_mpsc::Sender<(CommandKey, CommandReport)>,
-    client_reports_rx: std_mpsc::Receiver<(CommandKey, CommandReport)>,
     _instance_lock: Option<std::fs::File>,
 }
 
@@ -366,8 +340,6 @@ impl LiveBridge {
             }
         });
 
-        let (installed_reads_tx, installed_reads_rx) = std_mpsc::channel();
-        let (client_reports_tx, client_reports_rx) = std_mpsc::channel();
         Self {
             host,
             events_tx,
@@ -377,13 +349,6 @@ impl LiveBridge {
             waker_slot,
             closed,
             agent_forms: Default::default(),
-            installed_read: None,
-            installed_read_changes: None,
-            installed_read_generation: 0,
-            installed_reads_tx,
-            installed_reads_rx,
-            client_reports_tx,
-            client_reports_rx,
             _instance_lock: instance_lock,
         }
     }
@@ -406,28 +371,9 @@ impl LiveBridge {
             );
         }
         let mut changed = false;
-        let mut catalog_changed = false;
         while let Ok(out) = self.updates_rx.try_recv() {
-            catalog_changed |=
-                matches!(&out, HostOut::Update(HostUpdate::Catalog(_)));
             changed |= apply_host_out(state, &self.publisher, out);
         }
-        let issue_connection = if state.uses_bundled_issue_form() {
-            self.events_tx.bundled_issue_edit()
-        } else if let heiko_ui_rune::shell::root::Choice::Installed(id) =
-            state.selected_root()
-            && let Some(digest) = state.root_archive_digest()
-        {
-            self.events_tx.installed_issue_edit(&id.package, digest)
-        } else {
-            None
-        }
-        .map(|(origin, pin)| {
-            heiko_ui_rune::shell::IssueFormConnection { origin, pin }
-        });
-        changed |= state.connect_issue_form(issue_connection);
-        changed |= self.poll_installed_reads(state, catalog_changed);
-        changed |= self.poll_client_submissions(state);
         changed |= self.agent_forms.poll(
             state,
             &self.host,
@@ -437,194 +383,6 @@ impl LiveBridge {
         changed |=
             forward_desktop_events(state, |event| self.events_tx.send(event));
         changed
-    }
-
-    fn poll_client_submissions(&self, state: &mut RuneShellState) -> bool {
-        for request in state.take_client_submissions() {
-            if self.closed.is_cancelled() {
-                break;
-            }
-            let key = request.key();
-            let client = match request.authority {
-                CommandAuthority::Installed => {
-                    self.events_tx.installed_client(request.origin)
-                }
-                CommandAuthority::HostPolicy => {
-                    self.events_tx.client(request.origin)
-                }
-            };
-            let submission = client.submit(request.operation);
-            let reports = self.client_reports_tx.clone();
-            let wake = Arc::clone(&self.waker_slot);
-            let closed = self.closed.clone();
-            self.host.spawn(move |_| async move {
-                let send = |report| {
-                    if reports.send((key.clone(), report)).is_ok()
-                        && let Ok(slot) = wake.lock()
-                        && let Some(waker) = slot.as_ref()
-                    {
-                        waker();
-                    }
-                };
-                let admitted = tokio::select! {
-                    result = submission.admitted => result.ok(),
-                    () = closed.cancelled() => {
-                        send(CommandReport::Unknown);
-                        return;
-                    }
-                };
-                match admitted {
-                    Some(Ok(Admission::Accepted)) => send(CommandReport::Admitted),
-                    Some(Ok(Admission::Refused)) => send(CommandReport::Refused),
-                    _ => {}
-                }
-                let answer = tokio::select! {
-                    answer = submission.answer => answer.ok(),
-                    () = closed.cancelled() => {
-                        send(CommandReport::Unknown);
-                        return;
-                    }
-                };
-                if let Some(answer) = answer
-                    && answer.id == key.operation
-                    && answer.origin == key.origin
-                    && answer.project == key.project
-                {
-                    let definite = match answer.result {
-                        Ok(result) => Some(result),
-                        Err(ClientServiceError::Denied) => Some(ClientOutcome::Denied),
-                        Err(ClientServiceError::Invalid | ClientServiceError::ChangedPayload) => Some(ClientOutcome::Invalid),
-                        Err(_) => None,
-                    };
-                    if let Some(result) = definite {
-                        send(CommandReport::Outcome(result));
-                        return;
-                    }
-                }
-                send(CommandReport::Unknown);
-                let status = tokio::select! {
-                    result = client.status(key.project.clone(), key.operation) => result,
-                    () = closed.cancelled() => return,
-                };
-                if status.id == key.operation && status.origin == key.origin && status.project == key.project
-                    && let Ok(ClientStatus::Terminal { version: 1, outcome }) = status.result
-                {
-                    send(CommandReport::Outcome(outcome));
-                }
-            });
-        }
-        let mut changed = false;
-        while let Ok((key, report)) = self.client_reports_rx.try_recv() {
-            changed |= state.report_issue_form_command(&key, &report);
-        }
-        changed
-    }
-
-    fn poll_installed_reads(
-        &mut self,
-        state: &mut RuneShellState,
-        catalog_changed: bool,
-    ) -> bool {
-        if self.closed.is_cancelled() {
-            self.installed_read_changes = None;
-            return false;
-        }
-        let selection = state.active_desktop_client_read();
-        let selected = self.installed_read != selection;
-        let watch_changed = (selected || catalog_changed)
-            && self.update_installed_read_watch(selection.as_ref());
-        let stale =
-            self.installed_read_changes.as_mut().is_some_and(|changes| {
-                let changed = changes.receiver.has_changed().unwrap_or(false);
-                if changed {
-                    let _ = changes.receiver.borrow_and_update();
-                }
-                changed
-            });
-        if selected || watch_changed || stale {
-            self.installed_read = selection.clone();
-            self.installed_read_generation =
-                self.installed_read_generation.wrapping_add(1);
-            if let Some((authority, (mount, origin, call))) = selection {
-                let number = self.installed_read_generation;
-                let completions = self.installed_reads_tx.clone();
-                let waker = self.waker_slot.clone();
-                self.host.spawn(move |host| async move {
-                    let result = match authority {
-                        CommandAuthority::Installed => {
-                            host.read_installed_client(origin, call).await
-                        }
-                        CommandAuthority::HostPolicy => {
-                            host.read_cached_client(origin, call).await
-                        }
-                    };
-                    if completions.send((number, mount, result)).is_ok()
-                        && let Ok(slot) = waker.lock()
-                        && let Some(wake) = slot.as_ref()
-                    {
-                        wake();
-                    }
-                });
-            }
-        }
-        let mut changed = false;
-        while let Ok((number, mount, state_of_read)) =
-            self.installed_reads_rx.try_recv()
-        {
-            if number == self.installed_read_generation {
-                changed |= state.apply_issue_form_read(mount, &state_of_read);
-            }
-        }
-        changed
-    }
-
-    fn update_installed_read_watch(
-        &mut self,
-        selection: Option<&DesktopRead>,
-    ) -> bool {
-        let next =
-            selection.and_then(
-                |(authority, (_, origin, read))| match authority {
-                    CommandAuthority::Installed => {
-                        self.host.watch_installed_client_read(origin, read)
-                    }
-                    CommandAuthority::HostPolicy => {
-                        self.host.watch_cached_client_read(origin, read)
-                    }
-                },
-            );
-        match (&self.installed_read_changes, &next) {
-            (None, None) => return false,
-            (Some(current), Some(next))
-                if current.receiver.same_channel(next) =>
-            {
-                return false;
-            }
-            _ => {}
-        }
-        self.installed_read_changes = next.map(|receiver| {
-            let mut events = receiver.clone();
-            let waker = Arc::clone(&self.waker_slot);
-            let stop = CancellationToken::new();
-            let guard = stop.clone().drop_guard();
-            let closed = self.closed.clone();
-            self.host.spawn(move |_| async move {
-                loop {
-                    tokio::select! {
-                        () = stop.cancelled() => break,
-                        () = closed.cancelled() => break,
-                        event = events.changed() => {
-                            if event.is_err() { break; }
-                            if let Ok(slot) = waker.lock() && let Some(wake) = slot.as_ref() {
-                                wake();
-                            }
-                        }
-                    }
-                }
-            });
-            InstalledReadChanges { receiver, _stop_listener: guard }
-        });
-        true
     }
 
     fn shutdown(&self) {

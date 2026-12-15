@@ -17,14 +17,7 @@ use std::{
 };
 
 use heiko_crdt::canonical;
-use heiko_remote::{
-    ClientError,
-    Credentials,
-    Sender,
-    client,
-    outbox::{ClientScope, Outbox},
-};
-use heiko_ui_client::{PackageId, operation::Frozen};
+use heiko_remote::{ClientError, Credentials, Sender, client, outbox::Outbox};
 use tokio::{
     runtime::Runtime,
     sync::{mpsc, oneshot, watch},
@@ -46,7 +39,6 @@ use super::machine::{
 use crate::{
     blobs::{BLOBS_DIR, BlobCache},
     class_b::{PersistedReplica, REPLICA_FILE},
-    client_operations::Observation,
     pairing::PairRequest,
     phones::PhoneUp,
     workspace::WorkspaceEvent,
@@ -323,16 +315,6 @@ impl DiskSaver {
 enum RemoteIn {
     Event(WorkspaceEvent),
     SendUp(PhoneUp),
-    ClientSubmit {
-        scope: ClientScope,
-        package: PackageId,
-        operation: Frozen,
-    },
-    ClientObserved(Observation),
-    ClientRead {
-        scope: ClientScope,
-        input: super::ClientReadInput,
-    },
     SaveReplica(Box<PersistedReplica>),
     Forget,
 }
@@ -359,33 +341,6 @@ impl RemoteEventsTx {
     /// reconciliation queries).
     pub fn send_up(&self, up: PhoneUp) {
         let _ = self.tx.send(RemoteIn::SendUp(up));
-    }
-
-    pub fn submit_client(
-        &self,
-        scope: ClientScope,
-        package: PackageId,
-        operation: Frozen,
-    ) -> bool {
-        self.tx
-            .send(RemoteIn::ClientSubmit {
-                scope,
-                package,
-                operation,
-            })
-            .is_ok()
-    }
-
-    pub fn observe_client(&self, observation: Observation) {
-        let _ = self.tx.send(RemoteIn::ClientObserved(observation));
-    }
-
-    pub fn client_read(
-        &self,
-        scope: ClientScope,
-        input: super::ClientReadInput,
-    ) {
-        let _ = self.tx.send(RemoteIn::ClientRead { scope, input });
     }
 
     /// Enqueues a [`PersistedReplica`] snapshot for coalesced background
@@ -509,7 +464,6 @@ struct DriverActor {
     pairing_task: Option<AbortHandle>,
     session_task: Option<AbortHandle>,
     save_retry_task: Option<AbortHandle>,
-    lookup_retry_task: Option<AbortHandle>,
     active_sender: Option<(u64, Sender)>,
     pending_paired: Option<(u64, client::Connection)>,
 }
@@ -527,30 +481,6 @@ impl DriverActor {
             }
             RemoteIn::SendUp(up) => {
                 let step = self.machine.handle(MachineEvent::SendUp(up));
-                self.apply_step(step).await;
-            }
-            RemoteIn::ClientSubmit {
-                scope,
-                package,
-                operation,
-            } => {
-                let step = self.machine.handle(MachineEvent::ClientSubmit {
-                    scope,
-                    package,
-                    operation,
-                });
-                self.apply_step(step).await;
-            }
-            RemoteIn::ClientObserved(observation) => {
-                let step = self
-                    .machine
-                    .handle(MachineEvent::ClientObserved(observation));
-                self.apply_step(step).await;
-            }
-            RemoteIn::ClientRead { scope, input } => {
-                let step = self
-                    .machine
-                    .handle(MachineEvent::ClientRead { scope, input });
                 self.apply_step(step).await;
             }
             RemoteIn::SaveReplica(replica) => {
@@ -759,9 +689,6 @@ impl DriverActor {
                 );
             }
             DriverCommand::AbortSession => {
-                if let Some(earlier) = self.lookup_retry_task.take() {
-                    earlier.abort();
-                }
                 if let Some(earlier) = self.session_task.take() {
                     earlier.abort();
                 }
@@ -884,42 +811,6 @@ impl DriverActor {
                         .abort_handle(),
                 );
             }
-            DriverCommand::WaitClientLookup {
-                conn_id,
-                token,
-                delay,
-            } => {
-                if let Some(earlier) = self.lookup_retry_task.take() {
-                    earlier.abort();
-                }
-                let internal = self.internal_tx.clone();
-                self.lookup_retry_task = Some(
-                    self.handle
-                        .spawn(async move {
-                            tokio::time::sleep(delay).await;
-                            let _ = internal.send(InternalEvent::Machine(
-                                MachineEvent::ClientLookupReady {
-                                    conn_id,
-                                    token,
-                                },
-                            ));
-                        })
-                        .abort_handle(),
-                );
-            }
-            DriverCommand::WaitClientRead {
-                conn_id,
-                token,
-                delay,
-            } => {
-                let internal = self.internal_tx.clone();
-                self.handle.spawn(async move {
-                    tokio::time::sleep(delay).await;
-                    let _ = internal.send(InternalEvent::Machine(
-                        MachineEvent::ClientReadExpired { conn_id, token },
-                    ));
-                });
-            }
             DriverCommand::SendEphemeral { conn_id, up } => {
                 if let Some((active_id, sender)) = &self.active_sender
                     && *active_id == conn_id
@@ -935,7 +826,6 @@ impl DriverActor {
             self.session_task.take(),
             self.pairing_task.take(),
             self.save_retry_task.take(),
-            self.lookup_retry_task.take(),
         ]
         .into_iter()
         .flatten()
@@ -950,27 +840,15 @@ impl DriverActor {
 
 async fn run_connection_reader(
     from: From,
-    conn_id: u64,
+    _conn_id: u64,
     mut connection: client::Connection,
     internal_tx: mpsc::UnboundedSender<InternalEvent>,
 ) {
     loop {
         match connection.recv().await {
             Ok(Some(down)) => {
-                let event = match down {
-                    heiko_remote::Down::ClientReply { correlation, body } => {
-                        MachineEvent::ClientReply {
-                            conn_id,
-                            correlation,
-                            body,
-                        }
-                    }
-                    down => {
-                        let cursor =
-                            down.seq().map(|seq| connection.cursor(seq));
-                        MachineEvent::SessionDown { from, cursor, down }
-                    }
-                };
+                let cursor = down.seq().map(|seq| connection.cursor(seq));
+                let event = MachineEvent::SessionDown { from, cursor, down };
                 if internal_tx.send(InternalEvent::Machine(event)).is_err() {
                     return;
                 }
@@ -1048,7 +926,6 @@ pub fn drive(platform: Platform) -> std::io::Result<RemoteChannels> {
         pairing_task: None,
         session_task: None,
         save_retry_task: None,
-        lookup_retry_task: None,
         active_sender: None,
         pending_paired: None,
     };

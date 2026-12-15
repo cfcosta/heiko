@@ -54,51 +54,6 @@ end
 for _, mode in ipairs({ "desktop", "phone" }) do
 	local min_x = mode == "desktop" and 244 or nil
 
-	t.screen("#155 a rejected issue edit remains recoverable on " .. mode, function(app)
-		app[mode](app)
-		app:issue_form("init")
-		app:issue_form("go", { project = "edit-work", issue = "42" })
-		ui.click_button(app, "Edit", min_x)
-		assert(app:issue_form("refresh"))
-		click(app, find_title_input(app, min_x).id)
-		app:type("ADDED")
-		local title = find_title_input(app, min_x).text
-		t.equal(title:find("ADDED", 1, true) ~= nil, true)
-		ui.click_button(app, "Save", min_x)
-		local submissions = app:issue_form("take")
-		t.equal(#submissions, 1)
-		local save = submissions[1]
-		t.equal(save.arguments.title, title)
-		t.equal(save.target.id, "42")
-		t.equal(type(save.id), "string")
-		t.equal(ui.find_button(app, "Save", min_x), nil)
-		t.equal(ui.find_button(app, "Retry save", min_x), nil)
-		assert(app:issue_form("reject", { id = save.id }))
-		t.equal(find_title_input(app, min_x).text, title)
-		app:assert_text("The draft could not be saved.")
-		local retry_btn = ui.find_button(app, "Retry save", min_x) or ui.find_button(app, "Save", min_x)
-		assert(retry_btn ~= nil, "missing Save / Retry save button")
-		click(app, retry_btn.id)
-		local retries = app:issue_form("take")
-		t.equal(#retries, 1)
-		local retry = retries[1]
-		t.equal(retry.arguments.title, save.arguments.title)
-		t.equal(retry.id == save.id, false)
-		t.equal(app:issue_form("reject", { id = save.id }), false)
-		t.equal(find_title_input(app, min_x).text, title)
-		click(app, find_title_input(app, min_x).id)
-		app:type("MORE")
-		local newer = find_title_input(app, min_x).text
-		assert(app:issue_form("apply", { id = retry.id }).status == "applied")
-		assert(app:issue_form("reply", { id = retry.id }))
-		assert(app:issue_form("refresh"))
-		t.equal(find_title_input(app, min_x).text, newer)
-		ui.click_button(app, "Cancel", min_x)
-		ui.click_button(app, "Edit", min_x)
-		assert(app:issue_form("refresh"))
-		t.equal(find_title_input(app, min_x).text == newer, false)
-	end)
-
 	for _, path in ipairs({ "active", "alert", "switch", "control" }) do
 		t.screen("#156 one pending stop via " .. path .. " on " .. mode, function(app)
 			app[mode](app)
