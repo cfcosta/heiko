@@ -70,6 +70,17 @@ pub fn run_attention(run: &RunView) -> Attention {
     Attention::of(&facts)
 }
 
+/// An exact selected run borrowed from the canonical replica under the shell lock.
+pub struct SelectedRun<'a> {
+    run: Option<&'a RunView>,
+}
+
+impl<'a> SelectedRun<'a> {
+    pub fn run(&self) -> Option<&'a RunView> {
+        self.run
+    }
+}
+
 /// How many screens the way back remembers; older ones are forgotten.
 pub const BACK_STACK_DEPTH: usize = 64;
 
@@ -1988,14 +1999,18 @@ impl HeadlessWorkspace {
         )
     }
 
-    /// Active work (ADR 0080): every open run of every listed project,
-    /// by lane, the same whichever project is open.
-    pub fn active_work(&self) -> crate::active::ActiveWork {
-        crate::active::ActiveWork::of(
-            &self.synced,
-            |run| self.unread(run),
-            |run| self.project_of(run),
-        )
+    /// The currently selected run borrowed from the canonical replica.
+    pub fn selected_client_run(&self) -> SelectedRun<'_> {
+        let id = self.route().run();
+        let project = self.active_project_id();
+        let run =
+            id.and_then(|id| self.indexed_selected_run(id))
+                .filter(|run| {
+                    project
+                        .as_ref()
+                        .is_none_or(|project| self.project_of(run) == *project)
+                });
+        SelectedRun { run }
     }
 
     /// Opens `run` from Active work: its project becomes the open one,

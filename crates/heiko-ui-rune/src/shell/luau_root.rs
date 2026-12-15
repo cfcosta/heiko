@@ -97,6 +97,58 @@ fn canonical_digest(value: impl serde::Serialize) -> String {
     )
 }
 
+fn client_run_header(
+    workspace: &heiko_ui_state::workspace::headless::HeadlessWorkspace,
+    run: Option<&heiko_ui_state::view::RunView>,
+    fresh: bool,
+) -> Option<heiko_ui_client::common::RunHeaderRead> {
+    use heiko_ui_client::common::{
+        RUN_HEADER_VERSION as VERSION,
+        RunHeader,
+        RunHeaderRead,
+        RunStatus as ClientStatus,
+    };
+    use heiko_ui_state::view::RunStatus;
+
+    let project = workspace.active_project_id()?;
+    let project = project.as_str();
+    if workspace.route().run().is_none() || project.is_empty() {
+        return None;
+    }
+    let Some(run) = run.filter(|run| run.title.len() <= 8192) else {
+        return Some(RunHeaderRead::Unavailable);
+    };
+    let status = match run.status {
+        RunStatus::Planning => ClientStatus::Planning,
+        RunStatus::Running => ClientStatus::Running,
+        RunStatus::Finished(_) => ClientStatus::Finished,
+        RunStatus::Interrupted => ClientStatus::Interrupted,
+    };
+    let id = run.id.0.as_ref();
+    let revision = heiko_crdt::canonical::hash_value(&(
+        VERSION.get(),
+        project,
+        id,
+        &run.title,
+        status,
+    ))
+    .expect("run header is serializable");
+    let header = RunHeader {
+        project: project.to_owned(),
+        id: id.to_owned(),
+        title: run.title.clone(),
+        status,
+        revision: heiko_ui_client::Revision::new(
+            heiko_crdt::canonical::hex_encode(&revision),
+        ),
+    };
+    Some(if fresh {
+        RunHeaderRead::Ready { header }
+    } else {
+        RunHeaderRead::Stale { header }
+    })
+}
+
 fn display_capped(text: &str, limit: usize) -> String {
     let mut text: String = text
         .chars()
@@ -744,8 +796,11 @@ impl Input {
                     .cloned()
             });
             let selected_run = workspace.selected_client_run();
-            let run_header =
-                selected_run.header(state.remote_connection().unwrap_or(true));
+            let run_header = client_run_header(
+                workspace,
+                selected_run.run(),
+                state.remote_connection().unwrap_or(true),
+            );
             let selected_run_id = selected_run.run().map(|run| run.id.clone());
             let native_diff =
                 native_diff::Projection::capture(state, workspace);

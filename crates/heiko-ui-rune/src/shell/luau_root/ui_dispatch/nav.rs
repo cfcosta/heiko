@@ -13,7 +13,6 @@ use heiko_ui_plugin::{
     title::TitlePolicyChoice,
 };
 use heiko_ui_state::{
-    active::Lane,
     pairing::PairStep,
     plugins::registry,
     route::{IssuesView, Route, Tab as WorkspaceTab},
@@ -303,16 +302,13 @@ fn apply_active_work_open(
     project: Option<&str>,
 ) {
     let valid = state.with_workspace(|ws| {
-        if !matches!(ws.route(), Route::Active) {
-            return false;
-        }
-        let work = ws.active_work();
-        Lane::ALL.into_iter().any(|lane| {
-            work.lane(lane).any(|item| {
-                item.run.0.as_ref() == run
-                    && project.is_none_or(|p| item.project.0 == p)
-            })
-        })
+        matches!(ws.route(), Route::Active)
+            && crate::shell::luau_root::ui_state::nav::active_work_runs(ws)
+                .iter()
+                .any(|item| {
+                    item.run.0.as_ref() == run
+                        && project.is_none_or(|p| item.project.0 == p)
+                })
     });
     if valid {
         let run_id = RunId(run.to_owned().into());
@@ -322,17 +318,14 @@ fn apply_active_work_open(
 
 fn apply_active_work_stop(state: &mut RuneShellState, run: &str) {
     let valid = state.with_workspace(|ws| {
-        if !matches!(ws.route(), Route::Active) {
-            return false;
-        }
-        let work = ws.active_work();
-        Lane::ALL.into_iter().any(|lane| {
-            work.lane(lane).any(|item| {
-                item.run.0.as_ref() == run
-                    && item.live
-                    && !state.cancelling_runs.contains(run)
-            })
-        })
+        matches!(ws.route(), Route::Active)
+            && crate::shell::luau_root::ui_state::nav::active_work_runs(ws)
+                .iter()
+                .any(|item| {
+                    item.run.0.as_ref() == run
+                        && item.live
+                        && !state.cancelling_runs.contains(run)
+                })
     });
     if valid {
         state.stop_run(&RunId(run.to_owned().into()));
@@ -341,14 +334,10 @@ fn apply_active_work_stop(state: &mut RuneShellState, run: &str) {
 
 fn apply_active_work_close(state: &mut RuneShellState, run: &str) {
     let valid = state.with_workspace(|ws| {
-        if !matches!(ws.route(), Route::Active) {
-            return false;
-        }
-        let work = ws.active_work();
-        Lane::ALL.into_iter().any(|lane| {
-            work.lane(lane)
+        matches!(ws.route(), Route::Active)
+            && crate::shell::luau_root::ui_state::nav::active_work_runs(ws)
+                .iter()
                 .any(|item| item.run.0.as_ref() == run && !item.live)
-        })
     });
     if valid {
         let run_id = RunId(run.to_owned().into());
@@ -643,7 +632,7 @@ fn apply_inbox_row(state: &mut RuneShellState, row_id: &str, preview: bool) {
     } else {
         let wait = state.waiting_inbox_items();
         wait.into_iter().find_map(|entry| {
-            let key = digest((&project, done, &entry.id, Some(&entry.run_id)));
+            let key = digest((&project, done, &entry.id, &entry.run_id));
             (key == row_id)
                 .then_some((entry.id.clone(), Some(entry.run_id.clone())))
         })

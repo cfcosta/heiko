@@ -31,11 +31,10 @@ use heiko_ui_plugin::{
     },
 };
 use heiko_ui_state::{
-    client_workspace::SelectedRun,
     plugins::registry,
     route::{PROJECT_PARAM, Route},
     view::{Item, RunView, ToolCard as StateToolCard},
-    workspace::headless::HeadlessWorkspace,
+    workspace::headless::{HeadlessWorkspace, SelectedRun},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};

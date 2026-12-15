@@ -4,19 +4,21 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use heiko_agent::tool::RunId;
 use heiko_ui_plugin::{
     ENTRY,
     Group,
+    ProjectId,
     SCOPE,
     points::{self, AtApp, AtProject, InboxItem as PluginItem},
 };
 use heiko_ui_state::{
-    active::{ActiveRun, Lane},
     attention::Attention,
     client_navigation::NavigationSnapshot,
     plugins::registry,
     project_workspace::WorkspaceSidebarIndicator,
     route::{Route, Tab as WorkspaceTab},
+    view::{Origin, RunView},
     workspace::headless::{HeadlessWorkspace, run_attention},
 };
 use serde_json::{Map, Value, json};
@@ -151,6 +153,94 @@ pub(crate) fn apply_history_selection(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActiveLane {
+    NeedsYou,
+    Working,
+    Idle,
+}
+
+impl ActiveLane {
+    const ALL: [Self; 3] = [Self::NeedsYou, Self::Working, Self::Idle];
+
+    fn meta(self) -> (&'static str, &'static str) {
+        match self {
+            Self::NeedsYou => ("needs_you", "Needs you"),
+            Self::Working => ("working", "Working"),
+            Self::Idle => ("idle", "Idle"),
+        }
+    }
+
+    fn of(run: &RunView, unread: usize) -> Self {
+        let attention = run_attention(run);
+        if attention.needs_you()
+            || unread > 0
+            || matches!(attention, Attention::Failed | Attention::Interrupted)
+        {
+            Self::NeedsYou
+        } else if run.status.is_live() {
+            Self::Working
+        } else {
+            Self::Idle
+        }
+    }
+}
+
+pub(in crate::shell::luau_root) struct ActiveRunRow {
+    pub(in crate::shell::luau_root) run: RunId,
+    pub(in crate::shell::luau_root) project: ProjectId,
+    project_name: String,
+    title: String,
+    issue: Option<String>,
+    lane: ActiveLane,
+    unread: usize,
+    pub(in crate::shell::luau_root) live: bool,
+}
+
+pub(in crate::shell::luau_root) fn active_work_runs(
+    workspace: &HeadlessWorkspace,
+) -> Vec<ActiveRunRow> {
+    let synced = &workspace.synced;
+    let catalog = &synced.catalog;
+    let order: Vec<&ProjectId> =
+        catalog.listed_projects().map(|p| &p.id).collect();
+    let mut rows: Vec<(usize, usize, ActiveRunRow)> = synced
+        .runs
+        .iter()
+        .enumerate()
+        .filter(|(_, run)| {
+            !synced.closed.contains(&run.id)
+                && run.ending.is_none()
+                && !matches!(run.origin, Origin::SubAgent { .. })
+        })
+        .filter_map(|(at, run)| {
+            let project = workspace.project_of(run);
+            let place = order.iter().position(|id| **id == project)?;
+            let unread = workspace.unread(run);
+            let lane = ActiveLane::of(run, unread);
+            Some((
+                place,
+                at,
+                ActiveRunRow {
+                    run: run.id.clone(),
+                    project_name: catalog.project_name(&project).to_owned(),
+                    project,
+                    title: run.title.clone(),
+                    issue: run.issue.clone(),
+                    lane,
+                    unread,
+                    live: run.status.is_live(),
+                },
+            ))
+        })
+        .collect();
+    rows.sort_by_key(|(place, at, row)| {
+        let lane = ActiveLane::ALL.iter().position(|l| *l == row.lane);
+        (lane, *place, *at)
+    });
+    rows.into_iter().map(|(_, _, row)| row).collect()
+}
+
 fn capture_active_work(
     state: &RuneShellState,
     workspace: &HeadlessWorkspace,
@@ -158,81 +248,81 @@ fn capture_active_work(
     if !matches!(workspace.route(), Route::Active) {
         return None;
     }
-    let work = workspace.active_work();
+    let work = active_work_runs(workspace);
     let mut lanes = Vec::new();
     let mut remaining = ACTIVE_WORK_MAX_ROWS;
 
-    for lane in Lane::ALL {
+    for lane in ActiveLane::ALL {
         if remaining == 0 {
             break;
         }
-        let key = match lane {
-            Lane::NeedsYou => "needs_you",
-            Lane::Working => "working",
-            Lane::Idle => "idle",
-        };
-        let lane_rows: Vec<&ActiveRun> = work.lane(lane).collect();
+        let (key, title) = lane.meta();
+        let lane_rows: Vec<&ActiveRunRow> =
+            work.iter().filter(|row| row.lane == lane).collect();
         if lane_rows.is_empty() {
             continue;
         }
         let count = lane_rows.len();
-        let mut rows = Vec::with_capacity(count.min(remaining));
-        for item in lane_rows.into_iter().take(remaining) {
-            let cancelling = item.live
-                && state.cancelling_runs.contains(item.run.0.as_ref());
-            let run_st = state
-                .runs
-                .iter()
-                .find(|run| run.id == item.run.0.as_ref())
-                .map_or(heiko_ui_kit_rune::assets::State::Idle, run_state);
-            let tone = match run_st {
-                heiko_ui_kit_rune::assets::State::Working => "info",
-                heiko_ui_kit_rune::assets::State::Asks
-                | heiko_ui_kit_rune::assets::State::Flagged
-                | heiko_ui_kit_rune::assets::State::Held
-                | heiko_ui_kit_rune::assets::State::Limit
-                | heiko_ui_kit_rune::assets::State::Cap => "warn",
-                heiko_ui_kit_rune::assets::State::Failing => "bad",
-                heiko_ui_kit_rune::assets::State::ReadyToLand
-                | heiko_ui_kit_rune::assets::State::Met
-                | heiko_ui_kit_rune::assets::State::Goal => "good",
-                heiko_ui_kit_rune::assets::State::Idle => "neutral",
-            };
-            let unread_label = (item.unread > 0).then(|| {
-                heiko_ui_data::format::counted(item.unread, "new reply")
-            });
-            let project = display(&item.project_name, 120);
-            let context = match &item.issue {
-                Some(issue) if !issue.is_empty() => {
-                    format!("{project} · {}", display(issue, 80))
-                }
-                _ => project,
-            };
-            let revision = digest(&(
-                item.run.0.as_ref(),
-                item.project.0.as_str(),
-                key,
-                item.live,
-                cancelling,
-            ));
-            rows.push(json!({
-                "run": item.run.0.as_ref(),
-                "revision": revision,
-                "project": item.project.0,
-                "title": display(&item.title, 200),
-                "context": context,
-                "tone": tone,
-                "unread_label": unread_label,
-                "live": item.live,
-                "cancelling": cancelling,
-            }));
-        }
+        let rows: Vec<Value> = lane_rows
+            .into_iter()
+            .take(remaining)
+            .map(|item| {
+                let cancelling = item.live
+                    && state.cancelling_runs.contains(item.run.0.as_ref());
+                let run_st = state
+                    .runs
+                    .iter()
+                    .find(|run| run.id == item.run.0.as_ref())
+                    .map_or(heiko_ui_kit_rune::assets::State::Idle, run_state);
+                let tone = match run_st {
+                    heiko_ui_kit_rune::assets::State::Working => "info",
+                    heiko_ui_kit_rune::assets::State::Asks
+                    | heiko_ui_kit_rune::assets::State::Flagged
+                    | heiko_ui_kit_rune::assets::State::Held
+                    | heiko_ui_kit_rune::assets::State::Limit
+                    | heiko_ui_kit_rune::assets::State::Cap => "warn",
+                    heiko_ui_kit_rune::assets::State::Failing => "bad",
+                    heiko_ui_kit_rune::assets::State::ReadyToLand
+                    | heiko_ui_kit_rune::assets::State::Met
+                    | heiko_ui_kit_rune::assets::State::Goal => "good",
+                    heiko_ui_kit_rune::assets::State::Idle => "neutral",
+                };
+                let unread_label = (item.unread > 0).then(|| {
+                    heiko_ui_data::format::counted(item.unread, "new reply")
+                });
+                let project = display(&item.project_name, 120);
+                let context = match &item.issue {
+                    Some(issue) if !issue.is_empty() => {
+                        format!("{project} · {}", display(issue, 80))
+                    }
+                    _ => project,
+                };
+                let revision = digest(&(
+                    item.run.0.as_ref(),
+                    item.project.0.as_str(),
+                    key,
+                    item.live,
+                    cancelling,
+                ));
+                json!({
+                    "run": item.run.0.as_ref(),
+                    "revision": revision,
+                    "project": item.project.0,
+                    "title": display(&item.title, 200),
+                    "context": context,
+                    "tone": tone,
+                    "unread_label": unread_label,
+                    "live": item.live,
+                    "cancelling": cancelling,
+                })
+            })
+            .collect();
         remaining = remaining.saturating_sub(rows.len());
         lanes.push(json!({
             "key": key,
-            "title": lane.title(),
+            "title": title,
             "count": count,
-            "accent": lane == Lane::NeedsYou,
+            "accent": lane == ActiveLane::NeedsYou,
             "rows": rows,
         }));
     }
@@ -297,148 +387,124 @@ fn capture_history(
     }))
 }
 
-fn capture_sidebar(
-    state: &RuneShellState,
-    project: Option<&str>,
-    compact: bool,
-) -> Value {
-    let mut rows = Vec::new();
-    let mut footer_rows = Vec::new();
-    let mut ids = HashSet::new();
-    let mut identity: Vec<(String, Option<String>)> = Vec::new();
+#[derive(Default)]
+struct SidebarBuilder {
+    rows: Vec<Value>,
+    footer_rows: Vec<Value>,
+    ids: HashSet<String>,
+    identity: Vec<(String, Option<String>)>,
+}
 
-    let push_row = |rows: &mut Vec<Value>,
-                    ids: &mut HashSet<String>,
-                    identity: &mut Vec<(String, Option<String>)>,
-                    id: String,
-                    row: Value,
-                    mount: Option<String>| {
-        if ids.insert(id.clone()) {
-            identity.push((id, mount));
-            rows.push(row);
+impl SidebarBuilder {
+    fn push(&mut self, footer: bool, id: String, row: Value) {
+        if self.ids.insert(id.clone()) {
+            self.identity.push((id, None));
+            if footer {
+                self.footer_rows.push(row);
+            } else {
+                self.rows.push(row);
+            }
         }
-    };
+    }
 
-    let heading = |id: &str, label: &str| {
-        json!({
-            "id": id,
-            "label": label,
-            "detail": Value::Null,
-            "selected": false,
-            "kind": { "kind": "heading" },
-        })
-    };
+    fn heading(&mut self, id: &str, label: &str) {
+        self.push(
+            false,
+            id.to_owned(),
+            json!({
+                "id": id,
+                "label": label,
+                "detail": Value::Null,
+                "selected": false,
+                "kind": { "kind": "heading" },
+            }),
+        );
+    }
 
-    let link =
-        |id: &str, label: &str, detail: Option<String>, selected: bool| {
+    fn link(
+        &mut self,
+        footer: bool,
+        id: &str,
+        label: &str,
+        detail: Option<String>,
+        selected: bool,
+    ) {
+        self.push(
+            footer,
+            id.to_owned(),
             json!({
                 "id": id,
                 "label": label,
                 "detail": detail,
                 "selected": selected,
                 "kind": { "kind": "link" },
-            })
-        };
+            }),
+        );
+    }
+}
+
+fn capture_sidebar(
+    state: &RuneShellState,
+    project: Option<&str>,
+    compact: bool,
+) -> Value {
+    let mut sb = SidebarBuilder::default();
 
     if compact && !state.projects.is_empty() {
-        push_row(
-            &mut rows,
-            &mut ids,
-            &mut identity,
-            "heading-projects".into(),
-            heading("heading-projects", "Projects"),
-            None,
-        );
+        sb.heading("heading-projects", "Projects");
         for entry in &state.projects {
             let id = address_id("nav-project", &entry.id);
-            push_row(
-                &mut rows,
-                &mut ids,
-                &mut identity,
-                id.clone(),
-                link(
-                    &id,
-                    &entry.name,
-                    None,
-                    project == Some(entry.id.as_str()),
-                ),
+            sb.link(
+                false,
+                &id,
+                &entry.name,
                 None,
+                project == Some(entry.id.as_str()),
             );
         }
     }
 
     let (route, work) = state.with_workspace(|ws| {
-        let work = ws.active_work();
+        let work = active_work_runs(ws);
+        let needs_you = work
+            .iter()
+            .filter(|row| row.lane == ActiveLane::NeedsYou)
+            .count();
         (
             ws.route().clone(),
-            if work.needs_you() > 0 {
-                work.needs_you()
-            } else {
-                work.len()
-            },
+            if needs_you > 0 { needs_you } else { work.len() },
         )
     });
 
-    push_row(
-        &mut rows,
-        &mut ids,
-        &mut identity,
-        "nav-new-run".into(),
-        link(
-            "nav-new-run",
-            "New run",
-            Some("Ctrl+N".into()),
-            state.route == ShellRoute::NewRun,
-        ),
-        None,
+    sb.link(
+        false,
+        "nav-new-run",
+        "New run",
+        Some("Ctrl+N".into()),
+        state.route == ShellRoute::NewRun,
     );
-    push_row(
-        &mut rows,
-        &mut ids,
-        &mut identity,
-        "btn-search".into(),
-        link(
-            "btn-search",
-            "Search",
-            Some("Ctrl+K".into()),
-            state.overlay.is_search(),
-        ),
-        None,
+    sb.link(
+        false,
+        "btn-search",
+        "Search",
+        Some("Ctrl+K".into()),
+        state.overlay.is_search(),
     );
-    push_row(
-        &mut rows,
-        &mut ids,
-        &mut identity,
-        "nav-inbox".into(),
-        link(
-            "nav-inbox",
-            "Inbox",
-            count_opt(state.attention_count()),
-            state.route == ShellRoute::Inbox,
-        ),
-        None,
+    sb.link(
+        false,
+        "nav-inbox",
+        "Inbox",
+        count_opt(state.attention_count()),
+        state.route == ShellRoute::Inbox,
     );
-    push_row(
-        &mut rows,
-        &mut ids,
-        &mut identity,
-        "nav-active".into(),
-        link(
-            "nav-active",
-            "Active work",
-            count_opt(work),
-            state.route == ShellRoute::Active,
-        ),
-        None,
+    sb.link(
+        false,
+        "nav-active",
+        "Active work",
+        count_opt(work),
+        state.route == ShellRoute::Active,
     );
-    push_row(
-        &mut rows,
-        &mut ids,
-        &mut identity,
-        "heading-runs".into(),
-        heading("heading-runs", "Runs"),
-        None,
-    );
+    sb.heading("heading-runs", "Runs");
 
     if let Some(project) = project {
         let runs: Vec<&RunSummary> = state
@@ -482,30 +548,16 @@ fn capture_sidebar(
             let collapsed =
                 grouped.map(|_| state.collapsed_run_trees.contains(&run.id));
             let (id, row) = make_run(run, false, collapsed);
-            push_row(&mut rows, &mut ids, &mut identity, id, row, None);
+            sb.push(false, id, row);
             if let Some(group) = grouped.filter(|_| collapsed == Some(false)) {
                 for child in group {
                     let (cid, crow) = make_run(child, true, None);
-                    push_row(
-                        &mut rows,
-                        &mut ids,
-                        &mut identity,
-                        cid,
-                        crow,
-                        None,
-                    );
+                    sb.push(false, cid, crow);
                 }
             }
         }
 
-        push_row(
-            &mut rows,
-            &mut ids,
-            &mut identity,
-            "heading-project".into(),
-            heading("heading-project", "Project"),
-            None,
-        );
+        sb.heading("heading-project", "Project");
         let workspace_status =
             state.active_workspace_sidebar_indicator().map(|value| {
                 match value {
@@ -514,44 +566,26 @@ fn capture_sidebar(
                 }
                 .to_owned()
             });
-        push_row(
-            &mut rows,
-            &mut ids,
-            &mut identity,
-            "nav-workspace".into(),
-            link(
-                "nav-workspace",
-                "Workspace",
-                workspace_status,
-                state.route == ShellRoute::Workspace,
-            ),
-            None,
+        sb.link(
+            false,
+            "nav-workspace",
+            "Workspace",
+            workspace_status,
+            state.route == ShellRoute::Workspace,
         );
-        push_row(
-            &mut rows,
-            &mut ids,
-            &mut identity,
-            "nav-repositories".into(),
-            link(
-                "nav-repositories",
-                "Repositories",
-                count_opt(state.repositories.len()),
-                state.route == ShellRoute::Repositories,
-            ),
-            None,
+        sb.link(
+            false,
+            "nav-repositories",
+            "Repositories",
+            count_opt(state.repositories.len()),
+            state.route == ShellRoute::Repositories,
         );
-        push_row(
-            &mut rows,
-            &mut ids,
-            &mut identity,
-            "nav-issues".into(),
-            link(
-                "nav-issues",
-                "Issues",
-                None,
-                matches!(route, Route::Issues { .. } | Route::Issue { .. }),
-            ),
+        sb.link(
+            false,
+            "nav-issues",
+            "Issues",
             None,
+            matches!(route, Route::Issues { .. } | Route::Issue { .. }),
         );
         for (plugin, entry) in contributions_by(
             state,
@@ -566,43 +600,30 @@ fn capture_sidebar(
                     "nav-plugin",
                     (plugin, heiko_ui_client::route::Route::from(&target)),
                 );
-                push_row(
-                    &mut rows,
-                    &mut ids,
-                    &mut identity,
-                    id.clone(),
-                    link(&id, &entry.label, entry.detail, route == target),
-                    None,
+                sb.link(
+                    false,
+                    &id,
+                    &entry.label,
+                    entry.detail,
+                    route == target,
                 );
             }
         }
     }
 
-    push_row(
-        &mut footer_rows,
-        &mut ids,
-        &mut identity,
-        "nav-plugins".into(),
-        link(
-            "nav-plugins",
-            "Plugins",
-            None,
-            state.route == ShellRoute::Plugins,
-        ),
+    sb.link(
+        true,
+        "nav-plugins",
+        "Plugins",
         None,
+        state.route == ShellRoute::Plugins,
     );
-    push_row(
-        &mut footer_rows,
-        &mut ids,
-        &mut identity,
-        "nav-history".into(),
-        link(
-            "nav-history",
-            "History",
-            None,
-            state.route == ShellRoute::History,
-        ),
+    sb.link(
+        true,
+        "nav-history",
+        "History",
         None,
+        state.route == ShellRoute::History,
     );
     let phones_selected = if !compact
         && registry().get("heiko-phones").is_some()
@@ -611,26 +632,13 @@ fn capture_sidebar(
     } else {
         state.route == ShellRoute::Pairing
     };
-    push_row(
-        &mut footer_rows,
-        &mut ids,
-        &mut identity,
-        "nav-pairing".into(),
-        link("nav-pairing", "Phones", None, phones_selected),
+    sb.link(true, "nav-pairing", "Phones", None, phones_selected);
+    sb.link(
+        true,
+        "nav-models",
+        "Models and accounts",
         None,
-    );
-    push_row(
-        &mut footer_rows,
-        &mut ids,
-        &mut identity,
-        "nav-models".into(),
-        link(
-            "nav-models",
-            "Models and accounts",
-            None,
-            state.route == ShellRoute::Models,
-        ),
-        None,
+        state.route == ShellRoute::Models,
     );
     for (plugin, entry) in contributions_by(state, points::EVERYWHERE, &AtApp) {
         if !entry.label.eq_ignore_ascii_case("Phones") {
@@ -639,14 +647,7 @@ fn capture_sidebar(
                 "nav-app",
                 (plugin, heiko_ui_client::route::Route::from(&target)),
             );
-            push_row(
-                &mut footer_rows,
-                &mut ids,
-                &mut identity,
-                id.clone(),
-                link(&id, &entry.label, entry.detail, route == target),
-                None,
-            );
+            sb.link(true, &id, &entry.label, entry.detail, route == target);
         }
     }
 
@@ -655,15 +656,15 @@ fn capture_sidebar(
     } else {
         SIDEBAR_KEY
     };
-    let revision = digest((source, project, identity));
-    let count = rows.len();
+    let revision = digest((source, project, sb.identity));
+    let count = sb.rows.len();
     json!({
         "revision": revision,
         "count": count,
         "start": 0,
         "anchor_index": Value::Null,
-        "rows": rows,
-        "footer_rows": footer_rows,
+        "rows": sb.rows,
+        "footer_rows": sb.footer_rows,
     })
 }
 
@@ -1486,7 +1487,7 @@ fn capture_phone_list(
             if project != Some(run.project_id.as_str()) {
                 continue;
             }
-            let id = address_id("run", &run.id);
+            let id = address_id("nav-run", &run.id);
             if !ids.insert(id.clone()) {
                 continue;
             }
@@ -1527,52 +1528,37 @@ fn capture_phone_list(
                 "kind": { "kind": "link" },
             }));
         }
+        let mut push_entries =
+            |entries: Vec<(&'static str, heiko_ui_plugin::view::NavEntry)>| {
+                for (plugin, entry) in entries {
+                    let target = link_to_route(state, plugin, entry.to);
+                    let id = address_id(
+                        "nav-plugin",
+                        (plugin, heiko_ui_client::route::Route::from(&target)),
+                    );
+                    if !ids.insert(id.clone()) {
+                        continue;
+                    }
+                    identity.push(id.clone());
+                    rows.push(json!({
+                        "id": id,
+                        "label": display(&entry.label, 80),
+                        "detail": entry.detail,
+                        "selected": route == target,
+                        "kind": { "kind": "link" },
+                    }));
+                }
+            };
         if let Some(proj) = project {
-            for (plugin, entry) in contributions_by(
+            push_entries(contributions_by(
                 state,
                 points::SIDEBAR_PROJECT,
                 &AtProject {
                     project: proj.into(),
                 },
-            ) {
-                let target = link_to_route(state, plugin, entry.to);
-                let id = address_id(
-                    "nav-plugin",
-                    (plugin, heiko_ui_client::route::Route::from(&target)),
-                );
-                if !ids.insert(id.clone()) {
-                    continue;
-                }
-                identity.push(id.clone());
-                rows.push(json!({
-                    "id": id,
-                    "label": display(&entry.label, 80),
-                    "detail": entry.detail,
-                    "selected": route == target,
-                    "kind": { "kind": "link" },
-                }));
-            }
+            ));
         }
-        for (plugin, entry) in
-            contributions_by(state, points::EVERYWHERE, &AtApp)
-        {
-            let target = link_to_route(state, plugin, entry.to);
-            let id = address_id(
-                "nav-plugin",
-                (plugin, heiko_ui_client::route::Route::from(&target)),
-            );
-            if !ids.insert(id.clone()) {
-                continue;
-            }
-            identity.push(id.clone());
-            rows.push(json!({
-                "id": id,
-                "label": display(&entry.label, 80),
-                "detail": entry.detail,
-                "selected": route == target,
-                "kind": { "kind": "link" },
-            }));
-        }
+        push_entries(contributions_by(state, points::EVERYWHERE, &AtApp));
     }
     let count = rows.len();
     let revision = digest((key, project, &identity));

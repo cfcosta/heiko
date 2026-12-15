@@ -2,7 +2,6 @@
 //! state machine shared by heiko's Rune (`heiko-ui-rune`) and headless
 //! (`heiko-ui`) frontends.
 
-pub mod active;
 pub mod attention;
 pub mod blobs;
 pub mod catalog;
@@ -12,7 +11,6 @@ pub mod client_edit_sessions;
 pub mod client_fields;
 pub mod client_graph_replica;
 pub mod client_navigation;
-pub mod client_workspace;
 pub mod launch;
 pub mod models;
 pub mod pairing;

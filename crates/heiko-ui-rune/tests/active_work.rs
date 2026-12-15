@@ -155,11 +155,7 @@ fn the_sidebar_and_more_reach_it_and_count_what_needs_you() {
     desk.settle();
     click_label(&mut desk, "Active work");
     assert_eq!(route(&desk), Route::Active);
-    assert_eq!(
-        desk.state()
-            .with_workspace(|ws| ws.active_work().needs_you()),
-        1
-    );
+    assert!(has_live_text(&desk, "Needs you (1)"));
 
     let mut phone = RuneScreenRunner::new(state(PHONE.0), PHONE);
     phone.state_mut().navigate_workspace(Route::More);
