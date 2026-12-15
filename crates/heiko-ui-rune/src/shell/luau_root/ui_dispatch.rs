@@ -7,6 +7,7 @@ use serde::Deserialize;
 
 use crate::RuneShellState;
 
+mod agents;
 mod cards;
 mod issues;
 mod models;
@@ -57,6 +58,9 @@ pub(super) fn apply(
         return;
     }
     if run::try_apply(state, tx.as_deref_mut(), &value) {
+        return;
+    }
+    if agents::try_apply(state, tx.as_deref_mut(), &value) {
         return;
     }
     let Ok(event) = serde_json::from_value::<UiDispatchEvent>(value) else {

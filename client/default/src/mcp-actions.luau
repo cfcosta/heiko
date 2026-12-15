@@ -15,7 +15,7 @@ end
 local function render_row(
 	row: heiko.McpRowCapabilities,
 	view: heiko.McpActions,
-	navigation: heiko.Navigation
+	_navigation: heiko.Navigation
 ): heiko.Piece?
 	local buttons: { heiko.Piece } = {}
 
@@ -24,12 +24,11 @@ local function render_row(
 			buttons,
 			ui.button(
 				"Reconnect",
-				navigation.mcp_actions({
-					kind = "connect",
+				{
+					kind = "mcp_actions_connect",
 					server_id = row.server_id,
 					scope = view.scope,
-					revision = view.revision,
-				}),
+				},
 				"mcp-connect:" .. row.name
 			)
 		)
@@ -40,12 +39,11 @@ local function render_row(
 			buttons,
 			ui.button(
 				if row.signed_in then "Sign in again" else "Sign in",
-				navigation.mcp_actions({
-					kind = "authorize",
+				{
+					kind = "mcp_actions_authorize",
 					server_id = row.server_id,
 					scope = view.scope,
-					revision = view.revision,
-				}),
+				},
 				"mcp-authorize:" .. row.name
 			)
 		)
@@ -56,13 +54,12 @@ local function render_row(
 			buttons,
 			ui.button(
 				if row.enabled then "Disable" else "Enable",
-				navigation.mcp_actions({
-					kind = "toggle_enable",
+				{
+					kind = "mcp_actions_toggle_enable",
 					server_id = row.server_id,
 					scope = view.scope,
 					enabled = not row.enabled,
-					revision = view.revision,
-				}),
+				},
 				"mcp-toggle:" .. row.name
 			)
 		)
@@ -74,14 +71,13 @@ local function render_row(
 				buttons,
 				ui.button(
 					"Remove it",
-					navigation.mcp_actions({
-						kind = "confirm_remove",
+					{
+						kind = "mcp_actions_confirm_remove",
 						server_id = row.server_id,
 						name = row.name,
 						scope = view.scope,
 						entry_hash = row.entry_hash,
-						revision = view.revision,
-					}),
+					},
 					"mcp-confirm-remove:" .. row.name
 				)
 			)
@@ -90,11 +86,10 @@ local function render_row(
 			buttons,
 			ui.button(
 				"Cancel removal",
-				navigation.mcp_actions({
-					kind = "cancel_remove",
+				{
+					kind = "mcp_actions_cancel_remove",
 					scope = view.scope,
-					revision = view.revision,
-				}),
+				},
 				"mcp-cancel-remove:" .. row.name
 			)
 		)
@@ -103,12 +98,11 @@ local function render_row(
 			buttons,
 			ui.button(
 				"Remove",
-				navigation.mcp_actions({
-					kind = "arm_remove",
+				{
+					kind = "mcp_actions_arm_remove",
 					server_id = row.server_id,
 					scope = view.scope,
-					revision = view.revision,
-				}),
+				},
 				"mcp-remove:" .. row.name
 			)
 		)

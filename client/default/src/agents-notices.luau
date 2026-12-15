@@ -14,7 +14,6 @@ end
 local function render_notice_controls(
 	row: heiko.AgentsNoticeRow,
 	compact: boolean,
-	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): { heiko.Piece }
 	local controls: { heiko.Piece } = {}
@@ -30,11 +29,11 @@ local function render_notice_controls(
 				controls,
 				ui.button(
 					"Dismiss",
-					nav.agents_notices({
-						kind = "dismiss",
+					{
+						kind = "agents_notices_dismiss",
 						agent = row.agent,
 						notice_id = row.notice_id,
-					}),
+					},
 					"agent-notice-dismiss-" .. row.agent .. "-" .. row.notice_id
 				)
 			)
@@ -54,12 +53,12 @@ local function render_notice_controls(
 		for idx, choice in row.choices do
 			local btn = ui.button(
 				choice,
-				nav.agents_notices({
-					kind = "answer",
+				{
+					kind = "agents_notices_answer",
 					agent = row.agent,
 					notice_id = row.notice_id,
 					answer = choice,
-				}),
+				},
 				"agent-notice-choice-" .. row.agent .. "-" .. row.notice_id .. "-" .. choice
 			)
 			if idx == 1 then
@@ -79,7 +78,7 @@ local function render_notice_controls(
 	local field_row: { heiko.Piece } = {}
 	if slot then
 		table.insert(field_row, slot)
-	elseif row.draft ~= "" then
+	elseif type(row.draft) == "string" and #row.draft > 0 then
 		table.insert(field_row, ui.style(ui.text(row.draft), { text = "caption" }))
 	end
 
@@ -88,18 +87,18 @@ local function render_notice_controls(
 			field_row,
 			ui.style(ui.text("Sending answer..."), { text = "caption", tone = "info" })
 		)
-	elseif trim(row.draft) ~= "" then
+	elseif type(row.draft) == "string" and trim(row.draft) ~= "" then
 		table.insert(
 			field_row,
 			ui.style(
 				ui.button(
 					"Answer",
-					nav.agents_notices({
-						kind = "answer",
+					{
+						kind = "agents_notices_answer",
 						agent = row.agent,
 						notice_id = row.notice_id,
 						answer = row.draft,
-					}),
+					},
 					"agent-notice-answer-" .. row.agent .. "-" .. row.notice_id
 				),
 				{ tone = "info" }
@@ -117,7 +116,6 @@ end
 local function render_notice(
 	row: heiko.AgentsNoticeRow,
 	compact: boolean,
-	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
 	local kind_label = if row.kind == "note" then "says" else "asks"
@@ -136,14 +134,14 @@ local function render_notice(
 		ui.text(row.text),
 	}
 
-	if row.error and row.error ~= "" then
+	if type(row.error) == "string" and #row.error > 0 then
 		table.insert(
 			body_items,
 			ui.style(ui.text(row.error), { text = "caption", tone = "bad" })
 		)
 	end
 
-	local controls = render_notice_controls(row, compact, nav, children)
+	local controls = render_notice_controls(row, compact, children)
 	if compact then
 		for _, control in controls do
 			table.insert(body_items, control)
@@ -164,10 +162,13 @@ end
 local function render(
 	view: heiko.AgentsNotices,
 	window: heiko.Window,
-	nav: heiko.Navigation,
+	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
-	if #view.notices == 0 then
+	local data: any = if window ~= nil and (window :: any).state ~= nil and (window :: any).state.agents_notices ~= nil
+		then (window :: any).state.agents_notices
+		else view
+	if #data.notices == 0 then
 		return ui.stack({})
 	end
 
@@ -175,15 +176,15 @@ local function render(
 	local header_items: { heiko.Piece } = {
 		ui.style(ui.text("Needs you"), { text = "heading" }),
 	}
-	if view.waiting_count > 0 then
-		table.insert(header_items, ui.badge(tostring(view.waiting_count), true))
+	if data.waiting_count > 0 then
+		table.insert(header_items, ui.badge(tostring(data.waiting_count), true))
 	end
 
 	local sections: { heiko.Piece } = {
 		ui.style(ui.row(header_items), { spacing = "small" }),
 	}
-	for _, row in view.notices do
-		table.insert(sections, render_notice(row, compact, nav, children))
+	for _, row in data.notices do
+		table.insert(sections, render_notice(row, compact, children))
 	end
 
 	return ui.style(ui.stack(sections), { spacing = "small" })

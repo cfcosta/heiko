@@ -15,7 +15,7 @@ end
 
 local function render(
 	editor: heiko.McpEditor,
-	nav: heiko.Navigation,
+	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
 	local items: { heiko.Piece } = {}
@@ -24,11 +24,10 @@ local function render(
 		local bar: { heiko.Piece } = {
 			ui.button(
 				"Add a server",
-				nav.mcp_editor({
-					kind = "open_add",
+				{
+					kind = "mcp_editor_open_add",
 					scope = editor.scope,
-					revision = editor.revision,
-				}),
+				},
 				"mcp-editor-open-add"
 			),
 		}
@@ -37,12 +36,11 @@ local function render(
 				bar,
 				ui.button(
 					"Edit " .. name,
-					nav.mcp_editor({
-						kind = "open_edit",
+					{
+						kind = "mcp_editor_open_edit",
 						scope = editor.scope,
 						name = name,
-						revision = editor.revision,
-					}),
+					},
 					"mcp-editor-open-edit-" .. name
 				)
 			)
@@ -74,14 +72,16 @@ local function render(
 		end
 	end
 
-	local entry_slot = editor.native_editor_slot or ENTRY_SLOT
+	local entry_slot = if type(editor.native_editor_slot) == "string" and #editor.native_editor_slot > 0
+		then editor.native_editor_slot
+		else ENTRY_SLOT
 	local entry_field = children[entry_slot]
 	if entry_field then
 		table.insert(items, ui.style(ui.text("Server configuration (JSON)"), { text = "caption" }))
 		table.insert(items, entry_field)
 	end
 
-	if editor.validation_error and editor.validation_error ~= "" then
+	if type(editor.validation_error) == "string" and #editor.validation_error > 0 then
 		table.insert(items, ui.style(ui.text(editor.validation_error), { tone = "bad" }))
 	end
 
@@ -101,18 +101,17 @@ local function render(
 				{ text = "caption", tone = "info" }
 			)
 		)
-		if not editor.offline and editor.request_token and editor.request_token ~= "" then
+		if not editor.offline and type(editor.request_token) == "string" and #editor.request_token > 0 then
 			table.insert(
 				actions,
 				ui.button(
 					"Confirm save",
-					nav.mcp_editor({
-						kind = "confirm_save",
+					{
+						kind = "mcp_editor_confirm_save",
 						scope = editor.scope,
 						request_token = editor.request_token,
 						draft_version = editor.draft_version,
-						revision = editor.revision,
-					}),
+					},
 					"mcp-editor-confirm-save"
 				)
 			)
@@ -124,12 +123,11 @@ local function render(
 				actions,
 				ui.button(
 					"Retry save",
-					nav.mcp_editor({
-						kind = "retry_save",
+					{
+						kind = "mcp_editor_retry_save",
 						scope = editor.scope,
 						draft_version = editor.draft_version,
-						revision = editor.revision,
-					}),
+					},
 					"mcp-editor-retry-save"
 				)
 			)
@@ -140,12 +138,11 @@ local function render(
 				actions,
 				ui.button(
 					"Save",
-					nav.mcp_editor({
-						kind = "request_save",
+					{
+						kind = "mcp_editor_request_save",
 						scope = editor.scope,
 						draft_version = editor.draft_version,
-						revision = editor.revision,
-					}),
+					},
 					"mcp-editor-save"
 				)
 			)
@@ -156,11 +153,10 @@ local function render(
 		actions,
 		ui.button(
 			"Cancel",
-			nav.mcp_editor({
-				kind = "cancel",
+			{
+				kind = "mcp_editor_cancel",
 				scope = editor.scope,
-				revision = editor.revision,
-			}),
+			},
 			"mcp-editor-cancel"
 		)
 	)

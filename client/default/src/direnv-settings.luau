@@ -5,8 +5,7 @@ local ui = heiko.ui
 
 local function render_row(
 	row: heiko.DirenvRepoSetting,
-	direnv_available: boolean,
-	nav: heiko.Navigation
+	direnv_available: boolean
 ): heiko.Piece
 	if not direnv_available then
 		return ui.style(
@@ -23,13 +22,13 @@ local function render_row(
 	local toggle = ui.style(
 		ui.button(
 			button_label,
-			nav.direnv_settings({
-				kind = "toggle_repo",
+			{
+				kind = "direnv_settings_toggle_repo",
 				project_id = row.project_id,
 				repo_id = row.repo_id,
 				load = not row.enabled,
 				content_digest = row.content_digest,
-			}),
+			},
 			"direnv-settings-repo-" .. row.project_id .. "-" .. row.repo_id
 		),
 		{
@@ -50,25 +49,28 @@ end
 
 local function render(
 	view: heiko.DirenvSettings,
-	_window: heiko.Window,
-	nav: heiko.Navigation,
+	window: heiko.Window,
+	_nav: heiko.Navigation,
 	children: heiko.RootChildren?
 ): heiko.Piece
+	local data: any = if window ~= nil and (window :: any).state ~= nil and (window :: any).state.direnv_settings ~= nil
+		then (window :: any).state.direnv_settings
+		else view
 	local header = ui.style(ui.text("direnv"), { text = "heading" })
 
 	local items: { heiko.Piece } = {}
-	if #view.rows == 0 then
+	if #data.rows == 0 then
 		table.insert(
 			items,
 			ui.style(ui.text("No repository has an .envrc."), { text = "body", tone = "neutral" })
 		)
 	else
-		for _, row in view.rows do
-			table.insert(items, render_row(row, view.direnv_available, nav))
+		for _, row in data.rows do
+			table.insert(items, render_row(row, data.direnv_available))
 		end
 	end
 
-	if view.has_review_slot and children then
+	if data.has_review_slot and children then
 		local review = children["native/direnv-review"]
 		if review then
 			table.insert(items, review)

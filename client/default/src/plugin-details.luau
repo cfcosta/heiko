@@ -103,16 +103,15 @@ end
 
 local function package_row(
 	pkg: heiko.PluginPackageSummary,
-	compact: boolean,
-	bind: (heiko.PluginDetailsAction) -> heiko.Action
+	compact: boolean
 ): heiko.Piece
 	local title = pkg.name
-	if pkg.version and pkg.version ~= "" then
+	if type(pkg.version) == "string" and #pkg.version > 0 then
 		title ..= " " .. pkg.version
 	end
 	local accessible = "Open " .. title
 	local open_btn = ui.style(
-		ui.button(title, bind({ kind = "open_package", id = pkg.id }), "open-" .. pkg.id),
+		ui.button(title, { kind = "plugin_details_open_package", id = pkg.id }, "open-" .. pkg.id),
 		{ accessible_name = accessible }
 	)
 	local status_items: { heiko.Piece } = {
@@ -150,7 +149,6 @@ end
 local function render_overview(
 	view: heiko.PluginDetails,
 	compact: boolean,
-	bind: (heiko.PluginDetailsAction) -> heiko.Action,
 	chats: heiko.PluginChats?,
 	nav: heiko.Navigation
 ): heiko.Piece
@@ -173,7 +171,7 @@ local function render_overview(
 
 	local write_btn: heiko.Piece? = if chats ~= nil
 		then plugin_chats.render_write_button(chats, nav)
-		else ui.style(ui.button("Write a plugin", bind({ kind = "write_plugin" }), "write-plugin"), { variant = "secondary", icon = "plus" })
+		else ui.style(ui.button("Write a plugin", { kind = "plugin_details_write_plugin" }, "write-plugin"), { variant = "secondary", icon = "plus" })
 	local header_items: { heiko.Piece } = { ui.style(ui.text("Your plugins"), { text = "title" }) }
 	if write_btn ~= nil then
 		table.insert(header_items, write_btn)
@@ -190,7 +188,7 @@ local function render_overview(
 	)
 
 	local body_items: { heiko.Piece } = {}
-	if view.overview_error and view.overview_error ~= "" then
+	if type(view.overview_error) == "string" and #view.overview_error > 0 then
 		table.insert(body_items, ui.style(ui.text(view.overview_error), { tone = "bad" }))
 	end
 	if #view.packages == 0 then
@@ -198,7 +196,7 @@ local function render_overview(
 	else
 		local rows: { heiko.Piece } = {}
 		for _, pkg in view.packages do
-			table.insert(rows, package_row(pkg, compact, bind))
+			table.insert(rows, package_row(pkg, compact))
 		end
 		table.insert(body_items, ui.style(ui.stack(rows), { surface = "card", spacing = "none" }))
 	end
@@ -223,18 +221,19 @@ local function render_detail(
 	detail: heiko.PluginDetailView,
 	window: heiko.Window,
 	compact: boolean,
-	bind: (heiko.PluginDetailsAction) -> heiko.Action,
 	children: heiko.RootChildren,
 	chats: heiko.PluginChats?,
 	nav: heiko.Navigation
 ): heiko.Piece
 	local back_btn = ui.style(
-		ui.button("Your plugins", bind({ kind = "back_to_overview" }), "back-to-overview"),
+		ui.button("Your plugins", { kind = "plugin_details_back_to_overview" }, "back-to-overview"),
 		{ variant = "ghost" }
 	)
 	local pkg = detail.package
-	if detail.missing_entry or not pkg then
-		local missing_name = detail.missing_entry or "unknown"
+	if (type(detail.missing_entry) == "string" and #detail.missing_entry > 0) or not pkg then
+		local missing_name = if type(detail.missing_entry) == "string" and #detail.missing_entry > 0
+			then detail.missing_entry
+			else "unknown"
 		local header = ui.style(
 			ui.stack({
 				back_btn,
@@ -253,7 +252,7 @@ local function render_detail(
 	end
 
 	local title = pkg.name
-	if pkg.version and pkg.version ~= "" then
+	if type(pkg.version) == "string" and #pkg.version > 0 then
 		title ..= " " .. pkg.version
 	end
 
@@ -261,7 +260,7 @@ local function render_detail(
 		ui.style(
 			ui.button(
 				if pkg.standing == "disabled" then "Enable" else "Disable",
-				bind({ kind = "set_enabled", id = pkg.id, enabled = pkg.standing == "disabled" }),
+				{ kind = "plugin_details_set_enabled", id = pkg.id, enabled = pkg.standing == "disabled" },
 				"toggle-enabled"
 			),
 			{ variant = "secondary" }
@@ -271,7 +270,7 @@ local function render_detail(
 		table.insert(
 			controls,
 			ui.style(
-				ui.button("Fork built-in", bind({ kind = "fork_built_in", id = pkg.id }), "fork-built-in"),
+				ui.button("Fork built-in", { kind = "plugin_details_fork_built_in", id = pkg.id }, "fork-built-in"),
 				{ variant = "secondary" }
 			)
 		)
@@ -279,7 +278,7 @@ local function render_detail(
 		table.insert(
 			controls,
 			ui.style(
-				ui.button("Revert to built-in", bind({ kind = "revert_built_in", id = pkg.id }), "revert-built-in"),
+				ui.button("Revert to built-in", { kind = "plugin_details_revert_built_in", id = pkg.id }, "revert-built-in"),
 				{ variant = "secondary" }
 			)
 		)
@@ -362,7 +361,7 @@ local function render_detail(
 				kit.action_row({
 					kit.button(
 						"Allow",
-						nav.plugin_details({ kind = "approve", id = pkg.id }),
+						{ kind = "plugin_details_approve", id = pkg.id } :: any,
 						"plugin-details-allow",
 						"primary"
 					),
@@ -386,7 +385,7 @@ local function render_detail(
 		local tests_text, tests_tone = test_summary(pkg)
 		table.insert(body_items, ui.style(ui.text(tests_text), { text = "caption", tone = tests_tone }))
 
-		if pkg.standing == "broken" and detail.broken_error and detail.broken_error ~= "" then
+		if pkg.standing == "broken" and type(detail.broken_error) == "string" and #detail.broken_error > 0 then
 			table.insert(body_items, ui.style(ui.stack({ ui.style(ui.text(detail.broken_error), { tone = "bad" }) }), { surface = "card", spacing = "small" }))
 		elseif pkg.standing == "failing" and pkg.keeps_earlier then
 			table.insert(body_items, ui.style(ui.text("Runs keep the version before."), { text = "caption" }))
@@ -412,11 +411,11 @@ local function render_detail(
 				local mark = if test.passed then "PASS" else "FAIL"
 				local label = string.format("%s · %s · %s", mark, test.file, test.name)
 				local test_btn = ui.style(
-					ui.button(label, bind({ kind = "toggle_test", id = test.id }), "test-" .. test.id),
+					ui.button(label, { kind = "plugin_details_toggle_test", id = test.id }, "test-" .. test.id),
 					{ selected = test.expanded, variant = "ghost" }
 				)
 				if test.expanded then
-					local detail_line = if test.error and test.error ~= ""
+					local detail_line = if type(test.error) == "string" and #test.error > 0
 						then ui.style(ui.text(test.error), { text = "caption", tone = "bad" })
 						else ui.style(ui.text("Passed with no errors."), { text = "caption", tone = "good" })
 					table.insert(test_items, ui.style(ui.stack({ test_btn, detail_line }), { surface = "inset", spacing = "none" }))
@@ -437,12 +436,14 @@ local function render(
 	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
+	local data: any = if window ~= nil and (window :: any).state ~= nil and (window :: any).state.plugin_details ~= nil
+		then (window :: any).state.plugin_details
+		else view
 	local compact = window.viewport.width < 720
-	local bind = nav.plugin_details
-	if view.detail then
-		return render_detail(view.detail, window, compact, bind, children, window.plugin_chats, nav)
+	if data.detail then
+		return render_detail(data.detail, window, compact, children, window.plugin_chats, nav)
 	end
-	return render_overview(view, compact, bind, window.plugin_chats, nav)
+	return render_overview(data, compact, window.plugin_chats, nav)
 end
 
 return table.freeze({ render = render })

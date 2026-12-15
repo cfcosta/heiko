@@ -30,28 +30,27 @@ local function render_wakes(wakes: { heiko.AgentsOverviewWake }): { heiko.Piece 
 end
 
 local function render_actions(
-	row: heiko.AgentsOverviewRow,
-	nav: heiko.Navigation
+	row: heiko.AgentsOverviewRow
 ): { heiko.Piece }
 	local actions: { heiko.Piece } = {}
 	if row.has_chat then
 		table.insert(
 			actions,
-			ui.button("Open chat", nav.agents_overview({ kind = "open_chat", id = row.id }), "agent-chat-" .. row.id)
+			ui.button("Open chat", { kind = "agents_overview_open_chat", id = row.id }, "agent-chat-" .. row.id)
 		)
 	else
 		table.insert(actions, kit.caption("No chat yet", "neutral"))
 	end
-	if row.project_id ~= nil then
+	if kit.non_empty(row.project_id) ~= nil then
 		table.insert(
 			actions,
-			ui.button("Project", nav.agents_overview({ kind = "open_project", id = row.id }), "agent-project-" .. row.id)
+			ui.button("Project", { kind = "agents_overview_open_project", id = row.id }, "agent-project-" .. row.id)
 		)
 	end
 	if row.can_allow_more then
 		table.insert(
 			actions,
-			ui.button("Allow as much again today", nav.agents_overview({ kind = "allow_more", id = row.id }), "agent-allow-" .. row.id)
+			ui.button("Allow as much again today", { kind = "agents_overview_allow_more", id = row.id }, "agent-allow-" .. row.id)
 		)
 	end
 	return actions
@@ -59,8 +58,7 @@ end
 
 local function render_row(
 	row: heiko.AgentsOverviewRow,
-	compact: boolean,
-	nav: heiko.Navigation
+	compact: boolean
 ): heiko.Piece
 	local tone = kit.status_tone(row.status)
 	local head_items: { heiko.Piece } = {
@@ -92,7 +90,7 @@ local function render_row(
 		kit.caption(allowance_text, if row.allowance_hot then "warn" else "neutral"),
 	}, "none")
 
-	local actions = render_actions(row, nav)
+	local actions = render_actions(row)
 	if compact then
 		return kit.stack({
 			kit.stack(details, "none"),
@@ -111,23 +109,26 @@ end
 local function render(
 	view: heiko.AgentsOverview,
 	window: heiko.Window,
-	nav: heiko.Navigation,
+	_nav: heiko.Navigation,
 	children: heiko.RootChildren,
 	notices_piece: heiko.Piece?
 ): heiko.Piece
+	local data: any = if window ~= nil and (window :: any).state ~= nil and (window :: any).state.agents_overview ~= nil
+		then (window :: any).state.agents_overview
+		else view
 	local compact = window.viewport.width < 720
 
 	local header_items: { heiko.Piece } = { kit.heading("Agents") }
-	if view.total > 0 then
-		table.insert(header_items, kit.caption(count_label(view.total)))
+	if data.total > 0 then
+		table.insert(header_items, kit.caption(count_label(data.total)))
 	end
-	if view.waits > 0 then
-		table.insert(header_items, ui.badge(waits_label(view.waits), true))
+	if data.waits > 0 then
+		table.insert(header_items, ui.badge(waits_label(data.waits), true))
 	end
-	if view.can_create then
+	if data.can_create then
 		table.insert(
 			header_items,
-			ui.button("New agent", nav.agents_overview({ kind = "new_agent" }), "agents-new")
+			ui.button("New agent", { kind = "agents_overview_new_agent" }, "agents-new")
 		)
 	end
 	local header = if compact
@@ -136,7 +137,7 @@ local function render(
 
 	local sections: { heiko.Piece } = {}
 	local needs_you: heiko.Piece? = notices_piece
-	if needs_you == nil and view.has_needs_you then
+	if needs_you == nil and data.has_needs_you then
 		needs_you = children[NEEDS_YOU_SLOT]
 	end
 	if needs_you then
@@ -144,11 +145,11 @@ local function render(
 		table.insert(sections, kit.caption("Every agent", "neutral"))
 	end
 
-	if #view.rows == 0 then
+	if #data.rows == 0 then
 		table.insert(sections, ui.style(ui.text("No agents yet."), { tone = "neutral" }))
 	else
-		for _, row in view.rows do
-			table.insert(sections, render_row(row, compact, nav))
+		for _, row in data.rows do
+			table.insert(sections, render_row(row, compact))
 		end
 	end
 

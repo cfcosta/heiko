@@ -23,7 +23,7 @@ end
 
 local function render_sidebar(
 	view: heiko.McpContributions,
-	nav: heiko.Navigation
+	_nav: heiko.Navigation
 ): heiko.Piece?
 	local entry = view.sidebar
 	if entry == nil then
@@ -31,10 +31,10 @@ local function render_sidebar(
 	end
 	return ui.button(
 		entry.label,
-		nav.mcp_contributions({
-			kind = "open_servers",
+		{
+			kind = "mcp_contributions_open_servers",
 			project = entry.project,
-		}),
+		},
 		"mcp-sidebar-servers"
 	)
 end
@@ -60,8 +60,7 @@ local function render_status(
 end
 
 local function render_pending(
-	item: heiko.McpPendingApproval,
-	nav: heiko.Navigation
+	item: heiko.McpPendingApproval
 ): heiko.Piece
 	local items: { heiko.Piece } = {
 		ui.style(
@@ -93,32 +92,32 @@ local function render_pending(
 				ui.style(
 					ui.button(
 						"Approve",
-						nav.mcp_contributions({
-							kind = "approve_pending",
+						{
+							kind = "mcp_contributions_approve_pending",
 							project = item.project,
 							server = item.server,
 							hash = item.hash,
-						}),
+						},
 						"mcp-approve:" .. item.server .. ":" .. item.hash
 					),
 					{ tone = "info" }
 				),
 				ui.button(
 					"Not now",
-					nav.mcp_contributions({
-						kind = "defer_pending",
+					{
+						kind = "mcp_contributions_defer_pending",
 						project = item.project,
 						server = item.server,
 						hash = item.hash,
-					}),
+					},
 					"mcp-defer:" .. item.server .. ":" .. item.hash
 				),
 				ui.button(
 					"All servers",
-					nav.mcp_contributions({
-						kind = "open_servers",
+					{
+						kind = "mcp_contributions_open_servers",
 						project = item.project,
-					}),
+					},
 					"mcp-all-servers:" .. item.server .. ":" .. item.hash
 				),
 			}),
@@ -131,14 +130,14 @@ end
 
 local function render_inbox(
 	view: heiko.McpContributions,
-	nav: heiko.Navigation
+	_nav: heiko.Navigation
 ): heiko.Piece?
 	if #view.inbox == 0 then
 		return nil
 	end
 	local items: { heiko.Piece } = {}
 	for _, pending in ipairs(view.inbox) do
-		table.insert(items, render_pending(pending, nav))
+		table.insert(items, render_pending(pending))
 	end
 	return ui.style(ui.stack(items), { spacing = "normal" })
 end
@@ -162,7 +161,7 @@ local function render_card(
 		ui.style(ui.row(header_parts), { spacing = "small", align = "center" }),
 	}
 
-	if card.failed ~= nil and card.failed ~= "" then
+	if type(card.failed) == "string" and #card.failed > 0 then
 		table.insert(sections, ui.style(ui.text(card.failed), { text = "caption", tone = "bad" }))
 	end
 

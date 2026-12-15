@@ -4,12 +4,13 @@ local heiko = require("heiko")
 local ui = heiko.ui
 
 local function render_trigger_row(row: heiko.AgentWakeTriggerRow): heiko.Piece
-	local kind_tone: "info" | "bad" = if row.error then "bad" else "info"
+	local has_error = type(row.error) == "string" and #row.error > 0
+	local kind_tone: "info" | "bad" = if has_error then "bad" else "info"
 	local top_items: { heiko.Piece } = {
 		ui.style(ui.text(row.kind_label), { text = "caption", tone = kind_tone }),
 		ui.text(row.label),
 	}
-	if row.connection and row.connection ~= "" then
+	if type(row.connection) == "string" and #row.connection > 0 then
 		local conn_tone: "good" | "neutral" = if row.live == true then "good" else "neutral"
 		table.insert(
 			top_items,
@@ -20,10 +21,10 @@ local function render_trigger_row(row: heiko.AgentWakeTriggerRow): heiko.Piece
 	local lines: { heiko.Piece } = {
 		ui.style(ui.row(top_items), { spacing = "small" }),
 	}
-	if row.error and row.error ~= "" then
+	if has_error then
 		table.insert(
 			lines,
-			ui.style(ui.text(row.error), { text = "caption", tone = "bad" })
+			ui.style(ui.text(row.error :: string), { text = "caption", tone = "bad" })
 		)
 	end
 	return ui.style(ui.stack(lines), { spacing = "none" })
@@ -31,8 +32,7 @@ end
 
 local function render_scheduled_controls(
 	row: heiko.AgentWakeScheduledRow,
-	confirming: string?,
-	nav: heiko.Navigation
+	confirming: string?
 ): { heiko.Piece }
 	if row.pending then
 		return {
@@ -45,18 +45,18 @@ local function render_scheduled_controls(
 			ui.style(
 				ui.button(
 					"Confirm cancel",
-					nav.agent_wakes({
-						kind = "confirm_unschedule",
+					{
+						kind = "agent_wakes_confirm_unschedule",
 						agent = row.agent,
 						name = row.name,
-					}),
+					},
 					"agent-wake-confirm-" .. row.agent .. "-" .. row.name
 				),
 				{ tone = "bad" }
 			),
 			ui.button(
 				"Keep",
-				nav.agent_wakes({ kind = "cancel_confirm" }),
+				{ kind = "agent_wakes_cancel_confirm" },
 				"agent-wake-keep-" .. row.agent .. "-" .. row.name
 			),
 		}
@@ -65,11 +65,11 @@ local function render_scheduled_controls(
 	return {
 		ui.button(
 			"Cancel",
-			nav.agent_wakes({
-				kind = "request_unschedule",
+			{
+				kind = "agent_wakes_request_unschedule",
 				agent = row.agent,
 				name = row.name,
-			}),
+			},
 			"agent-wake-cancel-" .. row.agent .. "-" .. row.name
 		),
 	}
@@ -78,8 +78,7 @@ end
 local function render_scheduled_row(
 	row: heiko.AgentWakeScheduledRow,
 	confirming: string?,
-	compact: boolean,
-	nav: heiko.Navigation
+	compact: boolean
 ): heiko.Piece
 	local kind_label = if row.repeats then "repeats" else "once"
 	local details: { heiko.Piece } = {
@@ -91,11 +90,11 @@ local function render_scheduled_row(
 			{ spacing = "small" }
 		),
 	}
-	if row.note and row.note ~= "" then
+	if type(row.note) == "string" and #row.note > 0 then
 		table.insert(details, ui.style(ui.text(row.note), { text = "caption", tone = "neutral" }))
 	end
 
-	local controls = render_scheduled_controls(row, confirming, nav)
+	local controls = render_scheduled_controls(row, confirming)
 	if compact then
 		local items: { heiko.Piece } = {
 			ui.style(ui.stack(details), { spacing = "none" }),
@@ -116,41 +115,47 @@ end
 local function render(
 	view: heiko.AgentWakes,
 	window: heiko.Window,
-	nav: heiko.Navigation
+	_nav: heiko.Navigation
 ): heiko.Piece
+	local data: any = if window ~= nil and (window :: any).state ~= nil and (window :: any).state.agent_wakes ~= nil
+		then (window :: any).state.agent_wakes
+		else view
 	local compact = window.viewport.width < 720
 	local rows: { heiko.Piece } = {}
 
-	if #view.triggers == 0 and #view.scheduled == 0 then
+	if #data.triggers == 0 and #data.scheduled == 0 then
 		table.insert(
 			rows,
 			ui.style(ui.text("Nothing yet."), { text = "caption", tone = "neutral" })
 		)
 	else
-		for _, trigger in view.triggers do
+		for _, trigger in data.triggers do
 			table.insert(rows, render_trigger_row(trigger))
 		end
-		for _, scheduled in view.scheduled do
-			table.insert(rows, render_scheduled_row(scheduled, view.confirming, compact, nav))
+		local confirming: string? = if type(data.confirming) == "string" and #data.confirming > 0
+			then data.confirming
+			else nil
+		for _, scheduled in data.scheduled do
+			table.insert(rows, render_scheduled_row(scheduled, confirming, compact))
 		end
 	end
 
-	if view.placement == "full_page" then
+	if data.placement == "full_page" then
 		local header_items: { heiko.Piece } = {}
-		if view.can_go_back then
+		if data.can_go_back then
 			table.insert(
 				header_items,
-				ui.button("Back", nav.agent_wakes({ kind = "back" }), "agent-wakes-back")
+				ui.button("Back", { kind = "agent_wakes_back" }, "agent-wakes-back")
 			)
 		end
 		table.insert(
 			header_items,
-			ui.style(ui.text(view.agent .. " / What wakes it"), { text = "heading" })
+			ui.style(ui.text(data.agent .. " / What wakes it"), { text = "heading" })
 		)
-		if view.total_count > 0 then
+		if data.total_count > 0 then
 			table.insert(
 				header_items,
-				ui.style(ui.text(tostring(view.total_count)), { text = "caption" })
+				ui.style(ui.text(tostring(data.total_count)), { text = "caption" })
 			)
 		end
 		local header = if compact
@@ -162,22 +167,22 @@ local function render(
 	local preview_head: { heiko.Piece } = {
 		ui.style(ui.text("What wakes it"), { text = "heading" }),
 	}
-	if view.total_count > 0 then
+	if data.total_count > 0 then
 		table.insert(
 			preview_head,
-			ui.style(ui.text(tostring(view.total_count)), { text = "caption" })
+			ui.style(ui.text(tostring(data.total_count)), { text = "caption" })
 		)
 	end
-	if view.can_open_full then
+	if data.can_open_full then
 		table.insert(
 			preview_head,
 			ui.button(
 				"See all",
-				nav.agent_wakes({
-					kind = "open_full",
-					project_id = view.project_id,
-				}),
-				"agent-wakes-open-full-" .. view.project_id
+				{
+					kind = "agent_wakes_open_full",
+					project_id = data.project_id,
+				},
+				"agent-wakes-open-full-" .. data.project_id
 			)
 		)
 	end

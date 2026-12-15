@@ -32,25 +32,33 @@ local function version_state_label(state: heiko.AgentVersionState): (string, "go
 	return "one before", "neutral"
 end
 
+local function resolve_panel(view: heiko.AgentPanel, window: heiko.Window?): any
+	if window ~= nil and (window :: any).state ~= nil and (window :: any).state.agent_panel ~= nil then
+		return (window :: any).state.agent_panel
+	end
+	return view
+end
+
 local function render_banner(
 	view: heiko.AgentPanel,
 	window: heiko.Window,
-	nav: heiko.Navigation
+	_nav: heiko.Navigation
 ): heiko.Piece
+	local data = resolve_panel(view, window)
 	local compact = window.viewport.width < 720
-	local meta = string.format("%s · %s effort", view.model, view.effort)
-	if view.queued > 0 then
-		meta = string.format("%s · %s waiting", meta, events_count_label(view.queued))
+	local meta = string.format("%s · %s effort", data.model, data.effort)
+	if data.queued > 0 then
+		meta = string.format("%s · %s waiting", meta, events_count_label(data.queued))
 	end
 
 	local controls: { heiko.Piece } = {}
-	if compact and view.waits > 0 and view.can_open_details then
+	if compact and data.waits > 0 and data.can_open_details then
 		table.insert(
 			controls,
 			ui.style(
 				ui.button(
-					string.format("%d for you", view.waits),
-					nav.agent_panel({ kind = "open_details" }),
+					string.format("%d for you", data.waits),
+					{ kind = "agent_panel_open_details" },
 					"agent-panel-open-details"
 				),
 				{ tone = "info" }
@@ -58,30 +66,30 @@ local function render_banner(
 		)
 	end
 
-	if view.can_resume then
+	if data.can_resume then
 		table.insert(
 			controls,
 			ui.button(
 				"Resume",
-				nav.agent_panel({ kind = "resume", agent = view.agent }),
-				"agent-panel-resume-" .. view.agent
+				{ kind = "agent_panel_resume", agent = data.agent },
+				"agent-panel-resume-" .. data.agent
 			)
 		)
-	elseif view.can_pause then
+	elseif data.can_pause then
 		table.insert(
 			controls,
 			ui.button(
 				"Pause",
-				nav.agent_panel({ kind = "pause", agent = view.agent }),
-				"agent-panel-pause-" .. view.agent
+				{ kind = "agent_panel_pause", agent = data.agent },
+				"agent-panel-pause-" .. data.agent
 			)
 		)
 	end
 
 	local identity = ui.style(
 		ui.row({
-			ui.style(ui.text(view.agent), { text = "body", tone = status_tone(view.status) }),
-			ui.badge(view.status_label, view.status == "at_cap" or view.status == "broken"),
+			ui.style(ui.text(data.agent), { text = "body", tone = status_tone(data.status) }),
+			ui.badge(data.status_label, data.status == "at_cap" or data.status == "broken"),
 		}),
 		{ spacing = "small" }
 	)
@@ -171,12 +179,13 @@ local function render_event_card(card: heiko.AgentEventCard, compact: boolean): 
 end
 
 local function render_events(view: heiko.AgentPanel, window: heiko.Window): heiko.Piece
-	if #view.latest_events == 0 then
+	local data = resolve_panel(view, window)
+	if #data.latest_events == 0 then
 		return ui.stack({})
 	end
 	local compact = window.viewport.width < 720
 	local cards: { heiko.Piece } = {}
-	for _, card in view.latest_events do
+	for _, card in data.latest_events do
 		table.insert(cards, render_event_card(card, compact))
 	end
 	return {
@@ -229,40 +238,41 @@ export type InspectorSlots = {
 
 local function render_inspector(
 	view: heiko.AgentPanel,
-	_window: heiko.Window,
-	nav: heiko.Navigation,
-	children: heiko.RootChildren,
+	window: heiko.Window,
+	_nav: heiko.Navigation,
+	_children: heiko.RootChildren,
 	slots: InspectorSlots?
 ): heiko.Piece
+	local data = resolve_panel(view, window)
 	local sections: { heiko.Piece } = {}
 
 	if slots ~= nil and slots.notices ~= nil then
 		table.insert(sections, slots.notices)
 	end
 
-	local allowance_tone: "warn" | "neutral" = if view.status == "at_cap" then "warn" else "neutral"
+	local allowance_tone: "warn" | "neutral" = if data.status == "at_cap" then "warn" else "neutral"
 	local today_items: { heiko.Piece } = {
 		ui.style(ui.text("Today"), { text = "heading" }),
 		ui.style(
 			ui.text(
 				string.format(
 					"%s of today's allowance (%d/%d)",
-					view.allowance_percent,
-					view.allowance_lit,
-					view.allowance_total
+					data.allowance_percent,
+					data.allowance_lit,
+					data.allowance_total
 				)
 			),
 			{ text = "caption", tone = allowance_tone }
 		),
 	}
-	if view.can_allow_more then
+	if data.can_allow_more then
 		table.insert(
 			today_items,
 			ui.style(
 				ui.button(
 					"Allow as much again today",
-					nav.agent_panel({ kind = "allow_more", agent = view.agent }),
-					"agent-panel-allow-more-" .. view.agent
+					{ kind = "agent_panel_allow_more", agent = data.agent },
+					"agent-panel-allow-more-" .. data.agent
 				),
 				{ tone = "info" }
 			)
@@ -278,30 +288,30 @@ local function render_inspector(
 		table.insert(sections, slots.keys)
 	end
 
-	if #view.versions > 0 then
-		table.insert(sections, render_versions(view.versions))
+	if #data.versions > 0 then
+		table.insert(sections, render_versions(data.versions))
 	end
 
-	if view.sandbox_warning ~= nil and view.sandbox_warning ~= "" then
+	if type(data.sandbox_warning) == "string" and #data.sandbox_warning > 0 then
 		table.insert(
 			sections,
 			ui.style(
 				ui.stack({
 					ui.style(ui.text("Commands"), { text = "heading" }),
-					ui.style(ui.text(view.sandbox_warning), { text = "caption", tone = "warn" }),
+					ui.style(ui.text(data.sandbox_warning), { text = "caption", tone = "warn" }),
 				}),
 				{ spacing = "small" }
 			)
 		)
 	end
 
-	if view.broken_error ~= nil and view.broken_error ~= "" then
+	if type(data.broken_error) == "string" and #data.broken_error > 0 then
 		table.insert(
 			sections,
 			ui.style(
 				ui.stack({
 					ui.style(ui.text("Broken"), { text = "heading" }),
-					ui.style(ui.text(view.broken_error), { text = "caption", tone = "bad" }),
+					ui.style(ui.text(data.broken_error), { text = "caption", tone = "bad" }),
 				}),
 				{ spacing = "small" }
 			)
@@ -323,12 +333,13 @@ local function render(
 	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
+	local data = resolve_panel(view, window)
 	local items: { heiko.Piece } = {
-		render_banner(view, window, nav),
-		render_inspector(view, window, nav, children),
+		render_banner(data, window, nav),
+		render_inspector(data, window, nav, children),
 	}
-	if #view.latest_events > 0 then
-		table.insert(items, render_events(view, window))
+	if #data.latest_events > 0 then
+		table.insert(items, render_events(data, window))
 	end
 	return ui.style(ui.stack(items), { spacing = "normal" })
 end

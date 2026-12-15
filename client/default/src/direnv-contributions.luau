@@ -7,7 +7,7 @@ local REVIEW_SLOT = "native/direnv-review"
 
 local function render_banner(
 	view: heiko.DirenvContributions,
-	nav: heiko.Navigation
+	_nav: heiko.Navigation
 ): heiko.Piece?
 	local banner = view.banner
 	if banner.kind == "none" then
@@ -30,17 +30,17 @@ local function render_banner(
 					ui.style(ui.text(banner.exit_code), { text = "caption", tone = "bad" }),
 					ui.button(
 						"Try again",
-						nav.direnv_contributions({
-							kind = "reload",
+						{
+							kind = "direnv_contributions_reload",
 							run_id = banner.run_id,
-						}),
+						},
 						"direnv-reload"
 					),
 				}),
 				{ spacing = "small" }
 			),
 		}
-		if banner.output_preview ~= "" then
+		if type(banner.output_preview) == "string" and #banner.output_preview > 0 then
 			table.insert(items, ui.style(ui.text(banner.output_preview), { text = "caption" }))
 		end
 		table.insert(items, ui.style(ui.text("commands run without it"), { text = "caption" }))
@@ -51,7 +51,7 @@ end
 
 local function render_composer(
 	view: heiko.DirenvContributions,
-	nav: heiko.Navigation,
+	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece?
 	local pending = view.composer_pending
@@ -69,12 +69,12 @@ local function render_composer(
 			ui.style(ui.text(pending.repo .. "'s .envrc asks to load"), { text = "body" }),
 			ui.button(
 				"Review .envrc",
-				nav.direnv_contributions({
-					kind = "open_review",
+				{
+					kind = "direnv_contributions_open_review",
 					project_id = pending.project_id,
 					repo = pending.repo,
 					content_digest = pending.content_digest,
-				}),
+				},
 				"direnv-composer-review"
 			),
 		}),
@@ -84,7 +84,7 @@ end
 
 local function render_inbox(
 	view: heiko.DirenvContributions,
-	nav: heiko.Navigation,
+	_nav: heiko.Navigation,
 	children: heiko.RootChildren,
 	skip_review_slot: boolean?
 ): heiko.Piece?
@@ -101,12 +101,12 @@ local function render_inbox(
 					ui.style(ui.text(pending.repo .. "'s .envrc asks to load"), { text = "body" }),
 					ui.button(
 						"Review .envrc",
-						nav.direnv_contributions({
-							kind = "open_review",
+						{
+							kind = "direnv_contributions_open_review",
 							project_id = pending.project_id,
 							repo = pending.repo,
 							content_digest = pending.content_digest,
-						}),
+						},
 						"direnv-inbox-review-" .. pending.repo
 					),
 				}),
@@ -125,7 +125,7 @@ end
 
 local function render_project_menu(
 	view: heiko.DirenvContributions,
-	nav: heiko.Navigation
+	_nav: heiko.Navigation
 ): heiko.Piece?
 	if view.menu_project == nil or #view.menu_repos == 0 then
 		return nil
@@ -146,12 +146,12 @@ local function render_project_menu(
 		local state_label = if entry.enabled then "On" else "Off"
 		local btn = ui.button(
 			entry.repo .. " (" .. state_label .. ")",
-			nav.direnv_contributions({
-				kind = "toggle_menu_repo",
+			{
+				kind = "direnv_contributions_toggle_menu_repo",
 				project_id = entry.project_id,
 				repo = entry.repo,
 				load = not entry.enabled,
-			}),
+			},
 			"direnv-menu-toggle-" .. entry.repo
 		)
 		table.insert(items, ui.style(btn, { selected = entry.enabled }))
