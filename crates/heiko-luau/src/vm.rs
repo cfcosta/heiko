@@ -89,13 +89,28 @@ impl fmt::Debug for VmConfig {
     }
 }
 
+/// Globals stripped by default from every [`VmConfig`] VM so scripts cannot
+/// reach filesystem loading or environment manipulation.
+pub const DEFAULT_DENY_GLOBALS: &[&str] = &[
+    "require",
+    "dofile",
+    "load",
+    "loadfile",
+    "loadstring",
+    "getfenv",
+    "setfenv",
+];
+
 impl Default for VmConfig {
     fn default() -> Self {
         Self {
             stdlib: StdLib::ALL_SAFE,
             clock: None,
             rng_seed: None,
-            deny_globals: vec!["require".to_owned()],
+            deny_globals: DEFAULT_DENY_GLOBALS
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect(),
             memory_limit: Some(DEFAULT_MEMORY_LIMIT),
             sandbox: true,
         }

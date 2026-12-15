@@ -61,7 +61,9 @@ impl ScriptedDemoHost {
 
     /// Compiles and loads a Luau demo script from source text.
     pub fn from_source(source: &str, name: &str) -> Result<Self> {
-        let lua = Lua::new();
+        let lua = heiko_luau::vm::VmConfig::new()
+            .build()
+            .map_err(|err| anyhow!("failed to build demo VM: {err}"))?;
         let queue: Arc<Mutex<Vec<DemoEffect>>> =
             Arc::new(Mutex::new(Vec::new()));
         let demo_table = build_demo_api(&lua, Arc::clone(&queue))

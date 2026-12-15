@@ -185,19 +185,10 @@ impl ClientVm {
                     | StdLib::MATH
                     | StdLib::BIT,
             )
-            .with_deny_globals([
-                "debug",
-                "dofile",
-                "getfenv",
-                "load",
-                "loadfile",
-                "loadstring",
-                "print",
-                "require",
-                "setfenv",
-                "warn",
-                "xpcall",
-            ])
+            .deny_global("debug")
+            .deny_global("print")
+            .deny_global("warn")
+            .deny_global("xpcall")
             .with_memory_limit(Some(limits.memory_bytes))
             .with_sandbox(true)
             .build_with(|lua| {
