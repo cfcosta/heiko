@@ -1,61 +1,35 @@
-//! Bounded loading of the APK's optional Luau root.
+//! Direct boot of the compile-time embedded Luau root on Android.
+//!
+//! Android boots directly from the embedded `client/default/src/*.luau`
+//! modules compiled into `heiko-ui-rune` — no `assets/client/default.bundle`
+//! archive or `.sha256` sidecar is required in the APK.
 
-use heiko_ui_rune::shell::packaged_root::load_bounded_archive;
+use heiko_ui_rune::RuneShellState;
+use heiko_ui_state::remote::Platform;
+use rune::App;
 
-pub(crate) fn load(
-    read: impl FnMut(&str, usize) -> Result<Vec<u8>, String>,
-) -> Result<(Vec<u8>, String), String> {
-    load_bounded_archive("client/default.sha256", "client/default.bundle", read)
+pub(crate) fn boot(platform: Platform) -> std::io::Result<App<RuneShellState>> {
+    crate::rune_phone::phone_app(platform)
 }
 
 #[cfg(test)]
 mod tests {
-    use heiko_ui_client::bundle::MAX_BUNDLE_BYTES;
+    use std::sync::Arc;
 
     use super::*;
 
     #[test]
-    fn client_android_bundle_asset_reader_fails_closed_on_missing_or_unreadable_bytes()
-     {
-        let result = load(|path, limit| {
-            assert_eq!(path, "client/default.sha256");
-            assert_eq!(limit, 65);
-            Err(format!("missing {path}"))
-        });
+    fn android_client_boots_embedded_default_luau_root_without_apk_assets() {
+        let dir = tempfile::tempdir().unwrap();
+        let platform = Platform {
+            dir: dir.path().to_owned(),
+            scan: Arc::new(|| Ok(None)),
+            name: "Android embedded test".into(),
+        };
+        let app = boot(platform);
         assert!(
-            result
-                .unwrap_err()
-                .contains("missing client/default.sha256")
+            app.is_ok(),
+            "embedded Android phone app should boot cleanly"
         );
-
-        let digest = format!("{}\n", "a".repeat(64));
-        let result = load(|path, limit| match path {
-            "client/default.sha256" => Ok(digest.as_bytes().to_vec()),
-            "client/default.bundle" => {
-                assert_eq!(limit, MAX_BUNDLE_BYTES);
-                Err("APK asset is unreadable".into())
-            }
-            unexpected => panic!("unexpected asset {unexpected}"),
-        });
-        assert_eq!(result.unwrap_err(), "APK asset is unreadable");
-
-        for archive in [Vec::new(), vec![1; MAX_BUNDLE_BYTES + 1]] {
-            let failed = load(|path, _| match path {
-                "client/default.sha256" => Ok(digest.as_bytes().to_vec()),
-                "client/default.bundle" => Ok(archive.clone()),
-                _ => unreachable!(),
-            });
-            assert!(failed.unwrap_err().contains("archive size"));
-        }
-
-        let bundle = b"APK archive";
-        let (bytes, actual) = load(|path, _| match path {
-            "client/default.sha256" => Ok(digest.as_bytes().to_vec()),
-            "client/default.bundle" => Ok(bundle.to_vec()),
-            _ => unreachable!(),
-        })
-        .unwrap();
-        assert_eq!(bytes, bundle);
-        assert_eq!(actual, digest.trim());
     }
 }

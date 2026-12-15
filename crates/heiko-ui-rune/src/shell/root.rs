@@ -295,6 +295,42 @@ impl RuneShellState {
         self.packaged_root_recovery_reason = Some(reason.into());
     }
 
+    /// Installs the embedded (plus optional user-overridden) Luau client root
+    /// directly from module sources without `.bundle` / `.sha256` verification.
+    pub fn install_embedded_luau_root(
+        &mut self,
+        modules: BTreeMap<String, String>,
+    ) -> Result<(), String> {
+        let id = super::packaged_root::identity();
+        let program = Program::v1(id.package.clone(), modules);
+        let collection = Collection::load(
+            program,
+            "client".to_owned(),
+            BTreeMap::new(),
+            &Cancellation::default(),
+        )
+        .map_err(|error| error.safe_summary())?;
+        let root =
+            Root::from_collection(collection, Some(id.contribution.as_str()))
+                .map_err(|error| error.safe_summary())?;
+        let installation = NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
+        let Prepared { render, client } =
+            super::luau_root::prepare(self, root, installation)?;
+        self.revoke_secret_entry();
+        self.window_root = ActiveRoot::Installed {
+            id,
+            digest: None,
+            release: None,
+            render,
+            client,
+            installation,
+        };
+        self.packaged_root_recovery = false;
+        self.packaged_root_recovery_reason = None;
+        self.sync_agent_form();
+        Ok(())
+    }
+
     /// Adopts the packaged client only after its first valid local frame.
     pub fn install_default_luau_root(
         &mut self,

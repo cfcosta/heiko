@@ -14,15 +14,7 @@ use jni::{
     EnvUnowned,
     JavaVM,
     errors::{Error, ThrowRuntimeExAndDefault},
-    objects::{
-        Global,
-        JByteArray,
-        JByteBuffer,
-        JClass,
-        JObject,
-        JString,
-        JValue,
-    },
+    objects::{Global, JByteBuffer, JClass, JObject, JString, JValue},
     sys::jint,
 };
 
@@ -58,18 +50,7 @@ fn start() {
         scan: Arc::new(scan),
         name: device_name(),
     };
-    let app = match crate::android_client::load(read_client_asset) {
-        Ok((archive, digest)) => {
-            crate::rune_phone::phone_app_with_client_bundle(
-                platform, &archive, &digest,
-            )
-        }
-        Err(error) => {
-            log::error!("heiko: cannot read the bundled client root: {error}");
-            crate::rune_phone::phone_app_with_client_bundle(platform, &[], "")
-        }
-    };
-    match app {
+    match crate::android_client::boot(platform) {
         Ok(app) => app.run(),
         Err(error) => log::error!("heiko: could not start phone app: {error}"),
     }
@@ -157,30 +138,6 @@ fn current_activity<'local>(
         .ok_or_else(|| "Android activity not available".to_owned())?;
     env.new_local_ref(global.as_obj())
         .map_err(|e| e.to_string())
-}
-
-fn read_client_asset(path: &str, limit: usize) -> Result<Vec<u8>, String> {
-    with_env(|env| {
-        let activity = current_activity(env)?;
-        let name =
-            JString::from_str(env, path).map_err(|error| error.to_string())?;
-        let bytes = env
-            .call_method(
-                &activity,
-                jni::jni_str!("readHeikoClientAsset"),
-                jni::jni_sig!("(Ljava/lang/String;I)[B"),
-                &[JValue::Object(&name), JValue::Int(limit as jint)],
-            )
-            .and_then(|value| value.l())
-            .map_err(|error| match env.exception_catch() {
-                Err(Error::CaughtJavaException { msg, .. }) => msg,
-                _ => error.to_string(),
-            })?;
-        let bytes = JByteArray::cast_local(env, bytes)
-            .map_err(|error| error.to_string())?;
-        env.convert_byte_array(&bytes)
-            .map_err(|error| error.to_string())
-    })
 }
 
 /// Opens heiko's viewfinder and waits for the computer's pairing code in it.

@@ -261,3 +261,13 @@ fn client_phone_vm_boots_packaged_default_bundle() {
         .install_default_luau_root(&verified)
         .expect("packaged default bundle installs on phone shell");
 }
+
+#[test]
+fn client_phone_vm_boots_embedded_default_without_bundle() {
+    let phone = PhoneRuneState::new_with_embedded_client("phone");
+    assert!(phone.shell.phone_client_root_ready());
+    assert!(!phone.shell.packaged_root_recovery());
+    assert_eq!(phone.shell.phone_client_recovery_reason(), None);
+    let runner = RuneScreenRunner::new(phone.shell, PHONE_VIEWPORT);
+    assert!(visible(&runner, "luau-window-root"));
+}

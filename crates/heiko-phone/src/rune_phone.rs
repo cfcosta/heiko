@@ -387,6 +387,14 @@ impl PhoneRuneState {
         }
     }
 
+    /// Boots a phone state with the compile-time embedded
+    /// `client/default/src/*.luau` root (no `.bundle` or `.sha256` required).
+    pub fn new_with_embedded_client(phone_name: impl Into<String>) -> Self {
+        let mut state = Self::new(phone_name);
+        state.shell.start_embedded_phone_client_root();
+        state
+    }
+
     /// Loads a verified local Luau root provided by the platform at startup.
     pub fn new_with_client_bundle(
         phone_name: impl Into<String>,
@@ -414,6 +422,16 @@ impl PhoneRuneState {
     /// [`RemoteChannels`], and drains initial cold-start updates.
     pub fn connect(platform: Platform) -> std::io::Result<Self> {
         let mut state = Self::new(platform.name.clone());
+        state.bridge.attach(&mut state.shell, platform)?;
+        Ok(state)
+    }
+
+    /// Connects to `platform` and boots directly from the compile-time embedded
+    /// `client/default/src/*.luau` root (no `.bundle` or `.sha256` required).
+    pub fn connect_with_embedded_client(
+        platform: Platform,
+    ) -> std::io::Result<Self> {
+        let mut state = Self::new_with_embedded_client(platform.name.clone());
         state.bridge.attach(&mut state.shell, platform)?;
         Ok(state)
     }
@@ -619,6 +637,28 @@ pub fn phone_app_spec() -> AppSpec<RuneShellState> {
         on_key: Some(handle_key),
         ..AppSpec::new("Heiko", PHONE_VIEWPORT, init_phone_shell, view)
     })
+}
+
+/// Builds the phone app booting directly from the compile-time embedded
+/// `client/default/src/*.luau` root (no `.bundle` or `.sha256` required).
+pub fn phone_app(platform: Platform) -> std::io::Result<App<RuneShellState>> {
+    let PhoneRuneState { shell, bridge } =
+        PhoneRuneState::connect_with_embedded_client(platform)?;
+    #[cfg(target_os = "android")]
+    if shell.phone_client_root_ready() {
+        log::info!("heiko: phone client startup mode=luau source=embedded");
+    } else {
+        log::warn!(
+            "heiko: phone client startup mode=recovery source=embedded reason={}",
+            shell.phone_client_recovery_reason().unwrap_or("unknown")
+        );
+    }
+    if let Ok(mut slot) = phone_bridge_slot().lock() {
+        *slot = Some(bridge);
+    }
+    Ok(App::new(phone_app_spec())
+        .init(move || shell)
+        .on_quit(shutdown_phone_bridge))
 }
 
 /// Builds the phone app with a verified startup Luau root.

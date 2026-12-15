@@ -1,4 +1,4 @@
-//! The opt-in bundled root and its launcher-supplied archive.
+//! The embedded default Luau root and `~/.config/heiko/ui` user override loader.
 
 use std::{
     collections::BTreeMap,
@@ -16,6 +16,9 @@ use heiko_ui_client::{
 };
 
 pub const BUNDLE_ENV: &str = "HEIKO_CLIENT_BUNDLE";
+pub const UI_DIR_ENV: &str = "HEIKO_UI_DIR";
+
+include!(concat!(env!("OUT_DIR"), "/embedded_client_ui.rs"));
 
 /// Maximum size in bytes of a `.sha256` sidecar (64 hex chars + optional `\n`).
 pub const MAX_DIGEST_SIDECAR_BYTES: usize = 65;
@@ -119,14 +122,57 @@ pub(super) fn activate_verified(
     result
 }
 
-/// Tries the opt-in root and leaves native recovery active if it fails.
-pub fn activate(state: &mut crate::RuneShellState) -> Result<String, String> {
-    activate_verified(state, read())
+/// Installs the given Luau module map directly into `state`, recording native
+/// recovery state on failure.
+pub fn activate_modules(
+    state: &mut crate::RuneShellState,
+    modules: BTreeMap<String, String>,
+) -> Result<String, String> {
+    let result = state
+        .install_embedded_luau_root(modules)
+        .map(|()| "embedded".to_owned());
+    match &result {
+        Ok(_) => {
+            state.packaged_root_recovery = false;
+            state.packaged_root_recovery_reason = None;
+        }
+        Err(reason) => {
+            state.packaged_root_recovery = true;
+            state.packaged_root_recovery_reason = Some(reason.clone());
+        }
+    }
+    result
 }
 
-/// Returns the default user UI override directory (`$XDG_CONFIG_HOME/heiko/ui`
-/// or `~/.config/heiko/ui`).
+/// Loads the embedded `client/default/src/*.luau` modules overlaid with any
+/// `*.luau` files in `override_dir` (or [`default_user_ui_dir`] when
+/// `override_dir` is `None`) and installs them directly into `state`.
+pub fn activate_with_override(
+    state: &mut crate::RuneShellState,
+    override_dir: Option<&Path>,
+) -> Result<String, String> {
+    let modules = load_client_modules_with_user_override(
+        embedded_client_modules(),
+        override_dir,
+    );
+    activate_modules(state, modules)
+}
+
+/// Activates the embedded `client/default/src/*.luau` root overlaid with user
+/// overrides from `HEIKO_UI_DIR` or `~/.config/heiko/ui/`. Leaves native
+/// recovery active if loading fails.
+pub fn activate(state: &mut crate::RuneShellState) -> Result<String, String> {
+    activate_with_override(state, None)
+}
+
+/// Returns the user UI override directory (`HEIKO_UI_DIR` if set and non-empty,
+/// otherwise `$XDG_CONFIG_HOME/heiko/ui` or `~/.config/heiko/ui`).
 pub fn default_user_ui_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os(UI_DIR_ENV)
+        && !dir.is_empty()
+    {
+        return Some(PathBuf::from(dir));
+    }
     heiko_ai::files::default_config_dir().map(|dir| dir.join("ui"))
 }
 
@@ -268,5 +314,75 @@ mod tests {
             ),
             defaults
         );
+    }
+
+    #[test]
+    fn packaged_root_boots_embedded_default_without_bundle_env() {
+        assert!(
+            std::env::var_os(BUNDLE_ENV).is_none(),
+            "{BUNDLE_ENV} should not be required to boot the embedded root"
+        );
+        let empty = tempfile::tempdir().unwrap();
+        let mut state = crate::RuneShellState::sample();
+        let source =
+            activate_with_override(&mut state, Some(empty.path())).unwrap();
+        assert_eq!(source, "embedded");
+        assert_eq!(
+            state.selected_root(),
+            crate::shell::root::Choice::Installed(identity())
+        );
+        assert!(!state.packaged_root_recovery());
+        assert_eq!(state.packaged_root_recovery_reason(), None);
+
+        let runner = crate::RuneScreenRunner::new(state, (1280.0, 800.0));
+        assert!(runner.elements().iter().any(|el| {
+            !el.exiting && el.key.as_deref() == Some("luau-window-root")
+        }));
+    }
+
+    #[test]
+    fn packaged_root_user_override_replaces_embedded_default_module() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("layout.luau"),
+            r#"
+local ui = require("heiko").ui
+return {
+    render = function()
+        return ui.text("custom user override layout")
+    end,
+}
+"#,
+        )
+        .unwrap();
+
+        let mut state = crate::RuneShellState::sample();
+        let source =
+            activate_with_override(&mut state, Some(dir.path())).unwrap();
+        assert_eq!(source, "embedded");
+        assert!(!state.packaged_root_recovery());
+
+        let runner = crate::RuneScreenRunner::new(state, (1280.0, 800.0));
+        let elements = runner.elements();
+        assert!(elements.iter().any(|el| {
+            !el.exiting && el.key.as_deref() == Some("luau-window-root")
+        }));
+        assert!(elements.iter().any(|el| {
+            !el.exiting
+                && el.text.as_deref() == Some("custom user override layout")
+        }));
+
+        // A broken user override fails cleanly into recovery mode.
+        std::fs::write(
+            dir.path().join("layout.luau"),
+            "error('broken user override')",
+        )
+        .unwrap();
+        let mut broken_state = crate::RuneShellState::sample();
+        let err = activate_with_override(&mut broken_state, Some(dir.path()))
+            .unwrap_err();
+        assert!(!err.is_empty());
+        assert!(broken_state.packaged_root_recovery());
+        assert!(broken_state.packaged_root_recovery_reason().is_some());
     }
 }

@@ -1807,34 +1807,11 @@ fn main() {
 
 #[cfg(test)]
 pub(crate) fn install_default_root(state: &mut RuneShellState) {
-    use std::{path::PathBuf, sync::OnceLock};
-
-    use heiko_luau_plugins_host::{
-        client_bundle::{pack_from_directory, standalone_contracts},
-        runtime::{Files, PLUGIN},
-    };
-    use heiko_ui_client::bundle::Verified;
     use heiko_ui_rune::shell::packaged_root;
 
-    static ARCHIVE: OnceLock<Verified> = OnceLock::new();
-    let verified = ARCHIVE.get_or_init(|| {
-        if let Ok(verified) = packaged_root::read() {
-            return verified;
-        }
-        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../client/default");
-        let files =
-            Files::read(&folder, PLUGIN).expect("read client/default files");
-        let contracts = standalone_contracts(&files)
-            .expect("client/default standalone contracts");
-        let bundle = pack_from_directory(&folder, &files, &contracts, &[])
-            .expect("pack client/default bundle");
-        Verified::verify(&bundle.bytes, &bundle.digest)
-            .expect("verify client/default bundle")
-    });
     state
-        .install_default_luau_root(verified)
-        .expect("install default Luau root");
+        .install_embedded_luau_root(packaged_root::embedded_client_modules())
+        .expect("install embedded default Luau root");
 }
 
 #[cfg(test)]

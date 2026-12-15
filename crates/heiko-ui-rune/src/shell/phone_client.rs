@@ -12,6 +12,16 @@ use super::root::ActiveRoot;
 use crate::{RuneShellState, ShellAction};
 
 impl RuneShellState {
+    /// Boots the embedded `client/default/src/*.luau` root directly on the
+    /// phone without requiring a `.bundle` archive or `.sha256` sidecar.
+    pub fn start_embedded_phone_client_root(&mut self) {
+        self.window_root = ActiveRoot::Bundled;
+        let _ = super::packaged_root::activate_modules(
+            self,
+            super::packaged_root::embedded_client_modules(),
+        );
+    }
+
     /// Validates the platform-provided root and keeps pairing and automatic
     /// recovery available independently of its layout.
     pub fn start_phone_client_root(&mut self, bytes: &[u8], digest: &str) {
