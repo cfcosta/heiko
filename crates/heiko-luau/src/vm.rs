@@ -20,6 +20,7 @@ use std::{
     sync::{
         Arc,
         Mutex,
+        OnceLock,
         atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -188,6 +189,7 @@ impl VmConfig {
         F: FnOnce(&Lua) -> mlua::Result<()>,
     {
         let lua = Lua::new_with(self.stdlib, LuaOptions::default())?;
+        lua.set_compiler(crate::bytecode::compiler());
         let globals = lua.globals();
         if let Some(os) = globals.raw_get::<Option<Table>>("os")? {
             for name in ["time", "clock", "date"] {
@@ -214,6 +216,7 @@ impl VmConfig {
         for name in &self.deny_globals {
             globals.raw_remove(name.as_str())?;
         }
+        install_deterministic_globals(&lua)?;
         setup(&lua)?;
         if self.sandbox {
             lua.sandbox(true)?;
@@ -223,6 +226,114 @@ impl VmConfig {
         }
         Ok(lua)
     }
+}
+
+/// Luau prelude that replaces `tostring` (stripping heap pointer addresses from
+/// plain reference types while preserving primitives and `__tostring`
+/// metamethods) and `pairs` (sorting keys deterministically when `table.sort`
+/// is available while preserving `__pairs` metamethods).
+const DETERMINISTIC_PRELUDE: &str = r#"
+local raw_tostring = tostring
+local raw_pairs = pairs
+local raw_next = next
+local raw_rawget = rawget
+local raw_type = type
+local raw_getmetatable = getmetatable
+local str_sub = string and string.sub
+local tbl_sort = table and table.sort
+
+if raw_tostring and str_sub then
+    tostring = function(v)
+        local t = raw_type(v)
+        if t == "nil" or t == "boolean" or t == "number" or t == "string" or t == "vector" then
+            return raw_tostring(v)
+        end
+        local s = raw_tostring(v)
+        local prefix = t .. ": 0x"
+        if str_sub(s, 1, #prefix) == prefix then
+            return t
+        end
+        return s
+    end
+end
+
+if raw_pairs and raw_next and raw_rawget and tbl_sort then
+    local TYPE_RANK = {
+        number = 1,
+        string = 2,
+        boolean = 3,
+        table = 4,
+        ["function"] = 5,
+        thread = 6,
+        userdata = 7,
+        buffer = 8,
+    }
+    local function compare_keys(a, b)
+        local ta = raw_type(a)
+        local tb = raw_type(b)
+        if ta ~= tb then
+            return (TYPE_RANK[ta] or 9) < (TYPE_RANK[tb] or 9)
+        end
+        if ta == "number" then
+            if a ~= a then return false end
+            if b ~= b then return true end
+            return a < b
+        elseif ta == "string" then
+            return a < b
+        elseif ta == "boolean" then
+            return (not a) and b
+        end
+        return false
+    end
+    pairs = function(t)
+        if raw_type(t) == "table" then
+            local mt = raw_getmetatable(t)
+            if raw_type(mt) == "table" and mt.__pairs ~= nil then
+                return raw_pairs(t)
+            end
+        else
+            return raw_pairs(t)
+        end
+        local keys = {}
+        local n = 0
+        for k in raw_next, t do
+            n += 1
+            keys[n] = k
+        end
+        if n > 1 then
+            tbl_sort(keys, compare_keys)
+        end
+        local i = 0
+        return function(tbl)
+            while i < n do
+                i += 1
+                local k = keys[i]
+                local v = raw_rawget(tbl, k)
+                if v ~= nil then
+                    return k, v
+                end
+            end
+            return nil
+        end, t, nil
+    end
+end
+"#;
+
+fn deterministic_prelude_bytecode() -> &'static [u8] {
+    static BYTES: OnceLock<Arc<[u8]>> = OnceLock::new();
+    BYTES
+        .get_or_init(|| {
+            crate::bytecode::compile(DETERMINISTIC_PRELUDE)
+                .expect("static DETERMINISTIC_PRELUDE compiles")
+        })
+        .as_ref()
+}
+
+fn install_deterministic_globals(lua: &Lua) -> mlua::Result<()> {
+    lua.load(deterministic_prelude_bytecode())
+        .set_name("=deterministic")
+        .set_mode(ChunkMode::Binary)
+        .exec()
 }
 
 /// Deterministic 64-bit SplitMix PRNG used when a VM opts into seeded
@@ -810,6 +921,77 @@ mod tests {
         assert_eq!(first.3, first.4);
         assert!(!first.5);
         assert!(!first.6);
+    }
+
+    #[test]
+    fn vm_config_tostring_strips_pointer_addresses_and_keeps_metamethods() {
+        let lua = VmConfig::new().build().expect("vm builds");
+        let (tbl, func, prim, custom, locked): (
+            String,
+            String,
+            String,
+            String,
+            String,
+        ) = lua
+            .load(
+                r#"
+                local custom = setmetatable({}, {
+                    __tostring = function() return "custom-repr" end,
+                })
+                local locked = setmetatable({}, {
+                    __metatable = "locked",
+                    __tostring = function() return "locked-repr" end,
+                })
+                return tostring({}), tostring(function() end),
+                    tostring(42), tostring(custom), tostring(locked)
+                "#,
+            )
+            .eval()
+            .expect("eval");
+        assert_eq!(tbl, "table");
+        assert_eq!(func, "function");
+        assert_eq!(prim, "42");
+        assert_eq!(custom, "custom-repr");
+        assert_eq!(locked, "locked-repr");
+    }
+
+    #[test]
+    fn vm_config_pairs_iterates_in_deterministic_sorted_order() {
+        let lua = VmConfig::new().build().expect("vm builds");
+        let (order_a, order_b, after_delete): (String, String, String) = lua
+            .load(
+                r#"
+                local function collect(t)
+                    local out = {}
+                    for k, v in pairs(t) do
+                        table.insert(out, tostring(k) .. "=" .. tostring(v))
+                    end
+                    return table.concat(out, ",")
+                end
+                local a = { z = 1, a = 2, m = 3 }
+                a[10] = "ten"
+                a[2] = "two"
+                local b = {}
+                b[2] = "two"
+                b.m = 3
+                b[10] = "ten"
+                b.a = 2
+                b.z = 1
+
+                local mut = { c = 3, a = 1, b = 2 }
+                local seen = {}
+                for k, v in pairs(mut) do
+                    if k == "a" then mut.b = nil end
+                    table.insert(seen, k .. "=" .. tostring(v))
+                end
+                return collect(a), collect(b), table.concat(seen, ",")
+                "#,
+            )
+            .eval()
+            .expect("eval");
+        assert_eq!(order_a, "2=two,10=ten,a=2,m=3,z=1");
+        assert_eq!(order_b, order_a);
+        assert_eq!(after_delete, "a=1,c=3");
     }
 
     #[test]

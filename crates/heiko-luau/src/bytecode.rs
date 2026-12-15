@@ -11,12 +11,21 @@ use mlua::chunk::Compiler;
 /// Maximum number of distinct module versions kept in the process-wide cache.
 const MAX_CACHED_MODULES: usize = 2048;
 
+/// Returns the shared Luau bytecode [`Compiler`], with `pairs` and `tostring`
+/// builtins disabled so Luau's `FORGPREP_NEXT` / fastcall optimizations never
+/// bypass the deterministic global wrappers installed by [`crate::vm::VmConfig`].
+pub fn compiler() -> Compiler {
+    Compiler::default()
+        .set_mutable_globals(["pairs", "tostring"])
+        .set_disabled_builtins(["pairs", "tostring"])
+}
+
 /// Compiles Luau `source` text into Luau bytecode.
 ///
 /// Returns `None` when `source` does not compile so callers can fall back to
 /// `ChunkMode::Text` and surface the VM's exact syntax error.
 pub fn compile(source: &str) -> Option<Arc<[u8]>> {
-    Compiler::default().compile(source).ok().map(Arc::from)
+    compiler().compile(source).ok().map(Arc::from)
 }
 
 fn cache() -> &'static RwLock<HashMap<String, Arc<[u8]>>> {
