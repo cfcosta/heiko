@@ -73,7 +73,14 @@ use crate::{
     signature,
     store::{Snapshot, Store},
     value::{display, from_lua, item, to_lua},
-    vm::{Budget, BudgetGuard, TripReason, VmConfig, load_chunk},
+    vm::{
+        Budget,
+        BudgetGuard,
+        MonotonicClock,
+        TripReason,
+        VmConfig,
+        load_chunk,
+    },
 };
 
 /// The VM's memory limit.
@@ -198,6 +205,16 @@ pub async fn run(host: Arc<dyn Host>, request: Request) -> Outcome {
     )
 }
 
+/// Derives a deterministic 64-bit PRNG seed from `call_id` (FNV-1a).
+fn rng_seed_for_call(call_id: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in call_id.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
 /// Runs the script; `Ok` holds the items its return values make.
 async fn drive(
     state: &Arc<State>,
@@ -205,6 +222,8 @@ async fn drive(
     inputs: &[(String, Value)],
 ) -> Result<Vec<Item>, Failure> {
     let lua = VmConfig::new()
+        .with_clock(Arc::new(MonotonicClock::new()))
+        .with_rng_seed(rng_seed_for_call(&state.call_id))
         .with_memory_limit(None)
         .build_with(|lua| install(lua, state))
         .map_err(|error| Failure::Sandbox(error_text(&error)))?;

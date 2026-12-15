@@ -307,6 +307,19 @@ mod tests {
     }
 
     #[test]
+    fn client_vm_strips_non_deterministic_globals() {
+        let program = fixture(
+            "return ''",
+            "if os ~= nil or math.random ~= nil or math.randomseed ~= nil then error('non-deterministic') end\nreturn 'pure'",
+        );
+        let mut vm = ClientVm::new(program).expect("vm builds");
+        let out = vm
+            .load_string("client", Cancellation::default())
+            .expect("client loads cleanly");
+        assert_eq!(out, "pure");
+    }
+
+    #[test]
     fn client_pure_sdk_produces_a_plan_with_only_the_closed_sdk() {
         use heiko_ui_client::plan::{Limits, Node, Plan};
 

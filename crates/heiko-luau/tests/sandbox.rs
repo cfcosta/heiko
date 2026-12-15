@@ -527,3 +527,40 @@ fn syntax_hints_cover_js_colon_backtick_and_bang_eq_forms(tc: TestCase) {
         }
     }
 }
+
+/// Pin: codemode VMs strip wall-clock globals (`os.time`, `os.date`), expose a
+/// script-local monotonic `os.clock()`, and seed `math.random` deterministically
+/// from `call_id`.
+#[test]
+fn codemode_vm_is_deterministic_with_call_seeded_rng_and_monotonic_clock() {
+    let script = r#"
+        if os.time ~= nil or os.date ~= nil then
+            error("wall-clock globals must be stripped")
+        end
+        local t = os.clock()
+        if type(t) ~= "number" or t < 0 then
+            error("expected non-negative monotonic os.clock()")
+        end
+        return { math.random(), math.random(1000), math.random(-50, 50) }
+    "#;
+
+    let run_once = |call_id: &str| {
+        let host = Arc::new(CountingHost::new());
+        let outcome = block_on(run(
+            host,
+            request(call_id, script, None, CancellationToken::new()),
+        ));
+        assert!(
+            outcome.failure.is_none(),
+            "unexpected failure: {:?}",
+            outcome.failure
+        );
+        outcome.items
+    };
+
+    let first = run_once("call-deterministic-42");
+    let second = run_once("call-deterministic-42");
+    let other = run_once("call-deterministic-99");
+    assert_eq!(first, second);
+    assert_ne!(first, other);
+}

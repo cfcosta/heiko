@@ -2,9 +2,10 @@
 //!
 //! Provides the common kernel shared across `heiko-luau`'s script engine,
 //! `heiko-luau-plugins-host`'s plugin actors, and UI client VMs:
-//! - [`VmConfig`]: builds a sandboxed `mlua::Lua` VM with configurable standard
-//!   libraries, optional deterministic stripping of clock/randomness globals,
-//!   global deny-list, memory limit, and `sandbox(true)`.
+//! - [`VmConfig`]: builds a deterministic, sandboxed `mlua::Lua` VM with
+//!   configurable standard libraries, unconditional stripping of native
+//!   clock/randomness globals (with opt-in deterministic clock and seeded
+//!   PRNG), global deny-list, memory limit, and `sandbox(true)`.
 //! - [`BudgetGuard`]: unified interrupt handler enforcing wall-clock deadlines,
 //!   optional instruction budgets, and `CancellationToken` checks every
 //!   [`CLOCK_EVERY`] ticks, with an injectable [`Clock`] and a sticky
@@ -15,6 +16,7 @@
 
 use std::{
     collections::BTreeMap,
+    fmt,
     sync::{
         Arc,
         Mutex,
@@ -27,6 +29,7 @@ use mlua::{
     Function,
     Lua,
     LuaOptions,
+    MultiValue,
     StdLib,
     Table,
     Value as LuaValue,
@@ -44,14 +47,24 @@ pub const DEFAULT_MEMORY_LIMIT: usize = 256 * 1024 * 1024;
 /// interrupt ticks.
 pub const CLOCK_EVERY: u64 = 256;
 
-/// Configuration for constructing a sandboxed Luau VM.
-#[derive(Debug, Clone)]
+/// Configuration for constructing a deterministic, sandboxed Luau VM.
+///
+/// Every VM built by [`VmConfig`] unconditionally strips Luau's native
+/// non-deterministic globals (`os.time`, `os.clock`, `os.date`, `math.random`,
+/// `math.randomseed`). Callers that need a monotonic clock or reproducible
+/// randomness can opt in via [`VmConfig::with_clock`] and
+/// [`VmConfig::with_rng_seed`].
+#[derive(Clone)]
 pub struct VmConfig {
     /// Standard libraries exposed to the VM. Defaults to [`StdLib::ALL_SAFE`].
     pub stdlib: StdLib,
-    /// When `true`, removes non-deterministic clock (`os.time`, `os.clock`,
-    /// `os.date`) and randomness (`math.random`, `math.randomseed`) globals.
-    pub deterministic: bool,
+    /// Optional injected clock exposed as `os.clock()` when the `os` library
+    /// is loaded. Defaults to `None` (no clock global).
+    pub clock: Option<Arc<dyn Clock>>,
+    /// Optional PRNG seed that installs deterministic `math.random` and
+    /// `math.randomseed` when the `math` library is loaded. Defaults to `None`
+    /// (no RNG globals).
+    pub rng_seed: Option<u64>,
     /// Global names removed via `raw_remove` before caller setup and sandboxing.
     /// Defaults to `["require"]` so mlua's filesystem `require` is never exposed.
     pub deny_globals: Vec<String>,
@@ -63,11 +76,25 @@ pub struct VmConfig {
     pub sandbox: bool,
 }
 
+impl fmt::Debug for VmConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VmConfig")
+            .field("stdlib", &self.stdlib)
+            .field("clock", &self.clock.is_some())
+            .field("rng_seed", &self.rng_seed)
+            .field("deny_globals", &self.deny_globals)
+            .field("memory_limit", &self.memory_limit)
+            .field("sandbox", &self.sandbox)
+            .finish()
+    }
+}
+
 impl Default for VmConfig {
     fn default() -> Self {
         Self {
             stdlib: StdLib::ALL_SAFE,
-            deterministic: false,
+            clock: None,
+            rng_seed: None,
             deny_globals: vec!["require".to_owned()],
             memory_limit: Some(DEFAULT_MEMORY_LIMIT),
             sandbox: true,
@@ -76,8 +103,9 @@ impl Default for VmConfig {
 }
 
 impl VmConfig {
-    /// Creates a [`VmConfig`] with safe defaults (`StdLib::ALL_SAFE`,
-    /// `"require"` denied, 256 MiB memory limit, `sandbox(true)`).
+    /// Creates a [`VmConfig`] with safe, deterministic defaults
+    /// (`StdLib::ALL_SAFE`, no clock or RNG globals, `"require"` denied,
+    /// 256 MiB memory limit, `sandbox(true)`).
     pub fn new() -> Self {
         Self::default()
     }
@@ -88,9 +116,17 @@ impl VmConfig {
         self
     }
 
-    /// Enables or disables stripping non-deterministic clock and RNG globals.
-    pub fn with_deterministic(mut self, deterministic: bool) -> Self {
-        self.deterministic = deterministic;
+    /// Installs a deterministic `os.clock()` backed by `clock` when the `os`
+    /// standard library is loaded.
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = Some(clock);
+        self
+    }
+
+    /// Installs deterministic `math.random` and `math.randomseed` seeded with
+    /// `seed` when the `math` standard library is loaded.
+    pub fn with_rng_seed(mut self, seed: u64) -> Self {
+        self.rng_seed = Some(seed);
         self
     }
 
@@ -128,8 +164,9 @@ impl VmConfig {
         self.build_with(|_| Ok(()))
     }
 
-    /// Builds a configured Luau VM, running `setup` after stripping denied /
-    /// non-deterministic globals and before `sandbox(true)` and
+    /// Builds a configured Luau VM, running `setup` after stripping native
+    /// non-deterministic / denied globals (and installing any opt-in
+    /// deterministic clock or PRNG) and before `sandbox(true)` and
     /// `set_memory_limit`.
     pub fn build_with<F>(&self, setup: F) -> mlua::Result<Lua>
     where
@@ -137,16 +174,26 @@ impl VmConfig {
     {
         let lua = Lua::new_with(self.stdlib, LuaOptions::default())?;
         let globals = lua.globals();
-        if self.deterministic {
-            if let Some(os) = globals.raw_get::<Option<Table>>("os")? {
-                for name in ["time", "clock", "date"] {
-                    os.raw_remove(name)?;
-                }
+        if let Some(os) = globals.raw_get::<Option<Table>>("os")? {
+            for name in ["time", "clock", "date"] {
+                os.raw_remove(name)?;
             }
-            if let Some(math) = globals.raw_get::<Option<Table>>("math")? {
-                for name in ["random", "randomseed"] {
-                    math.raw_remove(name)?;
-                }
+            if let Some(clock) = self.clock.as_ref() {
+                let clock = Arc::clone(clock);
+                os.raw_set(
+                    "clock",
+                    lua.create_function(move |_, ()| {
+                        Ok(clock.now().as_secs_f64())
+                    })?,
+                )?;
+            }
+        }
+        if let Some(math) = globals.raw_get::<Option<Table>>("math")? {
+            for name in ["random", "randomseed"] {
+                math.raw_remove(name)?;
+            }
+            if let Some(seed) = self.rng_seed {
+                install_seeded_rng(&lua, &math, seed)?;
             }
         }
         for name in &self.deny_globals {
@@ -160,6 +207,97 @@ impl VmConfig {
             lua.set_memory_limit(limit)?;
         }
         Ok(lua)
+    }
+}
+
+/// Deterministic 64-bit SplitMix PRNG used when a VM opts into seeded
+/// `math.random` / `math.randomseed`.
+struct SplitMix64(u64);
+
+impl SplitMix64 {
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    fn next_f64(&mut self) -> f64 {
+        ((self.next_u64() >> 11) as f64) * (1.0 / ((1u64 << 53) as f64))
+    }
+
+    fn next_range(&mut self, low: i64, high: i64) -> i64 {
+        let range = (high as u64).wrapping_sub(low as u64);
+        if range == u64::MAX {
+            return self.next_u64() as i64;
+        }
+        let n = range + 1;
+        let threshold = n.wrapping_neg() % n;
+        loop {
+            let r = self.next_u64();
+            if r >= threshold {
+                return low.wrapping_add((r % n) as i64);
+            }
+        }
+    }
+}
+
+fn install_seeded_rng(lua: &Lua, math: &Table, seed: u64) -> mlua::Result<()> {
+    let state = Arc::new(Mutex::new(SplitMix64(seed)));
+    let rand_state = Arc::clone(&state);
+    math.raw_set(
+        "random",
+        lua.create_function(move |_, args: MultiValue| {
+            let mut rng = rand_state
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            match args.len() {
+                0 => Ok(LuaValue::Number(rng.next_f64())),
+                1 => {
+                    let upper = lua_int_arg(&args[0], 1)?;
+                    if upper < 1 {
+                        return Err(mlua::Error::runtime(
+                            "bad argument #1 to 'random' (interval is empty)",
+                        ));
+                    }
+                    Ok(LuaValue::Number(rng.next_range(1, upper) as f64))
+                }
+                2 => {
+                    let low = lua_int_arg(&args[0], 1)?;
+                    let high = lua_int_arg(&args[1], 2)?;
+                    if low > high {
+                        return Err(mlua::Error::runtime(
+                            "bad argument #2 to 'random' (interval is empty)",
+                        ));
+                    }
+                    Ok(LuaValue::Number(rng.next_range(low, high) as f64))
+                }
+                _ => Err(mlua::Error::runtime(
+                    "wrong number of arguments to 'random'",
+                )),
+            }
+        })?,
+    )?;
+    math.raw_set(
+        "randomseed",
+        lua.create_function(move |_, seed: f64| {
+            let mut rng =
+                state.lock().unwrap_or_else(|poison| poison.into_inner());
+            rng.0 = (seed as i64) as u64;
+            Ok(())
+        })?,
+    )?;
+    Ok(())
+}
+
+fn lua_int_arg(value: &LuaValue, index: usize) -> mlua::Result<i64> {
+    match *value {
+        LuaValue::Integer(n) => Ok(n),
+        LuaValue::Number(n) if n.is_finite() => Ok(n.trunc() as i64),
+        _ => Err(mlua::Error::runtime(format!(
+            "bad argument #{index} to 'random' (number expected)"
+        ))),
     }
 }
 
@@ -586,9 +724,8 @@ mod tests {
     }
 
     #[test]
-    fn vm_config_deterministic_and_deny_list() {
+    fn vm_config_is_deterministic_by_default_and_applies_deny_list() {
         let lua = VmConfig::new()
-            .with_deterministic(true)
             .deny_global("print")
             .build()
             .expect("vm builds");
@@ -602,6 +739,62 @@ mod tests {
             .eval()
             .expect("eval");
         assert!(ok);
+    }
+
+    #[test]
+    fn vm_config_with_clock_injects_deterministic_os_clock() {
+        let clock = Arc::new(FakeClock::new(1_250));
+        let lua = VmConfig::new()
+            .with_clock(Arc::clone(&clock) as Arc<dyn Clock>)
+            .build()
+            .expect("vm builds");
+
+        let (t0, no_wall): (f64, bool) = lua
+            .load("return os.clock(), os.time == nil and os.date == nil")
+            .eval()
+            .expect("eval");
+        assert_eq!(t0, 1.25);
+        assert!(no_wall);
+
+        clock.advance(500);
+        let t1: f64 = lua.load("return os.clock()").eval().expect("eval");
+        assert_eq!(t1, 1.75);
+    }
+
+    #[test]
+    fn vm_config_with_rng_seed_is_reproducible_and_respects_bounds() {
+        let script = r#"
+            local a = math.random()
+            local b = math.random(10)
+            local c = math.random(-5, 5)
+            math.randomseed(42)
+            local d = math.random(1000)
+            math.randomseed(42)
+            local e = math.random(1000)
+            local bad1 = pcall(math.random, 0)
+            local bad2 = pcall(math.random, 5, 3)
+            return a, b, c, d, e, bad1, bad2
+        "#;
+
+        let run = |seed: u64| {
+            let lua = VmConfig::new()
+                .with_rng_seed(seed)
+                .build()
+                .expect("vm builds");
+            lua.load(script)
+                .eval::<(f64, i64, i64, i64, i64, bool, bool)>()
+                .expect("eval")
+        };
+
+        let first = run(99);
+        let second = run(99);
+        assert_eq!(first, second);
+        assert!((0.0..1.0).contains(&first.0));
+        assert!((1..=10).contains(&first.1));
+        assert!((-5..=5).contains(&first.2));
+        assert_eq!(first.3, first.4);
+        assert!(!first.5);
+        assert!(!first.6);
     }
 
     #[test]

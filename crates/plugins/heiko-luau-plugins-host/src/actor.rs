@@ -188,7 +188,6 @@ impl Actor {
             })
             .collect();
         let lua = VmConfig::new()
-            .with_deterministic(true)
             .with_memory_limit(Some(DEFAULT_MEMORY_LIMIT))
             .build_with(|lua| {
                 heiko_luau::install_pure_globals(lua)?;
