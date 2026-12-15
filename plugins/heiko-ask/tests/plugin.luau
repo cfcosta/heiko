@@ -73,7 +73,7 @@ t.case("the call waits on its form, and the model reads the answers with their n
 	local view = run:view()
 	t.equal(view.status.text, "2 questions waiting")
 	t.equal(view.asks, "How should the ask tool wait for your answer?")
-	t.equal(view.calls.call_1.body.piece, "keys")
+	t.equal(view.calls.call_1.body.piece, "card")
 	t.equal(view.calls.call_1.waits, true)
 	t.equal(view.composer, nil, "the composer stays")
 	t.equal(view.composer_answer, { placeholder = "Or answer in your own words", action = "own" })
@@ -335,21 +335,19 @@ t.case("the ask draws the question, its choices as buttons, its foot, and the re
 	asked.questions[1].options[1].preview = "select! { a = rx => a }"
 	local run = t.run({ id = "r1" })
 	run:begin_tool("ask", asked, "c1")
-	local tree = run:view().calls.c1.body
-	t.equal(tree.id, "ask-panel")
-	t.equal(tree.through, { "escape" })
-	local card = tree.children[1]
-	t.equal(card.piece, "ask")
-	t.equal(card.text, "How should the ask tool wait for your answer?")
+	local card = run:view().calls.c1.body
+	t.equal(card.piece, "card")
+	t.equal(card.children[1].text, "How should the ask tool wait for your answer?")
 	-- The recommended choice leads, its word dropped: the primary button
 	-- says it; the rest are plain. All are large: a finger's on a phone.
-	local first, second = card.answers[1], card.answers[2]
+	local answers = card.children[2].children
+	local first, second = answers[1], answers[2]
 	t.equal({ first.label, first.kind, first.size, first.action }, { "Hold the call open", "primary", "large", "choose" })
 	t.equal(first.args, { row = 0 })
 	t.equal({ second.label, second.kind }, { "End the turn", "plain" })
 	-- What the choice in focus means, a quiet line; its preview.
-	t.equal(card.children[1], heiko.ui.toned("Hold the call open: Block until the answer comes.", "neutral"))
-	t.equal(card.children[2].text, "select! { a = rx => a }")
+	t.equal(card.children[3], heiko.ui.toned("Hold the call open: Block until the answer comes.", "neutral"))
+	t.equal(card.children[4].text, "select! { a = rx => a }")
 	-- The foot: which question of how many, then words in sentence case,
 	-- and the way on.
 	local foot = card.children[#card.children]
@@ -359,38 +357,38 @@ t.case("the ask draws the question, its choices as buttons, its foot, and the re
 	t.equal(foot.children[6].kind, "primary")
 	-- Moving the focus moves the line; picking makes the choice primary.
 	key(run, "down")
-	card = run:view().calls.c1.body.children[1]
-	t.equal(card.children[1].text, "End the turn: Stop, and read the answer as the next message.")
-	t.equal(card.answers[1].kind, "primary", "nothing picked: the lead stays")
+	card = run:view().calls.c1.body
+	t.equal(card.children[3].text, "End the turn: Stop, and read the answer as the next message.")
+	t.equal(card.children[2].children[1].kind, "primary", "nothing picked: the lead stays")
 	-- The second question: a checklist, Back and Next.
 	run:action("go", { to = 1 })
 	run:action("choose", { row = 2 })
-	card = run:view().calls.c1.body.children[1]
-	t.equal(card.answers[3].kind, "primary")
-	t.equal(card.answers[1].kind, "plain")
+	card = run:view().calls.c1.body
+	t.equal(card.children[2].children[3].kind, "primary")
+	t.equal(card.children[2].children[1].kind, "plain")
 	t.equal(labels(card.children[#card.children]), { "2 of 2", "Add a note", "Decline", "Cancel the run", "spacer", "Back", "Next" })
 	-- Own words and a note show under the choices.
 	run:action("own", { text = "the tray icon" })
 	run:action("go", { to = 1 })
 	run:action("note-done", { text = "only when away" })
-	card = run:view().calls.c1.body.children[1]
+	card = run:view().calls.c1.body
 	local own = card.children[#card.children - 2]
 	t.equal(labels(own), { "Your answer", "the tray icon", "Remove" })
 	t.equal(labels(card.children[#card.children - 1]), { "Note", "only when away" })
 	t.equal(labels(card.children[#card.children])[2], "Edit the note")
 	-- The review: each answer, or that there is none, with a way back.
 	run:action("go", { to = 2 })
-	local review = run:view().calls.c1.body.children[1]
-	t.equal(review.text, "Send these answers?")
-	t.equal({ review.answers[1].label, review.answers[1].kind }, { "Send answers", "plain" })
-	t.equal(review.children[1].rows[1][2].text, "Not answered")
-	t.equal(review.children[1].rows[2][2].text, "Parent run, the tray icon")
-	t.equal(labels(review.children[2]), { "1 of 2 answered", "Decline", "Cancel the run", "spacer", "Back" })
+	local review = run:view().calls.c1.body
+	t.equal(review.children[1].text, "Send these answers?")
+	t.equal({ review.children[2].children[1].label, review.children[2].children[1].kind }, { "Send answers", "plain" })
+	t.equal(review.children[3].rows[1][2].text, "Not answered")
+	t.equal(review.children[3].rows[2][2].text, "Parent run, the tray icon")
+	t.equal(labels(review.children[4]), { "1 of 2 answered", "Decline", "Cancel the run", "spacer", "Back" })
 	run:action("go", { to = 0 })
 	key(run, "1")
 	t.equal(draft_of(run).tab, 1, "a one-answer question goes on")
 	run:action("go", { to = 2 })
-	t.equal(run:view().calls.c1.body.children[1].answers[1].kind, "primary", "ready, Send answers leads")
+	t.equal(run:view().calls.c1.body.children[2].children[1].kind, "primary", "ready, Send answers leads")
 end)
 
 t.case("the card shows each answer with its note", function()
@@ -407,7 +405,7 @@ t.case("the card shows each answer with its note", function()
 	t.equal(rows[1][2].children[2].children[2].text, "Cancel must drop the sender too.")
 	t.equal(rows[2][2].children[1].text, "**Run list badge, Parent run, the tray icon**")
 	t.equal(#body.children, 1)
-	t.equal(run:view().calls.call_2.body.piece, "keys", "the next call's ask stands")
+	t.equal(run:view().calls.call_2.body.piece, "card", "the next call's ask stands")
 	local declined = t.run({})
 	local pending_dec = declined:begin_tool("ask", questions())
 	pending_dec:answer({ declined = true })
@@ -532,7 +530,7 @@ t.machine("the view shows the first call still waiting", {
 			local drawn = view.calls[call.id]
 			t.equal(drawn ~= nil, true, "every call has its card")
 			-- The ask stands under the first call waiting, alone.
-			t.equal(drawn.body.piece == "keys", call.id == first, call.id)
+			t.equal(drawn.body.piece == "card", call.id == first, call.id)
 			t.equal(drawn.waits == true, call.id == first, call.id)
 		end
 	end,
@@ -686,6 +684,6 @@ t.machine("picking, going on and back, sending, declining and cancelling keep th
 		t.equal(waiting, answered == nil and not m.ended, "it waits until answered or the run ends")
 		local asking = waiting and draft.tab < n
 		t.equal(view.composer_answer ~= nil, asking, "the composer answers a question in view")
-		t.equal(view.calls.c1.body.piece == "keys", waiting, "the ask stands while it waits")
+		t.equal(view.calls.c1.body.piece == "card", waiting, "the ask stands while it waits")
 	end,
 })

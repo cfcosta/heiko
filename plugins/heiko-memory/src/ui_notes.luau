@@ -128,34 +128,51 @@ local function block_matches(item, q)
 end
 
 local function entry_row(entry, now)
-	local pill = nil
+	local head = {
+		ui.link("#" .. tostring(entry.id) .. " · " .. (entry.text or ""), "notes", {
+			params = { note = tostring(entry.id) },
+		}),
+	}
 	if entry.stale ~= nil then
-		pill = "stale"
+		table.insert(head, ui.pill("stale"))
 	elseif entry.superseded_by ~= nil then
-		pill = "superseded"
+		table.insert(head, ui.pill("superseded"))
 	end
+	table.insert(head, ui.spacer())
 	local files_count = entry.files and #entry.files or 0
-	return ui.note({
-		title = "#" .. tostring(entry.id) .. " · " .. (entry.text or ""),
-		pill = pill,
-		links = files_count > 0 and heiko.count.plural(files_count, "file") or nil,
-		age = entry.at and M.ago(now, entry.at) or entry.date,
-		text = entry_subtext(entry),
-		page = "notes",
-		params = { note = tostring(entry.id) },
-	})
+	if files_count > 0 then
+		table.insert(head, ui.toned(heiko.count.plural(files_count, "file"), "neutral"))
+	end
+	local age = entry.at and M.ago(now, entry.at) or entry.date
+	if age ~= nil then
+		table.insert(head, ui.toned(age, "neutral"))
+	end
+	local children = { ui.row(head) }
+	local subtext = entry_subtext(entry)
+	if subtext ~= nil and subtext ~= "" then
+		table.insert(children, ui.toned(subtext, "neutral"))
+	end
+	return ui.card(children)
 end
 
 local function block_row(item, now)
 	local span = item.hi - item.lo
-	return ui.note({
-		title = "#" .. item.id,
-		links = heiko.count.plural(span, "memory", "memories"),
-		age = item.at and M.ago(now, item.at) or nil,
-		text = (string.gsub(item.text or "", "`", "")),
-		page = "notes",
-		params = { note = item.id },
-	})
+	local head = {
+		ui.link("#" .. item.id, "notes", {
+			params = { note = item.id },
+		}),
+		ui.spacer(),
+		ui.toned(heiko.count.plural(span, "memory", "memories"), "neutral"),
+	}
+	if item.at ~= nil then
+		table.insert(head, ui.toned(M.ago(now, item.at), "neutral"))
+	end
+	local children = { ui.row(head) }
+	local summary = (string.gsub(item.text or "", "`", ""))
+	if summary ~= "" then
+		table.insert(children, ui.toned(summary, "neutral"))
+	end
+	return ui.card(children)
 end
 
 function M.yours()
@@ -265,11 +282,13 @@ function M.block_tree(block, now, project)
 		local child_rows = {}
 		for _, child in ipairs(block.children) do
 			local bare_id = string.gsub(child.id, "^user:", "")
+			local summary = child.summary or (child.entry and child.entry.text) or "merging…"
 			table.insert(
 				child_rows,
-				ui.change("#" .. bare_id .. " · " .. (child.summary or (child.entry and child.entry.text) or "merging…"), {
-					page = "notes",
-					params = { note = bare_id },
+				ui.row({
+					ui.link("#" .. bare_id .. " · " .. summary, "notes", {
+						params = { note = bare_id },
+					}),
 				})
 			)
 		end

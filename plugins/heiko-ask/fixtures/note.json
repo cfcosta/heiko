@@ -109,10 +109,13 @@
     "calls": {
       "call_ask": {
         "body": {
-          "action": "key",
           "children": [
             {
-              "answers": [
+              "piece": "text",
+              "text": "Where else should a pending question show up?"
+            },
+            {
+              "children": [
                 {
                   "action": "choose",
                   "args": {
@@ -144,106 +147,79 @@
                   "size": "large"
                 }
               ],
+              "piece": "row"
+            },
+            {
+              "mono": false,
+              "piece": "toned",
+              "text": "Parent run: A child run's question surfaces on the run that spawned it.",
+              "tone": "neutral"
+            },
+            {
+              "focus": 2,
+              "id": "ask-note-retry-after-call_ask-1",
+              "keep": true,
+              "multiline": true,
+              "piece": "input",
+              "placeholder": "A note for the agent",
+              "submit": "note-done"
+            },
+            {
               "children": [
                 {
-                  "mono": false,
-                  "piece": "toned",
-                  "text": "Parent run: A child run's question surfaces on the run that spawned it.",
-                  "tone": "neutral"
+                  "piece": "num",
+                  "text": "2 of 3"
                 },
                 {
-                  "focus": 2,
-                  "id": "ask-note-retry-after-call_ask-1",
-                  "keep": true,
-                  "multiline": true,
-                  "piece": "input",
-                  "placeholder": "A note for the agent",
-                  "submit": "note-done"
+                  "action": "note-open",
+                  "args": {},
+                  "kind": "ghost",
+                  "label": "Edit the note",
+                  "piece": "button",
+                  "size": "small"
                 },
                 {
-                  "children": [
-                    {
-                      "piece": "num",
-                      "text": "2 of 3"
-                    },
-                    {
-                      "action": "note-open",
-                      "args": {},
-                      "kind": "ghost",
-                      "label": "Edit the note",
-                      "piece": "button",
-                      "size": "small"
-                    },
-                    {
-                      "action": "decline",
-                      "args": {},
-                      "kind": "ghost",
-                      "label": "Decline",
-                      "piece": "button",
-                      "size": "small"
-                    },
-                    {
-                      "action": "heiko.cancel",
-                      "args": {},
-                      "kind": "ghost",
-                      "label": "Cancel the run",
-                      "piece": "button",
-                      "size": "small"
-                    },
-                    {
-                      "piece": "spacer"
-                    },
-                    {
-                      "action": "go",
-                      "args": {
-                        "to": 0
-                      },
-                      "kind": "plain",
-                      "label": "Back",
-                      "piece": "button",
-                      "size": "small"
-                    },
-                    {
-                      "action": "next",
-                      "args": {},
-                      "kind": "primary",
-                      "label": "Next",
-                      "piece": "button",
-                      "size": "small"
-                    }
-                  ],
-                  "piece": "row"
+                  "action": "decline",
+                  "args": {},
+                  "kind": "ghost",
+                  "label": "Decline",
+                  "piece": "button",
+                  "size": "small"
+                },
+                {
+                  "action": "heiko.cancel",
+                  "args": {},
+                  "kind": "ghost",
+                  "label": "Cancel the run",
+                  "piece": "button",
+                  "size": "small"
+                },
+                {
+                  "piece": "spacer"
+                },
+                {
+                  "action": "go",
+                  "args": {
+                    "to": 0
+                  },
+                  "kind": "plain",
+                  "label": "Back",
+                  "piece": "button",
+                  "size": "small"
+                },
+                {
+                  "action": "next",
+                  "args": {},
+                  "kind": "primary",
+                  "label": "Next",
+                  "piece": "button",
+                  "size": "small"
                 }
               ],
-              "piece": "ask",
-              "text": "Where else should a pending question show up?"
+              "piece": "row"
             }
           ],
-          "focus": 2,
-          "id": "ask-panel",
-          "keys": [
-            "up",
-            "down",
-            "left",
-            "right",
-            "enter",
-            "space",
-            "n",
-            "1",
-            "2",
-            "3",
-            "4",
-            "5",
-            "6",
-            "7",
-            "8",
-            "9",
-            "escape"
-          ],
-          "piece": "keys",
-          "through": [
-            "escape"
-          ]
+          "piece": "card"
         },
         "subject": "",
         "waits": true

@@ -104,10 +104,13 @@
     "calls": {
       "call_ask": {
         "body": {
-          "action": "key",
           "children": [
             {
-              "answers": [
+              "piece": "text",
+              "text": "How should the ask tool wait for your answer?"
+            },
+            {
+              "children": [
                 {
                   "action": "choose",
                   "args": {
@@ -139,93 +142,66 @@
                   "size": "large"
                 }
               ],
+              "piece": "row"
+            },
+            {
+              "mono": false,
+              "piece": "toned",
+              "text": "Hold the call open: The tool blocks on a channel; your answer comes back as its result and the turn goes on.",
+              "tone": "neutral"
+            },
+            {
+              "first_line": null,
+              "lang": null,
+              "piece": "code",
+              "text": "let (tx, rx) = oneshot::channel();\nself.pending.insert(ctx.call_id, tx);\nselect! {\n    a = rx => Ok(a?),\n    _ = ctx.cancel => Err(Cancelled),\n}"
+            },
+            {
               "children": [
                 {
-                  "mono": false,
-                  "piece": "toned",
-                  "text": "Hold the call open: The tool blocks on a channel; your answer comes back as its result and the turn goes on.",
-                  "tone": "neutral"
+                  "piece": "num",
+                  "text": "1 of 3"
                 },
                 {
-                  "first_line": null,
-                  "lang": null,
-                  "piece": "code",
-                  "text": "let (tx, rx) = oneshot::channel();\nself.pending.insert(ctx.call_id, tx);\nselect! {\n    a = rx => Ok(a?),\n    _ = ctx.cancel => Err(Cancelled),\n}"
+                  "action": "note-open",
+                  "args": {},
+                  "kind": "ghost",
+                  "label": "Add a note",
+                  "piece": "button",
+                  "size": "small"
                 },
                 {
-                  "children": [
-                    {
-                      "piece": "num",
-                      "text": "1 of 3"
-                    },
-                    {
-                      "action": "note-open",
-                      "args": {},
-                      "kind": "ghost",
-                      "label": "Add a note",
-                      "piece": "button",
-                      "size": "small"
-                    },
-                    {
-                      "action": "decline",
-                      "args": {},
-                      "kind": "ghost",
-                      "label": "Decline",
-                      "piece": "button",
-                      "size": "small"
-                    },
-                    {
-                      "action": "heiko.cancel",
-                      "args": {},
-                      "kind": "ghost",
-                      "label": "Cancel the run",
-                      "piece": "button",
-                      "size": "small"
-                    },
-                    {
-                      "piece": "spacer"
-                    },
-                    {
-                      "action": "next",
-                      "args": {},
-                      "kind": "primary",
-                      "label": "Next",
-                      "piece": "button",
-                      "size": "small"
-                    }
-                  ],
-                  "piece": "row"
+                  "action": "decline",
+                  "args": {},
+                  "kind": "ghost",
+                  "label": "Decline",
+                  "piece": "button",
+                  "size": "small"
+                },
+                {
+                  "action": "heiko.cancel",
+                  "args": {},
+                  "kind": "ghost",
+                  "label": "Cancel the run",
+                  "piece": "button",
+                  "size": "small"
+                },
+                {
+                  "piece": "spacer"
+                },
+                {
+                  "action": "next",
+                  "args": {},
+                  "kind": "primary",
+                  "label": "Next",
+                  "piece": "button",
+                  "size": "small"
                 }
               ],
-              "piece": "ask",
-              "text": "How should the ask tool wait for your answer?"
+              "piece": "row"
             }
           ],
-          "focus": 1,
-          "id": "ask-panel",
-          "keys": [
-            "up",
-            "down",
-            "left",
-            "right",
-            "enter",
-            "space",
-            "n",
-            "1",
-            "2",
-            "3",
-            "4",
-            "5",
-            "6",
-            "7",
-            "8",
-            "9",
-            "escape"
-          ],
-          "piece": "keys",
-          "through": [
-            "escape"
-          ]
+          "piece": "card"
         },
         "subject": "",
         "waits": true

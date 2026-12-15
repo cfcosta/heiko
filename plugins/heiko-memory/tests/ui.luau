@@ -50,12 +50,12 @@ t.case("Memory page renders Wake view and All memories tabs, block inspection, a
 	-- Under `wake_lines = 8` for `T = 10`, Wake view compresses oldest entries into summary blocks!
 	t.equal(tonumber(tabs_piece.tabs[1].badge) <= 8, true)
 	t.equal(t.ui.has_text(tabs_piece.tabs[1], "Merged summary for #0-"), true, "Wake view displays summary block")
-	t.equal(#t.ui.find(tabs_piece.tabs[2], "note"), 10, "All memories lists all 10 entries")
+	t.equal(#t.ui.find(tabs_piece.tabs[2], "card"), 10, "All memories lists all 10 entries")
 
 	-- Search draft filters both tabs cleanly.
 	local filtered = run:page("notes", { project = "the-shop", drafts = { search = "checkout.rs" } })
 	local f_tabs = t.ui.find(filtered, "tabs")[1]
-	t.equal(#t.ui.find(f_tabs.tabs[2], "note"), 1)
+	t.equal(#t.ui.find(f_tabs.tabs[2], "card"), 1)
 
 	-- Opening entry #1 shows `Superseded by #3`; opening #0 shows Markdown detail & file pill.
 	local e1 = run:page("notes", { project = "the-shop", note = "1" })

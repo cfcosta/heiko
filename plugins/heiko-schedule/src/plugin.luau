@@ -39,7 +39,9 @@ local function refresh(model, env, woken)
 	local list = array({})
 	for _, one in ipairs(waiting(heiko.store, env.run.id)) do
 		if not (gone[one.name] and one.at <= heiko.now(env)) then
-			table.insert(list, one)
+			local item = table.clone(one)
+			item.due = local_time(one.at)
+			table.insert(list, item)
 		end
 	end
 	model.waiting = list
@@ -323,13 +325,14 @@ end
 -- One wake-up: its name, who made it, when it comes due, and the ways to
 -- move or cancel it; under them its note, dimmed; while the person moves
 -- it, the times to move it to.
-local function row(run, one, moving)
+local function row(one, moving)
 	local head = { ui.mono(one.name) }
 	if one.by == "you" then
 		table.insert(head, ui.toned("by you", "neutral"))
 	end
 	table.insert(head, ui.spacer())
-	table.insert(head, ui.due(run .. "-" .. one.name, one.at * 1000))
+	local due = one.due or (type(one.at) == "number" and string.sub(rfc3339.format(one.at), 1, 16) or "")
+	table.insert(head, ui.toned(due, "neutral", true))
 	local children = { ui.row(head), ui.toned(one.note, "neutral") }
 	if not moving then
 		table.insert(
@@ -580,7 +583,7 @@ return heiko.plugin({
 				if index > 1 or state.composing then
 					table.insert(rows, ui.rule())
 				end
-				table.insert(rows, row(env.run.id, one, state.rescheduling == one.name))
+				table.insert(rows, row(one, state.rescheduling == one.name))
 			end
 			view.inspector = ui.stack(rows)
 		elseif own then

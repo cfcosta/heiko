@@ -53,10 +53,13 @@
     "calls": {
       "call_docs": {
         "body": {
-          "action": "key",
           "children": [
             {
-              "answers": [
+              "piece": "text",
+              "text": "hooks.rs and plugins.md disagree on two hooks. Which should the reference follow?"
+            },
+            {
+              "children": [
                 {
                   "action": "choose",
                   "args": {
@@ -78,72 +81,45 @@
                   "size": "large"
                 }
               ],
+              "piece": "row"
+            },
+            {
+              "mono": false,
+              "piece": "toned",
+              "text": "hooks.rs: What the code does.",
+              "tone": "neutral"
+            },
+            {
               "children": [
                 {
-                  "mono": false,
-                  "piece": "toned",
-                  "text": "hooks.rs: What the code does.",
-                  "tone": "neutral"
+                  "action": "note-open",
+                  "args": {},
+                  "kind": "ghost",
+                  "label": "Add a note",
+                  "piece": "button",
+                  "size": "small"
                 },
                 {
-                  "children": [
-                    {
-                      "action": "note-open",
-                      "args": {},
-                      "kind": "ghost",
-                      "label": "Add a note",
-                      "piece": "button",
-                      "size": "small"
-                    },
-                    {
-                      "action": "decline",
-                      "args": {},
-                      "kind": "ghost",
-                      "label": "Decline",
-                      "piece": "button",
-                      "size": "small"
-                    },
-                    {
-                      "action": "heiko.cancel",
-                      "args": {},
-                      "kind": "ghost",
-                      "label": "Cancel the run",
-                      "piece": "button",
-                      "size": "small"
-                    }
-                  ],
-                  "piece": "row"
+                  "action": "decline",
+                  "args": {},
+                  "kind": "ghost",
+                  "label": "Decline",
+                  "piece": "button",
+                  "size": "small"
+                },
+                {
+                  "action": "heiko.cancel",
+                  "args": {},
+                  "kind": "ghost",
+                  "label": "Cancel the run",
+                  "piece": "button",
+                  "size": "small"
                 }
               ],
-              "piece": "ask",
-              "text": "hooks.rs and plugins.md disagree on two hooks. Which should the reference follow?"
+              "piece": "row"
             }
           ],
-          "focus": 1,
-          "id": "ask-panel",
-          "keys": [
-            "up",
-            "down",
-            "left",
-            "right",
-            "enter",
-            "space",
-            "n",
-            "1",
-            "2",
-            "3",
-            "4",
-            "5",
-            "6",
-            "7",
-            "8",
-            "9",
-            "escape"
-          ],
-          "piece": "keys",
-          "through": [
-            "escape"
-          ]
+          "piece": "card"
         },
         "subject": "",
         "waits": true

@@ -274,7 +274,7 @@ t.case("the inspector lists what waits, each with a way to cancel it", function(
 	local head = rows[2].children[1].children
 	t.equal(head[1], { piece = "mono", text = "recheck" })
 	t.equal(rows[2].children[2].text, "Did #412 merge?")
-	t.equal(head[3], { piece = "due", id = "r1-recheck", at = 1767610800000 })
+	t.equal(head[3], heiko.ui.toned("2026-01-05 14:00", "neutral", true))
 	local actions = rows[2].children[3].children
 	t.equal(actions[1].action, "reschedule_open")
 	t.equal(actions[2].action, "cancel")

@@ -15,6 +15,7 @@
       {
         "at": 1791813600,
         "by": "agent",
+        "due": "2026-10-12 14:00",
         "made": 1791806400,
         "name": "recheck-415",
         "note": "If #415 has its second approval, land it; if CI is red, read the failing job before touching anything.",
@@ -23,6 +24,7 @@
       {
         "at": 1791820800,
         "by": "you",
+        "due": "2026-10-12 16:00",
         "made": 1791806400,
         "name": "follow-up",
         "note": "If CI on #415 is still red, read the failing job and tell me what broke.",
@@ -31,6 +33,7 @@
       {
         "at": 1791900000,
         "by": "agent",
+        "due": "2026-10-13 14:00",
         "made": 1791806400,
         "name": "release-notes",
         "note": "Tomorrow's release: check the notes mention the plugins tree change from #412.",
@@ -73,9 +76,10 @@
                   "piece": "spacer"
                 },
                 {
-                  "at": 1791813600000,
-                  "id": "scheduled-review-recheck-415",
-                  "piece": "due"
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "2026-10-12 14:00",
+                  "tone": "neutral"
                 }
               ],
               "piece": "row"
@@ -135,9 +139,10 @@
                   "piece": "spacer"
                 },
                 {
-                  "at": 1791820800000,
-                  "id": "scheduled-review-follow-up",
-                  "piece": "due"
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "2026-10-12 16:00",
+                  "tone": "neutral"
                 }
               ],
               "piece": "row"
@@ -191,9 +196,10 @@
                   "piece": "spacer"
                 },
                 {
-                  "at": 1791900000000,
-                  "id": "scheduled-review-release-notes",
-                  "piece": "due"
+                  "mono": true,
+                  "piece": "toned",
+                  "text": "2026-10-13 14:00",
+                  "tone": "neutral"
                 }
               ],
               "piece": "row"

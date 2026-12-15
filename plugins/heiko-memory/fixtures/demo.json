@@ -36,49 +36,130 @@
                 {
                   "children": [
                     {
-                      "age": "2 days ago",
-                      "links": "1 file",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "src/search/bm25.rs",
-                      "title": "#2 · BM25 tokenizer indexes snake_case and CamelCase both whole and split into sub-tokens",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "2"
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#2 · BM25 tokenizer indexes snake_case and CamelCase both whole and split into sub-tokens",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "2"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 file",
+                              "tone": "neutral"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "2 days ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
                         },
-                        "plugin": null
-                      }
+                        {
+                          "mono": false,
+                          "piece": "toned",
+                          "text": "src/search/bm25.rs",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "card"
                     },
                     {
-                      "age": "3 days ago",
-                      "links": "1 file",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "src/ingest/pdf.rs",
-                      "title": "#1 · Run OCR only on PDF pages lacking an embedded text layer so born-digital PDFs stay fast",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "1"
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#1 · Run OCR only on PDF pages lacking an embedded text layer so born-digital PDFs stay fast",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "1"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 file",
+                              "tone": "neutral"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "3 days ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
                         },
-                        "plugin": null
-                      }
+                        {
+                          "mono": false,
+                          "piece": "toned",
+                          "text": "src/ingest/pdf.rs",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "card"
                     },
                     {
-                      "age": "4 days ago",
-                      "links": "1 file",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "ColBERT late-interaction scoring scales linearly with candidate count; capping at 50 keeps p99 latency under 25 ms.",
-                      "title": "#0 · BM25 recalls top 200 candidates and ColBERT reranks only the top 50",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "0"
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#0 · BM25 recalls top 200 candidates and ColBERT reranks only the top 50",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "0"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 file",
+                              "tone": "neutral"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "4 days ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
                         },
-                        "plugin": null
-                      }
+                        {
+                          "mono": false,
+                          "piece": "toned",
+                          "text": "ColBERT late-interaction scoring scales linearly with candidate count; capping at 50 keeps p99 latency under 25 ms.",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "card"
                     }
                   ],
                   "piece": "stack"
@@ -92,49 +173,130 @@
                 {
                   "children": [
                     {
-                      "age": "2 days ago",
-                      "links": "1 file",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "src/search/bm25.rs",
-                      "title": "#2 · BM25 tokenizer indexes snake_case and CamelCase both whole and split into sub-tokens",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "2"
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#2 · BM25 tokenizer indexes snake_case and CamelCase both whole and split into sub-tokens",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "2"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 file",
+                              "tone": "neutral"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "2 days ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
                         },
-                        "plugin": null
-                      }
+                        {
+                          "mono": false,
+                          "piece": "toned",
+                          "text": "src/search/bm25.rs",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "card"
                     },
                     {
-                      "age": "3 days ago",
-                      "links": "1 file",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "src/ingest/pdf.rs",
-                      "title": "#1 · Run OCR only on PDF pages lacking an embedded text layer so born-digital PDFs stay fast",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "1"
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#1 · Run OCR only on PDF pages lacking an embedded text layer so born-digital PDFs stay fast",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "1"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 file",
+                              "tone": "neutral"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "3 days ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
                         },
-                        "plugin": null
-                      }
+                        {
+                          "mono": false,
+                          "piece": "toned",
+                          "text": "src/ingest/pdf.rs",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "card"
                     },
                     {
-                      "age": "4 days ago",
-                      "links": "1 file",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "ColBERT late-interaction scoring scales linearly with candidate count; capping at 50 keeps p99 latency under 25 ms.",
-                      "title": "#0 · BM25 recalls top 200 candidates and ColBERT reranks only the top 50",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "0"
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#0 · BM25 recalls top 200 candidates and ColBERT reranks only the top 50",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "0"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 file",
+                              "tone": "neutral"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "4 days ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
                         },
-                        "plugin": null
-                      }
+                        {
+                          "mono": false,
+                          "piece": "toned",
+                          "text": "ColBERT late-interaction scoring scales linearly with candidate count; capping at 50 keeps p99 latency under 25 ms.",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "card"
                     }
                   ],
                   "piece": "stack"
@@ -174,79 +336,214 @@
                 {
                   "children": [
                     {
-                      "age": "2 days ago",
-                      "links": "1 file",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "429 indicates caller quota pressure while 503 indicates upstream load; retry policy handles both uniformly.",
-                      "title": "#7 · Both 429 rate-limit and 503 overload responses retry and honor retry-after hints",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "7"
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#7 · Both 429 rate-limit and 503 overload responses retry and honor retry-after hints",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "7"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 file",
+                              "tone": "neutral"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "2 days ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
                         },
-                        "plugin": null
-                      }
+                        {
+                          "mono": false,
+                          "piece": "toned",
+                          "text": "429 indicates caller quota pressure while 503 indicates upstream load; retry policy handles both uniformly.",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "card"
                     },
                     {
-                      "age": "4 days ago",
-                      "links": "1 file",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "Honors RFC 9110 §10.2.3 delays and HTTP-dates; unparseable headers fall back to exponential backoff.",
-                      "title": "#6 · Server retry-after headers override local backoff up to max_delay (seconds or HTTP-date)",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "6"
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#6 · Server retry-after headers override local backoff up to max_delay (seconds or HTTP-date)",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "6"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 file",
+                              "tone": "neutral"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "4 days ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
                         },
-                        "plugin": null
-                      }
+                        {
+                          "mono": false,
+                          "piece": "toned",
+                          "text": "Honors RFC 9110 §10.2.3 delays and HTTP-dates; unparseable headers fall back to exponential backoff.",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "card"
                     },
                     {
-                      "age": "5 days ago",
-                      "links": "1 file",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "Pool backpressure counts per socket so draining sockets never exceed upstream stream limits.",
-                      "title": "#5 · Each WebSocket connection caps concurrency at 16 in-flight lanes including draining sockets",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "5"
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#5 · Each WebSocket connection caps concurrency at 16 in-flight lanes including draining sockets",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "5"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 file",
+                              "tone": "neutral"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "5 days ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
                         },
-                        "plugin": null
-                      }
+                        {
+                          "mono": false,
+                          "piece": "toned",
+                          "text": "Pool backpressure counts per socket so draining sockets never exceed upstream stream limits.",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "card"
                     },
                     {
-                      "age": "7 days ago",
-                      "links": "1 file",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "Compaction or pruning edits the message prefix; the next request sends the full transcript and resumes deltas afterward.",
-                      "title": "#4 · Transcript rewrites break the delta chain once and force a single full resend",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "4"
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#4 · Transcript rewrites break the delta chain once and force a single full resend",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "4"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 file",
+                              "tone": "neutral"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "7 days ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
                         },
-                        "plugin": null
-                      }
+                        {
+                          "mono": false,
+                          "piece": "toned",
+                          "text": "Compaction or pruning edits the message prefix; the next request sends the full transcript and resumes deltas afterward.",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "card"
                     },
                     {
-                      "age": "1 day ago",
-                      "links": "4 memories",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "WS pool drains lanes before close with jittered deadlines, call_id|item_id continuations, and offline fake_openai tests",
-                      "title": "#0-3",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "0-3"
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#0-3",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "0-3"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "4 memories",
+                              "tone": "neutral"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 day ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
                         },
-                        "plugin": null
-                      }
+                        {
+                          "mono": false,
+                          "piece": "toned",
+                          "text": "WS pool drains lanes before close with jittered deadlines, call_id|item_id continuations, and offline fake_openai tests",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "card"
                     }
                   ],
                   "piece": "stack"
@@ -260,124 +557,340 @@
                 {
                   "children": [
                     {
-                      "age": "2 days ago",
-                      "links": "1 file",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "429 indicates caller quota pressure while 503 indicates upstream load; retry policy handles both uniformly.",
-                      "title": "#7 · Both 429 rate-limit and 503 overload responses retry and honor retry-after hints",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "7"
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#7 · Both 429 rate-limit and 503 overload responses retry and honor retry-after hints",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "7"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 file",
+                              "tone": "neutral"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "2 days ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
                         },
-                        "plugin": null
-                      }
+                        {
+                          "mono": false,
+                          "piece": "toned",
+                          "text": "429 indicates caller quota pressure while 503 indicates upstream load; retry policy handles both uniformly.",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "card"
                     },
                     {
-                      "age": "4 days ago",
-                      "links": "1 file",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "Honors RFC 9110 §10.2.3 delays and HTTP-dates; unparseable headers fall back to exponential backoff.",
-                      "title": "#6 · Server retry-after headers override local backoff up to max_delay (seconds or HTTP-date)",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "6"
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#6 · Server retry-after headers override local backoff up to max_delay (seconds or HTTP-date)",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "6"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 file",
+                              "tone": "neutral"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "4 days ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
                         },
-                        "plugin": null
-                      }
+                        {
+                          "mono": false,
+                          "piece": "toned",
+                          "text": "Honors RFC 9110 §10.2.3 delays and HTTP-dates; unparseable headers fall back to exponential backoff.",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "card"
                     },
                     {
-                      "age": "5 days ago",
-                      "links": "1 file",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "Pool backpressure counts per socket so draining sockets never exceed upstream stream limits.",
-                      "title": "#5 · Each WebSocket connection caps concurrency at 16 in-flight lanes including draining sockets",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "5"
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#5 · Each WebSocket connection caps concurrency at 16 in-flight lanes including draining sockets",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "5"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 file",
+                              "tone": "neutral"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "5 days ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
                         },
-                        "plugin": null
-                      }
+                        {
+                          "mono": false,
+                          "piece": "toned",
+                          "text": "Pool backpressure counts per socket so draining sockets never exceed upstream stream limits.",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "card"
                     },
                     {
-                      "age": "7 days ago",
-                      "links": "1 file",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "Compaction or pruning edits the message prefix; the next request sends the full transcript and resumes deltas afterward.",
-                      "title": "#4 · Transcript rewrites break the delta chain once and force a single full resend",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "4"
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#4 · Transcript rewrites break the delta chain once and force a single full resend",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "4"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 file",
+                              "tone": "neutral"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "7 days ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
                         },
-                        "plugin": null
-                      }
+                        {
+                          "mono": false,
+                          "piece": "toned",
+                          "text": "Compaction or pruning edits the message prefix; the next request sends the full transcript and resumes deltas afterward.",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "card"
                     },
                     {
-                      "age": "9 days ago",
-                      "links": "1 file",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "Connections opened in a burst expire staggered rather than draining simultaneously.",
-                      "title": "#3 · Open-time jitter spreads WebSocket rotation deadlines across concurrent lanes",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "3"
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#3 · Open-time jitter spreads WebSocket rotation deadlines across concurrent lanes",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "3"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 file",
+                              "tone": "neutral"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "9 days ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
                         },
-                        "plugin": null
-                      }
+                        {
+                          "mono": false,
+                          "piece": "toned",
+                          "text": "Connections opened in a burst expire staggered rather than draining simultaneously.",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "card"
                     },
                     {
-                      "age": "10 days ago",
-                      "links": "1 file",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "heiko-ai encodes both identifiers separated by | inside the tool call id.",
-                      "title": "#2 · Responses API continuation ids join call_id|item_id so tool results resume both halves",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "2"
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#2 · Responses API continuation ids join call_id|item_id so tool results resume both halves",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "2"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 file",
+                              "tone": "neutral"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "10 days ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
                         },
-                        "plugin": null
-                      }
+                        {
+                          "mono": false,
+                          "piece": "toned",
+                          "text": "heiko-ai encodes both identifiers separated by | inside the tool call id.",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "card"
                     },
                     {
-                      "age": "12 days ago",
-                      "links": "1 file",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "heiko-testing binds port 0 on localhost and speaks the Responses WebSocket protocol deterministically.",
-                      "title": "#1 · Tests use heiko-testing's local fake OpenAI WebSocket server and never hit the network",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "1"
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#1 · Tests use heiko-testing's local fake OpenAI WebSocket server and never hit the network",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "1"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 file",
+                              "tone": "neutral"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "12 days ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
                         },
-                        "plugin": null
-                      }
+                        {
+                          "mono": false,
+                          "piece": "toned",
+                          "text": "heiko-testing binds port 0 on localhost and speaks the Responses WebSocket protocol deterministically.",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "card"
                     },
                     {
-                      "age": "14 days ago",
-                      "links": "2 files",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "A connection past its deadline can still carry lanes with an active response stream.",
-                      "title": "#0 · Rotation must drain in-flight lanes before closing expired WebSocket connections",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "0"
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#0 · Rotation must drain in-flight lanes before closing expired WebSocket connections",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "0"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "2 files",
+                              "tone": "neutral"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "14 days ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
                         },
-                        "plugin": null
-                      }
+                        {
+                          "mono": false,
+                          "piece": "toned",
+                          "text": "A connection past its deadline can still carry lanes with an active response stream.",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "card"
                     }
                   ],
                   "piece": "stack"
@@ -540,28 +1053,36 @@
         {
           "children": [
             {
-              "piece": "change",
-              "title": "#0-1 · Drain in-flight WS lanes before closing expired sockets; tests use local fake_openai WS server offline",
-              "to": {
-                "page": "notes",
-                "params": {
-                  "note": "0-1"
-                },
-                "plugin": null
-              },
-              "trailing": []
+              "children": [
+                {
+                  "label": "#0-1 · Drain in-flight WS lanes before closing expired sockets; tests use local fake_openai WS server offline",
+                  "piece": "link",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "0-1"
+                    },
+                    "plugin": null
+                  }
+                }
+              ],
+              "piece": "row"
             },
             {
-              "piece": "change",
-              "title": "#2-3 · Continuation ids join call_id|item_id; open-time jitter staggers WS rotation deadlines",
-              "to": {
-                "page": "notes",
-                "params": {
-                  "note": "2-3"
-                },
-                "plugin": null
-              },
-              "trailing": []
+              "children": [
+                {
+                  "label": "#2-3 · Continuation ids join call_id|item_id; open-time jitter staggers WS rotation deadlines",
+                  "piece": "link",
+                  "to": {
+                    "page": "notes",
+                    "params": {
+                      "note": "2-3"
+                    },
+                    "plugin": null
+                  }
+                }
+              ],
+              "piece": "row"
             }
           ],
           "piece": "card"
@@ -577,64 +1098,172 @@
         {
           "children": [
             {
-              "age": "9 days ago",
-              "links": "1 file",
-              "piece": "note",
-              "pill": null,
-              "text": "Connections opened in a burst expire staggered rather than draining simultaneously.",
-              "title": "#3 · Open-time jitter spreads WebSocket rotation deadlines across concurrent lanes",
-              "to": {
-                "page": "notes",
-                "params": {
-                  "note": "3"
+              "children": [
+                {
+                  "children": [
+                    {
+                      "label": "#3 · Open-time jitter spreads WebSocket rotation deadlines across concurrent lanes",
+                      "piece": "link",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "3"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "piece": "spacer"
+                    },
+                    {
+                      "mono": false,
+                      "piece": "toned",
+                      "text": "1 file",
+                      "tone": "neutral"
+                    },
+                    {
+                      "mono": false,
+                      "piece": "toned",
+                      "text": "9 days ago",
+                      "tone": "neutral"
+                    }
+                  ],
+                  "piece": "row"
                 },
-                "plugin": null
-              }
+                {
+                  "mono": false,
+                  "piece": "toned",
+                  "text": "Connections opened in a burst expire staggered rather than draining simultaneously.",
+                  "tone": "neutral"
+                }
+              ],
+              "piece": "card"
             },
             {
-              "age": "10 days ago",
-              "links": "1 file",
-              "piece": "note",
-              "pill": null,
-              "text": "heiko-ai encodes both identifiers separated by | inside the tool call id.",
-              "title": "#2 · Responses API continuation ids join call_id|item_id so tool results resume both halves",
-              "to": {
-                "page": "notes",
-                "params": {
-                  "note": "2"
+              "children": [
+                {
+                  "children": [
+                    {
+                      "label": "#2 · Responses API continuation ids join call_id|item_id so tool results resume both halves",
+                      "piece": "link",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "2"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "piece": "spacer"
+                    },
+                    {
+                      "mono": false,
+                      "piece": "toned",
+                      "text": "1 file",
+                      "tone": "neutral"
+                    },
+                    {
+                      "mono": false,
+                      "piece": "toned",
+                      "text": "10 days ago",
+                      "tone": "neutral"
+                    }
+                  ],
+                  "piece": "row"
                 },
-                "plugin": null
-              }
+                {
+                  "mono": false,
+                  "piece": "toned",
+                  "text": "heiko-ai encodes both identifiers separated by | inside the tool call id.",
+                  "tone": "neutral"
+                }
+              ],
+              "piece": "card"
             },
             {
-              "age": "12 days ago",
-              "links": "1 file",
-              "piece": "note",
-              "pill": null,
-              "text": "heiko-testing binds port 0 on localhost and speaks the Responses WebSocket protocol deterministically.",
-              "title": "#1 · Tests use heiko-testing's local fake OpenAI WebSocket server and never hit the network",
-              "to": {
-                "page": "notes",
-                "params": {
-                  "note": "1"
+              "children": [
+                {
+                  "children": [
+                    {
+                      "label": "#1 · Tests use heiko-testing's local fake OpenAI WebSocket server and never hit the network",
+                      "piece": "link",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "1"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "piece": "spacer"
+                    },
+                    {
+                      "mono": false,
+                      "piece": "toned",
+                      "text": "1 file",
+                      "tone": "neutral"
+                    },
+                    {
+                      "mono": false,
+                      "piece": "toned",
+                      "text": "12 days ago",
+                      "tone": "neutral"
+                    }
+                  ],
+                  "piece": "row"
                 },
-                "plugin": null
-              }
+                {
+                  "mono": false,
+                  "piece": "toned",
+                  "text": "heiko-testing binds port 0 on localhost and speaks the Responses WebSocket protocol deterministically.",
+                  "tone": "neutral"
+                }
+              ],
+              "piece": "card"
             },
             {
-              "age": "14 days ago",
-              "links": "2 files",
-              "piece": "note",
-              "pill": null,
-              "text": "A connection past its deadline can still carry lanes with an active response stream.",
-              "title": "#0 · Rotation must drain in-flight lanes before closing expired WebSocket connections",
-              "to": {
-                "page": "notes",
-                "params": {
-                  "note": "0"
+              "children": [
+                {
+                  "children": [
+                    {
+                      "label": "#0 · Rotation must drain in-flight lanes before closing expired WebSocket connections",
+                      "piece": "link",
+                      "to": {
+                        "page": "notes",
+                        "params": {
+                          "note": "0"
+                        },
+                        "plugin": null
+                      }
+                    },
+                    {
+                      "piece": "spacer"
+                    },
+                    {
+                      "mono": false,
+                      "piece": "toned",
+                      "text": "2 files",
+                      "tone": "neutral"
+                    },
+                    {
+                      "mono": false,
+                      "piece": "toned",
+                      "text": "14 days ago",
+                      "tone": "neutral"
+                    }
+                  ],
+                  "piece": "row"
                 },
-                "plugin": null
-              }
+                {
+                  "mono": false,
+                  "piece": "toned",
+                  "text": "A connection past its deadline can still carry lanes with an active response stream.",
+                  "tone": "neutral"
+                }
+              ],
+              "piece": "card"
             }
           ],
           "piece": "stack"
@@ -669,19 +1298,46 @@
                 {
                   "children": [
                     {
-                      "age": "1 day ago",
-                      "links": "1 file",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "hosts/nas/backup.nix",
-                      "title": "#0 · Restic backups run from systemd backup.timer at 03:00 with Persistent=true so reboots catch up",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "0"
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#0 · Restic backups run from systemd backup.timer at 03:00 with Persistent=true so reboots catch up",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "0"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 file",
+                              "tone": "neutral"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 day ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
                         },
-                        "plugin": null
-                      }
+                        {
+                          "mono": false,
+                          "piece": "toned",
+                          "text": "hosts/nas/backup.nix",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "card"
                     }
                   ],
                   "piece": "stack"
@@ -695,19 +1351,46 @@
                 {
                   "children": [
                     {
-                      "age": "1 day ago",
-                      "links": "1 file",
-                      "piece": "note",
-                      "pill": null,
-                      "text": "hosts/nas/backup.nix",
-                      "title": "#0 · Restic backups run from systemd backup.timer at 03:00 with Persistent=true so reboots catch up",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "0"
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#0 · Restic backups run from systemd backup.timer at 03:00 with Persistent=true so reboots catch up",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "0"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 file",
+                              "tone": "neutral"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 day ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
                         },
-                        "plugin": null
-                      }
+                        {
+                          "mono": false,
+                          "piece": "toned",
+                          "text": "hosts/nas/backup.nix",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "card"
                     }
                   ],
                   "piece": "stack"
@@ -747,34 +1430,64 @@
                 {
                   "children": [
                     {
-                      "age": "3 days ago",
-                      "links": null,
-                      "piece": "note",
-                      "pill": null,
-                      "text": "",
-                      "title": "#1 · Keep commits small, logical, and verified green before landing",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "1"
-                        },
-                        "plugin": null
-                      }
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#1 · Keep commits small, logical, and verified green before landing",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "1"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "3 days ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
+                        }
+                      ],
+                      "piece": "card"
                     },
                     {
-                      "age": "6 days ago",
-                      "links": null,
-                      "piece": "note",
-                      "pill": null,
-                      "text": "",
-                      "title": "#0 · Lead with the result before backing detail; skip filler and prompt restatements",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "0"
-                        },
-                        "plugin": null
-                      }
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#0 · Lead with the result before backing detail; skip filler and prompt restatements",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "0"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "6 days ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
+                        }
+                      ],
+                      "piece": "card"
                     }
                   ],
                   "piece": "stack"
@@ -788,34 +1501,64 @@
                 {
                   "children": [
                     {
-                      "age": "3 days ago",
-                      "links": null,
-                      "piece": "note",
-                      "pill": null,
-                      "text": "",
-                      "title": "#1 · Keep commits small, logical, and verified green before landing",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "1"
-                        },
-                        "plugin": null
-                      }
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#1 · Keep commits small, logical, and verified green before landing",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "1"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "3 days ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
+                        }
+                      ],
+                      "piece": "card"
                     },
                     {
-                      "age": "6 days ago",
-                      "links": null,
-                      "piece": "note",
-                      "pill": null,
-                      "text": "",
-                      "title": "#0 · Lead with the result before backing detail; skip filler and prompt restatements",
-                      "to": {
-                        "page": "notes",
-                        "params": {
-                          "note": "0"
-                        },
-                        "plugin": null
-                      }
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#0 · Lead with the result before backing detail; skip filler and prompt restatements",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "0"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "6 days ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
+                        }
+                      ],
+                      "piece": "card"
                     }
                   ],
                   "piece": "stack"

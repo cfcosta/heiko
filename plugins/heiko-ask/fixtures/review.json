@@ -111,10 +111,13 @@
     "calls": {
       "call_ask": {
         "body": {
-          "action": "key",
           "children": [
             {
-              "answers": [
+              "piece": "text",
+              "text": "Send these answers?"
+            },
+            {
+              "children": [
                 {
                   "action": "send",
                   "args": {},
@@ -124,152 +127,125 @@
                   "size": "large"
                 }
               ],
+              "piece": "row"
+            },
+            {
+              "head": [],
+              "piece": "table",
+              "rows": [
+                [
+                  {
+                    "mono": false,
+                    "piece": "toned",
+                    "text": "Waiting",
+                    "tone": "neutral"
+                  },
+                  {
+                    "piece": "text",
+                    "text": "Hold the call open (Recommended)"
+                  },
+                  {
+                    "action": "go",
+                    "args": {
+                      "to": 0
+                    },
+                    "kind": "ghost",
+                    "label": "Edit",
+                    "piece": "button",
+                    "size": "small"
+                  }
+                ],
+                [
+                  {
+                    "mono": false,
+                    "piece": "toned",
+                    "text": "Surfaces",
+                    "tone": "neutral"
+                  },
+                  {
+                    "piece": "text",
+                    "text": "Run list badge, Parent run"
+                  },
+                  {
+                    "action": "go",
+                    "args": {
+                      "to": 1
+                    },
+                    "kind": "ghost",
+                    "label": "Edit",
+                    "piece": "button",
+                    "size": "small"
+                  }
+                ],
+                [
+                  {
+                    "mono": false,
+                    "piece": "toned",
+                    "text": "Timeout",
+                    "tone": "neutral"
+                  },
+                  {
+                    "piece": "text",
+                    "text": "Never"
+                  },
+                  {
+                    "action": "go",
+                    "args": {
+                      "to": 2
+                    },
+                    "kind": "ghost",
+                    "label": "Edit",
+                    "piece": "button",
+                    "size": "small"
+                  }
+                ]
+              ],
+              "widths": [
+                1,
+                4,
+                1
+              ]
+            },
+            {
               "children": [
                 {
-                  "head": [],
-                  "piece": "table",
-                  "rows": [
-                    [
-                      {
-                        "mono": false,
-                        "piece": "toned",
-                        "text": "Waiting",
-                        "tone": "neutral"
-                      },
-                      {
-                        "piece": "text",
-                        "text": "Hold the call open (Recommended)"
-                      },
-                      {
-                        "action": "go",
-                        "args": {
-                          "to": 0
-                        },
-                        "kind": "ghost",
-                        "label": "Edit",
-                        "piece": "button",
-                        "size": "small"
-                      }
-                    ],
-                    [
-                      {
-                        "mono": false,
-                        "piece": "toned",
-                        "text": "Surfaces",
-                        "tone": "neutral"
-                      },
-                      {
-                        "piece": "text",
-                        "text": "Run list badge, Parent run"
-                      },
-                      {
-                        "action": "go",
-                        "args": {
-                          "to": 1
-                        },
-                        "kind": "ghost",
-                        "label": "Edit",
-                        "piece": "button",
-                        "size": "small"
-                      }
-                    ],
-                    [
-                      {
-                        "mono": false,
-                        "piece": "toned",
-                        "text": "Timeout",
-                        "tone": "neutral"
-                      },
-                      {
-                        "piece": "text",
-                        "text": "Never"
-                      },
-                      {
-                        "action": "go",
-                        "args": {
-                          "to": 2
-                        },
-                        "kind": "ghost",
-                        "label": "Edit",
-                        "piece": "button",
-                        "size": "small"
-                      }
-                    ]
-                  ],
-                  "widths": [
-                    1,
-                    4,
-                    1
-                  ]
+                  "piece": "num",
+                  "text": "3 of 3 answered"
                 },
                 {
-                  "children": [
-                    {
-                      "piece": "num",
-                      "text": "3 of 3 answered"
-                    },
-                    {
-                      "action": "decline",
-                      "args": {},
-                      "kind": "ghost",
-                      "label": "Decline",
-                      "piece": "button",
-                      "size": "small"
-                    },
-                    {
-                      "action": "heiko.cancel",
-                      "args": {},
-                      "kind": "ghost",
-                      "label": "Cancel the run",
-                      "piece": "button",
-                      "size": "small"
-                    },
-                    {
-                      "piece": "spacer"
-                    },
-                    {
-                      "action": "go",
-                      "args": {
-                        "to": 2
-                      },
-                      "kind": "plain",
-                      "label": "Back",
-                      "piece": "button",
-                      "size": "small"
-                    }
-                  ],
-                  "piece": "row"
+                  "action": "decline",
+                  "args": {},
+                  "kind": "ghost",
+                  "label": "Decline",
+                  "piece": "button",
+                  "size": "small"
+                },
+                {
+                  "action": "heiko.cancel",
+                  "args": {},
+                  "kind": "ghost",
+                  "label": "Cancel the run",
+                  "piece": "button",
+                  "size": "small"
+                },
+                {
+                  "piece": "spacer"
+                },
+                {
+                  "action": "go",
+                  "args": {
+                    "to": 2
+                  },
+                  "kind": "plain",
+                  "label": "Back",
+                  "piece": "button",
+                  "size": "small"
                 }
               ],
-              "piece": "ask",
-              "text": "Send these answers?"
+              "piece": "row"
             }
           ],
-          "focus": 2,
-          "id": "ask-panel",
-          "keys": [
-            "up",
-            "down",
-            "left",
-            "right",
-            "enter",
-            "space",
-            "n",
-            "1",
-            "2",
-            "3",
-            "4",
-            "5",
-            "6",
-            "7",
-            "8",
-            "9",
-            "escape"
-          ],
-          "piece": "keys",
-          "through": [
-            "escape"
-          ]
+          "piece": "card"
         },
         "subject": "",
         "waits": true
