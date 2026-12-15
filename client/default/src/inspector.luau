@@ -210,8 +210,24 @@ local function render_panel(
 	end
 
 	local header_row = ui.style(ui.row(header_controls), { justify = "between", align = "center", spacing = "small" })
+	local registered_tabs = registry.inspector_tabs(window)
+	local merged_tabs: { { id: string, title: string } } = {}
+	local seen_tabs: { [string]: boolean } = { details = true }
+	for _, tab in insp.tabs do
+		if not seen_tabs[tab.id] then
+			seen_tabs[tab.id] = true
+			table.insert(merged_tabs, { id = tab.id, title = tab.title })
+		end
+	end
+	for _, tab in registered_tabs do
+		if not seen_tabs[tab.id] then
+			seen_tabs[tab.id] = true
+			table.insert(merged_tabs, { id = tab.id, title = tab.title })
+		end
+	end
+
 	local header: heiko.Piece
-	if #insp.tabs > 0 then
+	if #merged_tabs > 0 then
 		local tab_buttons: { heiko.Piece } = {
 			ui.style(
 				ui.button(
@@ -222,7 +238,7 @@ local function render_panel(
 				{ selected = insp.selected == "details", accessible_name = "Details", variant = "tab" }
 			),
 		}
-		for _, tab in insp.tabs do
+		for _, tab in merged_tabs do
 			table.insert(
 				tab_buttons,
 				ui.style(
@@ -271,16 +287,13 @@ local function render_panel(
 		}
 		body = ui.virtual_list(source, window.virtual_lists[DETAILS_LIST_KEY])
 		local slot_ctx = { navigation = nav, children = children }
-		for _, item in registry.slot_items("inspector.details", window) do
-			local header_piece = item.render(window, slot_ctx)
-			if header_piece ~= nil then
-				body = ui.with_header(header_piece, body)
-			end
+		for _, header_piece in registry.slot("inspector.details", window, slot_ctx) do
+			body = ui.with_header(header_piece, body)
 		end
 	else
 		local tab_piece: heiko.Piece? = nil
 		local slot_ctx = { navigation = nav, children = children }
-		for _, tab in registry.inspector_tabs(window) do
+		for _, tab in registered_tabs do
 			if tab.id == insp.selected then
 				tab_piece = tab.render(window, slot_ctx)
 				break

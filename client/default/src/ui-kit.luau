@@ -47,6 +47,56 @@ export type VirtualListOptions<T> = {
 	render_row: (T, number) -> heiko.VirtualRow?,
 }
 
+export type CardOptions = {
+	spacing: Spacing?,
+	surface: Surface?,
+	align: Align?,
+	max_width: number?,
+	grow: boolean?,
+}
+
+export type TableOptions = {
+	spacing: Spacing?,
+	row_spacing: Spacing?,
+	empty: string?,
+	surface: Surface?,
+}
+
+export type SectionOptions = {
+	subtitle: (string | heiko.Piece)?,
+	actions: { heiko.Piece }?,
+	spacing: Spacing?,
+	surface: Surface?,
+}
+
+export type TabItem = {
+	id: string,
+	label: string,
+	badge: string?,
+	disabled: boolean?,
+	key: string?,
+}
+
+export type BarsOptions = {
+	ticks: number?,
+	value: string?,
+	tone: Tone?,
+	text: ("caption" | "body" | "mono")?,
+}
+
+export type ChoiceOption = {
+	id: string,
+	label: string,
+	disabled: boolean?,
+}
+
+export type FieldOptions = {
+	key: string?,
+	hint: string?,
+	error: string?,
+	input: heiko.Piece?,
+}
+
 local function non_empty(value: any): string?
 	if type(value) == "string" and #value > 0 then
 		return value
@@ -155,11 +205,29 @@ local function between(items: { heiko.Piece }, spacing: Spacing?, align: Align?)
 	return ui.style(ui.row(items), style)
 end
 
-local function card(items: { heiko.Piece }, spacing: Spacing?): heiko.Piece
-	if spacing ~= nil then
-		return ui.style(ui.stack(items), { surface = "card", spacing = spacing })
+local function card(items: { heiko.Piece }, opts: (Spacing | CardOptions)?): heiko.Piece
+	local style: heiko.Style = { surface = "card" }
+	if type(opts) == "string" then
+		style.spacing = opts :: Spacing
+	elseif type(opts) == "table" then
+		local card_opts = opts :: CardOptions
+		if card_opts.surface ~= nil then
+			style.surface = card_opts.surface
+		end
+		if card_opts.spacing ~= nil then
+			style.spacing = card_opts.spacing
+		end
+		if card_opts.align ~= nil then
+			style.align = card_opts.align
+		end
+		if card_opts.max_width ~= nil then
+			style.max_width = card_opts.max_width
+		end
+		if card_opts.grow ~= nil then
+			style.grow = card_opts.grow
+		end
 	end
-	return ui.style(ui.stack(items), { surface = "card" })
+	return ui.style(ui.stack(items), style)
 end
 
 local function button(label: string, action: heiko.Action, key: string?, variant: ButtonVariant?): heiko.Piece
@@ -287,6 +355,217 @@ local function virtual_list<T>(opts: VirtualListOptions<T>): heiko.Piece
 	return ui.virtual_list(source, opts.viewport)
 end
 
+local function header(title_text: string, subtitle: (string | heiko.Piece)?, actions: { heiko.Piece }?): heiko.Piece
+	local subtitle_piece: heiko.Piece? = nil
+	if type(subtitle) == "string" then
+		local sub = non_empty(subtitle)
+		if sub ~= nil then
+			subtitle_piece = caption(sub)
+		end
+	elseif subtitle ~= nil then
+		subtitle_piece = subtitle :: heiko.Piece
+	end
+	return page_header({
+		title = title_text,
+		subtitle = subtitle_piece,
+		actions = actions,
+	})
+end
+
+local function empty(title_text: string, detail: string?): heiko.Piece
+	local detail_text = non_empty(detail)
+	if detail_text ~= nil then
+		return stack({
+			body(title_text),
+			caption(detail_text),
+		}, "small")
+	end
+	return caption(title_text)
+end
+
+local function table_view(
+	headers: { string },
+	rows: { { string | heiko.Piece } },
+	opts: TableOptions?
+): heiko.Piece
+	local cell_spacing: Spacing = if opts ~= nil and opts.spacing ~= nil then opts.spacing else "normal"
+	local row_spacing: Spacing = if opts ~= nil and opts.row_spacing ~= nil then opts.row_spacing else "small"
+	local lines: { heiko.Piece } = {}
+
+	if #headers > 0 then
+		local head_cells: { heiko.Piece } = {}
+		for _, label in headers do
+			table.insert(head_cells, ui.style(ui.text(label), { text = "caption", grow = true }))
+		end
+		table.insert(
+			lines,
+			ui.style(ui.row(head_cells), { surface = "table_head", spacing = cell_spacing, align = "center" })
+		)
+	end
+
+	if #rows == 0 then
+		local empty_msg = if opts ~= nil then non_empty(opts.empty) else nil
+		if empty_msg ~= nil then
+			table.insert(lines, caption(empty_msg))
+		end
+	else
+		for _, row_cells in rows do
+			local rendered_cells: { heiko.Piece } = {}
+			for _, cell in row_cells do
+				if type(cell) == "string" then
+					table.insert(rendered_cells, ui.style(ui.text(cell), { text = "body", grow = true }))
+				else
+					table.insert(rendered_cells, ui.style(ui.row({ cell :: heiko.Piece }), { grow = true }))
+				end
+			end
+			table.insert(lines, ui.style(ui.row(rendered_cells), { spacing = cell_spacing, align = "center" }))
+		end
+	end
+
+	local style: heiko.Style = { spacing = row_spacing }
+	if opts ~= nil and opts.surface ~= nil then
+		style.surface = opts.surface
+	end
+	return ui.style(ui.stack(lines), style)
+end
+
+local function section(title_text: string, children: { heiko.Piece }, opts: SectionOptions?): heiko.Piece
+	local items: { heiko.Piece } = {}
+	local actions = if opts ~= nil then opts.actions else nil
+	local heading_piece = title(title_text)
+	if actions ~= nil and #actions > 0 then
+		local actions_piece = if #actions == 1 then actions[1] else action_row(actions)
+		table.insert(items, between({ heading_piece, actions_piece }, "normal", "center"))
+	else
+		table.insert(items, heading_piece)
+	end
+	if opts ~= nil and opts.subtitle ~= nil then
+		if type(opts.subtitle) == "string" then
+			local sub = non_empty(opts.subtitle)
+			if sub ~= nil then
+				table.insert(items, caption(sub))
+			end
+		else
+			table.insert(items, opts.subtitle :: heiko.Piece)
+		end
+	end
+	for _, child in children do
+		table.insert(items, child)
+	end
+	local style: heiko.Style = {
+		spacing = if opts ~= nil and opts.spacing ~= nil then opts.spacing else "small",
+	}
+	if opts ~= nil and opts.surface ~= nil then
+		style.surface = opts.surface
+	end
+	return ui.style(ui.stack(items), style)
+end
+
+local function tabs(items: { TabItem }, active_id: string, on_select: (string) -> heiko.Action): heiko.Piece
+	local buttons: { heiko.Piece } = {}
+	for _, item in items do
+		local style: heiko.Style = {
+			variant = "tab",
+			selected = item.id == active_id,
+			accessible_name = item.label,
+		}
+		local badge_text = non_empty(item.badge)
+		if badge_text ~= nil then
+			style.badge = badge_text
+		end
+		if item.disabled == true then
+			style.disabled = true
+		end
+		table.insert(buttons, ui.style(ui.button(item.label, on_select(item.id), item.key or ("tab-" .. item.id)), style))
+	end
+	return ui.style(ui.row(buttons), { spacing = "small", align = "center" })
+end
+
+local function bars(label: string, fraction: number, opts: BarsOptions?): heiko.Piece
+	local ticks = if opts ~= nil and type(opts.ticks) == "number" then math.max(1, math.floor(opts.ticks)) else 20
+	local clamped = math.clamp(fraction, 0, 1)
+	local filled = math.clamp(math.floor(clamped * ticks + 0.5), 0, ticks)
+	local meter_value = tostring(filled) .. "/" .. tostring(ticks)
+	local value_text = if opts ~= nil then non_empty(opts.value) else nil
+	local display = if value_text ~= nil then label .. "  " .. value_text else label
+	local style: heiko.Style = {
+		text = if opts ~= nil and opts.text ~= nil then opts.text else "caption",
+		meter = meter_value,
+	}
+	if opts ~= nil and opts.tone ~= nil then
+		style.tone = opts.tone
+	end
+	return ui.style(ui.text(display), style)
+end
+
+local function toggle(label: string, checked: boolean, on_toggle: heiko.Action, key: string?): heiko.Piece
+	return ui.style(ui.button(label, on_toggle, key), {
+		variant = "check",
+		selected = checked,
+		accessible_name = label,
+	})
+end
+
+local function choice(
+	label: string?,
+	options: { ChoiceOption | string },
+	selected: string,
+	on_select: (string) -> heiko.Action,
+	key: string?
+): heiko.Piece
+	local prefix = non_empty(key) or "choice"
+	local buttons: { heiko.Piece } = {}
+	for _, raw in options do
+		local opt_id: string
+		local opt_label: string
+		local opt_disabled = false
+		if type(raw) == "string" then
+			opt_id = raw
+			opt_label = raw
+		else
+			local opt = raw :: ChoiceOption
+			opt_id = opt.id
+			opt_label = opt.label
+			opt_disabled = opt.disabled == true
+		end
+		local style: heiko.Style = {
+			variant = "segment",
+			selected = opt_id == selected,
+			accessible_name = opt_label,
+		}
+		if opt_disabled then
+			style.disabled = true
+		end
+		table.insert(buttons, ui.style(ui.button(opt_label, on_select(opt_id), prefix .. "-" .. opt_id), style))
+	end
+	local segmented = ui.style(ui.row(buttons), { surface = "segmented", spacing = "none", align = "center" })
+	local label_text = non_empty(label)
+	if label_text ~= nil then
+		return stack({ caption(label_text), segmented }, "small")
+	end
+	return segmented
+end
+
+local function field(label: string, field_name: string, opts: FieldOptions?): heiko.Piece
+	local input_key = if opts ~= nil and non_empty(opts.key) ~= nil then opts.key :: string else field_name
+	local input_piece = if opts ~= nil and opts.input ~= nil
+		then opts.input
+		else ui.input(input_key, label, field_name)
+	local hint_text = if opts ~= nil then non_empty(opts.hint) else nil
+	local err_piece = if opts ~= nil then error_banner(opts.error) else nil
+	if hint_text == nil and err_piece == nil then
+		return input_piece
+	end
+	local items: { heiko.Piece } = { input_piece }
+	if hint_text ~= nil then
+		table.insert(items, caption(hint_text))
+	end
+	if err_piece ~= nil then
+		table.insert(items, err_piece)
+	end
+	return stack(items, "small")
+end
+
 return table.freeze({
 	non_empty = non_empty,
 	truncate = truncate,
@@ -307,5 +586,14 @@ return table.freeze({
 	chunk_rows = chunk_rows,
 	confirm_row = confirm_row,
 	page_header = page_header,
+	header = header,
+	empty = empty,
+	table = table_view,
+	section = section,
+	tabs = tabs,
+	bars = bars,
+	toggle = toggle,
+	choice = choice,
+	field = field,
 	virtual_list = virtual_list,
 })

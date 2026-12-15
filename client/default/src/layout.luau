@@ -75,6 +75,63 @@ local function render_matching_route(
 	return nil
 end
 
+local function render_plugin_route(
+	window: heiko.Window,
+	state: any,
+	ctx: { navigation: heiko.Navigation, children: heiko.RootChildren }
+): heiko.Piece?
+	local nav_route: any = if window.navigation ~= nil then window.navigation.route else nil
+	if type(nav_route) == "table" and nav_route.route == "plugin" and type(nav_route.address) == "table" then
+		local addr = nav_route.address
+		if type(addr.package) == "string" and type(addr.page) == "string" then
+			local namespaced = registry.route(addr.package .. "/" .. addr.page, window)
+			if namespaced ~= nil then
+				local piece = namespaced.render(window, ctx)
+				if piece ~= nil then
+					return piece
+				end
+			end
+			local bare = registry.route(addr.page, window)
+			if bare ~= nil then
+				local piece = bare.render(window, ctx)
+				if piece ~= nil then
+					return piece
+				end
+			end
+		end
+	end
+	if state ~= nil and type(state.route) == "string" then
+		local entry = registry.route(state.route, window)
+		if entry ~= nil then
+			local piece = entry.render(window, ctx)
+			if piece ~= nil then
+				return piece
+			end
+		end
+	end
+	return nil
+end
+
+local function apply_window_slots(
+	content: heiko.Piece,
+	window: heiko.Window,
+	ctx: { navigation: heiko.Navigation, children: heiko.RootChildren }
+): heiko.Piece
+	local headers = registry.slot("window.header", window, ctx)
+	if #headers == 1 then
+		content = heiko.ui.with_header(headers[1], content)
+	elseif #headers > 1 then
+		content = heiko.ui.with_header(heiko.ui.style(heiko.ui.stack(headers), { spacing = "small" }), content)
+	end
+	local footers = registry.slot("window.footer", window, ctx)
+	if #footers == 1 then
+		content = heiko.ui.with_footer(content, footers[1])
+	elseif #footers > 1 then
+		content = heiko.ui.with_footer(content, heiko.ui.style(heiko.ui.stack(footers), { spacing = "small" }))
+	end
+	return content
+end
+
 local layout = {}
 
 local function main(window: heiko.Window, navigation: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
@@ -96,7 +153,7 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 		return after_work
 	end
 	if state and state.settings then
-		return require("settings").render(window, children)
+		return require("settings").render(window, children, navigation)
 	end
 	if state and state.new_run then
 		return require("new-run").render(state.new_run, window, navigation, children)
@@ -121,6 +178,10 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 		end
 		return run_view
 	end
+	local plugin_route = render_plugin_route(window, state, ctx)
+	if plugin_route ~= nil then
+		return plugin_route
+	end
 	return { piece = "stack", key = "heiko-window", children = {} }
 end
 
@@ -136,7 +197,11 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body
 	if state and state.setup then
 		return require("setup").render(window, state.setup, navigation, children)
 	end
-	local content = main(window, navigation, children)
+	local content = apply_window_slots(
+		main(window, navigation, children),
+		window,
+		{ navigation = navigation, children = children }
+	)
 	local name_field = children["native/project-create-name"]
 	local picker: heiko.Piece? = nil
 	local overlays: { heiko.Overlay } = {}

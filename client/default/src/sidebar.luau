@@ -116,6 +116,47 @@ local function rows(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, bi
 	return list
 end
 
+local function nav_item_route(item: registry.NavItemEntry): (string, string)
+	local pkg, page = string.match(item.route, "^([^/]+)/(.+)$")
+	if pkg ~= nil and page ~= nil then
+		return pkg, page
+	end
+	return item.plugin or "default", item.route
+end
+
+local function nav_item_selected(item: registry.NavItemEntry, window: heiko.Window, pkg: string, page: string): boolean
+	local nav_route: any = if window.navigation ~= nil then window.navigation.route else nil
+	if type(nav_route) == "table" and nav_route.route == "plugin" and type(nav_route.address) == "table" then
+		local addr = nav_route.address
+		if addr.package == pkg and addr.page == page then
+			return true
+		end
+		if addr.page == item.route or (type(addr.package) == "string" and type(addr.page) == "string" and (addr.package .. "/" .. addr.page) == item.route) then
+			return true
+		end
+	end
+	local state: any = (window :: any).state
+	if type(state) == "table" and type(state.route) == "string" and state.route == item.route then
+		return true
+	end
+	return false
+end
+
+local function nav_item_piece(item: registry.NavItemEntry, window: heiko.Window, navigation: heiko.Navigation): heiko.Piece
+	local pkg, page = nav_item_route(item)
+	local style: heiko.Style = {
+		selected = nav_item_selected(item, window, pkg, page),
+	}
+	if item.icon ~= nil then
+		style.icon = item.icon
+	end
+	local action = navigation.go({
+		route = "plugin",
+		address = { package = pkg, page = page, params = {} },
+	})
+	return ui.style(ui.row({ ui.style(ui.button(item.label, action, "nav-" .. item.id), style) }), { spacing = "small" })
+end
+
 local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, navigation: heiko.Navigation, children: heiko.RootChildren, picker: heiko.Piece?, window: heiko.Window?): heiko.Piece
 	local bind = sidebar_dispatch(false)
 	local pieces: {heiko.Piece} = {}
@@ -129,12 +170,12 @@ local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, 
 	end
 	table.insert(pieces, virtual_rows(sidebar, viewport, bind, "desktop-sidebar"))
 	if window ~= nil then
+		for _, item in registry.nav_items(window) do
+			table.insert(pieces, nav_item_piece(item, window, navigation))
+		end
 		local slot_ctx = { sidebar = sidebar, navigation = navigation, children = children }
-		for _, item in registry.slot_items("sidebar.entries", window) do
-			local entry = item.render(window, slot_ctx)
-			if entry ~= nil then
-				table.insert(pieces, entry)
-			end
+		for _, entry in registry.slot("sidebar.entries", window, slot_ctx) do
+			table.insert(pieces, entry)
 		end
 	end
 	local main_sidebar = ui.style(ui.stack(pieces), {spacing = "none"})

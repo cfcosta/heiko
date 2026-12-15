@@ -266,6 +266,20 @@ local function route(id: string, window: any?): RouteEntry?
 	return entry
 end
 
+local function list_routes(window: any?): { RouteEntry }
+	local enabled = extract_enabled_plugins(window)
+	local items: { RouteEntry } = {}
+	for _, entry in routes do
+		if is_plugin_enabled(entry.plugin, enabled) then
+			table.insert(items, entry)
+		end
+	end
+	table.sort(items, function(a: RouteEntry, b: RouteEntry): boolean
+		return a.id < b.id
+	end)
+	return items
+end
+
 local function nav_items(window: any?): { NavItemEntry }
 	local enabled = extract_enabled_plugins(window)
 	local items: { NavItemEntry } = {}
@@ -324,6 +338,17 @@ local function slot_items(slot_name: string, window: any?): { SlotItemEntry }
 	return items
 end
 
+local function slot(slot_name: string, window: any?, ctx: any?): { heiko.Piece }
+	local pieces: { heiko.Piece } = {}
+	for _, item in slot_items(slot_name, window) do
+		local rendered = item.render(window :: any, ctx)
+		if rendered ~= nil then
+			table.insert(pieces, rendered)
+		end
+	end
+	return pieces
+end
+
 local function unregister_plugin(plugin_id: string)
 	local target = non_empty_string(plugin_id)
 	if target == nil then
@@ -380,10 +405,12 @@ return {
 	register_settings_section = register_settings_section,
 	register_slot = register_slot,
 	route = route,
+	routes = list_routes,
 	nav_items = nav_items,
 	inspector_tabs = inspector_tabs,
 	settings_sections = settings_sections,
 	slot_items = slot_items,
+	slot = slot,
 	unregister_plugin = unregister_plugin,
 	reset = reset,
 }

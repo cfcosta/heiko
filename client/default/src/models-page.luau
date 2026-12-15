@@ -65,11 +65,11 @@ local function render(models_arg: heiko.ModelsPage, window: heiko.Window, nav: h
 	})
 	local account_pieces: { heiko.Piece } = {}
 	local slot_ctx = { navigation = nav, children = children }
-	for _, item in registry.slot_items("models.accounts", window) do
-		local piece = item.render(window, slot_ctx)
-		if piece ~= nil then
-			table.insert(account_pieces, kit.card({ piece }))
-		end
+	for _, piece in registry.slot("models.accounts", window, slot_ctx) do
+		table.insert(account_pieces, kit.card({ piece }))
+	end
+	for _, piece in registry.slot("models.providers", window, slot_ctx) do
+		table.insert(account_pieces, kit.card({ piece }))
 	end
 	if models.has_accounts then
 		local native_accounts = children["native/model-accounts"]

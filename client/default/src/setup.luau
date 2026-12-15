@@ -83,6 +83,15 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 			break
 		end
 	end
+	if provider_body == nil then
+		for _, item in registry.slot_items("setup.providers", window) do
+			local piece = item.render(window, slot_ctx)
+			if piece ~= nil then
+				provider_body = piece
+				break
+			end
+		end
+	end
 	local slot = non_empty(setup_view.slot)
 	if provider_body == nil and slot then
 		provider_body = children[slot]
