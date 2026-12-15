@@ -52,6 +52,19 @@ use statig::{
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 
+mod intercom;
+
+pub use intercom::{
+    INTERCOM,
+    Intercom,
+    IntercomMessage,
+    IntercomTool,
+    MAX_INTERCOM_MESSAGE_BYTES,
+    MAX_INTERCOM_MESSAGES,
+    Recipient,
+    RefusingIntercom,
+};
+
 /// What a call asks of its sub-agent's model. `None` keeps the
 /// caller's.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -127,6 +140,8 @@ pub struct SubAgents(Arc<Inner>);
 
 struct Inner {
     children: Mutex<Vec<Child>>,
+    /// Parent-scoped intercom bus shared by sibling sub-agents.
+    intercom: Intercom,
     /// Bumped whenever a sub-agent ends, for [`SubAgents::ended`].
     changed: watch::Sender<u64>,
     /// Slots for the sub-agents running at once.
@@ -138,11 +153,20 @@ struct Inner {
 
 /// One sub-agent, from its spawn until someone takes its ending.
 struct Child {
+    parent: RunId,
     run: RunId,
     title: Option<String>,
     task: String,
     control: RunControl,
     life: StateMachine<Life>,
+}
+
+/// Snapshot of a sibling sub-agent for [`IntercomTool`] `list`.
+pub(crate) struct SiblingInfo {
+    pub(crate) run: RunId,
+    pub(crate) title: Option<String>,
+    pub(crate) task: String,
+    pub(crate) status: &'static str,
 }
 
 /// Where a sub-agent is in its life: reading, ending, its work being
@@ -289,6 +313,22 @@ impl State {
             | Self::Checking { .. } => None,
         }
     }
+
+    fn status_label(&self) -> &'static str {
+        match self {
+            Self::Reading { .. } => "running",
+            Self::Ending { .. } | Self::Checking { .. } => "ending",
+            Self::Ended { ending, .. } | Self::Taken { ending, .. } => {
+                match ending {
+                    Ending::Done { .. } => "done",
+                    Ending::Kept { .. } => "kept",
+                    Ending::Failed { .. } => "failed",
+                    Ending::Stopped => "stopped",
+                    Ending::Retained { .. } => "retained",
+                }
+            }
+        }
+    }
 }
 
 impl Default for SubAgents {
@@ -339,11 +379,53 @@ impl SubAgents {
     ) -> Self {
         Self(Arc::new(Inner {
             children: Mutex::default(),
+            intercom: Intercom::new(),
             changed: watch::Sender::new(0),
             slots: Arc::new(Semaphore::new(max_running.max(1))),
             events,
             on_end,
         }))
+    }
+
+    /// Parent-scoped intercom bus shared by sibling sub-agents.
+    pub fn intercom(&self) -> Intercom {
+        self.0.intercom.clone()
+    }
+
+    pub(crate) fn parent_of(&self, run: &RunId) -> Option<RunId> {
+        self.with(|children| {
+            children
+                .iter()
+                .find(|c| c.run == *run)
+                .map(|c| c.parent.clone())
+        })
+    }
+
+    pub(crate) fn siblings_of(
+        &self,
+        parent: &RunId,
+        exclude: &RunId,
+    ) -> Vec<SiblingInfo> {
+        self.with(|children| {
+            children
+                .iter()
+                .filter(|c| c.parent == *parent && c.run != *exclude)
+                .map(|c| SiblingInfo {
+                    run: c.run.clone(),
+                    title: c.title.clone(),
+                    task: c.task.clone(),
+                    status: c.life.state().status_label(),
+                })
+                .collect()
+        })
+    }
+
+    pub(crate) fn has_sibling(&self, parent: &RunId, run: &RunId) -> bool {
+        self.with(|children| {
+            children
+                .iter()
+                .any(|c| c.parent == *parent && c.run == *run)
+        })
     }
 
     fn with<R>(&self, f: impl FnOnce(&mut Vec<Child>) -> R) -> R {
@@ -495,6 +577,7 @@ impl SubAgents {
     #[allow(clippy::too_many_arguments)]
     fn follow(
         &self,
+        parent: RunId,
         mut run: Run,
         title: Option<String>,
         task: String,
@@ -506,6 +589,7 @@ impl SubAgents {
         let id = run.id();
         self.with(|children| {
             children.push(Child {
+                parent,
                 run: id.clone(),
                 title,
                 task,
@@ -827,6 +911,7 @@ impl AgentTool for Spawn {
             .map_err(|error| ToolError::from(error.to_string()))?;
         let id = run.id();
         self.agents.follow(
+            ctx.run.clone(),
             run,
             title,
             task,
@@ -1864,10 +1949,15 @@ mod tests {
     }
 
     fn insert_child(agents: &SubAgents, id: &str) -> RunId {
+        insert_child_under(agents, "parent-main", id)
+    }
+
+    fn insert_child_under(agents: &SubAgents, parent: &str, id: &str) -> RunId {
         let run = RunId(id.into());
         let control = heiko_agent::agent::RunControl::detached(run.clone());
         agents.with(|children| {
             children.push(Child {
+                parent: RunId(parent.into()),
                 run: run.clone(),
                 title: Some(format!("task-{id}")),
                 task: format!("do {id}"),
@@ -1876,6 +1966,12 @@ mod tests {
             });
         });
         run
+    }
+
+    fn ctx_for(run: &str) -> ToolCtx {
+        let mut ctx = ToolCtx::detached();
+        ctx.run = RunId(run.into());
+        ctx
     }
 
     #[tokio::test]
@@ -2124,5 +2220,304 @@ mod tests {
         assert!(kept_taken.len() <= MAX_TAKEN);
         let expect_taken_start = taken_ids.len().saturating_sub(MAX_TAKEN);
         assert_eq!(kept_taken, &taken_ids[expect_taken_start..]);
+    }
+
+    #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test is a synchronous entry point (ADR 0028)"
+    )]
+    async fn intercom_and_refusing_counterpart_match_schema_and_exposure() {
+        use heiko_agent::tool::{AgentTool as _, Exposure};
+        let agents = SubAgents::default();
+        let live = IntercomTool::new(agents.clone(), agents.intercom());
+        let refused = RefusingIntercom::new();
+
+        assert_eq!(live.name(), INTERCOM);
+        assert_eq!(live.name(), refused.name());
+        assert_eq!(live.description(), refused.description());
+        assert_eq!(live.parameters(), refused.parameters());
+        assert_eq!(live.execution_mode(), refused.execution_mode());
+        assert_eq!(live.exposure(), Exposure::Direct);
+        assert_eq!(refused.exposure(), Exposure::Direct);
+
+        let err = refused
+            .call(json!({ "action": "list" }), ctx_for("parent-main"))
+            .await
+            .expect_err("main run cannot call RefusingIntercom");
+        assert!(!err.to_string().is_empty());
+    }
+
+    #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test is a synchronous entry point (ADR 0028)"
+    )]
+    async fn intercom_siblings_list_send_and_read_with_cursor_advancement() {
+        let agents = SubAgents::default();
+        let _sub_a = insert_child_under(&agents, "parent-1", "sub-a");
+        let _sub_b = insert_child_under(&agents, "parent-1", "sub-b");
+        let tool = IntercomTool::new(agents.clone(), agents.intercom());
+
+        // sub-a lists siblings and sees sub-b.
+        let list_a = tool
+            .call(json!({ "action": "list" }), ctx_for("sub-a"))
+            .await
+            .expect("list succeeds")
+            .structured
+            .unwrap();
+        assert_eq!(list_a["self_run_id"], "sub-a");
+        assert_eq!(list_a["unread_count"], 0);
+        let siblings = list_a["siblings"].as_array().unwrap();
+        assert_eq!(siblings.len(), 1);
+        assert_eq!(siblings[0]["run_id"], "sub-b");
+        assert_eq!(siblings[0]["title"], "task-sub-b");
+        assert_eq!(siblings[0]["task"], "do sub-b");
+        assert_eq!(siblings[0]["status"], "running");
+        assert_eq!(siblings[0]["unread_count"], 0);
+
+        // sub-a sends a broadcast ("all") and a targeted message to sub-b.
+        let sent_all = tool
+            .call(
+                json!({
+                    "action": "send",
+                    "to": "all",
+                    "message": "I am editing auth.rs"
+                }),
+                ctx_for("sub-a"),
+            )
+            .await
+            .expect("broadcast succeeds")
+            .structured
+            .unwrap();
+        assert_eq!(sent_all["seq"], 1);
+        assert_eq!(sent_all["to"], "all");
+        assert_eq!(sent_all["truncated"], false);
+
+        let sent_direct = tool
+            .call(
+                json!({
+                    "action": "send",
+                    "to": "sub-b",
+                    "message": "Please keep Token::verify signature stable"
+                }),
+                ctx_for("sub-a"),
+            )
+            .await
+            .expect("targeted send succeeds")
+            .structured
+            .unwrap();
+        assert_eq!(sent_direct["seq"], 2);
+        assert_eq!(sent_direct["to"], "sub-b");
+
+        // sub-a does not see its own messages as unread; sub-b sees 2 unread.
+        let list_b = tool
+            .call(json!({ "action": "list" }), ctx_for("sub-b"))
+            .await
+            .expect("sub-b list succeeds")
+            .structured
+            .unwrap();
+        assert_eq!(list_b["unread_count"], 2);
+        assert_eq!(list_b["siblings"][0]["run_id"], "sub-a");
+        assert_eq!(list_b["siblings"][0]["unread_count"], 0);
+
+        // sub-b reads both messages in order and advances its cursor to 2.
+        let read_b = tool
+            .call(json!({ "action": "read" }), ctx_for("sub-b"))
+            .await
+            .expect("sub-b read succeeds")
+            .structured
+            .unwrap();
+        assert_eq!(read_b["cursor"], 2);
+        let msgs = read_b["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0]["seq"], 1);
+        assert_eq!(msgs[0]["from"], "sub-a");
+        assert_eq!(msgs[0]["to"], "all");
+        assert_eq!(msgs[0]["message"], "I am editing auth.rs");
+        assert_eq!(msgs[1]["seq"], 2);
+        assert_eq!(msgs[1]["from"], "sub-a");
+        assert_eq!(msgs[1]["to"], "sub-b");
+
+        // Subsequent read with no new messages returns empty and keeps cursor.
+        let read_b_again = tool
+            .call(json!({ "action": "read" }), ctx_for("sub-b"))
+            .await
+            .expect("empty read succeeds")
+            .structured
+            .unwrap();
+        assert_eq!(read_b_again["cursor"], 2);
+        assert!(read_b_again["messages"].as_array().unwrap().is_empty());
+
+        // Explicit since_seq replays matching messages without regressing cursor.
+        let replay = tool
+            .call(
+                json!({ "action": "read", "since_seq": 1 }),
+                ctx_for("sub-b"),
+            )
+            .await
+            .expect("replay succeeds")
+            .structured
+            .unwrap();
+        assert_eq!(replay["cursor"], 2);
+        assert_eq!(replay["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(replay["messages"][0]["seq"], 2);
+
+        // sub-b replies to sub-a; sub-a reads seq 3.
+        let reply = tool
+            .call(
+                json!({
+                    "action": "send",
+                    "to": "sub-a",
+                    "message": "Ack, leaving Token::verify untouched"
+                }),
+                ctx_for("sub-b"),
+            )
+            .await
+            .expect("reply succeeds")
+            .structured
+            .unwrap();
+        assert_eq!(reply["seq"], 3);
+
+        let read_a = tool
+            .call(json!({ "action": "read" }), ctx_for("sub-a"))
+            .await
+            .expect("sub-a read succeeds")
+            .structured
+            .unwrap();
+        assert_eq!(read_a["cursor"], 3);
+        let msgs_a = read_a["messages"].as_array().unwrap();
+        assert_eq!(msgs_a.len(), 1);
+        assert_eq!(msgs_a[0]["seq"], 3);
+        assert_eq!(msgs_a[0]["from"], "sub-b");
+        assert_eq!(msgs_a[0]["to"], "sub-a");
+    }
+
+    #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test is a synchronous entry point (ADR 0028)"
+    )]
+    async fn intercom_isolates_different_parent_runs() {
+        let agents = SubAgents::default();
+        let _a1 = insert_child_under(&agents, "parent-a", "sub-a1");
+        let _a2 = insert_child_under(&agents, "parent-a", "sub-a2");
+        let _b1 = insert_child_under(&agents, "parent-b", "sub-b1");
+        let tool = IntercomTool::new(agents.clone(), agents.intercom());
+
+        // sub-a1 broadcasts under parent-a.
+        tool.call(
+            json!({
+                "action": "send",
+                "to": "all",
+                "message": "secret for parent-a"
+            }),
+            ctx_for("sub-a1"),
+        )
+        .await
+        .expect("parent-a broadcast succeeds");
+
+        // sub-b1 under parent-b sees no siblings and zero messages.
+        let list_b1 = tool
+            .call(json!({ "action": "list" }), ctx_for("sub-b1"))
+            .await
+            .expect("sub-b1 list succeeds")
+            .structured
+            .unwrap();
+        assert!(list_b1["siblings"].as_array().unwrap().is_empty());
+        assert_eq!(list_b1["unread_count"], 0);
+
+        let read_b1 = tool
+            .call(json!({ "action": "read" }), ctx_for("sub-b1"))
+            .await
+            .expect("sub-b1 read succeeds")
+            .structured
+            .unwrap();
+        assert!(read_b1["messages"].as_array().unwrap().is_empty());
+
+        // sub-b1 cannot send directly to sub-a1 across parent runs.
+        let cross_err = tool
+            .call(
+                json!({
+                    "action": "send",
+                    "to": "sub-a1",
+                    "message": "cross-parent probe"
+                }),
+                ctx_for("sub-b1"),
+            )
+            .await
+            .expect_err("cross-parent send must fail");
+        assert!(cross_err.to_string().contains("unknown sibling"));
+
+        // Unregistered run (e.g. detached / main) cannot use IntercomTool.
+        let unregistered_err = tool
+            .call(json!({ "action": "list" }), ToolCtx::detached())
+            .await
+            .expect_err("unregistered run must fail");
+        assert!(!unregistered_err.to_string().is_empty());
+    }
+
+    #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test is a synchronous entry point (ADR 0028)"
+    )]
+    async fn intercom_bounds_queue_and_truncates_long_messages() {
+        let agents = SubAgents::default();
+        let _a = insert_child_under(&agents, "parent-q", "sub-a");
+        let _b = insert_child_under(&agents, "parent-q", "sub-b");
+        let tool = IntercomTool::new(agents.clone(), agents.intercom());
+
+        // Post more than MAX_INTERCOM_MESSAGES; only the newest 64 remain.
+        let total = MAX_INTERCOM_MESSAGES + 10;
+        for i in 1..=total {
+            tool.call(
+                json!({
+                    "action": "send",
+                    "to": "all",
+                    "message": format!("msg-{i}")
+                }),
+                ctx_for("sub-a"),
+            )
+            .await
+            .expect("send succeeds");
+        }
+        let read_b = tool
+            .call(json!({ "action": "read" }), ctx_for("sub-b"))
+            .await
+            .expect("read succeeds")
+            .structured
+            .unwrap();
+        let msgs = read_b["messages"].as_array().unwrap();
+        assert_eq!(msgs.len(), MAX_INTERCOM_MESSAGES);
+        assert_eq!(msgs[0]["seq"], 11);
+        assert_eq!(msgs[msgs.len() - 1]["seq"], total as u64);
+
+        // Long multibyte message is truncated safely at a UTF-8 char boundary.
+        let long_msg = "é".repeat(MAX_INTERCOM_MESSAGE_BYTES);
+        let sent = tool
+            .call(
+                json!({
+                    "action": "send",
+                    "to": "sub-b",
+                    "message": long_msg
+                }),
+                ctx_for("sub-a"),
+            )
+            .await
+            .expect("long send succeeds")
+            .structured
+            .unwrap();
+        assert_eq!(sent["truncated"], true);
+
+        let read_long = tool
+            .call(json!({ "action": "read" }), ctx_for("sub-b"))
+            .await
+            .expect("read long succeeds")
+            .structured
+            .unwrap();
+        let body = read_long["messages"][0]["message"].as_str().unwrap();
+        assert!(body.len() <= MAX_INTERCOM_MESSAGE_BYTES);
+        assert!(!body.is_empty());
     }
 }

@@ -4,7 +4,7 @@
 //! heiko's turn after the drain reports it, for the caller to go on
 //! from.
 
-use heiko_sub_agents::{Ending, Taken};
+use heiko_sub_agents::{Ending, Intercom, Taken};
 use heiko_ui_plugin::sub_agent_policy::{SUB_AGENT_POLICY, SubAgentConfig};
 use heiko_ui_state::queue::{SubAgentEnd, Waiting};
 
@@ -47,6 +47,11 @@ impl Host {
                 )
             })
             .clone()
+    }
+
+    /// The sibling sub-agent intercom bus for `repo`'s runs.
+    pub(super) fn intercom_of(&self, repo: &RepoId) -> Intercom {
+        self.sub_agents_of(repo).intercom()
     }
 
     /// Every repository's sub-agents.

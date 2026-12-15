@@ -36,8 +36,10 @@ use heiko_store::{Entry, RunKind, Status, Store, TurnUsage};
 use heiko_sub_agents::{
     AwaitSubAgents,
     ChildModel,
+    IntercomTool,
     PollSubAgents,
     RefusingAwaitSubAgents,
+    RefusingIntercom,
     RefusingNestedSubAgentTool,
     RefusingSpawn,
     Spawn,
@@ -1491,6 +1493,8 @@ impl Host {
         // (ADR 0076); sub-agents still get RefusingSpawn so they cannot nest.
         let sub_policy = self.sub_agent_policy();
         let agents = self.sub_agents_of(&repo.id);
+        let child_agents = agents.clone();
+        let child_intercom = self.intercom_of(&repo.id);
         let child_services = services_of.clone();
         let registered_for_spawn = registered.clone();
         let caller = choice.clone();
@@ -1523,7 +1527,11 @@ impl Host {
                     .tool(RefusingAwaitSubAgents::with_policy(&child_policy))
                     .tool(RefusingNestedSubAgentTool::poll(&child_policy))
                     .tool(RefusingNestedSubAgentTool::steer(&child_policy))
-                    .tool(RefusingNestedSubAgentTool::stop(&child_policy));
+                    .tool(RefusingNestedSubAgentTool::stop(&child_policy))
+                    .tool(IntercomTool::new(
+                        child_agents.clone(),
+                        child_intercom.clone(),
+                    ));
                 // A sub-agent is not woken: it ends and lands.
                 let services = child_services(child.as_ref(), None, None);
                 let registered = registered_for_spawn.clone();
@@ -1552,7 +1560,8 @@ impl Host {
             .tool(AwaitSubAgents::new(agents.clone()))
             .tool(PollSubAgents::new(agents.clone()))
             .tool(SteerSubAgent::new(agents.clone()))
-            .tool(StopSubAgent::new(agents));
+            .tool(StopSubAgent::new(agents))
+            .tool(RefusingIntercom::new());
         // heiko's turn resolving a landing's conflicts stops only once
         // they are resolved, or after one more try (ADR 0024).
         let hold = resolving.then(|| lanes::ResolveHold {
