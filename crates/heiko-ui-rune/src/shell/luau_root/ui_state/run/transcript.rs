@@ -57,90 +57,123 @@ pub(super) fn insert(
     state: &RuneShellState,
     allows_inspector: bool,
 ) {
-    if let Some(val) = capture_transcript_page(state) {
-        map.insert("transcript_page".into(), val);
-    }
-    if let Some(val) = capture_transcript_text(state) {
+    let Some((project_id, run, repositories)) =
+        state.with_workspace(|workspace| {
+            let Route::Run(_) = workspace.route() else {
+                return None;
+            };
+            let run = workspace.selected_client_run().run()?.clone();
+            let mut repositories = resolve_run_repository_names(
+                &run.repos,
+                &workspace.synced.catalog.repos,
+            );
+            repositories.truncate(MAX_REPOS);
+            Some((
+                workspace.active_project_id().map(|id| id.0),
+                run,
+                repositories,
+            ))
+        })
+    else {
+        return;
+    };
+    let project = project_id.as_deref();
+    map.insert(
+        "transcript_page".into(),
+        capture_transcript_page(state, project, &run),
+    );
+    if let Some(val) = capture_transcript_text(state, project, &run) {
         map.insert("transcript_text".into(), val);
     }
-    if let Some(val) = capture_transcript_tools(state) {
-        map.insert("transcript_tools".into(), val);
-    }
-    if let Some(val) = capture_inspector(state, allows_inspector) {
-        map.insert("inspector".into(), val);
+    map.insert(
+        "transcript_tools".into(),
+        capture_transcript_tools(state, project, &run),
+    );
+    map.insert(
+        "inspector".into(),
+        capture_inspector(state, project, &run, repositories, allows_inspector),
+    );
+}
+
+fn stamp_row_revisions(rows: &mut [Value], revision: &str) {
+    for row in rows {
+        if let Some(obj) = row.as_object_mut() {
+            obj.insert("revision".into(), json!(revision));
+        }
     }
 }
 
-fn capture_transcript_page(state: &RuneShellState) -> Option<Value> {
-    state.with_workspace(|workspace| {
-        let Route::Run(_) = workspace.route() else {
-            return None;
-        };
-        let run = workspace.selected_client_run().run()?;
-        let project = workspace.active_project_id();
-        let project_id = project.as_ref().map(|id| id.as_str());
-        let count = run.items.len();
-        let fork_status = state.fork_action_status(run.id.0.as_ref());
-        let ended = run.ending.is_some();
-        let follow_tail = state.transcript_follow_tail;
-        let selected_item = state
-            .transcript_selected
-            .as_ref()
-            .filter(|(rid, _)| rid == &run.id)
-            .map(|(_, item)| item.as_str());
+fn stop_notice_parts(
+    stop: &heiko_agent::event::StopReason,
+    ended: bool,
+) -> Option<(String, Option<String>, bool)> {
+    let (label, detail, is_error) = format_stop_notice(stop)?;
+    let detail = detail
+        .filter(|_| is_error || !ended)
+        .map(|d| capped(&d, MAX_TEXT_BYTES));
+    Some((capped(&label, MAX_LABEL_BYTES), detail, is_error))
+}
 
-        let start = if count > 128 && follow_tail {
-            count.saturating_sub(128)
-        } else {
-            0
-        };
-        let end = count.min(start.saturating_add(128));
-        let mut seen_ids = BTreeSet::new();
-        let mut rows = Vec::with_capacity(end - start);
-        let mut row_ids = Vec::with_capacity(end - start);
+fn capture_transcript_page(
+    state: &RuneShellState,
+    project_id: Option<&str>,
+    run: &RunView,
+) -> Value {
+    let count = run.items.len();
+    let fork_status = state.fork_action_status(run.id.0.as_ref());
+    let ended = run.ending.is_some();
+    let follow_tail = state.transcript_follow_tail;
+    let selected_item = state
+        .transcript_selected
+        .as_ref()
+        .filter(|(rid, _)| rid == &run.id)
+        .map(|(_, item)| item.as_str());
 
-        for (idx, item) in run.items[start..end].iter().enumerate() {
-            let abs_idx = start + idx;
-            let id =
-                unique_item_id(logical_item_id(&run.id, item), &mut seen_ids);
-            let row_selected = selected_item == Some(id.as_str());
-            row_ids.push(id.clone());
-            rows.push(json!({
-                "id": id,
-                "revision": "",
-                "selected": row_selected,
-                "item": project_page_row_kind(item, abs_idx, ended, fork_status),
-            }));
-        }
+    let start = if count > 128 && follow_tail {
+        count.saturating_sub(128)
+    } else {
+        0
+    };
+    let end = count.min(start.saturating_add(128));
+    let mut seen_ids = BTreeSet::new();
+    let mut rows = Vec::with_capacity(end - start);
+    let mut row_ids = Vec::with_capacity(end - start);
 
-        let revision = digest((
-            project_id,
-            run.id.0.as_ref(),
-            count,
-            start,
-            &row_ids,
-            follow_tail,
-            selected_item,
-            fork_status,
-            ended,
-        ));
-        for row in &mut rows {
-            if let Some(obj) = row.as_object_mut() {
-                obj.insert("revision".into(), json!(revision));
-            }
-        }
+    for (idx, item) in run.items[start..end].iter().enumerate() {
+        let id = unique_item_id(logical_item_id(&run.id, item), &mut seen_ids);
+        let row_selected = selected_item == Some(id.as_str());
+        row_ids.push(id.clone());
+        rows.push(json!({
+            "id": id,
+            "revision": "",
+            "selected": row_selected,
+            "item": project_page_row_kind(item, start + idx, ended, fork_status),
+        }));
+    }
 
-        Some(json!({
-            "run": run.id.0.as_ref(),
-            "revision": revision,
-            "count": count,
-            "start": start,
-            "anchor_index": Value::Null,
-            "follow_tail": follow_tail,
-            "complete": true,
-            "missing_count": 0,
-            "rows": rows,
-        }))
+    let revision = digest((
+        project_id,
+        run.id.0.as_ref(),
+        count,
+        start,
+        &row_ids,
+        follow_tail,
+        selected_item,
+        fork_status,
+        ended,
+    ));
+    stamp_row_revisions(&mut rows, &revision);
+
+    json!({
+        "run": run.id.0.as_ref(),
+        "revision": revision,
+        "count": count,
+        "start": start,
+        "anchor_index": Value::Null,
+        "follow_tail": follow_tail,
+        "complete": true,
+        "missing_count": 0,
+        "rows": rows,
     })
 }
 
@@ -192,13 +225,12 @@ fn project_page_row_kind(
             "error": false,
         }),
         Item::Stop { stop, .. } => {
-            if let Some((label, detail, is_error)) = format_stop_notice(stop) {
-                let detail = detail
-                    .filter(|_| is_error || !ended)
-                    .map(|d| capped(&d, MAX_TEXT_BYTES));
+            if let Some((label, detail, is_error)) =
+                stop_notice_parts(stop, ended)
+            {
                 json!({
                     "kind": "notice",
-                    "label": capped(&label, MAX_LABEL_BYTES),
+                    "label": label,
                     "detail": detail,
                     "error": is_error,
                 })
@@ -265,26 +297,23 @@ fn project_page_row_kind(
     }
 }
 
-fn capture_transcript_text(state: &RuneShellState) -> Option<Value> {
-    let (project_id, run) = state.with_workspace(|workspace| {
-        let Route::Run(_) = workspace.route() else {
-            return None;
-        };
-        let run = workspace.selected_client_run().run()?;
-        if run.items.len() > MAX_TEXT_ROWS {
-            return None;
-        }
-        let project_id = workspace
-            .active_project_id()
-            .map(|id| id.as_str().to_owned());
-        Some((project_id, run.clone()))
-    })?;
-
+fn capture_transcript_text(
+    state: &RuneShellState,
+    project_id: Option<&str>,
+    run: &RunView,
+) -> Option<Value> {
+    if run.items.len() > MAX_TEXT_ROWS {
+        return None;
+    }
     let run_info = run.info();
     let ended = run.ending.is_some();
     let mut rows = Vec::new();
     let mut seen_ids = BTreeSet::new();
     let mut row_ids = Vec::new();
+    let mut push_row = |id: String, rev_key: String, kind: Value| {
+        row_ids.push(rev_key);
+        rows.push(json!({ "id": id, "revision": "", "kind": kind }));
+    };
 
     for (idx, item) in run.items.iter().enumerate() {
         let id = unique_item_id(logical_item_id(&run.id, item), &mut seen_ids);
@@ -295,70 +324,65 @@ fn capture_transcript_text(state: &RuneShellState) -> Option<Value> {
                     index: idx,
                     text: body.clone(),
                 };
-                let has_mount =
-                    !contributions_by(state, points::USER_MESSAGE, &at_msg)
-                        .is_empty();
                 let mount_slot =
-                    has_mount.then(|| format!("native/transcript-user/{id}"));
-                row_ids.push(id.clone());
-                rows.push(json!({
-                    "id": id,
-                    "revision": "",
-                    "kind": {
+                    (!contributions_by(state, points::USER_MESSAGE, &at_msg)
+                        .is_empty())
+                    .then(|| format!("native/transcript-user/{id}"));
+                let rev = id.clone();
+                push_row(
+                    id,
+                    rev,
+                    json!({
                         "kind": "user",
                         "text": capped(body, MAX_TEXT_BYTES),
                         "mount_slot": mount_slot,
-                    },
-                }));
+                    }),
+                );
             }
             Item::Text(body) | Item::Heiko(body) => {
-                push_assistant_text_row(id, body, &mut row_ids, &mut rows);
+                let kind = assistant_text_kind(&id, body);
+                let rev = id.clone();
+                push_row(id, rev, kind);
             }
             Item::Plugin(note) => {
-                push_assistant_text_row(
-                    id,
-                    &note.text,
-                    &mut row_ids,
-                    &mut rows,
-                );
+                let kind = assistant_text_kind(&id, &note.text);
+                let rev = id.clone();
+                push_row(id, rev, kind);
             }
             Item::Retry {
                 attempt,
                 delay,
                 error,
             } => {
-                row_ids.push(id.clone());
-                rows.push(json!({
-                    "id": id,
-                    "revision": "",
-                    "kind": {
+                let rev = id.clone();
+                push_row(
+                    id,
+                    rev,
+                    json!({
                         "kind": "notice",
                         "label": capped(&format_retry_label(*attempt, *delay), MAX_LABEL_BYTES),
                         "detail": (!error.trim().is_empty()).then(|| capped(error, MAX_TEXT_BYTES)),
                         "error": false,
                         "retry": true,
-                    },
-                }));
+                    }),
+                );
             }
             Item::Stop { stop, .. } => {
                 if let Some((label, detail, is_error)) =
-                    format_stop_notice(stop)
+                    stop_notice_parts(stop, ended)
                 {
-                    let detail = detail
-                        .filter(|_| is_error || !ended)
-                        .map(|d| capped(&d, MAX_TEXT_BYTES));
-                    row_ids.push(id.clone());
-                    rows.push(json!({
-                        "id": id,
-                        "revision": "",
-                        "kind": {
+                    let rev = id.clone();
+                    push_row(
+                        id,
+                        rev,
+                        json!({
                             "kind": "notice",
-                            "label": capped(&label, MAX_LABEL_BYTES),
+                            "label": label,
                             "detail": detail,
                             "error": is_error,
                             "retry": false,
-                        },
-                    }));
+                        }),
+                    );
                 }
             }
             Item::Anchor { plugin, key, by } => {
@@ -373,19 +397,18 @@ fn capture_transcript_text(state: &RuneShellState) -> Option<Value> {
                     digest((&id, idx, plugin, key, by, &entries));
                 let slot = format!("native/transcript-anchor/{id}");
                 let label = source_label(by.as_deref().unwrap_or(plugin));
-                row_ids.push(anchor_revision.clone());
-                rows.push(json!({
-                    "id": id,
-                    "revision": "",
-                    "kind": {
+                push_row(
+                    id,
+                    anchor_revision.clone(),
+                    json!({
                         "kind": "anchor",
                         "plugin": capped(plugin, MAX_LABEL_BYTES),
                         "key": capped(key, MAX_LABEL_BYTES),
                         "source_label": label,
                         "mount_slot": slot,
                         "anchor_revision": anchor_revision,
-                    },
-                }));
+                    }),
+                );
             }
             _ => {}
         }
@@ -395,120 +418,103 @@ fn capture_transcript_text(state: &RuneShellState) -> Option<Value> {
         && !matches!(run.items.last(), Some(Item::Stop { .. }))
     {
         let id = format!("notice:interrupted:{}", run.id.0);
-        row_ids.push(id.clone());
-        rows.push(json!({
-            "id": id,
-            "revision": "",
-            "kind": {
+        let rev = id.clone();
+        push_row(
+            id,
+            rev,
+            json!({
                 "kind": "notice",
                 "label": "Run interrupted",
                 "detail": "Send a message to continue.",
                 "error": false,
                 "retry": false,
-            },
-        }));
+            }),
+        );
     }
 
     let at_run = AtRun { run: run_info };
     let has_context =
         !contributions_by(state, points::CONTEXT, &at_run).is_empty();
-    let context_slot = has_context.then(|| CONTEXT_SLOT.to_owned());
-
-    let revision = digest((
-        project_id.as_deref(),
-        run.id.0.as_ref(),
-        ended,
-        &row_ids,
-        has_context,
-    ));
-    for row in &mut rows {
-        if let Some(obj) = row.as_object_mut() {
-            obj.insert("revision".into(), json!(revision));
-        }
-    }
+    let revision =
+        digest((project_id, run.id.0.as_ref(), ended, &row_ids, has_context));
+    stamp_row_revisions(&mut rows, &revision);
 
     Some(json!({
         "run": run.id.0.as_ref(),
         "revision": revision,
         "rows": rows,
-        "context_slot": context_slot,
+        "context_slot": has_context.then(|| CONTEXT_SLOT.to_owned()),
         "has_context": has_context,
     }))
 }
 
-fn push_assistant_text_row(
-    id: String,
-    body: &str,
-    row_ids: &mut Vec<String>,
-    rows: &mut Vec<Value>,
-) {
+fn assistant_text_kind(id: &str, body: &str) -> Value {
     let blocks = markdown::blocks(body);
-    let preview = plain_preview(&blocks);
-    let links = extract_links(&blocks, &id);
-    let slot = format!("native/transcript-rich/{id}");
-    row_ids.push(id.clone());
-    rows.push(json!({
-        "id": id,
-        "revision": "",
-        "kind": {
-            "kind": "assistant",
-            "preview": preview,
-            "rich_slot": slot,
-            "links": links,
-        },
-    }));
+    json!({
+        "kind": "assistant",
+        "preview": plain_preview(&blocks),
+        "rich_slot": format!("native/transcript-rich/{id}"),
+        "links": extract_links(&blocks, id),
+    })
 }
 
-fn collect_inline_links(inline: &[MdSpan], out: &mut Vec<String>) {
-    for part in inline {
-        if let Some(url) = part.link.as_deref() {
-            let trimmed = url.trim();
-            if !trimmed.is_empty()
-                && out.last().map(String::as_str) != Some(trimmed)
-            {
-                out.push(capped(trimmed, MAX_URL_BYTES));
-            }
-        }
-    }
+enum BlockLeaf<'a> {
+    Inline(&'a [MdSpan]),
+    Code(&'a str),
 }
 
-fn collect_block_links(blocks: &[Block], out: &mut Vec<String>) {
+fn walk_blocks(
+    blocks: &[Block],
+    visit: &mut impl FnMut(BlockLeaf<'_>) -> bool,
+) -> bool {
     for block in blocks {
-        match block {
+        let keep_going = match block {
             Block::Paragraph(inline) | Block::Heading(_, inline) => {
-                collect_inline_links(inline, out);
+                visit(BlockLeaf::Inline(inline))
             }
+            Block::Code { text, .. } => visit(BlockLeaf::Code(text)),
             Block::List { items, .. } => {
-                for item in items {
-                    collect_block_links(item, out);
-                }
+                items.iter().all(|item| walk_blocks(item, visit))
             }
-            Block::Quote(quoted) => collect_block_links(quoted, out),
+            Block::Quote(quoted) => walk_blocks(quoted, visit),
             Block::Table { head, rows, .. } => {
-                for cell in head {
-                    collect_inline_links(cell, out);
-                }
-                for row in rows {
-                    for cell in row {
-                        collect_inline_links(cell, out);
-                    }
-                }
+                head.iter().all(|cell| visit(BlockLeaf::Inline(cell)))
+                    && rows.iter().all(|row| {
+                        row.iter().all(|cell| visit(BlockLeaf::Inline(cell)))
+                    })
             }
-            Block::Code { .. } | Block::Rule => {}
+            Block::Rule => true,
+        };
+        if !keep_going {
+            return false;
         }
     }
+    true
 }
 
 fn extract_links(blocks: &[Block], row_id: &str) -> Vec<Value> {
-    let mut urls = Vec::new();
-    collect_block_links(blocks, &mut urls);
+    let mut urls: Vec<String> = Vec::new();
+    walk_blocks(blocks, &mut |leaf| {
+        if let BlockLeaf::Inline(inline) = leaf {
+            for part in inline {
+                if let Some(url) = part.link.as_deref() {
+                    let trimmed = url.trim();
+                    if !trimmed.is_empty()
+                        && urls.last().map(String::as_str) != Some(trimmed)
+                    {
+                        urls.push(capped(trimmed, MAX_URL_BYTES));
+                    }
+                }
+            }
+        }
+        true
+    });
     urls.into_iter()
         .enumerate()
         .map(|(index, url)| {
             let permitted = is_permitted_url(&url);
-            let id = digest((row_id, index, &url));
             json!({
-                "id": id,
+                "id": digest((row_id, index, &url)),
                 "url": url,
                 "permitted": permitted,
             })
@@ -516,80 +522,44 @@ fn extract_links(blocks: &[Block], row_id: &str) -> Vec<Value> {
         .collect()
 }
 
-fn push_preview_chunk(out: &mut String, raw: &str) {
-    let trimmed = raw.trim();
-    if !trimmed.is_empty() {
-        if !out.is_empty() {
-            out.push(' ');
-        }
-        out.push_str(trimmed);
-    }
-}
-
-fn collect_plain_preview(blocks: &[Block], out: &mut String) {
-    for block in blocks {
-        if out.len() >= MAX_PREVIEW_BYTES {
-            break;
-        }
-        match block {
-            Block::Paragraph(inline) | Block::Heading(_, inline) => {
-                push_preview_chunk(out, &markdown::plain(inline));
-            }
-            Block::Code { text, .. } => push_preview_chunk(out, text),
-            Block::List { items, .. } => {
-                for item in items {
-                    collect_plain_preview(item, out);
-                }
-            }
-            Block::Quote(quoted) => collect_plain_preview(quoted, out),
-            Block::Table { head, rows, .. } => {
-                for cell in head {
-                    push_preview_chunk(out, &markdown::plain(cell));
-                }
-                for row in rows {
-                    for cell in row {
-                        push_preview_chunk(out, &markdown::plain(cell));
-                    }
-                }
-            }
-            Block::Rule => {}
-        }
-    }
-}
-
 fn plain_preview(blocks: &[Block]) -> String {
     let mut out = String::new();
-    collect_plain_preview(blocks, &mut out);
+    walk_blocks(blocks, &mut |leaf| {
+        if out.len() >= MAX_PREVIEW_BYTES {
+            return false;
+        }
+        let chunk = match leaf {
+            BlockLeaf::Inline(inline) => markdown::plain(inline),
+            BlockLeaf::Code(text) => text.to_owned(),
+        };
+        let trimmed = chunk.trim();
+        if !trimmed.is_empty() {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(trimmed);
+        }
+        out.len() < MAX_PREVIEW_BYTES
+    });
     capped(&out, MAX_PREVIEW_BYTES)
 }
 
 fn source_label(raw: &str) -> String {
     let stripped = raw.strip_prefix("heiko-").unwrap_or(raw).trim();
-    if stripped.is_empty() {
-        return "Plugin".to_owned();
-    }
     let mut chars = stripped.chars();
     let Some(first) = chars.next() else {
         return "Plugin".to_owned();
     };
-    let mut label = String::new();
-    for ch in first.to_uppercase() {
-        label.push(ch);
-    }
+    let mut label: String = first.to_uppercase().collect();
     label.push_str(chars.as_str());
     capped(&label, MAX_LABEL_BYTES)
 }
 
-fn capture_transcript_tools(state: &RuneShellState) -> Option<Value> {
-    let (project, run) = state.with_workspace(|workspace| {
-        let Route::Run(_) = workspace.route() else {
-            return None;
-        };
-        let run = workspace.selected_client_run().run()?.clone();
-        let project = workspace.active_project_id();
-        Some((project, run))
-    })?;
-
+fn capture_transcript_tools(
+    state: &RuneShellState,
+    project: Option<&str>,
+    run: &RunView,
+) -> Value {
     let mut rows = Vec::new();
     let mut seen_ids = BTreeSet::new();
     let mut seen_calls = BTreeSet::new();
@@ -606,22 +576,16 @@ fn capture_transcript_tools(state: &RuneShellState) -> Option<Value> {
             continue;
         }
         let id = unique_item_id(logical_item_id(&run.id, item), &mut seen_ids);
-        let row = project_tool_row(state, &run, card, &id);
+        rows.push(project_tool_row(state, run, card, &id));
         row_digests.push((id, card.call_id.clone()));
-        rows.push(row);
     }
 
     let run_str = run.id.0.to_string();
-    let revision = digest((
-        project.as_ref().map(|id| id.as_str()),
-        &run_str,
-        &row_digests,
-    ));
-    Some(json!({
+    json!({
         "run": run_str,
-        "revision": revision,
+        "revision": digest((project, &run_str, &row_digests)),
         "rows": rows,
-    }))
+    })
 }
 
 fn safe_contributions_by<Cx, Out>(
@@ -637,13 +601,28 @@ where
         .unwrap_or_default()
 }
 
+fn plugin_slots<Out: 'static>(
+    state: &RuneShellState,
+    point: heiko_ui_plugin::Point<AtCard, Out>,
+    at: &AtCard,
+    call_id: &str,
+    prefix: &str,
+) -> Vec<String> {
+    let count = safe_contributions_by(state, point, at)
+        .len()
+        .min(MAX_PLUGIN_SLOTS_PER_POINT);
+    (0..count)
+        .map(|i| format!("native/{prefix}/{call_id}/{i}"))
+        .collect()
+}
+
 fn fallback_summary(card: &ToolCard) -> Option<Value> {
     if card.dropped.is_some() {
         return None;
     }
     let args = match &card.data.args {
-        serde_json::Value::Null => None,
-        serde_json::Value::Object(map) if map.is_empty() => None,
+        Value::Null => None,
+        Value::Object(map) if map.is_empty() => None,
         other => serde_json::to_string_pretty(other)
             .ok()
             .map(|text| capped(&text, MAX_SUMMARY_BYTES)),
@@ -664,10 +643,9 @@ fn fallback_summary(card: &ToolCard) -> Option<Value> {
     };
     let error = match &card.state {
         ToolState::Failed(err) if !err.trim().is_empty() => {
-            let already_shown = output
-                .as_ref()
-                .is_some_and(|text| text.contains(err.as_str()));
-            (!already_shown).then(|| capped(err, MAX_SUMMARY_BYTES))
+            let shown =
+                output.as_ref().is_some_and(|t| t.contains(err.as_str()));
+            (!shown).then(|| capped(err, MAX_SUMMARY_BYTES))
         }
         ToolState::Blocked { plugin, reason } if !reason.trim().is_empty() => {
             let msg = if reason.starts_with("Blocked by") {
@@ -705,7 +683,6 @@ fn project_tool_row(
         summary: card.summary.clone(),
         cut: card.cut.as_deref().cloned(),
     };
-
     let (card_owner, step) = if card.dropped.is_none() {
         safe_contributions_by(state, points::CARD, &at)
             .into_iter()
@@ -715,7 +692,7 @@ fn project_tool_row(
         (None, Step::default())
     };
 
-    let mark_state: Option<State> = if step.waits {
+    let mark_state = if step.waits {
         Some(State::Asks)
     } else if step.failed.is_some() {
         Some(State::Failing)
@@ -735,8 +712,6 @@ fn project_tool_row(
         || "none".to_owned(),
         |st| format!("{st:?}").to_lowercase(),
     );
-    let loading = matches!(mark_state, Some(State::Working));
-
     let subject = capped(
         step.subject.as_deref().unwrap_or(card.summary.as_str()),
         MAX_LABEL_BYTES,
@@ -776,36 +751,6 @@ fn project_tool_row(
             .expanded_cards
             .contains(&(run.id.0.to_string(), card.call_id.clone()));
 
-    let mark_slot_name = format!("native/tool-mark/{}", card.call_id);
-    let receipt_slot_name = (!receipt.is_empty() || (has_body && !always_open))
-        .then(|| format!("native/tool-receipt/{}", card.call_id));
-    let body_slot_name = (expanded && has_body)
-        .then(|| format!("native/tool-body/{}", card.call_id));
-    let action_slot_name = card_owner
-        .zip(step.action.as_ref())
-        .map(|_| format!("native/tool-action/{}", card.call_id));
-
-    let badge_count = safe_contributions_by(state, points::CARD_BADGE, &at)
-        .len()
-        .min(MAX_PLUGIN_SLOTS_PER_POINT);
-    let badge_slots: Vec<String> = (0..badge_count)
-        .map(|i| format!("native/tool-badge/{}/{i}", card.call_id))
-        .collect();
-
-    let card_body_count = safe_contributions_by(state, points::CARD_BODY, &at)
-        .len()
-        .min(MAX_PLUGIN_SLOTS_PER_POINT);
-    let card_body_slots: Vec<String> = (0..card_body_count)
-        .map(|i| format!("native/tool-card-body/{}/{i}", card.call_id))
-        .collect();
-
-    let stat_count = safe_contributions_by(state, points::CARD_STAT, &at)
-        .len()
-        .min(MAX_PLUGIN_SLOTS_PER_POINT);
-    let stat_slots: Vec<String> = (0..stat_count)
-        .map(|i| format!("native/tool-stat/{}/{i}", card.call_id))
-        .collect();
-
     json!({
         "id": id,
         "call_id": card.call_id,
@@ -813,43 +758,32 @@ fn project_tool_row(
         "subject": subject,
         "receipt": receipt,
         "mark": mark,
-        "loading": loading,
+        "loading": matches!(mark_state, Some(State::Working)),
         "expanded": expanded,
         "has_body": has_body,
         "always_open": always_open,
-        "mark_slot": mark_slot_name,
-        "receipt_slot": receipt_slot_name,
-        "body_slot": body_slot_name,
-        "action_slot": action_slot_name,
-        "badge_slots": badge_slots,
-        "card_body_slots": card_body_slots,
-        "stat_slots": stat_slots,
+        "mark_slot": format!("native/tool-mark/{}", card.call_id),
+        "receipt_slot": (!receipt.is_empty() || (has_body && !always_open))
+            .then(|| format!("native/tool-receipt/{}", card.call_id)),
+        "body_slot": (expanded && has_body)
+            .then(|| format!("native/tool-body/{}", card.call_id)),
+        "action_slot": card_owner
+            .zip(step.action.as_ref())
+            .map(|_| format!("native/tool-action/{}", card.call_id)),
+        "badge_slots": plugin_slots(state, points::CARD_BADGE, &at, &card.call_id, "tool-badge"),
+        "card_body_slots": plugin_slots(state, points::CARD_BODY, &at, &card.call_id, "tool-card-body"),
+        "stat_slots": plugin_slots(state, points::CARD_STAT, &at, &card.call_id, "tool-stat"),
         "fallback": fallback,
     })
 }
 
 fn capture_inspector(
     state: &RuneShellState,
+    project: Option<&str>,
+    live_run: &RunView,
+    repositories: Vec<String>,
     allows_inspector: bool,
-) -> Option<Value> {
-    let (project, live_run, repositories) =
-        state.with_workspace(|workspace| {
-            let Route::Run(_) = workspace.route() else {
-                return None;
-            };
-            let live_run = workspace.selected_client_run().run()?.clone();
-            let mut repositories = resolve_run_repository_names(
-                &live_run.repos,
-                &workspace.synced.catalog.repos,
-            );
-            repositories.truncate(MAX_REPOS);
-            Some((
-                workspace.active_project_id().map(|id| id.0),
-                live_run,
-                repositories,
-            ))
-        })?;
-
+) -> Value {
     let placement = if allows_inspector { "pane" } else { "drawer" };
     let open = if allows_inspector {
         state.inspector_open
@@ -876,15 +810,13 @@ fn capture_inspector(
     let active_selected;
 
     if open {
-        let candidates = inspector_tab_ids(state, &live_run);
-        let resolved = selected_section
+        let candidates = inspector_tab_ids(state, live_run);
+        active_selected = selected_section
             .filter(|sec| candidates.iter().any(|(id, _, _, _)| id == *sec))
-            .unwrap_or(DETAILS_SECTION);
-        active_selected = resolved.to_owned();
+            .unwrap_or(DETAILS_SECTION)
+            .to_owned();
         for (id, title, owner, point) in candidates {
-            if id == active_selected {
-                has_panel_body = true;
-            }
+            has_panel_body |= id == active_selected;
             tabs.push(json!({
                 "id": id,
                 "title": title,
@@ -895,23 +827,23 @@ fn capture_inspector(
 
         if active_selected == DETAILS_SECTION {
             let status = active_ui_run
-                .map(|run| status_display_label(run.status).to_owned())
+                .map(|r| status_display_label(r.status).to_owned())
                 .unwrap_or_else(|| {
                     live_status_label(&live_run.status).to_owned()
                 });
             let turns = live_run
                 .items
                 .iter()
-                .filter(|item| {
+                .filter(|i| {
                     matches!(
-                        item,
+                        i,
                         Item::Text(_) | Item::Heiko(_) | Item::Plugin(_)
                     )
                 })
                 .count();
             let model = active_ui_run
-                .map(|run| run.model.as_str())
-                .filter(|model| !model.is_empty())
+                .map(|r| r.model.as_str())
+                .filter(|m| !m.is_empty())
                 .unwrap_or(live_run.model.as_str());
             let agent = if live_run.agent.is_empty() {
                 "coder"
@@ -932,17 +864,16 @@ fn capture_inspector(
                     _ => None,
                 }),
             };
-            let tokens_used = active_ui_run
-                .map(|run| run.tokens_used)
-                .unwrap_or(live_run.usage.tokens);
+            let tokens_used =
+                active_ui_run.map_or(live_run.usage.tokens, |r| r.tokens_used);
             let limits: Vec<Value> = live_run
                 .meters()
                 .into_iter()
-                .map(|meter| {
+                .map(|m| {
                     json!({
-                        "label": meter.label,
-                        "value": capped(&meter.value, 64),
-                        "meter": format_meter_ratio(meter.share),
+                        "label": m.label,
+                        "value": capped(&m.value, 64),
+                        "meter": format_meter_ratio(m.share),
                     })
                 })
                 .collect();
@@ -1003,21 +934,11 @@ fn capture_inspector(
     }
 
     let run_str = live_run.id.0.to_string();
-    let revision = digest((
-        project.as_deref(),
-        &run_str,
-        placement,
-        open,
-        &active_selected,
-        tabs.len(),
-        events_open,
-        event_count,
-        events.len(),
-        has_panel_body,
-    ));
-
-    Some(json!({
-        "revision": revision,
+    json!({
+        "revision": digest((
+            project, &run_str, placement, open, &active_selected,
+            tabs.len(), events_open, event_count, events.len(), has_panel_body,
+        )),
         "run": run_str,
         "placement": placement,
         "open": open,
@@ -1028,7 +949,7 @@ fn capture_inspector(
         "event_count": event_count,
         "events": events,
         "has_panel_body": has_panel_body,
-    }))
+    })
 }
 
 fn format_meter_ratio(share: f32) -> String {

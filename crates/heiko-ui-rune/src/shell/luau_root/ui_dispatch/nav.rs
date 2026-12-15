@@ -2,28 +2,24 @@
 //! `active_work`, `history`, `sidebar`, `phone_navigation`, `inbox_list`,
 //! `inbox_preview`, `plugin_chats`, and `plugin_directory`.
 
-use std::collections::{BTreeMap, HashSet};
-
 use heiko_agent::tool::RunId;
 use heiko_ui_plugin::{
     ENTRY,
     ProjectId,
     SCOPE,
-    points::{self, AtApp, AtProject, InboxItem as PluginItem},
+    points::{self, AtApp, AtProject},
     title::TitlePolicyChoice,
 };
 use heiko_ui_state::{
     pairing::PairStep,
     plugins::registry,
     route::{IssuesView, Route, Tab as WorkspaceTab},
-    workspace::headless::HeadlessWorkspace,
 };
 use rune::Tx;
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
-    PluginEntry,
     RuneShellState,
     ShellAction,
     ShellRoute,
@@ -38,16 +34,26 @@ use crate::{
         canonical_digest as digest,
         phone_layout,
         plugin_helpers::catalog_plugin_data_raw,
+        ui_state::nav::{
+            ActiveRunRow,
+            InboxPreviewTarget,
+            MANAGER,
+            MANAGER_PAGE,
+            active_work_runs,
+            address_id,
+            directory_package_revision,
+            directory_plugin_route,
+            inbox_preview_run_state,
+            managed_plugin_builds,
+            project_run_tree,
+            resolve_inbox_preview,
+            resolve_plugin_chats,
+        },
     },
-    state::{RunSummary, inbox_plugin_resolution_id},
+    state::RunSummary,
 };
 
-const MANAGER: &str = "heiko-luau-plugins";
-const MANAGER_PAGE: &str = "luau-plugins";
-const PACKAGE_ID_PARAM: &str = "package_id";
 const WRITE_DRAFT_PREFIX: &str = "/plugin ";
-const PLUGIN_CHATS_MAX_SCOPES: usize = 32;
-const PLUGIN_CHATS_MAX_CHATS: usize = 32;
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -89,20 +95,20 @@ enum NavDispatch {
     InboxTab {
         done: bool,
     },
-    InboxNewRun {},
+    InboxNewRun,
     InboxSelect {
         row: String,
     },
     InboxPreview {
         row: String,
     },
-    InboxPreviewBack {},
-    InboxPreviewOpenRun {},
-    InboxPreviewSend {},
+    InboxPreviewBack,
+    InboxPreviewOpenRun,
+    InboxPreviewSend,
     InboxPreviewAnswer {
         id: String,
     },
-    PluginChatsWritePlugin {},
+    PluginChatsWritePlugin,
     PluginChatsSelectScope {
         entry: String,
         project_id: String,
@@ -128,8 +134,18 @@ enum NavDispatch {
     PluginDirectoryChooseTitlePolicy {
         package: String,
     },
-    PluginDirectoryResetTitlePolicy {},
-    PluginDirectoryWrite {},
+    PluginDirectoryResetTitlePolicy,
+    PluginDirectoryWrite,
+}
+
+fn has_active_work(
+    state: &RuneShellState,
+    pred: impl Fn(&ActiveRunRow) -> bool,
+) -> bool {
+    state.with_workspace(|ws| {
+        matches!(ws.route(), Route::Active)
+            && active_work_runs(ws).iter().any(&pred)
+    })
 }
 
 /// Handles Nav, Lists & Discovery direct-dispatch payloads.
@@ -145,25 +161,47 @@ pub(super) fn try_apply(
     };
     match event {
         NavDispatch::ActiveWorkOpen { run, project } => {
-            apply_active_work_open(state, &run, project.as_deref());
+            if has_active_work(state, |i| {
+                i.run.0.as_ref() == run
+                    && project.as_deref().is_none_or(|p| i.project.0 == p)
+            }) {
+                let run_id = RunId(run.into());
+                state.update_workspace(|ws| ((), ws.open_active(&run_id)));
+            }
         }
         NavDispatch::ActiveWorkStop { run } => {
-            apply_active_work_stop(state, &run);
+            if has_active_work(state, |i| {
+                i.run.0.as_ref() == run
+                    && i.live
+                    && !state.cancelling_runs.contains(run.as_str())
+            }) {
+                state.stop_run(&RunId(run.into()));
+            }
         }
         NavDispatch::ActiveWorkClose { run } => {
-            apply_active_work_close(state, &run);
+            if has_active_work(state, |i| i.run.0.as_ref() == run && !i.live) {
+                let run_id = RunId(run.into());
+                let now = heiko_ui_state::class_a::now_nanos();
+                state.update_workspace(|ws| {
+                    ((), vec![ws.close_run(&run_id, now)])
+                });
+            }
         }
         NavDispatch::HistoryOpen {
             run,
             project,
             revision,
         } => {
-            apply_history_open(
+            if validate_history_fields(
                 state,
                 &run,
                 project.as_deref(),
                 revision.as_deref(),
-            );
+            )
+            .is_some()
+            {
+                state.apply(ShellAction::Navigate(ShellRoute::Run(run)));
+            }
         }
         NavDispatch::SidebarOpen { row, compact } => {
             apply_sidebar(state, &row, compact, false);
@@ -171,11 +209,16 @@ pub(super) fn try_apply(
         NavDispatch::SidebarToggleGroup { row, compact } => {
             apply_sidebar(state, &row, compact, true);
         }
-        NavDispatch::PhoneNav { action } => {
-            apply_phone_nav(state, &action);
-        }
+        NavDispatch::PhoneNav { action } => apply_phone_nav(state, &action),
         NavDispatch::PhoneTab { tab } => {
-            apply_phone_tab(state, &tab);
+            let target = match tab.as_str() {
+                "inbox" => WorkspaceTab::Inbox,
+                "issues" => WorkspaceTab::Issues,
+                "runs" => WorkspaceTab::Runs,
+                "more" => WorkspaceTab::More,
+                _ => return true,
+            };
+            state.switch_workspace_tab(target);
         }
         NavDispatch::InboxTab { done } => {
             if state
@@ -184,71 +227,189 @@ pub(super) fn try_apply(
                 state.apply(ShellAction::SetInboxDone(done));
             }
         }
-        NavDispatch::InboxNewRun {} => {
+        NavDispatch::InboxNewRun => {
             if state
                 .with_workspace(|ws| matches!(ws.route(), Route::Inbox { .. }))
             {
                 state.apply(ShellAction::Navigate(ShellRoute::NewRun));
             }
         }
-        NavDispatch::InboxSelect { row } => {
-            apply_inbox_row(state, &row, false);
-        }
-        NavDispatch::InboxPreview { row } => {
-            apply_inbox_row(state, &row, true);
-        }
-        NavDispatch::InboxPreviewBack {} => {
-            if live_inbox_preview_exists(state) {
+        NavDispatch::InboxSelect { row } => apply_inbox_row(state, &row, false),
+        NavDispatch::InboxPreview { row } => apply_inbox_row(state, &row, true),
+        NavDispatch::InboxPreviewBack => {
+            if resolve_inbox_preview(state, phone_layout(state)).is_some() {
                 state.apply(ShellAction::GoBack);
             }
         }
-        NavDispatch::InboxPreviewOpenRun {} => {
-            apply_inbox_preview_open_run(state);
+        NavDispatch::InboxPreviewOpenRun => {
+            if let Some((_, _, _, target)) =
+                resolve_inbox_preview(state, phone_layout(state))
+                && let (Some(run_id), _) =
+                    inbox_preview_run_state(state, &target)
+            {
+                state.apply(ShellAction::Navigate(ShellRoute::Run(run_id)));
+            }
         }
-        NavDispatch::InboxPreviewSend {} => {
-            apply_inbox_preview_send(state);
+        NavDispatch::InboxPreviewSend => {
+            if let Some((_, _, _, target)) =
+                resolve_inbox_preview(state, phone_layout(state))
+                && inbox_preview_run_state(state, &target).1
+                && (!state.composer_text().trim().is_empty()
+                    || !state.composer_images.is_empty())
+            {
+                state.apply(ShellAction::SubmitPrompt);
+            }
         }
         NavDispatch::InboxPreviewAnswer { id } => {
-            apply_inbox_preview_answer(state, &id);
+            if let Some((
+                _,
+                _,
+                project,
+                InboxPreviewTarget::Plugin { owner, item },
+            )) = resolve_inbox_preview(state, phone_layout(state))
+                && let Some((_, action)) =
+                    item.actions.iter().enumerate().find(|(index, action)| {
+                        digest((owner, &item.id, index, action)) == id
+                    })
+            {
+                crate::inbox_controls::apply_inbox_plugin_answer(
+                    state,
+                    owner,
+                    &project.unwrap_or_default(),
+                    &item,
+                    action,
+                );
+            }
         }
-        NavDispatch::PluginChatsWritePlugin {} => {
+        NavDispatch::PluginChatsWritePlugin => {
             apply_plugin_chats_write(state);
         }
         NavDispatch::PluginChatsSelectScope { entry, project_id } => {
-            apply_plugin_chats_select_scope(state, &entry, &project_id);
+            if let Some(live) = state.with_workspace(resolve_plugin_chats)
+                && live.raw_entry.as_deref() == Some(entry.as_str())
+                && live.scopes.iter().any(|(id, _)| id == &project_id)
+            {
+                let mut params = live.route_params;
+                params.insert(ENTRY.to_owned(), entry);
+                if project_id.is_empty() {
+                    params.remove(SCOPE);
+                } else {
+                    params.insert(SCOPE.to_owned(), project_id);
+                }
+                state.navigate_workspace(Route::Plugin {
+                    plugin: MANAGER.to_owned(),
+                    page: MANAGER_PAGE.to_owned(),
+                    params,
+                });
+            }
         }
         NavDispatch::PluginChatsOpenChat { run_id } => {
-            apply_plugin_chats_open_chat(state, &run_id);
+            if let Some(live) = state.with_workspace(resolve_plugin_chats)
+                && live.chats.iter().any(|(id, _, _)| id == &run_id)
+            {
+                state.navigate_workspace(Route::Run(RunId(run_id.into())));
+            }
         }
         NavDispatch::PluginDirectoryOpen { package, revision } => {
-            apply_plugin_directory_open(state, &package, revision.as_deref());
+            if let Some(pkg) =
+                resolve_directory_package(state, &package, revision.as_deref())
+                && let Some(route) = pkg.route
+            {
+                state.navigate_workspace(route);
+            }
         }
         NavDispatch::PluginDirectorySetEnabled {
             package,
             enabled,
             revision,
         } => {
-            apply_plugin_directory_set_enabled(
-                state,
-                &package,
-                enabled,
-                revision.as_deref(),
-            );
+            if let Some(pkg) =
+                resolve_directory_package(state, &package, revision.as_deref())
+                && pkg.is_luau
+                && pkg.enabled != enabled
+            {
+                state.apply(ShellAction::TogglePlugin(pkg.name));
+            }
         }
         NavDispatch::PluginDirectoryChooseRole { slot, candidate } => {
-            apply_plugin_directory_choose_role(state, &slot, &candidate);
+            let valid = state.with_workspace(|ws| {
+                matches!(ws.route(), Route::Plugins)
+                    && plugin_roles(ws).iter().any(|r| {
+                        r.slot == slot
+                            && r.candidates.iter().any(|c| c == &candidate)
+                    })
+            });
+            if valid {
+                let now = heiko_ui_state::class_a::now_nanos();
+                state.update_workspace(|ws| {
+                    (
+                        (),
+                        choose_plugin_role(ws, &slot, &candidate, now)
+                            .into_iter()
+                            .collect(),
+                    )
+                });
+            }
         }
         NavDispatch::PluginDirectoryChooseTitlePolicy { package } => {
-            apply_plugin_directory_choose_title_policy(state, &package);
+            apply_title_policy(state, Some(&package));
         }
-        NavDispatch::PluginDirectoryResetTitlePolicy {} => {
-            apply_plugin_directory_reset_title_policy(state);
+        NavDispatch::PluginDirectoryResetTitlePolicy => {
+            apply_title_policy(state, None);
         }
-        NavDispatch::PluginDirectoryWrite {} => {
-            apply_plugin_directory_write(state);
+        NavDispatch::PluginDirectoryWrite => {
+            let can_write = state.with_workspace(|ws| {
+                matches!(ws.route(), Route::Plugins)
+                    && (catalog_plugin_data_raw(ws, MANAGER).is_some()
+                        || ws
+                            .synced
+                            .catalog
+                            .plugins
+                            .iter()
+                            .any(|p| p.name == MANAGER))
+            });
+            if can_write {
+                state.put_plugin_composer_text(WRITE_DRAFT_PREFIX.to_owned());
+            }
         }
     }
     true
+}
+
+fn validate_history_fields(
+    state: &RuneShellState,
+    run: &str,
+    project: Option<&str>,
+    revision: Option<&str>,
+) -> Option<(Option<String>, String)> {
+    state.with_workspace(|workspace| {
+        if workspace.route() != &Route::History {
+            return None;
+        }
+        let active = workspace.active_project_id();
+        let active_str = active.as_ref().map(|id| id.as_str());
+        if project.is_some() && project != active_str {
+            return None;
+        }
+        let scoped: Vec<&RunSummary> = state
+            .runs
+            .iter()
+            .filter(|r| active_str.is_none_or(|p| r.project_id == p))
+            .collect();
+        if let Some(expected_rev) = revision {
+            let identity: Vec<(&str, &str)> = scoped
+                .iter()
+                .map(|r| (r.id.as_str(), r.project_id.as_str()))
+                .collect();
+            if digest((active_str, identity)) != expected_rev {
+                return None;
+            }
+        }
+        scoped
+            .iter()
+            .find(|c| c.id == run)
+            .map(|c| (active.map(|id| id.0), c.id.clone()))
+    })
 }
 
 /// Validates a `history_open` payload against live state and returns
@@ -265,121 +426,12 @@ pub(crate) fn validate_history_open(
     else {
         return None;
     };
-    state.with_workspace(|workspace| {
-        if workspace.route() != &Route::History {
-            return None;
-        }
-        let active = workspace.active_project_id();
-        let active_str = active.as_ref().map(|id| id.as_str());
-        if project.is_some() && project.as_deref() != active_str {
-            return None;
-        }
-        let scoped: Vec<&RunSummary> = state
-            .runs
-            .iter()
-            .filter(|r| active_str.is_none_or(|p| r.project_id == p))
-            .collect();
-        if let Some(expected_rev) = revision.as_deref() {
-            let identity: Vec<(&str, &str)> = scoped
-                .iter()
-                .map(|r| (r.id.as_str(), r.project_id.as_str()))
-                .collect();
-            let live_rev = digest((active_str, identity));
-            if live_rev != expected_rev {
-                return None;
-            }
-        }
-        scoped
-            .iter()
-            .find(|candidate| candidate.id == run)
-            .map(|candidate| (active.map(|id| id.0), candidate.id.clone()))
-    })
-}
-
-fn apply_active_work_open(
-    state: &mut RuneShellState,
-    run: &str,
-    project: Option<&str>,
-) {
-    let valid = state.with_workspace(|ws| {
-        matches!(ws.route(), Route::Active)
-            && crate::shell::luau_root::ui_state::nav::active_work_runs(ws)
-                .iter()
-                .any(|item| {
-                    item.run.0.as_ref() == run
-                        && project.is_none_or(|p| item.project.0 == p)
-                })
-    });
-    if valid {
-        let run_id = RunId(run.to_owned().into());
-        state.update_workspace(|ws| ((), ws.open_active(&run_id)));
-    }
-}
-
-fn apply_active_work_stop(state: &mut RuneShellState, run: &str) {
-    let valid = state.with_workspace(|ws| {
-        matches!(ws.route(), Route::Active)
-            && crate::shell::luau_root::ui_state::nav::active_work_runs(ws)
-                .iter()
-                .any(|item| {
-                    item.run.0.as_ref() == run
-                        && item.live
-                        && !state.cancelling_runs.contains(run)
-                })
-    });
-    if valid {
-        state.stop_run(&RunId(run.to_owned().into()));
-    }
-}
-
-fn apply_active_work_close(state: &mut RuneShellState, run: &str) {
-    let valid = state.with_workspace(|ws| {
-        matches!(ws.route(), Route::Active)
-            && crate::shell::luau_root::ui_state::nav::active_work_runs(ws)
-                .iter()
-                .any(|item| item.run.0.as_ref() == run && !item.live)
-    });
-    if valid {
-        let run_id = RunId(run.to_owned().into());
-        let now = heiko_ui_state::class_a::now_nanos();
-        state.update_workspace(|ws| ((), vec![ws.close_run(&run_id, now)]));
-    }
-}
-
-fn apply_history_open(
-    state: &mut RuneShellState,
-    run: &str,
-    project: Option<&str>,
-    revision: Option<&str>,
-) {
-    let valid = state.with_workspace(|workspace| {
-        if workspace.route() != &Route::History {
-            return false;
-        }
-        let active = workspace.active_project_id();
-        let active_str = active.as_ref().map(|id| id.as_str());
-        if project.is_some() && project != active_str {
-            return false;
-        }
-        let scoped: Vec<&RunSummary> = state
-            .runs
-            .iter()
-            .filter(|r| active_str.is_none_or(|p| r.project_id == p))
-            .collect();
-        if let Some(expected_rev) = revision {
-            let identity: Vec<(&str, &str)> = scoped
-                .iter()
-                .map(|r| (r.id.as_str(), r.project_id.as_str()))
-                .collect();
-            if digest((active_str, identity)) != expected_rev {
-                return false;
-            }
-        }
-        scoped.iter().any(|candidate| candidate.id == run)
-    });
-    if valid {
-        state.apply(ShellAction::Navigate(ShellRoute::Run(run.to_owned())));
-    }
+    validate_history_fields(
+        state,
+        &run,
+        project.as_deref(),
+        revision.as_deref(),
+    )
 }
 
 enum SidebarTarget {
@@ -397,16 +449,16 @@ fn apply_sidebar(
     toggle: bool,
 ) {
     let compact = phone_layout(state);
-    if let Some(was_compact) = expected_compact
-        && was_compact != compact
-    {
+    if expected_compact.is_some_and(|was| was != compact) {
         return;
     }
     let project = state.with_workspace(|ws| ws.active_project_id());
-    let project_str = project.as_ref().map(|p| p.as_str());
-    let Some(target) =
-        resolve_sidebar_target(state, project_str, compact, row_id)
-    else {
+    let Some(target) = resolve_sidebar_target(
+        state,
+        project.as_ref().map(|p| p.as_str()),
+        compact,
+        row_id,
+    ) else {
         return;
     };
     if toggle && !matches!(target, SidebarTarget::Run { grouped: true, .. }) {
@@ -430,18 +482,39 @@ fn apply_sidebar(
     }
 }
 
+fn find_plugin_sidebar_target(
+    state: &RuneShellState,
+    prefix: &str,
+    skip_label: &str,
+    row_id: &str,
+    entries: Vec<(&'static str, heiko_ui_plugin::view::NavEntry)>,
+) -> Option<SidebarTarget> {
+    entries.into_iter().find_map(|(plugin, entry)| {
+        if entry.label.eq_ignore_ascii_case(skip_label) {
+            return None;
+        }
+        let target = link_to_route(state, plugin, entry.to);
+        let id = address_id(
+            prefix,
+            (plugin, heiko_ui_client::route::Route::from(&target)),
+        );
+        (id == row_id).then_some(SidebarTarget::Workspace(target))
+    })
+}
+
 fn resolve_sidebar_target(
     state: &RuneShellState,
     project: Option<&str>,
     compact: bool,
     row_id: &str,
 ) -> Option<SidebarTarget> {
-    if compact {
-        for entry in &state.projects {
-            if address_id("nav-project", &entry.id) == row_id {
-                return Some(SidebarTarget::Project(entry.id.clone()));
-            }
-        }
+    if compact
+        && let Some(entry) = state
+            .projects
+            .iter()
+            .find(|e| address_id("nav-project", &e.id) == row_id)
+    {
+        return Some(SidebarTarget::Project(entry.id.clone()));
     }
     match row_id {
         "nav-new-run" => return Some(SidebarTarget::Shell(ShellRoute::NewRun)),
@@ -454,17 +527,20 @@ fn resolve_sidebar_target(
         "nav-history" => {
             return Some(SidebarTarget::Shell(ShellRoute::History));
         }
-        "nav-pairing" => {
-            if !compact && registry().get("heiko-phones").is_some() {
-                return Some(SidebarTarget::Workspace(Route::Plugin {
-                    plugin: "heiko-phones".into(),
-                    page: "phones".into(),
-                    params: Default::default(),
-                }));
-            }
-            return Some(SidebarTarget::Shell(ShellRoute::Pairing));
-        }
         "nav-models" => return Some(SidebarTarget::Shell(ShellRoute::Models)),
+        "nav-pairing" => {
+            return Some(
+                if !compact && registry().get("heiko-phones").is_some() {
+                    SidebarTarget::Workspace(Route::Plugin {
+                        plugin: "heiko-phones".into(),
+                        page: "phones".into(),
+                        params: Default::default(),
+                    })
+                } else {
+                    SidebarTarget::Shell(ShellRoute::Pairing)
+                },
+            );
+        }
         _ => {}
     }
 
@@ -485,25 +561,7 @@ fn resolve_sidebar_target(
             }
             _ => {}
         }
-        let runs: Vec<&RunSummary> = state
-            .runs
-            .iter()
-            .filter(|run| run.project_id == project)
-            .collect();
-        let present: HashSet<&str> =
-            runs.iter().map(|run| run.id.as_str()).collect();
-        let mut children: BTreeMap<&str, Vec<&RunSummary>> = BTreeMap::new();
-        let mut roots = Vec::new();
-        for run in runs {
-            if let Some(parent) = run.parent_id.as_deref()
-                && parent != run.id
-                && present.contains(parent)
-            {
-                children.entry(parent).or_default().push(run);
-            } else {
-                roots.push(run);
-            }
-        }
+        let (roots, children) = project_run_tree(&state.runs, project);
         for run in roots {
             let grouped = children.get(run.id.as_str());
             let collapsed =
@@ -514,51 +572,41 @@ fn resolve_sidebar_target(
                     grouped: collapsed.is_some(),
                 });
             }
-            if let Some(group) = grouped.filter(|_| collapsed == Some(false)) {
-                for child in group {
-                    if address_id("nav-run", &child.id) == row_id {
-                        return Some(SidebarTarget::Run {
-                            id: child.id.clone(),
-                            grouped: false,
-                        });
-                    }
-                }
+            if let Some(group) = grouped.filter(|_| collapsed == Some(false))
+                && let Some(child) = group
+                    .iter()
+                    .find(|c| address_id("nav-run", &c.id) == row_id)
+            {
+                return Some(SidebarTarget::Run {
+                    id: child.id.clone(),
+                    grouped: false,
+                });
             }
         }
-        for (plugin, entry) in contributions_by(
+        if let Some(target) = find_plugin_sidebar_target(
             state,
-            points::SIDEBAR_PROJECT,
-            &AtProject {
-                project: project.into(),
-            },
+            "nav-plugin",
+            "Issues",
+            row_id,
+            contributions_by(
+                state,
+                points::SIDEBAR_PROJECT,
+                &AtProject {
+                    project: project.into(),
+                },
+            ),
         ) {
-            if !entry.label.eq_ignore_ascii_case("Issues") {
-                let target = link_to_route(state, plugin, entry.to);
-                let id = address_id(
-                    "nav-plugin",
-                    (plugin, heiko_ui_client::route::Route::from(&target)),
-                );
-                if id == row_id {
-                    return Some(SidebarTarget::Workspace(target));
-                }
-            }
+            return Some(target);
         }
     }
 
-    for (plugin, entry) in contributions_by(state, points::EVERYWHERE, &AtApp) {
-        if !entry.label.eq_ignore_ascii_case("Phones") {
-            let target = link_to_route(state, plugin, entry.to);
-            let id = address_id(
-                "nav-app",
-                (plugin, heiko_ui_client::route::Route::from(&target)),
-            );
-            if id == row_id {
-                return Some(SidebarTarget::Workspace(target));
-            }
-        }
-    }
-
-    None
+    find_plugin_sidebar_target(
+        state,
+        "nav-app",
+        "Phones",
+        row_id,
+        contributions_by(state, points::EVERYWHERE, &AtApp),
+    )
 }
 
 fn apply_phone_nav(state: &mut RuneShellState, action: &str) {
@@ -567,28 +615,24 @@ fn apply_phone_nav(state: &mut RuneShellState, action: &str) {
     }
     match action {
         "search" => state.apply(ShellAction::OpenSearch),
-        "details" => {
-            if state.active_run_id().is_some() {
-                state.apply(ShellAction::ToggleInspector);
-            }
+        "details" if state.active_run_id().is_some() => {
+            state.apply(ShellAction::ToggleInspector);
         }
-        "cancel_run" => {
+        "cancel_run"
             if state.can_cancel_active_run()
-                && !state.is_cancelling_active_run()
-            {
-                state.apply(ShellAction::StopActiveRun);
-            }
+                && !state.is_cancelling_active_run() =>
+        {
+            state.apply(ShellAction::StopActiveRun);
         }
         "outbox" => {
             let step = state.with_workspace(|ws| {
-                if ws.pairing.unsent.is_empty() {
-                    return None;
-                }
-                Some(if ws.pairing.tries > 0 {
-                    PairStep::Unreachable
-                } else {
-                    PairStep::Paired
-                })
+                (!ws.pairing.unsent.is_empty()).then_some(
+                    if ws.pairing.tries > 0 {
+                        PairStep::Unreachable
+                    } else {
+                        PairStep::Paired
+                    },
+                )
             });
             if let Some(step) = step {
                 state.navigate_workspace(Route::Pair(step));
@@ -596,17 +640,6 @@ fn apply_phone_nav(state: &mut RuneShellState, action: &str) {
         }
         _ => {}
     }
-}
-
-fn apply_phone_tab(state: &mut RuneShellState, tab: &str) {
-    let target = match tab {
-        "inbox" => WorkspaceTab::Inbox,
-        "issues" => WorkspaceTab::Issues,
-        "runs" => WorkspaceTab::Runs,
-        "more" => WorkspaceTab::More,
-        _ => return,
-    };
-    state.switch_workspace_tab(target);
 }
 
 fn apply_inbox_row(state: &mut RuneShellState, row_id: &str, preview: bool) {
@@ -622,18 +655,18 @@ fn apply_inbox_row(state: &mut RuneShellState, row_id: &str, preview: bool) {
     }) else {
         return;
     };
-    let found: Option<(String, Option<String>)> = if done {
+    let found = if done {
         let plugins = state.plugin_inbox_items();
-        let resolved = state.done_inbox_entries_with(&plugins);
-        resolved.into_iter().find_map(|entry| {
-            let key = digest((&project, done, &entry.id, &entry.run_id));
-            (key == row_id).then_some((entry.id, entry.run_id))
-        })
+        state
+            .done_inbox_entries_with(&plugins)
+            .into_iter()
+            .find_map(|entry| {
+                (digest((&project, done, &entry.id, &entry.run_id)) == row_id)
+                    .then_some((entry.id, entry.run_id))
+            })
     } else {
-        let wait = state.waiting_inbox_items();
-        wait.into_iter().find_map(|entry| {
-            let key = digest((&project, done, &entry.id, &entry.run_id));
-            (key == row_id)
+        state.waiting_inbox_items().into_iter().find_map(|entry| {
+            (digest((&project, done, &entry.id, &entry.run_id)) == row_id)
                 .then_some((entry.id.clone(), Some(entry.run_id.clone())))
         })
     };
@@ -647,257 +680,15 @@ fn apply_inbox_row(state: &mut RuneShellState, row_id: &str, preview: bool) {
     }
 }
 
-enum LivePreview {
-    Waiting {
-        run_id: String,
-    },
-    Done {
-        run_id: Option<String>,
-    },
-    Plugin {
-        owner: &'static str,
-        project: String,
-        item: Box<PluginItem>,
-    },
-}
-
-fn resolve_live_inbox_preview(state: &RuneShellState) -> Option<LivePreview> {
-    let compact = phone_layout(state);
-    let (route, project) = state.with_workspace(|ws| {
-        (ws.route().clone(), ws.active_project_id().map(|id| id.0))
-    });
-    let Route::Inbox { done, item } = &route else {
-        return None;
-    };
-    if compact && item.is_none() {
-        return None;
-    }
-    if *done {
-        let entry = state.done_preview_item()?;
-        Some(LivePreview::Done {
-            run_id: entry.run_id,
-        })
-    } else if let Some(selected) =
-        item.as_ref().filter(|id| id.starts_with("inbox-plugin/"))
-    {
-        let (owner, plugin_item) = state
-            .plugin_inbox_items()
-            .into_iter()
-            .find(|(owner, item)| {
-                inbox_plugin_resolution_id(owner, &item.id) == *selected
-            })?;
-        Some(LivePreview::Plugin {
-            owner,
-            project: project.unwrap_or_default(),
-            item: Box::new(plugin_item),
-        })
-    } else {
-        let entry = state.inbox_preview_item()?;
-        Some(LivePreview::Waiting {
-            run_id: entry.run_id.clone(),
-        })
-    }
-}
-
-fn live_inbox_preview_exists(state: &RuneShellState) -> bool {
-    resolve_live_inbox_preview(state).is_some()
-}
-
-fn apply_inbox_preview_open_run(state: &mut RuneShellState) {
-    let Some(preview) = resolve_live_inbox_preview(state) else {
-        return;
-    };
-    let run = match &preview {
-        LivePreview::Waiting { run_id } => Some(run_id.as_str()),
-        LivePreview::Done { run_id } => run_id.as_deref(),
-        LivePreview::Plugin { item, .. } => {
-            item.run.as_ref().map(|id| id.0.as_ref())
-        }
-    };
-    let open_run = run.and_then(|id| {
-        state.with_workspace(|ws| {
-            ws.synced
-                .runs
-                .iter()
-                .find(|entry| {
-                    entry.id.0.as_ref() == id && ws.run_in_active_project(entry)
-                })
-                .map(|entry| entry.id.0.to_string())
-        })
-    });
-    if let Some(run_id) = open_run {
-        state.apply(ShellAction::Navigate(ShellRoute::Run(run_id)));
-    }
-}
-
-fn apply_inbox_preview_send(state: &mut RuneShellState) {
-    let Some(LivePreview::Waiting { run_id }) =
-        resolve_live_inbox_preview(state)
-    else {
-        return;
-    };
-    let reply_allowed = state.with_workspace(|ws| {
-        ws.synced.runs.iter().any(|entry| {
-            entry.id.0.as_ref() == run_id
-                && ws.run_in_active_project(entry)
-                && entry.ending.is_none()
-                && ws.composer_target_run().as_ref() == Some(&entry.id)
-        })
-    });
-    let has_content = !state.composer_text().trim().is_empty()
-        || !state.composer_images.is_empty();
-    if reply_allowed && has_content {
-        state.apply(ShellAction::SubmitPrompt);
-    }
-}
-
-fn apply_inbox_preview_answer(state: &mut RuneShellState, answer_id: &str) {
-    let Some(LivePreview::Plugin {
-        owner,
-        project,
-        item,
-    }) = resolve_live_inbox_preview(state)
-    else {
-        return;
-    };
-    let matched = item.actions.iter().enumerate().find(|(index, action)| {
-        digest((owner, &item.id, index, action)) == answer_id
-    });
-    if let Some((_, action)) = matched {
-        crate::inbox_controls::apply_inbox_plugin_answer(
-            state, owner, &project, &item, action,
-        );
-    }
-}
-
-struct LivePluginChats {
-    own_project: Option<String>,
-    route_params: BTreeMap<String, String>,
-    entry: Option<String>,
-    can_write_plugin: bool,
-    workspace_available: bool,
-    scope_ids: Vec<String>,
-    chat_run_ids: Vec<String>,
-}
-
-fn resolve_live_plugin_chats(
-    workspace: &HeadlessWorkspace,
-) -> Option<LivePluginChats> {
-    let Route::Plugin {
-        plugin,
-        page,
-        params,
-    } = workspace.route()
-    else {
-        return None;
-    };
-    if plugin != MANAGER || page != MANAGER_PAGE || params.contains_key("page")
-    {
-        return None;
-    }
-    let catalog = &workspace.synced.catalog;
-    let managed = catalog_plugin_data_raw(workspace, MANAGER);
-    let raw_entries = managed
-        .and_then(|data| data.get("plugins"))
-        .and_then(Value::as_array);
-    let requested_entry = params
-        .get(ENTRY)
-        .map(|entry| entry.trim())
-        .filter(|entry| !entry.is_empty());
-    let requested_id = params.get(PACKAGE_ID_PARAM).map(String::as_str);
-
-    if let Some(entry_name) = requested_entry
-        && let Some(entries) = raw_entries
-        && let Some(found) = entries.iter().find(|entry| {
-            entry.get("name").and_then(Value::as_str) == Some(entry_name)
-                && requested_id
-                    .is_none_or(|wanted| plugin_entry_id(entry) == wanted)
-        })
-        && found
-            .get("app")
-            .and_then(|app| app.get("page"))
-            .is_some_and(|page| !page.is_null())
-    {
-        return None;
-    }
-
-    let own_project = managed
-        .and_then(|data| data.get("own_project"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned);
-    let can_write_plugin = managed.is_some()
-        && catalog.plugins.iter().any(|info| info.name == MANAGER);
-    let workspace_available = own_project.as_deref().is_some_and(|own_id| {
-        let project_ok = catalog
-            .projects
-            .iter()
-            .find(|project| project.id.as_str() == own_id)
-            .is_some_and(|project| !project.hidden);
-        let has_repo = catalog
-            .repos
-            .iter()
-            .any(|repo| repo.project.as_str() == own_id);
-        let repo_ok = !has_repo
-            || catalog
-                .repos
-                .iter()
-                .any(|repo| repo.project.as_str() == own_id && !repo.hidden);
-        project_ok && repo_ok
-    });
-
-    let entry = requested_entry.map(str::to_owned);
-    let mut scope_ids = Vec::new();
-    if entry.is_some() {
-        scope_ids.push(String::new());
-        for project in catalog
-            .listed_projects()
-            .filter(|project| {
-                Some(project.id.as_str()) != own_project.as_deref()
-            })
-            .take(PLUGIN_CHATS_MAX_SCOPES.saturating_sub(1))
-        {
-            scope_ids.push(project.id.0.clone());
-        }
-    }
-    let chat_run_ids = if entry.is_none()
-        && workspace_available
-        && let Some(own_id) = own_project.as_deref()
-    {
-        workspace
-            .synced
-            .runs
-            .iter()
-            .filter(|run| {
-                run.project.as_str() == own_id && !run.title.trim().is_empty()
-            })
-            .take(PLUGIN_CHATS_MAX_CHATS)
-            .map(|run| run.id.0.to_string())
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    Some(LivePluginChats {
-        own_project,
-        route_params: params.clone(),
-        entry,
-        can_write_plugin,
-        workspace_available,
-        scope_ids,
-        chat_run_ids,
-    })
-}
-
 fn apply_plugin_chats_write(state: &mut RuneShellState) {
-    let Some(live) = state.with_workspace(resolve_live_plugin_chats) else {
+    let Some(live) = state.with_workspace(resolve_plugin_chats) else {
         return;
     };
-    if !live.can_write_plugin || !live.workspace_available {
-        return;
-    }
-    let Some(own_project) = live.own_project else {
+    let (true, true, Some(own_project)) = (
+        live.can_write_plugin,
+        live.workspace_available,
+        live.own_project,
+    ) else {
         return;
     };
     let selectable = state.with_workspace(|ws| {
@@ -911,8 +702,6 @@ fn apply_plugin_chats_write(state: &mut RuneShellState) {
         let existing = state.composer_text();
         let next = if existing.starts_with(WRITE_DRAFT_PREFIX) {
             existing.to_owned()
-        } else if existing.is_empty() {
-            WRITE_DRAFT_PREFIX.to_owned()
         } else {
             format!("{WRITE_DRAFT_PREFIX}{existing}")
         };
@@ -923,241 +712,63 @@ fn apply_plugin_chats_write(state: &mut RuneShellState) {
     }
 }
 
-fn apply_plugin_chats_select_scope(
-    state: &mut RuneShellState,
-    entry: &str,
-    project_id: &str,
-) {
-    let Some(live) = state.with_workspace(resolve_live_plugin_chats) else {
-        return;
-    };
-    if live.entry.as_deref() != Some(entry)
-        || !live.scope_ids.iter().any(|id| id == project_id)
-    {
-        return;
-    }
-    let mut params = live.route_params;
-    params.insert(ENTRY.to_owned(), entry.to_owned());
-    if project_id.is_empty() {
-        params.remove(SCOPE);
-    } else {
-        params.insert(SCOPE.to_owned(), project_id.to_owned());
-    }
-    state.navigate_workspace(Route::Plugin {
-        plugin: MANAGER.to_owned(),
-        page: MANAGER_PAGE.to_owned(),
-        params,
-    });
-}
-
-fn apply_plugin_chats_open_chat(state: &mut RuneShellState, run_id: &str) {
-    let Some(live) = state.with_workspace(resolve_live_plugin_chats) else {
-        return;
-    };
-    if !live.chat_run_ids.iter().any(|id| id == run_id) {
-        return;
-    }
-    state.navigate_workspace(Route::Run(RunId(run_id.to_owned().into())));
-}
-
 struct LiveDirectoryPackage {
     name: String,
     is_luau: bool,
     enabled: bool,
     route: Option<Route>,
-    revision: String,
 }
 
 fn resolve_directory_package(
     state: &RuneShellState,
     package_id: &str,
+    expected_revision: Option<&str>,
 ) -> Option<LiveDirectoryPackage> {
     state.with_workspace(|ws| {
         if !matches!(ws.route(), Route::Plugins) {
             return None;
         }
-        let managed = catalog_plugin_data_raw(ws, MANAGER);
-        let builds = managed
-            .and_then(|data| data.get("plugins")?.as_array())
-            .into_iter()
-            .flatten()
-            .filter_map(|entry| {
-                Some((
-                    entry.get("name")?.as_str()?,
-                    (
-                        entry.get("version").and_then(Value::as_str),
-                        entry.get("built_in").and_then(Value::as_bool),
-                        entry
-                            .get("overrides_built_in")
-                            .and_then(Value::as_bool),
-                    ),
-                ))
-            })
-            .collect::<BTreeMap<_, _>>();
-        let plugin = state.plugins.iter().find(|plugin| {
-            digest(("package", plugin.is_luau, &plugin.name)) == package_id
-        })?;
+        let builds =
+            managed_plugin_builds(catalog_plugin_data_raw(ws, MANAGER));
+        let plugin = state
+            .plugins
+            .iter()
+            .find(|p| digest(("package", p.is_luau, &p.name)) == package_id)?;
         let route = directory_plugin_route(plugin);
-        let address = route.as_ref().map(heiko_ui_client::route::Route::from);
-        let build = plugin
-            .is_luau
-            .then(|| builds.get(plugin.name.as_str()))
-            .flatten();
-        let revision = digest((
+        let revision = directory_package_revision(
             package_id,
-            plugin.enabled,
-            &plugin.status_note,
-            &address,
-            build,
-        ));
+            plugin,
+            route.as_ref(),
+            &builds,
+        );
+        if expected_revision.is_some_and(|rev| rev != revision) {
+            return None;
+        }
         Some(LiveDirectoryPackage {
             name: plugin.name.clone(),
             is_luau: plugin.is_luau,
             enabled: plugin.enabled,
             route,
-            revision,
         })
     })
 }
 
-fn apply_plugin_directory_open(
-    state: &mut RuneShellState,
-    package_id: &str,
-    expected_revision: Option<&str>,
-) {
-    let Some(pkg) = resolve_directory_package(state, package_id) else {
-        return;
-    };
-    if let Some(rev) = expected_revision
-        && rev != pkg.revision
-    {
-        return;
-    }
-    if let Some(route) = pkg.route {
-        state.navigate_workspace(route);
-    }
-}
-
-fn apply_plugin_directory_set_enabled(
-    state: &mut RuneShellState,
-    package_id: &str,
-    enabled: bool,
-    expected_revision: Option<&str>,
-) {
-    let Some(pkg) = resolve_directory_package(state, package_id) else {
-        return;
-    };
-    if !pkg.is_luau || pkg.enabled == enabled {
-        return;
-    }
-    if let Some(rev) = expected_revision
-        && rev != pkg.revision
-    {
-        return;
-    }
-    state.apply(ShellAction::TogglePlugin(pkg.name));
-}
-
-fn apply_plugin_directory_choose_role(
-    state: &mut RuneShellState,
-    slot: &str,
-    candidate: &str,
-) {
-    let valid = state.with_workspace(|ws| {
-        matches!(ws.route(), Route::Plugins)
-            && plugin_roles(ws).iter().any(|role| {
-                role.slot == slot
-                    && role.candidates.iter().any(|c| c == candidate)
-            })
-    });
-    if !valid {
-        return;
-    }
-    let now = heiko_ui_state::class_a::now_nanos();
-    state.update_workspace(|workspace| {
-        (
-            (),
-            choose_plugin_role(workspace, slot, candidate, now)
-                .into_iter()
-                .collect(),
-        )
-    });
-}
-
-fn apply_plugin_directory_choose_title_policy(
-    state: &mut RuneShellState,
-    package: &str,
-) {
+fn apply_title_policy(state: &mut RuneShellState, package: Option<&str>) {
     let effect = state.with_workspace(|ws| {
         if !matches!(ws.route(), Route::Plugins) {
             return None;
         }
         let policy = luau_title_policy(ws)?;
-        if !policy.candidates.iter().any(|c| c == package) {
-            return None;
-        }
-        choose_luau_title_policy(
-            ws,
-            &TitlePolicyChoice::Select {
-                package: package.to_owned(),
-            },
-        )
+        let choice = match package {
+            Some(pkg) if policy.candidates.iter().any(|c| c == pkg) => {
+                TitlePolicyChoice::Select {
+                    package: pkg.to_owned(),
+                }
+            }
+            None if policy.preferred.is_some() => TitlePolicyChoice::Reset,
+            _ => return None,
+        };
+        choose_luau_title_policy(ws, &choice)
     });
     state.pending_workspace_events.extend(effect);
-}
-
-fn apply_plugin_directory_reset_title_policy(state: &mut RuneShellState) {
-    let effect = state.with_workspace(|ws| {
-        if !matches!(ws.route(), Route::Plugins) {
-            return None;
-        }
-        let policy = luau_title_policy(ws)?;
-        policy.preferred.as_ref()?;
-        choose_luau_title_policy(ws, &TitlePolicyChoice::Reset)
-    });
-    state.pending_workspace_events.extend(effect);
-}
-
-fn apply_plugin_directory_write(state: &mut RuneShellState) {
-    let can_write = state.with_workspace(|ws| {
-        matches!(ws.route(), Route::Plugins)
-            && (catalog_plugin_data_raw(ws, MANAGER).is_some()
-                || ws
-                    .synced
-                    .catalog
-                    .plugins
-                    .iter()
-                    .any(|plugin| plugin.name == MANAGER))
-    });
-    if can_write {
-        state.put_plugin_composer_text(WRITE_DRAFT_PREFIX.to_owned());
-    }
-}
-
-fn directory_plugin_route(plugin: &PluginEntry) -> Option<Route> {
-    if plugin.is_luau {
-        Some(Route::Plugin {
-            plugin: MANAGER.to_owned(),
-            page: MANAGER_PAGE.to_owned(),
-            params: BTreeMap::from([(ENTRY.to_owned(), plugin.name.clone())]),
-        })
-    } else {
-        registry()
-            .get(&plugin.name)
-            .and_then(|entry| entry.pages().first().map(|page| page.name))
-            .map(|page| Route::Plugin {
-                plugin: plugin.name.clone(),
-                page: page.to_owned(),
-                params: Default::default(),
-            })
-    }
-}
-
-fn plugin_entry_id(entry: &Value) -> String {
-    let field = |k| entry.get(k).and_then(Value::as_str).unwrap_or_default();
-    digest((field("name"), field("version")))
-}
-
-fn address_id(namespace: &str, value: impl serde::Serialize) -> String {
-    format!("{namespace}-{}", digest(value))
 }
