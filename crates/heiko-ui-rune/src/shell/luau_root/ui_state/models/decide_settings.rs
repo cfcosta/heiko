@@ -1,44 +1,6 @@
-#![allow(dead_code, unused_imports)]
-pub(crate) mod types {
-    // Decision service key page and safe usage summary contract.
+//! Decision service key page and safe usage summary projection, action
+//! handling, and trusted native key-entry slot.
 
-    use serde::{Deserialize, Serialize};
-
-    pub const PLUGIN_NAME: &str = "heiko-decide";
-    pub const KEY_PAGE: &str = "key";
-    pub const KEY_SLOT: &str = "native/decide-key-entry";
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(rename_all = "snake_case")]
-    pub enum Placement {
-        Models,
-        KeyPage,
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(rename_all = "snake_case")]
-    pub enum KeyStatus {
-        Unconfigured,
-        Configured,
-        Unreadable,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct View {
-        pub revision: String,
-        pub placement: Placement,
-        pub status: KeyStatus,
-        pub summary: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub stats_line: Option<String>,
-        pub can_enter_key: bool,
-        pub can_forget: bool,
-        pub has_key_slot: bool,
-    }
-}
-// Decision service key page and safe usage summary projection, action
-// handling, and trusted native key-entry slot.
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -51,8 +13,8 @@ use heiko_ui_state::{
     workspace::headless::HeadlessWorkspace,
 };
 use rune::El;
+use serde::Serialize;
 use serde_json::{Value, json};
-pub(crate) use types::*;
 
 use crate::{
     RuneShellState,
@@ -76,7 +38,36 @@ use crate::{
     },
 };
 
-pub(crate) const SLOT: &str = KEY_SLOT;
+pub(crate) const PLUGIN_NAME: &str = "heiko-decide";
+pub(crate) const KEY_PAGE: &str = "key";
+pub(crate) const SLOT: &str = "native/decide-key-entry";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Placement {
+    Models,
+    KeyPage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum KeyStatus {
+    Unconfigured,
+    Configured,
+    Unreadable,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct View {
+    pub(crate) placement: Placement,
+    pub(crate) status: KeyStatus,
+    pub(crate) summary: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) stats_line: Option<String>,
+    pub(crate) can_enter_key: bool,
+    pub(crate) can_forget: bool,
+    pub(crate) has_key_slot: bool,
+}
 const MAX_KEY_BYTES: usize = 4096;
 const KEY_INPUT_PREFIX: &str = "__heiko-decide-key-entry-";
 
@@ -200,12 +191,6 @@ impl Index {
                     .inner
                     .is_active_for(&scope)
             });
-        let revision = digest((
-            &scope.status_revision,
-            can_enter_key,
-            can_forget,
-            has_key_slot,
-        ));
         let summary = match parsed.status {
             KeyStatus::Configured => SUMMARY_CONFIGURED,
             KeyStatus::Unconfigured => SUMMARY_UNCONFIGURED,
@@ -213,7 +198,6 @@ impl Index {
         }
         .to_owned();
         let view = View {
-            revision,
             placement,
             status: parsed.status,
             summary,
@@ -223,10 +207,6 @@ impl Index {
             has_key_slot,
         };
         Some(Self { view, scope })
-    }
-
-    pub(crate) fn view(&self) -> View {
-        self.view.clone()
     }
 }
 

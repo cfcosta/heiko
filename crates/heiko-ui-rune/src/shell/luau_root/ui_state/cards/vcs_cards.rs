@@ -1,145 +1,16 @@
-#![allow(dead_code, unused_imports)]
-pub(crate) mod types {
-    // Bounded VCS tool cards (`vcs_status`, `vcs_diff`, `vcs_show`, `vcs_log`,
-    // `vcs_commit`, confirming tools, and `spawn`) with keyed file selection and
-    // full-ID change picking for a run's transcript (#377).
+//! Native host projection, keyed UI-state dispatch, and native diff slot
+//! mounting for VCS tool cards (`vcs_status`, `vcs_diff`, `vcs_show`,
+//! `vcs_log`, `vcs_commit`, confirming tools, and `spawn`) (#377).
+//!
+//! Mirrors `heiko_vcs::ui`'s parsing and key contracts (`file:{run}:{call}:{path}`,
+//! `pick:{run}:{call}`) without coupling `heiko-ui-rune` directly to `heiko-vcs`.
+//! Actions only write `heiko-vcs` UI state via `set_plugin_ui` — zero
+//! repository mutations are possible through this slice.
 
-    pub use heiko_ui_client::common::ChangeKind;
-    use serde::{Deserialize, Serialize};
-    /// Canonical plugin owner for VCS tool cards.
-    pub const OWNER: &str = "heiko-vcs";
-
-    /// Maximum VCS cards projected per run snapshot.
-    pub const MAX_CARDS: usize = 64;
-
-    /// Maximum files listed before summarizing overflow (matches `heiko-vcs`).
-    pub const FILES_PEEK: usize = 12;
-
-    /// Maximum files projected per interactive diff card.
-    pub const MAX_FILES_PER_CARD: usize = 64;
-
-    /// Maximum log changes projected per `vcs_log` card.
-    pub const MAX_CHANGES_PER_CARD: usize = 64;
-
-    /// Exact file identifier matching `heiko_vcs::ui::file_id`.
-    pub fn file_id(run: &str, call_id: &str, path: &str) -> String {
-        format!("file:{run}:{call_id}:{path}")
-    }
-
-    /// Exact UI state key holding the change picked in a `vcs_log` card,
-    /// matching `heiko_vcs::ui::pick_key`.
-    pub fn pick_key(run: &str, call_id: &str) -> String {
-        format!("pick:{run}:{call_id}")
-    }
-
-    /// Reserved native diff slot name for an expanded file inside a VCS tool card.
-    pub fn file_diff_slot(run: &str, call_id: &str, file_id: &str) -> String {
-        format!("native/vcs-card-diff/{run}/{call_id}/{file_id}")
-    }
-
-    heiko_ui_client::define_str_enum! {
-        pub enum VcsCardKind {
-            Status => "status",
-            Diff => "diff",
-            Show => "show",
-            Log => "log",
-            Commit => "commit",
-            Confirm => "confirm",
-            Spawn => "spawn",
-            Fallback => "fallback",
-        }
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct TooLargeFile {
-        pub path: String,
-        pub size: u64,
-        pub max_size: u64,
-        pub summary: String,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct VcsFileRow {
-        pub file_id: String,
-        pub path: String,
-        pub kind: ChangeKind,
-        pub added: usize,
-        pub removed: usize,
-        pub conflicted: bool,
-        pub binary: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub metadata: Option<String>,
-        pub expanded: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub diff_slot: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub empty_note: Option<String>,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct VcsChangeRow {
-        /// Full change ID (never an abbreviated prefix).
-        pub change_id: String,
-        pub short_id: String,
-        pub commit_id: String,
-        pub first_line: String,
-        pub description: String,
-        pub working_copy: bool,
-        pub conflict: bool,
-        pub divergent: bool,
-        pub empty: bool,
-        pub bookmarks: Vec<String>,
-        pub state: Vec<String>,
-        pub selected: bool,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct VcsCard {
-        pub call_id: String,
-        pub tool: String,
-        pub owner: String,
-        pub kind: VcsCardKind,
-        pub subject: String,
-        pub receipt: Vec<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub warning: Option<String>,
-        pub files: Vec<VcsFileRow>,
-        pub more_files: usize,
-        pub truncated: bool,
-        pub too_large: Vec<TooLargeFile>,
-        pub changes: Vec<VcsChangeRow>,
-        pub more_changes: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub author: Option<String>,
-        pub parents: Vec<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub fallback_note: Option<String>,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct View {
-        pub run: String,
-        pub revision: String,
-        pub cards: Vec<VcsCard>,
-    }
-}
-// Native host projection, keyed UI-state dispatch, and native diff slot
-// mounting for VCS tool cards (`vcs_status`, `vcs_diff`, `vcs_show`,
-// `vcs_log`, `vcs_commit`, confirming tools, and `spawn`) (#377).
-//
-// Mirrors `heiko_vcs::ui`'s parsing and key contracts (`file:{run}:{call}:{path}`,
-// `pick:{run}:{call}`) without coupling `heiko-ui-rune` directly to `heiko-vcs`.
-// Actions only write `heiko-vcs` UI state via `set_plugin_ui` — zero
-// repository mutations are possible through this slice.
 use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_agent::tool::RunId;
-use heiko_ui_client::binding::MountId;
+use heiko_ui_client::{binding::MountId, common::ChangeKind};
 use heiko_ui_data::{
     diff::{FileDiff, parse_files},
     format::counted,
@@ -160,9 +31,8 @@ use heiko_ui_state::{
     workspace::headless::HeadlessWorkspace,
 };
 use rune::{El, col, text};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-pub(crate) use types::*;
 
 use crate::{
     shell::luau_root::{
@@ -173,6 +43,114 @@ use crate::{
     },
     state::RuneShellState,
 };
+
+/// Canonical plugin owner for VCS tool cards.
+pub(crate) const OWNER: &str = "heiko-vcs";
+const MAX_CARDS: usize = 64;
+const FILES_PEEK: usize = 12;
+const MAX_FILES_PER_CARD: usize = 64;
+const MAX_CHANGES_PER_CARD: usize = 64;
+
+/// Exact file identifier matching `heiko_vcs::ui::file_id`.
+pub(crate) fn file_id(run: &str, call_id: &str, path: &str) -> String {
+    format!("file:{run}:{call_id}:{path}")
+}
+
+/// Exact UI state key holding the change picked in a `vcs_log` card,
+/// matching `heiko_vcs::ui::pick_key`.
+fn pick_key(run: &str, call_id: &str) -> String {
+    format!("pick:{run}:{call_id}")
+}
+
+/// Reserved native diff slot name for an expanded file inside a VCS tool card.
+fn file_diff_slot(run: &str, call_id: &str, file_id: &str) -> String {
+    format!("native/vcs-card-diff/{run}/{call_id}/{file_id}")
+}
+
+heiko_ui_client::define_str_enum! {
+    pub(crate) enum VcsCardKind {
+        Status => "status",
+        Diff => "diff",
+        Show => "show",
+        Log => "log",
+        Commit => "commit",
+        Confirm => "confirm",
+        Spawn => "spawn",
+        Fallback => "fallback",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct TooLargeFile {
+    pub(crate) path: String,
+    pub(crate) size: u64,
+    pub(crate) max_size: u64,
+    pub(crate) summary: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct VcsFileRow {
+    pub(crate) file_id: String,
+    pub(crate) path: String,
+    pub(crate) kind: ChangeKind,
+    pub(crate) added: usize,
+    pub(crate) removed: usize,
+    pub(crate) conflicted: bool,
+    pub(crate) binary: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) metadata: Option<String>,
+    pub(crate) expanded: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) diff_slot: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) empty_note: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct VcsChangeRow {
+    /// Full change ID (never an abbreviated prefix).
+    pub(crate) change_id: String,
+    pub(crate) short_id: String,
+    pub(crate) commit_id: String,
+    pub(crate) first_line: String,
+    pub(crate) description: String,
+    pub(crate) working_copy: bool,
+    pub(crate) conflict: bool,
+    pub(crate) divergent: bool,
+    pub(crate) empty: bool,
+    pub(crate) bookmarks: Vec<String>,
+    pub(crate) state: Vec<String>,
+    pub(crate) selected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct VcsCard {
+    pub(crate) call_id: String,
+    pub(crate) tool: String,
+    pub(crate) owner: String,
+    pub(crate) kind: VcsCardKind,
+    pub(crate) subject: String,
+    pub(crate) receipt: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) warning: Option<String>,
+    pub(crate) files: Vec<VcsFileRow>,
+    pub(crate) more_files: usize,
+    pub(crate) truncated: bool,
+    pub(crate) too_large: Vec<TooLargeFile>,
+    pub(crate) changes: Vec<VcsChangeRow>,
+    pub(crate) more_changes: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) author: Option<String>,
+    pub(crate) parents: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) fallback_note: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct View {
+    pub(crate) run: String,
+    pub(crate) cards: Vec<VcsCard>,
+}
 
 const MAX_LABEL_BYTES: usize = 240;
 const MAX_DESC_BYTES: usize = 4096;
@@ -366,11 +344,9 @@ impl VcsCards {
             }
         }
 
-        let revision = digest((&run_str, &cards));
         Some(Self {
             view: View {
                 run: run_str,
-                revision,
                 cards,
             },
             run_id: run.id.clone(),

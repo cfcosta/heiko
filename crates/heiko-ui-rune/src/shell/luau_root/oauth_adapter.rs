@@ -703,7 +703,6 @@ fn sanitize_detail(config: &OAuthProviderConfig, raw: &str) -> String {
 
 pub(super) struct SimpleAccount {
     pub(super) id: String,
-    pub(super) revision: String,
     pub(super) label: String,
     pub(super) active: bool,
     pub(super) signed_in: bool,
@@ -749,11 +748,9 @@ pub(super) fn parse_simple_accounts(
             if active && signed_in && active_label.is_none() {
                 active_label = Some(label.clone());
             }
-            let revision = digest((&id, &label, active, signed_in));
             account_ids.insert(id.clone(), raw_id.to_owned());
             accounts.push(SimpleAccount {
                 id,
-                revision,
                 label,
                 active,
                 signed_in,

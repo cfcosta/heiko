@@ -1,85 +1,12 @@
-#![allow(dead_code, unused_imports)]
-pub(crate) mod types {
-    // Bounded read model and actions for the Agent Keys page and inspector
-    // preview through trusted native secret controls (#364).
-    //
-    // Secret values NEVER appear in [`View`], [`SecretRow`], or [`Action`].
-    // All secret text entry and removal confirmation are performed inside the
-    // host-owned [`SECRET_ENTRY_SLOT`] native child slot.
+//! Agent Keys page and inspector preview projection, action handling, and
+//! trusted native secret-entry slot (#364).
+//!
+//! Mirrors `decide_settings.rs`: secret values are entered only inside the
+//! host-owned [`SLOT`] native widget, wiped on cancel/switch/reconcile, and
+//! dispatched directly to `heiko-agents` as `Act::SetSecret` /
+//! `Act::RemoveSecret` without ever entering Luau props, synced drafts,
+//! snapshots, or a disconnected outbox.
 
-    use serde::{Deserialize, Serialize};
-
-    pub const PLUGIN_NAME: &str = "heiko-agents";
-    pub const OVERVIEW_PAGE: &str = "agents";
-    pub const SECTION_KEY: &str = "section";
-    pub const KEYS_SECTION: &str = "keys";
-    pub const SECRET_ENTRY_SLOT: &str = "native/agent-keys-entry";
-    pub const MAX_SECRETS: usize = 64;
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(rename_all = "snake_case")]
-    pub enum Placement {
-        InspectorPreview,
-        FullPage,
-    }
-
-    /// Public phase of the active native secret entry control (mirrors
-    /// `heiko_ui_client::secret_entry::Phase` with `Deserialize` for [`ClientSlice::View`]).
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(rename_all = "snake_case")]
-    pub enum EntryPhase {
-        Offered,
-        Editing,
-        Retry,
-        Saved,
-        Rejected,
-        Cancelled,
-    }
-
-    /// Public status of the active native secret entry control (mirrors
-    /// `heiko_ui_client::secret_entry::View`; never carries secret text).
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct ActiveEntry {
-        pub target: String,
-        pub phase: EntryPhase,
-    }
-
-    /// Safe metadata for one named agent secret. Never includes raw secret values.
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct SecretRow {
-        pub agent: String,
-        pub name: String,
-        pub revision: String,
-        pub is_set: bool,
-        pub pending: bool,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct View {
-        pub revision: String,
-        pub placement: Placement,
-        pub agent: String,
-        pub project_id: String,
-        pub can_manage: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub offline_reason: Option<String>,
-        pub secrets: Vec<SecretRow>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub active_entry: Option<ActiveEntry>,
-        pub has_entry_slot: bool,
-    }
-}
-// Agent Keys page and inspector preview projection, action handling, and
-// trusted native secret-entry slot (#364).
-//
-// Mirrors `decide_settings.rs`: secret values are entered only inside the
-// host-owned [`SLOT`] native widget, wiped on cancel/switch/reconcile, and
-// dispatched directly to `heiko-agents` as `Act::SetSecret` /
-// `Act::RemoveSecret` without ever entering Luau props, synced drafts,
-// snapshots, or a disconnected outbox.
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
@@ -93,8 +20,8 @@ use heiko_ui_state::{
     workspace::headless::HeadlessWorkspace,
 };
 use rune::El;
+use serde::Serialize;
 use serde_json::json;
-pub(crate) use types::*;
 
 use crate::{
     RuneShellState,
@@ -121,7 +48,55 @@ use crate::{
     },
 };
 
-pub(crate) const SLOT: &str = SECRET_ENTRY_SLOT;
+pub(crate) const PLUGIN_NAME: &str = "heiko-agents";
+pub(crate) const OVERVIEW_PAGE: &str = "agents";
+pub(crate) const SECTION_KEY: &str = "section";
+pub(crate) const KEYS_SECTION: &str = "keys";
+pub(crate) const SLOT: &str = "native/agent-keys-entry";
+const MAX_SECRETS: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Placement {
+    InspectorPreview,
+    FullPage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum EntryPhase {
+    Editing,
+    Retry,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct ActiveEntry {
+    pub(crate) target: String,
+    pub(crate) phase: EntryPhase,
+}
+
+/// Safe metadata for one named agent secret. Never includes raw secret values.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct SecretRow {
+    pub(crate) agent: String,
+    pub(crate) name: String,
+    pub(crate) is_set: bool,
+    pub(crate) pending: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct View {
+    pub(crate) placement: Placement,
+    pub(crate) agent: String,
+    pub(crate) project_id: String,
+    pub(crate) can_manage: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) offline_reason: Option<String>,
+    pub(crate) secrets: Vec<SecretRow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) active_entry: Option<ActiveEntry>,
+    pub(crate) has_entry_slot: bool,
+}
 
 const MAX_NAME_BYTES: usize = 128;
 const MAX_VALUE_BYTES: usize = 4096;
@@ -327,19 +302,9 @@ impl Index {
                             &resolved.status_revision,
                         )
                     });
-                    let row_revision = digest((
-                        &resolved.agent,
-                        &resolved.project_id,
-                        name,
-                        *is_set,
-                        pending,
-                        can_manage,
-                        &resolved.status_revision,
-                    ));
                     SecretRow {
                         agent: resolved.agent.clone(),
                         name: name.clone(),
-                        revision: row_revision,
                         is_set: *is_set,
                         pending,
                     }
@@ -348,18 +313,7 @@ impl Index {
             (active_entry, has_entry_slot, secrets)
         };
 
-        let revision = digest((
-            &scope.status_revision,
-            resolved.placement,
-            can_manage,
-            &offline_reason,
-            &secrets,
-            &active_entry,
-            has_entry_slot,
-        ));
-
         let view = View {
-            revision,
             placement: resolved.placement,
             agent: resolved.agent,
             project_id: resolved.project_id,
@@ -370,10 +324,6 @@ impl Index {
             has_entry_slot,
         };
         Some(Self { view, scope })
-    }
-
-    pub(crate) fn view(&self) -> View {
-        self.view.clone()
     }
 }
 

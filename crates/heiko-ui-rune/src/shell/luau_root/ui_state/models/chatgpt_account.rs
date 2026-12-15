@@ -1,115 +1,22 @@
-#![allow(dead_code, unused_imports)]
-pub(crate) mod types {
-    // ChatGPT onboarding and Models-page account and plan-usage contract (#369).
-    //
-    // Ordinary layout, account selection, and sign-in/plan-usage intents belong to
-    // the client. Browser launch, pasted OAuth callbacks, and external links stay
-    // in the trusted native sign-in slot so tokens and callback URLs never enter
-    // client view data. Consent escalation is rejected structurally: `consent = true`
-    // is admitted only when plan use is explicitly disabled on the target account.
+//! Computer-local ChatGPT onboarding and Models-page account adapter (#369).
+//!
+//! Projects allowlisted account metadata and sign-in/plan-usage phase to the
+//! Luau client while keeping browser launch, pasted OAuth callbacks, and
+//! external links in a trusted native slot anchored to
+//! `(provider = "heiko-chatgpt", attempt, active_account)`.
 
-    pub use heiko_ui_client::oauth_account::Placement;
-    use heiko_ui_client::oauth_account::{
-        CoreAction,
-        CoreState,
-        OAuthAccountRow,
-        bind_oauth_core,
-        find_account_revision,
-    };
-    use serde::{Deserialize, Serialize};
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(rename_all = "snake_case")]
-    pub enum SignInPhase {
-        Idle,
-        Waiting,
-        Connected,
-        PlanDisabled,
-        NotEligible,
-        Failed,
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(rename_all = "snake_case")]
-    pub enum AccountState {
-        Plan,
-        PlanDisabled,
-        SignedOut,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct AccountRow {
-        pub id: String,
-        pub revision: String,
-        pub label: String,
-        pub state: AccountState,
-        pub active: bool,
-    }
-
-    impl OAuthAccountRow for AccountRow {
-        fn id(&self) -> &str {
-            &self.id
-        }
-
-        fn revision(&self) -> &str {
-            &self.revision
-        }
-
-        fn is_active(&self) -> bool {
-            self.active
-        }
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct View {
-        pub revision: String,
-        pub placement: Placement,
-        pub attempt: u64,
-        pub phase: SignInPhase,
-        pub summary: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub active_account: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub error: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub ineligible_detail: Option<String>,
-        pub accounts: Vec<AccountRow>,
-        pub can_sign_in: bool,
-        pub can_enable_plan_use: bool,
-        pub can_reauth: bool,
-        pub can_cancel: bool,
-        pub can_sign_out: bool,
-        pub can_continue: bool,
-        pub has_signin_slot: bool,
-    }
-}
-// Computer-local ChatGPT onboarding and Models-page account adapter (#369).
-//
-// Projects allowlisted account metadata and sign-in/plan-usage phase to the
-// Luau client while keeping browser launch, pasted OAuth callbacks, and
-// external links in a trusted native slot anchored to
-// `(provider = "heiko-chatgpt", attempt, active_account)`.
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
 };
 
+pub(crate) use heiko_ui_client::oauth_account::Placement;
 use heiko_ui_state::route::Route;
 use rune::El;
-use serde_json::{Value, json};
-pub(crate) use types::*;
+use serde::Serialize;
+use serde_json::Value;
 
-pub(crate) use self::types::{
-    AccountRow,
-    AccountState,
-    Placement,
-    SignInPhase,
-    View,
-};
 use crate::{
-    plugins::plugin_setup_meta,
     shell::luau_root::{
         ContentFrame,
         canonical_digest as digest,
@@ -124,6 +31,55 @@ use crate::{
     },
     state::RuneShellState,
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SignInPhase {
+    Idle,
+    Waiting,
+    Connected,
+    PlanDisabled,
+    NotEligible,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum AccountState {
+    Plan,
+    PlanDisabled,
+    SignedOut,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct AccountRow {
+    pub(crate) id: String,
+    pub(crate) label: String,
+    pub(crate) state: AccountState,
+    pub(crate) active: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct View {
+    pub(crate) placement: Placement,
+    pub(crate) attempt: u64,
+    pub(crate) phase: SignInPhase,
+    pub(crate) summary: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) active_account: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) ineligible_detail: Option<String>,
+    pub(crate) accounts: Vec<AccountRow>,
+    pub(crate) can_sign_in: bool,
+    pub(crate) can_enable_plan_use: bool,
+    pub(crate) can_reauth: bool,
+    pub(crate) can_cancel: bool,
+    pub(crate) can_sign_out: bool,
+    pub(crate) can_continue: bool,
+    pub(crate) has_signin_slot: bool,
+}
 
 pub(crate) const PLUGIN: &str = "heiko-chatgpt";
 pub(crate) const STEP: &str = "sign-in";
@@ -357,11 +313,9 @@ fn project(
                 active_account_label = Some(label.clone());
                 active_account_state = Some(state);
             }
-            let revision = digest((&id, &label, state, active));
             account_ids.insert(id.clone(), raw_id.to_owned());
             accounts.push(AccountRow {
                 id,
-                revision,
                 label,
                 state,
                 active,
@@ -534,27 +488,8 @@ fn project(
             | SignInPhase::NotEligible
     );
 
-    let revision = digest((
-        placement,
-        attempt,
-        phase,
-        &summary,
-        &active_account,
-        &error,
-        &ineligible_detail,
-        &accounts,
-        can_sign_in,
-        can_enable_plan_use,
-        can_reauth,
-        can_cancel,
-        can_sign_out,
-        can_continue,
-        has_signin_slot,
-    ));
-
     Index {
         view: View {
-            revision,
             placement,
             attempt,
             phase,

@@ -1,117 +1,12 @@
-#![allow(dead_code, unused_imports)]
-pub(crate) mod types {
-    // Bounded read model and local actions for the Outputs screen (issue #306).
+//! Bounded read-only host projection for handed-over Outputs and local Open
+//! run navigation (issue #306).
 
-    use heiko_ui_client::common::bind_revision;
-    use serde::{Deserialize, Serialize};
-
-    pub const MAX_OUTPUTS: usize = 128;
-    pub const MAX_PAGE_SIZE: usize = 50;
-
-    /// Canonical collision-free key for an output row across runs.
-    pub fn output_key(run: &str, path: &str) -> String {
-        format!("{run}:{path}")
-    }
-
-    /// Converts a saved destination string into a display-only `~/Downloads/<name>`
-    /// label so raw host filesystem paths never cross the client boundary.
-    pub fn safe_saved_label(raw: &str) -> Option<String> {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            return None;
-        }
-        let name = trimmed
-            .rsplit(['/', '\\'])
-            .find(|segment| !segment.is_empty())?;
-        if name == "." || name == ".." {
-            return None;
-        }
-        let clean: String =
-            name.chars().filter(|c| !c.is_control()).take(120).collect();
-        if clean.is_empty() {
-            return None;
-        }
-        Some(format!("~/Downloads/{clean}"))
-    }
-
-    heiko_ui_client::define_str_enum! {
-        pub enum Phase {
-            Loading => "loading",
-            Denied => "denied",
-            Ready => "ready",
-            Cached => "cached",
-        }
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-    pub enum SavedStatus {
-        Unsaved,
-        Saved { label: String },
-    }
-
-    heiko_ui_client::define_str_enum! {
-        #[derive(Default)]
-        pub enum SortOrder {
-            #[default]
-            NewestFirst => "newest_first",
-            OldestFirst => "oldest_first",
-            NameAsc => "name_asc",
-        }
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct OutputRow {
-        pub key: String,
-        pub run: String,
-        pub path: String,
-        pub display_name: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub safe_note: Option<String>,
-        pub size_bytes: u64,
-        pub version: u32,
-        pub handed_at: i64,
-        pub saved: SavedStatus,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct View {
-        pub project: String,
-        pub revision: String,
-        pub phase: Phase,
-        pub stale: bool,
-        pub page: u32,
-        pub total: usize,
-        pub has_more: bool,
-        #[serde(default)]
-        pub sort: SortOrder,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub selected_key: Option<String>,
-        pub items: Vec<OutputRow>,
-    }
-}
-// Bounded read-only host projection for handed-over Outputs and local Open run
-// navigation (issue #306).
 use std::collections::{BTreeMap, BTreeSet};
 
-use heiko_agent::tool::RunId;
 use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
+use serde::Serialize;
 use serde_json::Value;
-pub(crate) use types::*;
 
-pub(crate) use self::types::{
-    MAX_OUTPUTS,
-    MAX_PAGE_SIZE,
-    OutputRow,
-    Phase,
-    SavedStatus,
-    SortOrder,
-    View,
-    output_key,
-    safe_saved_label,
-};
 use crate::{
     shell::luau_root::{
         canonical_digest as digest,
@@ -120,6 +15,90 @@ use crate::{
     },
     state::RuneShellState,
 };
+
+const MAX_OUTPUTS: usize = 128;
+const MAX_PAGE_SIZE: usize = 50;
+
+/// Canonical collision-free key for an output row across runs.
+fn output_key(run: &str, path: &str) -> String {
+    format!("{run}:{path}")
+}
+
+/// Converts a saved destination string into a display-only `~/Downloads/<name>`
+/// label so raw host filesystem paths never cross the client boundary.
+pub(crate) fn safe_saved_label(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let name = trimmed
+        .rsplit(['/', '\\'])
+        .find(|segment| !segment.is_empty())?;
+    if name == "." || name == ".." {
+        return None;
+    }
+    let clean: String =
+        name.chars().filter(|c| !c.is_control()).take(120).collect();
+    if clean.is_empty() {
+        return None;
+    }
+    Some(format!("~/Downloads/{clean}"))
+}
+
+heiko_ui_client::define_str_enum! {
+    pub(crate) enum Phase {
+        Loading => "loading",
+        Denied => "denied",
+        Ready => "ready",
+        Cached => "cached",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum SavedStatus {
+    Unsaved,
+    Saved { label: String },
+}
+
+heiko_ui_client::define_str_enum! {
+    #[derive(Default)]
+    pub(crate) enum SortOrder {
+        #[default]
+        NewestFirst => "newest_first",
+        OldestFirst => "oldest_first",
+        NameAsc => "name_asc",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct OutputRow {
+    pub(crate) key: String,
+    pub(crate) run: String,
+    pub(crate) path: String,
+    pub(crate) display_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) safe_note: Option<String>,
+    pub(crate) size_bytes: u64,
+    pub(crate) version: u32,
+    pub(crate) handed_at: i64,
+    pub(crate) saved: SavedStatus,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct View {
+    pub(crate) project: String,
+    pub(crate) revision: String,
+    pub(crate) phase: Phase,
+    pub(crate) stale: bool,
+    pub(crate) page: u32,
+    pub(crate) total: usize,
+    pub(crate) has_more: bool,
+    pub(crate) sort: SortOrder,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) selected_key: Option<String>,
+    pub(crate) items: Vec<OutputRow>,
+}
 
 const PLUGIN: &str = "heiko-outputs";
 const PAGE: &str = "outputs";

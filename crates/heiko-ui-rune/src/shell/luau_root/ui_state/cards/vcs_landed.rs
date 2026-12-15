@@ -1,129 +1,22 @@
-#![allow(dead_code, unused_imports)]
-pub(crate) mod types {
-    // Bounded read-only client contract for VCS landed changes (#378).
-    //
-    // Projects landed-change summaries and per-file native diff slots under a key
-    // namespace (`landed:{repo_id}:{run_id}:{landing_id}:{path}`) that is strictly
-    // disjoint from interactive tool-call cards (`file:{run}:{call_id}:{path}`).
+//! Bounded host projection and native diff slot mounts for VCS landed changes
+//! independent of interactive tool-call cards (#378).
+//!
+//! Projects `heiko-vcs` landed summaries (`points::CHANGES` / `Item::Landed` /
+//! `run.landings` / structured `heiko-vcs` plugin state) under a dedicated UI
+//! state namespace (`heiko-vcs-landed`) and `landed:` key prefix so interactive
+//! tool-card expansion state (`expanded_cards`, `file:{run}:{call_id}:{path}`)
+//! is never touched. Late diff responses for a previously selected landing or
+//! superseded `landing_revision` are dropped.
 
-    pub use heiko_ui_client::common::ChangeKind as FileKind;
-    use serde::{Deserialize, Serialize};
-    /// Plugin owner identifier for VCS landed-change contributions.
-    pub const OWNER: &str = "heiko-vcs";
-
-    /// Reserved prefix for native landed-diff mounts.
-    pub const DIFF_SLOT_PREFIX: &str = "native/vcs-landed-diff/";
-
-    /// Maximum number of landing summaries projected in one snapshot.
-    pub const MAX_LANDINGS: usize = 32;
-
-    /// Maximum number of landed changes projected per landing summary.
-    pub const MAX_CHANGES_PER_LANDING: usize = 64;
-
-    /// Maximum number of landed files projected per landing summary.
-    pub const MAX_FILES_PER_LANDING: usize = 128;
-
-    /// Reserved native diff slot name for an expanded file in a landed summary.
-    pub fn landed_diff_slot(
-        repo_id: &str,
-        landing_id: &str,
-        path: &str,
-    ) -> String {
-        format!("{DIFF_SLOT_PREFIX}{repo_id}/{landing_id}/{path}")
-    }
-
-    /// Disjoint UI state key for one file inside a landed summary.
-    ///
-    /// Strictly disjoint from `#377` tool-card keys (`file:{run}:{call_id}:{path}`).
-    pub fn landed_file_key(
-        repo_id: &str,
-        run_id: &str,
-        landing_id: &str,
-        path: &str,
-    ) -> String {
-        format!("landed:{repo_id}:{run_id}:{landing_id}:{path}")
-    }
-
-    /// Stable selection key identifying one landing summary within a view.
-    pub fn landing_selection_key(repo_id: &str, landing_id: &str) -> String {
-        format!("landed:{repo_id}:{landing_id}")
-    }
-
-    pub use heiko_ui_plugin::wire_dto::vcs::LandingState;
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct LandedChange {
-        pub change_id: String,
-        pub short_id: String,
-        pub first_line: String,
-        pub is_tip: bool,
-        pub conflict: bool,
-        pub divergent: bool,
-        pub empty: bool,
-        pub bookmarks: Vec<String>,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct LandedFile {
-        pub file_key: String,
-        pub path: String,
-        pub kind: FileKind,
-        pub added: usize,
-        pub removed: usize,
-        pub conflicted: bool,
-        pub binary: bool,
-        pub expanded: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub diff_slot: Option<String>,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct LandingSummary {
-        pub repo_id: String,
-        pub repo_name: String,
-        pub run_id: String,
-        pub landing_id: String,
-        pub landing_revision: String,
-        pub state: LandingState,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub unavailable_reason: Option<String>,
-        pub change_count: usize,
-        pub file_count: usize,
-        pub changes: Vec<LandedChange>,
-        pub files: Vec<LandedFile>,
-        pub truncated: bool,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct View {
-        pub revision: String,
-        pub owner: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub selected_landing: Option<String>,
-        pub landings: Vec<LandingSummary>,
-    }
-}
-// Bounded host projection and native diff slot mounts for VCS landed changes
-// independent of interactive tool-call cards (#378).
-//
-// Projects `heiko-vcs` landed summaries (`points::CHANGES` / `Item::Landed` /
-// `run.landings` / structured `heiko-vcs` plugin state) under a dedicated UI
-// state namespace (`heiko-vcs-landed`) and `landed:` key prefix so interactive
-// tool-card expansion state (`expanded_cards`, `file:{run}:{call_id}:{path}`)
-// is never touched. Late diff responses for a previously selected landing or
-// superseded `landing_revision` are dropped.
 use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_agent::tool::RunId;
-use heiko_ui_client::binding::MountId;
+use heiko_ui_client::{binding::MountId, common::ChangeKind as FileKind};
 use heiko_ui_kit_rune::{
     diff::unified_diff,
     theme::{Theme, sp},
 };
+pub(crate) use heiko_ui_plugin::wire_dto::vcs::LandingState;
 use heiko_ui_plugin::{
     tree::Node,
     vcs::ChangeInfo,
@@ -132,26 +25,98 @@ use heiko_ui_plugin::{
 use heiko_ui_state::{
     route::Route,
     view::{Item, LandedCard, RepoLanding, RunView},
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+    workspace::headless::HeadlessWorkspace,
 };
 use rune::{El, col, text};
-use serde_json::{Value, json};
-pub(crate) use types::*;
+use serde::Serialize;
 
 use crate::{
     shell::luau_root::{
         canonical_digest as digest,
         display_capped as display,
-        plugin_helpers::{
-            local_ui_bool,
-            local_ui_remove,
-            local_ui_set_raw,
-            local_ui_str,
-            short_change_id,
-        },
+        plugin_helpers::{local_ui_bool, local_ui_str, short_change_id},
     },
     state::RuneShellState,
 };
+
+/// Plugin owner identifier for VCS landed-change contributions.
+pub(crate) const OWNER: &str = "heiko-vcs";
+const DIFF_SLOT_PREFIX: &str = "native/vcs-landed-diff/";
+const MAX_LANDINGS: usize = 32;
+const MAX_CHANGES_PER_LANDING: usize = 64;
+const MAX_FILES_PER_LANDING: usize = 128;
+
+fn landed_diff_slot(repo_id: &str, landing_id: &str, path: &str) -> String {
+    format!("{DIFF_SLOT_PREFIX}{repo_id}/{landing_id}/{path}")
+}
+
+/// Disjoint UI state key for one file inside a landed summary.
+///
+/// Strictly disjoint from `#377` tool-card keys (`file:{run}:{call_id}:{path}`).
+fn landed_file_key(
+    repo_id: &str,
+    run_id: &str,
+    landing_id: &str,
+    path: &str,
+) -> String {
+    format!("landed:{repo_id}:{run_id}:{landing_id}:{path}")
+}
+
+/// Stable selection key identifying one landing summary within a view.
+pub(crate) fn landing_selection_key(repo_id: &str, landing_id: &str) -> String {
+    format!("landed:{repo_id}:{landing_id}")
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct LandedChange {
+    pub(crate) change_id: String,
+    pub(crate) short_id: String,
+    pub(crate) first_line: String,
+    pub(crate) is_tip: bool,
+    pub(crate) conflict: bool,
+    pub(crate) divergent: bool,
+    pub(crate) empty: bool,
+    pub(crate) bookmarks: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct LandedFile {
+    pub(crate) file_key: String,
+    pub(crate) path: String,
+    pub(crate) kind: FileKind,
+    pub(crate) added: usize,
+    pub(crate) removed: usize,
+    pub(crate) conflicted: bool,
+    pub(crate) binary: bool,
+    pub(crate) expanded: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) diff_slot: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct LandingSummary {
+    pub(crate) repo_id: String,
+    pub(crate) repo_name: String,
+    pub(crate) run_id: String,
+    pub(crate) landing_id: String,
+    pub(crate) landing_revision: String,
+    pub(crate) state: LandingState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) unavailable_reason: Option<String>,
+    pub(crate) change_count: usize,
+    pub(crate) file_count: usize,
+    pub(crate) changes: Vec<LandedChange>,
+    pub(crate) files: Vec<LandedFile>,
+    pub(crate) truncated: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct View {
+    pub(crate) owner: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) selected_landing: Option<String>,
+    pub(crate) landings: Vec<LandingSummary>,
+}
 
 const PLUGIN: &str = OWNER;
 const UI_NAMESPACE: &str = "heiko-vcs-landed";
@@ -782,30 +747,9 @@ impl VcsLanded {
             landings.push(entry.summary);
         }
 
-        let diff_digest_keys: Vec<(&str, &str, &str, u8)> = diffs
-            .iter()
-            .map(|((r, l, p), c)| {
-                let tag = match c {
-                    DiffContent::Loading => 0,
-                    DiffContent::Loaded(_) => 1,
-                    DiffContent::Binary => 2,
-                    DiffContent::TooLarge => 3,
-                    DiffContent::Unavailable(_) => 4,
-                };
-                (r.as_str(), l.as_str(), p.as_str(), tag)
-            })
-            .collect();
-        let revision = digest((
-            run_id.0.as_ref(),
-            &selected_landing,
-            &landings,
-            &diff_digest_keys,
-        ));
-
         Some(Self {
             run_id,
             view: View {
-                revision,
                 owner: OWNER.to_owned(),
                 selected_landing,
                 landings,

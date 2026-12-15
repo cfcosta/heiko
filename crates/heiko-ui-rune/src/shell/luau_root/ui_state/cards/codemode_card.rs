@@ -1,129 +1,12 @@
-#![allow(dead_code, unused_imports)]
-pub(crate) mod types {
-    // Bounded read model and actions for `heiko-codemode` call cards from
-    // streaming and stored data (#379).
+//! Bounded host projection and expansion state for `heiko-codemode` call cards
+//! from streaming and stored data (#379).
+//!
+//! Normalizes live (`CallData::nested` + `CallData::updates`) and stored
+//! (`result.details.calls`) rows identically to `heiko_codemode::ui`, rejects
+//! mismatched `call_id` / stale updates, maps malformed stored details or
+//! absent results to [`SourceKind::Malformed`] without inferring success, and
+//! keeps script text strictly inert.
 
-    use heiko_ui_client::common::bind_revision;
-    use serde::{Deserialize, Serialize};
-
-    /// Plugin owner for all codemode call cards.
-    pub const OWNER: &str = "heiko-codemode";
-
-    pub const MAX_CARDS: usize = 64;
-    pub const MAX_ROWS_PER_CARD: usize = 256;
-    pub const MAX_ARGS_BYTES: usize = 512;
-    pub const MAX_ERROR_BYTES: usize = 512;
-    pub const MAX_PROGRESS_BYTES: usize = 256;
-    pub const MAX_SCRIPT_BYTES: usize = 8192;
-    pub const MAX_PRINTED_LINES: usize = 128;
-    pub const MAX_PRINTED_LINE_BYTES: usize = 512;
-    pub const MAX_MARKS_PER_ROW: usize = 8;
-
-    /// Scoped key for one nested call inside a codemode card (`"{call_id}/{inner_id}"`).
-    pub fn scoped_nested_key(call_id: &str, inner_id: &str) -> String {
-        format!("{call_id}/{inner_id}")
-    }
-
-    /// Optional native body slot name for an expanded nested call row.
-    pub fn nested_body_slot(call_id: &str, inner_id: &str) -> String {
-        format!("native/codemode-nested/{call_id}/{inner_id}")
-    }
-
-    heiko_ui_client::define_str_enum! {
-        /// Where a codemode card's rows came from.
-        pub enum SourceKind {
-            Live => "live",
-            Stored => "stored",
-            Malformed => "malformed",
-        }
-    }
-
-    heiko_ui_client::define_str_enum! {
-        /// Normalized status of one nested call row.
-        pub enum NestedStatus {
-            Running => "running",
-            Ok => "ok",
-            Error => "error",
-            Unknown => "unknown",
-        }
-    }
-
-    /// One nested tool or decider call inside a `codemode` script card.
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct NestedCallRow {
-        pub inner_id: String,
-        pub scoped_key: String,
-        pub name: String,
-        pub args_preview: String,
-        pub status: NestedStatus,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub ms: Option<u64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub error: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub cost_label: Option<String>,
-        #[serde(default)]
-        pub usage_uncertain: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub progress: Option<String>,
-        #[serde(default)]
-        pub marks: Vec<String>,
-        #[serde(default)]
-        pub expanded: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub body_slot: Option<String>,
-    }
-
-    /// Projected view of one `codemode` tool call card.
-    ///
-    /// `script_text` is strictly inert display text and is never evaluated.
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct CodemodeCallCard {
-        pub call_id: String,
-        pub owner: String,
-        pub source_kind: SourceKind,
-        pub subject: String,
-        #[serde(default)]
-        pub receipt: Vec<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub failed: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub elapsed_label: Option<String>,
-        #[serde(default)]
-        pub rows: Vec<NestedCallRow>,
-        pub complete: bool,
-        pub calls_open: bool,
-        pub code_open: bool,
-        pub printed_open: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub script_text: Option<String>,
-        #[serde(default)]
-        pub printed_lines: Vec<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub store_summary: Option<String>,
-        pub has_script: bool,
-        pub has_printed: bool,
-    }
-
-    /// Bounded read model for all `codemode` call cards on the active run.
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct View {
-        pub run: String,
-        pub revision: String,
-        pub cards: Vec<CodemodeCallCard>,
-    }
-}
-// Bounded host projection and expansion state for `heiko-codemode` call cards
-// from streaming and stored data (#379).
-//
-// Normalizes live (`CallData::nested` + `CallData::updates`) and stored
-// (`result.details.calls`) rows identically to `heiko_codemode::ui`, rejects
-// mismatched `call_id` / stale updates, maps malformed stored details or
-// absent results to [`SourceKind::Malformed`] without inferring success, and
-// keeps script text strictly inert.
 use std::collections::BTreeSet;
 
 use heiko_agent::tool::RunId;
@@ -137,35 +20,109 @@ use heiko_ui_state::{
     route::Route,
     view::{Item, RunView, ToolCard, ToolState},
 };
+use serde::Serialize;
 use serde_json::Value;
-pub(crate) use types::*;
 
-pub(crate) use self::types::{
-    CodemodeCallCard,
-    MAX_ARGS_BYTES,
-    MAX_CARDS,
-    MAX_ERROR_BYTES,
-    MAX_MARKS_PER_ROW,
-    MAX_PRINTED_LINE_BYTES,
-    MAX_PRINTED_LINES,
-    MAX_PROGRESS_BYTES,
-    MAX_ROWS_PER_CARD,
-    MAX_SCRIPT_BYTES,
-    NestedCallRow,
-    NestedStatus,
-    OWNER,
-    SourceKind,
-    View,
-    scoped_nested_key,
-};
 use crate::{
     shell::luau_root::{
-        canonical_digest as digest,
         display_capped as display,
-        plugin_helpers::{local_ui_bool, local_ui_set_raw},
+        plugin_helpers::local_ui_bool,
     },
     state::RuneShellState,
 };
+
+const OWNER: &str = "heiko-codemode";
+const MAX_CARDS: usize = 64;
+const MAX_ROWS_PER_CARD: usize = 256;
+const MAX_ARGS_BYTES: usize = 512;
+const MAX_ERROR_BYTES: usize = 512;
+const MAX_PROGRESS_BYTES: usize = 256;
+const MAX_SCRIPT_BYTES: usize = 8192;
+const MAX_PRINTED_LINES: usize = 128;
+const MAX_PRINTED_LINE_BYTES: usize = 512;
+const MAX_MARKS_PER_ROW: usize = 8;
+
+/// Scoped key for one nested call inside a codemode card (`"{call_id}/{inner_id}"`).
+fn scoped_nested_key(call_id: &str, inner_id: &str) -> String {
+    format!("{call_id}/{inner_id}")
+}
+
+heiko_ui_client::define_str_enum! {
+    /// Where a codemode card's rows came from.
+    pub(crate) enum SourceKind {
+        Live => "live",
+        Stored => "stored",
+        Malformed => "malformed",
+    }
+}
+
+heiko_ui_client::define_str_enum! {
+    /// Normalized status of one nested call row.
+    pub(crate) enum NestedStatus {
+        Running => "running",
+        Ok => "ok",
+        Error => "error",
+        Unknown => "unknown",
+    }
+}
+
+/// One nested tool or decider call inside a `codemode` script card.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct NestedCallRow {
+    pub(crate) inner_id: String,
+    pub(crate) scoped_key: String,
+    pub(crate) name: String,
+    pub(crate) args_preview: String,
+    pub(crate) status: NestedStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) cost_label: Option<String>,
+    pub(crate) usage_uncertain: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) progress: Option<String>,
+    pub(crate) marks: Vec<String>,
+    pub(crate) expanded: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) body_slot: Option<String>,
+}
+
+/// Projected view of one `codemode` tool call card.
+///
+/// `script_text` is strictly inert display text and is never evaluated.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct CodemodeCallCard {
+    pub(crate) call_id: String,
+    pub(crate) owner: String,
+    pub(crate) source_kind: SourceKind,
+    pub(crate) subject: String,
+    pub(crate) receipt: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) failed: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) elapsed_label: Option<String>,
+    pub(crate) rows: Vec<NestedCallRow>,
+    pub(crate) complete: bool,
+    pub(crate) calls_open: bool,
+    pub(crate) code_open: bool,
+    pub(crate) printed_open: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) script_text: Option<String>,
+    pub(crate) printed_lines: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) store_summary: Option<String>,
+    pub(crate) has_script: bool,
+    pub(crate) has_printed: bool,
+}
+
+/// Bounded read model for all `codemode` call cards on the active run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct View {
+    pub(crate) run: String,
+    pub(crate) cards: Vec<CodemodeCallCard>,
+}
 
 const TOOL_NAME: &str = "codemode";
 const UI_NAMESPACE: &str = "heiko-codemode-card";
@@ -196,16 +153,6 @@ fn scoped_ui_key(run_id: &str, key: &str) -> String {
 
 fn is_open(state: &RuneShellState, run_id: &str, key: &str) -> bool {
     local_ui_bool(state, UI_NAMESPACE, &scoped_ui_key(run_id, key))
-}
-
-fn toggle_open(state: &mut RuneShellState, run_id: &str, key: &str) {
-    let next = !is_open(state, run_id, key);
-    local_ui_set_raw(
-        state,
-        UI_NAMESPACE,
-        scoped_ui_key(run_id, key),
-        Value::Bool(next),
-    );
 }
 
 /// Mirrors `heiko_codemode::ui::wall`.
@@ -952,12 +899,9 @@ impl CodemodeCard {
             if cards.is_empty() {
                 return None;
             }
-            let run_str = run.id.0.to_string();
-            let revision = digest((&run_str, &cards));
             Some(Self {
                 view: View {
-                    run: run_str,
-                    revision,
+                    run: run.id.0.to_string(),
                     cards,
                 },
                 run_id: run.id.clone(),

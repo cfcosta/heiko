@@ -1,228 +1,13 @@
-#![allow(dead_code, unused_imports)]
-pub(crate) mod types {
-    // Bounded read model and actions for `heiko-tools` output and search rows (#375).
-    //
-    // Covers `exec_command`, `write_stdin`, `read`, `ls`, `find`, `grep`, and
-    // `artifact_read` cards with bounded pagination, Unicode-safe search match
-    // highlight spans, explicit `Unavailable` fallback for malformed details, and
-    // strictly read-only UI actions (zero command-execution actions).
+//! Bounded host projection, pagination state, and native mark/receipt slots for
+//! `heiko-tools` output and search rows (#375).
+//!
+//! Keeps provider-side parsing (`heiko-tools` `points::CARD` when registered,
+//! with an exact provider-compatible fallback when running in isolated unit
+//! tests), enforces [`PAGE_SIZE`] bounds on all materialized lines/matches/names,
+//! maps malformed details to [`CardFamily::Unavailable`], and preserves
+//! `mark-{call_id}` / `receipt-{call_id}` native slots for
+//! `screen_background_commands.luau` parity.
 
-    use heiko_ui_client::common::bind_revision;
-    use serde::{Deserialize, Serialize};
-
-    /// Plugin owner name for all `heiko-tools` output cards.
-    pub const OWNER: &str = "heiko-tools";
-
-    /// Maximum number of tool output cards projected per run snapshot.
-    pub const MAX_CARDS: usize = 128;
-
-    /// Maximum number of lines, search matches, or directory/find names materialized
-    /// per page in a single card.
-    pub const PAGE_SIZE: usize = 64;
-
-    /// Maximum UTF-8 byte length of a single projected output/match line.
-    pub const MAX_LINE_BYTES: usize = 512;
-
-    /// Maximum number of highlight spans attached to a single search match.
-    pub const MAX_SPANS_PER_MATCH: usize = 32;
-
-    /// Maximum number of receipt parts projected per card.
-    pub const MAX_RECEIPT_PARTS: usize = 8;
-
-    /// Maximum number of footer items projected per card.
-    pub const MAX_FOOT_ITEMS: usize = 8;
-
-    /// Tools handled by the `tool_output` slice.
-    pub const TOOL_NAMES: &[&str] = &[
-        "exec_command",
-        "write_stdin",
-        "read",
-        "ls",
-        "find",
-        "grep",
-        "artifact_read",
-    ];
-
-    /// Returns true when `tool` belongs to the `tool_output` slice.
-    pub fn is_supported_tool(tool: &str) -> bool {
-        TOOL_NAMES.contains(&tool)
-    }
-
-    heiko_ui_client::define_slot_prefix!(
-        /// Reserved native slot name for a card's status mark (`mark-{call_id}`).
-        mark_slot(call_id) = "native/tool-output-mark/"
-    );
-
-    heiko_ui_client::define_slot_prefix!(
-        /// Reserved native slot name for a card's receipt (`receipt-{call_id}`).
-        receipt_slot(call_id) = "native/tool-output-receipt/"
-    );
-
-    heiko_ui_client::define_str_enum! {
-        pub enum CardFamily {
-            Command => "command",
-            Read => "read",
-            Listing => "listing",
-            Find => "find",
-            Grep => "grep",
-            ArtifactRead => "artifact_read",
-            Unavailable => "unavailable",
-        }
-    }
-
-    heiko_ui_client::define_str_enum! {
-        #[derive(Default)]
-        pub enum ReceiptTone {
-            #[default]
-            Neutral => "neutral",
-            Good => "good",
-            Warn => "warn",
-            Bad => "bad",
-            Info => "info",
-        }
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct ReceiptPart {
-        pub text: String,
-        #[serde(default)]
-        pub tone: ReceiptTone,
-    }
-
-    impl ReceiptPart {
-        pub fn neutral(text: impl Into<String>) -> Self {
-            Self {
-                text: text.into(),
-                tone: ReceiptTone::Neutral,
-            }
-        }
-
-        pub fn toned(text: impl Into<String>, tone: ReceiptTone) -> Self {
-            Self {
-                text: text.into(),
-                tone,
-            }
-        }
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct OutputLine {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub number: Option<u32>,
-        pub text: String,
-        #[serde(default)]
-        pub bad: bool,
-        #[serde(default)]
-        pub quiet: bool,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct SearchMatch {
-        pub path: String,
-        pub number: usize,
-        pub text: String,
-        #[serde(default)]
-        pub matched: bool,
-        /// 1-based inclusive UTF-8 byte spans `(start, end)` within `text`.
-        #[serde(default)]
-        pub spans: Vec<(usize, usize)>,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct ToolOutputCard {
-        pub call_id: String,
-        pub tool: String,
-        pub subject: String,
-        pub owner: String,
-        pub family: CardFamily,
-        pub mark: String,
-        #[serde(default)]
-        pub going: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub process_id: Option<u64>,
-        #[serde(default)]
-        pub receipt: Vec<ReceiptPart>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub failed: Option<String>,
-        #[serde(default)]
-        pub lines: Vec<OutputLine>,
-        #[serde(default)]
-        pub matches: Vec<SearchMatch>,
-        #[serde(default)]
-        pub names: Vec<String>,
-        #[serde(default)]
-        pub foot: Vec<String>,
-        #[serde(default)]
-        pub clipped: bool,
-        #[serde(default)]
-        pub total_lines: usize,
-        #[serde(default)]
-        pub page: usize,
-        #[serde(default)]
-        pub expanded: bool,
-        #[serde(default)]
-        pub copy_allowed: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub unavailable_reason: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub mark_slot: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub receipt_slot: Option<String>,
-    }
-
-    impl ToolOutputCard {
-        /// Total number of pages available for this card (always at least 1).
-        pub fn page_count(&self) -> usize {
-            if self.total_lines == 0 {
-                1
-            } else {
-                self.total_lines.div_ceil(PAGE_SIZE)
-            }
-        }
-
-        /// Returns true when the card carries an expandable body, footer, or
-        /// unavailable diagnostic.
-        pub fn has_body(&self) -> bool {
-            !self.lines.is_empty()
-                || !self.matches.is_empty()
-                || !self.names.is_empty()
-                || !self.foot.is_empty()
-                || self.total_lines > 0
-                || self.unavailable_reason.is_some()
-                || self.family == CardFamily::Unavailable
-        }
-
-        /// Joins all receipt parts with ` · ` to match spine receipt formatting.
-        pub fn receipt_text(&self) -> String {
-            self.receipt
-                .iter()
-                .map(|part| part.text.as_str())
-                .collect::<Vec<_>>()
-                .join(" · ")
-        }
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct View {
-        pub run: String,
-        pub revision: String,
-        pub cards: Vec<ToolOutputCard>,
-    }
-}
-// Bounded host projection, pagination state, and native mark/receipt slots for
-// `heiko-tools` output and search rows (#375).
-//
-// Keeps provider-side parsing (`heiko-tools` `points::CARD` when registered,
-// with an exact provider-compatible fallback when running in isolated unit
-// tests), enforces [`PAGE_SIZE`] bounds on all materialized lines/matches/names,
-// maps malformed details to [`CardFamily::Unavailable`], and preserves
-// `mark-{call_id}` / `receipt-{call_id}` native slots for
-// `screen_background_commands.luau` parity.
 use std::{
     collections::{BTreeMap, BTreeSet},
     panic::{AssertUnwindSafe, catch_unwind},
@@ -254,20 +39,176 @@ use heiko_ui_state::{
     view::{Item, RunView, ToolCard, ToolState},
 };
 use rune::El;
+use serde::Serialize;
 use serde_json::Value;
-pub(crate) use types::*;
 
 use crate::{
     RuneShellState,
     plugins::contributions_by,
     shell::luau_root::{
         ContentFrame,
-        canonical_digest as digest,
         display_capped as capped,
         native_slots::transcript_tools::{draw_mark_slot, draw_receipt_slot},
-        plugin_helpers::{local_ui_get_raw, local_ui_set_raw},
+        plugin_helpers::local_ui_get_raw,
     },
 };
+
+const OWNER: &str = "heiko-tools";
+const MAX_CARDS: usize = 128;
+const PAGE_SIZE: usize = 64;
+const MAX_LINE_BYTES: usize = 512;
+const MAX_SPANS_PER_MATCH: usize = 32;
+const MAX_RECEIPT_PARTS: usize = 8;
+const MAX_FOOT_ITEMS: usize = 8;
+
+const TOOL_NAMES: &[&str] = &[
+    "exec_command",
+    "write_stdin",
+    "read",
+    "ls",
+    "find",
+    "grep",
+    "artifact_read",
+];
+
+fn is_supported_tool(tool: &str) -> bool {
+    TOOL_NAMES.contains(&tool)
+}
+
+fn mark_slot(call_id: &str) -> String {
+    format!("native/tool-output-mark/{call_id}")
+}
+
+fn receipt_slot(call_id: &str) -> String {
+    format!("native/tool-output-receipt/{call_id}")
+}
+
+heiko_ui_client::define_str_enum! {
+    pub(crate) enum CardFamily {
+        Command => "command",
+        Read => "read",
+        Listing => "listing",
+        Find => "find",
+        Grep => "grep",
+        ArtifactRead => "artifact_read",
+        Unavailable => "unavailable",
+    }
+}
+
+heiko_ui_client::define_str_enum! {
+    #[derive(Default)]
+    pub(crate) enum ReceiptTone {
+        #[default]
+        Neutral => "neutral",
+        Good => "good",
+        Warn => "warn",
+        Bad => "bad",
+        Info => "info",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct ReceiptPart {
+    pub(crate) text: String,
+    pub(crate) tone: ReceiptTone,
+}
+
+impl ReceiptPart {
+    fn toned(text: impl Into<String>, tone: ReceiptTone) -> Self {
+        Self {
+            text: text.into(),
+            tone,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct OutputLine {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) number: Option<u32>,
+    pub(crate) text: String,
+    pub(crate) bad: bool,
+    pub(crate) quiet: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct SearchMatch {
+    pub(crate) path: String,
+    pub(crate) number: usize,
+    pub(crate) text: String,
+    pub(crate) matched: bool,
+    /// 1-based inclusive UTF-8 byte spans `(start, end)` within `text`.
+    pub(crate) spans: Vec<(usize, usize)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct ToolOutputCard {
+    pub(crate) call_id: String,
+    pub(crate) tool: String,
+    pub(crate) subject: String,
+    pub(crate) owner: String,
+    pub(crate) family: CardFamily,
+    pub(crate) mark: String,
+    pub(crate) going: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) process_id: Option<u64>,
+    pub(crate) receipt: Vec<ReceiptPart>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) failed: Option<String>,
+    pub(crate) lines: Vec<OutputLine>,
+    pub(crate) matches: Vec<SearchMatch>,
+    pub(crate) names: Vec<String>,
+    pub(crate) foot: Vec<String>,
+    pub(crate) clipped: bool,
+    pub(crate) total_lines: usize,
+    pub(crate) page: usize,
+    pub(crate) expanded: bool,
+    pub(crate) copy_allowed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) unavailable_reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) mark_slot: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) receipt_slot: Option<String>,
+}
+
+impl ToolOutputCard {
+    /// Total number of pages available for this card (always at least 1).
+    pub(crate) fn page_count(&self) -> usize {
+        if self.total_lines == 0 {
+            1
+        } else {
+            self.total_lines.div_ceil(PAGE_SIZE)
+        }
+    }
+
+    /// Returns true when the card carries an expandable body, footer, or
+    /// unavailable diagnostic.
+    pub(crate) fn has_body(&self) -> bool {
+        !self.lines.is_empty()
+            || !self.matches.is_empty()
+            || !self.names.is_empty()
+            || !self.foot.is_empty()
+            || self.total_lines > 0
+            || self.unavailable_reason.is_some()
+            || self.family == CardFamily::Unavailable
+    }
+
+    /// Joins all receipt parts with ` · ` to match spine receipt formatting.
+    fn receipt_text(&self) -> String {
+        self.receipt
+            .iter()
+            .map(|part| part.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct View {
+    pub(crate) run: String,
+    pub(crate) cards: Vec<ToolOutputCard>,
+}
 
 const UI_NAMESPACE: &str = "heiko-tool-output";
 const PAGE_PREFIX: &str = "page:";
@@ -337,33 +278,18 @@ fn read_page(state: &RuneShellState, run_id: &str, call_id: &str) -> usize {
         .unwrap_or(0)
 }
 
-fn write_page(
-    state: &mut RuneShellState,
-    run_id: &str,
-    call_id: &str,
-    page: usize,
-) {
-    local_ui_set_raw(
-        state,
-        UI_NAMESPACE,
-        page_key(run_id, call_id),
-        Value::from(page as u64),
-    );
-}
-
 impl ToolOutput {
     pub(crate) fn capture(state: &RuneShellState) -> Option<Self> {
-        let (run, project) = state.with_workspace(|workspace| {
+        let run = state.with_workspace(|workspace| {
             let Route::Run(run_id) = workspace.route() else {
                 return None;
             };
-            let run = workspace
+            workspace
                 .synced
                 .runs
                 .iter()
-                .find(|r| r.id == *run_id)?
-                .clone();
-            Some((run, workspace.active_project_id()))
+                .find(|r| r.id == *run_id)
+                .cloned()
         })?;
 
         let mut cards = Vec::new();
@@ -387,14 +313,10 @@ impl ToolOutput {
             cards.push(projected);
         }
 
-        let run_str = run.id.0.to_string();
-        let revision =
-            digest((project.as_ref().map(|id| id.as_str()), &run_str, &cards));
         Some(Self {
             run_id: run.id.clone(),
             view: View {
-                run: run_str,
-                revision,
+                run: run.id.0.to_string(),
                 cards,
             },
             slots,

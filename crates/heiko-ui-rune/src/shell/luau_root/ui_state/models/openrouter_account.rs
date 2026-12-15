@@ -1,97 +1,23 @@
-#![allow(dead_code, unused_imports)]
-pub(crate) mod types {
-    // OpenRouter onboarding and Models-page account selection contract.
-    //
-    // Ordinary layout, account selection, and sign-in/sign-out intents belong to
-    // the client. Browser launch, pasted OAuth callbacks, and external links stay
-    // in the trusted native sign-in slot so tokens and callback URLs never enter
-    // client view data.
+//! Computer-local OpenRouter onboarding and Models-page account adapter.
+//!
+//! Projects allowlisted account metadata and sign-in phase to the Luau client
+//! while keeping browser launch, pasted OAuth callbacks, and external links in
+//! a trusted native slot anchored to `(provider = "heiko-openrouter", attempt)`.
 
-    pub use heiko_ui_client::oauth_account::Placement;
-    use heiko_ui_client::oauth_account::{
-        CoreAction,
-        CoreState,
-        OAuthAccountRow,
-        bind_oauth_core,
-    };
-    use serde::{Deserialize, Serialize};
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(rename_all = "snake_case")]
-    pub enum SignInPhase {
-        Idle,
-        Waiting,
-        Connected,
-        Failed,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct AccountRow {
-        pub id: String,
-        pub revision: String,
-        pub label: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub detail: Option<String>,
-        pub active: bool,
-        pub signed_in: bool,
-    }
-
-    impl OAuthAccountRow for AccountRow {
-        fn id(&self) -> &str {
-            &self.id
-        }
-
-        fn revision(&self) -> &str {
-            &self.revision
-        }
-
-        fn is_active(&self) -> bool {
-            self.active
-        }
-
-        fn can_switch_to(&self) -> bool {
-            self.signed_in && !self.active
-        }
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct View {
-        pub revision: String,
-        pub placement: Placement,
-        pub attempt: u64,
-        pub phase: SignInPhase,
-        pub summary: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub error: Option<String>,
-        pub accounts: Vec<AccountRow>,
-        pub can_sign_in: bool,
-        pub can_cancel: bool,
-        pub can_sign_out: bool,
-        pub has_signin_slot: bool,
-    }
-}
-// Computer-local OpenRouter onboarding and Models-page account adapter.
-//
-// Projects allowlisted account metadata and sign-in phase to the Luau client
-// while keeping browser launch, pasted OAuth callbacks, and external links in
-// a trusted native slot anchored to `(provider = "heiko-openrouter", attempt)`.
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
 };
 
+pub(crate) use heiko_ui_client::oauth_account::Placement;
 use heiko_ui_state::route::Route;
 use rune::El;
-use serde_json::{Value, json};
-pub(crate) use types::*;
+use serde::Serialize;
+use serde_json::Value;
 
-pub(crate) use self::types::{AccountRow, Placement, SignInPhase, View};
 use crate::{
     shell::luau_root::{
         ContentFrame,
-        canonical_digest as digest,
         oauth_adapter::{
             self,
             OAuthAccountAdapter,
@@ -103,6 +29,40 @@ use crate::{
     },
     state::RuneShellState,
 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SignInPhase {
+    Idle,
+    Waiting,
+    Connected,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct AccountRow {
+    pub(crate) id: String,
+    pub(crate) label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) detail: Option<String>,
+    pub(crate) active: bool,
+    pub(crate) signed_in: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct View {
+    pub(crate) placement: Placement,
+    pub(crate) attempt: u64,
+    pub(crate) phase: SignInPhase,
+    pub(crate) summary: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) error: Option<String>,
+    pub(crate) accounts: Vec<AccountRow>,
+    pub(crate) can_sign_in: bool,
+    pub(crate) can_cancel: bool,
+    pub(crate) can_sign_out: bool,
+    pub(crate) has_signin_slot: bool,
+}
 
 pub(crate) const PLUGIN: &str = "heiko-openrouter";
 pub(crate) const STEP: &str = "sign-in";
@@ -278,7 +238,6 @@ fn project(
             };
             AccountRow {
                 id: row.id,
-                revision: row.revision,
                 label: row.label,
                 detail,
                 active: row.active,
@@ -360,22 +319,8 @@ fn project(
     let has_signin_slot = phase == SignInPhase::Waiting
         || (placement == Placement::Models && can_sign_out);
 
-    let revision = digest((
-        placement,
-        attempt,
-        phase,
-        &summary,
-        &error,
-        &accounts,
-        can_sign_in,
-        can_cancel,
-        can_sign_out,
-        has_signin_slot,
-    ));
-
     Index {
         view: View {
-            revision,
             placement,
             attempt,
             phase,

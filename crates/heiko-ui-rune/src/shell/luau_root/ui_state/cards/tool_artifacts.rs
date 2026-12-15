@@ -1,126 +1,6 @@
-#![allow(dead_code, unused_imports)]
-pub(crate) mod types {
-    // Bounded read model and actions for `heiko-tools` edit/write cards and the
-    // Tools artifact inspector (#376).
+//! Bounded host projection and native diff/image slot rendering for
+//! `heiko-tools` edit cards and the Tools artifact inspector (#376).
 
-    use heiko_ui_client::common::bind_revision;
-    use serde::{Deserialize, Serialize};
-
-    /// Canonical plugin owner for tool edit cards and artifact grants.
-    pub const OWNER: &str = "heiko-tools";
-
-    pub const MAX_EDITS: usize = 128;
-    pub const MAX_ARTIFACTS: usize = 64;
-    pub const MAX_PREVIEW_BYTES: usize = 4096;
-    pub const MAX_DIFF_BYTES: usize = 256 * 1024;
-    pub const MAX_DIFF_LINES: usize = 4_000;
-
-    heiko_ui_client::define_slot_prefix!(
-        /// Prefix for reserved native unified-diff child slots on `edit`/`write` cards.
-        DIFF_SLOT_PREFIX = "native/tool-edit-diff/";
-        /// Reserved native child slot name for an `edit` or `write` tool card diff.
-        diff_slot(call_id)
-    );
-
-    heiko_ui_client::define_slot_prefix!(
-        /// Prefix for reserved native image preview child slots on image artifacts.
-        IMAGE_SLOT_PREFIX = "native/tool-artifact-image/";
-        /// Reserved native child slot name for an image artifact preview.
-        image_slot(artifact_id)
-    );
-
-    heiko_ui_client::define_str_enum! {
-        pub enum EditTool {
-            Edit => "edit",
-            Write => "write",
-        }
-    }
-
-    heiko_ui_client::define_str_enum! {
-        pub enum ArtifactKind {
-            Text => "text",
-            Image => "image",
-            Binary => "binary",
-            Unavailable => "unavailable",
-        }
-    }
-
-    heiko_ui_client::define_str_enum! {
-        pub enum PreviewEncoding {
-            Utf8 => "utf8",
-            Base64 => "base64",
-        }
-    }
-
-    /// Bounded transcript edit/write card projected from `heiko-tools`.
-    ///
-    /// The actual diff hunks stay on the native side behind [`Self::diff_slot`] so
-    /// large diffs are never expanded into untrusted Luau plans.
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct EditCard {
-        pub call_id: String,
-        pub tool: EditTool,
-        pub owner: String,
-        pub resource_id: String,
-        pub display_path: String,
-        pub root_label: String,
-        pub added: u64,
-        pub removed: u64,
-        pub created: bool,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub diff_slot: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub unavailable: Option<String>,
-        pub can_open: bool,
-    }
-
-    /// Compact inspector row for one granted artifact.
-    ///
-    /// Exposes only the compact basename/title, human size, and 8-char digest;
-    /// raw host paths, `/nix/store/...` prefixes, full 64-char digests, and raw
-    /// binary blobs are never serialized into this view.
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct ArtifactRow {
-        pub artifact_id: String,
-        pub revision: String,
-        pub title: String,
-        pub meta: String,
-        pub size_bytes: u64,
-        pub short_digest: String,
-        pub kind: ArtifactKind,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub preview_text: Option<String>,
-        pub preview_offset: u64,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub next_offset: Option<u64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub image_slot: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub error: Option<String>,
-        pub selected: bool,
-        pub can_open: bool,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct View {
-        pub run: String,
-        pub revision: String,
-        pub owner: String,
-        pub edits: Vec<EditCard>,
-        pub artifact_count: usize,
-        pub artifacts: Vec<ArtifactRow>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub grant_error: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub selected_artifact: Option<String>,
-    }
-}
-// Bounded host projection, native diff/image slot rendering, and
-// revision-pinned action dispatch for `heiko-tools` edit cards and the Tools
-// artifact inspector (#376).
 use std::collections::{BTreeMap, BTreeSet};
 
 use base64::Engine as _;
@@ -142,18 +22,118 @@ use heiko_ui_state::{
     workspace::headless::HeadlessWorkspace,
 };
 use rune::{El, Pixels, SurfaceFit, col, el, text};
-use serde_json::{Value, json};
-pub(crate) use types::*;
+use serde::Serialize;
+use serde_json::Value;
 
 use crate::{
     bridge::resolve_run_repository_names,
     shell::luau_root::{
-        canonical_digest as digest,
         display_capped as display,
-        plugin_helpers::{emit_plugin_act, local_ui_set_raw, local_ui_str},
+        plugin_helpers::local_ui_str,
     },
     state::RuneShellState,
 };
+
+/// Canonical plugin owner for tool edit cards and artifact grants.
+pub(crate) const OWNER: &str = "heiko-tools";
+
+const MAX_EDITS: usize = 128;
+const MAX_ARTIFACTS: usize = 64;
+const MAX_PREVIEW_BYTES: usize = 4096;
+const MAX_DIFF_BYTES: usize = 256 * 1024;
+const MAX_DIFF_LINES: usize = 4_000;
+
+fn diff_slot(call_id: &str) -> String {
+    format!("native/tool-edit-diff/{call_id}")
+}
+
+fn image_slot(artifact_id: &str) -> String {
+    format!("native/tool-artifact-image/{artifact_id}")
+}
+
+heiko_ui_client::define_str_enum! {
+    pub(crate) enum EditTool {
+        Edit => "edit",
+        Write => "write",
+    }
+}
+
+heiko_ui_client::define_str_enum! {
+    pub(crate) enum ArtifactKind {
+        Text => "text",
+        Image => "image",
+        Binary => "binary",
+        Unavailable => "unavailable",
+    }
+}
+
+heiko_ui_client::define_str_enum! {
+    pub(crate) enum PreviewEncoding {
+        Utf8 => "utf8",
+        Base64 => "base64",
+    }
+}
+
+/// Bounded transcript edit/write card projected from `heiko-tools`.
+///
+/// The actual diff hunks stay on the native side behind [`Self::diff_slot`] so
+/// large diffs are never expanded into untrusted Luau plans.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct EditCard {
+    pub(crate) call_id: String,
+    pub(crate) tool: EditTool,
+    pub(crate) owner: String,
+    pub(crate) resource_id: String,
+    pub(crate) display_path: String,
+    pub(crate) root_label: String,
+    pub(crate) added: u64,
+    pub(crate) removed: u64,
+    pub(crate) created: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) diff_slot: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) unavailable: Option<String>,
+    pub(crate) can_open: bool,
+}
+
+/// Compact inspector row for one granted artifact.
+///
+/// Exposes only the compact basename/title, human size, and 8-char digest;
+/// raw host paths, `/nix/store/...` prefixes, full 64-char digests, and raw
+/// binary blobs are never serialized into this view.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct ArtifactRow {
+    pub(crate) artifact_id: String,
+    pub(crate) title: String,
+    pub(crate) meta: String,
+    pub(crate) size_bytes: u64,
+    pub(crate) short_digest: String,
+    pub(crate) kind: ArtifactKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) preview_text: Option<String>,
+    pub(crate) preview_offset: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) next_offset: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) image_slot: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) error: Option<String>,
+    pub(crate) selected: bool,
+    pub(crate) can_open: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct View {
+    pub(crate) run: String,
+    pub(crate) owner: String,
+    pub(crate) edits: Vec<EditCard>,
+    pub(crate) artifact_count: usize,
+    pub(crate) artifacts: Vec<ArtifactRow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) grant_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) selected_artifact: Option<String>,
+}
 
 const PREVIEW_PREFIX: &str = "preview/";
 const UI_NAMESPACE: &str = "heiko-tool-artifacts";
@@ -483,19 +463,6 @@ fn read_selected_artifact(
         .map(str::to_owned)
 }
 
-fn write_selected_artifact(
-    state: &mut RuneShellState,
-    run_id: &RunId,
-    artifact_id: &str,
-) {
-    local_ui_set_raw(
-        state,
-        UI_NAMESPACE,
-        selected_key(run_id),
-        Value::String(artifact_id.to_owned()),
-    );
-}
-
 impl ToolArtifacts {
     pub(crate) fn capture(
         state: &RuneShellState,
@@ -506,7 +473,6 @@ impl ToolArtifacts {
         };
         let selected = workspace.selected_client_run();
         let run = selected.run()?;
-        let project = workspace.active_project_id();
         let repo_names = resolve_run_repository_names(
             &run.repos,
             &workspace.synced.catalog.repos,
@@ -640,21 +606,9 @@ impl ToolArtifacts {
             };
 
             let selected = stored_selected.as_deref() == Some(id.as_str());
-            let row_revision = digest((
-                run.id.0.as_ref(),
-                id,
-                &grant.artifact.digest,
-                grant.artifact.size_bytes,
-                kind,
-                preview_offset,
-                next_offset,
-                &error,
-                selected,
-            ));
 
             artifacts.push(ArtifactRow {
                 artifact_id: id.clone(),
-                revision: row_revision,
                 title,
                 meta,
                 size_bytes: grant.artifact.size_bytes,
@@ -675,21 +629,8 @@ impl ToolArtifacts {
             .find(|row| row.selected)
             .map(|row| row.artifact_id.clone());
 
-        let run_str = run.id.0.to_string();
-        let revision = digest((
-            project.as_ref().map(|p| p.as_str()),
-            &run_str,
-            OWNER,
-            &edits,
-            total_owned_grants,
-            &artifacts,
-            &grant_error,
-            &selected_artifact,
-        ));
-
         let view = View {
-            run: run_str,
-            revision,
+            run: run.id.0.to_string(),
             owner: OWNER.to_owned(),
             edits,
             artifact_count: total_owned_grants,

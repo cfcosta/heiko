@@ -304,9 +304,11 @@ pub(super) fn try_apply(
             let Some(live) = live else {
                 return true;
             };
-            let allowed = live.view.artifacts.iter().any(|row| {
-                row.artifact_id == artifact_id && !row.revision.is_empty()
-            });
+            let allowed = live
+                .view
+                .artifacts
+                .iter()
+                .any(|row| row.artifact_id == artifact_id);
             if allowed {
                 let key = format!(
                     "{TOOL_ARTIFACTS_SELECTED_PREFIX}{}",
@@ -338,7 +340,6 @@ pub(super) fn try_apply(
             };
             let allowed = live.view.artifacts.iter().any(|row| {
                 row.artifact_id == artifact_id
-                    && !row.revision.is_empty()
                     && row.kind != ArtifactKind::Unavailable
                     && (offset == 0
                         || row.next_offset == Some(offset)
@@ -390,7 +391,6 @@ pub(super) fn try_apply(
             } else if let Some(row) = live.view.artifacts.iter().find(|row| {
                 row.can_open
                     && row.kind != ArtifactKind::Unavailable
-                    && !row.revision.is_empty()
                     && row.artifact_id == resource_id
             }) {
                 emit_plugin_act(

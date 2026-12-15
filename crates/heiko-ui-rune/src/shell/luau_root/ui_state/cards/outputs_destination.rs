@@ -1,127 +1,111 @@
-#![allow(dead_code, unused_imports)]
-pub(crate) mod types {
-    // Bounded read model and actions for the Outputs save destination and
-    // phone offline behavior (issue #308).
-    //
-    // Host-side file save confirmation requires an active `pending_confirm` bound
-    // to the exact `(operation_id, host_id, row_key, version, destination_label)`
-    // and `Connection::Connected` before the host re-validates live state.
+//! Bounded host projection, trusted save confirmation slot, and version-pinned
+//! completion tracking for Outputs save destination & phone offline behavior
+//! (issue #308).
 
-    use heiko_ui_client::common::bind_revision;
-    use serde::{Deserialize, Serialize};
-
-    pub use super::super::outputs_read::types::{output_key, safe_saved_label};
-
-    pub const MAX_ROWS: usize = 128;
-
-    /// Formats the explicit host destination label shown on desktop and phone.
-    pub fn destination_label(host_label: &str) -> String {
-        let trimmed = host_label.trim();
-        if trimmed.is_empty() {
-            "~/Downloads on this computer".to_owned()
-        } else {
-            format!("~/Downloads on {trimmed}")
-        }
-    }
-
-    heiko_ui_client::define_str_enum! {
-        pub enum Connection {
-            Connected => "connected",
-            Offline => "offline",
-            Denied => "denied",
-        }
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-    pub enum SaveRowStatus {
-        Idle,
-        Saving {
-            operation_id: String,
-        },
-        Saved {
-            label: String,
-            host_label: String,
-            version: u32,
-        },
-        NeedsReview {
-            operation_id: String,
-            message: String,
-        },
-        Failed {
-            message: String,
-        },
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct SaveRowState {
-        pub key: String,
-        pub run: String,
-        pub path: String,
-        pub version: u32,
-        pub status: SaveRowStatus,
-        pub can_save: bool,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct PendingSaveConfirm {
-        pub operation_id: String,
-        pub host_id: String,
-        pub host_label: String,
-        pub row_key: String,
-        pub run: String,
-        pub path: String,
-        pub version: u32,
-        pub destination_label: String,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct View {
-        pub project: String,
-        pub revision: String,
-        pub host_id: String,
-        pub host_label: String,
-        pub destination_label: String,
-        pub connection: Connection,
-        pub rows: Vec<SaveRowState>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub pending_confirm: Option<PendingSaveConfirm>,
-    }
-}
-// Bounded host projection, trusted save confirmation slot, and version-pinned
-// completion tracking for Outputs save destination & phone offline behavior
-// (issue #308).
 use std::collections::BTreeMap;
 
-use heiko_ui_client::operation::OperationId;
 use heiko_ui_state::workspace::headless::HeadlessWorkspace;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-pub(crate) use types::*;
 
-use super::outputs_read::{OutputRow, SavedStatus, SortOrder};
+use super::outputs_read::{
+    OutputRow,
+    SavedStatus,
+    SortOrder,
+    collect_active_outputs,
+    is_outputs_route,
+    route_project_param,
+    safe_saved_label,
+    sort_rows,
+};
 use crate::{
     RuneShellState,
     shell::luau_root::{
         canonical_digest as digest,
         display_capped as display,
         plugin_helpers::{
-            emit_plugin_act_with_request,
             local_ui_get_or_default,
             local_ui_set,
             plugin_scope_denied,
         },
-        ui_state::cards::outputs_read::{
-            collect_active_outputs,
-            is_outputs_route,
-            route_project_param,
-            sort_rows,
-        },
     },
 };
+
+const MAX_ROWS: usize = 128;
+
+/// Formats the explicit host destination label shown on desktop and phone.
+fn destination_label(host_label: &str) -> String {
+    let trimmed = host_label.trim();
+    if trimmed.is_empty() {
+        "~/Downloads on this computer".to_owned()
+    } else {
+        format!("~/Downloads on {trimmed}")
+    }
+}
+
+heiko_ui_client::define_str_enum! {
+    pub(crate) enum Connection {
+        Connected => "connected",
+        Offline => "offline",
+        Denied => "denied",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum SaveRowStatus {
+    Idle,
+    Saving {
+        operation_id: String,
+    },
+    Saved {
+        label: String,
+        host_label: String,
+        version: u32,
+    },
+    NeedsReview {
+        operation_id: String,
+        message: String,
+    },
+    Failed {
+        message: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct SaveRowState {
+    pub(crate) key: String,
+    pub(crate) run: String,
+    pub(crate) path: String,
+    pub(crate) version: u32,
+    pub(crate) status: SaveRowStatus,
+    pub(crate) can_save: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct PendingSaveConfirm {
+    pub(crate) operation_id: String,
+    pub(crate) host_id: String,
+    pub(crate) host_label: String,
+    pub(crate) row_key: String,
+    pub(crate) run: String,
+    pub(crate) path: String,
+    pub(crate) version: u32,
+    pub(crate) destination_label: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct View {
+    pub(crate) project: String,
+    pub(crate) revision: String,
+    pub(crate) host_id: String,
+    pub(crate) host_label: String,
+    pub(crate) destination_label: String,
+    pub(crate) connection: Connection,
+    pub(crate) rows: Vec<SaveRowState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) pending_confirm: Option<PendingSaveConfirm>,
+}
 
 const PLUGIN: &str = "heiko-outputs";
 const UI_NAMESPACE: &str = "heiko-outputs-destination";
@@ -252,82 +236,6 @@ fn is_uncertain_outcome(message: &str) -> bool {
 #[derive(PartialEq)]
 pub(crate) struct OutputsDestination {
     pub(crate) view: View,
-    expected_confirm: Option<SaveTarget>,
-}
-
-fn confirm_save_if_current(state: &mut RuneShellState, expected: &SaveTarget) {
-    let Some(live) = OutputsDestination::capture(state) else {
-        return;
-    };
-    let live_matches = live.view.connection == Connection::Connected
-        && live.view.project == expected.project
-        && live.view.host_id == expected.host_id
-        && live.view.destination_label == expected.destination_label
-        && live.view.pending_confirm.as_ref().is_some_and(|pending| {
-            pending.operation_id == expected.operation_id
-                && pending.host_id == expected.host_id
-                && pending.row_key == expected.row_key
-                && pending.run == expected.run
-                && pending.path == expected.path
-                && pending.version == expected.version
-                && pending.destination_label == expected.destination_label
-        })
-        && live.view.rows.iter().any(|row| {
-            row.key == expected.row_key
-                && row.run == expected.run
-                && row.path == expected.path
-                && row.version == expected.version
-                && row.can_save
-                && !matches!(row.status, SaveRowStatus::Saving { .. })
-        });
-
-    let mut tracker = read_tracker(state);
-    if !live_matches {
-        tracker.pending_confirm = None;
-        write_tracker(state, &tracker);
-        return;
-    }
-
-    // Consume pending_confirm immediately so repeated taps cannot emit twice.
-    tracker.pending_confirm = None;
-    // Refuse duplicate in-flight save for the same (project, host_id, row_key, version).
-    let already_in_flight = tracker.in_flight.values().any(|entry| {
-        entry.project == expected.project
-            && entry.host_id == expected.host_id
-            && entry.row_key == expected.row_key
-            && entry.version == expected.version
-    });
-    if already_in_flight
-        || tracker.in_flight.contains_key(&expected.operation_id)
-    {
-        write_tracker(state, &tracker);
-        return;
-    }
-
-    tracker
-        .in_flight
-        .insert(expected.operation_id.clone(), expected.clone());
-    write_tracker(state, &tracker);
-
-    // Emit exactly ONE version- and host-pinned save action via #307 binding.
-    // Zero local filesystem writes on phone; zero offline queueing.
-    emit_plugin_act_with_request(
-        state,
-        PLUGIN,
-        serde_json::json!({
-            "action": "save",
-            "args": {
-                "run": expected.run,
-                "path": expected.path,
-                "version": expected.version,
-                "host_id": expected.host_id,
-                "host": expected.host_label,
-                "operation_id": expected.operation_id,
-                "destination": expected.destination_label,
-            }
-        }),
-        Some(expected.operation_id.clone()),
-    );
 }
 
 /// Correlates `HostUpdate::PluginActionFinished` for `heiko-outputs` against
@@ -530,38 +438,36 @@ impl OutputsDestination {
             });
         }
 
-        let (pending_confirm, expected_confirm) =
-            if connection == Connection::Connected {
-                match tracker.pending_confirm.as_ref() {
-                    Some(stored)
-                        if stored.project == project
-                            && stored.host_id == host_id
-                            && stored.destination_label == dest_label
-                            && rows.iter().any(|row| {
-                                row.key == stored.row_key
-                                    && row.run == stored.run
-                                    && row.path == stored.path
-                                    && row.version == stored.version
-                                    && row.can_save
-                            }) =>
-                    {
-                        let view_confirm = PendingSaveConfirm {
-                            operation_id: stored.operation_id.clone(),
-                            host_id: stored.host_id.clone(),
-                            host_label: stored.host_label.clone(),
-                            row_key: stored.row_key.clone(),
-                            run: stored.run.clone(),
-                            path: stored.path.clone(),
-                            version: stored.version,
-                            destination_label: stored.destination_label.clone(),
-                        };
-                        (Some(view_confirm), Some(stored.clone()))
-                    }
-                    _ => (None, None),
+        let pending_confirm = if connection == Connection::Connected {
+            match tracker.pending_confirm.as_ref() {
+                Some(stored)
+                    if stored.project == project
+                        && stored.host_id == host_id
+                        && stored.destination_label == dest_label
+                        && rows.iter().any(|row| {
+                            row.key == stored.row_key
+                                && row.run == stored.run
+                                && row.path == stored.path
+                                && row.version == stored.version
+                                && row.can_save
+                        }) =>
+                {
+                    Some(PendingSaveConfirm {
+                        operation_id: stored.operation_id.clone(),
+                        host_id: stored.host_id.clone(),
+                        host_label: stored.host_label.clone(),
+                        row_key: stored.row_key.clone(),
+                        run: stored.run.clone(),
+                        path: stored.path.clone(),
+                        version: stored.version,
+                        destination_label: stored.destination_label.clone(),
+                    })
                 }
-            } else {
-                (None, None)
-            };
+                _ => None,
+            }
+        } else {
+            None
+        };
 
         let revision = digest((
             &project,
@@ -584,7 +490,6 @@ impl OutputsDestination {
                 rows,
                 pending_confirm,
             },
-            expected_confirm,
         })
     }
 }

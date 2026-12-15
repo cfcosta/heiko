@@ -1,44 +1,9 @@
-#![allow(dead_code, unused_imports)]
-pub(crate) mod types {
-    // Bounded model catalog and exact default-model selection for the Models page.
+//! Resolves Models page controls against the current provider catalog.
 
-    use serde::{Deserialize, Serialize};
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct View {
-        pub revision: String,
-        pub count: usize,
-        pub start: usize,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub anchor_index: Option<usize>,
-        pub rows: Vec<Row>,
-        pub has_accounts: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub error: Option<String>,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(deny_unknown_fields)]
-    pub struct Row {
-        pub id: String,
-        pub revision: String,
-        pub model: String,
-        pub label: String,
-        pub provider: String,
-        pub context: String,
-        pub active: bool,
-    }
-}
-// Resolves Models page controls against the current provider catalog.
 use std::collections::{BTreeMap, BTreeSet};
 
-use heiko_ui_client::plan::{VirtualViewport, virtual_window};
-use heiko_ui_state::{
-    route::Route,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
-};
-pub(crate) use types::*;
+use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
+use serde::Serialize;
 
 use crate::{
     RuneShellState,
@@ -46,7 +11,29 @@ use crate::{
     shell::luau_root::{canonical_digest as digest, display_capped as capped},
 };
 
-pub(crate) const LIST: &str = "models-page";
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct View {
+    pub(crate) revision: String,
+    pub(crate) count: usize,
+    pub(crate) start: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) anchor_index: Option<usize>,
+    pub(crate) rows: Vec<Row>,
+    pub(crate) has_accounts: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Row {
+    pub(crate) id: String,
+    pub(crate) model: String,
+    pub(crate) label: String,
+    pub(crate) provider: String,
+    pub(crate) context: String,
+    pub(crate) active: bool,
+}
+
 pub(crate) const ACCOUNTS: &str = "native/model-accounts";
 
 pub(crate) struct Index {
@@ -91,8 +78,6 @@ impl Index {
                     return None;
                 }
                 let id = digest((&option.provider, &option.id));
-                let revision =
-                    digest((agent, &id, &option.efforts, &option.speeds));
                 let model = capped(&option.id, 128);
                 if model.trim().is_empty() {
                     return None;
@@ -112,7 +97,6 @@ impl Index {
                 );
                 Some(Row {
                     id,
-                    revision,
                     active: option.id == saved.model,
                     label: if label.trim().is_empty() {
                         model.clone()
@@ -133,27 +117,6 @@ impl Index {
             choices,
             accounts,
         })
-    }
-
-    pub(crate) fn view(
-        &self,
-        viewport: Option<&VirtualViewport>,
-        error: Option<&str>,
-    ) -> View {
-        let count = self.rows.len();
-        let window =
-            virtual_window(count, viewport, &self.revision, |anchor| {
-                self.rows.iter().position(|row| row.id == anchor)
-            });
-        View {
-            revision: self.revision.clone(),
-            count,
-            start: window.start,
-            anchor_index: window.anchor_index,
-            rows: self.rows[window.range].to_vec(),
-            has_accounts: self.accounts,
-            error: error.map(str::to_owned),
-        }
     }
 
     pub(crate) fn full_view(&self, error: Option<&str>) -> View {
