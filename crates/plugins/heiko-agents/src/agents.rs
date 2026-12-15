@@ -72,6 +72,7 @@ pub(crate) mod talk;
 
 mod resources;
 mod streams;
+mod watchers;
 
 /// How often schedules and queues are looked at.
 const TICK: Duration = Duration::from_secs(1);
@@ -206,9 +207,9 @@ struct Inner {
     /// sandbox here, why, and they have no command tools.
     bwrap: Result<PathBuf, String>,
     /// The streams kept open, by agent and trigger.
-    streams: streams::Streams,
+    streams: watchers::WatcherPool,
     /// The MCP resources watched, by agent and trigger.
-    resources: resources::Resources,
+    resources: watchers::WatcherPool,
     /// Background watcher and ticker tasks aborted when `Agents` drops.
     background: BackgroundTasks,
 }
@@ -375,8 +376,8 @@ impl Agents {
             tasks: Mutex::default(),
             homes: dir.join("homes"),
             bwrap,
-            streams: streams::Streams::default(),
-            resources: resources::Resources::default(),
+            streams: watchers::WatcherPool::default(),
+            resources: watchers::WatcherPool::default(),
             background: BackgroundTasks::default(),
         }))
     }

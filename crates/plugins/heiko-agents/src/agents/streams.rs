@@ -3,54 +3,18 @@
 //! trigger's `parse`, queues what that gives, and opens it again when it
 //! drops. The connection itself is `crate::stream`'s.
 
-use std::collections::{BTreeMap, BTreeSet};
-
-use super::*;
+use super::{
+    watchers::{enqueue_event, reconcile_kept},
+    *,
+};
 use crate::stream::{self, Connection, Frame, Read as Reading, Streamed};
 
 /// How long `parse` may take on one frame.
 const PARSE_LIMIT: Duration = Duration::from_secs(2);
 
-/// The streams going, and those open now.
-pub(super) struct Streams {
-    going: std::sync::Mutex<BTreeMap<(String, String), Going>>,
-    open: std::sync::Mutex<BTreeSet<(String, String)>>,
-    /// How long a stream waits to open again: after its first failure,
-    /// and at most.
-    waits: (Duration, Duration),
-}
-
-impl Default for Streams {
-    fn default() -> Self {
-        Self {
-            going: std::sync::Mutex::default(),
-            open: std::sync::Mutex::default(),
-            waits: (stream::FIRST_WAIT, stream::LONGEST_WAIT),
-        }
-    }
-}
-
-impl Streams {
-    /// The streams open now, by agent and trigger.
-    pub(super) async fn open(&self) -> BTreeSet<(String, String)> {
-        self.open.lock().expect("not poisoned").clone()
-    }
-}
-
-/// A stream's task: what it reads, and how to stop it.
-struct Going {
-    kind: TriggerKind,
-    cancel: CancellationToken,
-}
-
 /// The streams `read`'s live version declares, by trigger.
 pub(super) fn declared(read: &Read) -> Vec<(String, TriggerKind)> {
-    read.live
-        .iter()
-        .flat_map(|live| &live.declared.triggers)
-        .filter(|trigger| matches!(trigger.kind, TriggerKind::Stream { .. }))
-        .map(|trigger| (trigger.name.clone(), trigger.kind.clone()))
-        .collect()
+    watchers::declared(read, |k| matches!(k, TriggerKind::Stream { .. }))
 }
 
 impl Agents {
@@ -70,11 +34,7 @@ impl Agents {
 
     /// Closes every stream, as heiko does when it goes.
     pub async fn close_streams(&self) {
-        let mut going = self.0.streams.going.lock().expect("not poisoned");
-        for going in going.values() {
-            going.cancel.cancel();
-        }
-        going.clear();
+        self.0.streams.close();
     }
 
     /// Keeps a stream open for each one `declared` names, by agent, and
@@ -88,57 +48,22 @@ impl Agents {
         for (agent, streams) in &declared {
             changed |= self
                 .with_kept(agent, |kept| {
-                    let before = kept.streams.clone();
-                    kept.streams.retain(|name, streamed| {
-                        streams.iter().any(|(declared, kind)| {
-                            declared == name && *kind == streamed.kind
-                        })
-                    });
-                    for (name, kind) in streams {
-                        kept.streams
-                            .entry(name.clone())
-                            .or_insert_with(|| Streamed::new(kind.clone()));
-                    }
-                    kept.streams != before
+                    reconcile_kept(
+                        &mut kept.streams,
+                        streams,
+                        |s| &s.kind,
+                        Streamed::new,
+                    )
                 })
                 .await;
         }
-        let wanted: BTreeMap<(String, String), TriggerKind> = declared
-            .into_iter()
-            .flat_map(|(agent, streams)| {
-                streams
-                    .into_iter()
-                    .map(move |(name, kind)| ((agent.clone(), name), kind))
-            })
-            .collect();
-        let mut going = self.0.streams.going.lock().expect("not poisoned");
-        going.retain(|key, going| {
-            let keep = wanted.get(key) == Some(&going.kind);
-            if !keep {
-                going.cancel.cancel();
-                changed = true;
-            }
-            keep
-        });
-        for (key, kind) in wanted {
-            if going.contains_key(&key) {
-                continue;
-            }
-            let cancel = CancellationToken::new();
-            going.insert(
-                key.clone(),
-                Going {
-                    kind: kind.clone(),
-                    cancel: cancel.clone(),
-                },
-            );
+        changed |= self.0.streams.reconcile(declared, |key, kind, cancel| {
             let agents = self.clone();
             tokio::spawn(async move {
                 let (agent, trigger) = key;
                 agents.run_stream(&agent, &trigger, &kind, &cancel).await;
             });
-            changed = true;
-        }
+        });
         changed
     }
 
@@ -162,12 +87,7 @@ impl Agents {
                 () = cancel.cancelled() => break,
                 read = self.read_stream(agent, trigger, kind, &mut failures, &mut retry) => read,
             };
-            self.0
-                .streams
-                .open
-                .lock()
-                .expect("not poisoned")
-                .remove(&key);
+            self.0.streams.mark_closed(&key);
             if let Err(error) = read {
                 failures += 1;
                 eprintln!("{NAME}: {agent}'s stream {trigger}: {error}");
@@ -193,12 +113,7 @@ impl Agents {
                 () = tokio::time::sleep(wait) => {}
             }
         }
-        self.0
-            .streams
-            .open
-            .lock()
-            .expect("not poisoned")
-            .remove(&key);
+        self.0.streams.mark_closed(&key);
         self.0.env.refresh();
     }
 
@@ -235,10 +150,7 @@ impl Agents {
         *failures = 0;
         self.0
             .streams
-            .open
-            .lock()
-            .expect("not poisoned")
-            .insert((agent.to_owned(), trigger.to_owned()));
+            .mark_open((agent.to_owned(), trigger.to_owned()));
         self.with_kept(agent, |kept| {
             if let Some(streamed) = kept.streams.get_mut(trigger) {
                 streamed.error = None;
@@ -316,20 +228,7 @@ impl Agents {
                 }
             };
             if let Some((id, data)) = event {
-                kept.fired.insert(trigger.to_owned(), now);
-                let known = kept
-                    .queue
-                    .iter()
-                    .any(|queued| queued.trigger == trigger && queued.id == id);
-                if !known {
-                    kept.queue.push(Event {
-                        trigger: trigger.to_owned(),
-                        kind: Kind::Stream,
-                        id,
-                        at: now,
-                        data,
-                    });
-                }
+                enqueue_event(kept, trigger, Kind::Stream, id, now, data);
             }
         })
         .await;

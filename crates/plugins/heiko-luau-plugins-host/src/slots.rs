@@ -408,6 +408,34 @@ impl LuauAgentPolicy {
         }
         Ok(outcome.value)
     }
+
+    async fn call_op_json<
+        I: serde::Serialize,
+        O: serde::de::DeserializeOwned,
+    >(
+        &self,
+        op: &str,
+        input: &I,
+        what: &str,
+    ) -> Result<O, String> {
+        let body = serde_json::to_value(input).map_err(|e| e.to_string())?;
+        let value = self.call_op(op, body).await?;
+        serde_json::from_value(value).map_err(|e| {
+            format!("agent_policy.{op} returned invalid {what}: {e}")
+        })
+    }
+}
+
+async fn app_context(
+    registry: &Registry,
+    active: &crate::agent::Active,
+) -> Context {
+    let mut cx = context(registry, active);
+    cx.store = registry.store_of(&active.loaded.declaration, None).await;
+    cx.app_store = cx.store.clone();
+    cx.search = registry.search_of(&active.loaded.declaration, None);
+    cx.app_search = cx.search.clone();
+    cx
 }
 
 impl AgentPolicy for LuauAgentPolicy {
@@ -431,12 +459,7 @@ impl AgentPolicy for LuauAgentPolicy {
     ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<ValidatedPlan, String>>
     {
         Box::pin(async move {
-            let body =
-                serde_json::to_value(&input).map_err(|e| e.to_string())?;
-            let value = self.call_op("validate_plan", body).await?;
-            serde_json::from_value(value).map_err(|e| {
-                format!("agent_policy.validate_plan returned invalid plan: {e}")
-            })
+            self.call_op_json("validate_plan", &input, "plan").await
         })
     }
 
@@ -448,14 +471,8 @@ impl AgentPolicy for LuauAgentPolicy {
         Result<DeliveryDecision, String>,
     > {
         Box::pin(async move {
-            let body =
-                serde_json::to_value(&input).map_err(|e| e.to_string())?;
-            let value = self.call_op("decide_delivery", body).await?;
-            serde_json::from_value(value).map_err(|e| {
-                format!(
-                    "agent_policy.decide_delivery returned invalid decision: {e}"
-                )
-            })
+            self.call_op_json("decide_delivery", &input, "decision")
+                .await
         })
     }
 
@@ -465,12 +482,7 @@ impl AgentPolicy for LuauAgentPolicy {
     ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<FormattedBatch, String>>
     {
         Box::pin(async move {
-            let body =
-                serde_json::to_value(&input).map_err(|e| e.to_string())?;
-            let value = self.call_op("format_batch", body).await?;
-            serde_json::from_value(value).map_err(|e| {
-                format!("agent_policy.format_batch returned invalid batch: {e}")
-            })
+            self.call_op_json("format_batch", &input, "batch").await
         })
     }
 
@@ -480,11 +492,12 @@ impl AgentPolicy for LuauAgentPolicy {
     ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<HopCheck, String>>
     {
         Box::pin(async move {
-            let value =
-                self.call_op("hops_of", json!({ "input": input })).await?;
-            serde_json::from_value(value).map_err(|e| {
-                format!("agent_policy.hops_of returned invalid hop check: {e}")
-            })
+            self.call_op_json(
+                "hops_of",
+                &json!({ "input": input }),
+                "hop check",
+            )
+            .await
         })
     }
 }
@@ -507,11 +520,7 @@ impl PrDraft for LuauPrDraft {
                 .ok_or_else(|| {
                     anyhow::anyhow!("no active plugin fills heiko.pr-draft")
                 })?;
-            let mut cx = context(&self.0, &active);
-            cx.store = self.0.store_of(&active.loaded.declaration, None).await;
-            cx.app_store = cx.store.clone();
-            cx.search = self.0.search_of(&active.loaded.declaration, None);
-            cx.app_search = cx.search.clone();
+            let cx = app_context(&self.0, &active).await;
             let body = serde_json::to_value(&input)?;
             let outcome = active
                 .loaded
@@ -552,11 +561,7 @@ impl Title for LuauTitle {
             let Some(active) = self.0.title_filler()? else {
                 return Ok(None);
             };
-            let mut cx = context(&self.0, &active);
-            cx.store = self.0.store_of(&active.loaded.declaration, None).await;
-            cx.app_store = cx.store.clone();
-            cx.search = self.0.search_of(&active.loaded.declaration, None);
-            cx.app_search = cx.search.clone();
+            let cx = app_context(&self.0, &active).await;
             let outcome = active
                 .loaded
                 .call(
@@ -606,12 +611,7 @@ impl Notify for LuauNotify {
             else {
                 return;
             };
-            let mut cx = context(&registry, &active);
-            cx.store =
-                registry.store_of(&active.loaded.declaration, None).await;
-            cx.app_store = cx.store.clone();
-            cx.search = registry.search_of(&active.loaded.declaration, None);
-            cx.app_search = cx.search.clone();
+            let cx = app_context(&registry, &active).await;
             let outcome = active
                 .loaded
                 .call(
@@ -735,11 +735,7 @@ impl LuauForge {
             }
         );
         // Its store of the app: where a sign-in keeps who it is (gap H).
-        let mut context = context(&self.0, &active);
-        context.store = self.0.store_of(&active.loaded.declaration, None).await;
-        context.app_store = context.store.clone();
-        context.search = self.0.search_of(&active.loaded.declaration, None);
-        context.app_search = context.search.clone();
+        let context = app_context(&self.0, &active).await;
         let outcome = active
             .loaded
             .call(

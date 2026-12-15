@@ -6,59 +6,22 @@
 //! change missed in between still fires. What it keeps is
 //! `crate::resource`'s.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-};
+use std::path::Path;
 
 use heiko_ui_plugin::WatchError;
 
-use super::*;
+use super::{
+    watchers::{enqueue_event, reconcile_kept},
+    *,
+};
 use crate::{
     resource::{self, Watched},
     stream,
 };
 
-/// The watches going, and those that hold a subscription now.
-pub(super) struct Resources {
-    going: std::sync::Mutex<BTreeMap<(String, String), Going>>,
-    open: std::sync::Mutex<BTreeSet<(String, String)>>,
-    /// How long a watch waits to start again: after its first failure,
-    /// and at most.
-    waits: (Duration, Duration),
-}
-
-impl Default for Resources {
-    fn default() -> Self {
-        Self {
-            going: std::sync::Mutex::default(),
-            open: std::sync::Mutex::default(),
-            waits: (stream::FIRST_WAIT, stream::LONGEST_WAIT),
-        }
-    }
-}
-
-impl Resources {
-    /// The watches that hold a subscription now, by agent and trigger.
-    pub(super) async fn open(&self) -> BTreeSet<(String, String)> {
-        self.open.lock().expect("not poisoned").clone()
-    }
-}
-
-/// A watch's task: what it watches, and how to stop it.
-struct Going {
-    kind: TriggerKind,
-    cancel: CancellationToken,
-}
-
 /// The `mcp` triggers `read`'s live version declares, by trigger.
 pub(super) fn declared(read: &Read) -> Vec<(String, TriggerKind)> {
-    read.live
-        .iter()
-        .flat_map(|live| &live.declared.triggers)
-        .filter(|trigger| matches!(trigger.kind, TriggerKind::Mcp { .. }))
-        .map(|trigger| (trigger.name.clone(), trigger.kind.clone()))
-        .collect()
+    watchers::declared(read, |k| matches!(k, TriggerKind::Mcp { .. }))
 }
 
 impl Agents {
@@ -78,11 +41,7 @@ impl Agents {
 
     /// Stops every watch, as heiko does when it goes.
     pub async fn close_watches(&self) {
-        let mut going = self.0.resources.going.lock().expect("not poisoned");
-        for going in going.values() {
-            going.cancel.cancel();
-        }
-        going.clear();
+        self.0.resources.close();
     }
 
     /// Keeps a watch on each resource `declared` names, by agent, and
@@ -96,57 +55,22 @@ impl Agents {
         for (agent, watches) in &declared {
             changed |= self
                 .with_kept(agent, |kept| {
-                    let before = kept.resources.clone();
-                    kept.resources.retain(|name, watched| {
-                        watches.iter().any(|(declared, kind)| {
-                            declared == name && *kind == watched.kind
-                        })
-                    });
-                    for (name, kind) in watches {
-                        kept.resources
-                            .entry(name.clone())
-                            .or_insert_with(|| Watched::new(kind.clone()));
-                    }
-                    kept.resources != before
+                    reconcile_kept(
+                        &mut kept.resources,
+                        watches,
+                        |w| &w.kind,
+                        Watched::new,
+                    )
                 })
                 .await;
         }
-        let wanted: BTreeMap<(String, String), TriggerKind> = declared
-            .into_iter()
-            .flat_map(|(agent, watches)| {
-                watches
-                    .into_iter()
-                    .map(move |(name, kind)| ((agent.clone(), name), kind))
-            })
-            .collect();
-        let mut going = self.0.resources.going.lock().expect("not poisoned");
-        going.retain(|key, going| {
-            let keep = wanted.get(key) == Some(&going.kind);
-            if !keep {
-                going.cancel.cancel();
-                changed = true;
-            }
-            keep
-        });
-        for (key, kind) in wanted {
-            if going.contains_key(&key) {
-                continue;
-            }
-            let cancel = CancellationToken::new();
-            going.insert(
-                key.clone(),
-                Going {
-                    kind: kind.clone(),
-                    cancel: cancel.clone(),
-                },
-            );
+        changed |= self.0.resources.reconcile(declared, |key, kind, cancel| {
             let agents = self.clone();
             tokio::spawn(async move {
                 let (agent, trigger) = key;
                 agents.run_watch(&agent, &trigger, &kind, &cancel).await;
             });
-            changed = true;
-        }
+        });
         changed
     }
 
@@ -171,12 +95,7 @@ impl Agents {
                 () = cancel.cancelled() => break,
                 watched = self.watch_once(agent, trigger, kind, server, uri, &mut failures) => watched,
             };
-            self.0
-                .resources
-                .open
-                .lock()
-                .expect("not poisoned")
-                .remove(&key);
+            self.0.resources.mark_closed(&key);
             // A server that cannot subscribe will not soon learn to: it
             // tries again when its connection changes, or after the
             // longest wait.
@@ -217,12 +136,7 @@ impl Agents {
                 () = changed => {}
             }
         }
-        self.0
-            .resources
-            .open
-            .lock()
-            .expect("not poisoned")
-            .remove(&key);
+        self.0.resources.mark_closed(&key);
         self.0.env.refresh();
     }
 
@@ -244,10 +158,7 @@ impl Agents {
         *failures = 0;
         self.0
             .resources
-            .open
-            .lock()
-            .expect("not poisoned")
-            .insert((agent.to_owned(), trigger.to_owned()));
+            .mark_open((agent.to_owned(), trigger.to_owned()));
         self.with_kept(agent, |kept| {
             if let Some(watched) = kept.resources.get_mut(trigger) {
                 watched.error = None;
@@ -304,20 +215,7 @@ impl Agents {
                 return;
             }
             let id = resource::event_id(uri, &digest);
-            kept.fired.insert(trigger.to_owned(), now);
-            let known = kept
-                .queue
-                .iter()
-                .any(|queued| queued.trigger == trigger && queued.id == id);
-            if !known {
-                kept.queue.push(Event {
-                    trigger: trigger.to_owned(),
-                    kind: Kind::Mcp,
-                    id,
-                    at: now,
-                    data,
-                });
-            }
+            enqueue_event(kept, trigger, Kind::Mcp, id, now, data);
         })
         .await;
         self.0.env.refresh();
