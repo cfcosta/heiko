@@ -107,3 +107,35 @@ jobs:
       - uses: DeterminateSystems/determinate-nix-action@main
       - uses: DeterminateSystems/flakehub-cache-action@main
       - run: nix develop -c cargo deny check
+
+  local-signoff:
+    name: Local sign-off
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: read
+    steps:
+      - name: Check local-signoff commit status
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          status_line=$(gh api "repos/${{ github.repository }}/commits/${TARGET_SHA}/status" \
+            --jq '[.statuses[] | select(.context == "local-signoff")][0] | if . == null then "" else "\(.state)\t\(.description)\t\(.updated_at)" end')
+          if [ -n "$status_line" ]; then
+            IFS=$'\t' read -r state description updated_at <<<"$status_line"
+            echo "Local sign-off (${TARGET_SHA:0:12}): ${state} — ${description} (${updated_at})"
+            {
+              echo "### Local sign-off"
+              echo "- Commit \`${TARGET_SHA:0:12}\`: **${state}** — ${description} (\`${updated_at}\`)"
+              echo "- Authoritative CI jobs (\`lint\`, \`test\`, \`dependencies\`) still run in full."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No local-signoff status recorded for ${TARGET_SHA:0:12} (informational only)."
+            {
+              echo "### Local sign-off"
+              echo "- No local sign-off recorded for \`${TARGET_SHA:0:12}\`."
+              echo "- Run \`./scripts/signoff.sh\` locally to verify and stamp this commit."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -879,6 +879,38 @@ default counts. Compiling the release test binaries takes longer than
 running them, which is why each crate builds its tests as one binary
 ([One binary per crate](#one-binary-per-crate)).
 
+### Local CI sign-off
+
+`scripts/signoff.sh` runs the exact CI Check tier locally inside the dev
+shell, reports per-step timings, and posts a `local-signoff` GitHub
+commit status for the verified `HEAD` SHA:
+
+1. `cargo fmt --all -- --check`
+2. `cargo clippy --workspace --all-targets -- -D warnings`, the
+   `heiko-ui-rune`/`heiko-ui-state` clippy pass, the `--no-default-features`
+   clippy loop over the phone plugins, and `cargo check --locked -p heiko-ui-state`
+3. `cargo deny check`
+4. `cargo nextest run --cargo-profile ci-tests --workspace --no-fail-fast --profile ci`
+5. `sqlx database setup` and `cargo sqlx prepare --check -- -p heiko-store-sqlite`
+   against a temporary SQLite file
+
+Common invocations:
+
+```bash
+./scripts/signoff.sh            # run all checks and post local-signoff status
+./scripts/signoff.sh --no-post  # run all checks locally without posting (alias: --dry-run)
+./scripts/signoff.sh --status   # check whether HEAD is already signed off on GitHub
+```
+
+When posting, the script verifies both before and after the run that the
+`jj` (or `git`) working tree is clean and unchanged so a dirty tree is
+never signed off. The commit must already be pushed to GitHub before
+posting; if `gh` is unavailable or unauthenticated, the local checks still
+run and the status post is skipped with a warning. CI
+(`.github/workflows/ci.yml`) still runs `lint`, `test`, and `dependencies`
+in full as the authoritative safety net and surfaces any `local-signoff`
+status in its workflow summary.
+
 ## Anti-patterns
 
 - A property that recomputes the result the same way the code does,
