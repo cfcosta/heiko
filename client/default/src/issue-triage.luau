@@ -3,12 +3,22 @@
 local heiko = require("heiko")
 local ui = heiko.ui
 
+local function dispatch(payload: { [string]: any }): heiko.Action
+	return payload :: any
+end
+
+local function non_empty(value: any): boolean
+	return type(value) == "string" and #value > 0
+end
+
 local function render(
-	triage: heiko.IssueTriage,
-	_window: heiko.Window,
-	nav: heiko.Navigation,
+	legacy_triage: any,
+	window: heiko.Window,
+	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
+	local state: any = (window :: any).state
+	local triage: any = if state ~= nil and state.issue_triage ~= nil then state.issue_triage else legacy_triage
 	local sections: { heiko.Piece } = {}
 
 	local priority_items: { heiko.Piece } = {}
@@ -20,8 +30,8 @@ local function render(
 				ui.style(
 					ui.button(
 						level,
-						nav.issue_triage({
-							kind = "set_priority",
+						dispatch({
+							kind = "issue_triage_set_priority",
 							project = triage.project,
 							issue = triage.issue,
 							priority = level,
@@ -43,8 +53,8 @@ local function render(
 			ui.style(
 				ui.button(
 					mv.label,
-					nav.issue_triage({
-						kind = "move",
+					dispatch({
+						kind = "issue_triage_move",
 						project = triage.project,
 						issue = triage.issue,
 						to = mv.to,
@@ -70,7 +80,7 @@ local function render(
 		end
 	end
 
-	if triage.feedback ~= nil and triage.feedback.message ~= "" then
+	if type(triage.feedback) == "table" and non_empty(triage.feedback.message) then
 		table.insert(
 			sections,
 			ui.style(ui.text(triage.feedback.message), { text = "caption", tone = triage.feedback.tone })
@@ -79,10 +89,10 @@ local function render(
 
 	for _, proposal in triage.proposals do
 		local card_items: { heiko.Piece } = {}
-		if proposal.title ~= "" then
+		if non_empty(proposal.title) then
 			table.insert(card_items, ui.style(ui.text(proposal.title), { text = "body" }))
 		end
-		if proposal.line ~= "" then
+		if non_empty(proposal.line) then
 			table.insert(card_items, ui.style(ui.text(proposal.line), { text = "caption" }))
 		end
 		table.insert(
@@ -92,12 +102,13 @@ local function render(
 					ui.style(
 						ui.button(
 							proposal.confirm_label,
-							nav.issue_triage({
-								kind = "confirm_proposal",
+							dispatch({
+								kind = "issue_triage_confirm_proposal",
 								project = proposal.project,
 								issue = proposal.issue,
 								move_id = proposal.id,
 								base = proposal.base_column,
+								to = proposal.to,
 							}),
 							"move-confirm-" .. proposal.id
 						),
@@ -106,12 +117,13 @@ local function render(
 					ui.style(
 						ui.button(
 							proposal.refuse_label,
-							nav.issue_triage({
-								kind = "refuse_proposal",
+							dispatch({
+								kind = "issue_triage_refuse_proposal",
 								project = proposal.project,
 								issue = proposal.issue,
 								move_id = proposal.id,
 								base = proposal.base_column,
+								to = proposal.to,
 							}),
 							"move-refuse-" .. proposal.id
 						),

@@ -1,7 +1,7 @@
 use std::sync::{LazyLock, Mutex};
 
 use heiko_crdt::dot::ReplicaId;
-use heiko_ui_client::issue_triage::{Action, Binding, FeedbackTone};
+use heiko_ui_client::issue_triage::FeedbackTone;
 use heiko_ui_plugin::{
     Declaration,
     Manifest,
@@ -288,10 +288,13 @@ fn capture_confirm_handle(
         .find_map(|(ctrl, effect)| {
             matches!(
                 effect,
-                Effect::IssueTriage(Binding {
-                    action: Action::ConfirmProposal { move_id: id, .. },
-                    ..
-                }) if id == move_id
+                Effect::Dispatch(value)
+                    if value.get("kind").and_then(serde_json::Value::as_str)
+                        == Some("issue_triage_confirm_proposal")
+                        && value
+                            .get("move_id")
+                            .and_then(serde_json::Value::as_str)
+                            == Some(move_id)
             )
             .then_some(ctrl.clone())
         })

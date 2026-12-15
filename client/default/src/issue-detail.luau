@@ -6,17 +6,19 @@ local ui = heiko.ui
 local kit = require("ui-kit")
 local chunk_rows = kit.chunk_rows
 
-local function render_dep(
-	relation: string,
-	dep: heiko.IssueDetailDep,
-	project: string,
-	compact: boolean,
-	nav: heiko.Navigation
-): heiko.Piece
+local function dispatch(payload: { [string]: any }): heiko.Action
+	return payload :: any
+end
+
+local function non_empty(value: any): boolean
+	return type(value) == "string" and #value > 0
+end
+
+local function render_dep(relation: string, dep: any, project: string, compact: boolean): heiko.Piece
 	local btn = ui.style(
 		ui.button(
 			dep.title,
-			nav.issue_detail({ kind = "open_dep", project = project, issue = dep.id }),
+			dispatch({ kind = "issue_detail_open_dep", project = project, issue = dep.id }),
 			"issue-dep-" .. dep.id
 		),
 		{ accessible_name = dep.title, variant = "ghost" }
@@ -46,18 +48,23 @@ local function render_dep(
 end
 
 local function render(
-	detail: heiko.IssueDetail,
+	legacy_detail: any,
 	window: heiko.Window,
 	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
+	local state: any = (window :: any).state
+	local detail: any = if state ~= nil and state.issue_detail ~= nil then state.issue_detail else legacy_detail
 	local compact = window.viewport.width < 720
 	local available = math.max(200, window.viewport.width - (if window.sidebar then 244 else 0))
 
 	local triage: heiko.Piece? = nil
 	local uses_native_triage = false
-	if window.issue_triage ~= nil then
-		triage = issue_triage.render(window.issue_triage, window, nav, children)
+	local triage_state: any = if state ~= nil and state.issue_triage ~= nil
+		then state.issue_triage
+		else window.issue_triage
+	if triage_state ~= nil then
+		triage = issue_triage.render(triage_state, window, nav, children)
 	elseif detail.has_triage or detail.has_moves then
 		triage = children["native/issue-detail-triage"]
 		uses_native_triage = triage ~= nil
@@ -65,15 +72,15 @@ local function render(
 
 	local meta_items: { heiko.Piece } = {
 		ui.style(
-			ui.button("← Issues", nav.issue_detail({ kind = "back" }), "issue-back-btn"),
+			ui.button("← Issues", dispatch({ kind = "issue_detail_back" }), "issue-back-btn"),
 			{ variant = "ghost" }
 		),
 		ui.style(ui.text(detail.issue), { text = "caption" }),
 	}
-	if detail.column ~= "" then
+	if non_empty(detail.column) then
 		table.insert(meta_items, ui.badge(detail.column, false))
 	end
-	if detail.show_priority_pill and detail.priority ~= "" then
+	if detail.show_priority_pill and non_empty(detail.priority) then
 		table.insert(meta_items, ui.badge(detail.priority, false))
 	end
 
@@ -84,7 +91,7 @@ local function render(
 			ui.style(
 				ui.button(
 					"Edit",
-					nav.issue_detail({ kind = "open_edit", project = detail.project, issue = detail.issue }),
+					dispatch({ kind = "issue_detail_open_edit", project = detail.project, issue = detail.issue }),
 					"issue-edit"
 				),
 				{ variant = "secondary" }
@@ -100,7 +107,7 @@ local function render(
 			ui.style(
 				ui.button(
 					launch_label,
-					nav.issue_detail({ kind = "start_run", project = detail.project, issue = detail.issue }),
+					dispatch({ kind = "issue_detail_start_run", project = detail.project, issue = detail.issue }),
 					"issue-start-run"
 				),
 				{ variant = "primary" }
@@ -127,7 +134,7 @@ local function render(
 		end
 	end
 
-	if detail.launch_error and detail.launch_error ~= "" then
+	if non_empty(detail.launch_error) then
 		table.insert(header_items, ui.style(ui.text(detail.launch_error), { text = "caption", tone = "bad" }))
 	end
 
@@ -154,7 +161,7 @@ local function render(
 		table.insert(body_items, triage)
 	end
 
-	if detail.description == "" then
+	if not non_empty(detail.description) then
 		table.insert(body_items, ui.style(ui.text("No description provided."), { text = "caption" }))
 	else
 		table.insert(body_items, ui.text(detail.description))
@@ -177,7 +184,7 @@ local function render(
 		}
 		for _, run in detail.runs do
 			local open = ui.style(
-				ui.button(run.title, nav.issue_detail({ kind = "open_run", run = run.id }), "issue-run-" .. run.id),
+				ui.button(run.title, dispatch({ kind = "issue_detail_open_run", run = run.id }), "issue-run-" .. run.id),
 				{ accessible_name = run.title, variant = "ghost" }
 			)
 			if compact then
@@ -206,10 +213,10 @@ local function render(
 			ui.style(ui.text("Dependencies"), { text = "caption" }),
 		}
 		for _, dep in detail.waits_on do
-			table.insert(dep_items, render_dep("Blocked by", dep, detail.project, compact, nav))
+			table.insert(dep_items, render_dep("Blocked by", dep, detail.project, compact))
 		end
 		for _, dep in detail.blocks do
-			table.insert(dep_items, render_dep("Blocks", dep, detail.project, compact, nav))
+			table.insert(dep_items, render_dep("Blocks", dep, detail.project, compact))
 		end
 		table.insert(body_items, ui.style(ui.stack(dep_items), { surface = "panel", spacing = "small" }))
 	end
@@ -220,7 +227,7 @@ local function render(
 		}
 		for _, pr in detail.prs do
 			local label = string.format("%s #%d", pr.repo, pr.number)
-			if pr.state ~= "" then
+			if non_empty(pr.state) then
 				table.insert(
 					pr_items,
 					ui.style(

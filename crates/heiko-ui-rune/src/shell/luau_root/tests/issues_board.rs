@@ -453,10 +453,9 @@ fn client_issue_board_reorders_columns_withdraws_contribution_and_isolates_proje
             .find_map(|(ctrl, effect)| {
                 matches!(
                     effect,
-                    Effect::IssuesBoard(heiko_ui_client::issues_board::Binding {
-                        action: heiko_ui_client::issues_board::Action::OpenView { .. },
-                        ..
-                    })
+                    Effect::Dispatch(value)
+                        if value.get("kind").and_then(serde_json::Value::as_str)
+                            == Some("issues_board_open_view")
                 )
                 .then_some(ctrl.clone())
             })
@@ -702,10 +701,11 @@ fn client_issue_board_projects_run_titles_status_marks_blocked_by_start_run_and_
             .find_map(|(ctrl, effect)| {
                 matches!(
                     effect,
-                    Effect::IssuesBoard(heiko_ui_client::issues_board::Binding {
-                        action: heiko_ui_client::issues_board::Action::StartRun { id },
-                        ..
-                    }) if id == "is-14cd"
+                    Effect::Dispatch(value)
+                        if value.get("kind").and_then(serde_json::Value::as_str)
+                            == Some("issues_board_start_run")
+                            && value.get("id").and_then(serde_json::Value::as_str)
+                                == Some("is-14cd")
                 )
                 .then_some(ctrl.clone())
             })

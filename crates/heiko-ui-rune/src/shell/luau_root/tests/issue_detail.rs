@@ -2,7 +2,7 @@ use std::sync::{LazyLock, Mutex};
 
 use heiko_agent::tool::RunId;
 use heiko_crdt::dot::ReplicaId;
-use heiko_ui_client::issue_detail::{Action, Binding, LaunchPhase};
+use heiko_ui_client::issue_detail::LaunchPhase;
 use heiko_ui_plugin::{
     Declaration,
     Manifest,
@@ -215,10 +215,9 @@ fn capture_start_run_handle(
         .find_map(|(ctrl, effect)| {
             matches!(
                 effect,
-                Effect::IssueDetail(Binding {
-                    action: Action::StartRun { .. },
-                    ..
-                })
+                Effect::Dispatch(value)
+                    if value.get("kind").and_then(serde_json::Value::as_str)
+                        == Some("issue_detail_start_run")
             )
             .then_some(ctrl.clone())
         })

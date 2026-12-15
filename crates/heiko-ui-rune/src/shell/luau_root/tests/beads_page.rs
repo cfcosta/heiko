@@ -2,8 +2,6 @@ use std::collections::BTreeMap;
 
 use heiko_crdt::dot::ReplicaId;
 use heiko_ui_client::beads_page::{
-    Action,
-    Binding,
     ExportState,
     ImportPhase,
     MAX_EXPORT_BYTES,
@@ -311,10 +309,9 @@ fn client_beads_page_malformed_jsonl_missing_grant_project_switch_offline_and_gr
             .find_map(|(ctrl, effect)| {
                 matches!(
                     effect,
-                    Effect::BeadsPage(Binding {
-                        action: Action::ConfirmImport { .. },
-                        ..
-                    })
+                    Effect::Dispatch(value)
+                        if value.get("kind").and_then(serde_json::Value::as_str)
+                            == Some("beads_confirm_import")
                 )
                 .then_some(ctrl.clone())
             })

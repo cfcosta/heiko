@@ -4,6 +4,14 @@ local heiko = require("heiko")
 local ui = heiko.ui
 local kit = require("ui-kit")
 
+local function dispatch(payload: { [string]: any }): heiko.Action
+	return payload :: any
+end
+
+local function non_empty(value: any): boolean
+	return type(value) == "string" and #value > 0
+end
+
 local function format_bytes(bytes: number): string
 	if bytes < 1024 then
 		return string.format("%d B", bytes)
@@ -11,16 +19,17 @@ local function format_bytes(bytes: number): string
 	return string.format("%.1f KiB", bytes / 1024)
 end
 
-local function render_export(page: heiko.BeadsPage, nav: heiko.Navigation): heiko.Piece
+local function render_export(page: any): heiko.Piece
 	local items: { heiko.Piece } = { kit.heading("Export") }
 
 	if page.export.kind == "unavailable" then
 		table.insert(items, kit.caption(page.export.reason))
 	elseif page.export.kind == "partial_graph_only" then
-		local noun = if page.export.count == 1 then "issue" else "issues"
+		local count: number = page.export.count
+		local noun: string = if count == 1 then "issue" else "issues"
 		table.insert(items, kit.action_row({
 			ui.badge("Partial graph only", false),
-			kit.caption(string.format("%d %s in local graph projection", page.export.count, noun)),
+			kit.caption(string.format("%d %s in local graph projection", count, noun)),
 		}))
 		table.insert(
 			items,
@@ -30,9 +39,10 @@ local function render_export(page: heiko.BeadsPage, nav: heiko.Navigation): heik
 			)
 		)
 	else
-		local noun = if page.export.issue_count == 1 then "issue" else "issues"
+		local issue_count: number = page.export.issue_count
+		local noun: string = if issue_count == 1 then "issue" else "issues"
 		local meta_row: { heiko.Piece } = {
-			ui.badge(string.format("%d %s", page.export.issue_count, noun), false),
+			ui.badge(string.format("%d %s", issue_count, noun), false),
 			kit.caption(format_bytes(page.export.byte_len)),
 		}
 		if page.export.truncated then
@@ -53,7 +63,7 @@ local function render_export(page: heiko.BeadsPage, nav: heiko.Navigation): heik
 			)
 		end
 
-		if page.export.jsonl == "" then
+		if not non_empty(page.export.jsonl) then
 			table.insert(items, kit.empty_state("No issues to export in this project."))
 		else
 			local preview = page.export.jsonl
@@ -69,7 +79,7 @@ local function render_export(page: heiko.BeadsPage, nav: heiko.Navigation): heik
 			items,
 			ui.button(
 				"Refresh export",
-				nav.beads_page({ kind = "refresh_export", project = page.project, revision = page.revision }),
+				dispatch({ kind = "beads_refresh_export", project = page.project, revision = page.revision }),
 				"beads-refresh-export"
 			)
 		)
@@ -78,14 +88,10 @@ local function render_export(page: heiko.BeadsPage, nav: heiko.Navigation): heik
 	return kit.stack(items, "small")
 end
 
-local function render_import(
-	page: heiko.BeadsPage,
-	nav: heiko.Navigation,
-	children: heiko.RootChildren
-): heiko.Piece
+local function render_import(page: any, children: heiko.RootChildren): heiko.Piece
 	local items: { heiko.Piece } = { kit.heading("Import") }
 
-	if page.project ~= "" then
+	if non_empty(page.project) then
 		table.insert(items, kit.caption("Target project: " .. page.project_label .. " (" .. page.project .. ")"))
 	end
 
@@ -106,15 +112,17 @@ local function render_import(
 
 	local phase = page.import_phase
 	if phase.kind == "confirming" then
-		local line_noun = if phase.line_count == 1 then "line" else "lines"
+		local line_count: number = phase.line_count
+		local target_project: string = phase.target_project
+		local line_noun: string = if line_count == 1 then "line" else "lines"
 		table.insert(items, kit.confirm_row({
-			prompt = string.format("Import %d %s into project %s?", phase.line_count, line_noun, phase.target_project),
+			prompt = string.format("Import %d %s into project %s?", line_count, line_noun, target_project),
 			prompt_tone = "info",
 			confirm_label = "Confirm import",
-			on_confirm = nav.beads_page({ kind = "confirm_import", project = page.project, revision = page.revision }),
+			on_confirm = dispatch({ kind = "beads_confirm_import", project = page.project }),
 			confirm_key = "beads-confirm-import",
 			cancel_label = "Cancel",
-			on_cancel = nav.beads_page({ kind = "cancel_import", project = page.project, revision = page.revision }),
+			on_cancel = dispatch({ kind = "beads_cancel_import", project = page.project }),
 			cancel_key = "beads-cancel-import",
 		}))
 	elseif phase.kind == "submitting" then
@@ -129,7 +137,7 @@ local function render_import(
 			items,
 			ui.button(
 				"Import JSONL",
-				nav.beads_page({ kind = "request_import", project = page.project, revision = page.revision }),
+				dispatch({ kind = "beads_request_import", project = page.project }),
 				"beads-request-import"
 			)
 		)
@@ -139,13 +147,15 @@ local function render_import(
 end
 
 local function render(
-	page: heiko.BeadsPage,
-	_window: heiko.Window,
-	nav: heiko.Navigation,
+	legacy_page: any,
+	window: heiko.Window,
+	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
+	local state: any = (window :: any).state
+	local page: any = if state ~= nil and state.beads_page ~= nil then state.beads_page else legacy_page
 	local badges: { heiko.Piece } = {}
-	if page.project_label ~= "" then
+	if non_empty(page.project_label) then
 		table.insert(badges, ui.badge(page.project_label, false))
 	end
 	if page.offline then
@@ -154,8 +164,8 @@ local function render(
 
 	local header = kit.page_header({ title = "Beads", badges = badges })
 	local body = kit.stack({
-		render_export(page, nav),
-		render_import(page, nav, children),
+		render_export(page),
+		render_import(page, children),
 	}, "normal")
 
 	return ui.with_header(header, body)
