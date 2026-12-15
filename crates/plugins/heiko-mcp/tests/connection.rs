@@ -416,11 +416,10 @@ async fn http_server(status: u16) -> (String, Arc<AtomicUsize>) {
 fn http_connection(url: String) -> Arc<Connection> {
     let config = ServerConfig::new(
         "remote",
-        Transport::Http(HttpConfig {
+        Transport::Http(HttpConfig::with_headers(
             url,
-            headers: vec![("Authorization".into(), "Bearer ${TOKEN}".into())],
-            oauth: None,
-        }),
+            vec![("Authorization".into(), "Bearer ${TOKEN}".into())],
+        )),
     );
     let environment = Environment {
         env: Arc::new(|name| (name == "TOKEN").then(|| "secret".to_owned())),
@@ -462,11 +461,10 @@ async fn http_connects_retry_transient_errors() {
 async fn a_missing_variable_fails_the_server() {
     let config = ServerConfig::new(
         "remote",
-        Transport::Http(HttpConfig {
-            url: "http://127.0.0.1:9/mcp".into(),
-            headers: vec![("Authorization".into(), "Bearer ${MISSING}".into())],
-            oauth: None,
-        }),
+        Transport::Http(HttpConfig::with_headers(
+            "http://127.0.0.1:9/mcp",
+            vec![("Authorization".into(), "Bearer ${MISSING}".into())],
+        )),
     );
     let connection = Connection::new(config, Origin::User, environment());
     connection.connect();
@@ -638,11 +636,7 @@ async fn an_http_server_that_forgot_the_session_gets_a_new_one() {
     let server = SessionServer::start().await;
     let mut config = ServerConfig::new(
         "remote",
-        Transport::Http(HttpConfig {
-            url: server.url.clone(),
-            headers: Vec::new(),
-            oauth: None,
-        }),
+        Transport::Http(HttpConfig::new(server.url.clone())),
     );
     config.timeout = 5.0;
     let connection = Connection::new(config, Origin::User, environment());

@@ -261,11 +261,7 @@ impl Machine {
         let mut config = match &http {
             Some(http) => ServerConfig::new(
                 "srv",
-                Transport::Http(HttpConfig {
-                    url: http.url.clone(),
-                    headers: Vec::new(),
-                    oauth: None,
-                }),
+                Transport::Http(HttpConfig::new(http.url.clone())),
             ),
             None => common::stream("srv", &fixture),
         };
@@ -945,11 +941,7 @@ fn a_connection_keeps_to_its_server_over_http_nightly(tc: TestCase) {
 async fn over_http(server: &HttpServer) -> Arc<Connection> {
     let mut config = ServerConfig::new(
         "srv",
-        Transport::Http(HttpConfig {
-            url: server.url.clone(),
-            headers: Vec::new(),
-            oauth: None,
-        }),
+        Transport::Http(HttpConfig::new(server.url.clone())),
     );
     config.timeout = 10.0;
     let environment = Environment {

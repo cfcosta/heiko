@@ -41,7 +41,17 @@ use hegel::{TestCase, generators as gs};
 use heiko_mcp::{
     Host,
     auth::{self, Grant, TokenStore, pkce_challenge, valid_verifier},
-    config::{HttpConfig, OAuthConfig, Origin, ServerConfig, Transport},
+    config::{
+        HttpConfig,
+        HttpUrl,
+        LoopbackCallback,
+        NonEmptyString,
+        OAuthClient,
+        OAuthConfig,
+        Origin,
+        ServerConfig,
+        Transport,
+    },
     connection::{CallFailure, Connection, Environment, Progress, State},
     ui::NEEDS_AUTH,
 };
@@ -664,14 +674,11 @@ fn environment(dir: &Path) -> Environment {
 }
 
 fn server(fake: &Fake, oauth: Option<OAuthConfig>) -> ServerConfig {
-    ServerConfig::new(
-        "remote",
-        Transport::Http(HttpConfig {
-            url: fake.url(),
-            headers: Vec::new(),
-            oauth,
-        }),
-    )
+    let http = match oauth {
+        Some(oauth) => HttpConfig::with_oauth(fake.url(), oauth),
+        None => HttpConfig::new(fake.url()),
+    };
+    ServerConfig::new("remote", Transport::Http(http))
 }
 
 async fn settle(connection: &Arc<Connection>) {
@@ -925,12 +932,19 @@ async fn a_configured_client_skips_registration() {
         .unwrap()
         .port();
     let oauth = OAuthConfig {
-        client_id: Some("pre".into()),
-        client_secret: Some("${SECRET}".into()),
-        callback_url: Some(format!("http://localhost:{port}/back")),
-        scope: Some("read write".into()),
-        auth_server_metadata_url: Some(fake.metadata_url()),
-        ..OAuthConfig::default()
+        client: OAuthClient::Registered {
+            client_id: NonEmptyString::new("pre").unwrap(),
+            client_secret: NonEmptyString::new("${SECRET}"),
+        },
+        callback: LoopbackCallback::parse(
+            Some(&format!("http://localhost:{port}/back")),
+            None,
+        )
+        .unwrap(),
+        scope: NonEmptyString::new("read write"),
+        auth_server_metadata_url: Some(
+            HttpUrl::parse(&fake.metadata_url()).unwrap(),
+        ),
     };
     let connection = Connection::new(
         server(&fake, Some(oauth)),
@@ -1136,8 +1150,10 @@ async fn no_subscriber_sees_a_code_or_a_token() {
     fake.books(|b| b.expires_in = 5);
     let dir = tempfile::tempdir().unwrap();
     let oauth = OAuthConfig {
-        client_id: Some("pre".into()),
-        client_secret: Some("${SECRET}".into()),
+        client: OAuthClient::Registered {
+            client_id: NonEmptyString::new("pre").unwrap(),
+            client_secret: NonEmptyString::new("${SECRET}"),
+        },
         ..OAuthConfig::default()
     };
     let connection = Connection::new(

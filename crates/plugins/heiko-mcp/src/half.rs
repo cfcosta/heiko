@@ -898,7 +898,10 @@ fn auth_row(
     let grants = grants.filter(|_| http.uses_oauth())?;
     let key = GrantKey {
         url: http.url.clone(),
-        client: http.oauth.as_ref().and_then(|o| o.client_id.clone()),
+        client: http
+            .oauth()
+            .and_then(|o| o.client.client_id())
+            .map(str::to_owned),
     };
     let grant = grants
         .iter()
@@ -938,12 +941,10 @@ pub fn transport(server: &ServerConfig) -> String {
         }
         Transport::Http(http) => {
             let mut line = http.url.clone();
-            if !http.headers.is_empty() {
-                let names: Vec<&str> = http
-                    .headers
-                    .iter()
-                    .map(|(name, _)| name.as_str())
-                    .collect();
+            let headers = http.headers();
+            if !headers.is_empty() {
+                let names: Vec<&str> =
+                    headers.iter().map(|(name, _)| name.as_str()).collect();
                 line.push_str(&format!(" (headers {})", names.join(", ")));
             }
             line

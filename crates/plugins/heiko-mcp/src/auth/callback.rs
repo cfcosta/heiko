@@ -13,7 +13,7 @@ pub use heiko_ai::oauth::{
     valid_verifier,
 };
 
-use crate::config::CallbackAddress;
+use crate::config::LoopbackCallback;
 
 const SUCCESS_PAGE: &str =
     "Signed in. You can close this window and go back to heiko.";
@@ -23,20 +23,20 @@ const SUCCESS_PAGE: &str =
 #[derive(Debug)]
 pub struct Loopback {
     inner: LoopbackListener,
-    address: CallbackAddress,
+    callback: LoopbackCallback,
 }
 
 impl Loopback {
-    /// Listens where `address` says; port 0 is any free port.
-    pub async fn bind(address: &CallbackAddress) -> io::Result<Self> {
+    /// Listens where `callback` says; port 0 is any free port.
+    pub async fn bind(callback: &LoopbackCallback) -> io::Result<Self> {
         let inner = LoopbackListener::bind_addr(SocketAddr::new(
-            address.ip,
-            address.port,
+            callback.ip(),
+            callback.port(),
         ))
         .await?;
         Ok(Self {
             inner,
-            address: address.clone(),
+            callback: callback.clone(),
         })
     }
 
@@ -45,7 +45,7 @@ impl Loopback {
     }
 
     pub fn redirect_uri(&self) -> String {
-        self.address.redirect_uri(self.inner.port())
+        self.callback.redirect_uri(self.inner.port())
     }
 
     /// Waits for the browser to come back with `state`'s answer, tells
@@ -56,9 +56,11 @@ impl Loopback {
         loop {
             match self
                 .inner
-                .wait_for_callback(&self.address.path, SUCCESS_PAGE, |target| {
-                    read_callback(target, &self.address.path, state)
-                })
+                .wait_for_callback(
+                    self.callback.path(),
+                    SUCCESS_PAGE,
+                    |target| read_callback(target, self.callback.path(), state),
+                )
                 .await
             {
                 Ok(outcome) => return outcome,

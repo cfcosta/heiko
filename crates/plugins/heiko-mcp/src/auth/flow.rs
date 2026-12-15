@@ -8,7 +8,7 @@
 //! for. heiko adds the loopback the browser comes back to, the checks on
 //! what comes back, where grants are kept, and its own HTTP.
 
-use std::{fmt, sync::Arc, time::Duration};
+use std::{fmt, num::NonZeroU16, sync::Arc, time::Duration};
 
 use rmcp::transport::auth::{
     AuthError,
@@ -26,7 +26,7 @@ use super::{
     http::OAuthHttp,
     store::{Grant, GrantKey, Pending, TokenStore},
 };
-use crate::config::{CallbackAddress, OAuthConfig, callback_address};
+use crate::config::{LoopbackCallback, OAuthClient, OAuthConfig};
 
 /// How long the browser has to come back.
 pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
@@ -56,7 +56,7 @@ impl SignInRequest {
     pub fn key(&self) -> GrantKey {
         GrantKey {
             url: self.url.clone(),
-            client: self.oauth.client_id.clone(),
+            client: self.oauth.client.client_id().map(str::to_owned),
         }
     }
 }
@@ -94,13 +94,11 @@ pub async fn begin(
 ) -> Result<SignIn, String> {
     let http = Arc::new(OAuthHttp::new());
     let oauth = &request.oauth;
-    let address =
-        callback_address(oauth.callback_url.as_deref(), oauth.callback_port)?;
     let key = request.key();
     let previous = store.get(&key).await.map_err(|error| {
         format!("cannot read {}: {error}", store.path().display())
     })?;
-    let loopback = bind(&address, previous.as_ref(), oauth).await?;
+    let loopback = bind(&oauth.callback, previous.as_ref(), oauth).await?;
     let redirect = loopback.redirect_uri();
 
     let mut manager = AuthorizationManager::new_with_oauth_http_client(
@@ -111,7 +109,7 @@ pub async fn begin(
     .map_err(auth)?;
     let metadata: AuthorizationMetadata = match &oauth.auth_server_metadata_url
     {
-        Some(url) => serde_json::from_value(http.get_json(url).await?)
+        Some(url) => serde_json::from_value(http.get_json(url.as_str()).await?)
             .map_err(|error| {
                 format!("{url} is not authorization server metadata: {error}")
             })?,
@@ -140,17 +138,21 @@ pub async fn begin(
     }
 
     let reused = previous.filter(|grant| {
-        oauth.client_id.is_none()
+        oauth.client.is_dynamic()
             && !grant.client_id.is_empty()
             && grant.redirect_uri == redirect
             && grant.issuer == metadata.issuer
     });
-    let (client_id, registered_secret) = match (&oauth.client_id, reused) {
-        (Some(id), _) => (id.clone(), None),
-        (None, Some(grant)) => (grant.client_id, grant.client_secret),
-        (None, None) => {
+    let (client_id, registered_secret) = match (&oauth.client, reused) {
+        (OAuthClient::Registered { client_id, .. }, _) => {
+            (client_id.as_str().to_owned(), None)
+        }
+        (OAuthClient::Dynamic { .. }, Some(grant)) => {
+            (grant.client_id, grant.client_secret)
+        }
+        (OAuthClient::Dynamic { client_name }, None) => {
             let refs: Vec<&str> = scopes.iter().map(String::as_str).collect();
-            let name = oauth.client_name.as_deref().unwrap_or(CLIENT_NAME);
+            let name = client_name.as_deref().unwrap_or(CLIENT_NAME);
             let config: OAuthClientConfig = manager
                 .register_client(name, &redirect, &refs)
                 .await
@@ -175,7 +177,12 @@ pub async fn begin(
     let mut authorization = AuthorizationRequest::new(redirect)
         .with_preregistered_client(client_id)
         .with_scopes(scopes);
-    if let Some(secret) = oauth.client_secret.clone().or(registered_secret) {
+    if let Some(secret) = oauth
+        .client
+        .client_secret()
+        .map(str::to_owned)
+        .or(registered_secret)
+    {
         authorization = authorization.with_client_secret(secret);
     }
     let session = AuthorizationSession::new(manager, authorization)
@@ -212,32 +219,31 @@ pub async fn begin(
 /// a port the configuration leaves free, gets that port again when it is
 /// free, so the client is reused.
 async fn bind(
-    address: &CallbackAddress,
+    callback: &LoopbackCallback,
     previous: Option<&Grant>,
     oauth: &OAuthConfig,
 ) -> Result<Loopback, String> {
     let registered = previous
-        .filter(|_| oauth.client_id.is_none() && address.port == 0)
+        .filter(|_| oauth.client.is_dynamic() && callback.port() == 0)
         .and_then(|grant| Url::parse(&grant.redirect_uri).ok())
         .filter(|url| {
-            url.path() == address.path
+            url.path() == callback.path()
                 && url.host_str().map(|h| h.trim_matches(['[', ']']))
-                    == Some(address.host.trim_matches(['[', ']']))
+                    == Some(callback.host().trim_matches(['[', ']']))
         })
-        .and_then(|url| url.port());
+        .and_then(|url| url.port())
+        .and_then(NonZeroU16::new);
     if let Some(port) = registered {
-        let again = CallbackAddress {
-            port,
-            ..address.clone()
-        };
+        let again = LoopbackCallback::with_port(port);
         if let Ok(loopback) = Loopback::bind(&again).await {
             return Ok(loopback);
         }
     }
-    Loopback::bind(address).await.map_err(|error| {
+    Loopback::bind(callback).await.map_err(|error| {
         format!(
             "cannot listen on {}:{} for the browser: {error}",
-            address.host, address.port
+            callback.host(),
+            callback.port()
         )
     })
 }

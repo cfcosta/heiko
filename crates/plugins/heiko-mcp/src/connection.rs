@@ -43,6 +43,8 @@ use crate::{
     config::{
         EnvLookup,
         HttpConfig,
+        NonEmptyString,
+        OAuthClient,
         Origin,
         ServerConfig,
         Transport,
@@ -316,7 +318,7 @@ impl Environment {
             },
             Transport::Http(http) => Endpoint::Http {
                 url: http.url.clone(),
-                headers: expand(&http.headers)?,
+                headers: expand(http.headers())?,
                 auth: match self.oauth(config) {
                     Some((store, key)) => Some(HttpAuth {
                         store,
@@ -345,7 +347,10 @@ impl Environment {
         let store = self.auth.clone().filter(|_| http.uses_oauth())?;
         let key = GrantKey {
             url: http.url.clone(),
-            client: http.oauth.as_ref().and_then(|o| o.client_id.clone()),
+            client: http
+                .oauth()
+                .and_then(|o| o.client.client_id())
+                .map(str::to_owned),
         };
         Some((store, key))
     }
@@ -355,9 +360,8 @@ impl Environment {
         &self,
         http: &HttpConfig,
     ) -> Result<Option<String>, String> {
-        http.oauth
-            .as_ref()
-            .and_then(|oauth| oauth.client_secret.as_deref())
+        http.oauth()
+            .and_then(|oauth| oauth.client.client_secret())
             .map(|secret| {
                 expand_vars(secret, &*self.env).map_err(|name| {
                     format!("the environment variable `{name}` is not set")
@@ -553,8 +557,14 @@ impl Connection {
                  no configuration directory to keep a sign-in in"
             )
         })?;
-        let mut oauth = http.oauth.clone().unwrap_or_default();
-        oauth.client_secret = self.environment.client_secret(http)?;
+        let mut oauth = http.oauth().cloned().unwrap_or_default();
+        if let OAuthClient::Registered { client_secret, .. } = &mut oauth.client
+        {
+            *client_secret = self
+                .environment
+                .client_secret(http)?
+                .and_then(NonEmptyString::new);
+        }
         let need = self.auth_need().unwrap_or_default();
         Ok((
             store,

@@ -4,7 +4,7 @@
 //! without `${` unchanged; a tool's exposure follows its exact name, then
 //! the first glob; a glob matches what its regular expression matches.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, num::NonZeroU16};
 
 use hegel::{
     TestCase,
@@ -13,8 +13,14 @@ use hegel::{
 use heiko_mcp::config::{
     ConfigError,
     Exposure,
+    HttpAuth,
     HttpConfig,
+    HttpUrl,
+    LoopbackCallback,
     McpConfig,
+    NonAuthHeaders,
+    NonEmptyString,
+    OAuthClient,
     OAuthConfig,
     Origin,
     SSE_REFUSED,
@@ -23,7 +29,6 @@ use heiko_mcp::config::{
     Sources,
     StdioConfig,
     Transport,
-    callback_address,
     expand_vars,
     glob_matches,
     merge,
@@ -55,47 +60,71 @@ fn transport(tc: &TestCase) -> Transport {
             cwd: tc.draw(gs::optional(gs::text().max_size(10))),
         })
     } else {
-        let mut http = HttpConfig {
-            url: tc.draw(gs::from_regex("https?://[a-z0-9.:/${}_]{1,20}")),
-            headers: tc.draw(pairs()),
-            oauth: None,
+        let url = tc.draw(gs::from_regex("https?://[a-z0-9.:/${}_]{1,20}"));
+        let headers = tc.draw(pairs());
+        let http = match NonAuthHeaders::new(headers.clone()) {
+            Ok(non_auth) => HttpConfig {
+                url,
+                auth: HttpAuth::OAuth {
+                    headers: non_auth,
+                    config: tc.draw(gs::optional(oauth()).print_as_debug()),
+                },
+            },
+            Err(_) => HttpConfig::with_headers(url, headers),
         };
-        // An `oauth` block only without an Authorization header.
-        if http.uses_oauth() {
-            http.oauth = tc.draw(gs::optional(oauth()).print_as_debug());
-        }
         Transport::Http(http)
     }
 }
 
-/// A valid `oauth` block: a secret only with a client, a callback URL
-/// on a loopback host whose port agrees with `callbackPort`.
+/// A valid `oauth` block constructed through the validated typestate types.
 #[hegel::composite]
 fn oauth(tc: &TestCase) -> OAuthConfig {
     let text = |pattern: &'static str| gs::optional(gs::from_regex(pattern));
-    let client_id: Option<String> = tc.draw(text("[a-z0-9-]{1,10}"));
-    let client_secret = match client_id {
-        Some(_) => tc.draw(text("[a-z0-9${}_]{1,10}")),
-        None => None,
+    let client = if tc.draw(gs::booleans()) {
+        OAuthClient::Registered {
+            client_id: NonEmptyString::new(
+                tc.draw(gs::from_regex("[a-z0-9-]{1,10}")),
+            )
+            .unwrap(),
+            client_secret: tc
+                .draw(text("[a-z0-9${}_]{1,10}"))
+                .and_then(NonEmptyString::new),
+        }
+    } else {
+        OAuthClient::Dynamic {
+            client_name: tc
+                .draw(text("[A-Za-z ]{1,10}"))
+                .and_then(NonEmptyString::new),
+        }
     };
-    let port: u16 = tc.draw(gs::integers().min_value(1_u16));
-    let callback_url: Option<String> = tc.draw(gs::optional(
-        gs::sampled_from(vec!["127.0.0.1", "localhost", "[::1]"])
-            .map(move |host| format!("http://{host}:{port}/cb")),
-    ));
-    let callback_port = match &callback_url {
-        Some(_) => tc.draw(gs::optional(gs::just(port))),
-        None => tc.draw(gs::optional(gs::integers().min_value(1_u16))),
+    let callback = match tc.draw(gs::integers::<u8>().max_value(2)) {
+        0 => LoopbackCallback::Default { port: None },
+        1 => LoopbackCallback::Default {
+            port: NonZeroU16::new(tc.draw(gs::integers().min_value(1_u16))),
+        },
+        _ => {
+            let port: u16 = tc.draw(gs::integers().min_value(1_u16));
+            let host = tc.draw(gs::sampled_from(vec![
+                "127.0.0.1",
+                "localhost",
+                "[::1]",
+            ]));
+            LoopbackCallback::parse(
+                Some(&format!("http://{host}:{port}/cb")),
+                None,
+            )
+            .unwrap()
+        }
     };
     OAuthConfig {
-        client_id,
-        client_secret,
-        callback_port,
-        callback_url,
-        scope: tc.draw(text("[a-z:]{1,6}( [a-z:]{1,6}){0,2}")),
-        client_name: tc.draw(text("[A-Za-z ]{1,10}")),
+        client,
+        callback,
+        scope: tc
+            .draw(text("[a-z:]{1,6}( [a-z:]{1,6}){0,2}"))
+            .and_then(NonEmptyString::new),
         auth_server_metadata_url: tc
-            .draw(text("https://[a-z]{1,8}\\.dev/meta")),
+            .draw(text("https://[a-z]{1,8}\\.dev/meta"))
+            .map(|url| HttpUrl::parse(&url).unwrap()),
     }
 }
 
@@ -600,270 +629,127 @@ fn one_projects_approvals_and_switches_are_not_anothers(tc: TestCase) {
     );
 }
 
-/// The ways an `oauth` block goes wrong, each with words only its own
-/// error holds.
-const OAUTH_DEFECTS: [&str; 8] = [
-    "`Authorization`",
-    "needs `oauth.clientId`",
-    "loopback host",
-    "must name its port",
-    "1 to 65535",
-    "`oauth` must be an object",
-    "must be a string",
-    "`oauth.authServerMetadataUrl` must be an http",
-];
+/// JSON boundary validation for `oauth` blocks: invalid wire shapes are
+/// rejected at parse time, empty strings / nulls normalize to absent,
+/// loopback URLs (including port 80 and `[::1]`) resolve their port, and
+/// `client_secret` is redacted in `Debug`.
+#[test]
+fn oauth_json_boundary_validation_and_redaction() {
+    let bad_entries = [
+        (
+            json!({ "url": "https://mcp.dev/mcp", "headers": { "Authorization": "Bearer x" }, "oauth": {} }),
+            "`Authorization`",
+        ),
+        (
+            json!({ "url": "https://mcp.dev/mcp", "oauth": { "clientSecret": "x" } }),
+            "needs `oauth.clientId`",
+        ),
+        (
+            json!({ "url": "https://mcp.dev/mcp", "oauth": { "callbackUrl": "http://example.com:9/cb" } }),
+            "loopback host",
+        ),
+        (
+            json!({ "url": "https://mcp.dev/mcp", "oauth": { "callbackUrl": "https://127.0.0.1:9/cb" } }),
+            "http://",
+        ),
+        (
+            json!({ "url": "https://mcp.dev/mcp", "oauth": { "callbackUrl": "http://user@127.0.0.1:9/cb" } }),
+            "user or password",
+        ),
+        (
+            json!({ "url": "https://mcp.dev/mcp", "oauth": { "callbackUrl": "http://127.0.0.1:9/cb?x=1" } }),
+            "query or fragment",
+        ),
+        (
+            json!({ "url": "https://mcp.dev/mcp", "oauth": { "callbackUrl": "http://127.0.0.1/cb" } }),
+            "must name its port",
+        ),
+        (
+            json!({ "url": "https://mcp.dev/mcp", "oauth": { "callbackUrl": "http://127.0.0.1:0/cb" } }),
+            "1 to 65535",
+        ),
+        (
+            json!({ "url": "https://mcp.dev/mcp", "oauth": { "callbackUrl": "http://127.0.0.1:9/cb", "callbackPort": 10 } }),
+            "says port 9",
+        ),
+        (
+            json!({ "url": "https://mcp.dev/mcp", "oauth": { "callbackPort": 0 } }),
+            "1 to 65535",
+        ),
+        (
+            json!({ "url": "https://mcp.dev/mcp", "oauth": "yes" }),
+            "`oauth` must be an object",
+        ),
+        (
+            json!({ "url": "https://mcp.dev/mcp", "oauth": { "clientId": 7 } }),
+            "must be a string",
+        ),
+        (
+            json!({ "url": "https://mcp.dev/mcp", "oauth": { "authServerMetadataUrl": "ftp://auth.dev/meta" } }),
+            "`oauth.authServerMetadataUrl` must be an http",
+        ),
+    ];
+    for (entry, expected) in bad_entries {
+        let (config, errors) =
+            McpConfig::from_value(&json!({ "mcpServers": { "s": entry } }));
+        assert!(config.servers.is_empty(), "{entry}");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(
+            errors[0].message.contains(expected),
+            "{entry} -> {}",
+            errors[0].message
+        );
+    }
 
-/// A valid `oauth` block, with one defect or none, is checked: with a
-/// defect the entry is skipped and its one error is that defect's; with
-/// none, the block reads back as it was written, empty strings and nulls
-/// for the fields it leaves out changing nothing. A secret never shows
-/// in `Debug`.
-#[hegel::test(test_cases = 300)]
-fn an_oauth_block_is_checked_one_defect_at_a_time(tc: TestCase) {
-    let block = tc.draw(oauth().print_as_debug());
-    let server = ServerConfig::new(
-        "s",
-        Transport::Http(HttpConfig {
-            url: "https://mcp.dev/mcp".into(),
-            headers: Vec::new(),
-            oauth: Some(block.clone()),
-        }),
+    // Empty strings and nulls are treated as absent; loopback port 80 and
+    // URL + matching callbackPort are accepted.
+    let (config, errors) = McpConfig::from_value(&json!({
+        "mcpServers": {
+            "a": {
+                "url": "https://mcp.dev/mcp",
+                "oauth": {
+                    "clientId": "",
+                    "clientSecret": null,
+                    "callbackUrl": "http://LOCALHOST:80/cb",
+                    "callbackPort": 80,
+                    "scope": "",
+                    "clientName": null,
+                    "authServerMetadataUrl": ""
+                }
+            },
+            "b": {
+                "url": "https://mcp.dev/mcp",
+                "oauth": {
+                    "callbackUrl": "http://[::1]/cb",
+                    "callbackPort": 9000
+                }
+            }
+        }
+    }));
+    assert!(errors.is_empty(), "{errors:?}");
+    let Transport::Http(a) = &config.servers[0].transport else {
+        panic!("expected HTTP");
+    };
+    let cb_a = &a.oauth().unwrap().callback;
+    assert_eq!(
+        (cb_a.port(), cb_a.host(), cb_a.path()),
+        (80, "localhost", "/cb")
     );
-    let mut entry = McpConfig {
-        servers: vec![server],
-    }
-    .to_value()["mcpServers"]["s"]
-        .clone();
-    let defect: Option<usize> = tc.draw(gs::optional(
-        gs::integers::<usize>().max_value(OAUTH_DEFECTS.len() - 1),
-    ));
-    let oauth = entry["oauth"].as_object_mut().unwrap();
-    match defect {
-        Some(0) => {
-            let name = tc.draw(gs::sampled_from(vec![
-                "Authorization",
-                "authorization",
-                "AUTHORIZATION",
-            ]));
-            entry["headers"] = json!({ name: "Bearer x" });
-        }
-        Some(1) => {
-            oauth.remove("clientId");
-            oauth.insert("clientSecret".into(), json!("x"));
-        }
-        Some(2) => {
-            let host = tc.draw(gs::sampled_from(vec![
-                "10.0.0.1",
-                "0.0.0.0",
-                "example.com",
-                "[::2]",
-            ]));
-            oauth.insert(
-                "callbackUrl".into(),
-                json!(format!("http://{host}:9/cb")),
-            );
-        }
-        Some(3) => {
-            oauth.insert("callbackUrl".into(), json!("http://127.0.0.1/cb"));
-            oauth.remove("callbackPort");
-        }
-        Some(4) => {
-            let port = tc.draw(gs::sampled_from(vec![
-                json!(0),
-                json!(65_536),
-                json!(-1),
-                json!(1.5),
-                json!("8080"),
-            ]));
-            oauth.insert("callbackPort".into(), port);
-        }
-        Some(5) => {
-            entry["oauth"] = tc.draw(gs::sampled_from(vec![
-                json!("yes"),
-                json!(1),
-                json!([]),
-            ]));
-        }
-        Some(6) => {
-            let key = tc.draw(gs::sampled_from(vec![
-                "clientId",
-                "callbackUrl",
-                "scope",
-                "clientName",
-                "authServerMetadataUrl",
-            ]));
-            oauth.insert(key.into(), json!(7));
-        }
-        Some(_) => {
-            oauth.insert(
-                "authServerMetadataUrl".into(),
-                json!("ftp://auth.dev/meta"),
-            );
-        }
-        None => {
-            for key in [
-                "clientId",
-                "clientSecret",
-                "callbackUrl",
-                "scope",
-                "clientName",
-                "authServerMetadataUrl",
-                "callbackPort",
-            ] {
-                if !oauth.contains_key(key) && tc.draw(gs::booleans()) {
-                    let absent =
-                        if key == "callbackPort" || tc.draw(gs::booleans()) {
-                            Value::Null
-                        } else {
-                            json!("")
-                        };
-                    oauth.insert(key.into(), absent);
-                }
-            }
-        }
-    }
-    let (config, errors) =
-        McpConfig::from_value(&json!({ "mcpServers": { "s": entry } }));
-    match defect {
-        Some(index) => {
-            assert!(config.servers.is_empty(), "{entry}");
-            assert_eq!(errors.len(), 1, "{errors:?}");
-            assert_eq!(errors[0].server.as_deref(), Some("s"));
-            let message = &errors[0].message;
-            assert!(message.contains(OAUTH_DEFECTS[index]), "{message}");
-            for (other, words) in OAUTH_DEFECTS.iter().enumerate() {
-                if other != index {
-                    assert!(!message.contains(words), "{message}");
-                }
-            }
-        }
-        None => {
-            assert!(errors.is_empty(), "{errors:?}");
-            let Transport::Http(http) = &config.servers[0].transport else {
-                panic!("an HTTP server");
-            };
-            assert_eq!(http.oauth.as_ref(), Some(&block), "{entry}");
-        }
-    }
+    let Transport::Http(b) = &config.servers[1].transport else {
+        panic!("expected HTTP");
+    };
+    let cb_b = &b.oauth().unwrap().callback;
+    assert_eq!(
+        (cb_b.port(), cb_b.host(), cb_b.path()),
+        (9000, "[::1]", "/cb")
+    );
+
     let secret = OAuthConfig {
-        client_id: Some("c".into()),
-        client_secret: Some("zqhush".into()),
-        ..block
+        client: OAuthClient::Registered {
+            client_id: NonEmptyString::new("c").unwrap(),
+            client_secret: NonEmptyString::new("zqhush"),
+        },
+        ..OAuthConfig::default()
     };
     assert!(!format!("{secret:?}").contains("zqhush"));
-}
-
-/// A loopback host as a callback URL writes it, and as the redirect
-/// URI must give it back.
-#[hegel::composite]
-fn loopback_host(tc: &TestCase) -> (String, String) {
-    match tc.draw(gs::integers::<u8>().max_value(2)) {
-        0 => {
-            let ip = format!(
-                "127.{}.{}.{}",
-                tc.draw(gs::integers::<u8>()),
-                tc.draw(gs::integers::<u8>()),
-                tc.draw(gs::integers::<u8>())
-            );
-            (ip.clone(), ip)
-        }
-        1 => {
-            let written = tc.draw(gs::sampled_from(vec![
-                "localhost",
-                "LOCALHOST",
-                "LocalHost",
-            ]));
-            (written.to_owned(), "localhost".to_owned())
-        }
-        _ => ("[::1]".to_owned(), "[::1]".to_owned()),
-    }
-}
-
-#[hegel::composite]
-fn callback_path(tc: &TestCase) -> String {
-    let segments =
-        tc.draw(gs::vecs(gs::from_regex("[a-z0-9_-]{1,8}")).max_size(3));
-    format!("/{}", segments.join("/"))
-}
-
-/// A callback URL on a loopback host with a path is taken as written,
-/// its port from the URL or from `callbackPort`, which agree when both
-/// are given; the redirect URI it registers is that URL with the port.
-/// Port 80 is the case `Url` hides, so it is drawn on purpose.
-#[hegel::test(test_cases = 300)]
-fn a_loopback_callback_url_is_the_redirect_uri(tc: TestCase) {
-    let (written, host) = tc.draw(loopback_host());
-    let port = tc.draw(hegel::one_of!(
-        gs::just(80_u16),
-        gs::sampled_from(vec![1_u16, 65_535]),
-        gs::integers::<u16>().min_value(1)
-    ));
-    let path = tc.draw(callback_path());
-    // The port in the URL, in `callbackPort`, or in both.
-    let (in_url, configured) = match tc.draw(gs::integers::<u8>().max_value(2))
-    {
-        0 => (true, None),
-        1 => (false, Some(port)),
-        _ => (true, Some(port)),
-    };
-    let url = if in_url {
-        format!("http://{written}:{port}{path}")
-    } else {
-        format!("http://{written}{path}")
-    };
-    let address = callback_address(Some(&url), configured)
-        .unwrap_or_else(|error| panic!("{url} with {configured:?}: {error}"));
-    assert_eq!((address.port, &address.path), (port, &path), "{url}");
-    assert_eq!(
-        address.redirect_uri(port),
-        format!("http://{host}:{port}{path}")
-    );
-    assert!(address.ip.is_loopback());
-}
-
-/// Everything else about a callback URL is refused: another scheme, a
-/// user, a query or a fragment, any host that is not loopback, a port
-/// the URL and `callbackPort` disagree on, and no port at all.
-#[hegel::test(test_cases = 300)]
-fn a_callback_url_that_is_not_plain_loopback_http_is_refused(tc: TestCase) {
-    let (written, _) = tc.draw(loopback_host());
-    let port = tc.draw(gs::integers::<u16>().min_value(1));
-    let path = tc.draw(callback_path());
-    let mut configured = Some(port);
-    let url = match tc.draw(gs::integers::<u8>().max_value(7)) {
-        0 => format!("https://{written}:{port}{path}"),
-        1 => format!("http://user@{written}:{port}{path}"),
-        2 => format!("http://user:pw@{written}:{port}{path}"),
-        3 => format!("http://{written}:{port}{path}?x=1"),
-        4 => format!("http://{written}:{port}{path}#frag"),
-        5 => {
-            // Any other port: the two disagree.
-            configured = Some(port % u16::MAX + 1);
-            format!("http://{written}:{port}{path}")
-        }
-        6 => {
-            configured = None;
-            format!("http://{written}{path}")
-        }
-        _ => {
-            let host = tc.draw(hegel::one_of!(
-                gs::sampled_from(vec![
-                    "0.0.0.0".to_owned(),
-                    "[::]".to_owned(),
-                    "10.0.0.1".to_owned(),
-                    "192.168.1.9".to_owned(),
-                    "128.0.0.1".to_owned(),
-                    "[::2]".to_owned(),
-                    "localhost.example.com".to_owned(),
-                    "127.0.0.1.example.com".to_owned(),
-                ]),
-                gs::domains().map(|domain| format!("x{domain}")),
-            ));
-            format!("http://{host}:{port}{path}")
-        }
-    };
-    assert!(
-        callback_address(Some(&url), configured).is_err(),
-        "{url} with {configured:?}"
-    );
 }

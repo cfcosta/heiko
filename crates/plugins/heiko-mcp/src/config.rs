@@ -9,6 +9,9 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
+    net::{IpAddr, Ipv4Addr},
+    num::NonZeroU16,
+    ops::Deref,
     path::Path,
     sync::Arc,
     time::Duration,
@@ -92,172 +95,479 @@ pub struct StdioConfig {
     pub cwd: Option<String>,
 }
 
+/// A non-empty string, validated at construction.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct NonEmptyString(String);
+
+impl NonEmptyString {
+    /// Returns `None` if `value` is empty.
+    pub fn new(value: impl Into<String>) -> Option<Self> {
+        let value = value.into();
+        (!value.is_empty()).then_some(Self(value))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Deref for NonEmptyString {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+/// An `http://` or `https://` URL, validated at construction.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct HttpUrl(String);
+
+impl HttpUrl {
+    /// Parses `text` as an `http` or `https` URL, preserving the written text.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        match url::Url::parse(text) {
+            Ok(parsed) if matches!(parsed.scheme(), "http" | "https") => {
+                Ok(Self(text.to_owned()))
+            }
+            _ => Err("must be an http or https URL".into()),
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for HttpUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+fn has_authorization_header(headers: &[(String, String)]) -> bool {
+    headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+}
+
+/// Request headers validated to contain no `Authorization` header.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NonAuthHeaders(Vec<(String, String)>);
+
+impl NonAuthHeaders {
+    pub fn new(headers: Vec<(String, String)>) -> Result<Self, String> {
+        if has_authorization_header(&headers) {
+            return Err("`oauth` is for a server without an `Authorization` \
+                 header: give one or the other"
+                .into());
+        }
+        Ok(Self(headers))
+    }
+
+    pub fn as_slice(&self) -> &[(String, String)] {
+        &self.0
+    }
+}
+
+/// Request headers validated to contain a static `Authorization` header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthHeaders(Vec<(String, String)>);
+
+impl AuthHeaders {
+    pub fn as_slice(&self) -> &[(String, String)] {
+        &self.0
+    }
+}
+
+/// How an HTTP server authenticates.
+///
+/// An `oauth` block and a static `Authorization` header are mutually
+/// exclusive by construction: [`Self::OAuth`] holds only [`NonAuthHeaders`],
+/// while [`Self::StaticHeaders`] holds [`AuthHeaders`] and cannot carry an
+/// [`OAuthConfig`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HttpAuth {
+    /// No static `Authorization` header; OAuth applies (with default dynamic
+    /// registration when `config` is `None`).
+    OAuth {
+        /// Non-`Authorization` headers; values expand `${VAR}`.
+        headers: NonAuthHeaders,
+        config: Option<OAuthConfig>,
+    },
+    /// Static headers containing an `Authorization` header; OAuth does not
+    /// apply. Values expand `${VAR}`.
+    StaticHeaders(AuthHeaders),
+}
+
+impl Default for HttpAuth {
+    fn default() -> Self {
+        Self::OAuth {
+            headers: NonAuthHeaders::default(),
+            config: None,
+        }
+    }
+}
+
 /// A streamable HTTP server.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct HttpConfig {
     /// http or https.
     pub url: String,
-    /// Values expand `${VAR}`.
-    pub headers: Vec<(String, String)>,
-    /// How to sign in, when the server asks: only for a server without
-    /// an `Authorization` header. Without it, sign-in registers a client
-    /// of its own and asks for the scopes the server names.
-    pub oauth: Option<OAuthConfig>,
+    /// Authentication mode and request headers.
+    pub auth: HttpAuth,
 }
 
 impl HttpConfig {
+    /// An HTTP server with no static headers and default OAuth.
+    pub fn new(url: impl Into<String>) -> Self {
+        Self {
+            url: url.into(),
+            auth: HttpAuth::default(),
+        }
+    }
+
+    /// An HTTP server with an explicit `oauth` block and no static headers.
+    pub fn with_oauth(url: impl Into<String>, oauth: OAuthConfig) -> Self {
+        Self {
+            url: url.into(),
+            auth: HttpAuth::OAuth {
+                headers: NonAuthHeaders::default(),
+                config: Some(oauth),
+            },
+        }
+    }
+
+    /// An HTTP server with static headers and no explicit `oauth` block.
+    /// If `headers` contains `Authorization`, OAuth is disabled; otherwise
+    /// OAuth remains enabled with default settings.
+    pub fn with_headers(
+        url: impl Into<String>,
+        headers: Vec<(String, String)>,
+    ) -> Self {
+        let auth = if has_authorization_header(&headers) {
+            HttpAuth::StaticHeaders(AuthHeaders(headers))
+        } else {
+            HttpAuth::OAuth {
+                headers: NonAuthHeaders(headers),
+                config: None,
+            }
+        };
+        Self {
+            url: url.into(),
+            auth,
+        }
+    }
+
+    /// Validates `headers` and `oauth` together at the config boundary.
+    pub fn from_parts(
+        url: String,
+        headers: Vec<(String, String)>,
+        oauth: Option<OAuthConfig>,
+    ) -> Result<Self, String> {
+        let auth = if has_authorization_header(&headers) {
+            if oauth.is_some() {
+                return Err(
+                    "`oauth` is for a server without an `Authorization` \
+                     header: give one or the other"
+                        .into(),
+                );
+            }
+            HttpAuth::StaticHeaders(AuthHeaders(headers))
+        } else {
+            HttpAuth::OAuth {
+                headers: NonAuthHeaders(headers),
+                config: oauth,
+            }
+        };
+        Ok(Self { url, auth })
+    }
+
+    /// All configured request headers, whether OAuth or static auth is used.
+    pub fn headers(&self) -> &[(String, String)] {
+        match &self.auth {
+            HttpAuth::OAuth { headers, .. } => headers.as_slice(),
+            HttpAuth::StaticHeaders(headers) => headers.as_slice(),
+        }
+    }
+
     /// Whether OAuth applies: the entry sends no `Authorization` header
     /// of its own.
     pub fn uses_oauth(&self) -> bool {
-        !self
-            .headers
-            .iter()
-            .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+        matches!(self.auth, HttpAuth::OAuth { .. })
+    }
+
+    /// The explicit `oauth` block, when configured.
+    pub fn oauth(&self) -> Option<&OAuthConfig> {
+        match &self.auth {
+            HttpAuth::OAuth { config, .. } => config.as_ref(),
+            HttpAuth::StaticHeaders(_) => None,
+        }
+    }
+}
+
+/// Which OAuth client an HTTP server signs in as.
+///
+/// A `clientSecret` is only representable alongside a non-empty `clientId`.
+#[derive(Clone, PartialEq, Eq)]
+pub enum OAuthClient {
+    /// Dynamic client registration (RFC 7591).
+    Dynamic {
+        /// The name a registered client goes by; `heiko` by default.
+        client_name: Option<NonEmptyString>,
+    },
+    /// A client registered with the authorization server beforehand.
+    Registered {
+        client_id: NonEmptyString,
+        /// The registered client's secret. Expands `${VAR}`; never printed
+        /// by `Debug`.
+        client_secret: Option<NonEmptyString>,
+    },
+}
+
+impl Default for OAuthClient {
+    fn default() -> Self {
+        Self::Dynamic { client_name: None }
+    }
+}
+
+impl OAuthClient {
+    pub fn client_id(&self) -> Option<&str> {
+        match self {
+            Self::Dynamic { .. } => None,
+            Self::Registered { client_id, .. } => Some(client_id.as_str()),
+        }
+    }
+
+    pub fn client_secret(&self) -> Option<&str> {
+        match self {
+            Self::Dynamic { .. } => None,
+            Self::Registered { client_secret, .. } => client_secret.as_deref(),
+        }
+    }
+
+    pub fn is_dynamic(&self) -> bool {
+        matches!(self, Self::Dynamic { .. })
+    }
+}
+
+impl fmt::Debug for OAuthClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Dynamic { client_name } => f
+                .debug_struct("Dynamic")
+                .field("client_name", client_name)
+                .finish(),
+            Self::Registered {
+                client_id,
+                client_secret,
+            } => f
+                .debug_struct("Registered")
+                .field("client_id", client_id)
+                .field(
+                    "client_secret",
+                    &client_secret.as_ref().map(|_| "[redacted]"),
+                )
+                .finish(),
+        }
     }
 }
 
 /// An HTTP server's `oauth` block (`docs/reference/mcp.md`, "Signing
-/// in"). Every field is optional; an empty string or `null` is the same
-/// as leaving it out.
-#[derive(Clone, PartialEq, Eq, Default)]
+/// in"). Every field is optional in JSON; an empty string or `null` is
+/// the same as leaving it out.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct OAuthConfig {
-    /// A client registered with the authorization server beforehand;
-    /// without one, sign-in registers a client (RFC 7591).
-    pub client_id: Option<String>,
-    /// The registered client's secret. Expands `${VAR}`; never printed
-    /// by `Debug`.
-    pub client_secret: Option<String>,
-    /// The loopback port the browser comes back to; any free port when
-    /// neither this nor `callback_url` gives one.
-    pub callback_port: Option<u16>,
-    /// The whole redirect URI, on a loopback host
-    /// ([`callback_address`]).
-    pub callback_url: Option<String>,
+    /// Dynamic registration or a pre-registered client.
+    pub client: OAuthClient,
+    /// Where the browser comes back to after signing in.
+    pub callback: LoopbackCallback,
     /// The scopes to ask for, separated by spaces; without them, the
     /// ones the server names.
-    pub scope: Option<String>,
-    /// The name a registered client goes by; `heiko` by default.
-    pub client_name: Option<String>,
+    pub scope: Option<NonEmptyString>,
     /// The authorization server's metadata, when discovery from the
     /// server cannot find it.
-    pub auth_server_metadata_url: Option<String>,
-}
-
-impl fmt::Debug for OAuthConfig {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("OAuthConfig")
-            .field("client_id", &self.client_id)
-            .field(
-                "client_secret",
-                &self.client_secret.as_ref().map(|_| "[redacted]"),
-            )
-            .field("callback_port", &self.callback_port)
-            .field("callback_url", &self.callback_url)
-            .field("scope", &self.scope)
-            .field("client_name", &self.client_name)
-            .field("auth_server_metadata_url", &self.auth_server_metadata_url)
-            .finish()
-    }
+    pub auth_server_metadata_url: Option<HttpUrl>,
 }
 
 /// The path the browser comes back to when `callbackUrl` does not name
 /// one.
 pub const CALLBACK_PATH: &str = "/callback";
 
-/// Where the browser comes back to after signing in: a loopback address
-/// heiko listens on, and the redirect URI it registers.
+/// A validated plain-HTTP loopback callback URL with a non-zero port.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CallbackAddress {
-    /// What to listen on: `127.0.0.1`, or `::1`.
-    pub ip: std::net::IpAddr,
-    /// 0 for any free port.
-    pub port: u16,
-    /// As the redirect URI writes it: `127.0.0.1`, `localhost` or
-    /// `[::1]`.
-    pub host: String,
-    /// Starts with `/`.
-    pub path: String,
+pub struct CallbackUrl {
+    ip: IpAddr,
+    port: NonZeroU16,
+    host: String,
+    path: String,
 }
 
-impl CallbackAddress {
+impl CallbackUrl {
+    /// Parses a plain `http://` URL on a loopback host (`127.0.0.0/8`,
+    /// `localhost` or `[::1]`) with no user, query or fragment, and a
+    /// non-zero port (from the URL, `callback_port`, or both agreeing).
+    pub fn parse(
+        text: &str,
+        callback_port: Option<u16>,
+    ) -> Result<Self, String> {
+        let url = url::Url::parse(text)
+            .map_err(|error| format!("`callbackUrl` is not a URL: {error}"))?;
+        if url.scheme() != "http" {
+            return Err(
+                "`callbackUrl` must be an http:// URL: heiko listens on \
+                 it without TLS"
+                    .into(),
+            );
+        }
+        if !url.username().is_empty() || url.password().is_some() {
+            return Err(
+                "`callbackUrl` must not carry a user or password".into()
+            );
+        }
+        if url.query().is_some() || url.fragment().is_some() {
+            return Err(
+                "`callbackUrl` must not carry a query or fragment".into()
+            );
+        }
+        let (ip, host): (IpAddr, String) = match url.host() {
+            Some(url::Host::Ipv4(ip)) if ip.is_loopback() => {
+                (ip.into(), ip.to_string())
+            }
+            Some(url::Host::Ipv6(ip)) if ip.is_loopback() => {
+                (ip.into(), format!("[{ip}]"))
+            }
+            Some(url::Host::Domain(domain))
+                if domain.eq_ignore_ascii_case("localhost") =>
+            {
+                (Ipv4Addr::LOCALHOST.into(), "localhost".into())
+            }
+            _ => {
+                return Err("`callbackUrl` must be on a loopback host: \
+                     127.0.0.1, localhost or [::1]"
+                    .into());
+            }
+        };
+        // `Url` drops the port when it is http's default, 80.
+        let url_port = url.port().or_else(|| {
+            let authority = text.split_once("://")?.1.split('/').next()?;
+            authority.ends_with(":80").then_some(80)
+        });
+        let raw_port = match (url_port, callback_port) {
+            (Some(a), Some(b)) if a != b => {
+                return Err(format!(
+                    "`callbackUrl` says port {a} and `callbackPort` says {b}"
+                ));
+            }
+            (Some(port), _) | (None, Some(port)) => port,
+            (None, None) => {
+                return Err("`callbackUrl` must name its port, or give \
+                     `callbackPort`"
+                    .into());
+            }
+        };
+        let port = NonZeroU16::new(raw_port).ok_or_else(|| {
+            "`callbackUrl` port must be a port, 1 to 65535".to_owned()
+        })?;
+        Ok(Self {
+            ip,
+            port,
+            host,
+            path: url.path().to_owned(),
+        })
+    }
+
+    /// The canonical `http://<host>:<port><path>` URL.
+    pub fn as_url(&self) -> String {
+        format!("http://{}:{}{}", self.host, self.port, self.path)
+    }
+}
+
+/// Where the browser comes back to after signing in: a validated
+/// loopback address heiko listens on, and the redirect URI it registers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoopbackCallback {
+    /// `http://127.0.0.1:<port>/callback`; any free port when `port` is `None`.
+    Default { port: Option<NonZeroU16> },
+    /// An explicit validated loopback `callbackUrl`.
+    Url(CallbackUrl),
+}
+
+impl Default for LoopbackCallback {
+    fn default() -> Self {
+        Self::Default { port: None }
+    }
+}
+
+impl LoopbackCallback {
+    /// Parses `callbackUrl` and `callbackPort` into a validated loopback
+    /// callback. Rejects non-loopback hosts, non-`http` schemes, userinfo,
+    /// query/fragment, port 0, missing port on `callbackUrl`, and disagreeing
+    /// ports.
+    pub fn parse(
+        callback_url: Option<&str>,
+        callback_port: Option<u16>,
+    ) -> Result<Self, String> {
+        match callback_url {
+            Some(text) => {
+                Ok(Self::Url(CallbackUrl::parse(text, callback_port)?))
+            }
+            None => {
+                let port = match callback_port {
+                    None => None,
+                    Some(raw) => {
+                        Some(NonZeroU16::new(raw).ok_or_else(|| {
+                            "`callbackPort` must be a port, 1 to 65535"
+                                .to_owned()
+                        })?)
+                    }
+                };
+                Ok(Self::Default { port })
+            }
+        }
+    }
+
+    /// Default loopback (`127.0.0.1`, `/callback`) on a specific non-zero port.
+    pub fn with_port(port: NonZeroU16) -> Self {
+        Self::Default { port: Some(port) }
+    }
+
+    /// What to listen on: `127.0.0.1` (or another `127.0.0.0/8`), or `::1`.
+    pub fn ip(&self) -> IpAddr {
+        match self {
+            Self::Default { .. } => Ipv4Addr::LOCALHOST.into(),
+            Self::Url(url) => url.ip,
+        }
+    }
+
+    /// 0 for any free port.
+    pub fn port(&self) -> u16 {
+        match self {
+            Self::Default { port } => port.map_or(0, NonZeroU16::get),
+            Self::Url(url) => url.port.get(),
+        }
+    }
+
+    /// As the redirect URI writes it: `127.0.0.1`, `localhost` or `[::1]`.
+    pub fn host(&self) -> &str {
+        match self {
+            Self::Default { .. } => "127.0.0.1",
+            Self::Url(url) => &url.host,
+        }
+    }
+
+    /// Starts with `/`.
+    pub fn path(&self) -> &str {
+        match self {
+            Self::Default { .. } => CALLBACK_PATH,
+            Self::Url(url) => &url.path,
+        }
+    }
+
     /// The redirect URI once listening on `port`.
     pub fn redirect_uri(&self, port: u16) -> String {
-        format!("http://{}:{port}{}", self.host, self.path)
+        format!("http://{}:{port}{}", self.host(), self.path())
     }
-}
-
-/// The callback address an `oauth` block asks for: its `callbackUrl`,
-/// which must be plain `http` on a loopback host (`127.0.0.0/8`,
-/// `localhost` or `[::1]`) with no user, query or fragment, else
-/// `http://127.0.0.1:<callbackPort>/callback`. A port in the URL and a
-/// `callbackPort` must agree; without either, any free port.
-pub fn callback_address(
-    callback_url: Option<&str>,
-    callback_port: Option<u16>,
-) -> Result<CallbackAddress, String> {
-    let Some(text) = callback_url else {
-        return Ok(CallbackAddress {
-            ip: std::net::Ipv4Addr::LOCALHOST.into(),
-            port: callback_port.unwrap_or(0),
-            host: "127.0.0.1".into(),
-            path: CALLBACK_PATH.into(),
-        });
-    };
-    let url = url::Url::parse(text)
-        .map_err(|error| format!("`callbackUrl` is not a URL: {error}"))?;
-    if url.scheme() != "http" {
-        return Err("`callbackUrl` must be an http:// URL: heiko listens on \
-             it without TLS"
-            .into());
-    }
-    if !url.username().is_empty() || url.password().is_some() {
-        return Err("`callbackUrl` must not carry a user or password".into());
-    }
-    if url.query().is_some() || url.fragment().is_some() {
-        return Err("`callbackUrl` must not carry a query or fragment".into());
-    }
-    let (ip, host): (std::net::IpAddr, String) = match url.host() {
-        Some(url::Host::Ipv4(ip)) if ip.is_loopback() => {
-            (ip.into(), ip.to_string())
-        }
-        Some(url::Host::Ipv6(ip)) if ip.is_loopback() => {
-            (ip.into(), format!("[{ip}]"))
-        }
-        Some(url::Host::Domain(domain))
-            if domain.eq_ignore_ascii_case("localhost") =>
-        {
-            (std::net::Ipv4Addr::LOCALHOST.into(), "localhost".into())
-        }
-        _ => {
-            return Err("`callbackUrl` must be on a loopback host: \
-                 127.0.0.1, localhost or [::1]"
-                .into());
-        }
-    };
-    // `Url` drops the port when it is http's default, 80.
-    let port = url.port().or_else(|| {
-        let authority = text.split_once("://")?.1.split('/').next()?;
-        authority.ends_with(":80").then_some(80)
-    });
-    let port = match (port, callback_port) {
-        (Some(a), Some(b)) if a != b => {
-            return Err(format!(
-                "`callbackUrl` says port {a} and `callbackPort` says {b}"
-            ));
-        }
-        (Some(port), _) | (None, Some(port)) => port,
-        (None, None) => {
-            return Err("`callbackUrl` must name its port, or give \
-                 `callbackPort`"
-                .into());
-        }
-    };
-    Ok(CallbackAddress {
-        ip,
-        port,
-        host,
-        path: url.path().to_owned(),
-    })
 }
 
 /// A byte stream to a server, for [`Transport::Stream`].
@@ -424,13 +734,11 @@ impl ServerConfig {
             }
             Transport::Http(http) => {
                 entry.insert("url".into(), json!(http.url));
-                if !http.headers.is_empty() {
-                    entry.insert(
-                        "headers".into(),
-                        pairs_to_object(&http.headers),
-                    );
+                let headers = http.headers();
+                if !headers.is_empty() {
+                    entry.insert("headers".into(), pairs_to_object(headers));
                 }
-                if let Some(oauth) = &http.oauth {
+                if let Some(oauth) = http.oauth() {
                     entry.insert("oauth".into(), oauth_to_value(oauth));
                 }
             }
@@ -486,24 +794,37 @@ impl ServerConfig {
 
 fn oauth_to_value(oauth: &OAuthConfig) -> Value {
     let mut object = Map::new();
-    let mut put = |key: &str, value: Option<Value>| {
-        if let Some(value) = value {
-            object.insert(key.into(), value);
+    match &oauth.client {
+        OAuthClient::Dynamic { client_name } => {
+            if let Some(name) = client_name {
+                object.insert("clientName".into(), json!(name.as_str()));
+            }
         }
-    };
-    put("clientId", oauth.client_id.as_ref().map(|v| json!(v)));
-    put(
-        "clientSecret",
-        oauth.client_secret.as_ref().map(|v| json!(v)),
-    );
-    put("callbackPort", oauth.callback_port.map(|v| json!(v)));
-    put("callbackUrl", oauth.callback_url.as_ref().map(|v| json!(v)));
-    put("scope", oauth.scope.as_ref().map(|v| json!(v)));
-    put("clientName", oauth.client_name.as_ref().map(|v| json!(v)));
-    put(
-        "authServerMetadataUrl",
-        oauth.auth_server_metadata_url.as_ref().map(|v| json!(v)),
-    );
+        OAuthClient::Registered {
+            client_id,
+            client_secret,
+        } => {
+            object.insert("clientId".into(), json!(client_id.as_str()));
+            if let Some(secret) = client_secret {
+                object.insert("clientSecret".into(), json!(secret.as_str()));
+            }
+        }
+    }
+    match &oauth.callback {
+        LoopbackCallback::Default { port: Some(port) } => {
+            object.insert("callbackPort".into(), json!(port.get()));
+        }
+        LoopbackCallback::Default { port: None } => {}
+        LoopbackCallback::Url(url) => {
+            object.insert("callbackUrl".into(), json!(url.as_url()));
+        }
+    }
+    if let Some(scope) = &oauth.scope {
+        object.insert("scope".into(), json!(scope.as_str()));
+    }
+    if let Some(url) = &oauth.auth_server_metadata_url {
+        object.insert("authServerMetadataUrl".into(), json!(url.as_str()));
+    }
     Value::Object(object)
 }
 
@@ -861,26 +1182,16 @@ fn http(entry: &Map<String, Value>) -> Result<Transport, String> {
         Some(Value::Object(block)) => Some(oauth(block)?),
         Some(_) => return Err("`oauth` must be an object".into()),
     };
-    let config = HttpConfig {
-        url,
-        headers,
-        oauth,
-    };
-    if config.oauth.is_some() && !config.uses_oauth() {
-        return Err("`oauth` is for a server without an `Authorization` \
-             header: give one or the other"
-            .into());
-    }
+    let config = HttpConfig::from_parts(url, headers, oauth)?;
     Ok(Transport::Http(config))
 }
 
 /// An `oauth` block, checked. Empty strings and nulls are absent.
 fn oauth(block: &Map<String, Value>) -> Result<OAuthConfig, String> {
-    let text = |key: &str| -> Result<Option<String>, String> {
+    let text = |key: &str| -> Result<Option<NonEmptyString>, String> {
         match block.get(key) {
             None | Some(Value::Null) => Ok(None),
-            Some(Value::String(text)) if text.is_empty() => Ok(None),
-            Some(Value::String(text)) => Ok(Some(text.clone())),
+            Some(Value::String(text)) => Ok(NonEmptyString::new(text.clone())),
             Some(_) => Err(format!("`oauth.{key}` must be a string")),
         }
     };
@@ -895,31 +1206,36 @@ fn oauth(block: &Map<String, Value>) -> Result<OAuthConfig, String> {
             }
         },
     };
-    let config = OAuthConfig {
-        client_id: text("clientId")?,
-        client_secret: text("clientSecret")?,
-        callback_port,
-        callback_url: text("callbackUrl")?,
-        scope: text("scope")?,
-        client_name: text("clientName")?,
-        auth_server_metadata_url: text("authServerMetadataUrl")?,
-    };
-    if config.client_secret.is_some() && config.client_id.is_none() {
-        return Err("`oauth.clientSecret` needs `oauth.clientId`".into());
-    }
-    callback_address(config.callback_url.as_deref(), config.callback_port)
-        .map_err(|error| format!("`oauth`: {error}"))?;
-    if let Some(url) = &config.auth_server_metadata_url {
-        match url::Url::parse(url) {
-            Ok(parsed) if matches!(parsed.scheme(), "http" | "https") => {}
-            _ => {
-                return Err("`oauth.authServerMetadataUrl` must be an http \
-                     or https URL"
-                    .into());
-            }
+    let client_id = text("clientId")?;
+    let client_secret = text("clientSecret")?;
+    let client_name = text("clientName")?;
+    let client = match (client_id, client_secret) {
+        (Some(client_id), client_secret) => OAuthClient::Registered {
+            client_id,
+            client_secret,
+        },
+        (None, Some(_)) => {
+            return Err("`oauth.clientSecret` needs `oauth.clientId`".into());
         }
-    }
-    Ok(config)
+        (None, None) => OAuthClient::Dynamic { client_name },
+    };
+    let callback_url = text("callbackUrl")?;
+    let callback =
+        LoopbackCallback::parse(callback_url.as_deref(), callback_port)
+            .map_err(|error| format!("`oauth`: {error}"))?;
+    let scope = text("scope")?;
+    let auth_server_metadata_url = text("authServerMetadataUrl")?
+        .map(|url| {
+            HttpUrl::parse(&url)
+                .map_err(|msg| format!("`oauth.authServerMetadataUrl` {msg}"))
+        })
+        .transpose()?;
+    Ok(OAuthConfig {
+        client,
+        callback,
+        scope,
+        auth_server_metadata_url,
+    })
 }
 
 /// Servers merged from every place they come from, in order, a later

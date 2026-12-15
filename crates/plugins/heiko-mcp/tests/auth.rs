@@ -12,7 +12,7 @@ use hegel::{
 };
 use heiko_mcp::{
     auth::{CallbackError, Grant, GrantKey, TokenStore, read_callback},
-    config::callback_address,
+    config::LoopbackCallback,
 };
 use serde_json::json;
 
@@ -231,9 +231,9 @@ fn the_default_callback_binds_loopback_and_uses_the_listener_port() {
     ];
 
     for (configured_port, listener_port) in cases {
-        let address = callback_address(None, configured_port).unwrap();
-        assert_eq!(address.ip, IpAddr::from([127, 0, 0, 1]));
-        assert_eq!(address.port, configured_port.unwrap_or(0));
+        let address = LoopbackCallback::parse(None, configured_port).unwrap();
+        assert_eq!(address.ip(), IpAddr::from([127, 0, 0, 1]));
+        assert_eq!(address.port(), configured_port.unwrap_or(0));
 
         let redirect_uri = address.redirect_uri(listener_port);
         let expected_uri = format!("http://127.0.0.1:{listener_port}/callback");

@@ -270,11 +270,9 @@ fn repo_server(tc: &TestCase) -> ServerConfig {
             cwd: None,
         })
     } else {
-        Transport::Http(HttpConfig {
-            url: tc.draw(gs::from_regex("https://[a-z]{1,10}\\.dev/mcp")),
-            headers: Vec::new(),
-            oauth: None,
-        })
+        Transport::Http(HttpConfig::new(
+            tc.draw(gs::from_regex("https://[a-z]{1,10}\\.dev/mcp")),
+        ))
     };
     let mut server = ServerConfig::new(name, transport);
     server.exposure = Exposure::ALL[tc.draw(gs::integers().max_value(2_usize))];
