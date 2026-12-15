@@ -147,15 +147,30 @@ pub(super) fn declared<'a>(
 /// A step a plugin's Luau gave, its trees drawn with that plugin. One
 /// that does not read as a step is an empty one.
 pub(super) fn own_step(value: &Value, plugin: &str) -> Step {
-    let mut step: Step =
-        serde_json::from_value(value.clone()).unwrap_or_default();
-    if let Some(Body::Tree { node, .. }) = &mut step.body {
-        **node =
-            embed(&serde_json::to_value(&**node).unwrap_or_default(), plugin);
-    }
-    step.action = step.action.take().map(|action| {
-        embed(&serde_json::to_value(action).unwrap_or_default(), plugin)
+    let mut raw = value.clone();
+    let raw_tree = raw.as_object_mut().and_then(|obj| {
+        let is_tree = obj
+            .get("body")
+            .and_then(|b| b.get("form"))
+            .and_then(Value::as_str)
+            == Some("tree");
+        if is_tree { obj.remove("body") } else { None }
     });
+    let raw_action = raw.as_object_mut().and_then(|obj| obj.remove("action"));
+    let mut step: Step = serde_json::from_value(raw).unwrap_or_default();
+    if let Some(body) = raw_tree {
+        let node = body.get("node").unwrap_or(&Value::Null);
+        let folds = body.get("folds").and_then(Value::as_bool).unwrap_or(false);
+        let inset = body.get("inset").and_then(Value::as_bool).unwrap_or(false);
+        step.body = Some(Body::Tree {
+            node: Box::new(embed(node, plugin)),
+            folds,
+            inset,
+        });
+    }
+    if let Some(action) = raw_action.filter(|a| !a.is_null()) {
+        step.action = Some(embed(&action, plugin));
+    }
     step
 }
 

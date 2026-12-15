@@ -2472,25 +2472,12 @@ fn a_server_that_asks_is_the_boards_item() {
     assert_eq!(
         item.detail,
         tree::Node::stack([
-            tree::Node::Card {
-                children: vec![tree::Node::Change {
-                    id: None,
-                    title: "./scripts/db-mcp --readonly".into(),
-                    mono: true,
-                    named: false,
-                    trailing: vec![],
-                    to: None,
-                    action: None,
-                    args: Value::Null,
-                }],
-            },
-            tree::Node::Code {
-                lang: None,
-                text: "{\n  \"command\": \"./scripts/db-mcp\",\n  \"args\": \
-                       [\"--readonly\"]\n}"
-                    .into(),
-                first_line: None,
-            },
+            tree::Node::card([tree::Node::mono("./scripts/db-mcp --readonly")]),
+            tree::Node::code(
+                None,
+                "{\n  \"command\": \"./scripts/db-mcp\",\n  \"args\": \
+                 [\"--readonly\"]\n}",
+            ),
         ])
     );
     assert_eq!(

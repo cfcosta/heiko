@@ -915,30 +915,41 @@ fn register_slots(
 }
 
 fn collect_tree_lines(node: &Node, out: &mut Vec<(String, bool)>) {
+    let Some((root, _, _)) = node.plan_parts() else {
+        return;
+    };
+    collect_plan_lines(root, false, out);
+}
+
+fn collect_plan_lines(
+    node: &heiko_ui_client::plan::Node,
+    bad: bool,
+    out: &mut Vec<(String, bool)>,
+) {
+    use heiko_ui_client::plan::{GraphTone, Node as PlanNode};
     match node {
-        Node::Text { text } | Node::Mono { text } | Node::Rich { text } => {
-            for line in text.lines() {
-                out.push((line.to_owned(), false));
-            }
+        PlanNode::Styled { style, content } => {
+            let is_bad = bad || matches!(style.tone, Some(GraphTone::Bad));
+            collect_plan_lines(content, is_bad, out);
         }
-        Node::Toned { text, tone, .. } => {
-            let bad = matches!(tone, TreeTone::Bad);
+        PlanNode::Text { text, .. } => {
             for line in text.lines() {
                 out.push((line.to_owned(), bad));
             }
         }
-        Node::Code { text, .. } => {
+        PlanNode::Prose { markdown, .. } => {
+            for line in markdown.lines() {
+                out.push((line.to_owned(), bad));
+            }
+        }
+        PlanNode::Code { text, .. } => {
             for line in text.lines() {
                 out.push((line.to_owned(), false));
             }
         }
-        Node::Stack { children }
-        | Node::Row { children }
-        | Node::Line { children }
-        | Node::Card { children }
-        | Node::Scroll { children, .. } => {
+        PlanNode::Stack { children, .. } | PlanNode::Row { children, .. } => {
             for child in children {
-                collect_tree_lines(child, out);
+                collect_plan_lines(child, bad, out);
             }
         }
         _ => {}

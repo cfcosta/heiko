@@ -91,11 +91,10 @@ pub fn inbox_items(runs: &[(RunInfo, State)]) -> Vec<InboxItem> {
                 at: None,
                 run: Some(run.clone()),
                 issue: None,
-                detail: Node::Code {
-                    lang: Some("bash".into()),
-                    text: envrc.trim_end().to_owned(),
-                    first_line: None,
-                },
+                detail: Node::code(
+                    Some("bash".into()),
+                    envrc.trim_end().to_owned(),
+                ),
                 prompt: format!("Load {repo}'s .envrc?"),
                 actions: vec![
                     answer(

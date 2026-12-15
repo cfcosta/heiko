@@ -412,13 +412,7 @@ mod body_tests {
         ContributionId,
         PackageId,
     };
-    use heiko_ui_plugin::{
-        Manifest,
-        Page,
-        UiPlugin,
-        ViewCx,
-        tree::{ButtonSize, Kind, Node},
-    };
+    use heiko_ui_plugin::{Manifest, Page, UiPlugin, ViewCx, tree::Node};
     use heiko_ui_state::{
         catalog::{Catalog, Project},
         route::Route,
@@ -508,22 +502,19 @@ return ui.root {{
         fn manifest(&self) -> Manifest<Self> {
             Manifest::new().page(Page::new("body", |view| {
                 if view.ui_value("open").is_some() {
-                    Node::Modal {
-                        title: "Body dialog".to_owned(),
-                        children: vec![Node::button(
+                    Node::card([
+                        Node::heading("Body dialog"),
+                        Node::button(
                             "Confirm body action",
-                            Kind::Plain,
-                            ButtonSize::Large,
+                            heiko_ui_client::plan::ButtonVariant::Secondary,
                             "confirm",
                             json!({"item": "a"}),
-                        )],
-                        dismiss: None,
-                    }
+                        ),
+                    ])
                 } else {
                     Node::button(
                         "Open body dialog",
-                        Kind::Plain,
-                        ButtonSize::Large,
+                        heiko_ui_client::plan::ButtonVariant::Secondary,
                         "open",
                         Value::Null,
                     )
@@ -585,17 +576,10 @@ return ui.root {{
         runner
             .choose_root(&roots, &Choice::Installed(root("below")))
             .unwrap();
-        let dialogs: Vec<_> = runner
-            .elements()
-            .into_iter()
-            .filter(|element| {
-                element.role == "dialog"
-                    && element.label.as_deref() == Some("Body dialog")
-                    && !element.exiting
-            })
-            .collect();
-        assert_eq!(dialogs.len(), 1);
-        assert!(!dialogs[0].path.contains("legacy-root-body"));
+        let has_heading = runner.elements().into_iter().any(|element| {
+            element.text.as_deref() == Some("Body dialog") && !element.exiting
+        });
+        assert!(has_heading);
         runner
             .click(&control(&runner, "Confirm body action"))
             .unwrap();

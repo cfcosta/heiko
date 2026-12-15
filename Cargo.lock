@@ -4116,7 +4116,6 @@ name = "heiko-ui-tree-rune"
 version = "0.1.0"
 dependencies = [
  "hegeltest",
- "heiko-terminal",
  "heiko-ui-client",
  "heiko-ui-data",
  "heiko-ui-kit-rune",

@@ -9,7 +9,21 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use heiko_ui_client::operation::OperationId;
+use heiko_ui_client::{
+    ContributionId,
+    PackageId,
+    RecordId,
+    binding::{LocalControl, Owner, Registry as BindingRegistry},
+    operation::OperationId,
+    plan::{
+        BindingRef,
+        Limits,
+        Node as PlanNode,
+        NodeKey,
+        Plan,
+        graph_control_key,
+    },
+};
 use heiko_ui_data::theme::Palette;
 use heiko_ui_kit_rune::theme::{Theme, Type, text_style};
 use heiko_ui_plugin::{
@@ -25,7 +39,7 @@ use heiko_ui_plugin::{
     Request,
     RunInfo,
     points::{self, AtSetup, SetupView},
-    tree::{Act, Node},
+    tree::{Act, InputMeta, Node, draft_key},
 };
 use heiko_ui_state::{
     models::{Effort, ModelChoice},
@@ -35,9 +49,9 @@ use heiko_ui_state::{
     view::RunView,
     workspace::{WorkspaceEvent, headless::PluginSetupStep},
 };
-use heiko_ui_tree_rune::{Draw, InputSpec};
-use rune::{El, TextEdit, edit_access, text_input};
-use serde_json::Value;
+use heiko_ui_tree_rune::client::Draw;
+use rune::{El, TextEdit, col, edit_access, text, text_input};
+use serde_json::{Value, json};
 
 use crate::state::{DesktopAction, RuneShellState};
 
@@ -302,6 +316,176 @@ pub(crate) fn plugin_tree_scoped(
     draw_plugin_tree(state, plugin, id, node, origin, width, mount, Some(scope))
 }
 
+fn collect_plan_controls(
+    node: &PlanNode,
+    bindings: &BTreeMap<u64, Act>,
+    controls: &mut Vec<(LocalControl, Act)>,
+    binding_map: &mut BTreeMap<BindingRef, LocalControl>,
+    input_nodes: &mut BTreeMap<NodeKey, (String, bool)>,
+) {
+    match node {
+        PlanNode::Styled { content, .. } => {
+            collect_plan_controls(
+                content,
+                bindings,
+                controls,
+                binding_map,
+                input_nodes,
+            );
+        }
+        PlanNode::Row { children, .. } | PlanNode::Stack { children, .. } => {
+            for child in children {
+                collect_plan_controls(
+                    child,
+                    bindings,
+                    controls,
+                    binding_map,
+                    input_nodes,
+                );
+            }
+        }
+        PlanNode::Header { header, content } => {
+            collect_plan_controls(
+                header,
+                bindings,
+                controls,
+                binding_map,
+                input_nodes,
+            );
+            collect_plan_controls(
+                content,
+                bindings,
+                controls,
+                binding_map,
+                input_nodes,
+            );
+        }
+        PlanNode::Footer { footer, content } => {
+            collect_plan_controls(
+                footer,
+                bindings,
+                controls,
+                binding_map,
+                input_nodes,
+            );
+            collect_plan_controls(
+                content,
+                bindings,
+                controls,
+                binding_map,
+                input_nodes,
+            );
+        }
+        PlanNode::Split { rail, content, .. } => {
+            collect_plan_controls(
+                rail,
+                bindings,
+                controls,
+                binding_map,
+                input_nodes,
+            );
+            collect_plan_controls(
+                content,
+                bindings,
+                controls,
+                binding_map,
+                input_nodes,
+            );
+        }
+        PlanNode::Button { key, binding, .. } => {
+            if let Some(act) = bindings.get(&binding.0) {
+                let local = LocalControl {
+                    entity: None,
+                    key: key.clone(),
+                };
+                controls.push((local.clone(), act.clone()));
+                binding_map.insert(*binding, local);
+            }
+        }
+        PlanNode::Input {
+            key,
+            field,
+            secret,
+            submit,
+            ..
+        } => {
+            input_nodes.insert(key.clone(), (field.clone(), *secret));
+            if let Some(binding) = submit
+                && let Some(act) = bindings.get(&binding.0)
+            {
+                let local = LocalControl {
+                    entity: None,
+                    key: key.clone(),
+                };
+                controls.push((local.clone(), act.clone()));
+                binding_map.insert(*binding, local);
+            }
+        }
+        PlanNode::Graph { key, nodes, .. } => {
+            for gn in nodes {
+                if let Some(binding) = gn.binding
+                    && let Some(act) = bindings.get(&binding.0)
+                {
+                    let local = LocalControl {
+                        entity: Some(RecordId::new(gn.id.0.clone())),
+                        key: graph_control_key(key, &gn.id),
+                    };
+                    controls.push((local.clone(), act.clone()));
+                    binding_map.insert(binding, local);
+                }
+            }
+        }
+        PlanNode::Text { .. }
+        | PlanNode::Prose { .. }
+        | PlanNode::Code { .. }
+        | PlanNode::Rule { .. }
+        | PlanNode::Badge { .. }
+        | PlanNode::VirtualList { .. }
+        | PlanNode::Mount { .. } => {}
+    }
+}
+
+fn collapse_rows_for_compact(node: &mut PlanNode) {
+    match node {
+        PlanNode::Styled { content, .. } => collapse_rows_for_compact(content),
+        PlanNode::Row { key, children } => {
+            for child in children.iter_mut() {
+                collapse_rows_for_compact(child);
+            }
+            let key = key.take();
+            let children = std::mem::take(children);
+            *node = PlanNode::Stack { key, children };
+        }
+        PlanNode::Stack { children, .. } => {
+            for child in children.iter_mut() {
+                collapse_rows_for_compact(child);
+            }
+        }
+        PlanNode::Header { header, content } => {
+            collapse_rows_for_compact(header);
+            collapse_rows_for_compact(content);
+        }
+        PlanNode::Footer { footer, content } => {
+            collapse_rows_for_compact(footer);
+            collapse_rows_for_compact(content);
+        }
+        PlanNode::Split { rail, content, .. } => {
+            collapse_rows_for_compact(rail);
+            collapse_rows_for_compact(content);
+        }
+        _ => {}
+    }
+}
+
+fn plugin_plan_limits() -> Limits {
+    Limits {
+        depth: 64,
+        nodes: 8192,
+        bytes: 512 * 1024,
+        children: 512,
+    }
+}
+
 fn draw_plugin_tree(
     state: &RuneShellState,
     plugin: &'static str,
@@ -312,29 +496,123 @@ fn draw_plugin_tree(
     mount: Option<&dyn Fn(El)>,
     scope: Option<TreeScope>,
 ) -> El {
+    let _ = mount;
     let palette = &Palette::HEIKO;
+
+    // Resolve async fetched subtrees via `fetched_trees` / `pending_fetches`.
+    if let Node::Fetched { key, fetch } = node {
+        let fetch_prefix = scope
+            .as_ref()
+            .map(|scope| scope.fetch_prefix.as_str())
+            .unwrap_or_default();
+        let full_key = format!("{fetch_prefix}{key}");
+        let cache_key = (plugin.to_owned(), full_key.clone());
+        let cached = {
+            let mut cache = state
+                .fetched_trees
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(entry) = cache.get(&cache_key) {
+                entry.clone()
+            } else {
+                cache.insert(cache_key, None);
+                if let Ok(mut pending) = state.pending_fetches.lock() {
+                    pending.push((plugin.to_owned(), full_key, fetch.clone()));
+                }
+                None
+            }
+        };
+        return match cached {
+            Some(Ok(resolved)) => draw_plugin_tree(
+                state, plugin, id, &resolved, origin, width, None, scope,
+            ),
+            Some(Err(err)) => {
+                let t = Theme::heiko();
+                text(err).font(text_style(Type::CAPTION)).color(t.red)
+            }
+            None => col(),
+        };
+    }
+
+    let Node::Plan {
+        root,
+        bindings,
+        inputs,
+    } = node
+    else {
+        return col();
+    };
+
     let mut ui_snapshot =
         state.with_workspace(|ws| ws.synced.ui_state.of(plugin).clone());
     if let Some(local) = state.local_plugin_ui.get(plugin) {
         ui_snapshot.extend(local.clone());
     }
     let compact = state.is_compact();
-    let window = if state.phone_preview {
-        (390.0, 844.0)
-    } else {
-        state.window_size
-    };
     let permits = scope.as_ref().map(|scope| scope.permits.clone());
     let setup_scope =
         scope.as_ref().and_then(|scope| scope.setup_scope.clone());
-    let on_act = {
+
+    let owner = Owner {
+        window: 1,
+        surface: format!("plugin-{id}"),
+        package: PackageId::new(plugin),
+        contribution: ContributionId::new(id),
+        project: None,
+    };
+    let mut binding_registry = BindingRegistry::<Act>::default();
+    let Ok(mount_id) = binding_registry.mount(owner.clone()) else {
+        return col();
+    };
+    let mut controls = Vec::new();
+    let mut binding_map = BTreeMap::new();
+    let mut input_nodes = BTreeMap::new();
+    collect_plan_controls(
+        root,
+        bindings,
+        &mut controls,
+        &mut binding_map,
+        &mut input_nodes,
+    );
+    let _ = binding_registry.paint(mount_id, controls);
+
+    let mut plan_root = root.clone();
+    if compact {
+        collapse_rows_for_compact(&mut plan_root);
+    }
+    let plan =
+        Plan::new(plan_root, plugin_plan_limits()).unwrap_or_else(|_| {
+            Plan::new(
+                PlanNode::Text {
+                    key: None,
+                    text: String::new(),
+                },
+                plugin_plan_limits(),
+            )
+            .expect("empty fallback plan")
+        });
+
+    let registry_rc = Rc::new(binding_registry);
+    let on_press = {
+        let registry_for_press = Rc::clone(&registry_rc);
+        let owner_for_press = owner.clone();
         let origin = origin.clone();
         let permits = permits.clone();
         let setup_scope = setup_scope.clone();
-        Rc::new(move |s: &mut RuneShellState, act: Act| {
-            if permits.as_ref().is_none_or(|allows| allows(s)) {
+        Rc::new(
+            move |s: &mut RuneShellState,
+                  handle: heiko_ui_client::binding::Handle,
+                  _tx: &mut rune::Tx| {
+                if permits.as_ref().is_some_and(|allows| !allows(s)) {
+                    return;
+                }
+                let Some(act) =
+                    registry_for_press.resolve(&owner_for_press, handle)
+                else {
+                    return;
+                };
                 let before = s.pending_workspace_events.len();
-                match act {
+                match act.clone() {
                     Act::Navigate(link) => {
                         apply_plugin_request(
                             s,
@@ -354,42 +632,92 @@ fn draw_plugin_tree(
                             s, plugin, &action, &args, &origin,
                         );
                     }
+                    Act::Submit {
+                        field,
+                        action,
+                        keep,
+                        secret,
+                        local,
+                    } => {
+                        let shared = !secret && !local;
+                        let ui_key = draft_key(&field);
+                        let mut field_key =
+                            plugin_input_key(plugin, &ui_key, secret);
+                        if secret
+                            && let Some(setup_scope) = setup_scope.as_ref()
+                        {
+                            field_key.insert_str(0, setup_scope);
+                        }
+                        let submitted = s
+                            .plugin_inputs
+                            .get(&field_key)
+                            .map(|e| e.text.trim().to_owned())
+                            .unwrap_or_default();
+                        if !submitted.is_empty() {
+                            if !keep {
+                                if let Some(ed) =
+                                    s.plugin_inputs.get_mut(&field_key)
+                                {
+                                    ed.clear();
+                                }
+                                if shared {
+                                    s.clear_plugin_input_draft_in_workspace(
+                                        plugin, &ui_key,
+                                    );
+                                }
+                            }
+                            dispatch_plugin_action(
+                                s,
+                                plugin,
+                                &action,
+                                &json!({ "text": submitted }),
+                                &origin,
+                            );
+                        }
+                    }
                 }
                 stamp_setup_actions(s, before, plugin, setup_scope.as_deref());
-            }
-        })
+            },
+        )
     };
+
     let t = Theme::heiko();
-    let input_hook = |spec: InputSpec<RuneShellState>| -> El {
-        let secret = spec.secret;
-        let shared = !secret && !spec.local;
-        let mut field_key = plugin_input_key(plugin, &spec.key, secret);
+    let input_hook = |key: &NodeKey, _label: &str| -> Option<El> {
+        let (field, secret) = input_nodes.get(key)?;
+        let secret = *secret;
+        let meta = inputs.get(field).copied().unwrap_or(InputMeta::default());
+        let shared = !secret && !meta.local;
+        let ui_key = draft_key(field);
+        let mut field_key = plugin_input_key(plugin, &ui_key, secret);
         if secret && let Some(setup_scope) = setup_scope.as_ref() {
             field_key.insert_str(0, setup_scope);
         }
+        let draft = if secret {
+            String::new()
+        } else {
+            ui_snapshot
+                .get(&ui_key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
         let fallback_edit = if secret {
             TextEdit::new("").secure()
         } else {
-            TextEdit::new(spec.draft.clone())
+            TextEdit::new(draft.clone())
         };
         let edit_ref = state
             .plugin_inputs
             .get(&field_key)
             .unwrap_or(&fallback_edit);
-        let seed = if secret {
-            String::new()
-        } else {
-            spec.draft.clone()
-        };
+        let seed = draft;
         let edit_key = field_key.clone();
         let plugin_for_edit = plugin.to_owned();
-        let draft_key_for_edit = spec.key.clone();
-        let on_submit = spec.on_submit.clone();
+        let draft_key_for_edit = ui_key.clone();
         let may_edit = permits.clone();
         let mut ti = text_input(edit_ref, text_style(Type::BODY))
-            .key(format!("plugin-input-{plugin}-{}", spec.key))
+            .key(format!("plugin-input-{plugin}-{ui_key}"))
             .color(t.text)
-            .placeholder(spec.placeholder.clone(), t.dim)
             .w_full()
             .min_w(0.0)
             .on_edit(edit_access(move |s: &mut RuneShellState| {
@@ -417,7 +745,7 @@ fn draw_plugin_tree(
 
         if shared {
             let plugin_for_change = plugin.to_owned();
-            let draft_key_for_change = spec.key.clone();
+            let draft_key_for_change = ui_key;
             let may_change = permits.clone();
             ti = ti.on_input_change(move |s: &mut RuneShellState, _tx| {
                 if may_change.as_ref().is_some_and(|allows| !allows(s)) {
@@ -429,87 +757,28 @@ fn draw_plugin_tree(
                 );
             });
         }
-        if !spec.multiline {
+        if !meta.multiline {
             ti = ti.single_line();
         }
-        if let Some(submit_fn) = on_submit {
-            let key = field_key.clone();
-            let fallback_draft = if secret {
-                String::new()
-            } else {
-                spec.draft.clone()
-            };
-            let plugin_for_submit = plugin.to_owned();
-            let draft_key_for_submit = spec.key.clone();
-            let keep = spec.keep;
-            let may_submit = permits.clone();
-            ti = ti.on_submit(move |s: &mut RuneShellState, _tx| {
-                if may_submit.as_ref().is_some_and(|allows| !allows(s)) {
-                    return;
-                }
-                let submitted = s
-                    .plugin_inputs
-                    .get(&key)
-                    .map(|e| e.text.trim().to_owned())
-                    .unwrap_or_else(|| fallback_draft.trim().to_owned());
-                if !submitted.is_empty() {
-                    if !keep {
-                        if let Some(ed) = s.plugin_inputs.get_mut(&key) {
-                            ed.clear();
-                        }
-                        if shared {
-                            s.clear_plugin_input_draft_in_workspace(
-                                &plugin_for_submit,
-                                &draft_key_for_submit,
-                            );
-                        }
-                    }
-                    submit_fn(s, submitted);
-                }
-            });
-        }
-        ti
+        Some(ti)
     };
 
-    let fetched_trees = std::sync::Arc::clone(&state.fetched_trees);
-    let pending_fetches = std::sync::Arc::clone(&state.pending_fetches);
-    let fetch_prefix =
-        scope.map(|scope| scope.fetch_prefix).unwrap_or_default();
-    let fetch_hook = move |key: &str,
-                           fetch: &Value|
-          -> Option<Result<std::sync::Arc<Node>, String>> {
-        let key = format!("{fetch_prefix}{key}");
-        let cache_key = (plugin.to_owned(), key.clone());
-        let mut cache = fetched_trees
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(entry) = cache.get(&cache_key) {
-            return entry.clone();
-        }
-        cache.insert(cache_key, None);
-        if let Ok(mut pending) = pending_fetches.lock() {
-            pending.push((plugin.to_owned(), key, fetch.clone()));
-        }
-        None
-    };
-
-    let mut draw = Draw::<RuneShellState>::new(palette, id)
-        .width(width)
-        .window(window)
-        .modal_boundary(if state.phone_preview {
-            "phone-preview-frame"
-        } else {
-            "shell-root"
-        })
-        .compact(compact)
-        .ui(&ui_snapshot)
-        .on_act(on_act)
-        .on_input(&input_hook)
-        .fetches(&fetch_hook);
-    if let Some(mount) = mount {
-        draw = draw.mount_modal(mount);
+    Draw {
+        palette,
+        registry: registry_rc.as_ref(),
+        mount: mount_id,
+        bindings: &binding_map,
+        on_press,
+        preserve_focus: None,
+        child: &|_| None,
+        on_virtual_range: None,
+        virtual_scroll: None,
+        compact,
+        width,
     }
-    draw.draw(node)
+    .render_with_shortcuts(&plan, &input_hook, &|_| None)
+    .map(|frame| frame.view)
+    .unwrap_or_else(|_| col())
 }
 
 /// Evaluates `points` returning [`Node`] and renders every contribution.
@@ -1178,7 +1447,7 @@ mod tests {
             UiPlugin,
             UiState,
             ViewCx,
-            tree::{ButtonSize, Kind, open_key},
+            tree::open_key,
         };
         use heiko_ui_state::update::HostUpdate;
         use rune::{Env, Runtime};
@@ -1220,23 +1489,16 @@ mod tests {
                       _: &mut rune::Cx<RuneShellState>| {
             let node = Node::row([
                 Node::text("Plugin panel"),
-                Node::Section {
-                    id: "sec-1".into(),
-                    title: "Details".into(),
-                    open: false,
-                    small: false,
-                    lead: Vec::new(),
-                    children: vec![
-                        Node::text("Expanded body"),
-                        Node::button(
-                            "Run check",
-                            Kind::Primary,
-                            ButtonSize::Small,
-                            "run_check",
-                            json!({"target":"all"}),
-                        ),
-                    ],
-                },
+                Node::stack([
+                    Node::heading("Details"),
+                    Node::text("Expanded body"),
+                    Node::button(
+                        "Run check",
+                        heiko_ui_client::plan::ButtonVariant::Primary,
+                        "run_check",
+                        json!({"target":"all"}),
+                    ),
+                ]),
             ]);
             plugin_tree_with_modals(
                 state,

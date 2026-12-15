@@ -516,15 +516,25 @@ fn inspector_node_title(node: &Node, owner: &str) -> String {
 }
 
 fn extract_node_title(node: &Node) -> Option<&str> {
+    let (root, _, _) = node.plan_parts()?;
+    extract_plan_title(root)
+}
+
+fn extract_plan_title(node: &heiko_ui_client::plan::Node) -> Option<&str> {
+    use heiko_ui_client::plan::{Node as PlanNode, TextHierarchy};
     match node {
-        Node::Heading { text } => Some(text.as_str()),
-        Node::Header { title, .. } | Node::Section { title, .. } => {
-            Some(title.as_str())
+        PlanNode::Styled { style, content } => {
+            if matches!(
+                style.text,
+                Some(TextHierarchy::Heading | TextHierarchy::Title)
+            ) && let PlanNode::Text { text, .. } = content.as_ref()
+            {
+                return Some(text.as_str());
+            }
+            extract_plan_title(content)
         }
-        Node::Stack { children, .. }
-        | Node::Row { children, .. }
-        | Node::Card { children, .. } => {
-            children.iter().find_map(extract_node_title)
+        PlanNode::Stack { children, .. } | PlanNode::Row { children, .. } => {
+            children.iter().find_map(extract_plan_title)
         }
         _ => None,
     }

@@ -1,15 +1,26 @@
-//! The view tree (ADR 0045): what every plugin draws with, Rust or Luau.
-//! A tree is plain data, the same on the computer and the phone, and
-//! `heiko-ui-tree` draws it with `heiko-ui-kit`'s pieces (ADR 0055).
+//! Unified plugin view tree backed by [`heiko_ui_client::plan::Node`] (ADR 0045).
 //!
-//! On the wire a piece is a JSON object named by its `piece` key, as
-//! heiko-luau-plugins' `heiko.ui` builds it; a bare string is a `text`. A
-//! piece that does not read draws as a red box that says why, so one
-//! bad piece never hides the rest.
+//! A plugin tree is either a [`Node::Plan`] (a bounded client plan node plus
+//! its action bindings and input metadata) or a [`Node::Fetched`] placeholder
+//! resolved asynchronously by the host.
 
+use std::collections::BTreeMap;
+
+use heiko_ui_client::plan::{
+    BindingRef,
+    ButtonVariant,
+    Coordinate,
+    GraphNode as PlanGraphNode,
+    GraphTone,
+    Node as PlanNode,
+    NodeKey,
+    Style,
+    Surface,
+    TextHierarchy,
+};
 use heiko_ui_data::theme;
-use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::{Map, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
 
 use crate::Link;
 
@@ -59,67 +70,19 @@ impl From<Tone> for theme::Tone {
     }
 }
 
-/// What a button is for, as its look says (`.btn`): the one thing to
-/// do, anything else, or a word in a bar or a row.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Default,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-#[cbor(index_only)]
-#[serde(rename_all = "lowercase")]
-pub enum Kind {
-    #[n(0)]
-    Primary,
-    #[default]
-    #[n(1)]
-    Plain,
-    #[n(2)]
-    Ghost,
+impl From<Tone> for GraphTone {
+    fn from(tone: Tone) -> Self {
+        match tone {
+            Tone::Neutral => GraphTone::Neutral,
+            Tone::Good => GraphTone::Good,
+            Tone::Warn => GraphTone::Warn,
+            Tone::Bad => GraphTone::Bad,
+            Tone::Info => GraphTone::Info,
+        }
+    }
 }
 
-/// How big a [`Node::Button`] is, by name on the wire.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Default,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-#[cbor(index_only)]
-#[serde(rename_all = "lowercase")]
-pub enum ButtonSize {
-    /// In a row or a card's foot (`.btn.sm`): 24 px.
-    #[n(0)]
-    Small,
-    /// In a bar or on a page (`.btn`): 28 px, the primary one 30 px.
-    #[default]
-    #[n(1)]
-    Medium,
-    /// On an end card or an ask (`.btn.md`): 30 px, and 44 px on a
-    /// phone, where a finger hits it.
-    #[n(2)]
-    Large,
-}
-
-/// Whether a value is what a builder leaves out, and so is not written.
-fn is_default<T: Default + PartialEq>(value: &T) -> bool {
-    *value == T::default()
-}
-
-/// The state a [`Node::Status`] shows as its icon, by name on the wire.
+/// The state a status mark shows as its icon, by name on the wire.
 #[derive(
     Debug,
     Clone,
@@ -135,40 +98,30 @@ fn is_default<T: Default + PartialEq>(value: &T) -> bool {
 #[cbor(index_only)]
 #[serde(rename_all = "lowercase")]
 pub enum State {
-    /// At work: an outline, its left half filled.
     #[n(0)]
     Working,
-    /// Done: a quiet check.
     #[n(1)]
     Done,
-    /// Met its goal, connected, clear: a check in the running color.
     #[n(2)]
     Met,
-    /// Stopped, failed or refused: a cross.
     #[n(3)]
     Stopped,
-    /// Asks the person: a question mark.
     #[n(4)]
     Ask,
-    /// Ready to land: an arrow down onto a line.
     #[n(5)]
     Ready,
-    /// A call a rule flagged: a flag.
     #[n(6)]
     Flagged,
-    /// Held for the person, or paused: two bars.
     #[n(7)]
     Held,
-    /// Has a goal: an outline around a small square.
     #[n(8)]
     Goal,
-    /// Nothing to say yet: the quiet check.
     #[default]
     #[n(9)]
     Idle,
 }
 
-/// How a [`Node::Step`] stands, by name on the wire.
+/// How a step stands, by name on the wire.
 #[derive(
     Debug,
     Clone,
@@ -191,102 +144,13 @@ pub enum StepState {
     Running,
     #[n(2)]
     Failed,
-    /// It waits on the person.
     #[n(3)]
     Waits,
-    /// Cancelled, or stopped before it ended.
     #[n(4)]
     Stopped,
 }
 
-/// How much room a [`Node::Gap`] leaves, by name on the wire.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Default,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-#[cbor(index_only)]
-#[serde(rename_all = "lowercase")]
-pub enum GapSize {
-    #[n(0)]
-    Small,
-    #[default]
-    #[n(1)]
-    Medium,
-    #[n(2)]
-    Large,
-}
-
-/// How a row of [`Node::Bars`] is drawn, by name on the wire.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Default,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-#[cbor(index_only)]
-#[serde(rename_all = "lowercase")]
-pub enum BarsLook {
-    /// A measure that only informs (`.bars.calm`): 8 px, lit in violet.
-    #[default]
-    #[n(0)]
-    Calm,
-    /// A measure that warns (`.bars`): 12 px, lit in pink.
-    #[n(1)]
-    Hot,
-}
-
-/// A label under a bar of [`Node::Bars`]: the bar's index, from 0, and
-/// what it says.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct BarLabel {
-    #[n(0)]
-    pub at: u32,
-    #[n(1)]
-    pub text: String,
-}
-
-/// One of the choices of [`Node::Segments`]: what it says, and the
-/// value a click on it sends.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct Segment {
-    #[n(0)]
-    pub label: String,
-    #[cbor(n(1), with = "heiko_ai::cbor_json")]
-    pub value: Value,
-}
-
-/// A line of [`Node::Rows`].
+/// A key-value row in a step record body.
 #[derive(
     Debug,
     Clone,
@@ -303,2349 +167,1691 @@ pub struct KeyValue {
     pub value: String,
 }
 
-fn default_bars() -> u32 {
-    20
-}
-
-/// One piece of a view tree. Each is drawn by the piece of the boards
-/// of ADR 0075 its doc names.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-#[serde(tag = "piece", rename_all = "snake_case")]
-pub enum Node {
-    #[n(0)]
-    Text {
-        #[n(0)]
-        text: String,
-    },
-    /// Text with `code` and `**bold**`.
-    #[n(1)]
-    Rich {
-        #[n(0)]
-        text: String,
-    },
-    #[n(2)]
-    Mono {
-        #[n(0)]
-        text: String,
-    },
-    /// A number that is data (`.num`): a count with its noun, a time,
-    /// an id.
-    #[n(3)]
-    Num {
-        #[n(0)]
-        text: String,
-    },
-    /// What is said to the person, as the chat's prose is (`.say`):
-    /// large, with `code` in the tool color.
-    #[n(4)]
-    Say {
-        #[n(0)]
-        text: String,
-    },
-    /// A small quiet label over a group (`.sub`).
-    #[n(5)]
-    Heading {
-        #[n(0)]
-        text: String,
-    },
-    /// A page's head. First in a page's tree, it is the top bar's
-    /// content: `title` is the last crumb, `meta` sits at the bar's
-    /// right (numbers, a [`Node::Status`] with its total) and `actions`
-    /// after it. Anywhere else it is a section's title (`.h2`) with its
-    /// meta and actions at the right.
-    #[n(6)]
-    Header {
-        #[n(0)]
-        title: String,
-        #[n(1)]
-        #[serde(default, deserialize_with = "nodes")]
-        meta: Vec<Node>,
-        #[n(2)]
-        #[serde(default, deserialize_with = "nodes")]
-        actions: Vec<Node>,
-    },
-    /// Markdown, as a model's reply draws: paragraphs, lists, code,
-    /// tables, links that open in the browser.
-    #[n(7)]
-    Markdown {
-        #[n(0)]
-        text: String,
-    },
-    /// One of the interface's icons, by its file's name: `sub-agent`.
-    #[n(8)]
-    Icon {
-        #[n(0)]
-        name: String,
-        #[n(1)]
-        #[serde(default)]
-        tone: Tone,
-    },
-    /// A count (`.badge`); `hot` is one that needs the person.
-    #[n(9)]
-    Badge {
-        #[n(0)]
-        text: String,
-        #[n(1)]
-        #[serde(default)]
-        hot: bool,
-    },
-    /// A word in an outline (`.pill`): a kind, a column; `mono` for a
-    /// code, such as a priority.
-    #[n(10)]
-    Pill {
-        #[n(0)]
-        text: String,
-        #[n(1)]
-        #[serde(default)]
-        mono: bool,
-    },
-    /// A state, as its icon (`.ic.st-*`), with `count` beside it when
-    /// given (`.st`): how many things are in it. `label` names it for
-    /// who cannot see it. A state is never a word.
-    #[n(11)]
-    Status {
-        #[n(0)]
-        state: State,
-        #[n(1)]
-        #[serde(default)]
-        count: Option<u32>,
-        #[n(2)]
-        #[serde(default)]
-        label: Option<String>,
-    },
-    /// Properties (`.prop`): a name and its value on each line.
-    #[n(12)]
-    Rows {
-        #[n(0)]
-        #[serde(default)]
-        rows: Vec<KeyValue>,
-    },
-    /// A header row over rows of pieces (`.tbl`).
-    /// `widths` are the columns' shares of the width; 1 each when not
-    /// given.
-    #[n(13)]
-    Table {
-        #[n(0)]
-        #[serde(default)]
-        head: Vec<String>,
-        #[n(1)]
-        #[serde(default, deserialize_with = "table_rows")]
-        rows: Vec<Vec<Node>>,
-        #[n(2)]
-        #[serde(default, deserialize_with = "finite_sizes")]
-        widths: Vec<f32>,
-    },
-    /// A title on a page that has no bar of its own (`.title`), with
-    /// what it is about under it (`.desc`).
-    #[n(14)]
-    Title {
-        #[n(0)]
-        text: String,
-        #[n(1)]
-        #[serde(default)]
-        subtitle: Option<String>,
-    },
-    #[n(15)]
-    List {
-        #[n(0)]
-        #[serde(default, deserialize_with = "nodes")]
-        items: Vec<Node>,
-    },
-    /// Code in a well (`.json`). `first_line`, when given, numbers its
-    /// lines from it.
-    #[n(16)]
-    Code {
-        #[n(0)]
-        #[serde(default)]
-        lang: Option<String>,
-        #[n(1)]
-        text: String,
-        #[n(2)]
-        #[serde(default)]
-        first_line: Option<u32>,
-    },
-    /// A line in a tone: a passed test in green, a line that matters
-    /// less dimmed (neutral). `mono` sets it in the code face; a bad
-    /// one in mono is what went wrong, as a tool wrote it (`.err`).
-    #[n(17)]
-    Toned {
-        #[n(0)]
-        text: String,
-        #[n(1)]
-        tone: Tone,
-        #[n(2)]
-        #[serde(default)]
-        mono: bool,
-    },
-    /// Pieces one under the other.
-    #[n(18)]
-    Stack {
-        #[n(0)]
-        #[serde(default, deserialize_with = "nodes")]
-        children: Vec<Node>,
-    },
-    /// Pieces side by side, wrapping.
-    #[n(19)]
-    Row {
-        #[n(0)]
-        #[serde(default, deserialize_with = "nodes")]
-        children: Vec<Node>,
-    },
-    /// Pieces on one line that never wraps: the last takes what is left
-    /// of the width, and what does not fit of it is cut.
-    #[n(20)]
-    Line {
-        #[n(0)]
-        #[serde(default, deserialize_with = "nodes")]
-        children: Vec<Node>,
-    },
-    /// Pieces one under the other that scroll past `height` rems.
-    #[n(21)]
-    Scroll {
-        #[n(0)]
-        #[serde(default, deserialize_with = "finite_size")]
-        height: Option<f32>,
-        #[n(1)]
-        #[serde(default, deserialize_with = "nodes")]
-        children: Vec<Node>,
-    },
-    /// A line across.
-    #[n(22)]
-    Rule,
-    /// Room between two pieces one under the other.
-    #[n(23)]
-    Gap {
-        #[n(0)]
-        #[serde(default)]
-        size: GapSize,
-    },
-    /// Pieces in a box of their own (`.card`). One that holds only
-    /// [`Node::Change`] rows is a list of them, with no room around.
-    #[n(24)]
-    Card {
-        #[n(0)]
-        #[serde(default, deserialize_with = "nodes")]
-        children: Vec<Node>,
-    },
-    /// A question that waits on the person (`.ask`), under the call
-    /// that asks it: `text` in the body face, then its `answers` side
-    /// by side (one under the other on a phone, each the whole width),
-    /// then the rest of its pieces.
-    #[n(25)]
-    Ask {
-        #[n(0)]
-        text: String,
-        #[n(1)]
-        #[serde(default, deserialize_with = "nodes")]
-        answers: Vec<Node>,
-        #[n(2)]
-        #[serde(default, deserialize_with = "nodes")]
-        children: Vec<Node>,
-    },
-    /// A change, an issue or a rule as one row (`.chg`): its `id` in
-    /// quiet mono when given, or in its tag (`.name`) when `named`, its
-    /// title (in the code face when `mono`), and `trailing` at its end.
-    /// A click opens `to`, or carries out `action`, the plugin's own,
-    /// with `args`.
-    #[n(26)]
-    Change {
-        #[n(0)]
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        #[n(1)]
-        title: String,
-        #[n(2)]
-        #[serde(default, skip_serializing_if = "is_default")]
-        mono: bool,
-        #[n(3)]
-        #[serde(default, skip_serializing_if = "is_default")]
-        named: bool,
-        #[n(4)]
-        #[serde(default, deserialize_with = "nodes")]
-        trailing: Vec<Node>,
-        #[n(5)]
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        to: Option<Link>,
-        #[n(6)]
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        action: Option<String>,
-        #[cbor(n(7), with = "heiko_ai::cbor_json")]
-        #[serde(default, skip_serializing_if = "Value::is_null")]
-        args: Value,
-    },
-    /// A rule of the constitution (`.crule`): its `name` in a tag, what
-    /// it says, the line of what it `checks`, the last thing it caught
-    /// (`example`), its thresholds as `marks` on a calm row of `total`
-    /// bars with `labels` under them, its `state` with `count` (a rule
-    /// that is clear is [`State::Met`] with no count), and the
-    /// `actions` on it.
-    #[n(27)]
-    RuleRow {
-        #[n(0)]
-        name: String,
-        #[n(1)]
-        text: String,
-        #[n(2)]
-        #[serde(default)]
-        checks: String,
-        #[n(3)]
-        #[serde(default)]
-        example: Option<String>,
-        #[n(4)]
-        #[serde(default = "default_bars")]
-        total: u32,
-        #[n(5)]
-        #[serde(default)]
-        marks: Vec<u32>,
-        #[n(6)]
-        #[serde(default)]
-        labels: Vec<BarLabel>,
-        #[n(7)]
-        #[serde(default = "met")]
-        state: State,
-        #[n(8)]
-        #[serde(default)]
-        count: Option<u32>,
-        #[n(9)]
-        #[serde(default, deserialize_with = "nodes")]
-        actions: Vec<Node>,
-    },
-    /// A server (`.srv`): its `state`'s icon, its name and command, the
-    /// `actions` on it at the right, and under them `children`: its
-    /// tools, its entry, its error.
-    #[n(28)]
-    Server {
-        #[n(0)]
-        state: State,
-        #[n(1)]
-        name: String,
-        #[n(2)]
-        #[serde(default)]
-        command: String,
-        #[n(3)]
-        #[serde(default, deserialize_with = "nodes")]
-        actions: Vec<Node>,
-        #[n(4)]
-        #[serde(default, deserialize_with = "nodes")]
-        children: Vec<Node>,
-    },
-    /// A tool's name in an outline (`.tool`).
-    #[n(29)]
-    Tool {
-        #[n(0)]
-        name: String,
-    },
-    /// A note of memory (`.note`): its title, its kind in a `pill`, how
-    /// many notes link it and how old it is as two numbers, and its
-    /// first line. A click opens `to`, or carries out `action`, the
-    /// plugin's own, with `args`.
-    #[n(30)]
-    Note {
-        #[n(0)]
-        title: String,
-        #[n(1)]
-        #[serde(default)]
-        pill: Option<String>,
-        #[n(2)]
-        #[serde(default)]
-        links: Option<String>,
-        #[n(3)]
-        #[serde(default)]
-        age: Option<String>,
-        #[n(4)]
-        #[serde(default)]
-        text: String,
-        #[n(5)]
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        to: Option<Link>,
-        #[n(6)]
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        action: Option<String>,
-        #[cbor(n(7), with = "heiko_ai::cbor_json")]
-        #[serde(default, skip_serializing_if = "Value::is_null")]
-        args: Value,
-    },
-    /// A setting (`.set`): what it decides, and its control at the
-    /// right: [`Node::Segments`], a [`Node::Switch`], an input.
-    #[n(31)]
-    Setting {
-        #[n(0)]
-        label: String,
-        #[n(1)]
-        #[serde(default, deserialize_with = "nodes")]
-        children: Vec<Node>,
-    },
-    /// A switch showing `on`, with its label and small print before it.
-    /// A click carries out `action`, the plugin's own.
-    #[n(32)]
-    Switch {
-        #[n(0)]
-        label: String,
-        #[n(1)]
-        #[serde(default)]
-        detail: Option<String>,
-        #[n(2)]
-        on: bool,
-        #[n(3)]
-        action: String,
-        #[cbor(n(4), with = "heiko_ai::cbor_json")]
-        #[serde(default)]
-        args: Value,
-    },
-    /// A heading that opens and closes the pieces under it. Whether it
-    /// is open is the interface's state, under the plugin's `id`; until
-    /// the person clicks, `open` says. A `small` one is a line inside a
-    /// card: its title in quiet print, over a hairline once open, with
-    /// the pieces of `lead` before the title.
-    #[n(33)]
-    Section {
-        #[n(0)]
-        id: String,
-        #[n(1)]
-        title: String,
-        #[n(2)]
-        #[serde(default)]
-        open: bool,
-        #[n(3)]
-        #[serde(default)]
-        small: bool,
-        #[n(4)]
-        #[serde(default, deserialize_with = "nodes")]
-        lead: Vec<Node>,
-        #[n(5)]
-        #[serde(default, deserialize_with = "nodes")]
-        children: Vec<Node>,
-    },
-    /// A text input whose draft is the interface's state, under the
-    /// plugin's `id`. Enter carries out `submit`, when given, with
-    /// `{ "text": draft }`, and clears the draft.
-    #[n(34)]
-    Input {
-        #[n(0)]
-        id: String,
-        #[n(1)]
-        #[serde(default)]
-        placeholder: Option<String>,
-        #[n(2)]
-        #[serde(default)]
-        multiline: bool,
-        #[n(3)]
-        #[serde(default)]
-        submit: Option<String>,
-        /// Whether Enter keeps the draft: a value to keep, not a message
-        /// to send.
-        #[n(4)]
-        #[serde(default)]
-        keep: bool,
-        /// A secret: drawn as dots, and its draft stays in the window that
-        /// edits it, never in the state the interfaces share; only Enter
-        /// gives it to the plugin.
-        #[n(5)]
-        #[serde(default)]
-        secret: bool,
-        /// Keep the visible draft in this window, outside shared UI state.
-        #[n(6)]
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        local: bool,
-        /// Raised to give it the keys: each new number moves them here
-        /// once, so drawing again never takes them back.
-        #[n(7)]
-        #[serde(default)]
-        focus: Option<u64>,
-    },
-    /// The field a list is searched with (`.search`): an input as
-    /// [`Node::Input`] is, 320 px wide. Its draft is kept under `id`;
-    /// Enter carries out `submit`, when given, with `{ "text": draft }`
-    /// and keeps the draft.
-    #[n(35)]
-    Search {
-        #[n(0)]
-        id: String,
-        #[n(1)]
-        #[serde(default)]
-        placeholder: Option<String>,
-        #[n(2)]
-        #[serde(default)]
-        submit: Option<String>,
-        #[n(3)]
-        #[serde(default)]
-        focus: Option<u64>,
-    },
-    /// An area that takes the keys (ADR 0045): while it has them, each of
-    /// its `keys` (`up`, `enter`, `n`, ...) carries out `action` with
-    /// `{ "key": k, "field": false }`; in a field inside it, `through`
-    /// keys still come to it with `"field": true`. A click outside its
-    /// fields gives it the keys, and a new `focus` number does too.
-    #[n(36)]
-    Keys {
-        #[n(0)]
-        id: String,
-        #[n(1)]
-        #[serde(default)]
-        keys: Vec<String>,
-        #[n(2)]
-        #[serde(default)]
-        through: Vec<String>,
-        #[n(3)]
-        action: String,
-        #[n(4)]
-        #[serde(default)]
-        focus: Option<u64>,
-        #[n(5)]
-        #[serde(default, deserialize_with = "nodes")]
-        children: Vec<Node>,
-    },
-    /// A panel over the page, for a choice or a form that stops the rest
-    /// until it is done. The tree holds it only while it is open; a
-    /// click outside it carries out `dismiss`, the plugin's own action.
-    #[n(37)]
-    Modal {
-        #[n(0)]
-        title: String,
-        #[n(1)]
-        #[serde(default, deserialize_with = "nodes")]
-        children: Vec<Node>,
-        #[n(2)]
-        #[serde(default)]
-        dismiss: Option<String>,
-    },
-    /// A picture the interface fetches and keeps (ADR 0045): `key` names
-    /// it, such as its blob's digest; `fetch` is the plugin's own action
-    /// that asks its host half for it, answered with `{ "data": base64 }`
-    /// or `{ "error": why }`; `mime` is its type. It fits `height` rems,
-    /// keeping its shape.
-    #[n(38)]
-    Image {
-        #[n(0)]
-        key: String,
-        #[n(1)]
-        mime: String,
-        #[cbor(n(2), with = "heiko_ai::cbor_json")]
-        fetch: Value,
-        #[n(3)]
-        #[serde(default, deserialize_with = "finite_size")]
-        height: Option<f32>,
-    },
-    /// `text` as a QR code `size` pixels wide, for a phone's camera: a
-    /// pairing code.
-    #[n(39)]
-    Qr {
-        #[n(0)]
-        text: String,
-        #[n(1)]
-        #[serde(deserialize_with = "finite")]
-        size: f32,
-    },
-    /// A tree the interface fetches and keeps (ADR 0045), as a picture:
-    /// `key` names it, and changes when what it shows does; `fetch` is the
-    /// plugin's own action that asks its host half for it, answered with
-    /// `{ "tree": node }` or `{ "error": why }`. Its actions are the
-    /// plugin's, as the rest of the tree's.
-    #[n(40)]
-    Fetched {
-        #[n(0)]
-        key: String,
-        #[cbor(n(1), with = "heiko_ai::cbor_json")]
-        fetch: Value,
-    },
-    /// A unified diff, each line after its number in its version of the
-    /// file, colored as `path`'s language when known.
-    #[n(41)]
-    Diff {
-        #[n(0)]
-        text: String,
-        #[n(1)]
-        #[serde(default)]
-        path: Option<String>,
-    },
-    /// One line of code, the `spans` of it marked (`.hit mark`): a line
-    /// a search found, and where. A span is the first and last byte it
-    /// covers, counted from 1.
-    #[n(42)]
-    Marked {
-        #[n(0)]
-        text: String,
-        #[n(1)]
-        #[serde(default)]
-        spans: Vec<(u32, u32)>,
-    },
-    /// What a program drew on a terminal of `cols` by `rows`, as the bytes
-    /// it wrote (or a replay of them); `live` while it is still writing.
-    /// The interface keeps its screen under the plugin's `id`, with its
-    /// scrollback and selection.
-    #[n(43)]
-    Terminal {
-        #[n(0)]
-        id: String,
-        #[n(1)]
-        #[serde(default)]
-        text: String,
-        #[n(2)]
-        #[serde(default = "default_cols")]
-        cols: u16,
-        #[n(3)]
-        #[serde(default = "default_rows")]
-        rows: u16,
-        #[n(4)]
-        #[serde(default)]
-        live: bool,
-        /// Whether it folds to a few rows, with a button that shows them
-        /// all; the interface keeps which.
-        #[n(5)]
-        #[serde(default)]
-        fold: bool,
-    },
-    /// The time since `since`, counting while `until` is not given, in
-    /// milliseconds since 1970: the state says when, the interface counts.
-    #[n(44)]
-    Ticker {
-        #[n(0)]
-        id: String,
-        #[n(1)]
-        since: i64,
-        #[n(2)]
-        #[serde(default)]
-        until: Option<i64>,
-    },
-    /// The time left until `at`, in milliseconds since 1970: `in 5m`,
-    /// then `now`. The state says when, the interface counts down.
-    #[n(45)]
-    Due {
-        #[n(0)]
-        id: String,
-        #[n(1)]
-        at: i64,
-    },
-    /// How long ago `at` was, in milliseconds since 1970: `now`, then
-    /// `4m ago`. The state says when, the interface counts.
-    #[n(46)]
-    Ago {
-        #[n(0)]
-        id: String,
-        #[n(1)]
-        at: i64,
-    },
-    /// Room that pushes what follows in a row to its end.
-    #[n(47)]
-    Spacer,
-    /// A small map: nodes at fractions of a box `height` rems tall,
-    /// joined by `edges` of node ids.
-    #[n(48)]
-    Graph {
-        #[n(0)]
-        #[serde(default = "default_graph_height", deserialize_with = "finite")]
-        height: f32,
-        #[n(1)]
-        #[serde(default)]
-        nodes: Vec<GraphNode>,
-        #[n(2)]
-        #[serde(default)]
-        edges: Vec<(String, String)>,
-    },
-    /// Columns of cards (`.kan`). Dragging a card to another column
-    /// carries out `action` with `{ card, from, to }`, the card's id and
-    /// the two columns': what the move stands for is the plugin's to do.
-    /// Too narrow for its columns, as on a phone, it shows one at a
-    /// time, as tabs.
-    #[n(49)]
-    Board {
-        #[n(0)]
-        action: String,
-        #[n(1)]
-        #[serde(default)]
-        columns: Vec<BoardColumn>,
-    },
-    /// Tabs (`.tabx`), one shown at a time. Which is chosen is the
-    /// interface's state, under the plugin's `id`; until the person
-    /// picks, the first. Pieces `before` them share their row, the
-    /// tabs then at its right: the search of a list its tabs filter.
-    #[n(50)]
-    Tabs {
-        #[n(0)]
-        id: String,
-        #[n(1)]
-        #[serde(default)]
-        tabs: Vec<Tab>,
-        #[n(2)]
-        #[serde(
-            default,
-            deserialize_with = "nodes",
-            skip_serializing_if = "Vec::is_empty"
-        )]
-        before: Vec<Node>,
-    },
-    /// What shows where there is nothing yet.
-    #[n(51)]
-    Empty {
-        #[n(0)]
-        text: String,
-    },
-    /// A button (`.btn`) that asks the plugin to carry out `action`
-    /// with `args`. With no label and an icon, a small square around
-    /// the icon (`.ib`). A `wide` one takes the whole width.
-    #[n(52)]
-    Button {
-        #[n(0)]
-        label: String,
-        #[n(1)]
-        action: String,
-        #[cbor(n(2), with = "heiko_ai::cbor_json")]
-        #[serde(default)]
-        args: Value,
-        #[n(3)]
-        #[serde(default)]
-        kind: Kind,
-        #[n(4)]
-        #[serde(default)]
-        icon: Option<String>,
-        #[n(5)]
-        #[serde(default, skip_serializing_if = "is_default")]
-        size: ButtonSize,
-        #[n(6)]
-        #[serde(default, skip_serializing_if = "is_default")]
-        wide: bool,
-    },
-    /// A choice (`.seg`): its `choices` side by side in one outline,
-    /// the one whose value is `picked` on the raised fill. A click
-    /// carries out `action`, the plugin's own, with `args` and the
-    /// choice's `value`.
-    #[n(53)]
-    Segments {
-        #[n(0)]
-        #[serde(default)]
-        choices: Vec<Segment>,
-        #[cbor(n(1), with = "heiko_ai::cbor_json")]
-        #[serde(default)]
-        picked: Value,
-        #[n(2)]
-        action: String,
-        #[cbor(n(3), with = "heiko_ai::cbor_json")]
-        #[serde(default)]
-        args: Value,
-    },
-    /// Text that opens a page.
-    #[n(54)]
-    Link {
-        #[n(0)]
-        label: String,
-        #[n(1)]
-        to: Link,
-    },
-    /// Pieces bound to a key of the plugin's settings, drawn on a
-    /// settings page only; kept as they came, for the page that binds
-    /// them.
-    #[n(55)]
-    Toggle {
-        #[cbor(n(0), with = "heiko_ai::cbor_json::map")]
-        #[serde(flatten)]
-        rest: Map<String, Value>,
-    },
-    #[n(56)]
-    Choice {
-        #[cbor(n(0), with = "heiko_ai::cbor_json::map")]
-        #[serde(flatten)]
-        rest: Map<String, Value>,
-    },
-    #[n(57)]
-    Field {
-        #[cbor(n(0), with = "heiko_ai::cbor_json::map")]
-        #[serde(flatten)]
-        rest: Map<String, Value>,
-    },
-    /// A measure (`.bars`): `total` bars (20 when not given), the first
-    /// `lit` of them lit, those at the indexes in `marks` (from 0) in
-    /// the text's color, as thresholds on the row. `labels` are small
-    /// print under it (`.cols`), each from the bar at its index.
-    #[n(58)]
-    Bars {
-        #[n(0)]
-        #[serde(default)]
-        lit: u32,
-        #[n(1)]
-        #[serde(default = "default_bars")]
-        total: u32,
-        #[n(2)]
-        #[serde(default, skip_serializing_if = "is_default")]
-        look: BarsLook,
-        #[n(3)]
-        #[serde(default)]
-        marks: Vec<u32>,
-        #[n(4)]
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        labels: Vec<BarLabel>,
-    },
-    /// A call made inside another (ADR 0060), as a row of the feed
-    /// (`.ev`): its icon, its tool in the tool color, what it is
-    /// about, and what came back.
-    #[n(59)]
-    Step {
-        #[n(0)]
-        tool: String,
-        #[n(1)]
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        kind: Option<theme::ToolKind>,
-        #[n(2)]
-        #[serde(default)]
-        subject: String,
-        #[n(3)]
-        #[serde(default)]
-        receipt: String,
-        #[n(4)]
-        #[serde(default)]
-        state: StepState,
-        /// One of the interface's line icons by name (`goal`), for a
-        /// step that is done: in place of its kind's.
-        #[n(5)]
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        icon: Option<String>,
-    },
-    /// A measured number set large (`.pv-top b`), in the code face.
-    #[n(60)]
-    Figure {
-        #[n(0)]
-        text: String,
-    },
-    /// A piece that did not read, and why.
-    #[n(61)]
-    #[serde(skip_deserializing)]
-    Invalid {
-        #[n(0)]
-        why: String,
-    },
-}
-
-fn met() -> State {
-    State::Met
-}
-
-/// A page's head, taken off its tree ([`Node::split_head`]): what the
-/// page is called, and what its bar holds at the right.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Head {
-    pub title: String,
-    pub meta: Vec<Node>,
-    pub actions: Vec<Node>,
-}
-
-/// A column of [`Node::Board`].
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct BoardColumn {
-    #[n(0)]
-    pub id: String,
-    #[n(1)]
-    pub title: String,
-    #[n(2)]
-    #[serde(default)]
-    pub cards: Vec<BoardCard>,
-}
-
-/// A card of a [`BoardColumn`]: its id, and what it shows.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct BoardCard {
-    #[n(0)]
-    pub id: String,
-    #[n(1)]
-    #[serde(default, deserialize_with = "nodes")]
-    pub children: Vec<Node>,
-}
-
-/// One tab of [`Node::Tabs`].
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct Tab {
-    #[n(0)]
-    pub label: String,
-    /// A count after its label (`.badge`), when given; `hot` is one
-    /// that needs the person.
-    #[n(1)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub badge: Option<String>,
-    #[n(2)]
-    #[serde(default, skip_serializing_if = "is_default")]
-    pub hot: bool,
-    #[n(3)]
-    #[serde(default, deserialize_with = "nodes")]
-    pub children: Vec<Node>,
-}
-
-/// The UI state key under which a section's `id` keeps whether it is
-/// open, and tabs' `id` the tab chosen.
+/// The UI state key under which a section's `id` keeps whether it is open.
 pub fn open_key(id: &str) -> String {
     format!("{id}.open")
 }
 
+/// The UI state key under which tabs' `id` keeps the chosen tab.
 pub fn tab_key(id: &str) -> String {
     format!("{id}.tab")
 }
-
-fn default_graph_height() -> f32 {
-    12.5
-}
-
-/// A node of [`Node::Graph`]: where it is, from 0 to 1 across and down,
-/// how it reads, and the page it opens.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct GraphNode {
-    #[n(0)]
-    pub id: String,
-    #[n(1)]
-    #[serde(default)]
-    pub label: Option<String>,
-    #[n(2)]
-    #[serde(deserialize_with = "finite")]
-    pub x: f32,
-    #[n(3)]
-    #[serde(deserialize_with = "finite")]
-    pub y: f32,
-    #[n(4)]
-    #[serde(default)]
-    pub tone: Tone,
-    /// The one the map is about: drawn larger, in the accent.
-    #[n(5)]
-    #[serde(default)]
-    pub focus: bool,
-    #[n(6)]
-    #[serde(default)]
-    pub to: Option<Link>,
-}
-
-fn default_cols() -> u16 {
-    80
-}
-
-fn default_rows() -> u16 {
-    24
-}
-
-/// What a terminal is drawn from: its key, what was written to it, its
-/// size, and whether more is coming.
-pub struct TerminalSpec {
-    pub key: String,
-    pub bytes: Vec<u8>,
-    pub cols: u16,
-    pub rows: u16,
-    pub live: bool,
-    /// How many rows it shows; all of them when `None`.
-    pub shown: Option<u16>,
-}
-
-/// What a ticker is drawn from: its key, and the time it counts from and,
-/// once it stops, to, in milliseconds since 1970.
-pub struct TickerSpec {
-    pub key: String,
-    pub count: heiko_ui_data::ticker::Count,
-}
-
-/// What an image is drawn from: its key, its type, the plugin's action
-/// that fetches it, and the height it fits.
-pub struct ImageSpec {
-    pub key: String,
-    pub mime: String,
-    pub fetch: Value,
-    pub height: Option<f32>,
-}
-
-/// How many rows a folded terminal shows.
-pub const FOLDED_ROWS: u16 = 12;
 
 /// The UI state key under which an input's `id` keeps its draft.
 pub fn draft_key(id: &str) -> String {
     format!("{id}.draft")
 }
 
-/// Children that read one by one, each failing alone.
-fn nodes<'de, D: Deserializer<'de>>(de: D) -> Result<Vec<Node>, D::Error> {
-    let values = Option::<Vec<Value>>::deserialize(de)?.unwrap_or_default();
-    Ok(values.iter().map(Node::read).collect())
+/// Extra behavior flags for a [`PlanNode::Input`] inside a plugin tree.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+pub struct InputMeta {
+    #[n(0)]
+    #[serde(default)]
+    pub multiline: bool,
+    #[n(1)]
+    #[serde(default)]
+    pub keep: bool,
+    #[n(2)]
+    #[serde(default)]
+    pub local: bool,
 }
 
-/// A size, which must be one an `f32` holds: a number past it would
-/// read as infinite, and write back as `null`.
-fn finite<'de, D: Deserializer<'de>>(de: D) -> Result<f32, D::Error> {
-    let size = f32::deserialize(de)?;
-    if size.is_finite() {
-        Ok(size)
-    } else {
-        Err(serde::de::Error::custom(format!(
-            "{size} is not a size an f32 holds"
-        )))
+/// What a bound control in a plugin tree triggers.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(tag = "act", rename_all = "snake_case")]
+pub enum Act {
+    /// The plugin's own action, with its arguments.
+    #[n(0)]
+    Plugin {
+        #[n(0)]
+        action: String,
+        #[cbor(n(1), with = "heiko_ai::cbor_json")]
+        args: Value,
+    },
+    /// Opens a page.
+    #[n(1)]
+    Navigate(#[n(0)] Link),
+    /// Sets a key of the plugin's UI state, or clears it when `None`.
+    #[n(2)]
+    Ui {
+        #[n(0)]
+        key: String,
+        #[cbor(n(1), with = "cbor_json_serde")]
+        value: Option<Value>,
+    },
+    /// Submits an input field's current text under `action` with `{ "text": ... }`.
+    #[n(3)]
+    Submit {
+        #[n(0)]
+        field: String,
+        #[n(1)]
+        action: String,
+        #[n(2)]
+        keep: bool,
+        #[n(3)]
+        secret: bool,
+        #[n(4)]
+        local: bool,
+    },
+}
+
+/// CBOR codec bridging serde-only types (such as [`PlanNode`]) over `minicbor`.
+mod cbor_json_serde {
+    use minicbor::{
+        Decoder,
+        Encoder,
+        decode::Error as DecodeError,
+        encode::{Error as EncodeError, Write},
+    };
+    use serde::{Serialize, de::DeserializeOwned};
+
+    pub fn encode<T: Serialize, C, W: Write>(
+        value: &T,
+        e: &mut Encoder<W>,
+        _ctx: &mut C,
+    ) -> Result<(), EncodeError<W::Error>> {
+        let bytes = serde_json::to_vec(value)
+            .map_err(|err| EncodeError::message(err.to_string()))?;
+        e.bytes(&bytes)?;
+        Ok(())
+    }
+
+    pub fn decode<'b, T: DeserializeOwned, C>(
+        d: &mut Decoder<'b>,
+        _ctx: &mut C,
+    ) -> Result<T, DecodeError> {
+        let bytes = d.bytes()?;
+        serde_json::from_slice(bytes)
+            .map_err(|err| DecodeError::message(err.to_string()))
     }
 }
 
-#[derive(Deserialize)]
-struct Finite(#[serde(deserialize_with = "finite")] f32);
+/// Serde codec for `BTreeMap<u64, Act>` that works inside internally-tagged
+/// enums (`#[serde(tag = "tree")]`), where serde's `Content` buffer stores map
+/// keys as strings.
+mod bindings_serde {
+    use std::collections::BTreeMap;
 
-fn finite_size<'de, D: Deserializer<'de>>(
-    de: D,
-) -> Result<Option<f32>, D::Error> {
-    Ok(Option::<Finite>::deserialize(de)?.map(|Finite(size)| size))
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::Act;
+
+    pub fn serialize<S: Serializer>(
+        map: &BTreeMap<u64, Act>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let string_map: BTreeMap<String, &Act> =
+            map.iter().map(|(k, v)| (k.to_string(), v)).collect();
+        string_map.serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<BTreeMap<u64, Act>, D::Error> {
+        let string_map = BTreeMap::<String, Act>::deserialize(deserializer)?;
+        let mut out = BTreeMap::new();
+        for (k, v) in string_map {
+            let id = k.parse::<u64>().map_err(serde::de::Error::custom)?;
+            out.insert(id, v);
+        }
+        Ok(out)
+    }
 }
 
-fn finite_sizes<'de, D: Deserializer<'de>>(
-    de: D,
-) -> Result<Vec<f32>, D::Error> {
-    Ok(Vec::<Finite>::deserialize(de)?
-        .into_iter()
-        .map(|Finite(size)| size)
-        .collect())
+/// A plugin UI tree: either a unified [`PlanNode`] tree with action bindings
+/// and input metadata, or an async [`Node::Fetched`] placeholder.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(tag = "tree", rename_all = "snake_case")]
+pub enum Node {
+    #[n(0)]
+    Plan {
+        #[cbor(n(0), with = "cbor_json_serde")]
+        root: PlanNode,
+        #[n(1)]
+        #[serde(
+            default,
+            skip_serializing_if = "BTreeMap::is_empty",
+            with = "bindings_serde"
+        )]
+        bindings: BTreeMap<u64, Act>,
+        #[n(2)]
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        inputs: BTreeMap<String, InputMeta>,
+    },
+    #[n(1)]
+    Fetched {
+        #[n(0)]
+        key: String,
+        #[cbor(n(1), with = "heiko_ai::cbor_json")]
+        fetch: Value,
+    },
 }
 
-fn table_rows<'de, D: Deserializer<'de>>(
-    de: D,
-) -> Result<Vec<Vec<Node>>, D::Error> {
-    let rows = Option::<Vec<Vec<Value>>>::deserialize(de)?.unwrap_or_default();
-    Ok(rows
-        .iter()
-        .map(|row| row.iter().map(Node::read).collect())
-        .collect())
+impl Default for Node {
+    fn default() -> Self {
+        Self::empty()
+    }
 }
 
 impl Node {
-    /// Reads a tree, never failing: what does not read becomes
-    /// [`Node::Invalid`] where it stands.
-    pub fn read(value: &Value) -> Self {
-        if let Some(text) = value.as_str() {
-            return Self::text(text);
-        }
-        // One that did not read before, sent on as it was written: it
-        // keeps why.
-        if value.get("piece").and_then(Value::as_str) == Some("invalid") {
-            return Self::Invalid {
-                why: value["why"].as_str().unwrap_or_default().to_owned(),
-            };
-        }
-        match Self::deserialize(value) {
-            Ok(node) => node,
-            Err(error) => Self::Invalid {
-                why: match value.get("piece").and_then(Value::as_str) {
-                    Some(piece) => format!("piece `{piece}`: {error}"),
-                    None => "a piece without `piece`".to_owned(),
-                },
-            },
+    /// An empty tree.
+    pub fn empty() -> Self {
+        Self::from_plan(PlanNode::Text {
+            key: None,
+            text: String::new(),
+        })
+    }
+
+    /// Wraps a pure [`PlanNode`] with no bindings or inputs.
+    pub fn from_plan(root: PlanNode) -> Self {
+        Self::Plan {
+            root,
+            bindings: BTreeMap::new(),
+            inputs: BTreeMap::new(),
         }
     }
 
-    /// The tree as JSON, the shape [`Node::read`] takes.
-    pub fn value(&self) -> Value {
-        serde_json::to_value(self).unwrap_or_default()
+    /// Returns `(root, bindings, inputs)` if this is a [`Node::Plan`].
+    #[allow(clippy::type_complexity)]
+    pub fn plan_parts(
+        &self,
+    ) -> Option<(&PlanNode, &BTreeMap<u64, Act>, &BTreeMap<String, InputMeta>)>
+    {
+        match self {
+            Self::Plan {
+                root,
+                bindings,
+                inputs,
+            } => Some((root, bindings, inputs)),
+            Self::Fetched { .. } => None,
+        }
     }
 
+    /// Plain body text.
     pub fn text(text: impl Into<String>) -> Self {
-        Self::Text { text: text.into() }
+        Self::from_plan(PlanNode::Text {
+            key: None,
+            text: text.into(),
+        })
     }
 
+    /// Monospace text.
     pub fn mono(text: impl Into<String>) -> Self {
-        Self::Mono { text: text.into() }
+        Self::from_plan(styled_text(
+            text.into(),
+            Some(TextHierarchy::Mono),
+            None,
+        ))
     }
 
-    pub fn num(text: impl Into<String>) -> Self {
-        Self::Num { text: text.into() }
+    /// Toned text, optionally monospace.
+    pub fn toned(text: impl Into<String>, tone: Tone, mono: bool) -> Self {
+        Self::from_plan(styled_text(
+            text.into(),
+            mono.then_some(TextHierarchy::Mono),
+            Some(tone.into()),
+        ))
     }
 
+    /// Heading text.
     pub fn heading(text: impl Into<String>) -> Self {
-        Self::Heading { text: text.into() }
+        Self::from_plan(styled_text(
+            text.into(),
+            Some(TextHierarchy::Heading),
+            None,
+        ))
     }
 
-    pub fn rich(text: impl Into<String>) -> Self {
-        Self::Rich { text: text.into() }
+    /// Markdown prose.
+    pub fn prose(markdown: impl Into<String>) -> Self {
+        Self::from_plan(PlanNode::Prose {
+            key: None,
+            markdown: markdown.into(),
+        })
     }
 
-    pub fn toned(text: impl Into<String>, tone: Tone) -> Self {
-        Self::Toned {
+    /// Code block.
+    pub fn code(lang: Option<String>, text: impl Into<String>) -> Self {
+        Self::from_plan(PlanNode::Code {
+            key: None,
+            lang,
             text: text.into(),
-            tone,
-            mono: false,
-        }
+        })
     }
 
-    pub fn toned_mono(text: impl Into<String>, tone: Tone) -> Self {
-        Self::Toned {
+    /// Horizontal rule.
+    pub fn rule() -> Self {
+        Self::from_plan(PlanNode::Rule { key: None })
+    }
+
+    /// Badge.
+    pub fn badge(text: impl Into<String>, hot: bool) -> Self {
+        Self::from_plan(PlanNode::Badge {
+            key: None,
             text: text.into(),
-            tone,
-            mono: true,
+            hot,
+        })
+    }
+
+    /// Vertical stack of children, rebasing binding refs and keys cleanly.
+    pub fn stack(children: impl IntoIterator<Item = Self>) -> Self {
+        let (nodes, bindings, inputs) = merge_children(children);
+        Self::Plan {
+            root: PlanNode::Stack {
+                key: None,
+                children: nodes,
+            },
+            bindings,
+            inputs,
         }
     }
 
-    pub fn quiet(text: impl Into<String>) -> Self {
-        Self::toned(text, Tone::Neutral)
-    }
-
-    pub fn quiet_mono(text: impl Into<String>) -> Self {
-        Self::toned_mono(text, Tone::Neutral)
-    }
-
-    pub fn status(state: State, label: impl Into<String>) -> Self {
-        Self::Status {
-            state,
-            count: None,
-            label: Some(label.into()),
+    /// Horizontal row of children, rebasing binding refs and keys cleanly.
+    pub fn row(children: impl IntoIterator<Item = Self>) -> Self {
+        let (nodes, bindings, inputs) = merge_children(children);
+        Self::Plan {
+            root: PlanNode::Row {
+                key: None,
+                children: nodes,
+            },
+            bindings,
+            inputs,
         }
     }
 
-    pub fn problem(text: impl Into<String>) -> Self {
-        Self::row([Self::status(State::Stopped, "Failed"), Self::text(text)])
-    }
-
-    /// `rows` with a [`Node::Rule`] between each two.
-    pub fn ruled(rows: impl IntoIterator<Item = Node>) -> Vec<Node> {
-        let mut ruled = Vec::new();
-        for (at, row) in rows.into_iter().enumerate() {
-            if at > 0 {
-                ruled.push(Self::Rule);
-            }
-            ruled.push(row);
+    /// Card container wrapping a vertical stack of children.
+    pub fn card(children: impl IntoIterator<Item = Self>) -> Self {
+        let (nodes, bindings, inputs) = merge_children(children);
+        Self::Plan {
+            root: PlanNode::Styled {
+                style: Style {
+                    surface: Some(Surface::Card),
+                    ..Default::default()
+                },
+                content: Box::new(PlanNode::Stack {
+                    key: None,
+                    children: nodes,
+                }),
+            },
+            bindings,
+            inputs,
         }
-        ruled
     }
 
+    /// Action button.
     pub fn button(
         label: impl Into<String>,
-        kind: Kind,
-        size: ButtonSize,
+        variant: ButtonVariant,
         action: impl Into<String>,
         args: Value,
     ) -> Self {
-        Self::Button {
-            label: label.into(),
-            action: action.into(),
-            args,
-            kind,
-            icon: None,
-            size,
-            wide: false,
+        let key = NodeKey("btn-1".into());
+        let binding = BindingRef(1);
+        let mut bindings = BTreeMap::new();
+        bindings.insert(
+            binding.0,
+            Act::Plugin {
+                action: action.into(),
+                args,
+            },
+        );
+        Self::Plan {
+            root: PlanNode::Styled {
+                style: Style {
+                    variant: Some(variant),
+                    ..Default::default()
+                },
+                content: Box::new(PlanNode::Button {
+                    key,
+                    label: label.into(),
+                    binding,
+                }),
+            },
+            bindings,
+            inputs: BTreeMap::new(),
         }
     }
 
-    pub fn ghost_button(
+    /// Switch button with optional detail caption.
+    pub fn switch(
         label: impl Into<String>,
-        size: ButtonSize,
+        detail: Option<String>,
+        on: bool,
         action: impl Into<String>,
         args: Value,
     ) -> Self {
-        Self::button(label, Kind::Ghost, size, action, args)
-    }
-
-    pub fn primary_button(
-        label: impl Into<String>,
-        size: ButtonSize,
-        action: impl Into<String>,
-        args: Value,
-    ) -> Self {
-        Self::button(label, Kind::Primary, size, action, args)
-    }
-
-    pub fn stack(children: impl IntoIterator<Item = Node>) -> Self {
-        Self::Stack {
-            children: children.into_iter().collect(),
-        }
-    }
-
-    pub fn row(children: impl IntoIterator<Item = Node>) -> Self {
-        Self::Row {
-            children: children.into_iter().collect(),
-        }
-    }
-
-    /// The tree with its head apart, when it starts with one: a
-    /// [`Node::Header`] that is the tree, or the first piece of the
-    /// stack that is. What draws a page puts the head in the page's
-    /// bar and the rest under it.
-    pub fn split_head(self) -> (Option<Head>, Node) {
-        let head = |title, meta, actions| {
-            Some(Head {
-                title,
-                meta,
-                actions,
-            })
+        let key = NodeKey("switch-1".into());
+        let binding = BindingRef(1);
+        let mut bindings = BTreeMap::new();
+        bindings.insert(
+            binding.0,
+            Act::Plugin {
+                action: action.into(),
+                args,
+            },
+        );
+        let switch = PlanNode::Styled {
+            style: Style {
+                variant: Some(ButtonVariant::Switch),
+                selected: Some(on),
+                ..Default::default()
+            },
+            content: Box::new(PlanNode::Button {
+                key,
+                label: label.into(),
+                binding,
+            }),
         };
-        match self {
-            Self::Header {
-                title,
-                meta,
-                actions,
-            } => (head(title, meta, actions), Self::stack([])),
-            Self::Stack { mut children }
-                if matches!(children.first(), Some(Self::Header { .. })) =>
-            {
-                let Self::Header {
-                    title,
-                    meta,
-                    actions,
-                } = children.remove(0)
-                else {
-                    unreachable!("the first piece is a header")
-                };
-                (head(title, meta, actions), Self::Stack { children })
-            }
-            other => (None, other),
+        let root = match detail.filter(|d| !d.is_empty()) {
+            Some(detail) => PlanNode::Stack {
+                key: None,
+                children: vec![
+                    switch,
+                    styled_text(detail, Some(TextHierarchy::Caption), None),
+                ],
+            },
+            None => switch,
+        };
+        Self::Plan {
+            root,
+            bindings,
+            inputs: BTreeMap::new(),
         }
     }
 
-    /// The piece with each piece it holds put through `f`: its
-    /// children, a header's meta and actions, a table's cells, a tab's
-    /// or a card's pieces. A piece that holds none is given back as it
-    /// is. Every walk of a tree goes through here, so a piece that
-    /// holds others is known in one place.
-    pub fn map_children(mut self, f: &mut dyn FnMut(Node) -> Node) -> Node {
-        fn each(nodes: &mut Vec<Node>, f: &mut dyn FnMut(Node) -> Node) {
-            *nodes = std::mem::take(nodes).into_iter().map(&mut *f).collect();
-        }
-        match &mut self {
-            Self::Stack { children }
-            | Self::Row { children }
-            | Self::Line { children }
-            | Self::Scroll { children, .. }
-            | Self::Card { children }
-            | Self::Setting { children, .. }
-            | Self::Keys { children, .. }
-            | Self::Modal { children, .. } => each(children, f),
-            Self::List { items } => each(items, f),
-            Self::Ask {
-                answers, children, ..
-            } => {
-                each(answers, f);
-                each(children, f);
-            }
-            Self::Header { meta, actions, .. } => {
-                each(meta, f);
-                each(actions, f);
-            }
-            Self::Change { trailing, .. } => each(trailing, f),
-            Self::RuleRow { actions, .. } => each(actions, f),
-            Self::Server {
-                actions, children, ..
-            } => {
-                each(actions, f);
-                each(children, f);
-            }
-            Self::Section { lead, children, .. } => {
-                each(lead, f);
-                each(children, f);
-            }
-            Self::Table { rows, .. } => {
-                for row in rows {
-                    each(row, f);
-                }
-            }
-            Self::Tabs { tabs, before, .. } => {
-                each(before, f);
-                for tab in tabs {
-                    each(&mut tab.children, f);
-                }
-            }
-            Self::Board { columns, .. } => {
-                for column in columns {
-                    for card in &mut column.cards {
-                        each(&mut card.children, f);
-                    }
-                }
-            }
-            _ => {}
-        }
-        self
-    }
-
-    /// The pieces this one holds, in the order they are drawn.
-    pub fn held(&self) -> Vec<&Node> {
-        match self {
-            Self::Stack { children }
-            | Self::Row { children }
-            | Self::Line { children }
-            | Self::Scroll { children, .. }
-            | Self::Card { children }
-            | Self::Setting { children, .. }
-            | Self::Keys { children, .. }
-            | Self::Modal { children, .. } => children.iter().collect(),
-            Self::List { items } => items.iter().collect(),
-            Self::Header { meta, actions, .. } => {
-                meta.iter().chain(actions).collect()
-            }
-            Self::Change { trailing, .. } => trailing.iter().collect(),
-            Self::Ask {
-                answers, children, ..
-            } => answers.iter().chain(children).collect(),
-            Self::RuleRow { actions, .. } => actions.iter().collect(),
-            Self::Server {
-                actions, children, ..
-            } => actions.iter().chain(children).collect(),
-            Self::Section { lead, children, .. } => {
-                lead.iter().chain(children).collect()
-            }
-            Self::Table { rows, .. } => rows.iter().flatten().collect(),
-            Self::Tabs { tabs, before, .. } => before
-                .iter()
-                .chain(tabs.iter().flat_map(|tab| &tab.children))
-                .collect(),
-            Self::Board { columns, .. } => columns
-                .iter()
-                .flat_map(|column| &column.cards)
-                .flat_map(|card| &card.children)
-                .collect(),
-            _ => Vec::new(),
+    /// Navigation link button.
+    pub fn link(label: impl Into<String>, to: Link) -> Self {
+        let key = NodeKey("link-1".into());
+        let binding = BindingRef(1);
+        let mut bindings = BTreeMap::new();
+        bindings.insert(binding.0, Act::Navigate(to));
+        Self::Plan {
+            root: PlanNode::Styled {
+                style: Style {
+                    variant: Some(ButtonVariant::Ghost),
+                    ..Default::default()
+                },
+                content: Box::new(PlanNode::Button {
+                    key,
+                    label: label.into(),
+                    binding,
+                }),
+            },
+            bindings,
+            inputs: BTreeMap::new(),
         }
     }
 
-    /// Whether it is one of the pieces a settings page binds.
-    pub fn is_setting(&self) -> bool {
-        matches!(
-            self,
-            Self::Toggle { .. } | Self::Choice { .. } | Self::Field { .. }
-        )
+    /// Text input field.
+    #[allow(clippy::too_many_arguments)]
+    pub fn input(
+        id: impl Into<String>,
+        placeholder: Option<String>,
+        multiline: bool,
+        submit: Option<String>,
+        keep: bool,
+        secret: bool,
+        local: bool,
+    ) -> Self {
+        let field = id.into();
+        let key = NodeKey(format!("input-{field}"));
+        let mut bindings = BTreeMap::new();
+        let submit_ref = submit.map(|action| {
+            let b = BindingRef(1);
+            bindings.insert(
+                b.0,
+                Act::Submit {
+                    field: field.clone(),
+                    action,
+                    keep,
+                    secret,
+                    local,
+                },
+            );
+            b
+        });
+        let mut inputs = BTreeMap::new();
+        inputs.insert(
+            field.clone(),
+            InputMeta {
+                multiline,
+                keep,
+                local,
+            },
+        );
+        Self::Plan {
+            root: PlanNode::Input {
+                key,
+                label: placeholder.clone().unwrap_or_else(|| field.clone()),
+                field,
+                secret,
+                placeholder,
+                submit: submit_ref,
+            },
+            bindings,
+            inputs,
+        }
+    }
+
+    /// Serializes this tree to JSON.
+    pub fn value(&self) -> Value {
+        serde_json::to_value(self).unwrap_or(Value::Null)
+    }
+
+    /// Decodes a serialized [`Node`] or lowers a raw JSON piece into a [`Node`].
+    pub fn read(value: &Value) -> Self {
+        if value.get("tree").is_some()
+            && let Ok(node) = serde_json::from_value::<Self>(value.clone())
+        {
+            return node;
+        }
+        Self::lower(value, &LowerOptions::default())
+    }
+
+    /// Lowers a raw JSON piece (as emitted by Luau `heiko.ui`) with options.
+    pub fn lower(value: &Value, opts: &LowerOptions<'_>) -> Self {
+        if let Some(obj) = value.as_object()
+            && obj.get("piece").and_then(Value::as_str) == Some("fetched")
+        {
+            return Self::Fetched {
+                key: str_field(obj, "key"),
+                fetch: obj.get("fetch").cloned().unwrap_or(Value::Null),
+            };
+        }
+        let mut lowerer = PieceLowerer::new(opts);
+        let root = lowerer.lower(value, 0);
+        Self::Plan {
+            root,
+            bindings: lowerer.bindings,
+            inputs: lowerer.inputs,
+        }
     }
 }
 
-/// What a click in a tree asks for.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Act {
-    /// The plugin's own action, with its arguments.
-    Plugin { action: String, args: Value },
-    /// Opens a page.
-    Navigate(Link),
-    /// Sets a key of the plugin's UI state, or forgets it: a section
-    /// opened, a tab chosen (ADR 0045).
-    Ui { key: String, value: Option<Value> },
+/// Configuration for lowering Luau JSON UI pieces into [`Node::Plan`].
+#[derive(Default)]
+pub struct LowerOptions<'a> {
+    /// Plugin name for qualifying action names and input/control ids.
+    pub plugin: Option<&'a str>,
+    /// Prefix for qualified plugin actions (e.g. `"luau/"`, `"luau-app/"`, `"luau-project/"`).
+    pub action_prefix: Option<&'a str>,
+    /// Compact layout mode (collapses horizontal rows into vertical stacks).
+    pub compact: bool,
+    /// Optional link rewriter for plugin-local navigation links.
+    pub map_link: Option<&'a dyn Fn(Link) -> Link>,
+    /// Special `heiko.submit` action name rewritten to `<prefix><plugin>/heiko.submit/<id>`.
+    pub submit_action: Option<&'a str>,
+}
+
+struct PieceLowerer<'a> {
+    opts: &'a LowerOptions<'a>,
+    next_id: u64,
+    bindings: BTreeMap<u64, Act>,
+    inputs: BTreeMap<String, InputMeta>,
+}
+
+impl<'a> PieceLowerer<'a> {
+    fn new(opts: &'a LowerOptions<'a>) -> Self {
+        Self {
+            opts,
+            next_id: 1,
+            bindings: BTreeMap::new(),
+            inputs: BTreeMap::new(),
+        }
+    }
+
+    fn alloc_key(&mut self, prefix: &str) -> NodeKey {
+        let id = self.next_id;
+        self.next_id += 1;
+        NodeKey(format!("{prefix}-{id}"))
+    }
+
+    fn bind(&mut self, act: Act) -> BindingRef {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.bindings.insert(id, act);
+        BindingRef(id)
+    }
+
+    fn own_id(&self, id: &str) -> String {
+        match self.opts.plugin {
+            Some(plugin) if !id.starts_with(&format!("{plugin}/")) => {
+                format!("{plugin}/{id}")
+            }
+            _ => id.to_owned(),
+        }
+    }
+
+    fn qualify_action(&self, action: &str) -> String {
+        if action.starts_with("luau/")
+            || action.starts_with("luau-page/")
+            || action.starts_with("luau-project/")
+            || action.starts_with("luau-app/")
+        {
+            return action.to_owned();
+        }
+        match (self.opts.action_prefix, self.opts.plugin) {
+            (Some(prefix), Some(plugin)) => {
+                format!("{prefix}{plugin}/{action}")
+            }
+            _ => action.to_owned(),
+        }
+    }
+
+    fn qualify_link(&self, to: &Value) -> Link {
+        let link =
+            serde_json::from_value::<Link>(to.clone()).unwrap_or_else(|_| {
+                Link::page(to.as_str().unwrap_or_default().to_owned())
+            });
+        match self.opts.map_link {
+            Some(map) => map(link),
+            None => link,
+        }
+    }
+
+    fn lower_list(&mut self, value: &Value, depth: usize) -> Vec<PlanNode> {
+        value
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .take(MAX_CHILDREN)
+                    .map(|item| self.lower(item, depth))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn lower(&mut self, value: &Value, depth: usize) -> PlanNode {
+        if depth > MAX_DEPTH {
+            return text_node(String::new());
+        }
+        let Some(obj) = value.as_object() else {
+            return match value {
+                Value::String(s) => text_node(s.clone()),
+                _ => text_node(String::new()),
+            };
+        };
+        let piece =
+            obj.get("piece").and_then(Value::as_str).unwrap_or_default();
+        let next = depth + 1;
+        match piece {
+            "stack" | "scroll" | "modal" => {
+                let mut children = Vec::new();
+                if piece == "modal" {
+                    let title = str_field(obj, "title");
+                    if !title.is_empty() {
+                        children.push(styled_text(
+                            title,
+                            Some(TextHierarchy::Heading),
+                            None,
+                        ));
+                    }
+                }
+                children.extend(self.lower_list(
+                    obj.get("children").unwrap_or(&Value::Null),
+                    next,
+                ));
+                if piece == "modal"
+                    && let Some(dismiss) =
+                        obj.get("dismiss").and_then(Value::as_str)
+                {
+                    let key = self.alloc_key("dismiss");
+                    let binding = self.bind(Act::Plugin {
+                        action: self.qualify_action(dismiss),
+                        args: Value::Null,
+                    });
+                    children.push(PlanNode::Styled {
+                        style: Style {
+                            variant: Some(ButtonVariant::Ghost),
+                            ..Default::default()
+                        },
+                        content: Box::new(PlanNode::Button {
+                            key,
+                            label: "Close".into(),
+                            binding,
+                        }),
+                    });
+                }
+                PlanNode::Stack {
+                    key: None,
+                    children,
+                }
+            }
+            "list" => PlanNode::Stack {
+                key: None,
+                children: self
+                    .lower_list(obj.get("items").unwrap_or(&Value::Null), next),
+            },
+            "card" => PlanNode::Styled {
+                style: Style {
+                    surface: Some(Surface::Card),
+                    ..Default::default()
+                },
+                content: Box::new(PlanNode::Stack {
+                    key: None,
+                    children: self.lower_list(
+                        obj.get("children").unwrap_or(&Value::Null),
+                        next,
+                    ),
+                }),
+            },
+            "ask" => {
+                let mut children = Vec::new();
+                let text = str_field(obj, "text");
+                if !text.is_empty() {
+                    children.push(text_node(text));
+                }
+                let answers = self.lower_list(
+                    obj.get("answers").unwrap_or(&Value::Null),
+                    next,
+                );
+                if !answers.is_empty() {
+                    children.push(PlanNode::Stack {
+                        key: None,
+                        children: answers,
+                    });
+                }
+                children.extend(self.lower_list(
+                    obj.get("children").unwrap_or(&Value::Null),
+                    next,
+                ));
+                PlanNode::Styled {
+                    style: Style {
+                        surface: Some(Surface::Card),
+                        ..Default::default()
+                    },
+                    content: Box::new(PlanNode::Stack {
+                        key: None,
+                        children,
+                    }),
+                }
+            }
+            "keys" => PlanNode::Stack {
+                key: None,
+                children: self.lower_list(
+                    obj.get("children").unwrap_or(&Value::Null),
+                    next,
+                ),
+            },
+            "row" | "line" => {
+                let children = self.lower_list(
+                    obj.get("children").unwrap_or(&Value::Null),
+                    next,
+                );
+                if self.opts.compact {
+                    PlanNode::Stack {
+                        key: None,
+                        children,
+                    }
+                } else {
+                    PlanNode::Row {
+                        key: None,
+                        children,
+                    }
+                }
+            }
+            "text" | "rich" | "say" | "empty" | "marked" => {
+                text_node(str_field(obj, "text"))
+            }
+            "mono" | "num" => styled_text(
+                str_field(obj, "text"),
+                Some(TextHierarchy::Mono),
+                None,
+            ),
+            "heading" => styled_text(
+                str_field(obj, "text"),
+                Some(TextHierarchy::Heading),
+                None,
+            ),
+            "title" => {
+                let mut children = vec![styled_text(
+                    str_field(obj, "text"),
+                    Some(TextHierarchy::Title),
+                    None,
+                )];
+                if let Some(sub) = obj
+                    .get("sub")
+                    .or_else(|| obj.get("subtitle"))
+                    .and_then(Value::as_str)
+                    && !sub.is_empty()
+                {
+                    children.push(styled_text(
+                        sub.to_owned(),
+                        Some(TextHierarchy::Caption),
+                        None,
+                    ));
+                }
+                PlanNode::Stack {
+                    key: None,
+                    children,
+                }
+            }
+            "toned" => styled_text(
+                str_field(obj, "text"),
+                obj.get("mono")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                    .then_some(TextHierarchy::Mono),
+                parse_tone(obj.get("tone").and_then(Value::as_str)),
+            ),
+            "figure" => styled_text(
+                str_field(obj, "text"),
+                Some(TextHierarchy::Heading),
+                None,
+            ),
+            "pill" | "badge" => PlanNode::Badge {
+                key: None,
+                text: str_field(obj, "text"),
+                hot: obj.get("hot").and_then(Value::as_bool).unwrap_or(false),
+            },
+            "markdown" | "prose" => PlanNode::Prose {
+                key: None,
+                markdown: obj
+                    .get("markdown")
+                    .or_else(|| obj.get("text"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            },
+            "code" | "diff" => PlanNode::Code {
+                key: None,
+                lang: obj
+                    .get("lang")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                text: str_field(obj, "text"),
+            },
+            "rule" => PlanNode::Rule { key: None },
+            "button" => {
+                let raw_label = str_field(obj, "label");
+                let label = if raw_label.trim().is_empty() {
+                    "Action".to_owned()
+                } else {
+                    raw_label
+                };
+                let action = obj
+                    .get("action")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let args = obj.get("args").cloned().unwrap_or(json!({}));
+                let key = self.alloc_key("btn");
+                let binding = self.bind(Act::Plugin {
+                    action: self.qualify_action(action),
+                    args,
+                });
+                let variant = match obj.get("kind").and_then(Value::as_str) {
+                    Some("primary") => Some(ButtonVariant::Primary),
+                    Some("danger") => Some(ButtonVariant::Danger),
+                    Some("plain" | "ghost") => Some(ButtonVariant::Ghost),
+                    _ => Some(ButtonVariant::Secondary),
+                };
+                let disabled = obj.get("disabled").and_then(Value::as_bool);
+                PlanNode::Styled {
+                    style: Style {
+                        variant,
+                        disabled,
+                        ..Default::default()
+                    },
+                    content: Box::new(PlanNode::Button {
+                        key,
+                        label,
+                        binding,
+                    }),
+                }
+            }
+            "link" => {
+                let label = str_field(obj, "label");
+                let to = obj.get("to").unwrap_or(&Value::Null);
+                let link = self.qualify_link(to);
+                let key = self.alloc_key("link");
+                let binding = self.bind(Act::Navigate(link));
+                PlanNode::Styled {
+                    style: Style {
+                        variant: Some(ButtonVariant::Ghost),
+                        ..Default::default()
+                    },
+                    content: Box::new(PlanNode::Button {
+                        key,
+                        label,
+                        binding,
+                    }),
+                }
+            }
+            "toggle" => {
+                let label = obj
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Toggle")
+                    .to_owned();
+                let ui_key = str_field(obj, "key");
+                let key = self.alloc_key("toggle");
+                let binding = self.bind(Act::Ui {
+                    key: ui_key,
+                    value: Some(json!(true)),
+                });
+                PlanNode::Button {
+                    key,
+                    label,
+                    binding,
+                }
+            }
+            "switch" => {
+                let label = str_field(obj, "label");
+                let action = str_field(obj, "action");
+                let args = obj.get("args").cloned().unwrap_or(json!({}));
+                let on =
+                    obj.get("on").and_then(Value::as_bool).unwrap_or(false);
+                let key = self.alloc_key("switch");
+                let binding = self.bind(Act::Plugin {
+                    action: self.qualify_action(&action),
+                    args,
+                });
+                let switch = PlanNode::Styled {
+                    style: Style {
+                        variant: Some(ButtonVariant::Switch),
+                        selected: Some(on),
+                        ..Default::default()
+                    },
+                    content: Box::new(PlanNode::Button {
+                        key,
+                        label,
+                        binding,
+                    }),
+                };
+                if let Some(detail) = obj
+                    .get("detail")
+                    .and_then(Value::as_str)
+                    .filter(|d| !d.is_empty())
+                {
+                    PlanNode::Stack {
+                        key: None,
+                        children: vec![
+                            switch,
+                            styled_text(
+                                detail.to_owned(),
+                                Some(TextHierarchy::Caption),
+                                None,
+                            ),
+                        ],
+                    }
+                } else {
+                    switch
+                }
+            }
+            "segments" => {
+                let action = str_field(obj, "action");
+                let args = obj.get("args").cloned().unwrap_or(json!({}));
+                let picked = obj.get("picked");
+                let choices = obj
+                    .get("choices")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let children = choices
+                    .into_iter()
+                    .map(|choice| {
+                        let label = choice
+                            .get("label")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned();
+                        let val =
+                            choice.get("value").cloned().unwrap_or(Value::Null);
+                        let is_selected = picked.is_some_and(|p| p == &val);
+                        let mut call_args = args.clone();
+                        if let Some(map) = call_args.as_object_mut() {
+                            map.insert("value".into(), val);
+                        }
+                        let key = self.alloc_key("seg");
+                        let binding = self.bind(Act::Plugin {
+                            action: self.qualify_action(&action),
+                            args: call_args,
+                        });
+                        PlanNode::Styled {
+                            style: Style {
+                                variant: Some(ButtonVariant::Segment),
+                                selected: is_selected.then_some(true),
+                                ..Default::default()
+                            },
+                            content: Box::new(PlanNode::Button {
+                                key,
+                                label,
+                                binding,
+                            }),
+                        }
+                    })
+                    .collect();
+                PlanNode::Row {
+                    key: None,
+                    children,
+                }
+            }
+            "section" => {
+                let mut children = Vec::new();
+                let title = str_field(obj, "title");
+                if !title.is_empty() {
+                    children.push(styled_text(
+                        title,
+                        Some(TextHierarchy::Heading),
+                        None,
+                    ));
+                }
+                if let Some(lead) = obj.get("lead") {
+                    children.extend(self.lower_list(lead, next));
+                }
+                if let Some(body) = obj.get("children") {
+                    children.extend(self.lower_list(body, next));
+                }
+                PlanNode::Stack {
+                    key: None,
+                    children,
+                }
+            }
+            "setting" | "field" => {
+                let mut children = Vec::new();
+                let label = str_field(obj, "label");
+                if !label.is_empty() {
+                    children.push(styled_text(
+                        label,
+                        Some(TextHierarchy::Caption),
+                        None,
+                    ));
+                }
+                if let Some(body) = obj.get("children") {
+                    children.extend(self.lower_list(body, next));
+                }
+                PlanNode::Stack {
+                    key: None,
+                    children,
+                }
+            }
+            "header" => {
+                let mut children = Vec::new();
+                if let Some(title) = obj.get("title").and_then(Value::as_str) {
+                    children.push(styled_text(
+                        title.to_owned(),
+                        Some(TextHierarchy::Title),
+                        None,
+                    ));
+                }
+                if let Some(meta) = obj.get("meta") {
+                    children.extend(self.lower_list(meta, next));
+                }
+                if let Some(right) =
+                    obj.get("right").or_else(|| obj.get("actions"))
+                {
+                    children.extend(self.lower_list(right, next));
+                }
+                PlanNode::Stack {
+                    key: None,
+                    children,
+                }
+            }
+            "table" => {
+                let mut rows = Vec::new();
+                if let Some(head) = obj.get("head").and_then(Value::as_array)
+                    && !head.is_empty()
+                {
+                    let cells = head
+                        .iter()
+                        .map(|h| {
+                            styled_text(
+                                h.as_str().unwrap_or_default().to_owned(),
+                                Some(TextHierarchy::Caption),
+                                None,
+                            )
+                        })
+                        .collect();
+                    rows.push(PlanNode::Row {
+                        key: None,
+                        children: cells,
+                    });
+                }
+                if let Some(body) = obj.get("rows").and_then(Value::as_array) {
+                    for row in body.iter().take(MAX_CHILDREN) {
+                        let cells = self.lower_list(row, next);
+                        rows.push(PlanNode::Stack {
+                            key: None,
+                            children: cells,
+                        });
+                    }
+                }
+                PlanNode::Stack {
+                    key: None,
+                    children: rows,
+                }
+            }
+            "rows" => {
+                let rows = obj
+                    .get("rows")
+                    .and_then(Value::as_array)
+                    .map(|entries| {
+                        entries
+                            .iter()
+                            .take(MAX_CHILDREN)
+                            .map(|entry| {
+                                let k = entry
+                                    .get("key")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_owned();
+                                let v = entry
+                                    .get("value")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_owned();
+                                PlanNode::Row {
+                                    key: None,
+                                    children: vec![
+                                        styled_text(
+                                            k,
+                                            Some(TextHierarchy::Caption),
+                                            None,
+                                        ),
+                                        text_node(v),
+                                    ],
+                                }
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                PlanNode::Stack {
+                    key: None,
+                    children: rows,
+                }
+            }
+            "input" | "search" => {
+                let raw_id =
+                    obj.get("id").and_then(Value::as_str).unwrap_or_default();
+                let placeholder = obj
+                    .get("placeholder")
+                    .or_else(|| obj.get("label"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                let multiline = obj
+                    .get("multiline")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let keep =
+                    obj.get("keep").and_then(Value::as_bool).unwrap_or(false);
+                let secret =
+                    obj.get("secret").and_then(Value::as_bool).unwrap_or(false);
+                let local =
+                    obj.get("local").and_then(Value::as_bool).unwrap_or(false);
+
+                // If `action` is explicitly set alongside a `submit` button
+                // label (as in sandbox/form specs), render the input plus an
+                // explicit submit button.
+                if let Some(action) = obj.get("action").and_then(Value::as_str)
+                {
+                    let mut children = Vec::new();
+                    children.push(PlanNode::Styled {
+                        style: Style {
+                            surface: Some(Surface::Inset),
+                            ..Default::default()
+                        },
+                        content: Box::new(PlanNode::Stack {
+                            key: None,
+                            children: vec![text_node(
+                                placeholder.unwrap_or_default(),
+                            )],
+                        }),
+                    });
+                    if let Some(submit_label) =
+                        obj.get("submit").and_then(Value::as_str)
+                        && !submit_label.trim().is_empty()
+                    {
+                        let args =
+                            obj.get("args").cloned().unwrap_or(json!({}));
+                        let key = self.alloc_key("submit");
+                        let binding = self.bind(Act::Plugin {
+                            action: self.qualify_action(action),
+                            args,
+                        });
+                        children.push(PlanNode::Button {
+                            key,
+                            label: submit_label.to_owned(),
+                            binding,
+                        });
+                    }
+                    return PlanNode::Stack {
+                        key: None,
+                        children,
+                    };
+                }
+
+                let field = if raw_id.is_empty() {
+                    self.alloc_key("input").0
+                } else {
+                    self.own_id(raw_id)
+                };
+                let key = self.alloc_key("input");
+                let submit =
+                    obj.get("submit").and_then(Value::as_str).map(|s| {
+                        let qualified = if self
+                            .opts
+                            .submit_action
+                            .is_some_and(|sa| sa == s)
+                        {
+                            self.qualify_action(&format!("{s}/{field}"))
+                        } else {
+                            self.qualify_action(s)
+                        };
+                        self.bind(Act::Submit {
+                            field: field.clone(),
+                            action: qualified,
+                            keep,
+                            secret,
+                            local,
+                        })
+                    });
+                self.inputs.insert(
+                    field.clone(),
+                    InputMeta {
+                        multiline,
+                        keep,
+                        local,
+                    },
+                );
+                PlanNode::Input {
+                    key,
+                    label: placeholder.clone().unwrap_or_else(|| field.clone()),
+                    field,
+                    secret,
+                    placeholder,
+                    submit,
+                }
+            }
+            "graph" => {
+                let height = obj
+                    .get("height")
+                    .and_then(Value::as_f64)
+                    .map(|h| (h * 16.0).clamp(120.0, 600.0) as u16)
+                    .unwrap_or(200);
+                let nodes = obj
+                    .get("nodes")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .take(MAX_CHILDREN)
+                            .enumerate()
+                            .map(|(idx, n)| {
+                                let id = n
+                                    .get("id")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned)
+                                    .unwrap_or_else(|| format!("n-{idx}"));
+                                let label = n
+                                    .get("label")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or(&id)
+                                    .to_owned();
+                                let x = n
+                                    .get("x")
+                                    .and_then(Value::as_f64)
+                                    .unwrap_or(0.5)
+                                    .clamp(0.0, 1.0);
+                                let y = n
+                                    .get("y")
+                                    .and_then(Value::as_f64)
+                                    .unwrap_or(0.5)
+                                    .clamp(0.0, 1.0);
+                                let binding = n
+                                    .get("to")
+                                    .filter(|v| !v.is_null())
+                                    .map(|to| {
+                                        let link = self.qualify_link(to);
+                                        self.bind(Act::Navigate(link))
+                                    });
+                                PlanGraphNode {
+                                    id: NodeKey(id),
+                                    label,
+                                    x: Coordinate::try_from(x).unwrap_or_else(
+                                        |_| Coordinate::try_from(0.5).unwrap(),
+                                    ),
+                                    y: Coordinate::try_from(y).unwrap_or_else(
+                                        |_| Coordinate::try_from(0.5).unwrap(),
+                                    ),
+                                    tone: parse_tone(
+                                        n.get("tone").and_then(Value::as_str),
+                                    )
+                                    .unwrap_or_default(),
+                                    focus: n
+                                        .get("focus")
+                                        .and_then(Value::as_bool)
+                                        .unwrap_or(false),
+                                    binding,
+                                }
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let edges = obj
+                    .get("edges")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .take(MAX_CHILDREN)
+                            .filter_map(|e| {
+                                let pair = e.as_array()?;
+                                let from = pair.first()?.as_str()?;
+                                let to = pair.get(1)?.as_str()?;
+                                Some([
+                                    NodeKey(from.to_owned()),
+                                    NodeKey(to.to_owned()),
+                                ])
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                PlanNode::Graph {
+                    key: self.alloc_key("graph"),
+                    height,
+                    nodes,
+                    edges,
+                }
+            }
+            "status" | "step" | "rule_row" | "server" | "change" | "note" => {
+                let mut children = Vec::new();
+                for field in [
+                    "tool", "title", "label", "name", "verb", "subject",
+                    "text", "receipt", "detail", "sub", "summary",
+                ] {
+                    if let Some(s) = obj.get(field).and_then(Value::as_str)
+                        && !s.is_empty()
+                    {
+                        children.push(text_node(s.to_owned()));
+                    }
+                }
+                if let Some(to) = obj.get("to").filter(|v| !v.is_null()) {
+                    let link = self.qualify_link(to);
+                    let key = self.alloc_key("link");
+                    let binding = self.bind(Act::Navigate(link));
+                    let label = obj
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("Open")
+                        .to_owned();
+                    children.push(PlanNode::Styled {
+                        style: Style {
+                            variant: Some(ButtonVariant::Ghost),
+                            ..Default::default()
+                        },
+                        content: Box::new(PlanNode::Button {
+                            key,
+                            label,
+                            binding,
+                        }),
+                    });
+                } else if let Some(action) =
+                    obj.get("action").and_then(Value::as_str)
+                {
+                    let args = obj.get("args").cloned().unwrap_or(json!({}));
+                    let key = self.alloc_key("act");
+                    let binding = self.bind(Act::Plugin {
+                        action: self.qualify_action(action),
+                        args,
+                    });
+                    let label = obj
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("Open")
+                        .to_owned();
+                    children.push(PlanNode::Styled {
+                        style: Style {
+                            variant: Some(ButtonVariant::Ghost),
+                            ..Default::default()
+                        },
+                        content: Box::new(PlanNode::Button {
+                            key,
+                            label,
+                            binding,
+                        }),
+                    });
+                }
+                if let Some(body) = obj.get("children") {
+                    children.extend(self.lower_list(body, next));
+                }
+                if let Some(body) = obj.get("body") {
+                    children.push(self.lower(body, next));
+                }
+                PlanNode::Stack {
+                    key: None,
+                    children,
+                }
+            }
+            "tabs" => {
+                let mut children = Vec::new();
+                if let Some(tabs) = obj.get("tabs").and_then(Value::as_array) {
+                    for tab in tabs.iter().take(MAX_CHILDREN) {
+                        if let Some(label) =
+                            tab.get("label").and_then(Value::as_str)
+                        {
+                            children.push(text_node(label.to_owned()));
+                        }
+                        if let Some(body) = tab.get("children") {
+                            children.extend(self.lower_list(body, next));
+                        }
+                    }
+                }
+                PlanNode::Stack {
+                    key: None,
+                    children,
+                }
+            }
+            "board" => {
+                let mut children = Vec::new();
+                if let Some(cols) = obj.get("columns").and_then(Value::as_array)
+                {
+                    for col in cols.iter().take(MAX_CHILDREN) {
+                        if let Some(title) =
+                            col.get("title").and_then(Value::as_str)
+                        {
+                            children.push(styled_text(
+                                title.to_owned(),
+                                Some(TextHierarchy::Heading),
+                                None,
+                            ));
+                        }
+                        if let Some(cards) =
+                            col.get("cards").and_then(Value::as_array)
+                        {
+                            for card in cards.iter().take(MAX_CHILDREN) {
+                                if let Some(title) =
+                                    card.get("title").and_then(Value::as_str)
+                                {
+                                    children.push(text_node(title.to_owned()));
+                                }
+                            }
+                        }
+                    }
+                }
+                PlanNode::Stack {
+                    key: None,
+                    children,
+                }
+            }
+            "bars" => {
+                let mut children = Vec::new();
+                if let Some(bars) = obj.get("bars").and_then(Value::as_array) {
+                    for bar in bars.iter().take(MAX_CHILDREN) {
+                        if let Some(label) =
+                            bar.get("label").and_then(Value::as_str)
+                        {
+                            children.push(text_node(label.to_owned()));
+                        }
+                    }
+                }
+                PlanNode::Stack {
+                    key: None,
+                    children,
+                }
+            }
+            "gap" | "spacer" => text_node(String::new()),
+            _ => {
+                let fallback = obj
+                    .get("text")
+                    .or_else(|| obj.get("label"))
+                    .or_else(|| obj.get("name"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                text_node(fallback)
+            }
+        }
+    }
+}
+
+fn str_field(obj: &Map<String, Value>, key: &str) -> String {
+    obj.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn text_node(text: String) -> PlanNode {
+    PlanNode::Text { key: None, text }
+}
+
+fn styled_text(
+    text: String,
+    hierarchy: Option<TextHierarchy>,
+    tone: Option<GraphTone>,
+) -> PlanNode {
+    let node = text_node(text);
+    if hierarchy.is_none() && tone.is_none() {
+        return node;
+    }
+    PlanNode::Styled {
+        style: Style {
+            text: hierarchy,
+            tone,
+            ..Default::default()
+        },
+        content: Box::new(node),
+    }
+}
+
+fn parse_tone(tone: Option<&str>) -> Option<GraphTone> {
+    match tone? {
+        "good" | "ok" | "green" => Some(GraphTone::Good),
+        "warn" | "amber" | "yellow" => Some(GraphTone::Warn),
+        "bad" | "err" | "error" | "red" => Some(GraphTone::Bad),
+        "info" | "accent" | "blue" => Some(GraphTone::Info),
+        _ => Some(GraphTone::Neutral),
+    }
+}
+
+/// Merges child [`Node`]s into a single [`PlanNode`] child list, rebasing
+/// binding references and control keys so sibling children never collide.
+fn merge_children(
+    children: impl IntoIterator<Item = Node>,
+) -> (
+    Vec<PlanNode>,
+    BTreeMap<u64, Act>,
+    BTreeMap<String, InputMeta>,
+) {
+    let mut nodes = Vec::new();
+    let mut bindings = BTreeMap::new();
+    let mut inputs = BTreeMap::new();
+    let mut next_binding: u64 = 1;
+
+    for (child_idx, child) in children.into_iter().enumerate() {
+        match child {
+            Node::Plan {
+                mut root,
+                bindings: child_bindings,
+                inputs: child_inputs,
+            } => {
+                let offset = next_binding.saturating_sub(1);
+                let mut max_id = 0u64;
+                for (id, act) in child_bindings {
+                    max_id = max_id.max(id);
+                    bindings.insert(id + offset, act);
+                }
+                if max_id > 0 {
+                    next_binding += max_id;
+                }
+                rebase_plan_node(&mut root, offset, child_idx);
+                inputs.extend(child_inputs);
+                nodes.push(root);
+            }
+            Node::Fetched { key, .. } => {
+                nodes.push(text_node(format!("Loading {key}…")));
+            }
+        }
+    }
+    (nodes, bindings, inputs)
+}
+
+fn rebase_plan_node(node: &mut PlanNode, offset: u64, child_idx: usize) {
+    match node {
+        PlanNode::Styled { content, .. } => {
+            rebase_plan_node(content, offset, child_idx);
+        }
+        PlanNode::Row { children, .. } | PlanNode::Stack { children, .. } => {
+            for c in children {
+                rebase_plan_node(c, offset, child_idx);
+            }
+        }
+        PlanNode::Header { header, content } => {
+            rebase_plan_node(header, offset, child_idx);
+            rebase_plan_node(content, offset, child_idx);
+        }
+        PlanNode::Footer { footer, content } => {
+            rebase_plan_node(footer, offset, child_idx);
+            rebase_plan_node(content, offset, child_idx);
+        }
+        PlanNode::Split { rail, content, .. } => {
+            rebase_plan_node(rail, offset, child_idx);
+            rebase_plan_node(content, offset, child_idx);
+        }
+        PlanNode::Button { key, binding, .. } => {
+            if offset > 0 {
+                binding.0 += offset;
+            }
+            if child_idx > 0 {
+                key.0 = format!("c{child_idx}-{}", key.0);
+            }
+        }
+        PlanNode::Input { key, submit, .. } => {
+            if let Some(b) = submit
+                && offset > 0
+            {
+                b.0 += offset;
+            }
+            if child_idx > 0 {
+                key.0 = format!("c{child_idx}-{}", key.0);
+            }
+        }
+        PlanNode::Graph { key, nodes, .. } => {
+            if child_idx > 0 {
+                key.0 = format!("c{child_idx}-{}", key.0);
+            }
+            for gn in nodes {
+                if let Some(b) = &mut gn.binding
+                    && offset > 0
+                {
+                    b.0 += offset;
+                }
+            }
+        }
+        PlanNode::Text { .. }
+        | PlanNode::Prose { .. }
+        | PlanNode::Code { .. }
+        | PlanNode::Rule { .. }
+        | PlanNode::Badge { .. }
+        | PlanNode::VirtualList { .. }
+        | PlanNode::Mount { .. } => {}
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use heiko_ui_data::assets::Icon;
-    use serde_json::json;
-
     use super::*;
 
-    fn assert_stack_round_trips(wire: &Value) -> Vec<Node> {
-        let node = Node::read(wire);
-        let Node::Stack { children } = &node else {
-            panic!("a stack: {node:?}")
-        };
-        assert!(
-            children
-                .iter()
-                .all(|child| !matches!(child, Node::Invalid { .. })),
-            "{node:?}"
-        );
-        assert_eq!(node.value(), *wire);
-        assert_eq!(Node::read(&node.value()), node);
-        children.clone()
-    }
-
-    fn assert_invalid(cases: impl IntoIterator<Item = Value>) {
-        for bad in cases {
-            assert!(matches!(Node::read(&bad), Node::Invalid { .. }), "{bad}");
-        }
-    }
-
-    /// Trees read in the shape `heiko.ui` builds them, and write back the
-    /// same.
     #[test]
-    fn reads_and_writes_the_wire_shape() {
-        let wire = json!({ "piece": "stack", "children": [
-            { "piece": "status", "state": "working", "count": 2, "label": "2 running" },
-            { "piece": "rows", "rows": [{ "key": "a", "value": "1" }] },
-            { "piece": "bars", "lit": 10, "total": 20, "marks": [] },
-            { "piece": "code", "lang": "rust", "text": "fn f() {}", "first_line": 3 },
-            { "piece": "button", "label": "Reset", "action": "reset", "args": { "n": 1 }, "kind": "ghost", "icon": null },
-            { "piece": "row", "children": [{ "piece": "badge", "text": "x", "hot": true }] },
-            { "piece": "list", "items": [{ "piece": "mono", "text": "m" }] },
-            { "piece": "table", "head": ["a"], "rows": [[{ "piece": "text", "text": "1" }]], "widths": [2.0] },
-            { "piece": "title", "text": "Ledger", "subtitle": "What was pruned" },
-            { "piece": "scroll", "height": 10.0, "children": [{ "piece": "rule" }] },
-            { "piece": "link", "label": "Notes", "to": { "plugin": null, "page": "notes", "params": {} } },
-            { "piece": "icon", "name": "memory", "tone": "info" },
-        ]});
-        assert_eq!(assert_stack_round_trips(&wire).len(), 12);
-    }
-
-    /// What Luau's builders leave out reads as missing: a bare string is
-    /// text, `null` is no value, a button without a kind is plain.
-    #[test]
-    fn strings_nulls_and_defaults() {
-        assert_eq!(Node::read(&json!("hi")), Node::text("hi"));
-        assert_eq!(
-            Node::read(&json!({ "piece": "code", "lang": null, "text": "x" })),
-            Node::Code {
-                lang: None,
-                text: "x".into(),
-                first_line: None,
-            }
-        );
-        assert_eq!(
-            Node::read(
-                &json!({ "piece": "button", "label": "Go", "action": "go", "args": {} })
-            ),
-            Node::Button {
-                label: "Go".into(),
-                action: "go".into(),
-                args: json!({}),
-                kind: Kind::Plain,
-                icon: None,
-                size: ButtonSize::Medium,
-                wide: false,
-            }
-        );
-    }
-
-    /// A piece that does not read is invalid where it stands; its
-    /// siblings, and the cells of a table, still read.
-    #[test]
-    fn bad_pieces_stay_local() {
-        let node = Node::read(&json!({ "piece": "row", "children": [
-            { "piece": "sparkle" },
-            { "piece": "badge" },
-            { "text": "no piece" },
-            { "piece": "table", "rows": [[{ "piece": "nope" }, "ok"]] },
-            { "piece": "text", "text": "fine" },
-        ]}));
-        let Node::Row { children } = node else {
-            panic!("a row: {node:?}")
-        };
-        let why = |n: usize| match &children[n] {
-            Node::Invalid { why } => why.clone(),
-            other => panic!("invalid: {other:?}"),
-        };
-        assert!(why(0).contains("sparkle"));
-        assert!(why(1).contains("badge"));
-        assert!(why(2).contains("without"));
-        let Node::Table { rows, .. } = &children[3] else {
-            panic!("a table: {:?}", children[3])
-        };
-        assert!(matches!(rows[0][0], Node::Invalid { .. }));
-        assert_eq!(rows[0][1], Node::text("ok"));
-        assert_eq!(children[4], Node::text("fine"));
-    }
-
-    /// Settings pieces are kept as they came, for the page that binds
-    /// them.
-    #[test]
-    fn settings_pieces_pass_through() {
-        let piece = json!({ "piece": "toggle", "key": "on", "label": null });
-        let node = Node::read(&piece);
-        assert!(node.is_setting());
-        assert_eq!(node.value(), piece);
-    }
-
-    /// Sections and tabs read and write their wire shape; where they
-    /// were left is UI state under their `id`, apart from the tree.
-    #[test]
-    fn sections_and_tabs() {
-        let wire = json!({ "piece": "stack", "children": [
-            { "piece": "section", "id": "more", "title": "More", "open": true,
-              "children": [{ "piece": "text", "text": "in" }] },
-            { "piece": "tabs", "id": "views", "tabs": [
-                { "label": "One", "badge": "3", "children": [{ "piece": "rule" }] },
-                { "label": "Two", "children": [{ "piece": "nope" }] },
-            ] },
-        ]});
-        let node = Node::read(&wire);
-        let Node::Stack { children } = &node else {
-            panic!("a stack: {node:?}")
-        };
-        let Node::Tabs { tabs, .. } = &children[1] else {
-            panic!("tabs: {:?}", children[1])
-        };
-        assert!(matches!(tabs[1].children[0], Node::Invalid { .. }));
-        assert_eq!(Node::read(&node.value()), node);
-        assert_eq!(open_key("more"), "more.open");
-        assert_eq!(draft_key("note"), "note.draft");
-        let widgets = json!({ "piece": "stack", "children": [
-            { "piece": "diff", "text": "@@ -1 +1 @@\n-a\n+b\n", "path": "src/lib.rs" },
-            { "piece": "terminal", "id": "out", "text": "\u{1b}[32mok\u{1b}[0m\r\n",
-              "cols": 40, "rows": 4, "live": false, "fold": true },
-        ]});
-        assert_eq!(Node::read(&widgets).value(), widgets);
-        let more = json!({ "piece": "stack", "children": [
-            { "piece": "ticker", "id": "load", "since": 1000, "until": null },
-            { "piece": "graph", "height": 10.0,
-              "nodes": [
-                { "id": "a", "label": "A", "x": 0.5, "y": 0.5, "tone": "neutral", "focus": true, "to": null },
-                { "id": "b", "label": null, "x": 0.25, "y": 0.25, "tone": "info", "focus": false,
-                  "to": { "plugin": null, "page": "note", "params": { "id": "b" } } },
-              ],
-              "edges": [["a", "b"]] },
-        ]});
-        assert_eq!(Node::read(&more).value(), more);
-        let setting = json!({ "piece": "card", "children": [
-            { "piece": "switch", "label": "Compact idle chats", "detail": null,
-              "on": true, "action": "idle", "args": null },
-        ]});
-        assert_eq!(Node::read(&setting).value(), setting);
-        let modal = json!({ "piece": "modal", "title": "Add server",
-            "children": [{ "piece": "input", "id": "name", "placeholder": null,
-                           "multiline": false, "submit": null, "keep": true, "secret": false, "focus": null }],
-            "dismiss": "cancel" });
-        assert_eq!(Node::read(&modal).value(), modal);
-        assert_eq!(
-            Node::read(&json!({ "piece": "terminal", "id": "t" })),
-            Node::Terminal {
-                id: "t".into(),
-                text: String::new(),
-                cols: 80,
-                rows: 24,
-                live: false,
-                fold: false,
-            }
-        );
-        let input = json!({ "piece": "input", "id": "note", "placeholder": null,
-                            "multiline": true, "submit": "save", "keep": false, "secret": false, "focus": null });
-        assert_eq!(Node::read(&input).value(), input);
-        assert_eq!(tab_key("views"), "views.tab");
-    }
-
-    /// The tags of the pieces, as they are on the wire: a tree kept in a
-    /// fixture or sent to a phone reads by these, so a rename here is a
-    /// change of the contract.
-    #[test]
-    fn the_wire_names_of_the_pieces_are_pinned() {
-        let link = json!({ "plugin": null, "page": "note", "params": {} });
-        let pieces = [
-            json!({ "piece": "text", "text": "x" }),
-            json!({ "piece": "rich", "text": "x" }),
-            json!({ "piece": "mono", "text": "x" }),
-            json!({ "piece": "num", "text": "5 checked" }),
-            json!({ "piece": "say", "text": "x" }),
-            json!({ "piece": "heading", "text": "x" }),
-            json!({ "piece": "header", "title": "x" }),
-            json!({ "piece": "markdown", "text": "x" }),
-            json!({ "piece": "icon", "name": "memory" }),
-            json!({ "piece": "badge", "text": "3", "hot": true }),
-            json!({ "piece": "pill", "text": "fact", "mono": true }),
-            json!({ "piece": "status", "state": "working" }),
-            json!({ "piece": "rows" }),
-            json!({ "piece": "table" }),
-            json!({ "piece": "title", "text": "x" }),
-            json!({ "piece": "list" }),
-            json!({ "piece": "code", "text": "x" }),
-            json!({ "piece": "toned", "text": "x", "tone": "bad" }),
-            json!({ "piece": "stack" }),
-            json!({ "piece": "row" }),
-            json!({ "piece": "line" }),
-            json!({ "piece": "scroll" }),
-            json!({ "piece": "rule" }),
-            json!({ "piece": "gap" }),
-            json!({ "piece": "card" }),
-            json!({ "piece": "change", "title": "x", "to": link }),
-            json!({ "piece": "rule_row", "name": "R1", "text": "x" }),
-            json!({ "piece": "server", "state": "ask", "name": "db" }),
-            json!({ "piece": "tool", "name": "git_push" }),
-            json!({ "piece": "note", "title": "x" }),
-            json!({ "piece": "setting", "label": "x" }),
-            json!({ "piece": "switch", "label": "x", "on": true, "action": "a" }),
-            json!({ "piece": "section", "id": "s", "title": "x" }),
-            json!({ "piece": "input", "id": "i" }),
-            json!({ "piece": "search", "id": "q" }),
-            json!({ "piece": "keys", "id": "k", "action": "a" }),
-            json!({ "piece": "modal", "title": "x" }),
-            json!({ "piece": "image", "key": "k", "mime": "image/png", "fetch": {} }),
-            json!({ "piece": "qr", "text": "x", "size": 120.0 }),
-            json!({ "piece": "fetched", "key": "k", "fetch": {} }),
-            json!({ "piece": "diff", "text": "x" }),
-            json!({ "piece": "marked", "text": "x" }),
-            json!({ "piece": "terminal", "id": "t" }),
-            json!({ "piece": "ticker", "id": "t", "since": 0 }),
-            json!({ "piece": "due", "id": "d", "at": 0 }),
-            json!({ "piece": "ago", "id": "a", "at": 0 }),
-            json!({ "piece": "spacer" }),
-            json!({ "piece": "graph" }),
-            json!({ "piece": "board", "action": "move" }),
-            json!({ "piece": "tabs", "id": "t" }),
-            json!({ "piece": "empty", "text": "x" }),
-            json!({ "piece": "button", "label": "x", "action": "a" }),
-            json!({ "piece": "segments", "action": "a" }),
-            json!({ "piece": "link", "label": "x", "to": link }),
-            json!({ "piece": "toggle", "key": "k" }),
-            json!({ "piece": "choice", "key": "k" }),
-            json!({ "piece": "field", "key": "k" }),
-            json!({ "piece": "bars", "lit": 3 }),
-            json!({ "piece": "step", "tool": "read" }),
-            json!({ "piece": "figure", "text": "0.95" }),
-            json!({ "piece": "ask", "text": "Which?" }),
-        ];
-        for piece in &pieces {
-            let node = Node::read(piece);
-            assert!(!matches!(node, Node::Invalid { .. }), "{node:?}");
-            assert_eq!(node.value()["piece"], piece["piece"], "{piece}");
-        }
-        // Every piece but the one that did not read is in the list.
-        let named: Vec<&str> = PIECES.iter().map(|(name, _)| *name).collect();
-        for piece in &pieces {
-            let name = piece["piece"].as_str().unwrap();
-            assert!(named.contains(&name), "{name} is not drawn by `wire`");
-        }
-        assert_eq!(named.len(), pieces.len() + 1, "a piece with no pin");
-        // The names of what a field holds.
-        for (value, name) in [
-            (json!(Kind::Primary), "primary"),
-            (json!(Kind::Plain), "plain"),
-            (json!(Kind::Ghost), "ghost"),
-            (json!(ButtonSize::Small), "small"),
-            (json!(ButtonSize::Medium), "medium"),
-            (json!(ButtonSize::Large), "large"),
-            (json!(State::Working), "working"),
-            (json!(State::Done), "done"),
-            (json!(State::Met), "met"),
-            (json!(State::Stopped), "stopped"),
-            (json!(State::Ask), "ask"),
-            (json!(State::Ready), "ready"),
-            (json!(State::Flagged), "flagged"),
-            (json!(State::Held), "held"),
-            (json!(State::Goal), "goal"),
-            (json!(State::Idle), "idle"),
-            (json!(BarsLook::Calm), "calm"),
-            (json!(BarsLook::Hot), "hot"),
-            (json!(Tone::Neutral), "neutral"),
-            (json!(Tone::Good), "good"),
-            (json!(Tone::Warn), "warn"),
-            (json!(Tone::Bad), "bad"),
-            (json!(Tone::Info), "info"),
-            (json!(StepState::Done), "done"),
-            (json!(StepState::Running), "running"),
-            (json!(StepState::Failed), "failed"),
-            (json!(StepState::Waits), "waits"),
-            (json!(StepState::Stopped), "stopped"),
-            (json!(GapSize::Small), "small"),
-            (json!(GapSize::Medium), "medium"),
-            (json!(GapSize::Large), "large"),
-        ] {
-            assert_eq!(value, json!(name));
-        }
-    }
-
-    /// The pieces of the old printed look are gone: a tree that still
-    /// names one says so where it stands.
-    #[test]
-    fn the_old_pieces_do_not_read() {
-        assert_invalid([
-            json!({ "piece": "kanji", "text": "憶" }),
-            json!({ "piece": "slip", "text": "a note" }),
-            json!({ "piece": "stamp", "label": "exit 0" }),
-            json!({ "piece": "square", "label": "1" }),
-            json!({ "piece": "pips", "tones": [] }),
-            json!({ "piece": "ticks", "total": 10 }),
-            json!({ "piece": "progress", "share": 0.5 }),
-            json!({ "piece": "mark", "state": "met" }),
-            json!({ "piece": "rail" }),
-            json!({ "piece": "band" }),
-            json!({ "piece": "status", "text": "on", "tone": "good" }),
-            json!({ "piece": "button", "label": "x", "action": "a", "kind": "hot" }),
-            json!({ "piece": "button", "label": "x", "action": "a", "kind": "danger" }),
-            json!({ "piece": "button", "label": "x", "action": "a", "kind": "secondary" }),
-        ]);
-    }
-
-    /// States, counts, measures and the rows of the project's screens
-    /// read and write their wire shape; what a builder leaves out is
-    /// quiet, calm and unmarked, and a state or a look with no such
-    /// name does not read.
-    #[test]
-    fn statuses_bars_and_rows() {
-        let wire = json!({ "piece": "stack", "children": [
-            { "piece": "status", "state": "flagged", "count": 1, "label": "1 flagged" },
-            { "piece": "badge", "text": "8", "hot": true },
-            { "piece": "pill", "text": "P1", "mono": true },
-            { "piece": "bars", "lit": 19, "total": 20, "look": "hot", "marks": [6, 16],
-              "labels": [{ "at": 6, "text": "review" }, { "at": 16, "text": "block" }] },
-            { "piece": "rule_row", "name": "R6", "text": "The final answer names the tests.",
-              "checks": "checks final answer", "example": "Make the client honor retry-after",
-              "total": 20, "marks": [7, 14],
-              "labels": [{ "at": 5, "text": "0.40" }, { "at": 13, "text": "0.75" }],
-              "state": "held", "count": 1,
-              "actions": [{ "piece": "button", "label": "Edit", "action": "edit", "args": {},
-                            "kind": "ghost", "icon": null, "size": "small" }] },
-            { "piece": "server", "state": "met", "name": "linear", "command": "https://mcp.linear.app/mcp",
-              "actions": [], "children": [
-                { "piece": "row", "children": [{ "piece": "tool", "name": "list_issues" }] },
-              ] },
-            { "piece": "note", "title": "16 in flight per connection", "pill": "fact",
-              "links": "1 link", "age": "3 days ago", "text": "The pool enforces the limit.",
-              "to": { "plugin": null, "page": "note", "params": { "id": "n1" } } },
-            { "piece": "setting", "label": "Answers sent back per run", "children": [
-                { "piece": "segments", "choices": [{ "label": "1", "value": 1 }],
-                  "picked": 1, "action": "retries", "args": {} },
-            ] },
-            { "piece": "search", "id": "q", "placeholder": "Search notes", "submit": "find", "focus": null },
-            { "piece": "card", "children": [
-                { "piece": "change", "id": "R6", "title": "The final answer names the tests.", "trailing": [] },
-                { "piece": "change", "title": "./scripts/db-mcp --readonly", "mono": true, "trailing": [],
-                  "action": "open", "args": { "n": 1 } },
-            ] },
-            { "piece": "say", "text": "Make the HTTP client honor `retry-after` on 429s" },
-            { "piece": "figure", "text": "0.95" },
-            { "piece": "ask", "text": "Which should the reference follow?", "answers": [
-                { "piece": "button", "label": "hooks.rs", "action": "pick", "args": { "row": 0 },
-                  "kind": "primary", "icon": null, "size": "large" },
-            ], "children": [
-                { "piece": "toned", "text": "What the code does.", "tone": "neutral", "mono": false },
-            ] },
-        ]});
-        assert_stack_round_trips(&wire);
-        assert_eq!(
-            Node::read(&json!({ "piece": "bars" })),
-            Node::Bars {
-                lit: 0,
-                total: 20,
-                look: BarsLook::Calm,
-                marks: Vec::new(),
-                labels: Vec::new(),
-            }
-        );
-        assert_eq!(
-            Node::read(&json!({ "piece": "status", "state": "met" })),
-            Node::Status {
-                state: State::Met,
-                count: None,
-                label: None,
-            }
-        );
-        // A rule with nothing said of its state is clear.
-        assert_eq!(
-            Node::read(
-                &json!({ "piece": "rule_row", "name": "R3", "text": "x" })
-            ),
-            Node::RuleRow {
-                name: "R3".into(),
-                text: "x".into(),
-                checks: String::new(),
-                example: None,
-                total: 20,
-                marks: Vec::new(),
-                labels: Vec::new(),
-                state: State::Met,
-                count: None,
-                actions: Vec::new(),
-            }
-        );
-        assert_eq!(
-            Node::read(&json!({ "piece": "badge", "text": "3" })),
-            Node::Badge {
-                text: "3".into(),
-                hot: false,
-            }
-        );
-        assert_invalid([
-            json!({ "piece": "status", "state": "happy" }),
-            json!({ "piece": "status" }),
-            json!({ "piece": "bars", "look": "loud" }),
-            json!({ "piece": "bars", "labels": [{ "at": 1 }] }),
-            json!({ "piece": "badge", "text": "x", "hot": "yes" }),
-            json!({ "piece": "server", "name": "db" }),
-            json!({ "piece": "change" }),
-        ]);
-    }
-
-    /// Headers, marked lines and buttons read and write their wire
-    /// shape; what a builder leaves out is not written.
-    #[test]
-    fn headers_marked_lines_and_buttons() {
-        let wire = json!({ "piece": "stack", "children": [
-            { "piece": "header", "title": "Constitution",
-              "meta": [
-                { "piece": "num", "text": "5 checked" },
-                { "piece": "status", "state": "stopped", "count": 1, "label": "1 blocked" },
-              ],
-              "actions": [
-                { "piece": "button", "label": "Add a rule", "action": "add", "args": {},
-                  "kind": "plain", "icon": "plus" },
-            ] },
-            { "piece": "heading", "text": "Recalled" },
-            { "piece": "marked", "text": "let retry = after;", "spans": [[5, 9], [13, 17]] },
-            { "piece": "button", "label": "Start", "action": "start", "args": {},
-              "kind": "primary", "icon": null, "size": "large" },
-            { "piece": "button", "label": "Skip", "action": "skip", "args": {},
-              "kind": "ghost", "icon": null, "size": "small", "wide": true },
-        ]});
-        let children = assert_stack_round_trips(&wire);
-        assert_eq!(
-            children[3],
-            Node::Button {
-                label: "Start".into(),
-                action: "start".into(),
-                args: json!({}),
-                kind: Kind::Primary,
-                icon: None,
-                size: ButtonSize::Large,
-                wide: false,
-            }
-        );
-        assert_eq!(
-            Node::read(&json!({ "piece": "header", "title": "Files" })),
-            Node::Header {
-                title: "Files".into(),
-                meta: Vec::new(),
-                actions: Vec::new(),
-            }
-        );
-        assert_eq!(
-            Node::read(&json!({ "piece": "marked", "text": "plain" })),
-            Node::Marked {
-                text: "plain".into(),
-                spans: Vec::new(),
-            }
-        );
-        assert_invalid([
-            json!({ "piece": "button", "label": "Go", "action": "go", "size": "huge" }),
-            json!({ "piece": "button", "label": "Go", "action": "go", "wide": "yes" }),
-            json!({ "piece": "marked", "text": "x", "spans": [[1]] }),
-            json!({ "piece": "header" }),
-            json!({ "piece": "header", "title": "x", "meta": "3 files" }),
-        ]);
-    }
-
-    /// Gaps, the QR code, segments and tabs with counts read and write
-    /// their wire shape.
-    #[test]
-    fn gaps_segments_and_counted_tabs() {
-        let wire = json!({ "piece": "stack", "children": [
-            { "piece": "gap", "size": "large" },
-            { "piece": "qr", "text": "heiko://pair", "size": 200.0 },
-            { "piece": "segments",
-              "choices": [
-                { "label": "Daily", "value": "daily" },
-                { "label": "Weekly", "value": "weekly" },
-                { "label": "3", "value": 3 },
-              ],
-              "picked": "weekly", "action": "every", "args": { "agent": "tidy" } },
-            { "piece": "tabs", "id": "views", "tabs": [
-                { "label": "Rules", "badge": "6", "children": [] },
-                { "label": "Review", "badge": "1", "hot": true, "children": [] },
-                { "label": "Plain", "children": [] },
-            ] },
-        ]});
-        assert_stack_round_trips(&wire);
-        assert_eq!(
-            Node::read(&json!({ "piece": "gap" })),
-            Node::Gap {
-                size: GapSize::Medium,
-            }
-        );
-        assert_eq!(
-            Node::read(&json!({ "piece": "segments", "action": "pick" })),
-            Node::Segments {
-                choices: Vec::new(),
-                picked: Value::Null,
-                action: "pick".into(),
-                args: Value::Null,
-            }
-        );
-        assert_invalid([
-            json!({ "piece": "gap", "size": "huge" }),
-            json!({ "piece": "segments", "choices": [{ "label": "x", "value": 1 }] }),
-            json!({ "piece": "segments", "action": "pick", "choices": [{ "value": 1 }] }),
-        ]);
-    }
-
-    /// A walk of a tree reaches every piece a piece holds, by either
-    /// way of walking: a piece that holds others is known in one place.
-    #[test]
-    fn a_walk_reaches_what_every_piece_holds() {
-        let leaf = |n: u32| json!({ "piece": "num", "text": n.to_string() });
-        let holders = [
-            json!({ "piece": "stack", "children": [leaf(1)] }),
-            json!({ "piece": "row", "children": [leaf(1)] }),
-            json!({ "piece": "line", "children": [leaf(1)] }),
-            json!({ "piece": "scroll", "children": [leaf(1)] }),
-            json!({ "piece": "card", "children": [leaf(1)] }),
-            json!({ "piece": "list", "items": [leaf(1)] }),
-            json!({ "piece": "header", "title": "t", "meta": [leaf(1)], "actions": [leaf(2)] }),
-            json!({ "piece": "change", "title": "t", "trailing": [leaf(1)] }),
-            json!({ "piece": "rule_row", "name": "R1", "text": "t", "actions": [leaf(1)] }),
-            json!({ "piece": "server", "state": "met", "name": "s", "actions": [leaf(1)], "children": [leaf(2)] }),
-            json!({ "piece": "setting", "label": "l", "children": [leaf(1)] }),
-            json!({ "piece": "section", "id": "s", "title": "t", "lead": [leaf(1)], "children": [leaf(2)] }),
-            json!({ "piece": "keys", "id": "k", "action": "a", "children": [leaf(1)] }),
-            json!({ "piece": "modal", "title": "t", "children": [leaf(1)] }),
-            json!({ "piece": "table", "rows": [[leaf(1), leaf(2)]] }),
-            json!({ "piece": "tabs", "id": "t", "tabs": [{ "label": "a", "children": [leaf(1)] }] }),
-            json!({ "piece": "board", "action": "a", "columns": [
-                { "id": "c", "title": "C", "cards": [{ "id": "k", "children": [leaf(1)] }] },
-            ] }),
-        ];
-        for holder in holders {
-            let node = Node::read(&holder);
-            let held = node.held().len();
-            assert!(held > 0, "{holder}");
-            let mut seen = 0;
-            let mapped = node.clone().map_children(&mut |child| {
-                seen += 1;
-                assert!(matches!(child, Node::Num { .. }), "{child:?}");
-                Node::Rule
-            });
-            assert_eq!(seen, held, "{holder}");
-            assert!(
-                mapped.held().iter().all(|child| **child == Node::Rule),
-                "{mapped:?}"
-            );
-        }
-        // Every piece that reads with pieces in it is one of them.
-        for (name, fields) in PIECES {
-            let holds = fields.iter().any(|(_, field)| {
-                matches!(field, Field::Children | Field::Rows)
-            });
-            let mut object = Map::new();
-            object.insert("piece".into(), json!(name));
-            for (field, kind) in *fields {
-                let value = match kind {
-                    Field::Children => json!([leaf(1)]),
-                    Field::Rows => json!([[leaf(1)]]),
-                    Field::Text | Field::MaybeText => json!("x"),
-                    Field::Flag => json!(true),
-                    Field::Tone => json!("good"),
-                    Field::State => json!("met"),
-                    Field::Kind => json!("plain"),
-                    Field::Look => json!("calm"),
-                    Field::Short | Field::Count | Field::Time => json!(1),
-                    Field::Size => continue,
-                    Field::Any => json!({}),
-                    Field::To => {
-                        json!({ "plugin": null, "page": "p", "params": {} })
-                    }
-                };
-                object.insert((*field).into(), value);
-            }
-            let node = Node::read(&Value::Object(object));
-            if holds && !matches!(node, Node::Invalid { .. }) {
-                assert!(!node.held().is_empty(), "{name} holds pieces");
-            }
-        }
-    }
-
-    /// A page's head comes off a tree that starts with one, and off no
-    /// other: a header further down is a section's title.
-    #[test]
-    fn a_tree_that_starts_with_a_header_gives_its_head() {
-        let header = |title: &str| Node::Header {
-            title: title.into(),
-            meta: vec![Node::Num { text: "5".into() }],
-            actions: vec![Node::Rule],
-        };
-        let (head, rest) =
-            Node::stack([header("Memory"), Node::text("a")]).split_head();
-        let head = head.unwrap();
-        assert_eq!(head.title, "Memory");
-        assert_eq!(head.meta, [Node::Num { text: "5".into() }]);
-        assert_eq!(head.actions, [Node::Rule]);
-        assert_eq!(rest, Node::stack([Node::text("a")]));
-        let (head, rest) = header("Alone").split_head();
-        assert_eq!(head.unwrap().title, "Alone");
-        assert_eq!(rest, Node::stack([]));
-        let later = Node::stack([Node::text("a"), header("Settings")]);
-        assert_eq!(later.clone().split_head(), (None, later));
-        let row = Node::row([header("In a row")]);
-        assert_eq!(row.clone().split_head(), (None, row));
-    }
-
-    /// Every icon a tree can name is found by its file's name.
-    #[test]
-    fn icons_by_name() {
-        assert_eq!(Icon::named("sub-agent"), Some(Icon::SubAgent));
-        assert_eq!(Icon::named("memory"), Some(Icon::Memory));
-        assert_eq!(Icon::named("no-such-icon"), None);
-    }
-
-    /// What a field of a piece holds, for [`wire`] to draw.
-    #[derive(Clone, Copy)]
-    enum Field {
-        Text,
-        MaybeText,
-        Flag,
-        Tone,
-        State,
-        Kind,
-        Look,
-        Children,
-        Rows,
-        Short,
-        Count,
-        Time,
-        Size,
-        Any,
-        To,
-    }
-
-    /// The pieces [`wire`] draws, each with its fields. Every field may
-    /// be left out, so that some pieces fail to read.
-    const PIECES: &[(&str, &[(&str, Field)])] = {
-        use Field::*;
-        &[
-            ("text", &[("text", Text)]),
-            ("rich", &[("text", Text)]),
-            ("mono", &[("text", Text)]),
-            ("num", &[("text", Text)]),
-            ("say", &[("text", Text)]),
-            ("heading", &[("text", Text)]),
-            (
-                "header",
-                &[("title", Text), ("meta", Children), ("actions", Children)],
-            ),
-            ("markdown", &[("text", Text)]),
-            ("icon", &[("name", Text), ("tone", Tone)]),
-            ("badge", &[("text", Text), ("hot", Flag)]),
-            ("pill", &[("text", Text), ("mono", Flag)]),
-            (
-                "status",
-                &[("state", State), ("count", Count), ("label", MaybeText)],
-            ),
-            ("rows", &[]),
-            ("table", &[("rows", Rows), ("widths", Size)]),
-            ("title", &[("text", Text), ("subtitle", MaybeText)]),
-            ("list", &[("items", Children)]),
-            (
-                "code",
-                &[("lang", MaybeText), ("text", Text), ("first_line", Count)],
-            ),
-            ("toned", &[("text", Text), ("tone", Tone), ("mono", Flag)]),
-            ("stack", &[("children", Children)]),
-            ("row", &[("children", Children)]),
-            ("line", &[("children", Children)]),
-            ("scroll", &[("height", Size), ("children", Children)]),
-            ("rule", &[]),
-            ("gap", &[]),
-            ("card", &[("children", Children)]),
-            (
-                "change",
-                &[
-                    ("id", MaybeText),
-                    ("title", Text),
-                    ("mono", Flag),
-                    ("trailing", Children),
-                    ("to", To),
-                    ("action", MaybeText),
-                    ("args", Any),
-                ],
-            ),
-            (
-                "rule_row",
-                &[
-                    ("name", Text),
-                    ("text", Text),
-                    ("checks", Text),
-                    ("example", MaybeText),
-                    ("total", Count),
-                    ("state", State),
-                    ("count", Count),
-                    ("actions", Children),
-                ],
-            ),
-            (
-                "server",
-                &[
-                    ("state", State),
-                    ("name", Text),
-                    ("command", Text),
-                    ("actions", Children),
-                    ("children", Children),
-                ],
-            ),
-            ("tool", &[("name", Text)]),
-            (
-                "note",
-                &[
-                    ("title", Text),
-                    ("pill", MaybeText),
-                    ("links", MaybeText),
-                    ("age", MaybeText),
-                    ("text", Text),
-                    ("to", To),
-                    ("action", MaybeText),
-                    ("args", Any),
-                ],
-            ),
-            ("setting", &[("label", Text), ("children", Children)]),
-            (
-                "switch",
-                &[
-                    ("label", Text),
-                    ("detail", MaybeText),
-                    ("on", Flag),
-                    ("action", Text),
-                    ("args", Any),
-                ],
-            ),
-            (
-                "section",
-                &[
-                    ("id", Text),
-                    ("title", Text),
-                    ("open", Flag),
-                    ("lead", Children),
-                    ("children", Children),
-                ],
-            ),
-            (
-                "input",
-                &[
-                    ("id", Text),
-                    ("placeholder", MaybeText),
-                    ("multiline", Flag),
-                    ("focus", Count),
-                ],
-            ),
-            (
-                "search",
-                &[
-                    ("id", Text),
-                    ("placeholder", MaybeText),
-                    ("submit", MaybeText),
-                    ("focus", Count),
-                ],
-            ),
-            (
-                "keys",
-                &[("id", Text), ("action", Text), ("children", Children)],
-            ),
-            (
-                "modal",
-                &[
-                    ("title", Text),
-                    ("children", Children),
-                    ("dismiss", MaybeText),
-                ],
-            ),
-            (
-                "image",
-                &[
-                    ("key", Text),
-                    ("mime", Text),
-                    ("fetch", Any),
-                    ("height", Size),
-                ],
-            ),
-            ("qr", &[("text", Text), ("size", Size)]),
-            ("fetched", &[("key", Text), ("fetch", Any)]),
-            ("diff", &[("text", Text), ("path", MaybeText)]),
-            ("marked", &[("text", Text)]),
-            (
-                "terminal",
-                &[
-                    ("id", Text),
-                    ("text", Text),
-                    ("cols", Short),
-                    ("live", Flag),
-                ],
-            ),
-            ("ticker", &[("id", Text), ("since", Time), ("until", Time)]),
-            ("due", &[("id", Text), ("at", Time)]),
-            ("ago", &[("id", Text), ("at", Time)]),
-            ("spacer", &[]),
-            ("graph", &[("height", Size)]),
-            ("board", &[("action", Text)]),
-            ("tabs", &[("id", Text)]),
-            ("empty", &[("text", Text)]),
-            (
-                "button",
-                &[
-                    ("label", Text),
-                    ("action", Text),
-                    ("args", Any),
-                    ("kind", Kind),
-                    ("icon", MaybeText),
-                    ("wide", Flag),
-                ],
-            ),
-            ("segments", &[("action", Text), ("picked", Any)]),
-            ("link", &[("label", Text), ("to", To)]),
-            ("toggle", &[("key", Text), ("label", MaybeText)]),
-            ("choice", &[("key", Text), ("args", Any)]),
-            ("field", &[("key", Text)]),
-            ("bars", &[("lit", Count), ("total", Count), ("look", Look)]),
-            (
-                "step",
-                &[
-                    ("tool", Text),
-                    ("subject", Text),
-                    ("receipt", Text),
-                    ("icon", MaybeText),
-                ],
-            ),
-            ("figure", &[("text", Text)]),
-            (
-                "ask",
-                &[
-                    ("text", Text),
-                    ("answers", Children),
-                    ("children", Children),
-                ],
-            ),
-            ("invalid", &[("why", Text)]),
-        ]
-    };
-
-    /// A tree in the shape `heiko.ui` sends, some of it wrong: a field
-    /// left out or of the wrong kind, a tone no one knows, a size past
-    /// what an `f32` holds, a count past what a `u16` holds.
-    #[hegel::composite]
-    fn wire(tc: &hegel::TestCase, depth: u8) -> Value {
-        use hegel::generators as gs;
-        let pick = |n: usize| tc.draw(gs::integers::<usize>().max_value(n));
-        if pick(9) == 0 {
-            return json!(tc.draw(gs::text().max_size(3)));
-        }
-        let (piece, fields) = PIECES[pick(PIECES.len() - 1)];
-        let mut object = Map::new();
-        object.insert("piece".into(), json!(piece));
-        for &(name, field) in fields {
-            if pick(5) == 0 {
-                continue;
-            }
-            let children = |tc: &hegel::TestCase| -> Value {
-                if depth == 0 {
-                    return json!([]);
-                }
-                let count = tc.draw(gs::integers::<usize>().max_value(2));
-                let child = |_| tc.draw(wire(depth - 1));
-                Value::Array((0..count).map(child).collect())
-            };
-            let value = match field {
-                Field::Text => json!(tc.draw(gs::text().max_size(3))),
-                Field::MaybeText => match pick(2) {
-                    0 => Value::Null,
-                    1 => json!(5),
-                    _ => json!(tc.draw(gs::text().max_size(3))),
-                },
-                Field::Flag => json!(tc.draw(gs::booleans())),
-                Field::Tone => json!(
-                    ["neutral", "good", "warn", "bad", "info", "loud"][pick(5)]
-                ),
-                Field::State => {
-                    json!(["working", "met", "ask", "held", "happy"][pick(4)])
-                }
-                Field::Kind => {
-                    json!(["primary", "plain", "ghost", "hot"][pick(3)])
-                }
-                Field::Look => json!(["calm", "hot", "loud"][pick(2)]),
-                Field::Children => children(tc),
-                Field::Rows => {
-                    let rows = pick(2);
-                    Value::Array((0..rows).map(|_| children(tc)).collect())
-                }
-                Field::Short => json!([0u64, 80, 65_535, 65_536][pick(3)]),
-                Field::Count => {
-                    json!([0u64, 7, u64::from(u32::MAX), 1 << 40][pick(3)])
-                }
-                Field::Time => json!([0i64, -1, i64::MAX, i64::MIN][pick(3)]),
-                Field::Size => match pick(5) {
-                    0 => json!([1.5, 1e39]),
-                    1 => json!(1e39),
-                    2 => json!(-3.5e38),
-                    3 => json!(1e-50),
-                    4 => json!(0.1),
-                    _ => json!(12),
-                },
-                Field::Any => match pick(3) {
-                    0 => Value::Null,
-                    1 => json!({ "n": 1 }),
-                    2 => json!("x"),
-                    _ => json!([1.5]),
-                },
-                Field::To => {
-                    json!({ "plugin": null, "page": "notes", "params": {} })
-                }
-            };
-            object.insert(name.into(), value);
-        }
-        Value::Object(object)
-    }
-
-    /// Shrunk from `reading_a_ui_tree_is_idempotent`: a size past what
-    /// an `f32` holds does not read, as it would read as infinite and
-    /// write back as `null`, which reads as something else again.
-    #[test]
-    fn a_size_past_an_f32_does_not_read() {
-        let sent = json!({ "piece": "qr", "text": "", "size": 1e39 });
-        let read = Node::read(&sent);
-        assert!(matches!(read, Node::Invalid { .. }), "{read:?}");
-        assert_eq!(Node::read(&read.value()), read);
-        let scroll = json!({ "piece": "scroll", "height": -1e39 });
-        assert!(matches!(Node::read(&scroll), Node::Invalid { .. }));
-        let fits = json!({ "piece": "qr", "text": "", "size": 3e38 });
-        assert!(matches!(Node::read(&fits), Node::Qr { .. }));
-    }
-
-    /// Reading a plugin's UI tree is idempotent: a tree read, written
-    /// and read again is the tree read the first time, whatever was
-    /// sent, so a tree that passes through the wire twice draws the
-    /// same. Generator: [`wire`], over the pieces, some wrong.
-    #[hegel::test(test_cases = 1000)]
-    fn reading_a_ui_tree_is_idempotent(tc: hegel::TestCase) {
-        let sent = tc.draw(wire(3));
-        let read = Node::read(&sent);
-        assert_eq!(Node::read(&read.value()), read, "{sent}");
-    }
-
-    #[test]
-    fn flat_node_constructors_round_trip_and_rule_between_rows() {
-        let pieces = vec![
-            Node::mono("src/lib.rs"),
-            Node::num("3 files"),
-            Node::heading("Tools"),
-            Node::rich("**bold**"),
-            Node::toned("warn", Tone::Warn),
-            Node::toned_mono("err", Tone::Bad),
-            Node::quiet("note"),
-            Node::quiet_mono("7a8d41b"),
-            Node::status(State::Met, "Saved"),
-            Node::problem("broken"),
+    fn node_round_trips_json_and_cbor() {
+        let tree = Node::stack([
+            Node::heading("Overview"),
             Node::button(
                 "Run",
-                Kind::Plain,
-                ButtonSize::Small,
+                ButtonVariant::Primary,
                 "run",
-                json!(1),
+                json!({ "id": 1 }),
             ),
-            Node::ghost_button(
-                "Cancel",
-                ButtonSize::Medium,
-                "cancel",
-                Value::Null,
+            Node::button("Cancel", ButtonVariant::Ghost, "cancel", Value::Null),
+            Node::input(
+                "note",
+                Some("Write a note".into()),
+                false,
+                Some("save".into()),
+                true,
+                false,
+                false,
             ),
-            Node::primary_button("Save", ButtonSize::Large, "save", json!({})),
-        ];
-        for piece in &pieces {
-            assert_eq!(Node::read(&piece.value()), *piece);
-        }
-        assert!(Node::ruled(std::iter::empty()).is_empty());
-        assert_eq!(Node::ruled([Node::text("a")]), vec![Node::text("a")]);
-        assert_eq!(
-            Node::ruled([Node::text("a"), Node::text("b")]),
-            vec![Node::text("a"), Node::Rule, Node::text("b")]
-        );
+        ]);
+
+        let json_val = tree.value();
+        assert_eq!(Node::read(&json_val), tree);
+
+        let cbor = minicbor::to_vec(&tree).expect("cbor encode");
+        let decoded: Node = minicbor::decode(&cbor).expect("cbor decode");
+        assert_eq!(decoded, tree);
+
+        let (_, bindings, inputs) = tree.plan_parts().expect("plan");
+        assert_eq!(bindings.len(), 3);
+        assert!(inputs.contains_key("note"));
+    }
+
+    #[test]
+    fn fetched_node_round_trips() {
+        let fetched = Node::Fetched {
+            key: "page/1".into(),
+            fetch: json!({ "act": "page" }),
+        };
+        assert_eq!(Node::read(&fetched.value()), fetched);
+        let cbor = minicbor::to_vec(&fetched).expect("cbor encode");
+        let decoded: Node = minicbor::decode(&cbor).expect("cbor decode");
+        assert_eq!(decoded, fetched);
+    }
+
+    #[test]
+    fn lower_qualifies_actions_and_links() {
+        let piece = json!({
+            "piece": "stack",
+            "children": [
+                { "piece": "button", "label": "Add", "action": "add", "args": { "n": 1 } },
+                { "piece": "link", "label": "Open", "to": { "page": "details" } },
+            ]
+        });
+        let opts = LowerOptions {
+            plugin: Some("demo"),
+            action_prefix: Some("luau/"),
+            compact: false,
+            map_link: None,
+            submit_action: None,
+        };
+        let lowered = Node::lower(&piece, &opts);
+        let (_, bindings, _) = lowered.plan_parts().expect("plan");
+        assert!(bindings.values().any(|act| matches!(
+            act,
+            Act::Plugin { action, .. } if action == "luau/demo/add"
+        )));
+        assert!(bindings.values().any(|act| matches!(
+            act,
+            Act::Navigate(link) if link.page == "details"
+        )));
     }
 }

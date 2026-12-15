@@ -256,12 +256,17 @@ fn map_change_info(info: &ChangeInfo, is_tip: bool) -> LandedChange {
 }
 
 fn extract_diff_text(node: &Node) -> Option<&str> {
+    let (root, _, _) = node.plan_parts()?;
+    extract_plan_diff_text(root)
+}
+
+fn extract_plan_diff_text(node: &heiko_ui_client::plan::Node) -> Option<&str> {
+    use heiko_ui_client::plan::Node as PlanNode;
     match node {
-        Node::Diff { text, .. } | Node::Code { text, .. } => {
-            Some(text.as_str())
-        }
-        Node::Stack { children } | Node::Row { children } => {
-            children.iter().find_map(extract_diff_text)
+        PlanNode::Styled { content, .. } => extract_plan_diff_text(content),
+        PlanNode::Code { text, .. } => Some(text.as_str()),
+        PlanNode::Stack { children, .. } | PlanNode::Row { children, .. } => {
+            children.iter().find_map(extract_plan_diff_text)
         }
         _ => None,
     }

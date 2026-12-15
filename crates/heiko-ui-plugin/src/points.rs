@@ -486,7 +486,7 @@ pub struct InboxItem {
 }
 
 fn nothing() -> Node {
-    Node::Spacer
+    Node::empty()
 }
 
 /// What an [`InboxItem`] is drawn with: one of the interface's icons,

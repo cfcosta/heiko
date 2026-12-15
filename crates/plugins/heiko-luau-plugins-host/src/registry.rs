@@ -1589,16 +1589,11 @@ impl Registry {
         drafts: &BTreeMap<String, String>,
     ) -> serde_json::Value {
         let failed = |why: String| {
-            let tree = heiko_ui_plugin::tree::Node::row([
-                heiko_ui_plugin::tree::Node::Status {
-                    state: heiko_ui_plugin::tree::State::Stopped,
-                    count: None,
-                    label: None,
-                },
-                heiko_ui_plugin::tree::Node::text(format!(
-                    "Its page failed: {why}"
-                )),
-            ]);
+            let tree = heiko_ui_plugin::tree::Node::toned(
+                format!("Its page failed: {why}"),
+                heiko_ui_plugin::tree::Tone::Bad,
+                false,
+            );
             serde_json::json!({ "tree": tree.value() })
         };
         let Some(active) = self.plugin(plugin).await else {
@@ -1656,16 +1651,11 @@ impl Registry {
         picked: &[serde_json::Value],
     ) -> serde_json::Value {
         let failed = |why: String| {
-            let tree = heiko_ui_plugin::tree::Node::row([
-                heiko_ui_plugin::tree::Node::Status {
-                    state: heiko_ui_plugin::tree::State::Stopped,
-                    count: None,
-                    label: None,
-                },
-                heiko_ui_plugin::tree::Node::text(format!(
-                    "Its step failed: {why}"
-                )),
-            ]);
+            let tree = heiko_ui_plugin::tree::Node::toned(
+                format!("Its step failed: {why}"),
+                heiko_ui_plugin::tree::Tone::Bad,
+                false,
+            );
             serde_json::json!({ "tree": tree.value() })
         };
         let Some(active) = self.plugin(plugin).await else {

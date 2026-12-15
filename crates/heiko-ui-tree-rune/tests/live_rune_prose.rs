@@ -1,6 +1,7 @@
 use hegel::{TestCase, generators as gs};
+use heiko_ui_client::plan::Node as ClientNode;
 use heiko_ui_data::theme::Palette;
-use heiko_ui_tree_rune::{Node, prose::draw_markdown_prose_with_links};
+use heiko_ui_tree_rune::prose::draw_markdown_prose_with_links;
 use rune::{
     Cx,
     El,
@@ -59,11 +60,11 @@ fn live_rune_prose_draws_gfm_and_copies_logical_bytes_at_each_width() {
         let viewport = (width, 850.0);
         let mut runtime = Runtime::new(
             Harness::new(
-                Node::Markdown {
-                    text: markdown.clone(),
+                ClientNode::Prose {
+                    key: None,
+                    markdown: markdown.clone(),
                 },
                 width,
-                viewport.1,
             ),
             render_harness,
             viewport,

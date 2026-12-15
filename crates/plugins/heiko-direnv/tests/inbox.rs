@@ -255,11 +255,7 @@ fn two_runs_asking_about_one_envrc_are_one_item() {
     assert_eq!(item.prompt, "Load one-api's .envrc?");
     assert_eq!(
         item.detail,
-        Node::Code {
-            lang: Some("bash".into()),
-            text: "use flake # one-api".into(),
-            first_line: None,
-        }
+        Node::code(Some("bash".into()), "use flake # one-api")
     );
     let said: Vec<(&str, bool, &str)> = item
         .actions

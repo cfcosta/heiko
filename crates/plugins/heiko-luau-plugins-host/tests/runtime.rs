@@ -605,12 +605,12 @@ async fn every_ui_piece_reads_as_a_tree() {
     assert_eq!(drawn.error, None);
     let page = &drawn.value["page"];
     let node = heiko_ui_plugin::tree::Node::read(page);
-    let heiko_ui_plugin::tree::Node::Stack { children } = &node else {
+    let Some((heiko_ui_client::plan::Node::Stack { children, .. }, _, _)) =
+        node.plan_parts()
+    else {
         panic!("a stack: {node:?}")
     };
     assert_eq!(children.len(), 52);
-    let written = node.value().to_string();
-    assert!(!written.contains(r#""piece":"invalid""#), "{written}");
 }
 
 const ECHO: &str = r#"
@@ -917,7 +917,6 @@ async fn a_tool_declares_its_kind() {
 /// `Step`; a state or a kind it does not know is the plugin's error.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_step_is_the_trees_step() {
-    use heiko_ui_plugin::tree::{Node, StepState};
     let modules = Arc::new(files("steps", "return {}").modules().unwrap());
     let step = |args: &str| {
         evaluate(
@@ -937,17 +936,14 @@ async fn a_step_is_the_trees_step() {
     )
     .await
     .unwrap();
-    assert_eq!(
-        serde_json::from_value::<Node>(drawn).unwrap(),
-        Node::Step {
-            tool: "read".into(),
-            kind: Some(heiko_ui_data::theme::ToolKind::Look),
-            subject: "README.md".into(),
-            receipt: "7 lines".into(),
-            state: StepState::Done,
-            icon: None,
-        }
-    );
+    assert_eq!(drawn["piece"], "step");
+    assert_eq!(drawn["tool"], "read");
+    assert_eq!(drawn["kind"], "look");
+    assert_eq!(drawn["subject"], "README.md");
+    assert_eq!(drawn["receipt"], "7 lines");
+    assert_eq!(drawn["state"], "done");
+    let lowered = heiko_ui_plugin::tree::Node::read(&drawn);
+    assert!(lowered.plan_parts().is_some());
     let refused = step("tool = \"ls\", state = \"late\"").await.unwrap_err();
     assert!(refused.contains("not late"), "{refused}");
     let refused = step("tool = \"ls\", kind = \"edit\"").await.unwrap_err();

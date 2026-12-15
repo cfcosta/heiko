@@ -10,7 +10,7 @@
 use heiko_ui_plugin::{
     Handle,
     ViewCx,
-    tree::{Kind, Node, State},
+    tree::{Node, Tone},
 };
 use serde_json::{Value, json};
 
@@ -19,7 +19,7 @@ use crate::{
     Declaration,
     LuauSettings,
     settings::{self, FieldKind},
-    ui::{LuauPluginsUi, rewrite},
+    ui::LuauPluginsUi,
 };
 
 /// What the UI state keys of why a plugin's last change did not hold
@@ -99,23 +99,49 @@ fn field_id(plugin: &str, scope: Option<&str>, key: &str) -> String {
     format!("luau-settings/{plugin}/{}/{key}", scope.unwrap_or_default())
 }
 
-/// A bound piece of a settings page as the tree's own: a toggle a
-/// switch, a choice a row of buttons, a field an input whose Enter
-/// saves. Its ids start with `fields`.
-pub fn bound(piece: &Value, current: &Value, fields: &str) -> Node {
+/// Rewrites bound settings pieces (`toggle`, `choice`, `field`) in a JSON tree
+/// into standard pieces wired to the pane's save actions.
+fn bind_settings_json(piece: &Value, current: &Value, fields: &str) -> Value {
+    match piece {
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| bind_settings_json(item, current, fields))
+                .collect(),
+        ),
+        Value::Object(map) => {
+            let kind =
+                map.get("piece").and_then(Value::as_str).unwrap_or_default();
+            if matches!(kind, "toggle" | "choice" | "field") {
+                return bound_json(piece, current, fields);
+            }
+            let rewritten = map
+                .iter()
+                .map(|(k, v)| {
+                    (k.clone(), bind_settings_json(v, current, fields))
+                })
+                .collect();
+            Value::Object(rewritten)
+        }
+        other => other.clone(),
+    }
+}
+
+fn bound_json(piece: &Value, current: &Value, fields: &str) -> Value {
     let key = piece["key"].as_str().unwrap_or_default().to_owned();
     let value = settings::get_key(current, &key).clone();
     let words = |name: &str| piece[name].as_str().map(str::to_owned);
     match piece["piece"].as_str().unwrap_or_default() {
         "toggle" => {
             let on = value.as_bool().unwrap_or(false);
-            Node::Switch {
-                label: words("label").unwrap_or_default(),
-                detail: words("detail"),
-                on,
-                action: SET.into(),
-                args: json!({ "key": key, "value": !on }),
-            }
+            json!({
+                "piece": "switch",
+                "label": words("label").unwrap_or_default(),
+                "detail": words("detail"),
+                "on": on,
+                "action": SET,
+                "args": { "key": key, "value": !on },
+            })
         }
         "choice" => {
             let multi = piece["multi"].as_bool().unwrap_or(false);
@@ -135,29 +161,30 @@ pub fn bound(piece: &Value, current: &Value, fields: &str) -> Node {
                 .flatten()
                 .filter_map(|v| v.as_str().map(str::to_owned))
                 .collect();
-            Node::row(options.iter().map(|option| {
-                let on = picked.contains(option);
-                let next = if multi {
-                    // Keep the options' order.
-                    let chosen: Vec<Value> = options
-                        .iter()
-                        .filter(|o| picked.contains(o) != (*o == option))
-                        .map(|o| Value::String(o.clone()))
-                        .collect();
-                    Value::Array(chosen)
-                } else {
-                    Value::String(option.clone())
-                };
-                Node::Button {
-                    label: option.clone(),
-                    action: SET.into(),
-                    args: json!({ "key": key, "value": next }),
-                    kind: if on { Kind::Primary } else { Kind::Plain },
-                    icon: None,
-                    size: heiko_ui_plugin::tree::ButtonSize::Small,
-                    wide: false,
-                }
-            }))
+            let buttons: Vec<Value> = options
+                .iter()
+                .map(|option| {
+                    let on = picked.contains(option);
+                    let next = if multi {
+                        let chosen: Vec<Value> = options
+                            .iter()
+                            .filter(|o| picked.contains(o) != (*o == option))
+                            .map(|o| Value::String(o.clone()))
+                            .collect();
+                        Value::Array(chosen)
+                    } else {
+                        Value::String(option.clone())
+                    };
+                    json!({
+                        "piece": "button",
+                        "label": option,
+                        "action": SET,
+                        "args": { "key": key, "value": next },
+                        "kind": if on { "primary" } else { "plain" },
+                    })
+                })
+                .collect();
+            json!({ "piece": "row", "children": buttons })
         }
         "field" => {
             let text = match &value {
@@ -170,19 +197,27 @@ pub fn bound(piece: &Value, current: &Value, fields: &str) -> Node {
             } else {
                 TEXT
             };
-            Node::stack([Node::Input {
-                id: format!("{fields}{key}"),
-                placeholder: Some(text),
-                multiline: false,
-                submit: Some(format!("{submit}{key}")),
-                keep: true,
-                secret: false,
-                local: false,
-                focus: None,
-            }])
+            json!({
+                "piece": "stack",
+                "children": [{
+                    "piece": "input",
+                    "id": format!("{fields}{key}"),
+                    "placeholder": text,
+                    "multiline": false,
+                    "submit": format!("{submit}{key}"),
+                    "keep": true,
+                    "secret": false,
+                    "local": false,
+                }],
+            })
         }
-        _ => Node::read(piece),
+        _ => piece.clone(),
     }
+}
+
+/// A bound piece of a settings page as a [`Node`].
+pub fn bound(piece: &Value, current: &Value, fields: &str) -> Node {
+    Node::read(&bound_json(piece, current, fields))
 }
 
 /// The form drawn from `declaration`'s schema: each setting with its
@@ -223,10 +258,7 @@ pub fn form(declaration: &Declaration) -> Value {
 /// actions save, when it has settings to save.
 pub fn pane(view: &mut ViewCx<'_, LuauPluginsUi>) -> (Node, Option<Saver>) {
     let Some(entry) = view.entry().map(str::to_owned) else {
-        let empty = Node::Empty {
-            text: "Select a plugin to view its settings.".into(),
-        };
-        return (empty, None);
+        return (Node::text("Select a plugin to view its settings."), None);
     };
     let Some(declaration) = view
         .data
@@ -235,15 +267,12 @@ pub fn pane(view: &mut ViewCx<'_, LuauPluginsUi>) -> (Node, Option<Saver>) {
         .find(|plugin| plugin.name == entry)
         .and_then(|plugin| plugin.declaration.clone())
     else {
-        let empty = Node::Empty {
-            text: format!("{entry} does not load."),
-        };
-        return (empty, None);
+        return (Node::text(format!("{entry} does not load.")), None);
     };
     let secrets = secrets_card(&entry, &declaration);
     if declaration.settings.is_none() {
-        let card = secrets.unwrap_or_else(|| Node::Empty {
-            text: format!("{entry} has nothing to set."),
+        let card = secrets.unwrap_or_else(|| {
+            Node::text(format!("{entry} has nothing to set."))
         });
         return (card, None);
     }
@@ -274,16 +303,12 @@ pub fn pane(view: &mut ViewCx<'_, LuauPluginsUi>) -> (Node, Option<Saver>) {
         .and_then(Value::as_str)
         .map(str::to_owned);
     let mut children = vec![body];
-    children.extend(rejected.into_iter().chain(fallback).map(|why| {
-        Node::row([
-            Node::Status {
-                state: State::Ask,
-                count: None,
-                label: None,
-            },
-            Node::text(why),
-        ])
-    }));
+    children.extend(
+        rejected
+            .into_iter()
+            .chain(fallback)
+            .map(|why| Node::toned(why, Tone::Warn, false)),
+    );
     children.extend(secrets);
     let saver = Saver {
         handle: view.handle.clone(),
@@ -293,7 +318,7 @@ pub fn pane(view: &mut ViewCx<'_, LuauPluginsUi>) -> (Node, Option<Saver>) {
         all,
         schema: settings::schema_of(&declaration),
     };
-    (Node::Card { children }, Some(saver))
+    (Node::card(children), Some(saver))
 }
 
 /// The answer to an [`Act::SettingsView`]: the plugin's settings page
@@ -305,21 +330,12 @@ pub fn settings_view(
     fields: &str,
 ) -> Value {
     let tree = match page {
-        Ok(tree) => rewrite(Node::read(&tree), &mut |node| {
-            if node.is_setting() {
-                bound(&node.value(), current, fields)
-            } else {
-                node
-            }
-        }),
-        Err(error) => Node::row([
-            Node::Status {
-                state: State::Stopped,
-                count: None,
-                label: None,
-            },
-            Node::text(format!("Its settings page failed: {error}")),
-        ]),
+        Ok(tree) => Node::read(&bind_settings_json(&tree, current, fields)),
+        Err(error) => Node::toned(
+            format!("Its settings page failed: {error}"),
+            Tone::Bad,
+            false,
+        ),
     };
     json!({ "tree": tree.value() })
 }
@@ -334,32 +350,30 @@ fn secrets_card(entry: &str, declaration: &Declaration) -> Option<Node> {
     if declaration.uses.secrets.is_empty() {
         return None;
     }
-    let mut children = vec![Node::Heading {
-        text: "Secrets".into(),
-    }];
+    let mut children = vec![Node::heading("Secrets")];
     for name in &declaration.uses.secrets {
-        children.push(Node::Rich {
-            text: format!("`{name}`, for its requests to {}", {
+        children.push(Node::prose(format!(
+            "`{name}`, for its requests to {}",
+            {
                 let hosts = &declaration.uses.network;
                 if hosts.is_empty() {
                     "no host".to_owned()
                 } else {
                     hosts.join(", ")
                 }
-            }),
-        });
-        children.push(Node::Input {
-            id: format!("secret/{entry}/{name}"),
-            placeholder: Some("Type a new value, then press Enter".into()),
-            multiline: false,
-            submit: Some(format!("{SET_SECRET}{name}")),
-            keep: false,
-            secret: true,
-            local: false,
-            focus: None,
-        });
+            }
+        )));
+        children.push(Node::input(
+            format!("secret/{entry}/{name}"),
+            Some("Type a new value, then press Enter".into()),
+            false,
+            Some(format!("{SET_SECRET}{name}")),
+            false,
+            true,
+            false,
+        ));
     }
-    Some(Node::Card { children })
+    Some(Node::card(children))
 }
 
 /// The pane of the Luau plugin `entry`.
@@ -400,20 +414,37 @@ mod tests {
     /// key, a field an input under the pane's ids; a failure says why.
     #[test]
     fn a_settings_page_comes_back_bound() {
+        use heiko_ui_client::plan::{ButtonVariant, Node as PlanNode};
+        use heiko_ui_plugin::tree::Act as TreeAct;
+
         let page = json!({ "piece": "stack", "children": [
             { "piece": "toggle", "key": "loud", "label": "Loud" },
             { "piece": "field", "key": "name", "kind": "text" },
         ] });
         let current = json!({ "loud": true, "name": "Ada" });
         let answer = settings_view(Ok(page), &current, "fields/");
-        let Node::Stack { children, .. } = Node::read(&answer["tree"]) else {
+        let parsed = Node::read(&answer["tree"]);
+        let Some((PlanNode::Stack { children, .. }, bindings, _)) =
+            parsed.plan_parts()
+        else {
             panic!("not a stack: {answer}");
         };
         assert!(matches!(
             &children[0],
-            Node::Switch { on: true, args, .. } if args == &json!({ "key": "loud", "value": false })
+            PlanNode::Styled { style, content }
+                if style.variant == Some(ButtonVariant::Switch)
+                    && style.selected == Some(true)
+                    && matches!(
+                        content.as_ref(),
+                        PlanNode::Button { binding, .. }
+                            if matches!(
+                                bindings.get(&binding.0),
+                                Some(TreeAct::Plugin { args, .. })
+                                    if args == &json!({ "key": "loud", "value": false })
+                            )
+                    )
         ));
-        let Node::Stack {
+        let PlanNode::Stack {
             children: field, ..
         } = &children[1]
         else {
@@ -421,16 +452,19 @@ mod tests {
         };
         assert!(matches!(
             &field[0],
-            Node::Input { id, placeholder: Some(text), .. }
-                if id == "fields/name" && text == "Ada"
+            PlanNode::Input { field, placeholder: Some(text), .. }
+                if field == "fields/name" && text == "Ada"
         ));
         let failed = settings_view(Err("it threw".into()), &current, "fields/");
-        let Node::Row { children } = Node::read(&failed["tree"]) else {
-            panic!("not a row: {failed}");
+        let parsed_err = Node::read(&failed["tree"]);
+        let Some((PlanNode::Styled { content, .. }, _, _)) =
+            parsed_err.plan_parts()
+        else {
+            panic!("not styled text: {failed}");
         };
         assert!(matches!(
-            children.as_slice(),
-            [Node::Status { state: State::Stopped, .. }, Node::Text { text }]
+            content.as_ref(),
+            PlanNode::Text { text, .. }
                 if text == "Its settings page failed: it threw"
         ));
     }

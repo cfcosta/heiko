@@ -503,18 +503,12 @@ pub fn columns(names: &[Name], count: usize) -> Node {
         Node::stack(cells().map(|name| {
             let text = format!("{:<width$}", name.text);
             match name.tone {
-                Some(tone) => Node::Toned {
-                    text,
-                    tone,
-                    mono: true,
-                },
-                None => Node::Mono { text },
+                Some(tone) => Node::toned(text, tone, true),
+                None => Node::mono(text),
             }
         }))
     };
-    Node::Stack {
-        children: vec![Node::row((0..count.min(names.len())).map(column))],
-    }
+    Node::stack([Node::row((0..count.min(names.len())).map(column))])
 }
 
 #[cfg(test)]
@@ -569,20 +563,32 @@ mod tests {
 
     /// The texts of each column of drawn names, and what follows them.
     fn column_texts(body: &Node) -> Vec<Vec<String>> {
-        let Node::Stack { children } = body else {
+        use heiko_ui_client::plan::Node as PlanNode;
+        let Some((PlanNode::Stack { children, .. }, _, _)) = body.plan_parts()
+        else {
             panic!("a stack: {body:?}");
         };
-        let Node::Row { children: columns } = &children[0] else {
+        let PlanNode::Row {
+            children: columns, ..
+        } = &children[0]
+        else {
             panic!("a row of columns: {:?}", children[0]);
         };
         columns
             .iter()
             .map(|column| match column {
-                Node::Stack { children } => children
+                PlanNode::Stack { children, .. } => children
                     .iter()
                     .map(|cell| match cell {
-                        Node::Mono { text } | Node::Toned { text, .. } => {
-                            text.clone()
+                        PlanNode::Text { text, .. } => text.clone(),
+                        PlanNode::Styled { content, .. } => {
+                            if let PlanNode::Text { text, .. } =
+                                content.as_ref()
+                            {
+                                text.clone()
+                            } else {
+                                panic!("a styled name: {content:?}")
+                            }
                         }
                         other => panic!("a name: {other:?}"),
                     })

@@ -8,14 +8,7 @@ use heiko_ui_client::{
 };
 use heiko_ui_data::theme::{Color, Face, Palette, Type, Weight};
 use heiko_ui_kit_rune::theme;
-use heiko_ui_tree_rune::{
-    Draw,
-    Node,
-    client,
-    sp,
-    to_rune_color,
-    to_text_style,
-};
+use heiko_ui_tree_rune::{client, sp, to_rune_color, to_text_style};
 use rune::{Cx, El, Env, Family, Runtime};
 
 #[test]
@@ -90,21 +83,6 @@ fn shared_rune_tokens_preserve_both_monospace_policies() {
 const BODY: &str = "An ordinary body";
 const CODE: &str = "type Item = A -> B";
 
-fn code() -> Node {
-    Node::Code {
-        text: CODE.to_owned(),
-        lang: Some("rust".to_owned()),
-        first_line: None,
-    }
-}
-
-fn draw_compatibility(_: &(), _: &mut Cx<()>) -> El {
-    let draw = Draw::<()>::new(&Palette::HEIKO, "compatibility").width(375.0);
-    rune::col()
-        .child(draw.draw(&Node::text(BODY)))
-        .child(draw.draw(&code()))
-}
-
 fn draw_client(_: &(), _: &mut Cx<()>) -> El {
     let plan = Plan::new(
         ClientNode::Stack {
@@ -114,9 +92,10 @@ fn draw_client(_: &(), _: &mut Cx<()>) -> El {
                     key: None,
                     text: BODY.to_owned(),
                 },
-                ClientNode::Mount {
-                    key: NodeKey("code".to_owned()),
-                    token: MountToken(1),
+                ClientNode::Code {
+                    key: None,
+                    lang: Some("rust".to_owned()),
+                    text: CODE.to_owned(),
                 },
             ],
         },
@@ -142,10 +121,7 @@ fn draw_client(_: &(), _: &mut Cx<()>) -> El {
         mount,
         bindings: &BTreeMap::new(),
         on_press: Rc::new(|_: &mut (), _, _| panic!("static plan")),
-        child: &|token| {
-            assert_eq!(token, MountToken(1));
-            Some(Draw::<()>::new(&Palette::HEIKO, "mounted-code").draw(&code()))
-        },
+        child: &|_: MountToken| None,
         compact: true,
         width: 375.0,
     }
@@ -155,31 +131,26 @@ fn draw_client(_: &(), _: &mut Cx<()>) -> El {
 }
 
 #[test]
-fn shared_rune_tokens_render_body_and_code_in_both_trees() {
-    for (view, body_size) in [
-        (draw_compatibility as fn(&(), &mut Cx<()>) -> El, 13.0),
-        (draw_client as fn(&(), &mut Cx<()>) -> El, 14.0),
-    ] {
-        let mut runtime =
-            Runtime::new((), view, (375.0, 400.0), Env::new(true, 1.0));
-        heiko_ui_kit_rune::assets::register_fonts(&mut runtime);
-        runtime.frame(0.0);
-        let elements = runtime.elements();
-        let style = |expected| {
-            elements
-                .iter()
-                .find(|el| el.text.as_deref() == Some(expected))
-                .and_then(|el| el.text_style.as_ref())
-                .unwrap_or_else(|| panic!("missing rendered text {expected:?}"))
-        };
-        let body = style(BODY);
-        let code = style(CODE);
-        assert_eq!(body.size, body_size);
-        assert_eq!(body.line_height, body_size * 1.25);
-        assert_eq!(code.size, 12.5);
-        assert_eq!(code.line_height, 15.625);
-        assert!(body.family.is_some());
-        assert!(code.family.is_some());
-        assert_ne!(body.family, code.family);
-    }
+fn shared_rune_tokens_render_body_and_code_in_client_tree() {
+    let mut runtime =
+        Runtime::new((), draw_client, (375.0, 400.0), Env::new(true, 1.0));
+    heiko_ui_kit_rune::assets::register_fonts(&mut runtime);
+    runtime.frame(0.0);
+    let elements = runtime.elements();
+    let style = |expected| {
+        elements
+            .iter()
+            .find(|el| el.text.as_deref() == Some(expected))
+            .and_then(|el| el.text_style.as_ref())
+            .unwrap_or_else(|| panic!("missing rendered text {expected:?}"))
+    };
+    let body = style(BODY);
+    let code = style(CODE);
+    assert_eq!(body.size, 14.0);
+    assert_eq!(body.line_height, 14.0 * 1.25);
+    assert_eq!(code.size, 12.5);
+    assert_eq!(code.line_height, 15.625);
+    assert!(body.family.is_some());
+    assert!(code.family.is_some());
+    assert_ne!(body.family, code.family);
 }

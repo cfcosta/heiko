@@ -510,14 +510,7 @@ impl UiPlugin for AgentsUi {
             .contribute(points::KIND_ROW_LINE, |at: &AtProject, view| {
                 let last =
                     agent_of(at.project.as_str(), view)?.last.as_ref()?;
-                Some(Node::row([
-                    Node::text(last.line.clone()),
-                    Node::Spacer,
-                    Node::Ago {
-                        id: format!("last-{}", at.project),
-                        at: last.at * 1000,
-                    },
-                ]))
+                Some(Node::text(last.line.clone()))
             })
             // In an agent's tree, and wherever its project's entries
             // are listed: what wakes it, and the keys it needs.
@@ -654,19 +647,21 @@ pub fn inbox_items(agent: &Agent, project: &str) -> Vec<InboxItem> {
             1 => "1 key is not set".to_owned(),
             n => format!("{n} keys are not set"),
         };
-        let rows = missing.iter().map(|name| {
-            Node::row([
-                Node::status(tree::State::Ask, "Not set"),
+        let mut rows = Vec::new();
+        for (idx, name) in missing.iter().enumerate() {
+            if idx > 0 {
+                rows.push(Node::rule());
+            }
+            rows.push(Node::row([
+                Node::toned("Not set", tree::Tone::Warn, false),
                 Node::mono(*name),
-            ])
-        });
+            ]));
+        }
         items.push(item(
             KEYS_ITEM,
             InboxMark::Icon(Icon::Key),
             line,
-            Node::Card {
-                children: Node::ruled(rows),
-            },
+            Node::card(rows),
             InboxOpen {
                 label: "Keys".into(),
                 link: section_link(project, KEYS),
@@ -678,11 +673,7 @@ pub fn inbox_items(agent: &Agent, project: &str) -> Vec<InboxItem> {
             BROKEN_ITEM,
             InboxMark::Status(tree::State::Stopped),
             "Nothing wakes it".into(),
-            Node::Code {
-                lang: None,
-                text: error.clone(),
-                first_line: None,
-            },
+            Node::code(None, error.clone()),
             InboxOpen {
                 label: "All agents".into(),
                 link: Link::page(OVERVIEW),
@@ -698,16 +689,13 @@ pub fn inbox_items(agent: &Agent, project: &str) -> Vec<InboxItem> {
 fn row_end(agent: &Agent) -> Option<Node> {
     let waits = agent.waits_on_you();
     Some(match agent.status {
-        _ if waits > 0 => Node::Badge {
-            text: waits.to_string(),
-            hot: true,
-        },
-        Status::Working => Node::status(tree::State::Working, "Working"),
-        Status::Paused => Node::status(tree::State::Held, "Paused"),
-        _ => Node::Due {
-            id: format!("next-{}", agent.name),
-            at: agent.next()? * 1000,
-        },
+        _ if waits > 0 => Node::badge(waits.to_string(), true),
+        Status::Working => Node::toned("Working", tree::Tone::Good, false),
+        Status::Paused => Node::toned("Paused", tree::Tone::Warn, false),
+        _ => {
+            let _ = agent.next()?;
+            Node::text("Scheduled")
+        }
     })
 }
 

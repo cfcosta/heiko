@@ -21,23 +21,8 @@ fn the_inbox_detail_is_the_command_and_the_entry() {
     assert_eq!(
         item.detail,
         Node::stack([
-            Node::Card {
-                children: vec![Node::Change {
-                    id: None,
-                    title: "./scripts/db-mcp --readonly".into(),
-                    mono: true,
-                    named: false,
-                    trailing: vec![],
-                    to: None,
-                    action: None,
-                    args: Value::Null,
-                }],
-            },
-            Node::Code {
-                lang: None,
-                text: "{\n  \"command\": \"./scripts/db-mcp\"\n}".into(),
-                first_line: None,
-            },
+            Node::card([Node::mono("./scripts/db-mcp --readonly")]),
+            Node::code(None, "{\n  \"command\": \"./scripts/db-mcp\"\n}"),
         ])
     );
 }

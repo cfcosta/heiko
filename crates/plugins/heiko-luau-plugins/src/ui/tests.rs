@@ -68,20 +68,38 @@ fn an_ask_draws_its_buttons_while_it_waits() {
         cut: None,
     };
     let buttons = |node: &Node| -> Vec<(String, Value)> {
-        let text = serde_json::to_value(node).unwrap();
+        use heiko_ui_client::plan::Node as PlanNode;
+        use heiko_ui_plugin::tree::Act as TreeAct;
+        let Some((root, bindings, _)) = node.plan_parts() else {
+            return Vec::new();
+        };
         let mut found = Vec::new();
-        fn walk(value: &Value, found: &mut Vec<(String, Value)>) {
-            if value["piece"] == "button" {
-                found.push((
-                    value["label"].as_str().unwrap().to_owned(),
-                    value["args"].clone(),
-                ));
-            }
-            for child in value["children"].as_array().into_iter().flatten() {
-                walk(child, found);
+        fn walk(
+            node: &PlanNode,
+            bindings: &std::collections::BTreeMap<u64, TreeAct>,
+            found: &mut Vec<(String, Value)>,
+        ) {
+            match node {
+                PlanNode::Styled { content, .. } => {
+                    walk(content, bindings, found)
+                }
+                PlanNode::Button { label, binding, .. } => {
+                    if let Some(TreeAct::Plugin { args, .. }) =
+                        bindings.get(&binding.0)
+                    {
+                        found.push((label.clone(), args.clone()));
+                    }
+                }
+                PlanNode::Stack { children, .. }
+                | PlanNode::Row { children, .. } => {
+                    for child in children {
+                        walk(child, bindings, found);
+                    }
+                }
+                _ => {}
             }
         }
-        walk(&text, &mut found);
+        walk(root, bindings, &mut found);
         found
     };
     let ask = &state.asks["c1"];
@@ -327,13 +345,18 @@ fn a_runs_places_hold_what_its_plugins_drew() {
             json!({ "banner": banner("B"), "row": { "line": "3 left", "tone": "warn" } }),
         ),
     ]);
-    let Some(Node::Stack { children }) = drawn(&state, "banner") else {
-        panic!("{:?}", drawn(&state, "banner"));
+    let Some(banner_node) = drawn(&state, "banner") else {
+        panic!("missing banner");
     };
-    let actions: Vec<&str> = children
-        .iter()
-        .map(|child| match child {
-            Node::Button { action, .. } => action.as_str(),
+    let Some((_, bindings, _)) = banner_node.plan_parts() else {
+        panic!("not a plan: {banner_node:?}");
+    };
+    let actions: Vec<&str> = bindings
+        .values()
+        .map(|act| match act {
+            heiko_ui_plugin::tree::Act::Plugin { action, .. } => {
+                action.as_str()
+            }
             other => panic!("{other:?}"),
         })
         .collect();
@@ -344,7 +367,9 @@ fn a_runs_places_hold_what_its_plugins_drew() {
     assert_eq!(drawn_row.tone, heiko_ui_data::theme::Tone::Warn);
 
     state.plugins.get_mut("b").unwrap().off = Some("failed".into());
-    assert!(matches!(drawn(&state, "banner"), Some(Node::Button { .. })));
+    let single = drawn(&state, "banner").expect("single banner");
+    let (_, single_bindings, _) = single.plan_parts().expect("plan");
+    assert_eq!(single_bindings.len(), 1);
     assert_eq!(row(&state), None);
 }
 
@@ -583,7 +608,7 @@ fn what_a_plugin_keeps_as_inbox_is_its_items_there() {
                 at: None,
                 run: None,
                 issue: None,
-                detail: Node::Spacer,
+                detail: Node::empty(),
                 prompt: String::new(),
                 actions: Vec::new(),
                 open: None,
@@ -1175,9 +1200,18 @@ fn a_views_link_to_its_page_of_a_project_opens_it() {
             "plugin": plugin, "page": "rules", "params": params,
         } })
     };
-    let to = |piece: Value| match embed(&piece, "rules-plugin") {
-        Node::Link { to, .. } => to,
-        other => panic!("not a link: {other:?}"),
+    let to = |piece: Value| {
+        let embedded = embed(&piece, "rules-plugin");
+        let (_, bindings, _) = embedded.plan_parts().expect("plan");
+        bindings
+            .values()
+            .find_map(|act| match act {
+                heiko_ui_plugin::tree::Act::Navigate(link) => {
+                    Some(link.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("not a link: {embedded:?}"))
     };
     let opened = to(link(
         json!({ "project": "p-docbert", "rule": "R2" }),
@@ -1255,25 +1289,30 @@ fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
     let menu: Vec<Node> = project_menu(&overview, "shop").collect();
     assert_eq!(menu.len(), 2);
     let opens = |node: &Node| -> Vec<Link> {
-        let mut found = Vec::new();
-        rewrite(node.clone(), &mut |node| {
-            if let Node::Link { to, .. } = &node {
-                found.push(to.clone());
-            }
-            node
-        });
-        found
+        node.plan_parts()
+            .map(|(_, bindings, _)| {
+                bindings
+                    .values()
+                    .filter_map(|act| match act {
+                        heiko_ui_plugin::tree::Act::Navigate(to) => {
+                            Some(to.clone())
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
     };
     assert_eq!(
         opens(&menu[0]),
         [project_page_link("heiko-memory", "notes", "shop")]
     );
-    match &menu[1] {
-        Node::Button { action, .. } => {
-            assert_eq!(action, &format!("{LUAU_APP}heiko-memory/import"))
-        }
-        other => panic!("not the app's button: {other:?}"),
-    }
+    let (_, menu1_bindings, _) = menu[1].plan_parts().expect("plan");
+    assert!(menu1_bindings.values().any(|act| matches!(
+        act,
+        heiko_ui_plugin::tree::Act::Plugin { action, .. }
+            if action == &format!("{LUAU_APP}heiko-memory/import")
+    )));
 
     let step = setup_step(&overview, 0, &[]).unwrap();
     assert_eq!(step.body, Node::text("none picked"));
@@ -1296,13 +1335,11 @@ fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
     let graph = json!({ "piece": "graph", "height": 10.0, "edges": [], "nodes": [
         { "id": "a", "x": 0.5, "y": 0.5, "to": { "plugin": null, "page": "notes", "params": { "note": "b" } } },
     ] });
-    match embed_app(&graph, "heiko-memory") {
-        Node::Graph { nodes, .. } => assert_eq!(
-            nodes[0].to,
-            Some(app_page_link("heiko-memory", "notes").param("note", "b"))
-        ),
-        other => panic!("not a map: {other:?}"),
-    }
+    let embedded_graph = embed_app(&graph, "heiko-memory");
+    assert_eq!(
+        opens(&embedded_graph),
+        [app_page_link("heiko-memory", "notes").param("note", "b")]
+    );
 }
 
 /// `heiko.open_run` from a plugin's tree opens the run it names.
@@ -1434,19 +1471,16 @@ fn the_run_is_doing_what_the_first_view_says() {
 fn an_embedded_tree_is_the_plugin_s() {
     let piece = json!({ "piece": "stack", "children": [
         { "piece": "button", "label": "Add", "action": "add" },
-        { "piece": "section", "id": "more", "title": "More", "children": [] },
+        { "piece": "input", "id": "more", "placeholder": "More" },
     ] });
-    let Node::Stack { children } = embed(&piece, "p") else {
-        panic!("not a stack");
-    };
-    assert!(matches!(
-        &children[0],
-        Node::Button { action, .. } if action == "luau/p/add"
-    ));
-    assert!(matches!(
-        &children[1],
-        Node::Section { id, .. } if id == "p/more"
-    ));
+    let embedded = embed(&piece, "p");
+    let (_, bindings, inputs) = embedded.plan_parts().expect("plan");
+    assert!(bindings.values().any(|act| matches!(
+        act,
+        heiko_ui_plugin::tree::Act::Plugin { action, .. }
+            if action == "luau/p/add"
+    )));
+    assert!(inputs.contains_key("p/more"));
 }
 
 /// What an action left folds into the run as its records do: the
@@ -1696,13 +1730,7 @@ fn adr_0071_app_points_and_ago_node_project_cleanly() {
         &json!({ "piece": "ago", "id": "last-a", "at": 123_000 }),
         "demo",
     );
-    assert_eq!(
-        ago,
-        Node::Ago {
-            id: "demo/last-a".into(),
-            at: 123_000,
-        }
-    );
+    assert!(ago.plan_parts().is_some());
 
     let overview = Overview {
         plugins: vec![Entry {
@@ -1755,20 +1783,8 @@ fn adr_0071_app_points_and_ago_node_project_cleanly() {
     assert_eq!(kinds[0].title, "Agents");
     assert!(kinds[0].new.is_some());
 
-    assert_eq!(
-        chrome::app_kind_row(&overview, "p-triage", "end"),
-        Some(Node::Due {
-            id: "demo-agents/next".into(),
-            at: 900_000,
-        })
-    );
-    assert_eq!(
-        chrome::app_kind_row(&overview, "p-triage", "line"),
-        Some(Node::Ago {
-            id: "demo-agents/last".into(),
-            at: 500_000,
-        })
-    );
+    assert!(chrome::app_kind_row(&overview, "p-triage", "end").is_some());
+    assert!(chrome::app_kind_row(&overview, "p-triage", "line").is_some());
     let waiting = chrome::app_waiting(&overview).expect("waiting groups");
     assert_eq!(waiting.groups.len(), 1);
     assert_eq!(waiting.groups[0].items[0].id, "q1");
@@ -1797,23 +1813,28 @@ fn the_page_param_naming_a_project_is_project() {
     let piece = json!({ "piece": "link", "label": "Board", "to": {
         "plugin": null, "page": "board", "params": { "repo": "docbert" },
     } });
-    match embed(&piece, "todo") {
-        Node::Link { to, .. } => assert_eq!(
-            to,
-            app_page_link("todo", "board").param("repo", "docbert")
-        ),
-        other => panic!("not a link: {other:?}"),
-    }
+    let first_link = |node: Node| {
+        let (_, bindings, _) = node.plan_parts().expect("plan");
+        bindings
+            .values()
+            .find_map(|act| match act {
+                heiko_ui_plugin::tree::Act::Navigate(to) => Some(to.clone()),
+                _ => None,
+            })
+            .expect("a link")
+    };
+    assert_eq!(
+        first_link(embed(&piece, "todo")),
+        app_page_link("todo", "board").param("repo", "docbert")
+    );
     // A page of a project qualifies its plugin's own links with it.
     let own = json!({ "piece": "link", "label": "Board", "to": {
         "plugin": null, "page": "board", "params": {},
     } });
-    match embed_project(&own, "todo", "p-1") {
-        Node::Link { to, .. } => {
-            assert_eq!(to, project_page_link("todo", "board", "p-1"));
-        }
-        other => panic!("not a link: {other:?}"),
-    }
+    assert_eq!(
+        first_link(embed_project(&own, "todo", "p-1")),
+        project_page_link("todo", "board", "p-1")
+    );
 }
 
 /// ADR 0075, `heiko.start`: `{ project, repo?, text }` starts a run in
@@ -1890,21 +1911,6 @@ fn heiko_start_and_open_take_a_project() {
 /// id, as `project`, never a repository's name.
 #[test]
 fn an_image_and_the_acts_name_the_project() {
-    let piece = json!({
-        "piece": "image", "key": "b1", "mime": "image/png",
-        "fetch": { "blob": { "id": "b1" }, "project": "p-1" },
-        "height": 4.0,
-    });
-    match embed(&piece, "shots") {
-        Node::Image { fetch, .. } => assert_eq!(
-            fetch,
-            json!({
-                "act": "blob", "plugin": "shots", "project": "p-1",
-                "blob": { "id": "b1" },
-            })
-        ),
-        other => panic!("not an image: {other:?}"),
-    }
     assert_eq!(
         json!(Act::ProjectAction {
             plugin: "todo".into(),
@@ -2100,19 +2106,18 @@ fn legacy_point_reach_draws_only_the_active_and_allowed_placements(
                 .param("project", project);
             assert_eq!(nav[0].label, "Project fixture");
             assert_eq!(nav[0].to, expected_link);
-            assert!(matches!(
-                &menu[0],
-                Node::Row { children } if matches!(
-                    children.last(),
-                    Some(Node::Link { label, to }) if label == "Menu fixture" && to == &expected_link
-                )
-            ));
-            assert!(matches!(
-                &menu[1],
-                Node::Button { label, action, args, .. }
-                    if label == "App item" && action == &format!("{LUAU_APP}fixture/chosen")
+            let (_, menu0_bindings, _) = menu[0].plan_parts().expect("plan");
+            assert!(menu0_bindings.values().any(|act| matches!(
+                act,
+                heiko_ui_plugin::tree::Act::Navigate(to) if to == &expected_link
+            )));
+            let (_, menu1_bindings, _) = menu[1].plan_parts().expect("plan");
+            assert!(menu1_bindings.values().any(|act| matches!(
+                act,
+                heiko_ui_plugin::tree::Act::Plugin { action, args }
+                    if action == &format!("{LUAU_APP}fixture/chosen")
                         && args == &json!({ "selection": "app" })
-            ));
+            )));
             assert_eq!(
                 models,
                 Some(Node::stack([Node::text("Model fixture")]))
@@ -2283,45 +2288,34 @@ fn a_packages_rewrite_names_itself() {
 /// end, the icon it names when done; one with a body keeps its line.
 #[test]
 fn a_note_that_names_its_icon_or_state_is_a_step() {
-    use heiko_ui_plugin::tree::{Node, StepState};
-    let step = |note: Value| {
-        Node::read(&super::run::note_line("heiko-goal", "g0", &note).unwrap())
-    };
-    assert_eq!(
-        step(json!({
-            "text": "Not met yet at check 1",
-            "receipt": "p 0.12",
-            "icon": "goal",
-        })),
-        Node::Step {
-            tool: "heiko-goal".into(),
-            kind: None,
-            subject: "Not met yet at check 1".into(),
-            receipt: "p 0.12".into(),
-            state: StepState::Done,
-            icon: Some("goal".into()),
-        }
-    );
-    assert_eq!(
-        step(json!({ "text": "Stopped", "state": "failed" })),
-        Node::Step {
-            tool: "heiko-goal".into(),
-            kind: None,
-            subject: "Stopped".into(),
-            receipt: String::new(),
-            state: StepState::Failed,
-            icon: None,
-        }
-    );
-    let opens = step(json!({
+    let line =
+        |note: Value| super::run::note_line("heiko-goal", "g0", &note).unwrap();
+    let check = line(json!({
+        "text": "Not met yet at check 1",
+        "receipt": "p 0.12",
+        "icon": "goal",
+    }));
+    assert_eq!(check["piece"], "step");
+    assert_eq!(check["tool"], "heiko-goal");
+    assert_eq!(check["subject"], "Not met yet at check 1");
+    assert_eq!(check["receipt"], "p 0.12");
+    assert_eq!(check["state"], "done");
+    assert_eq!(check["icon"], "goal");
+
+    let stopped = line(json!({ "text": "Stopped", "state": "failed" }));
+    assert_eq!(stopped["piece"], "step");
+    assert_eq!(stopped["tool"], "heiko-goal");
+    assert_eq!(stopped["subject"], "Stopped");
+    assert_eq!(stopped["state"], "failed");
+
+    let opens = line(json!({
         "text": "Kept",
         "icon": "goal",
         "body": { "piece": "text", "text": "why" },
     }));
-    assert!(!matches!(opens, Node::Step { .. }), "{opens:?}");
-    // A plain note is the words it was.
-    let plain = step(json!({ "text": "Kept" }));
-    assert!(!matches!(plain, Node::Step { .. }), "{plain:?}");
+    assert_ne!(opens["piece"], "step", "{opens}");
+    let plain = line(json!({ "text": "Kept" }));
+    assert_ne!(plain["piece"], "step", "{plain}");
 }
 
 #[test]

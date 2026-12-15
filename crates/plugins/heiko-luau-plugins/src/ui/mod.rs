@@ -30,7 +30,7 @@ use heiko_ui_plugin::{
         AtSetup,
     },
     step::{Body, Step},
-    tree::{Node, StepState, Tone},
+    tree::{Node, Tone},
 };
 use serde_json::{Value, json};
 
@@ -77,7 +77,6 @@ use chrome::{
 };
 pub use commands::read_command;
 use commands::{command_popover, commands, run_command, start_plugin_chat};
-pub(crate) use embed::rewrite;
 use embed::{ANSWER, LUAU, LUAU_APP, LUAU_PAGE, LUAU_PROJECT, allow_card};
 pub use embed::{PAGE_PARAM, PROJECT_PARAM, embed, embed_app, embed_project};
 use pages::page;
@@ -552,9 +551,7 @@ impl UiPlugin for LuauPluginsUi {
                 // plugin not yet moved to that draws, keeps its card.
                 Some(match run::note_line(&plugin, &at.key, &note) {
                     Some(line) => embed(&line, &plugin),
-                    None => Node::Card {
-                        children: vec![embed(&note, &plugin)],
-                    },
+                    None => Node::card([embed(&note, &plugin)]),
                 })
             })
             // A package's rewrite, as a row under its own name: what it
@@ -562,30 +559,27 @@ impl UiPlugin for LuauPluginsUi {
             // when it gave one to open onto.
             .contribute(points::REWRITE, |at: &AtRewrite, view| {
                 let entry = view.state?.rewrites.get(&at.key)?;
-                let step = Node::Step {
-                    tool: entry.plugin.clone(),
-                    kind: None,
-                    subject: entry
-                        .says
-                        .clone()
-                        .unwrap_or_else(|| "Rewrote the context".into()),
-                    receipt: at
-                        .tokens
-                        .map(|(before, after)| {
-                            format!(
-                                "{} to {}",
-                                heiko_ui_data::format::tokens(before),
-                                heiko_ui_data::format::tokens(after)
-                            )
-                        })
-                        .unwrap_or_default(),
-                    state: StepState::Done,
-                    icon: None,
-                };
+                let mut parts = vec![
+                    Node::mono(entry.plugin.clone()),
+                    Node::text(
+                        entry
+                            .says
+                            .clone()
+                            .unwrap_or_else(|| "Rewrote the context".into()),
+                    ),
+                ];
+                if let Some((before, after)) = at.tokens {
+                    parts.push(Node::mono(format!(
+                        "{} to {}",
+                        heiko_ui_data::format::tokens(before),
+                        heiko_ui_data::format::tokens(after)
+                    )));
+                }
+                let step = Node::row(parts);
                 Some(match &entry.body {
-                    Some(body) => Node::Stack {
-                        children: vec![step, embed(body, &entry.plugin)],
-                    },
+                    Some(body) => {
+                        Node::stack([step, embed(body, &entry.plugin)])
+                    }
                     None => step,
                 })
             })
@@ -597,16 +591,12 @@ impl UiPlugin for LuauPluginsUi {
                 let flag = state.plugins.iter().find_map(|(name, plugin)| {
                     let reason = plugin.flags.get(&at.call_id)?;
                     Some(Node::row([
-                        Node::Status {
-                            state: heiko_ui_plugin::tree::State::Flagged,
-                            count: None,
-                            label: Some(format!("flagged by {name}")),
-                        },
-                        Node::Toned {
-                            text: format!("{name}: {reason}"),
-                            tone: Tone::Neutral,
-                            mono: false,
-                        },
+                        Node::badge(format!("flagged by {name}"), true),
+                        Node::toned(
+                            format!("{name}: {reason}"),
+                            Tone::Neutral,
+                            false,
+                        ),
                     ]))
                 });
                 let drawn = on_card(state, &at.call_id, "badge");

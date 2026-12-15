@@ -304,11 +304,7 @@ fn an_agent_nothing_wakes_is_an_item() {
     assert_eq!(item.line, "Nothing wakes it");
     assert_eq!(
         item.detail,
-        Node::Code {
-            lang: None,
-            text: "src/agent.luau:3: unexpected symbol".into(),
-            first_line: None,
-        }
+        Node::code(None, "src/agent.luau:3: unexpected symbol")
     );
     assert_eq!(item.open.as_ref().unwrap().label, "All agents");
     crossed(&item);

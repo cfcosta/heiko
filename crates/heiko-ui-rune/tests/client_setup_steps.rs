@@ -10,7 +10,7 @@ use heiko_ui_plugin::{
     UiPlugin,
     ViewCx,
     points::{self, SetupAt, SetupView},
-    tree::{ButtonSize, Kind, Node},
+    tree::Node,
 };
 use heiko_ui_rune::{
     RuneScreenRunner,
@@ -59,20 +59,18 @@ impl UiPlugin for Provider {
                     heading: format!("Provider {}", view.plugin.0),
                     detail: String::new(),
                     body: Node::stack([
-                        Node::Input {
-                            id: "callback".into(),
-                            placeholder: Some("Paste code".into()),
-                            multiline: false,
-                            submit: Some("complete".into()),
-                            keep: false,
-                            secret: true,
-                            local: false,
-                            focus: None,
-                        },
+                        Node::input(
+                            "callback",
+                            Some("Paste code".into()),
+                            false,
+                            Some("complete".into()),
+                            false,
+                            true,
+                            false,
+                        ),
                         Node::button(
                             "Connect",
-                            Kind::Primary,
-                            ButtonSize::Medium,
+                            heiko_ui_client::plan::ButtonVariant::Primary,
                             "connect",
                             json!({}),
                         ),

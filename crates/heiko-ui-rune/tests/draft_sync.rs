@@ -603,30 +603,26 @@ fn plugin_test_view(
     s: &RuneShellState,
     _cx: &mut rune::Cx<RuneShellState>,
 ) -> rune::El {
-    let node = Node::Stack {
-        children: vec![
-            Node::Input {
-                id: "rule".into(),
-                placeholder: Some("Add rule".into()),
-                multiline: false,
-                submit: Some("add_rule".into()),
-                keep: false,
-                secret: false,
-                local: false,
-                focus: None,
-            },
-            Node::Input {
-                id: "api_key".into(),
-                placeholder: Some("Secret key".into()),
-                multiline: false,
-                submit: Some("save_key".into()),
-                keep: false,
-                secret: true,
-                local: false,
-                focus: None,
-            },
-        ],
-    };
+    let node = Node::stack([
+        Node::input(
+            "rule",
+            Some("Add rule".into()),
+            false,
+            Some("add_rule".into()),
+            false,
+            false,
+            false,
+        ),
+        Node::input(
+            "api_key",
+            Some("Secret key".into()),
+            false,
+            Some("save_key".into()),
+            false,
+            true,
+            false,
+        ),
+    ]);
     col()
         .w_full()
         .h_full()
@@ -656,16 +652,15 @@ fn live_field_view(
     }
     let width = state.window_size.0;
     for (owner, secret) in [(EDITOR_OWNER, false), (SECRET_OWNER, true)] {
-        let node = Node::Input {
-            id: "entry".into(),
-            placeholder: Some("Entry".into()),
-            multiline: false,
-            submit: Some("save_entry".into()),
-            keep: false,
+        let node = Node::input(
+            "entry",
+            Some("Entry".into()),
+            false,
+            Some("save_entry".into()),
+            false,
             secret,
-            local: false,
-            focus: None,
-        };
+            false,
+        );
         body = body.child(heiko_ui_rune::plugins::plugin_tree(
             state,
             owner,

@@ -6,7 +6,7 @@ use heiko_ui_plugin::{
     ENTRY,
     Link,
     ViewCx,
-    tree::{Node, State, draft_key},
+    tree::{Node, draft_key},
 };
 use serde_json::{Value, json};
 
@@ -39,9 +39,7 @@ pub(super) fn page(view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
     {
         return embed_as(page, entry, LUAU_APP);
     }
-    Node::Empty {
-        text: String::new(),
-    }
+    Node::empty()
 }
 
 fn fetched_page(
@@ -154,16 +152,7 @@ pub fn project_page_link(plugin: &str, page: &str, project: &str) -> Link {
         .param(PROJECT_PARAM, project)
 }
 
-/// A state's icon.
-pub(super) fn status(state: State) -> Node {
-    Node::Status {
-        state,
-        count: None,
-        label: None,
-    }
-}
-
 /// Small print in mono.
 pub(super) fn small(text: impl Into<String>) -> Node {
-    Node::quiet_mono(text)
+    Node::mono(text)
 }

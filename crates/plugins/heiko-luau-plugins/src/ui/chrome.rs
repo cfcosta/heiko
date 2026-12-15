@@ -16,7 +16,7 @@ use heiko_ui_plugin::{
         SetupRepo,
         SetupView,
     },
-    tree::{Node, Tone},
+    tree::Node,
 };
 use serde_json::{Value, json};
 
@@ -321,7 +321,7 @@ fn inbox_item(
         run: some(&item["run"]).map(|run| RunId(run.into())),
         issue: some(&item["issue"]),
         detail: match (&item["detail"], project) {
-            (Value::Null, _) => Node::Spacer,
+            (Value::Null, _) => Node::empty(),
             (detail, Some(project)) => embed_project(detail, plugin, project),
             (detail, None) => embed_app(detail, plugin),
         },
@@ -449,24 +449,10 @@ pub(super) fn project_menu<'a>(
                 .as_ref()
                 .and_then(|declaration| declaration.project_menu.as_ref())
                 .map(|menu| {
-                    Node::row([
-                        Node::Icon {
-                            name: if menu.icon.is_empty() {
-                                "plug".into()
-                            } else {
-                                menu.icon.clone()
-                            },
-                            tone: Tone::Neutral,
-                        },
-                        Node::Link {
-                            label: menu.label.clone(),
-                            to: project_page_link(
-                                &entry.name,
-                                &menu.page,
-                                project,
-                            ),
-                        },
-                    ])
+                    Node::link(
+                        menu.label.clone(),
+                        project_page_link(&entry.name, &menu.page, project),
+                    )
                 });
             let kept = entry
                 .app

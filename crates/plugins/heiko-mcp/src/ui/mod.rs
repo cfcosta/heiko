@@ -596,23 +596,8 @@ pub fn inbox_item(project: &str, row: &PendingRow) -> InboxItem {
         run: None,
         issue: None,
         detail: Node::stack([
-            Node::Card {
-                children: vec![Node::Change {
-                    id: None,
-                    title: row.transport.clone(),
-                    mono: true,
-                    named: false,
-                    trailing: vec![],
-                    to: None,
-                    action: None,
-                    args: Value::Null,
-                }],
-            },
-            Node::Code {
-                lang: None,
-                text: entry_text(&row.entry),
-                first_line: None,
-            },
+            Node::card([Node::mono(row.transport.clone())]),
+            Node::code(None, entry_text(&row.entry)),
         ]),
         prompt: format!(
             "The project's .heiko/mcp.json wants to start {}",

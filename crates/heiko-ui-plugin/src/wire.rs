@@ -593,38 +593,17 @@ mod tests {
     }
 
     fn node(tc: &TestCase) -> crate::tree::Node {
-        use crate::tree::{Kind, Node, StepState};
-        match tc.draw(gs::integers::<u8>().max_value(4)) {
+        use crate::tree::Node;
+        match tc.draw(gs::integers::<u8>().max_value(3)) {
             0 => Node::text(word(tc)),
-            1 => Node::Mono { text: word(tc) },
-            2 => Node::Button {
-                label: word(tc),
-                action: word(tc),
-                args: serde_json::json!({ "n": tc.draw(gs::integers::<i32>()) }),
-                kind: Kind::Plain,
-                icon: maybe(tc),
-                size: Default::default(),
-                wide: tc.draw(gs::booleans()),
-            },
-            3 => Node::Step {
-                tool: word(tc),
-                kind: tc.draw(gs::booleans()).then(|| {
-                    tc.draw_silent(gs::sampled_from(
-                        heiko_ui_data::theme::ToolKind::ALL.to_vec(),
-                    ))
-                }),
-                subject: word(tc),
-                receipt: word(tc),
-                state: tc.draw_silent(gs::sampled_from(vec![
-                    StepState::Done,
-                    StepState::Running,
-                    StepState::Failed,
-                    StepState::Waits,
-                    StepState::Stopped,
-                ])),
-                icon: tc.draw(gs::booleans()).then(|| word(tc)),
-            },
-            _ => Node::stack([Node::text(word(tc)), Node::Rule]),
+            1 => Node::mono(word(tc)),
+            2 => Node::button(
+                word(tc),
+                heiko_ui_client::plan::ButtonVariant::Secondary,
+                word(tc),
+                serde_json::json!({ "n": tc.draw(gs::integers::<i32>()) }),
+            ),
+            _ => Node::stack([Node::text(word(tc)), Node::rule()]),
         }
     }
 
