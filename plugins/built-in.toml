@@ -16,6 +16,7 @@ plugins = [
   "heiko-memory",
   "heiko-notify",
   "heiko-test-stats",
+  "heiko-observability",
   "heiko-compaction",
 ]
 

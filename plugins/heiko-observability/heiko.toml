@@ -1,0 +1,4 @@
+name = "heiko-observability"
+version = "0.1.0"
+description = "Tracks per-run tool latency, errors, token and cache efficiency, verification status, and context compactions in the run inspector."
+entry = "src/plugin.luau"
