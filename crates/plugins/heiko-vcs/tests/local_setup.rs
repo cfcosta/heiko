@@ -262,7 +262,7 @@ fn build(
     write(&folder.join(".git/info/exclude"), "*.log\n");
     for (k, files) in world.commits.iter().enumerate() {
         for (file, content) in files {
-            write(&folder.join(FILES[*file]), &format!("{k}-{content}\n"));
+            write(&folder.join(FILES[*file]), format!("{k}-{content}\n"));
         }
         person.git(&folder, &["add", "-A"]);
         person.git(
@@ -337,7 +337,7 @@ fn build(
     if let (Some(plan), Some(jj)) = (&world.jj, jj) {
         person.run_jj(jj, &folder, &["git", "init", "--colocate"]);
         for (k, file) in plan.commits.iter().enumerate() {
-            write(&folder.join(FILES[*file]), &format!("jj-{k}\n"));
+            write(&folder.join(FILES[*file]), format!("jj-{k}\n"));
             person.run_jj(jj, &folder, &["commit", "-m", &format!("j{k}")]);
         }
         if let Some(bookmark) = plan.bookmark {
@@ -358,7 +358,7 @@ fn build(
     for edit in &world.edits {
         match edit {
             Edit::Write { file, content } => {
-                write(&folder.join(FILES[*file]), &format!("edit-{content}\n"));
+                write(&folder.join(FILES[*file]), format!("edit-{content}\n"));
             }
             Edit::Stage { file } => {
                 let _ = person.try_git(&folder, &["add", "--", FILES[*file]]);
@@ -1358,7 +1358,7 @@ impl Machine {
                 Err(error) if divergent(&error) => return,
                 moved => moved.unwrap(),
             };
-            write(&machine.main_dir.join("t"), &format!("heiko {k}\n"));
+            write(&machine.main_dir.join("t"), format!("heiko {k}\n"));
             let committed = match block_on_io(
                 machine.vcs.commit_all(format!("heiko {k}"), "main"),
             ) {
@@ -1385,7 +1385,7 @@ impl Machine {
     fn person_commits(&mut self, tc: TestCase) {
         let content = tc.draw(gs::integers::<u8>().max_value(3));
         let file = FILES[index(&tc, FILES.len())];
-        write(&self.folder.join(file), &format!("person {content}\n"));
+        write(&self.folder.join(file), format!("person {content}\n"));
         self.person.git(&self.folder, &["add", "-A"]);
         self.person.git(
             &self.folder,

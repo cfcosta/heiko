@@ -467,17 +467,17 @@ fn build(person: &Person, base: &Path, world: &World) -> Built {
     person.git(&main, &["init", "--quiet"]);
     let ignores = &world.ignores;
     if let Some((patterns, _)) = &ignores.gitignore {
-        write(&main.join(".gitignore"), &lines(patterns));
+        write(&main.join(".gitignore"), lines(patterns));
     }
     if !ignores.exclude.is_empty() {
-        write(&main.join(".git/info/exclude"), &lines(&ignores.exclude));
+        write(&main.join(".git/info/exclude"), lines(&ignores.exclude));
     }
     match &ignores.global {
         Some((patterns, Global::Xdg)) => {
-            write(&person.config().join("git/ignore"), &lines(patterns));
+            write(&person.config().join("git/ignore"), lines(patterns));
         }
         Some((patterns, Global::Key)) => {
-            write(&person.home().join("my-ignore"), &lines(patterns));
+            write(&person.home().join("my-ignore"), lines(patterns));
             write(
                 &person.home().join(".gitconfig"),
                 "[core]\n\texcludesFile = ~/my-ignore\n",
@@ -489,7 +489,7 @@ fn build(person: &Person, base: &Path, world: &World) -> Built {
     for (k, writes) in world.commits.iter().enumerate() {
         let mut paths = Vec::new();
         for &(file, content) in writes {
-            write(&main.join(FILES[file]), &format!("{k}-{content}\n"));
+            write(&main.join(FILES[file]), format!("{k}-{content}\n"));
             paths.push(FILES[file]);
         }
         if k == 0 && matches!(ignores.gitignore, Some((_, true))) {
@@ -713,7 +713,7 @@ fn apply(person: &Person, main: &Path, edit: &Edit) {
     };
     match *edit {
         Edit::Write { file, content } => {
-            write(&path(file), &format!("edit-{content}\n"));
+            write(&path(file), format!("edit-{content}\n"));
         }
         Edit::Stage { file } => {
             if path(file).exists() || tracked(file) {
@@ -1322,7 +1322,7 @@ fn build_jj(
     person.run_jj(jj, &root, &["git", "init", mode]);
     for (k, (files, bookmark)) in world.commits.iter().enumerate() {
         for &file in files {
-            write(&root.join(FILES[file]), &format!("jj-{k}\n"));
+            write(&root.join(FILES[file]), format!("jj-{k}\n"));
         }
         person.run_jj(jj, &root, &["commit", "-m", &format!("c{k}")]);
         if let Some(bookmark) = bookmark {

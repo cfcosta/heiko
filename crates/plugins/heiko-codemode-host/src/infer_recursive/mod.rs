@@ -1574,6 +1574,18 @@ impl Host for RecursiveHost {
     }
 }
 
+/// Configuration for constructing an [`InferTool`].
+pub(crate) struct InferToolConfig {
+    pub(crate) budget: Arc<Budget>,
+    pub(crate) host_model: String,
+    pub(crate) inference_model: Option<String>,
+    pub(crate) fast_model: Option<String>,
+    pub(crate) reasoning: Option<ReasoningEffort>,
+    pub(crate) artifacts: Option<heiko_artifacts::Bytes>,
+    pub(crate) repo_tree: Option<Arc<dyn heiko_ui_plugin::vcs::RepoTreeReader>>,
+    pub(crate) workspace_dir: Option<std::path::PathBuf>,
+}
+
 /// The per-run `tools.infer` tool: supports single calls, concurrent `batch`
 /// fan-out, and recursive RLM (`depth > 0`, capped at [`MAX_DEPTH`]).
 pub(crate) struct InferTool {
@@ -1589,28 +1601,19 @@ impl InferTool {
          for single calls or {ok, results, usage, error} for batches. A recursive call whose worker \
          used final_artifact also returns artifact = {handle, id, digest, size_bytes}.";
 
-    pub(crate) fn new(
-        budget: Arc<Budget>,
-        host_model: String,
-        inference_model: Option<String>,
-        fast_model: Option<String>,
-        reasoning: Option<ReasoningEffort>,
-        artifacts: Option<heiko_artifacts::Bytes>,
-        repo_tree: Option<Arc<dyn heiko_ui_plugin::vcs::RepoTreeReader>>,
-        workspace_dir: Option<std::path::PathBuf>,
-    ) -> Self {
+    pub(crate) fn new(config: InferToolConfig) -> Self {
         Self {
             engine: Arc::new(InferEngine {
-                budget: HierarchicalBudget::root(budget),
-                host_model,
-                inference_model,
-                fast_model,
-                reasoning,
+                budget: HierarchicalBudget::root(config.budget),
+                host_model: config.host_model,
+                inference_model: config.inference_model,
+                fast_model: config.fast_model,
+                reasoning: config.reasoning,
                 max_depth: MAX_DEPTH,
                 guardrail: Arc::new(BatchGuardrail::default()),
-                artifacts,
-                repo_tree,
-                workspace_dir,
+                artifacts: config.artifacts,
+                repo_tree: config.repo_tree,
+                workspace_dir: config.workspace_dir,
             }),
             parameters: infer_parameters(),
             output_schema: infer_output_schema(),

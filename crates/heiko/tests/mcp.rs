@@ -1,5 +1,10 @@
 //! Rendered MCP server settings journeys against the host's saved configuration.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
+
 use heiko_mcp::ui::Act;
 use heiko_testing::scripted::ScriptedModel;
 use heiko_ui_state::{WorkspaceEvent, route::Route, update::HostUpdate};
@@ -160,10 +165,10 @@ fn mcp_editor_recovers_from_a_real_settings_write_failure() {
     );
     ui.screen.state_mut().take_workspace_events();
 
-    let original = entry("Should outlive a rejected write");
+    let original = entry("Should outlive a rejected write").to_string();
     click_button(&mut ui.screen, "Add a server");
     type_into(&mut ui.screen, NAME_INPUT, SERVER_NAME);
-    type_into(&mut ui.screen, ENTRY_INPUT, &original.to_string());
+    type_into(&mut ui.screen, ENTRY_INPUT, &original);
     assert!(ui.screen.state_mut().take_workspace_events().is_empty());
     click_button(&mut ui.screen, "Save");
     assert!(ui.screen.state_mut().take_workspace_events().is_empty());
@@ -196,7 +201,7 @@ fn mcp_editor_recovers_from_a_real_settings_write_failure() {
                     .state()
                     .plugin_inputs
                     .values()
-                    .any(|edit| edit.text == original.to_string())
+                    .any(|edit| edit.text == original)
             );
             return Some(());
         }

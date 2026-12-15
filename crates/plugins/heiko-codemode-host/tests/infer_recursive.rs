@@ -786,7 +786,7 @@ fn recursive_worker_can_read_parent_artifacts_and_emit_final_artifact() {
     block_on(async {
         let art_dir = tempfile::tempdir().unwrap();
         let bytes = heiko_artifacts::Bytes::new(
-            art_dir.path().to_path_buf(),
+            art_dir.path(),
             heiko_artifacts::Quotas::default(),
         )
         .unwrap();
@@ -1144,7 +1144,7 @@ fn artifacts_search_works_in_codemode_and_recursive_workers() {
     block_on(async {
         let art_dir = tempfile::tempdir().unwrap();
         let bytes = heiko_artifacts::Bytes::new(
-            art_dir.path().to_path_buf(),
+            art_dir.path(),
             heiko_artifacts::Quotas::default(),
         )
         .unwrap();

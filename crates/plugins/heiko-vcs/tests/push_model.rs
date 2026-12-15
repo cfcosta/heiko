@@ -80,16 +80,6 @@ impl Origin {
     fn origin_main(&self) -> String {
         git(&self.bare, &["rev-parse", "refs/heads/main"])
     }
-
-    /// The main workspace onto trunk's head.
-    fn catch_up(&self) {
-        block_on(self.main.move_onto(
-            self.checkout.trunk().unwrap(),
-            self.checkout.trunk_name().unwrap(),
-            true,
-        ))
-        .unwrap();
-    }
 }
 
 fn write_files(dir: &Path, files: &Files) {

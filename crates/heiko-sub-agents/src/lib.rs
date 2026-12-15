@@ -1879,6 +1879,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test is a synchronous entry point (ADR 0028)"
+    )]
     async fn await_subagents_takes_kept_and_failed_but_leaves_done_for_landing()
     {
         let agents = SubAgents::default();
@@ -1957,6 +1961,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test is a synchronous entry point (ADR 0028)"
+    )]
     async fn await_subagents_respects_timeout_and_refusing_variant_errors() {
         let agents = SubAgents::default();
         let _slow = insert_child(&agents, "sub-slow");
@@ -1984,6 +1992,10 @@ mod tests {
     }
 
     #[tokio::test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test is a synchronous entry point (ADR 0028)"
+    )]
     async fn poll_steer_and_stop_subagents_work_and_match_refusing_schemas() {
         use heiko_agent::tool::{AgentTool as _, Exposure};
         let agents = SubAgents::default();

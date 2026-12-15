@@ -205,14 +205,16 @@ impl Plugin for Codemode {
             .map_err(PluginError::from)?;
         let budget = Budget::restored(self.inference_limits, restored);
         let infer = Arc::new(crate::infer_recursive::InferTool::new(
-            budget,
-            plan.model().to_owned(),
-            self.inference_model.clone(),
-            self.fast_model.clone(),
-            plan.reasoning,
-            self.tool.artifacts.clone(),
-            self.repo_tree.clone(),
-            self.workspace_dir.clone(),
+            crate::infer_recursive::InferToolConfig {
+                budget,
+                host_model: plan.model().to_owned(),
+                inference_model: self.inference_model.clone(),
+                fast_model: self.fast_model.clone(),
+                reasoning: plan.reasoning,
+                artifacts: self.tool.artifacts.clone(),
+                repo_tree: self.repo_tree.clone(),
+                workspace_dir: self.workspace_dir.clone(),
+            },
         ));
         plan.add_tool(infer);
         let tools: Vec<ToolEntry> = plan

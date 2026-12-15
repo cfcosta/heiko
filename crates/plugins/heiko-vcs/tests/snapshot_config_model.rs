@@ -560,16 +560,16 @@ impl Disk {
         }
         write(&jj.join("config.toml"), &text);
         if let Some(aliases) = &world.redefined {
-            write(&jj.join("conf.d/later.toml"), &aliases_text(aliases));
+            write(&jj.join("conf.d/later.toml"), aliases_text(aliases));
         }
         let git = self.config_dir(world).join("git");
         if let Some(patterns) = &world.default_ignore {
-            write(&git.join("ignore"), &ignore_text(patterns));
+            write(&git.join("ignore"), ignore_text(patterns));
         }
         if let Some(excludes) = &world.excludes {
             write(
                 &self.excludes_path(excludes),
-                &ignore_text(&excludes.patterns),
+                ignore_text(&excludes.patterns),
             );
             let section = format!(
                 "[core]\n\texcludesFile = {}\n",
@@ -601,11 +601,11 @@ impl Disk {
         }
         write(
             &self.git_dir().join("info/exclude"),
-            &ignore_text(&world.info_exclude),
+            ignore_text(&world.info_exclude),
         );
         for (file, size) in &world.files {
             let path = self.workspace().join(path_of(*file));
-            write(&path, &"x".repeat(*size as usize));
+            write(&path, "x".repeat(*size as usize));
         }
     }
 
