@@ -1522,7 +1522,7 @@ pub fn models_value_or_plan(
 pub const REWRITE_LIMIT: Duration = Duration::from_secs(600);
 
 /// How long a test file may run.
-const TEST_LIMIT: Duration = Duration::from_secs(10);
+const TEST_LIMIT: Duration = Duration::from_secs(30);
 
 impl Loaded {
     /// Runs the plugin's tests, each file in a fresh VM against fake
