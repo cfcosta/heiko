@@ -1037,6 +1037,35 @@ impl RuneSession {
                 } else {
                     self.runner.state_mut().repo_row_menu = None;
                 }
+                if matches!(screen, "workspace" | "workspace-clean") {
+                    let state = self.runner.state_mut();
+                    state.select_workspace_file(Some((
+                        "heiko-agent".into(),
+                        "crates/heiko-ai/src/retry.rs".into(),
+                    )));
+                    state.apply_host_update(
+                        &heiko_ui_state::update::HostUpdate::ProjectWorkspaceFileDiff {
+                            project: "heiko-agent".into(),
+                            repo: "heiko-agent".into(),
+                            path: "crates/heiko-ai/src/retry.rs".into(),
+                            diff_key: (String::new(), String::new()),
+                            diff: Some(crate::screens::demo_retry_combined_diff()),
+                            error: None,
+                        },
+                        0,
+                    );
+                } else if matches!(
+                    screen,
+                    "workspace-dirty" | "workspace-queued"
+                ) {
+                    let state = self.runner.state_mut();
+                    state.pick_workspace_target_run(heiko_agent::tool::RunId(
+                        std::sync::Arc::from("retry-after"),
+                    ));
+                    state.set_workspace_commit_title(
+                        "Clamp server retry-after to policy bounds".into(),
+                    );
+                }
                 self.settle();
                 Ok(Value::Null)
             }
@@ -1607,14 +1636,12 @@ impl RuneSession {
                 let project = state
                     .active_workspace_project_id()
                     .ok_or("no active workspace project")?;
-                let vm = state.with_workspace(|ws| {
-                    ws.project_workspace_view_model(&project)
-                });
+                let (repo, run, file) = state.workspace_selection_for(&project);
                 Ok(json!({
                     "project": project.as_str(),
-                    "repo": vm.repo_filter,
-                    "run": vm.run_filter,
-                    "file": vm.selected_file,
+                    "repo": repo,
+                    "run": run,
+                    "file": file,
                 }))
             }
             "take_open_urls" => {

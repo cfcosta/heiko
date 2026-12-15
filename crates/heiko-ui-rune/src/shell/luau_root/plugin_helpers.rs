@@ -16,14 +16,6 @@ use heiko_ui_plugin::{
 use heiko_ui_state::{
     models::{ModelChoice, Speed},
     plugins::Origin,
-    project_workspace::{
-        ProjectWorkspaceIntent,
-        ProjectWorkspaceRunRow,
-        ProjectWorkspaceSurface,
-        ProjectWorkspaceViewModel,
-        WorkspaceDiscardScope,
-    },
-    route::Route,
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
 use rune::{El, TextEdit, edit_access, row, text, text_input};
@@ -31,11 +23,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use super::{ContentFrame, display_capped as display, scoped_plugin};
-use crate::{
-    RuneShellState,
-    plugins::plugin_tree_scoped,
-    state::resolve_workspace_project_id,
-};
+use crate::{RuneShellState, plugins::plugin_tree_scoped};
 
 // ---------------------------------------------------------------------------
 // `local_plugin_ui` typed helpers
@@ -407,66 +395,6 @@ pub(super) fn draw_scoped_plugin_node(
 // Workspace surface helpers (`workspace_*.rs`)
 // ---------------------------------------------------------------------------
 
-pub(super) struct CapturedWorkspace {
-    pub(super) vm: ProjectWorkspaceViewModel,
-    pub(super) project: String,
-    pub(super) snapshot_revision: u64,
-    #[allow(dead_code)]
-    pub(super) diff_keys: BTreeMap<String, (String, String)>,
-    pub(super) discard_scope: Option<WorkspaceDiscardScope>,
-}
-
-/// Captures the workspace view model and snapshot metadata when on
-/// `Route::Workspace` (and optionally matching `required_surface`).
-pub(super) fn capture_workspace_vm(
-    state: &RuneShellState,
-    required_surface: Option<ProjectWorkspaceSurface>,
-) -> Option<CapturedWorkspace> {
-    let (is_workspace, snapshot_revision, diff_keys, discard_scope) = state
-        .with_workspace(|ws| {
-            let is_workspace = matches!(ws.route(), Route::Workspace);
-            let snap = resolve_workspace_project_id(ws)
-                .and_then(|id| ws.project_workspace(&id));
-            let rev = snap.map(|s| s.revision).unwrap_or(0);
-            let keys =
-                snap.map(|s| s.repo_revisions.clone()).unwrap_or_default();
-            let scope = snap.map(|s| s.discard_scope());
-            (is_workspace, rev, keys, scope)
-        });
-    if !is_workspace {
-        return None;
-    }
-    let vm = crate::workspace_view::view_model_for(state);
-    if required_surface.is_some_and(|expected| vm.surface != expected) {
-        return None;
-    }
-    let project = vm
-        .project
-        .as_ref()
-        .map(|id| id.0.clone())
-        .unwrap_or_default();
-    Some(CapturedWorkspace {
-        vm,
-        project,
-        snapshot_revision,
-        diff_keys,
-        discard_scope,
-    })
-}
-
-pub(super) fn run_title_for(
-    runs: &[ProjectWorkspaceRunRow],
-    run_id: &RunId,
-) -> String {
-    let raw = runs
-        .iter()
-        .find(|row| &row.run == run_id)
-        .map(|row| row.title.as_str())
-        .filter(|title| !title.is_empty())
-        .unwrap_or(run_id.0.as_ref());
-    display(raw, 180)
-}
-
 pub(super) fn map_change_kind<T>(
     kind: DataChangeKind,
     added: T,
@@ -513,66 +441,6 @@ pub(super) fn map_provider_model_ref<T>(
         .map(|(p, _)| p.to_owned())
         .unwrap_or_default();
     build(provider, choice.model.clone())
-}
-
-pub(super) fn discard_confirm_prompt(vm: &ProjectWorkspaceViewModel) -> String {
-    let files = vm.dirty_file_count;
-    let repos = vm.dirty_repo_count;
-    let saved = vm.user_commits_above_megamerge;
-    let file_noun = if files == 1 { "file" } else { "files" };
-    let saved_noun = if saved == 1 { "change" } else { "changes" };
-
-    match (files > 0, saved > 0) {
-        (true, true) if repos > 1 => format!(
-            "Discard {files} {file_noun} across {repos} repositories and {saved} saved {saved_noun}?"
-        ),
-        (true, true) => {
-            format!(
-                "Discard {files} {file_noun} and {saved} saved {saved_noun}?"
-            )
-        }
-        (true, false) if repos > 1 => {
-            format!("Discard {files} {file_noun} across {repos} repositories?")
-        }
-        (true, false) => format!("Discard {files} {file_noun}?"),
-        (false, true) => format!("Discard {saved} saved {saved_noun}?"),
-        (false, false) => "Discard workspace changes?".to_owned(),
-    }
-}
-
-/// Confirms a pending workspace discard only if the live project, snapshot
-/// revision, and discard scope still match; otherwise cancels the stale
-/// confirmation prompt.
-#[allow(dead_code)]
-pub(super) fn confirm_if_current(
-    state: &mut RuneShellState,
-    expected_project: &str,
-    expected_revision: u64,
-    expected_scope: &WorkspaceDiscardScope,
-) {
-    let live_match = state.with_workspace(|ws| {
-        if !matches!(ws.route(), Route::Workspace) {
-            return false;
-        }
-        let Some(proj_id) = resolve_workspace_project_id(ws) else {
-            return false;
-        };
-        if proj_id.0 != expected_project {
-            return false;
-        }
-        let Some(snap) = ws.project_workspace(&proj_id) else {
-            return false;
-        };
-        snap.revision == expected_revision
-            && &snap.discard_scope() == expected_scope
-    });
-    let vm = crate::workspace_view::view_model_for(state);
-    if live_match && vm.confirming_discard {
-        state
-            .dispatch_project_workspace(ProjectWorkspaceIntent::ConfirmDiscard);
-    } else if vm.confirming_discard {
-        state.dispatch_project_workspace(ProjectWorkspaceIntent::CancelDiscard);
-    }
 }
 
 pub(super) fn read_overview(

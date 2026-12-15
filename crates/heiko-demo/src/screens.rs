@@ -1752,7 +1752,8 @@ fn parse_single_demo_diff(diff_text: &str) -> heiko_ui_data::diff::FileDiff {
         .expect("demo unified diff parses into one FileDiff")
 }
 
-fn demo_retry_combined_diff() -> heiko_ui_data::diff::FileDiff {
+#[allow(dead_code)]
+pub(crate) fn demo_retry_combined_diff() -> heiko_ui_data::diff::FileDiff {
     let mut diff = parse_single_demo_diff(
         "--- a/crates/heiko-ai/src/retry.rs\n\
          +++ b/crates/heiko-ai/src/retry.rs\n\
@@ -1799,12 +1800,9 @@ fn open_workspace_snapshot(
 }
 
 fn open_workspace_clean(ws: &mut HeadlessWorkspace) {
-    use heiko_ui_state::project_workspace::{
-        ProjectWorkspaceIntent,
-        WorkspaceOriginSync,
-    };
+    use heiko_ui_state::project_workspace::WorkspaceOriginSync;
 
-    let project = open_workspace_snapshot(ws, 4, false, |snap| {
+    let _ = open_workspace_snapshot(ws, 4, false, |snap| {
         snap.origin_sync = WorkspaceOriginSync {
             up_to_date: true,
             behind_commits: 0,
@@ -1813,24 +1811,6 @@ fn open_workspace_clean(ws: &mut HeadlessWorkspace) {
             fetch_errors: Vec::new(),
         };
     });
-    let _ = ws.project_workspace_intent(
-        project.clone(),
-        ProjectWorkspaceIntent::SelectFile(Some((
-            "heiko-agent".into(),
-            "crates/heiko-ai/src/retry.rs".into(),
-        ))),
-    );
-    let _ = ws.apply(
-        &HostUpdate::ProjectWorkspaceFileDiff {
-            project,
-            repo: "heiko-agent".into(),
-            path: "crates/heiko-ai/src/retry.rs".into(),
-            diff_key: (String::new(), String::new()),
-            diff: Some(demo_retry_combined_diff()),
-            error: None,
-        },
-        0,
-    );
 }
 
 fn demo_workspace_dirty_files() -> (
@@ -1887,14 +1867,11 @@ fn demo_workspace_dirty_files() -> (
 }
 
 fn open_workspace_dirty(ws: &mut HeadlessWorkspace, queued: bool) {
-    use heiko_ui_state::project_workspace::{
-        ProjectWorkspaceIntent,
-        QueuedWorkspaceRoute,
-    };
+    use heiko_ui_state::project_workspace::QueuedWorkspaceRoute;
 
     let (dirty_files, dirty_added, dirty_removed) =
         demo_workspace_dirty_files();
-    let project = open_workspace_snapshot(
+    let _ = open_workspace_snapshot(
         ws,
         if queued { 9 } else { 7 },
         false,
@@ -1911,16 +1888,6 @@ fn open_workspace_dirty(ws: &mut HeadlessWorkspace, queued: bool) {
                 });
             }
         },
-    );
-    let _ = ws.project_workspace_intent(
-        project.clone(),
-        ProjectWorkspaceIntent::PickTargetRun(RunId(Arc::from("retry-after"))),
-    );
-    let _ = ws.project_workspace_intent(
-        project,
-        ProjectWorkspaceIntent::EditCommitTitle(
-            "Clamp server retry-after to policy bounds".into(),
-        ),
     );
 }
 

@@ -755,10 +755,18 @@ impl Input {
                 graph,
                 run_header,
                 selected_run_id,
-                workspace.client_repository_filter(),
+                crate::workspace_view::client_repository_filter(
+                    workspace,
+                    &state.workspace_ui,
+                ),
                 state
                     .supports_client_workspace_terminal()
-                    .then(|| workspace.client_workspace_terminal())
+                    .then(|| {
+                        crate::workspace_view::client_workspace_terminal(
+                            workspace,
+                            &state.workspace_ui,
+                        )
+                    })
                     .flatten(),
                 super::mcp_summary::capture(state, workspace),
                 native_diff,

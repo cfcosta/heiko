@@ -4,7 +4,6 @@ use heiko_ui_state::{
     pairing::ClientScope,
     project_workspace::{
         ProjectWorkspaceCombinedFile,
-        ProjectWorkspaceIntent,
         ProjectWorkspaceSnapshot,
     },
 };
@@ -97,18 +96,7 @@ fn start(source: &str, width: f32) -> RuneScreenRunner {
     let mut state = workspace(width);
     state.navigate_workspace(Route::Workspace);
     refresh(&mut state, 1);
-    state.update_workspace(|workspace| {
-        (
-            (),
-            workspace.project_workspace_intent(
-                "work".into(),
-                ProjectWorkspaceIntent::SelectFile(Some((
-                    REPO.into(),
-                    PATH.into(),
-                ))),
-            ),
-        )
-    });
+    state.select_workspace_file(Some((REPO.into(), PATH.into())));
     deliver(&mut state, 1, false);
     state.take_workspace_events();
     let mut roots = Roots::default();
@@ -279,18 +267,9 @@ fn client_native_surface_rejects_replayed_or_duplicate_slots_and_bounds_material
     );
     first.state_mut().navigate_workspace(Route::Workspace);
     refresh(first.state_mut(), 2);
-    first.state_mut().update_workspace(|workspace| {
-        (
-            (),
-            workspace.project_workspace_intent(
-                "work".into(),
-                ProjectWorkspaceIntent::SelectFile(Some((
-                    REPO.into(),
-                    PATH.into(),
-                ))),
-            ),
-        )
-    });
+    first
+        .state_mut()
+        .select_workspace_file(Some((REPO.into(), PATH.into())));
     deliver(first.state_mut(), 2, true);
     repaint(&mut first);
     assert!(shown(

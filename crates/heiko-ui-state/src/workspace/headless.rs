@@ -46,12 +46,7 @@ use crate::{
     launch::{Launch, LaunchAsk, Launches},
     pairing::{PairRequest, PairStep, Pairing, PairingUpdate},
     phones::PhoneUp,
-    project_workspace::{
-        ProjectWorkspaceIntent,
-        ProjectWorkspaceSnapshot,
-        ProjectWorkspaceViewModel,
-        ProjectWorkspaceViewState,
-    },
+    project_workspace::ProjectWorkspaceSnapshot,
     route::{Route, Tab},
     setup::{CloneState, RepoClone, Setup, SetupStep, SetupUpdate, Stage},
     update::HostUpdate,
@@ -615,8 +610,6 @@ pub struct HeadlessWorkspace {
     pub project: Option<ProjectId>,
     /// Whether the switcher's menu is open.
     pub switcher_open: bool,
-    /// Per-project local UI view state for the Workspace screen (ADR 0078).
-    pub project_workspace_views: BTreeMap<ProjectId, ProjectWorkspaceViewState>,
     pub fields: WorkspaceFields,
     /// The text last loaded into or read from the composer for the
     /// loaded draft key: what tells a local edit from a remote one.
@@ -691,7 +684,6 @@ impl HeadlessWorkspace {
             open_projects: HashSet::new(),
             project: None,
             switcher_open: false,
-            project_workspace_views: BTreeMap::new(),
             fields: WorkspaceFields::default(),
             composer_draft_shown: String::new(),
             composer_draft_key_loaded: None,
@@ -864,7 +856,6 @@ impl HeadlessWorkspace {
         self.seen_replies.clear();
         self.open_projects.clear();
         self.project = None;
-        self.project_workspace_views.clear();
         self.fields.composer.clear();
         self.composer_draft_shown.clear();
         self.composer_draft_key_loaded = None;
@@ -902,7 +893,6 @@ impl HeadlessWorkspace {
         self.seen_replies.clear();
         self.open_projects.clear();
         self.project = None;
-        self.project_workspace_views.clear();
         self.fields.composer.clear();
         self.composer_draft_shown.clear();
         self.composer_draft_key_loaded = None;
@@ -1324,56 +1314,10 @@ impl HeadlessWorkspace {
                 self.inbox_history_loaded = true;
                 self.observe_shared_client_graph();
                 self.restore_projects();
-                for (project, snapshot) in &self.synced.project_workspaces {
-                    events.extend(
-                        self.project_workspace_views
-                            .entry(project.clone())
-                            .or_default()
-                            .on_snapshot(snapshot),
-                    );
-                }
                 self.sync_composer_draft();
             }
             HostUpdate::ClassADelta(_) => {
-                if !self.synced.catalog.projects.is_empty() {
-                    self.project_workspace_views.retain(|id, _| {
-                        self.synced.catalog.is_listed_project(id)
-                    });
-                }
                 self.sync_composer_draft();
-            }
-            HostUpdate::ProjectWorkspace(snapshot) => {
-                if let Some(current) =
-                    self.synced.project_workspaces.get(&snapshot.project)
-                {
-                    events.extend(
-                        self.project_workspace_views
-                            .entry(snapshot.project.clone())
-                            .or_default()
-                            .on_snapshot(current),
-                    );
-                }
-            }
-            HostUpdate::ProjectWorkspaceFileDiff {
-                project,
-                repo,
-                path,
-                diff_key,
-                diff,
-                error,
-            } => {
-                let current = self.synced.project_workspaces.get(project);
-                self.project_workspace_views
-                    .entry(project.clone())
-                    .or_default()
-                    .on_file_diff(
-                        current,
-                        repo.clone(),
-                        path.clone(),
-                        diff_key.clone(),
-                        diff.clone(),
-                        error.clone(),
-                    );
             }
             HostUpdate::Run(view) => {
                 if let Some(req) = view.fork_request.as_deref()
@@ -1381,44 +1325,10 @@ impl HeadlessWorkspace {
                     && self.opens_launched(&launch)
                 {
                     events.extend(self.navigate(Route::Run(view.id.clone())));
-                } else if let Some(req) = view.fork_request.as_deref() {
-                    for view_state in self.project_workspace_views.values_mut()
-                    {
-                        if view_state.on_extracted_run(
-                            &view.id,
-                            &view.title,
-                            Some(req),
-                        ) {
-                            break;
-                        }
-                    }
                 }
             }
             HostUpdate::LaunchFailed { request, error } => {
                 self.launches.failed(request, error.clone());
-            }
-            HostUpdate::ProjectWorkspaceRejected {
-                project,
-                operation,
-                request,
-                error,
-            } => {
-                if let Some(view) =
-                    self.project_workspace_views.get_mut(project)
-                {
-                    use crate::project_workspace::WorkspaceOperation;
-                    match operation {
-                        WorkspaceOperation::Move => {
-                            view.on_move_failed(Some(request), error.clone());
-                        }
-                        WorkspaceOperation::Extract => {
-                            view.on_extract_failed(
-                                Some(request),
-                                error.clone(),
-                            );
-                        }
-                    }
-                }
             }
             HostUpdate::Views { answers } => {
                 for (key, built) in answers {
@@ -2035,10 +1945,6 @@ impl HeadlessWorkspace {
         let catalog = &self.synced.catalog;
         self.open_projects
             .retain(|id| catalog.is_listed_project(id));
-        if !catalog.projects.is_empty() {
-            self.project_workspace_views
-                .retain(|id, _| catalog.is_listed_project(id));
-        }
         if self.open_projects.is_empty() {
             self.open_projects.extend(
                 catalog
@@ -2172,58 +2078,6 @@ impl HeadlessWorkspace {
         project: &ProjectId,
     ) -> Option<&ProjectWorkspaceSnapshot> {
         self.synced.project_workspaces.get(project)
-    }
-
-    /// Device-local view state for `project`'s Workspace screen, if initialized.
-    pub fn project_workspace_view(
-        &self,
-        project: &ProjectId,
-    ) -> Option<&ProjectWorkspaceViewState> {
-        self.project_workspace_views.get(project)
-    }
-
-    /// Pure derived view model for `project`'s Workspace screen.
-    pub fn project_workspace_view_model(
-        &self,
-        project: &ProjectId,
-    ) -> ProjectWorkspaceViewModel {
-        let snapshot = self.synced.project_workspaces.get(project);
-        match self.project_workspace_views.get(project) {
-            Some(view) => view.view_model(snapshot),
-            None => ProjectWorkspaceViewState::default().view_model(snapshot),
-        }
-    }
-
-    /// Dispatches one [`ProjectWorkspaceIntent`] against `project`'s Workspace
-    /// screen state and returns any resulting [`WorkspaceEvent`]s.
-    pub fn project_workspace_intent(
-        &mut self,
-        project: ProjectId,
-        intent: ProjectWorkspaceIntent,
-    ) -> Vec<WorkspaceEvent> {
-        let intent = match intent {
-            ProjectWorkspaceIntent::ClickStartNewRun {
-                model,
-                request: None,
-            } => ProjectWorkspaceIntent::ClickStartNewRun {
-                model,
-                request: Some(uuid::Uuid::new_v4().to_string()),
-            },
-            intent => intent,
-        };
-        let snapshot = self.synced.project_workspaces.get(&project);
-        let view = self.project_workspace_views.entry(project).or_default();
-        let mut events = view.reduce(snapshot, intent);
-        for event in &mut events {
-            if let WorkspaceEvent::MoveWorkspaceToRun { request, .. } = event
-                && let Some(pending) = view.pending_move.as_mut()
-            {
-                let id = uuid::Uuid::new_v4().to_string();
-                pending.request = Some(id.clone());
-                *request = Some(id);
-            }
-        }
-        events
     }
 
     // Onboarding.

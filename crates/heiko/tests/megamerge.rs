@@ -1162,7 +1162,24 @@ fn golden_1_parallel_multi_repo_runs_converge_live_while_uncommitted_wip_stays_i
         path: "auth.rs".into(),
         diff_key,
     });
-    h.settle();
+    let expected_project = h.project.clone();
+    let mut received_file_diff = false;
+    h.settle_with(|out| {
+        if let HostOut::Update(HostUpdate::ProjectWorkspaceFileDiff {
+            project,
+            repo,
+            path,
+            diff: Some(_),
+            error: None,
+            ..
+        }) = out
+            && project == &expected_project
+            && repo == REPO_A
+            && path == "auth.rs"
+        {
+            received_file_diff = true;
+        }
+    });
 
     assert_eq!(h.opened_terminals.last(), Some(&h.workspace_root()));
     let (editor_dir, code_ws_file) = h.opened_editors.last().unwrap();
@@ -1184,12 +1201,10 @@ fn golden_1_parallel_multi_repo_runs_converge_live_while_uncommitted_wip_stays_i
         .collect();
     assert_eq!(folder_paths, vec![REPO_A, REPO_B]);
 
-    // Check on-demand `ProjectWorkspaceFileDiff` delivery into `HeadlessWorkspace`.
-    let view = h.ui.project_workspace_view(&h.project).unwrap();
+    // Check on-demand `ProjectWorkspaceFileDiff` delivery from host.
     assert!(
-        view.loaded_combined_diffs
-            .contains_key(&(REPO_A.to_owned(), "auth.rs".to_owned())),
-        "full unified FileDiff loaded on demand into ProjectWorkspaceViewState"
+        received_file_diff,
+        "full unified FileDiff delivered on demand via HostUpdate::ProjectWorkspaceFileDiff"
     );
 }
 

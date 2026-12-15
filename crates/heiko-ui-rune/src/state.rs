@@ -13,7 +13,7 @@ use heiko_ui_data::theme::{Accent, NARROW_MAX_PX, PHONE_MAX_PX, ToolKind};
 use heiko_ui_plugin::{ProjectId, RepoId};
 use heiko_ui_state::{
     models::{ModelChoice, Speed},
-    project_workspace::{ProjectWorkspaceIntent, WorkspaceSidebarIndicator},
+    project_workspace::WorkspaceSidebarIndicator,
     route::Route,
     update::HostUpdate,
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
@@ -700,7 +700,7 @@ pub struct RuneShellState {
     /// Outgoing `PluginFetch` requests queued during `view()` / `plugin_tree()`.
     pub pending_fetches: Arc<Mutex<Vec<(String, String, serde_json::Value)>>>,
     /// The source run and request ID of the fork to open on completion.
-    pending_open_fork: Option<(Route, Option<ProjectId>, String)>,
+    pub(crate) pending_open_fork: Option<(Route, Option<ProjectId>, String)>,
     pub(crate) forks: HashMap<RunId, ForkIntent>,
     pub(crate) issue_edits: HashMap<
         (&'static str, String, String),
@@ -790,6 +790,8 @@ pub struct RuneShellState {
     pub setup_repo_filter: SyncedEdit,
     pub setup_first_task: SyncedEdit,
     pub workspace_commit_title: SyncedEdit,
+    pub(crate) workspace_ui:
+        std::collections::BTreeMap<ProjectId, crate::workspace_view::WorkspaceUiState>,
     pub pair_address: SyncedEdit,
     pub pair_code: TextEdit,
     pub(crate) local_plugin_ui: HashMap<
@@ -951,6 +953,7 @@ impl RuneShellState {
             setup_repo_filter: SyncedEdit::default(),
             setup_first_task: SyncedEdit::default(),
             workspace_commit_title: SyncedEdit::default(),
+            workspace_ui: std::collections::BTreeMap::new(),
             pair_address: SyncedEdit::default(),
             pair_code: TextEdit::new("").secure(),
             local_plugin_ui: HashMap::new(),
@@ -1227,10 +1230,11 @@ impl RuneShellState {
                 .push_to_workspace(|v| ws.fields.pair_address.set_text(v));
             if let Some(proj_id) = ws.active_project_id() {
                 self.workspace_commit_title.push_to_workspace(|v| {
-                    let _ = ws.project_workspace_intent(
-                        proj_id,
-                        ProjectWorkspaceIntent::EditCommitTitle(v),
-                    );
+                    self.workspace_ui
+                        .entry(proj_id)
+                        .or_default()
+                        .commit_title =
+                        crate::workspace_view::sanitize_single_line(&v);
                 });
             }
             f(&mut ws)
@@ -1378,7 +1382,50 @@ impl RuneShellState {
                     cache.insert((plugin.clone(), key.clone()), Some(decoded));
                 }
             }
+            HostUpdate::Snapshot(_) => {
+                let snaps: Vec<_> = self.with_workspace(|ws| {
+                    ws.synced
+                        .project_workspaces
+                        .iter()
+                        .map(|(p, s)| (p.clone(), s.clone()))
+                        .collect()
+                });
+                for (project, snapshot) in snaps {
+                    events.extend(
+                        self.workspace_ui
+                            .entry(project)
+                            .or_default()
+                            .on_snapshot(&snapshot),
+                    );
+                }
+            }
+            HostUpdate::ClassADelta(_) => {
+                let listed: Option<std::collections::HashSet<ProjectId>> = self
+                    .with_workspace(|ws| {
+                        (!ws.synced.catalog.projects.is_empty()).then(|| {
+                            ws.synced
+                                .catalog
+                                .listed_projects()
+                                .map(|p| p.id.clone())
+                                .collect()
+                        })
+                    });
+                if let Some(listed) = listed {
+                    self.workspace_ui.retain(|id, _| listed.contains(id));
+                }
+            }
             HostUpdate::ProjectWorkspace(snap) => {
+                let current = self.with_workspace(|ws| {
+                    ws.project_workspace(&snap.project).cloned()
+                });
+                if let Some(current) = current {
+                    events.extend(
+                        self.workspace_ui
+                            .entry(snap.project.clone())
+                            .or_default()
+                            .on_snapshot(&current),
+                    );
+                }
                 if snap.dependency_block.is_some()
                     && self.pending_open_fork.as_ref().is_some_and(
                         |(source, project, _)| {
@@ -1390,20 +1437,58 @@ impl RuneShellState {
                     self.pending_open_fork = None;
                 }
             }
+            HostUpdate::ProjectWorkspaceFileDiff {
+                project,
+                repo,
+                path,
+                diff_key,
+                diff,
+                error,
+            } => {
+                let current = self.with_workspace(|ws| {
+                    ws.project_workspace(project).cloned()
+                });
+                self.workspace_ui
+                    .entry(project.clone())
+                    .or_default()
+                    .on_file_diff(
+                        current.as_ref(),
+                        repo.clone(),
+                        path.clone(),
+                        diff_key.clone(),
+                        diff.clone(),
+                        error.clone(),
+                    );
+            }
             HostUpdate::ProjectWorkspaceRejected {
                 project,
-                operation:
-                    heiko_ui_state::project_workspace::WorkspaceOperation::Extract,
+                operation,
                 request,
-                ..
+                error,
             } => {
-                if self.pending_open_fork.as_ref().is_some_and(
-                    |(source, active_project, id)| {
-                        *source == Route::Workspace
-                            && active_project.as_ref() == Some(project)
-                            && id == request
-                    },
-                ) {
+                use heiko_ui_state::project_workspace::WorkspaceOperation;
+                if let Some(view) = self.workspace_ui.get_mut(project) {
+                    match operation {
+                        WorkspaceOperation::Move => {
+                            view.on_move_failed(Some(request), error.clone());
+                        }
+                        WorkspaceOperation::Extract => {
+                            view.on_extract_failed(
+                                Some(request),
+                                error.clone(),
+                            );
+                        }
+                    }
+                }
+                if matches!(operation, WorkspaceOperation::Extract)
+                    && self.pending_open_fork.as_ref().is_some_and(
+                        |(source, active_project, id)| {
+                            *source == Route::Workspace
+                                && active_project.as_ref() == Some(project)
+                                && id == request
+                        },
+                    )
+                {
                     self.pending_open_fork = None;
                 }
             }
@@ -1472,6 +1557,15 @@ impl RuneShellState {
             HostUpdate::Run(view) => {
                 if let Some(request) = view.fork_request.as_ref() {
                     self.forks.retain(|_, intent| &intent.request != request);
+                    for view_state in self.workspace_ui.values_mut() {
+                        if view_state.on_extracted_run(
+                            &view.id,
+                            &view.title,
+                            Some(request),
+                        ) {
+                            break;
+                        }
+                    }
                 }
                 if self.pending_open_fork.as_ref().is_some_and(
                     |(source, project, id)| {
@@ -1637,7 +1731,8 @@ impl RuneShellState {
         let commit_title = ws
             .active_project_id()
             .and_then(|proj_id| {
-                ws.project_workspace_view(&proj_id)
+                self.workspace_ui
+                    .get(&proj_id)
                     .map(|v| v.commit_title.clone())
             })
             .unwrap_or_default();
@@ -2203,71 +2298,39 @@ impl RuneShellState {
         choice
     }
 
-    /// Dispatches one [`ProjectWorkspaceIntent`] to the active project's
-    /// Workspace reducer and queues any resulting [`WorkspaceEvent`]s.
-    pub fn dispatch_project_workspace(
-        &mut self,
-        intent: ProjectWorkspaceIntent,
-    ) {
-        let repository = match &intent {
-            ProjectWorkspaceIntent::SetRepoFilter(repository) => {
-                Some(repository.clone())
-            }
-            _ => None,
-        };
-        let start = self.pending_workspace_events.len();
-        let dispatched = self.update_workspace(|ws| {
-            let Some(proj_id) = resolve_workspace_project_id(ws) else {
-                return (false, Vec::new());
-            };
-            let events = ws.project_workspace_intent(proj_id, intent);
-            (true, events)
-        });
-        if dispatched && let Some(repository) = repository {
-            self.observe_workspace_repository_filter(repository);
-        }
-        for event in &mut self.pending_workspace_events[start..] {
-            if let WorkspaceEvent::ForkRunFromWorkspaceDependency {
-                project,
-                request,
-                ..
-            } = event
-            {
-                let id = uuid::Uuid::new_v4().to_string();
-                *request = Some(id.clone());
-                self.pending_open_fork =
-                    Some((Route::Workspace, Some(project.clone()), id));
-            } else if let WorkspaceEvent::StartRunFromWorkspace {
-                project,
-                request: Some(id),
-                ..
-            } = event
-            {
-                self.pending_open_fork =
-                    Some((Route::Workspace, Some(project.clone()), id.clone()));
-            }
-        }
-    }
-
     pub(crate) fn dispatch_client_workspace_filter(
         &mut self,
         binding: &heiko_ui_client::workspace_filter::SelectRepository,
     ) -> bool {
-        let dispatched = self.update_workspace(|workspace| {
-            match workspace.set_client_repository_filter(binding) {
-                Some(events) => (true, events),
-                None => (false, Vec::new()),
+        let snap = self.with_workspace(|workspace| {
+            if !crate::workspace_view::accepts_client_repository_filter(
+                workspace,
+                &self.workspace_ui,
+                binding,
+            ) {
+                return None;
             }
+            workspace
+                .project_workspace(&ProjectId(binding.project.clone()))
+                .cloned()
         });
-        if dispatched {
-            self.observe_workspace_repository_filter(
-                binding.repository.clone(),
-            );
-        }
-        dispatched
+        let Some(snap) = snap else {
+            return false;
+        };
+        let ui = self
+            .workspace_ui
+            .entry(ProjectId(binding.project.clone()))
+            .or_default();
+        ui.repo_filter = binding
+            .repository
+            .clone()
+            .filter(|repo| snap.repo_names.contains(repo));
+        ui.sanitize(Some(&snap));
+        self.observe_workspace_repository_filter(binding.repository.clone());
+        true
     }
 
-    fn observe_workspace_repository_filter(
+    pub(crate) fn observe_workspace_repository_filter(
         &mut self,
         repository: Option<String>,
     ) {

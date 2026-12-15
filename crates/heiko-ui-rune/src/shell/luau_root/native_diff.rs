@@ -68,7 +68,7 @@ impl Projection {
         if snapshot.has_conflicts() || snapshot.is_dirty() {
             return None;
         }
-        let view = workspace.project_workspace_view(&project);
+        let view = state.workspace_ui_for(&project);
         let selection = view
             .and_then(|view| view.selected_file.as_ref())
             .filter(|(repository, path)| {
@@ -84,12 +84,12 @@ impl Projection {
                     view.loaded_combined_diffs
                         .get(&(repository.clone(), path.clone()))
                 })
-                .filter(|cached| {
-                    cached.diff_key == revisions && cached.diff.path == *path
+                .filter(|(diff_key, diff)| {
+                    *diff_key == revisions && diff.path == *path
                 })
-                .map_or(Content::Unavailable, |cached| {
-                    if file_diff_bounded(&cached.diff) {
-                        Content::Diff(cached.diff.clone())
+                .map_or(Content::Unavailable, |(_, diff)| {
+                    if file_diff_bounded(diff) {
+                        Content::Diff(diff.clone())
                     } else {
                         Content::TooLarge
                     }

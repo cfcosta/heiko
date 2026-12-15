@@ -3,7 +3,6 @@ use heiko_ui_plugin::ProjectId;
 use heiko_ui_state::project_workspace::{
     ProjectWorkspaceCombinedFile,
     ProjectWorkspaceSnapshot,
-    ProjectWorkspaceViewModel,
 };
 
 use super::{harness::*, *};
@@ -57,10 +56,11 @@ fn disconnected(width: f32) -> RuneShellState {
     state
 }
 
-fn selected(runner: &RuneScreenRunner) -> ProjectWorkspaceViewModel {
-    runner.state().with_workspace(|workspace| {
-        workspace.project_workspace_view_model(&ProjectId("work".to_owned()))
-    })
+fn selected_repo(runner: &RuneScreenRunner) -> Option<String> {
+    runner
+        .state()
+        .workspace_selection_for(&ProjectId("work".to_owned()))
+        .0
 }
 
 fn filter_dispatches(runner: &mut RuneScreenRunner) -> Vec<Option<String>> {
@@ -98,14 +98,14 @@ fn client_workspace_intent_reuses_the_actual_workspace_filter_on_disconnected_wi
         )
         .unwrap();
         let live = live_root(&client);
-        assert!(selected(&client).repo_filter.is_none());
+        assert!(selected_repo(&client).is_none());
         for (expected, label) in [
             (Some("api".to_owned()), "Filter api"),
             (Some("web".to_owned()), "Filter web"),
             (None, "All repositories"),
         ] {
             click(&mut client, label);
-            assert_eq!(selected(&client).repo_filter, expected);
+            assert_eq!(selected_repo(&client), expected);
             assert_eq!(filter_dispatches(&mut client), [expected]);
             assert!(client.state_mut().take_workspace_events().is_empty());
         }
@@ -113,7 +113,7 @@ fn client_workspace_intent_reuses_the_actual_workspace_filter_on_disconnected_wi
         refresh(client.state_mut(), 11, &["api", "web"]);
         live.lock().unwrap().press(client.state_mut(), older);
         assert!(
-            selected(&client).repo_filter.is_none(),
+            selected_repo(&client).is_none(),
             "the old view was still authorized"
         );
         client.invalidate();
@@ -122,7 +122,7 @@ fn client_workspace_intent_reuses_the_actual_workspace_filter_on_disconnected_wi
         client.state_mut().select_workspace_project(&"home".into());
         client.state_mut().take_workspace_events();
         live.lock().unwrap().press(client.state_mut(), old_project);
-        assert!(selected(&client).repo_filter.is_none());
+        assert!(selected_repo(&client).is_none());
         assert!(filter_dispatches(&mut client).is_empty());
         assert!(client.state_mut().take_workspace_events().is_empty());
     }

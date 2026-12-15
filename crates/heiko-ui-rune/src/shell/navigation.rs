@@ -73,6 +73,7 @@ impl RuneShellState {
                     self.with_workspace(|workspace| {
                         destination(
                             workspace,
+                            &self.workspace_ui,
                             owner,
                             pages,
                             &setup,
@@ -90,6 +91,7 @@ impl RuneShellState {
             .with_workspace(|workspace| {
                 destination(
                     workspace,
+                    &self.workspace_ui,
                     owner,
                     pages,
                     &setup,
@@ -107,13 +109,7 @@ impl RuneShellState {
             }
             Navigation::Tab(tab) => self.switch_workspace_tab(tab),
             Navigation::WorkspaceTerminal(binding) => {
-                if !self.update_workspace(|workspace| {
-                    match workspace.dispatch_client_workspace_terminal(&binding)
-                    {
-                        Some(events) => (true, events),
-                        None => (false, Vec::new()),
-                    }
-                }) {
+                if !self.dispatch_client_workspace_terminal(&binding) {
                     return Err(Error::ChangedScope);
                 }
             }
@@ -143,8 +139,13 @@ enum Navigation {
     WorkspaceTerminal(heiko_ui_client::workspace_terminal::Terminal),
 }
 
+#[allow(clippy::too_many_arguments)]
 fn destination(
     workspace: &HeadlessWorkspace,
+    workspace_ui: &std::collections::BTreeMap<
+        heiko_ui_plugin::ProjectId,
+        crate::workspace_view::WorkspaceUiState,
+    >,
     owner: &Owner,
     pages: &KnownPages,
     setup: &[SetupStep],
@@ -228,13 +229,21 @@ fn destination(
             ClientTab::More => Tab::More,
         }),
         Effect::LocalWorkspace(binding)
-            if workspace.accepts_client_repository_filter(binding) =>
+            if crate::workspace_view::accepts_client_repository_filter(
+                workspace,
+                workspace_ui,
+                binding,
+            ) =>
         {
             Navigation::WorkspaceFilter(binding.clone())
         }
         Effect::DesktopWorkspaceTerminal(binding)
             if desktop_terminal
-                && workspace.accepts_client_workspace_terminal(binding) =>
+                && crate::workspace_view::accepts_client_workspace_terminal(
+                    workspace,
+                    workspace_ui,
+                    binding,
+                ) =>
         {
             Navigation::WorkspaceTerminal(binding.clone())
         }
