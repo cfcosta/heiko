@@ -61,6 +61,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    FinalArtifact,
     Host,
     Item,
     Namespace,
@@ -222,6 +223,10 @@ struct SingleOutcome {
     usage: Usage,
     error: Option<String>,
     warning: Option<String>,
+    /// What a recursive worker designated with `final_artifact`, so a large
+    /// answer reaches the caller without the worker writing it out again
+    /// (RLM Choice #2).
+    artifact: Option<FinalArtifact>,
     output_limit: bool,
     usage_complete: bool,
 }
@@ -239,6 +244,9 @@ impl SingleOutcome {
         map.insert("error".into(), json!(self.error));
         if let Some(warning) = &self.warning {
             map.insert("warning".into(), json!(warning));
+        }
+        if let Some(artifact) = &self.artifact {
+            map.insert("artifact".into(), json!(artifact));
         }
         Value::Object(map)
     }
@@ -377,6 +385,7 @@ impl InferEngine {
                     "inference trace {trace_id} could not start: {error}; no provider attempt was made"
                 )),
                 warning: None,
+                artifact: None,
                 output_limit,
                 usage_complete: true,
             };
@@ -487,6 +496,7 @@ impl InferEngine {
                     "inference trace {trace_id} has no stored terminal record: {publish_error}; incomplete budget, use a new run or fork"
                 )),
                 warning: None,
+                artifact: None,
                 output_limit,
                 usage_complete: false,
             };
@@ -511,6 +521,7 @@ impl InferEngine {
             usage: reported,
             error,
             warning,
+            artifact: None,
             output_limit,
             usage_complete: complete,
         }
@@ -549,6 +560,7 @@ impl InferEngine {
                     "inference trace {trace_id} could not start: {error}; no provider attempt was made"
                 )),
                 warning: None,
+                artifact: None,
                 output_limit,
                 usage_complete: true,
             };
@@ -606,6 +618,7 @@ impl InferEngine {
         };
 
         let mut final_raw_output: Option<String> = None;
+        let mut final_artifact: Option<FinalArtifact> = None;
         let mut turn_result: Result<Value, String> = Err(
             "recursive inference reached maximum turns without a final answer"
                 .into(),
@@ -651,6 +664,7 @@ impl InferEngine {
                             &call.id,
                             &call.arguments,
                             &mut local_store,
+                            &mut final_artifact,
                             &child_engine,
                             plugin,
                             &child_cancel,
@@ -738,6 +752,7 @@ impl InferEngine {
                     "inference trace {trace_id} has no stored terminal record: {publish_error}; incomplete budget, use a new run or fork"
                 )),
                 warning: None,
+                artifact: None,
                 output_limit,
                 usage_complete: false,
             };
@@ -753,6 +768,7 @@ impl InferEngine {
             usage: total_usage,
             error,
             warning: None,
+            artifact: final_artifact,
             output_limit,
             usage_complete: all_complete,
         }
@@ -810,6 +826,7 @@ impl InferEngine {
                             usage: Usage::default(),
                             error: Some("inference cancelled".into()),
                             warning: None,
+                            artifact: None,
                             output_limit: plugin.supports_output_token_limit(),
                             usage_complete: true,
                         });
@@ -821,6 +838,7 @@ impl InferEngine {
                             usage: Usage::default(),
                             error: Some("inference deadline reached".into()),
                             warning: None,
+                            artifact: None,
                             output_limit: plugin.supports_output_token_limit(),
                             usage_complete: true,
                         });
@@ -834,6 +852,7 @@ impl InferEngine {
                                 usage: Usage::default(),
                                 error: Some("batch semaphore closed".into()),
                                 warning: None,
+                                artifact: None,
                                 output_limit: plugin.supports_output_token_limit(),
                                 usage_complete: true,
                             });
@@ -874,6 +893,7 @@ impl InferEngine {
                 usage: Usage::default(),
                 error: Some("batch item task did not complete".into()),
                 warning: None,
+                artifact: None,
                 output_limit,
                 usage_complete: false,
             });
@@ -1061,6 +1081,13 @@ fn recursive_instructions(
     } else {
         ""
     };
+    let finish_note = if has_artifacts {
+        " If the answer is large, write it with `artifacts.write`, pass its \
+         handle to `final_artifact`, and finish with one line about it: the \
+         caller receives the handle."
+    } else {
+        ""
+    };
     let repo_note = if has_repo_tree {
         ", plus read-only `tools.repo_list` and `tools.repo_read` (pass `rev` for any change/commit ID, or omit for `@`)"
     } else {
@@ -1095,7 +1122,7 @@ fn recursive_instructions(
             unexpected, inspect and reconsider before finishing. Observe your `codemode` \
             output in one turn before returning the final answer in the next.\n\
          \n\
-         When finished, return only the final answer."
+         When finished, return only the final answer.{finish_note}"
     )
 }
 
@@ -1104,6 +1131,7 @@ async fn run_recursive_codemode(
     call_id: &str,
     arguments: &Map<String, Value>,
     local_store: &mut BTreeMap<String, Value>,
+    final_artifact: &mut Option<FinalArtifact>,
     child_engine: &Arc<InferEngine>,
     plugin: &PluginCtx,
     cancel: &CancellationToken,
@@ -1161,6 +1189,7 @@ async fn run_recursive_codemode(
         None => run(host, request).await,
     };
     let store_writes = outcome.store.take();
+    let designated = outcome.final_artifact.clone();
     let rendered = if let Some(bridge) = artifacts {
         crate::artifact_bridge::render_outcome(
             &outcome,
@@ -1183,10 +1212,14 @@ async fn run_recursive_codemode(
             }
         }
     };
-    if !rendered.is_error
-        && let Some(writes) = store_writes
-    {
-        writes.apply(local_store);
+    if !rendered.is_error {
+        if let Some(writes) = store_writes {
+            writes.apply(local_store);
+        }
+        // The last script to designate one wins.
+        if designated.is_some() {
+            *final_artifact = designated;
+        }
     }
     let text = rendered
         .content
@@ -1363,6 +1396,7 @@ impl Host for RecursiveHost {
                     usage: Usage::default(),
                     error: Some(error),
                     warning: None,
+                    artifact: None,
                     output_limit: self.plugin.supports_output_token_limit(),
                     usage_complete: true,
                 }
@@ -1494,7 +1528,8 @@ impl InferTool {
     pub(crate) const DESCRIPTION: &str = "Ask an isolated model with an explicit task and JSON context, \
          either as a single request {task, context, schema?, depth?, model?} or a concurrent \
          batch {batch = {...}, concurrency?, model?}. Returns {ok, value, trace_id, usage, error} \
-         for single calls or {ok, results, usage, error} for batches.";
+         for single calls or {ok, results, usage, error} for batches. A recursive call whose worker \
+         used final_artifact also returns artifact = {handle, id, digest, size_bytes}.";
 
     pub(crate) fn new(
         budget: Arc<Budget>,
@@ -1558,6 +1593,7 @@ impl AgentTool for InferTool {
                 usage: Usage::default(),
                 error: Some("infer requires its plugin context".into()),
                 warning: None,
+                artifact: None,
                 output_limit: false,
                 usage_complete: true,
             }
@@ -1600,6 +1636,7 @@ impl AgentTool for InferTool {
                             "inference trace {trace_id} could not start: {publish_error}; no provider attempt was made"
                         )),
                         warning: None,
+                        artifact: None,
                         output_limit,
                         usage_complete: true,
                     }
@@ -1631,6 +1668,7 @@ impl AgentTool for InferTool {
                             "inference trace {trace_id} has no stored terminal record: {publish_error}; incomplete budget, use a new run or fork"
                         )),
                         warning: None,
+                        artifact: None,
                         output_limit,
                         usage_complete: false,
                     }
@@ -1643,6 +1681,7 @@ impl AgentTool for InferTool {
                     usage: Usage::default(),
                     error: Some(error),
                     warning: None,
+                    artifact: None,
                     output_limit,
                     usage_complete: true,
                 }

@@ -213,6 +213,20 @@ pub fn infer_parameters() -> Value {
     })
 }
 
+/// What a recursive worker designated with `final_artifact`.
+fn final_artifact_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "handle": {"type": "string"},
+            "id": {"type": "string"},
+            "digest": {"type": "string"},
+            "size_bytes": {"type": "integer"}
+        },
+        "required": ["handle", "id", "digest", "size_bytes"]
+    })
+}
+
 /// Output schema for `tools.infer`, covering both single and batch envelopes.
 pub fn infer_output_schema() -> Value {
     json!({
@@ -230,7 +244,8 @@ pub fn infer_output_schema() -> Value {
                         "trace_id": {"type": "string"},
                         "usage": {"type": "object"},
                         "error": {"type": ["string", "null"]},
-                        "warning": {"type": ["string", "null"]}
+                        "warning": {"type": ["string", "null"]},
+                        "artifact": final_artifact_schema()
                     },
                     "required": ["ok", "value", "trace_id", "usage", "error"]
                 }
@@ -238,7 +253,8 @@ pub fn infer_output_schema() -> Value {
             "trace_id": {"type": "string"},
             "usage": {"type": "object"},
             "error": {"type": ["string", "null"]},
-            "warning": {"type": ["string", "null"]}
+            "warning": {"type": ["string", "null"]},
+            "artifact": final_artifact_schema()
         },
         "required": ["ok", "usage"],
         "additionalProperties": false

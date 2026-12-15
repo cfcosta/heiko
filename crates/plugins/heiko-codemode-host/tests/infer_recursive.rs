@@ -797,7 +797,12 @@ local res = tools.infer({
     context = { handle = src.handle },
     depth = 1,
 })
-return { ok = res.ok, value = res.value }
+return {
+    ok = res.ok,
+    value = res.value,
+    size = res.artifact.size_bytes,
+    derived = artifacts.read_range(res.artifact.handle, 0, 64).data,
+}
 "#;
         let child_code = r#"
 local ctx = load("context")
@@ -821,6 +826,10 @@ return { read = slice.data }
         let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
         assert_eq!(body["ok"], true);
         assert_eq!(body["value"], "artifact_ready");
+        // The caller reads the worker's artifact without the worker having
+        // written its handle into the answer.
+        assert_eq!(body["derived"], "DERIVED:alpha\nbeta\ngamma\n");
+        assert_eq!(body["size"], 25);
 
         // Confirm the child's codemode tool result contained both the read data
         // and the `[Final artifact: art:...]` notice.
