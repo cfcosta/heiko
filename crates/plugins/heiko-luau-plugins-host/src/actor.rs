@@ -244,21 +244,18 @@ impl Actor {
         limit: Duration,
         cancel: Option<CancellationToken>,
     ) -> Result<Step, String> {
-        let before = self.model().ok();
-        let message_json =
-            serde_json::to_value(message).map_err(|error| error.to_string())?;
         let (ran, tripped) = self.with_limit(limit, cancel, || {
             let deliver: Function = self.actor.get("deliver")?;
-            deliver.call::<LuaValue>(to_lua(&self.lua, &message_json)?)
+            let msg = message_to_lua(&self.lua, message)?;
+            deliver.call::<LuaValue>(msg)
         });
         if let Some(reason) = tripped {
             // The CPU limit or cancellation tripped (whether Luau caught it
             // in `pcall` / `coroutine.resume` or aborted `deliver` itself);
-            // roll the model and in-flight coroutine back from Rust and
-            // report the timeout/cancellation cleanly as the step's error.
-            if let Some(before) = before.as_ref() {
-                let _ = self.restore_with_drop(before, Some(message.id()));
-            }
+            // roll the model and in-flight coroutine back in-VM and report
+            // the timeout/cancellation cleanly as the step's error.
+            let _ = self.rollback_with_drop(Some(message.id()));
+            let model = self.model().unwrap_or_else(|_| json!({}));
             let err = match reason {
                 TripReason::Cancelled => "it was cancelled".to_owned(),
                 TripReason::Timeout | TripReason::Instructions => {
@@ -268,7 +265,7 @@ impl Actor {
             let mut ended = BTreeMap::new();
             ended.insert(message.id().to_owned(), Ended::Error { error: err });
             return Ok(Step {
-                model: before.unwrap_or_else(|| json!({})),
+                model,
                 changed: false,
                 ended,
                 ..Step::default()
@@ -277,9 +274,7 @@ impl Actor {
         match ran {
             Ok(value) => step_of(&self.lua, &value),
             Err(error) => {
-                if let Some(before) = before.as_ref() {
-                    let _ = self.restore_with_drop(before, Some(message.id()));
-                }
+                let _ = self.rollback_with_drop(Some(message.id()));
                 Err(error)
             }
         }
@@ -289,6 +284,14 @@ impl Actor {
     /// interrupt or a failed `executor.give()`).
     pub fn restore(&self, model: &Value) -> Result<(), String> {
         self.restore_with_drop(model, None)
+    }
+
+    fn rollback_with_drop(&self, drop_id: Option<&str>) -> Result<(), String> {
+        let (res, _) = self.with_limit(ROLLBACK_LIMIT, None, || {
+            let rollback: Function = self.actor.get("rollback")?;
+            rollback.call::<()>(drop_id)
+        });
+        res
     }
 
     fn restore_with_drop(
@@ -314,15 +317,14 @@ impl Actor {
     ) -> Result<Value, String> {
         let (res, tripped) = self.with_limit(limit, None, || {
             let draw: Function = self.actor.get("draw")?;
+            let path_table = self
+                .lua
+                .create_sequence_from(path.iter().map(String::as_str))?;
             let input = match input {
                 Some(input) => to_lua(&self.lua, input)?,
                 None => LuaValue::Nil,
             };
-            draw.call::<LuaValue>((
-                to_lua(&self.lua, &json!(path))?,
-                input,
-                to_lua(&self.lua, env)?,
-            ))
+            draw.call::<LuaValue>((path_table, input, to_lua(&self.lua, env)?))
         });
         if tripped.is_some() {
             return Err(format!("it ran past its {} ms", limit.as_millis()));
@@ -354,9 +356,7 @@ impl Actor {
             return Err("reading waiting hooks ran past its limit".into());
         }
         let value = res?;
-        let value =
-            from_lua(&self.lua, &value).map_err(|error| error.to_string())?;
-        commands_by_id(&value)
+        commands_by_id_from_lua(&self.lua, &value)
     }
 
     fn with_limit<T>(
@@ -381,65 +381,168 @@ impl Actor {
     }
 }
 
+fn message_to_lua(lua: &Lua, message: &Message) -> mlua::Result<Table> {
+    let table = lua.create_table()?;
+    match message {
+        Message::Call {
+            id,
+            path,
+            input,
+            env,
+        } => {
+            table.raw_set("kind", "call")?;
+            table.raw_set("id", id.as_str())?;
+            table.raw_set(
+                "path",
+                lua.create_sequence_from(path.iter().map(String::as_str))?,
+            )?;
+            table.raw_set("input", to_lua(lua, input)?)?;
+            table.raw_set("env", to_lua(lua, env)?)?;
+        }
+        Message::Answer {
+            id,
+            ok,
+            values,
+            error,
+        } => {
+            table.raw_set("kind", "answer")?;
+            table.raw_set("id", id.as_str())?;
+            table.raw_set("ok", *ok)?;
+            let lua_values = lua.create_table_with_capacity(values.len(), 0)?;
+            for (index, item) in values.iter().enumerate() {
+                lua_values.raw_set(index + 1, to_lua(lua, item)?)?;
+            }
+            table.raw_set("values", lua_values)?;
+            if let Some(error) = error.as_deref() {
+                table.raw_set("error", error)?;
+            }
+        }
+        Message::Cancel { id, why } => {
+            table.raw_set("kind", "cancel")?;
+            table.raw_set("id", id.as_str())?;
+            table.raw_set("why", why.as_str())?;
+        }
+    }
+    Ok(table)
+}
+
 fn step_of(lua: &Lua, value: &LuaValue) -> Result<Step, String> {
     let LuaValue::Table(table) = value else {
         return Err("the actor gave no step".into());
     };
-    let field = |name: &str| -> Result<Value, String> {
-        let lua_value: LuaValue =
-            table.get(name).map_err(|error| error.to_string())?;
-        from_lua(lua, &lua_value)
-    };
-    let ended = match field("ended")? {
-        Value::Object(map) => map
-            .into_iter()
-            .map(|(id, ended)| {
-                serde_json::from_value(ended)
-                    .map(|ended| (id, ended))
-                    .map_err(|error| error.to_string())
-            })
-            .collect::<Result<_, _>>()?,
-        _ => BTreeMap::new(),
-    };
-    let commands = |value: Value| -> Result<Vec<Command>, String> {
-        match value {
-            Value::Array(items) => items
-                .into_iter()
-                .map(|item| {
-                    serde_json::from_value(item)
-                        .map_err(|error| error.to_string())
-                })
-                .collect(),
-            _ => Ok(Vec::new()),
-        }
-    };
+    let model_val: LuaValue =
+        table.raw_get("model").map_err(|error| error.to_string())?;
+    let changed = matches!(
+        table
+            .raw_get::<LuaValue>("changed")
+            .map_err(|e| e.to_string())?,
+        LuaValue::Boolean(true)
+    );
+    let ended_val: LuaValue =
+        table.raw_get("ended").map_err(|error| error.to_string())?;
+    let waits_val: LuaValue =
+        table.raw_get("waits").map_err(|error| error.to_string())?;
+    let given_val: LuaValue =
+        table.raw_get("given").map_err(|error| error.to_string())?;
+    let logs_val: LuaValue =
+        table.raw_get("logs").map_err(|error| error.to_string())?;
     Ok(Step {
-        model: field("model")?,
-        changed: field("changed")? == Value::Bool(true),
-        ended,
-        waits: commands_by_id(&field("waits")?)?,
-        given: commands(field("given")?)?,
-        logs: match field("logs")? {
-            Value::Array(lines) => lines
-                .into_iter()
-                .filter_map(|line| line.as_str().map(str::to_owned))
-                .collect(),
-            _ => Vec::new(),
-        },
+        model: from_lua(lua, &model_val)?,
+        changed,
+        ended: ended_from_lua(lua, &ended_val)?,
+        waits: commands_by_id_from_lua(lua, &waits_val)?,
+        given: commands_vec_from_lua(lua, &given_val)?,
+        logs: logs_from_lua(&logs_val)?,
         not_given: None,
     })
 }
 
-fn commands_by_id(value: &Value) -> Result<BTreeMap<String, Command>, String> {
-    match value {
-        Value::Object(map) => map
-            .iter()
-            .map(|(id, command)| {
-                serde_json::from_value(command.clone())
-                    .map(|command| (id.clone(), command))
-                    .map_err(|error| error.to_string())
-            })
-            .collect(),
-        _ => Ok(BTreeMap::new()),
+fn ended_from_lua(
+    lua: &Lua,
+    value: &LuaValue,
+) -> Result<BTreeMap<String, Ended>, String> {
+    let LuaValue::Table(table) = value else {
+        return Ok(BTreeMap::new());
+    };
+    let mut out = BTreeMap::new();
+    for pair in table.pairs::<String, LuaValue>() {
+        let (id, entry) = pair.map_err(|error| error.to_string())?;
+        let LuaValue::Table(entry) = entry else {
+            return Err("invalid ended entry".into());
+        };
+        let error: Option<String> =
+            entry.raw_get("error").map_err(|err| err.to_string())?;
+        let ended = match error {
+            Some(error) => Ended::Error { error },
+            None => {
+                let value: LuaValue =
+                    entry.raw_get("value").map_err(|err| err.to_string())?;
+                Ended::Value {
+                    value: from_lua(lua, &value)?,
+                }
+            }
+        };
+        out.insert(id, ended);
     }
+    Ok(out)
+}
+
+fn command_from_lua(lua: &Lua, value: &LuaValue) -> Result<Command, String> {
+    let LuaValue::Table(table) = value else {
+        return Err("invalid command table".into());
+    };
+    let op: String = table.raw_get("op").map_err(|error| error.to_string())?;
+    let args_val: LuaValue =
+        table.raw_get("args").map_err(|error| error.to_string())?;
+    let args = match args_val {
+        LuaValue::Nil => Value::Null,
+        other => from_lua(lua, &other)?,
+    };
+    Ok(Command { op, args })
+}
+
+fn commands_by_id_from_lua(
+    lua: &Lua,
+    value: &LuaValue,
+) -> Result<BTreeMap<String, Command>, String> {
+    let LuaValue::Table(table) = value else {
+        return Ok(BTreeMap::new());
+    };
+    let mut out = BTreeMap::new();
+    for pair in table.pairs::<String, LuaValue>() {
+        let (id, command) = pair.map_err(|error| error.to_string())?;
+        out.insert(id, command_from_lua(lua, &command)?);
+    }
+    Ok(out)
+}
+
+fn commands_vec_from_lua(
+    lua: &Lua,
+    value: &LuaValue,
+) -> Result<Vec<Command>, String> {
+    let LuaValue::Table(table) = value else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for item in table.sequence_values::<LuaValue>() {
+        let item = item.map_err(|error| error.to_string())?;
+        out.push(command_from_lua(lua, &item)?);
+    }
+    Ok(out)
+}
+
+fn logs_from_lua(value: &LuaValue) -> Result<Vec<String>, String> {
+    let LuaValue::Table(table) = value else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for item in table.sequence_values::<LuaValue>() {
+        let item = item.map_err(|error| error.to_string())?;
+        if let LuaValue::String(line) = item {
+            if let Ok(text) = line.to_str() {
+                out.push(text.to_owned());
+            }
+        }
+    }
+    Ok(out)
 }

@@ -674,18 +674,101 @@ end
 -- `{ value }` or `{ error }`), `waits` (by hook id, the command it now
 -- awaits), `given` (commands needing no answer, in order) and `logs`.
 -- A step that fails keeps none of what it changed of the model.
+-- Validates and deep-copies plain data in memory (no JSON encoding).
+-- Rejects functions, threads, arbitrary userdata, cycles, non-finite numbers,
+-- and tables with unsupported or mixed string/integer keys.
+local function clone_data(value, seen)
+	if value == nil or value == json.null then
+		return value
+	end
+	local kind = type(value)
+	if kind == "boolean" or kind == "string" then
+		return value
+	end
+	if kind == "number" then
+		if value ~= value or value == math.huge or value == -math.huge then
+			error("non-finite number in model", 0)
+		end
+		return value
+	end
+	if kind ~= "table" then
+		error("unsupported value type in model: " .. kind, 0)
+	end
+	if seen[value] then
+		error("cycle in model", 0)
+	end
+	seen[value] = true
+	local copy = {}
+	local has_string = false
+	local has_number = false
+	local count = 0
+	local max_index = 0
+	for key, item in pairs(value) do
+		local key_kind = type(key)
+		if key_kind == "string" then
+			has_string = true
+		elseif key_kind == "number" and key >= 1 and math.floor(key) == key then
+			has_number = true
+			count += 1
+			if key > max_index then
+				max_index = key
+			end
+		else
+			seen[value] = nil
+			error("unsupported table key in model: " .. key_kind, 0)
+		end
+		if has_string and has_number then
+			seen[value] = nil
+			error("mixed string and integer keys in model", 0)
+		end
+		copy[key] = clone_data(item, seen)
+	end
+	seen[value] = nil
+	if has_number and max_index ~= count then
+		error("sparse array in model", 0)
+	end
+	if getmetatable(value) ~= nil then
+		return array(copy)
+	end
+	return copy
+end
+
+-- Deep equality over plain data tables in memory (preserving empty array vs object).
+local function same_data(a, b)
+	if a == b then
+		return true
+	end
+	if type(a) ~= "table" or type(b) ~= "table" then
+		return false
+	end
+	if (getmetatable(a) ~= nil) ~= (getmetatable(b) ~= nil) then
+		return false
+	end
+	for key, item in pairs(a) do
+		if not same_data(item, b[key]) then
+			return false
+		end
+	end
+	for key in pairs(b) do
+		if a[key] == nil then
+			return false
+		end
+	end
+	return true
+end
+
 function heiko._actor(plugin, model)
-	local actor = { model = model or {}, under_way = {} }
+	local actor = { model = model or {}, under_way = {}, _rollback = nil }
 	-- The model as it was, in place: hooks under way hold this table.
-	local function restore(before)
-		local was = json.decode(before)
+	local function restore_in_place(snapshot)
 		table.clear(actor.model)
-		for key, value in pairs(was) do
+		for key, value in pairs(snapshot) do
 			actor.model[key] = value
 		end
 	end
 	local function run_step(id, thread, env, ...)
-		local before = json.encode(actor.model)
+		local before = clone_data(actor.model, {})
+		actor._rollback = before
 		local step = { thread = thread, given = array({}), logs = array({}), model = actor.model, env = env }
 		local was = current
 		current = step
@@ -699,7 +782,7 @@ function heiko._actor(plugin, model)
 		}
 		if not results[1] then
 			-- The step failed: its changes to the model go, and the hook ends.
-			restore(before)
+			restore_in_place(before)
 			actor.under_way[id] = nil
 			out.ended[id] = { error = tostring(results[2]) }
 			out.given = array({})
@@ -715,26 +798,38 @@ function heiko._actor(plugin, model)
 			out.waits[id] = results[3]
 		else
 			-- It yielded something else: a coroutine.yield of its own.
-			restore(before)
+			restore_in_place(before)
 			actor.under_way[id] = nil
 			out.ended[id] = { error = "a hook yields only through heiko.await" }
 			out.given = array({})
 		end
-		local ok_after, after = pcall(json.encode, actor.model)
+		local ok_after, after = pcall(clone_data, actor.model, {})
 		if not ok_after then
-			restore(before)
+			restore_in_place(before)
 			actor.under_way[id] = nil
 			out.waits[id] = nil
-			out.ended[id] = { error = "model cannot be encoded as JSON: " .. tostring(after) }
+			out.ended[id] = { error = "model is not plain data: " .. tostring(after) }
 			out.given = array({})
 			after = before
 		end
+		actor._rollback = nil
 		out.model = actor.model
-		out.changed = after ~= before
+		out.changed = not same_data(before, after)
 		return out
+	end
+	function actor.rollback(drop_id)
+		current = nil
+		if drop_id ~= nil then
+			actor.under_way[drop_id] = nil
+		end
+		if actor._rollback ~= nil then
+			restore_in_place(actor._rollback)
+			actor._rollback = nil
+		end
 	end
 	function actor.restore(model, drop_id)
 		current = nil
+		actor._rollback = nil
 		if drop_id ~= nil then
 			actor.under_way[drop_id] = nil
 		end
