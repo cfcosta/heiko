@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local registry = require("ui-registry")
 
 local function sidebar_dispatch(compact: boolean): (heiko.SidebarAction) -> heiko.Action
 	return function(act: heiko.SidebarAction): heiko.Action
@@ -115,7 +116,7 @@ local function rows(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, bi
 	return list
 end
 
-local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, _navigation: heiko.Navigation, children: heiko.RootChildren, picker: heiko.Piece?, mcp_entry: heiko.Piece?): heiko.Piece
+local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, navigation: heiko.Navigation, children: heiko.RootChildren, picker: heiko.Piece?, window: heiko.Window?): heiko.Piece
 	local bind = sidebar_dispatch(false)
 	local pieces: {heiko.Piece} = {}
 	local brand = children["native/sidebar-brand"]
@@ -127,8 +128,14 @@ local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, 
 		table.insert(pieces, project_picker)
 	end
 	table.insert(pieces, virtual_rows(sidebar, viewport, bind, "desktop-sidebar"))
-	if mcp_entry then
-		table.insert(pieces, mcp_entry)
+	if window ~= nil then
+		local slot_ctx = { sidebar = sidebar, navigation = navigation, children = children }
+		for _, item in registry.slot_items("sidebar.entries", window) do
+			local entry = item.render(window, slot_ctx)
+			if entry ~= nil then
+				table.insert(pieces, entry)
+			end
+		end
 	end
 	local main_sidebar = ui.style(ui.stack(pieces), {spacing = "none"})
 	local footer = footer_piece(sidebar, bind)

@@ -3,10 +3,7 @@
 local heiko = require("heiko")
 local ui = heiko.ui
 local kit = require("ui-kit")
-local openrouter_account = require("openrouter-account")
-local google_account = require("google-account")
-local chatgpt_account = require("chatgpt-account")
-local decide_settings = require("decide-settings")
+local registry = require("ui-registry")
 local KEY = "models-page"
 
 local function dispatch(payload: any): heiko.Action
@@ -67,21 +64,12 @@ local function render(models_arg: heiko.ModelsPage, window: heiko.Window, nav: h
 		end,
 	})
 	local account_pieces: { heiko.Piece } = {}
-	local chatgpt = if state and state.chatgpt_account then state.chatgpt_account else window.chatgpt_account
-	if chatgpt and chatgpt.placement == "models" then
-		table.insert(account_pieces, kit.card({ chatgpt_account.render(chatgpt, window, nav, children) }))
-	end
-	local openrouter = if state and state.openrouter_account then state.openrouter_account else window.openrouter_account
-	if openrouter and openrouter.placement == "models" then
-		table.insert(account_pieces, kit.card({ openrouter_account.render(openrouter, nav, children) }))
-	end
-	local google = if state and state.google_account then state.google_account else window.google_account
-	if google and google.placement == "models" then
-		table.insert(account_pieces, kit.card({ google_account.render(google, window, nav, children) }))
-	end
-	local decide = if state and state.decide_settings then state.decide_settings else window.decide_settings
-	if decide and decide.placement == "models" then
-		table.insert(account_pieces, kit.card({ decide_settings.render_card(decide, nav, children) }))
+	local slot_ctx = { navigation = nav, children = children }
+	for _, item in registry.slot_items("models.accounts", window) do
+		local piece = item.render(window, slot_ctx)
+		if piece ~= nil then
+			table.insert(account_pieces, kit.card({ piece }))
+		end
 	end
 	if models.has_accounts then
 		local native_accounts = children["native/model-accounts"]

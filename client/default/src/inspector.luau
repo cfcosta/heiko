@@ -2,11 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
-local agent_panel = require("agent-panel")
-local agents_notices = require("agents-notices")
-local agent_wakes = require("agent-wakes")
-local agent_keys = require("agent-keys")
-local tool_artifacts = require("tool-artifacts")
+local registry = require("ui-registry")
 
 local DRAWER = "inspector-drawer"
 local DETAILS_LIST_KEY = "inspector-details"
@@ -274,43 +270,30 @@ local function render_panel(
 			end,
 		}
 		body = ui.virtual_list(source, window.virtual_lists[DETAILS_LIST_KEY])
-		local state: any = (window :: any).state
-		if state ~= nil and state.agent_panel ~= nil then
-			local notices_piece = if state.agents_notices ~= nil and #state.agents_notices.notices > 0
-				then agents_notices.render(state.agents_notices, window, nav, children)
-				else nil
-			local wakes_piece = if state.agent_wakes ~= nil and state.agent_wakes.placement == "inspector_preview"
-				then agent_wakes.render(state.agent_wakes, window, nav)
-				else nil
-			local keys_view: any = (state and state.agent_keys) or window.agent_keys
-			local keys_piece = if keys_view ~= nil and keys_view.placement == "inspector_preview"
-				then agent_keys.render(keys_view, window, nav, children)
-				else nil
-			body = ui.with_header(
-				agent_panel.render_inspector(state.agent_panel, window, nav, children, {
-					notices = notices_piece,
-					wakes = wakes_piece,
-					keys = keys_piece,
-				}),
-				body
-			)
+		local slot_ctx = { navigation = nav, children = children }
+		for _, item in registry.slot_items("inspector.details", window) do
+			local header_piece = item.render(window, slot_ctx)
+			if header_piece ~= nil then
+				body = ui.with_header(header_piece, body)
+			end
 		end
-		local state: any = (window :: any).state
-		local artifacts_view: any = (state and state.tool_artifacts) or window.tool_artifacts
-		if
-			artifacts_view ~= nil
-			and (#artifacts_view.artifacts > 0 or artifacts_view.grant_error ~= nil)
-		then
-			body = ui.with_header(
-				tool_artifacts.render_inspector(artifacts_view, nav, children),
-				body
-			)
-		end
-	elseif insp.has_panel_body then
-		body = children["native/inspector-panel"]
-			or ui.style(ui.text("Panel unavailable."), { text = "caption" })
 	else
-		body = ui.style(ui.text("Panel unavailable."), { text = "caption" })
+		local tab_piece: heiko.Piece? = nil
+		local slot_ctx = { navigation = nav, children = children }
+		for _, tab in registry.inspector_tabs(window) do
+			if tab.id == insp.selected then
+				tab_piece = tab.render(window, slot_ctx)
+				break
+			end
+		end
+		if tab_piece ~= nil then
+			body = tab_piece
+		elseif insp.has_panel_body then
+			body = children["native/inspector-panel"]
+				or ui.style(ui.text("Panel unavailable."), { text = "caption" })
+		else
+			body = ui.style(ui.text("Panel unavailable."), { text = "caption" })
+		end
 	end
 
 	return ui.with_header(header, body)

@@ -1,10 +1,10 @@
+--!strict
+
 local heiko = require("heiko")
 local ui = heiko.ui
 local repositories = require("setup-repos")
 local ready = require("setup-ready")
-local openrouter_account = require("openrouter-account")
-local google_account = require("google-account")
-local chatgpt_account = require("chatgpt-account")
+local registry = require("ui-registry")
 
 local function dispatch(payload: { [string]: any }): heiko.Action
 	return payload :: any
@@ -74,20 +74,20 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 			end
 		end
 	end
-	local body: heiko.Piece = ui.text("This setup step is unavailable.")
-	local slot = non_empty(setup_view.slot)
-	local openrouter: any = (state and state.openrouter_account) or window.openrouter_account
-	local google: any = (state and state.google_account) or window.google_account
-	local chatgpt: any = (state and state.chatgpt_account) or window.chatgpt_account
-	if openrouter and openrouter.placement == "setup" then
-		body = openrouter_account.render(openrouter, nav, children)
-	elseif google and google.placement == "setup" then
-		body = google_account.render(google, window, nav, children)
-	elseif chatgpt and chatgpt.placement == "setup" then
-		body = chatgpt_account.render(chatgpt, window, nav, children)
-	elseif slot then
-		body = children[slot] or body
+	local provider_body: heiko.Piece? = nil
+	local slot_ctx = { navigation = nav, children = children }
+	for _, item in registry.slot_items("setup.provider", window) do
+		local piece = item.render(window, slot_ctx)
+		if piece ~= nil then
+			provider_body = piece
+			break
+		end
 	end
+	local slot = non_empty(setup_view.slot)
+	if provider_body == nil and slot then
+		provider_body = children[slot]
+	end
+	local body: heiko.Piece = provider_body or ui.text("This setup step is unavailable.")
 	if #providers > 0 then
 		body = ui.with_header(ui.style(ui.row(providers), {spacing = "normal"}), body)
 	end

@@ -1,6 +1,11 @@
+--!strict
+
 local heiko = require("heiko")
+local builtin_plugins = require("builtin-plugins")
 local layout = require("layout")
 local composer = require("composer")
+
+builtin_plugins.register()
 
 local function _bundle_composer_modules()
 	local _composer_context = require("composer-context")
