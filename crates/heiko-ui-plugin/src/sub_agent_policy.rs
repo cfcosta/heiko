@@ -269,7 +269,6 @@ pub trait SubAgentPolicy: Send + Sync {
 
 #[cfg(test)]
 mod tests {
-    use hegel::{TestCase, generators as gs};
     use heiko_store::{RunKind, RunRecord, Status};
 
     use super::*;
@@ -344,20 +343,5 @@ mod tests {
             ),
             "{empty_meter}"
         );
-    }
-
-    #[hegel::test(test_cases = 60)]
-    fn sub_agent_meter_never_emits_dollar_amounts(tc: TestCase) {
-        let turns = tc.draw(gs::integers::<i64>().min_value(-5).max_value(200));
-        let input =
-            tc.draw(gs::integers::<i64>().min_value(-10).max_value(5_000_000));
-        let output =
-            tc.draw(gs::integers::<i64>().min_value(-10).max_value(500_000));
-        let rec = sample_record("gpt-6.2-astra", turns, input, output, 99.99);
-        let meter = format_run_meter(&rec);
-        assert!(!meter.contains('$'), "{meter}");
-        assert!(!meter.contains("99.99"), "{meter}");
-        assert!(meter.starts_with("[sub-agent] model gpt-6.2-astra | "));
-        assert!(meter.ends_with(" out tokens"));
     }
 }

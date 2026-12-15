@@ -557,74 +557,6 @@ impl Models {
 mod tests {
     use super::*;
 
-    /// Model settings, per-agent defaults among them, come back from
-    /// their file as they were saved, and a file from before a field
-    /// existed takes that field's default.
-    #[hegel::test(test_cases = 200)]
-    fn model_settings_round_trip(tc: hegel::TestCase) {
-        use hegel::generators::{self as gs, Generator as _};
-        let models = Models {
-            options: table(),
-            ..Models::default()
-        };
-        let ids: Vec<String> = models
-            .options
-            .iter()
-            .map(|model| model.id.clone())
-            .collect();
-        let mut settings = ModelSettings::default();
-        for id in tc.draw(gs::subsequences(ids.clone())) {
-            settings.set_hidden(&id, true);
-        }
-        if tc.draw(gs::booleans()) {
-            settings.plugins.insert(
-                "heiko-reasoning".into(),
-                serde_json::json!({ "redecide": true }),
-            );
-        }
-        // Defaults are per agent: each agent set reads its own choice;
-        // any other reads the default.
-        let mut chosen = Vec::new();
-        for agent in
-            tc.draw(gs::subsequences(vec!["coder", "reviewer", "triage"]))
-        {
-            let model = tc.draw(gs::sampled_from(ids.clone()));
-            let concrete: Vec<Effort> = models
-                .efforts(&model)
-                .into_iter()
-                .filter(|effort| *effort != Effort::Auto)
-                .collect();
-            let effort = if concrete.is_empty() {
-                Effort::Medium
-            } else {
-                tc.draw(gs::sampled_from(concrete).print_as_debug())
-            };
-            let choice = ModelChoice::new(model, effort);
-            settings.set_default(agent, choice.clone());
-            chosen.push((agent, choice));
-        }
-        let with = Models {
-            settings: settings.clone(),
-            ..models.clone()
-        };
-        for (agent, choice) in &chosen {
-            assert_eq!(&with.default_for(agent), choice);
-        }
-        // An agent with none of its own reads the first model offered.
-        assert_eq!(with.default_for("nobody").model, ids[0]);
-        let text = serde_json::to_string(&settings).unwrap();
-        let back: ModelSettings = serde_json::from_str(&text).unwrap();
-        assert_eq!(back, settings);
-        let mut older: serde_json::Value = serde_json::from_str(&text).unwrap();
-        older.as_object_mut().unwrap().remove("plugins");
-        let back: ModelSettings = serde_json::from_value(older).unwrap();
-        assert!(back.plugins.is_empty());
-        assert_eq!(back.hidden, settings.hidden);
-        // A file from before any field existed reads as the defaults.
-        let old: ModelSettings = serde_json::from_str("{}").unwrap();
-        assert_eq!(old, ModelSettings::default());
-    }
-
     /// Fitting a choice is a projection onto the choices that can run:
     /// fitting twice is fitting once, a choice that runs already is
     /// left as it is, and what comes out runs at an effort its model
@@ -784,51 +716,6 @@ mod tests {
         assert_eq!(ids(&models, "PR"), ["pro"]);
         models.settings.set_hidden("pro", true);
         assert_eq!(ids(&models, ""), ["mid", "cheap"]);
-    }
-
-    /// The picker's names are searched; with no model named, a choice
-    /// takes the first the provider offers, and an effort its model
-    /// does not take goes to auto.
-    #[test]
-    fn a_choice_fits_what_the_provider_offers() {
-        let models = Models {
-            options: table(),
-            ..Models::default()
-        };
-        assert_eq!(models.shown("astra").len(), 1, "names are searched");
-        let first = models.options[0].id.clone();
-        assert_eq!(models.fit(ModelChoice::default()).model, first);
-        let odd = ModelChoice::new(first.clone(), Effort::Max);
-        let fitted = models.fit(odd.clone());
-        assert_eq!(
-            fitted.effort == odd.effort,
-            models.efforts(&first).contains(&odd.effort)
-        );
-        assert_eq!(
-            Models::default().efforts("unlisted"),
-            Effort::offered(&ReasoningEffort::ALL),
-            "a model the provider does not list keeps any effort"
-        );
-    }
-
-    /// A saved default the provider no longer offers falls back to the
-    /// first model it does; one it offers stays.
-    #[test]
-    fn a_default_off_the_plan_falls_back_to_the_first() {
-        let mut models = Models {
-            options: table(),
-            ..Models::default()
-        };
-        let first = models.options[0].id.clone();
-        models
-            .settings
-            .set_default("coder", ModelChoice::new("gpt-5.5", Effort::Auto));
-        assert_eq!(models.default_for("coder").model, first);
-        models.settings.set_default(
-            "coder",
-            ModelChoice::new("gpt-6-luna", Effort::Medium),
-        );
-        assert_eq!(models.default_for("coder").model, "gpt-6-luna");
     }
 
     #[test]

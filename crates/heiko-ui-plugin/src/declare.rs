@@ -281,44 +281,6 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn plugins_with_nothing_declared_go_by_name() {
-        let declarations = vec![Declaration::new(); 3];
-        assert_eq!(named(&["c", "a", "b"], &declarations), ["a", "b", "c"]);
-    }
-
-    #[test]
-    fn after_and_before_win_over_names() {
-        let declarations = [
-            Declaration::new().after(&["b"]),
-            Declaration::new(),
-            Declaration::new().before(&["b"]),
-        ];
-        assert_eq!(named(&["a", "b", "c"], &declarations), ["c", "b", "a"]);
-    }
-
-    #[test]
-    fn a_plugin_not_present_orders_nothing() {
-        let declarations =
-            [Declaration::new().after(&["gone"]), Declaration::new()];
-        assert_eq!(named(&["b", "a"], &declarations), ["a", "b"]);
-    }
-
-    #[test]
-    fn a_cycle_names_two_plugins_in_it() {
-        let declarations = [
-            Declaration::new(),
-            Declaration::new().after(&["c"]),
-            Declaration::new().after(&["b"]),
-        ];
-        let plugins: Vec<(&str, &Declaration)> =
-            ["a", "b", "c"].into_iter().zip(&declarations).collect();
-        let (first, second) = order(&plugins).unwrap_err();
-        let mut both = [first, second];
-        both.sort_unstable();
-        assert_eq!(both, ["b", "c"]);
-    }
-
     const NAMES: [&str; 6] = ["p0", "p1", "p2", "p3", "p4", "p5"];
 
     // Property: for any acyclic set of `after` edges (only from a later

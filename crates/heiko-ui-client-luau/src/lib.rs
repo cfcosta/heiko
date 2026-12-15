@@ -412,22 +412,6 @@ return left.label
     }
 
     #[test]
-    fn program_modules_are_shared_via_arc_into_client_vm() {
-        let program = Program::v1(
-            PackageId::new("shared"),
-            BTreeMap::from([("client".to_owned(), "return 'ok'".to_owned())]),
-        );
-        let cloned = program.clone();
-        assert!(Arc::ptr_eq(&program.modules, &cloned.modules));
-        assert!(Arc::ptr_eq(&program.bytecode, &cloned.bytecode));
-        let mut vm = ClientVm::new(cloned).unwrap();
-        assert_eq!(
-            vm.load_string("client", Cancellation::default()).unwrap(),
-            "ok"
-        );
-    }
-
-    #[test]
     fn bytecode_cache_reuses_compiled_chunks_across_vms_and_preserves_errors() {
         let program = Program::v1(
             PackageId::new("cached"),

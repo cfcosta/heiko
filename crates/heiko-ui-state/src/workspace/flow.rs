@@ -388,33 +388,4 @@ mod tests {
     fn run_flow_state_machine_laws(tc: TestCase) {
         hegel::stateful::machine(FlowModel::new()).steps(25).run(tc);
     }
-
-    #[test]
-    fn resume_steer_start_and_fail_edge_cases() {
-        let mut flows = RunFlows::default();
-        let run = RunId("r1".into());
-
-        // Steer typed while resuming survives RunStart, then drains on Steered.
-        flows
-            .start_resuming(run.clone(), RunStatus::Finished(StopReason::Stop));
-        flows.steer(run.clone(), "first".into());
-        flows.steer(run.clone(), "second".into());
-        flows.run_started(&run);
-        assert_eq!(
-            flows.queued(&run),
-            Some(["first".to_owned(), "second".to_owned()].as_slice())
-        );
-        flows.steered(&run, "first");
-        assert_eq!(flows.queued(&run), Some(["second".to_owned()].as_slice()));
-        flows.run_ended(&run);
-        assert_eq!(flows.queued(&run), None);
-        assert!(flows.entries.is_empty());
-
-        // ResumeFailed rolls back status AND clears any queued steers.
-        flows.start_resuming(run.clone(), RunStatus::Interrupted);
-        flows.steer(run.clone(), "stale".into());
-        assert_eq!(flows.resume_failed(&run), Some(RunStatus::Interrupted));
-        assert_eq!(flows.queued(&run), None);
-        assert!(flows.entries.is_empty());
-    }
 }

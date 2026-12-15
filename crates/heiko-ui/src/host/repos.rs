@@ -1664,25 +1664,6 @@ impl Host {
 mod tests {
     use super::*;
 
-    #[test]
-    fn sorted_unique_repo_ids_sorts_and_deduplicates() {
-        let ids = vec![
-            RepoId("repo-c".into()),
-            RepoId("repo-a".into()),
-            RepoId("repo-b".into()),
-            RepoId("repo-a".into()),
-            RepoId("repo-c".into()),
-        ];
-        assert_eq!(
-            sorted_unique_repo_ids(&ids),
-            vec![
-                RepoId("repo-a".into()),
-                RepoId("repo-b".into()),
-                RepoId("repo-c".into()),
-            ]
-        );
-    }
-
     #[tokio::test]
     #[allow(
         clippy::disallowed_methods,

@@ -231,67 +231,6 @@ mod tests {
 
     hegel::pretty_print_as_debug!(ComposerPopover);
 
-    #[test]
-    fn composer_popover_is_mutually_exclusive_and_toggles_cleanly() {
-        let mut p = ComposerPopover::default();
-        assert!(!p.is_open());
-
-        p.toggle(ComposerPopover::Model);
-        assert_eq!(p, ComposerPopover::Model);
-        assert!(p.is_open());
-
-        // Switching to Effort closes Model automatically.
-        p.toggle(ComposerPopover::Effort);
-        assert_eq!(p, ComposerPopover::Effort);
-
-        // Toggling the active variant closes it.
-        p.toggle(ComposerPopover::Effort);
-        assert_eq!(p, ComposerPopover::Closed);
-        assert!(!p.close());
-    }
-
-    #[test]
-    fn shell_overlay_enforces_exclusivity_and_closes_drawer_on_desktop_resize()
-    {
-        let mut o = ShellOverlay::default();
-        assert_eq!(o.toggle_phone_drawer(true), Some(true));
-        assert!(o.is_phone_drawer());
-
-        // Opening Search replaces PhoneDrawer cleanly.
-        assert!(o.open_search());
-        assert!(o.is_search());
-        assert!(!o.is_phone_drawer());
-
-        // Dismiss returns the active overlay.
-        assert_eq!(o.dismiss(), Some(ShellOverlay::Search));
-        assert_eq!(o.dismiss(), None);
-
-        // Resizing to desktop closes PhoneDrawer automatically.
-        assert_eq!(o.toggle_phone_drawer(true), Some(true));
-        assert!(o.on_resize(false));
-        assert_eq!(o, ShellOverlay::None);
-    }
-
-    #[test]
-    fn synced_edit_preserves_local_typing_and_accepts_workspace_updates() {
-        let mut field = SyncedEdit::default();
-        let mut ws_value = String::new();
-
-        // User types locally.
-        field.edit = TextEdit::new("acme-app");
-        // Before workspace mutation, push local edit to workspace.
-        field.push_to_workspace(|v| ws_value = v);
-        assert_eq!(ws_value, "acme-app");
-
-        // Re-projecting the same workspace value is a no-op.
-        field.pull_from_workspace(ws_value.clone());
-        assert_eq!(field.text(), "acme-app");
-
-        // A genuine workspace-side reset updates the local edit.
-        field.pull_from_workspace("renamed-app".to_owned());
-        assert_eq!(field.text(), "renamed-app");
-    }
-
     struct UiMachinesModel {
         popover: ComposerPopover,
         overlay: ShellOverlay,

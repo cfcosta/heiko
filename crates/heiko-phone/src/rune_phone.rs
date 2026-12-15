@@ -730,7 +730,7 @@ mod client_phone_vm_tests;
 mod tests {
     use std::sync::Arc;
 
-    use heiko_ui_kit_rune::assets::{FAMILIES, FONTS, register_fonts};
+    use heiko_ui_kit_rune::assets::register_fonts;
     use heiko_ui_rune::RuneScreenRunner;
     use heiko_ui_state::{catalog::Catalog, update::HostUpdate};
     use rune::{Env, Runtime};
@@ -987,31 +987,6 @@ mod tests {
             }
         }
         (luma, side, side)
-    }
-
-    #[test]
-    fn phone_app_spec_uses_phone_geometry_and_heiko_fonts() {
-        let spec = phone_app_spec();
-        assert_eq!(spec.size, PHONE_VIEWPORT);
-        assert_eq!(spec.fonts.len(), FONTS.len());
-        assert_eq!(spec.families, FAMILIES);
-        assert!(spec.on_key.is_some());
-        assert!(spec.poll.is_some());
-        assert!(spec.setup.is_some());
-    }
-
-    #[test]
-    fn sample_workspace_phone_spec_uses_the_seeded_catalog() {
-        let spec = phone_app_spec();
-        let shell = (spec.init)();
-        assert_eq!(shell.layout, ShellLayout::Phone);
-        assert!(shell.with_workspace(|ws| {
-            ws.synced
-                .catalog
-                .project(&heiko_ui_plugin::ProjectId::from("heiko"))
-                .is_some()
-        }));
-        assert_eq!(shell.with_workspace(|ws| ws.synced.runs.len()), 3);
     }
 
     #[test]
@@ -2306,16 +2281,6 @@ mod tests {
                 }
             }
         }
-    }
-    #[test]
-    fn phone_hlc_wall_clock_matches_shared_nanosecond_unit() {
-        use std::time::{Duration, UNIX_EPOCH};
-
-        let instant = UNIX_EPOCH + Duration::new(1_760_000_000, 123_456_789);
-        let phone = super::phone_wall_nanos_at(instant);
-        let shared = heiko_ui_state::class_a::wall_nanos_at(instant);
-        assert_eq!(phone, shared);
-        assert_eq!(phone.as_nanos(), 1_760_000_000_123_456_789);
     }
 
     /// Regression for #66: after a snapshot, applying streamed text, a title

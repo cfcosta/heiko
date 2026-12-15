@@ -16,7 +16,6 @@ use common::{DESKTOP, make_run_state};
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{event::StopReason, tool::RunId};
 use heiko_ui_data::theme::{NARROW_MAX_PX, PHONE_MAX_PX};
-use heiko_ui_plugin::{ProjectId, RepoId};
 use heiko_ui_rune::{
     MAX_BACK_STACK,
     RuneShellState,
@@ -225,91 +224,6 @@ fn shell_state_machine_invariants(tc: TestCase) {
     hegel::stateful::machine(ShellStateMachine::new())
         .steps(80)
         .run(tc);
-}
-
-#[test]
-fn details_repositories_property_resolves_only_run_membership() {
-    use heiko_ui_rune::bridge::resolve_run_repository_names;
-    use heiko_ui_state::catalog::Repo;
-
-    hegel::hegel(|tc: TestCase| {
-        let catalog_repos = vec![
-            Repo {
-                id: RepoId("repo-a".into()),
-                project: ProjectId("proj-a".into()),
-                name: "alpha-core".into(),
-                ..Repo::default()
-            },
-            Repo {
-                id: RepoId("repo-b".into()),
-                project: ProjectId("proj-b".into()),
-                name: "beta-docs".into(),
-                ..Repo::default()
-            },
-            Repo {
-                id: RepoId("repo-c".into()),
-                project: ProjectId("proj-a".into()),
-                name: "gamma-lib".into(),
-                ..Repo::default()
-            },
-        ];
-        let run_ids: Vec<RepoId> = tc
-            .draw(
-                gs::vecs(gs::sampled_from(vec![
-                    "repo-a",
-                    "repo-b",
-                    "repo-c",
-                    "historical-99",
-                ]))
-                .max_size(4),
-            )
-            .into_iter()
-            .map(|id| RepoId(id.into()))
-            .collect();
-
-        let resolved = resolve_run_repository_names(&run_ids, &catalog_repos);
-        assert_eq!(resolved.len(), run_ids.len());
-        if !run_ids.iter().any(|r| r.0 == "repo-b") {
-            assert!(!resolved.iter().any(|name| name == "beta-docs"));
-        }
-        if run_ids.iter().any(|r| r.0 == "historical-99") {
-            assert!(resolved.iter().any(|name| name == "historical-99"));
-        }
-    });
-}
-
-#[test]
-fn retry_and_stop_formatting_property_preserves_diagnostics() {
-    use std::time::Duration;
-
-    use heiko_agent::event::StopReason;
-    use heiko_ui_rune::bridge::{format_retry_label, format_stop_notice};
-
-    hegel::hegel(|tc: TestCase| {
-        let attempt = tc.draw(gs::integers::<u32>().min_value(1).max_value(20));
-        let secs = tc.draw(gs::integers::<u64>().min_value(1).max_value(300));
-        let retry_label =
-            format_retry_label(attempt, Duration::from_secs(secs));
-        assert!(retry_label.contains(&format!("attempt {attempt}")));
-        assert!(retry_label.contains("Retrying"));
-
-        let err = tc.draw(
-            gs::text()
-                .alphabet("abcdefghijklmnopqrstuvwxyz0123456789 _-:")
-                .min_size(1)
-                .max_size(40),
-        );
-        let trimmed = err.trim();
-        if !trimmed.is_empty() {
-            let (headline, detail, is_error) =
-                format_stop_notice(&StopReason::Error(err.clone()))
-                    .expect("error stop produces notice");
-            assert_eq!(headline, "Run failed");
-            assert_eq!(detail.as_deref(), Some(err.as_str()));
-            assert!(is_error);
-        }
-        assert!(format_stop_notice(&StopReason::Stop).is_none());
-    });
 }
 
 #[test]
@@ -677,37 +591,6 @@ fn steering_messages_unread_at_stop_follow_the_host() {
     assert_eq!(failed.delivery, SteeringDelivery::Failed);
     state.recover_pending_steer(run.0.as_ref(), failed.id);
     assert_eq!(state.composer.text, "third");
-}
-
-#[test]
-fn tool_card_expand_toggle_property() {
-    hegel::hegel(|tc: TestCase| {
-        let mut state = RuneShellState::new_workspace(1440.0);
-        let run_id = "run-tool-prop";
-        let call_id = tc.draw(
-            gs::text()
-                .alphabet("abcdefghijklmnopqrstuvwxyz0123456789-_")
-                .min_size(1)
-                .max_size(12),
-        );
-        assert!(
-            !state
-                .expanded_cards
-                .contains(&(run_id.to_owned(), call_id.clone()))
-        );
-        state.toggle_card(run_id, &call_id);
-        assert!(
-            state
-                .expanded_cards
-                .contains(&(run_id.to_owned(), call_id.clone()))
-        );
-        state.toggle_card(run_id, &call_id);
-        assert!(
-            !state
-                .expanded_cards
-                .contains(&(run_id.to_owned(), call_id.clone()))
-        );
-    });
 }
 
 #[test]

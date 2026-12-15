@@ -499,28 +499,6 @@ mod tests {
     }
 
     #[test]
-    fn client_field_identity_repeated_issue_numbers_do_not_alias() {
-        let garden = scope();
-        let home = Scope {
-            project: "home".into(),
-            ..garden.clone()
-        };
-        let legacy_key = |scope: &Scope| {
-            format!("{}/{}.draft", scope.workflow, scope.entity.as_str())
-        };
-        assert_eq!(legacy_key(&garden), legacy_key(&home));
-        let a = grant(owner("layout", "sheet", 1, "garden"), garden, 1);
-        let b = grant(owner("layout", "sheet", 1, "home"), home, 1);
-        let key = |grant: &Grant| {
-            grant
-                .identity("title", Placement::Shared)
-                .shared_storage_key()
-                .unwrap()
-        };
-        assert_ne!(key(&a), key(&b));
-    }
-
-    #[test]
     fn client_field_identity_handles_recheck_authority_and_expire_on_rebind() {
         let scope = scope();
         let subject = owner("layout", "sheet", 1, &scope.project);

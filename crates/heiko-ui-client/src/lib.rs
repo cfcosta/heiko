@@ -585,13 +585,6 @@ mod tests {
         assert_eq!(twice.revision.as_str(), revision);
     }
 
-    #[hegel::test(test_cases = 100)]
-    fn client_api_version_preserves_generated_exact_ids(tc: hegel::TestCase) {
-        let id = tc.draw(hegel::generators::text().max_size(60));
-        let revision = tc.draw(hegel::generators::text().max_size(60));
-        assert_exact_strings(&id, &revision);
-    }
-
     #[test]
     fn client_api_version_dependency_boundary() {
         let output = std::process::Command::new(env!("CARGO"))

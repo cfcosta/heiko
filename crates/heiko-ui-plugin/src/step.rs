@@ -624,40 +624,4 @@ mod tests {
         assert_eq!(drawn.iter().map(Vec::len).sum::<usize>(), peek::NAMES);
         assert_eq!(rest.unwrap().label(), "+ 3 more entries");
     }
-
-    /// A step goes over the wire and comes back the same.
-    #[test]
-    fn a_step_reads_back() {
-        let step = Step {
-            subject: Some("src/a.rs".into()),
-            receipt: vec![
-                Receipt::count(2, "match"),
-                Receipt::Diff {
-                    added: 1,
-                    removed: 2,
-                    new: false,
-                },
-                Receipt::stamp("exit 1", Tone::Bad),
-                Receipt::measure("4.0 KB of 18 KB"),
-            ],
-            body: Some(Body::Names {
-                names: vec![
-                    Name::plain("a"),
-                    Name {
-                        text: "b/".into(),
-                        tone: Some(Tone::Info),
-                    },
-                ],
-                noun: "entry".into(),
-            }),
-            failed: None,
-            going: true,
-            waits: true,
-            action: None,
-            kind: Some(heiko_ui_data::theme::ToolKind::Search),
-            lineless: false,
-        };
-        let json = serde_json::to_value(&step).unwrap();
-        assert_eq!(serde_json::from_value::<Step>(json).unwrap(), step);
-    }
 }

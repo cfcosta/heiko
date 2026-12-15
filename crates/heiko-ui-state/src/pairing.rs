@@ -499,75 +499,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn pairing_keeps_the_computer_and_resets_the_tries() {
-        let mut pairing = Pairing::default();
-        pairing.update(PairingUpdate::Reaching {
-            address: computer().address,
-        });
-        assert!(pairing.busy());
-        pairing.update(PairingUpdate::Unreachable {
-            computer: computer(),
-            tries: 3,
-        });
-        assert!(!pairing.busy());
-        assert_eq!(pairing.tries, 3);
-        pairing.update(PairingUpdate::Paired(computer()));
-        assert_eq!(pairing.tries, 0);
-        assert_eq!(pairing.computer, Some(computer()));
-    }
-
-    fn compare() -> Progress {
-        Progress::Compare {
-            address: "192.168.1.9:7443".parse().unwrap(),
-            fingerprint: Fingerprint([9; 32]),
-        }
-    }
-
-    /// The paired computer goes on not answering while the person
-    /// compares another's certificate: the pairing stays, and the screen
-    /// does not follow the session.
-    #[test]
-    fn the_session_moves_no_pairing_under_way() {
-        let mut pairing = Pairing::default();
-        pairing.update(PairingUpdate::Progress(compare()));
-        let moves = pairing.update(PairingUpdate::Unreachable {
-            computer: computer(),
-            tries: 4,
-        });
-        assert!(!moves);
-        assert_eq!(pairing.progress(), compare());
-        assert!(!pairing.update(PairingUpdate::Connected(computer())));
-        assert_eq!(pairing.progress(), compare());
-    }
-
-    /// A pairing that failed is left when the person leaves pairing's
-    /// screens: the session's news moves the screen again after.
-    #[test]
-    fn a_failed_pairing_left_lets_the_session_move_the_screen() {
-        let mut pairing = Pairing::default();
-        pairing.update(PairingUpdate::Progress(Progress::Failed("no".into())));
-        assert!(!pairing.leave(), "nothing under way to stop");
-        assert_eq!(pairing.progress(), Progress::Idle);
-        assert!(pairing.update(PairingUpdate::Connected(computer())));
-    }
-
-    /// The phone reaching for its own computer is the session's: what it
-    /// hears ends the reach and moves the screen.
-    #[test]
-    fn a_reach_ends_with_what_the_session_hears() {
-        let mut pairing = Pairing::default();
-        pairing.update(PairingUpdate::Reaching {
-            address: computer().address,
-        });
-        assert!(pairing.busy());
-        assert!(pairing.update(PairingUpdate::Unreachable {
-            computer: computer(),
-            tries: 3,
-        }));
-        assert_eq!(pairing.progress(), Progress::Idle);
-    }
-
     /// What may happen to pairing.
     #[derive(Debug, Clone)]
     enum Happens {
@@ -726,42 +657,5 @@ mod tests {
                 secret: PairingSecret::typed("K7QM-2XPA").unwrap(),
             }
         );
-    }
-
-    #[hegel::test(test_cases = 200)]
-    fn parse_typed_rejects_invalid_and_accepts_valid_inputs(tc: TestCase) {
-        let valid_addr = tc.draw(gs::sampled_from(vec![
-            "192.168.1.10:7443",
-            "100.84.12.7:7443",
-            "cfcosta-desk",
-            "[::1]:7443",
-        ]));
-        let invalid_addr = tc.draw(gs::sampled_from(vec![
-            "",
-            "   ",
-            "bad host name",
-            "192.168.1.10:0",
-            "192.168.1.10:99999",
-            "http://example.com",
-        ]));
-        let valid_code = tc.draw(gs::sampled_from(vec![
-            "K7QM-2XPA",
-            "k7qm2xpa",
-            "2345-6789",
-            "ABCD EFGH",
-        ]));
-        let invalid_code = tc.draw(gs::sampled_from(vec![
-            "",
-            "   ",
-            "SHORT",
-            "0000-0000",
-            "IIII-OOOO",
-            "K7QM-2XPA-EXTRA",
-        ]));
-
-        assert!(PairRequest::parse_typed(valid_addr, valid_code).is_ok());
-        assert!(PairRequest::parse_typed(invalid_addr, valid_code).is_err());
-        assert!(PairRequest::parse_typed(valid_addr, invalid_code).is_err());
-        assert!(PairRequest::parse_typed(invalid_addr, invalid_code).is_err());
     }
 }

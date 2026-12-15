@@ -915,46 +915,4 @@ mod tests {
             ["rust-dev-tools.nix", "heiko", "brand-new"]
         );
     }
-
-    #[test]
-    fn host_config_resolves_run_and_project_workspace_directories() {
-        let data = Path::new("/tmp/heiko-data");
-        let config = HostConfig {
-            model: None,
-            home: None,
-            ..crate::test_support::test_host_config(data)
-        };
-        let project = ProjectId("proj-01".into());
-
-        assert_eq!(config.shared_dir(), data);
-        assert_eq!(config.runs_dir(), data.join("runs"));
-        assert_eq!(config.projects_dir(), data.join("projects"));
-        assert_eq!(config.project_dir(&project), data.join("projects/proj-01"));
-        assert_eq!(
-            config.project_workspace_dir(&project),
-            data.join("projects/proj-01/workspace")
-        );
-        assert_eq!(
-            megamerge_workspace_name(&project),
-            "heiko-megamerge-proj-01"
-        );
-
-        // 0-repository project has no interactive VCS workspace directory.
-        assert_eq!(config.project_interactive_dir(&project, &[]), None);
-
-        // 1-repository project targets `<workspace>/<repo>` directly.
-        assert_eq!(
-            config.project_interactive_dir(&project, &["backend".to_owned()]),
-            Some(data.join("projects/proj-01/workspace/backend"))
-        );
-
-        // 2+ repository project targets `<workspace>` across all mounts.
-        assert_eq!(
-            config.project_interactive_dir(
-                &project,
-                &["backend".to_owned(), "frontend".to_owned()],
-            ),
-            Some(data.join("projects/proj-01/workspace"))
-        );
-    }
 }

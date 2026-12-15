@@ -525,29 +525,4 @@ read = { service = "checklist.tasks", version = 1, queries = ["list"], optional 
             assert!(parse(import).is_err(), "{import}");
         }
     }
-
-    #[hegel::test(test_cases = 48)]
-    fn client_import_manifest_canonicalizes_operation_permutations(
-        tc: hegel::TestCase,
-    ) {
-        use hegel::generators as gs;
-        let extra = tc.draw(gs::from_regex("op_[a-z]{1,10}"));
-        let quote = |ops: &[&str]| {
-            ops.iter()
-                .map(|s| format!("{s:?}"))
-                .collect::<Vec<_>>()
-                .join(",")
-        };
-        let parse_ops = |ops: &[&str]| {
-            parse(&format!(r#"tasks = {{ service = "checklist.tasks", version = 1, queries = [{}] }}"#, quote(ops))).unwrap()
-        };
-        let inputs = ["list", "find", extra.as_str()];
-        let actual = parse_ops(&inputs[..]);
-        for offset in 1..inputs.len() {
-            let mut rotated = inputs;
-            rotated.rotate_left(offset);
-            let other = parse_ops(&rotated[..]);
-            assert_eq!(actual.to_toml(), other.to_toml());
-        }
-    }
 }

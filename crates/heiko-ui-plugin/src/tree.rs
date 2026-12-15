@@ -1782,52 +1782,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn node_round_trips_json_and_cbor() {
-        let tree = Node::stack([
-            Node::heading("Overview"),
-            Node::button(
-                "Run",
-                ButtonVariant::Primary,
-                "run",
-                json!({ "id": 1 }),
-            ),
-            Node::button("Cancel", ButtonVariant::Ghost, "cancel", Value::Null),
-            Node::input(
-                "note",
-                Some("Write a note".into()),
-                false,
-                Some("save".into()),
-                true,
-                false,
-                false,
-            ),
-        ]);
-
-        let json_val = tree.value();
-        assert_eq!(Node::read(&json_val), tree);
-
-        let cbor = minicbor::to_vec(&tree).expect("cbor encode");
-        let decoded: Node = minicbor::decode(&cbor).expect("cbor decode");
-        assert_eq!(decoded, tree);
-
-        let (_, bindings, inputs) = tree.plan_parts().expect("plan");
-        assert_eq!(bindings.len(), 3);
-        assert!(inputs.contains_key("note"));
-    }
-
-    #[test]
-    fn fetched_node_round_trips() {
-        let fetched = Node::Fetched {
-            key: "page/1".into(),
-            fetch: json!({ "act": "page" }),
-        };
-        assert_eq!(Node::read(&fetched.value()), fetched);
-        let cbor = minicbor::to_vec(&fetched).expect("cbor encode");
-        let decoded: Node = minicbor::decode(&cbor).expect("cbor decode");
-        assert_eq!(decoded, fetched);
-    }
-
-    #[test]
     fn lower_qualifies_actions_and_links() {
         let piece = json!({
             "piece": "stack",

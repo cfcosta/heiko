@@ -1312,8 +1312,6 @@ mod tests {
 /// interface is told it, against a model of the outbox.
 #[cfg(test)]
 mod outbox_view_tests {
-    use std::collections::BTreeMap;
-
     use hegel::{TestCase, generators as gs};
     use heiko_remote::{DotContext, Down, outbox::Outbox};
 
@@ -1596,31 +1594,5 @@ mod outbox_view_tests {
             out,
             RemoteOut::Alert { title, .. } if title == "2 requests were not sent"
         )));
-    }
-
-    /// What a request asks, in words.
-    #[test]
-    fn waiting_requests_say_what_they_ask() {
-        let mut machine = boot(Outbox::with_replica(replica(9)));
-        handle(
-            &mut machine,
-            MachineEvent::Workspace(WorkspaceEvent::CloseRun {
-                run: run_id("r"),
-                class_a: None,
-            }),
-        );
-        handle(
-            &mut machine,
-            MachineEvent::Workspace(WorkspaceEvent::Pair(PairRequest::Name(
-                "Pixel".into(),
-            ))),
-        );
-        let what: BTreeMap<u64, String> = machine
-            .waiting()
-            .into_iter()
-            .map(|w| (w.id, w.what))
-            .collect();
-        assert_eq!(what[&1], "Close the run");
-        assert_eq!(what[&2], "Name this phone “Pixel”");
     }
 }

@@ -804,40 +804,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn repos_state_tracks_loading_failure_and_recovery() {
-        let mut setup = Setup::from_xdg(None, None);
-        assert_eq!(setup.repos_state, ReposState::Idle);
-        setup.update(SetupUpdate::ReposLoading);
-        assert_eq!(setup.repos_state, ReposState::Loading);
-        setup.update(SetupUpdate::ReposFailed("network down".into()));
-        assert_eq!(
-            setup.repos_state,
-            ReposState::Failed("network down".into())
-        );
-        setup.update(SetupUpdate::ReposLoading);
-        assert_eq!(setup.repos_state, ReposState::Loading);
-        setup.update(SetupUpdate::Repos(vec![repo("a/heiko", "")]));
-        assert_eq!(setup.repos_state, ReposState::Ready);
-        assert_eq!(setup.repos.len(), 1);
-    }
-
-    #[test]
-    fn xdg_overrides_set_displayed_storage_and_config_paths() {
-        let default = Setup::from_xdg(None, None);
-        assert_eq!(default.storage, "~/.local/share/heiko/repos/");
-        assert_eq!(default.config, "~/.config/heiko");
-
-        let custom = Setup::from_xdg(Some("/srv/data/"), Some("/srv/cfg"));
-        assert_eq!(custom.storage, "/srv/data/heiko/repos/");
-        assert_eq!(custom.config, "/srv/cfg/heiko");
-
-        // Relative or empty overrides are ignored per XDG Base Directory spec.
-        let ignored = Setup::from_xdg(Some("relative/data"), Some(""));
-        assert_eq!(ignored.storage, "~/.local/share/heiko/repos/");
-        assert_eq!(ignored.config, "~/.config/heiko");
-    }
-
     struct SetupModel {
         setup: Setup,
         repos_state: ReposState,

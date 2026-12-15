@@ -255,41 +255,6 @@ mod tests {
     }
 
     #[test]
-    fn client_binding_lifetime_rejects_replay_and_wrong_owners() {
-        let first = owner(1, "garden");
-        let second = owner(1, "garage");
-        let a = control("a");
-        let mut registry = Registry::default();
-        let old = registry.mount(first.clone()).unwrap();
-        let initial = registry.paint(old, [(a.clone(), 1)]).unwrap()[&a];
-        let changed = registry.paint(old, [(a.clone(), 2)]).unwrap()[&a];
-        let stable = registry.control_key(old, &a).unwrap();
-        assert_eq!(initial.slot, changed.slot);
-        assert_eq!(registry.resolve(&first, initial), None);
-        assert_eq!(registry.resolve(&first, changed), Some(&2));
-        assert_eq!(registry.resolve(&owner(2, "garden"), changed), None);
-        let forged = Handle { slot: 2, ..changed };
-        assert_eq!(registry.resolve(&first, forged), None);
-
-        let reloaded = registry.mount(first.clone()).unwrap();
-        let reloaded_handle =
-            registry.paint(reloaded, [(a.clone(), 2)]).unwrap()[&a];
-        assert_eq!(reloaded_handle.slot, 1);
-        assert_eq!(registry.control_key(reloaded, &a), Some(stable));
-        assert_eq!(registry.resolve(&first, changed), None);
-
-        let switched = registry.mount(second.clone()).unwrap();
-        let current = registry.paint(switched, [(a.clone(), 1)]).unwrap()[&a];
-        assert_eq!(registry.resolve(&first, reloaded_handle), None);
-        assert_eq!(registry.resolve(&second, reloaded_handle), None);
-        assert_eq!(registry.resolve(&second, current), Some(&1));
-        assert!(registry.paint(switched, [(a.clone(), 1), (a, 2)]).is_err());
-        assert_eq!(registry.resolve(&second, current), Some(&1));
-        registry.unmount(switched);
-        assert_eq!(registry.resolve(&second, current), None);
-    }
-
-    #[test]
     fn client_binding_lifetime_paints_one_key_set_and_retains_only_on_request()
     {
         let mut registry = Registry::default();

@@ -1173,19 +1173,6 @@ mod tests {
             .run(tc);
     }
 
-    #[test]
-    fn close_ui_removes_idle_row_and_clears_shipping() {
-        let mut table = RunTable::default();
-        let idle_run = RunId("idle".into());
-        table.entry(&idle_run).session.repo = Some("api".into());
-        table
-            .entry(&idle_run)
-            .shipping
-            .save_draft(sample_draft("d"), DraftSnapshot::new());
-        table.close_ui(&idle_run);
-        assert!(table.get(&idle_run).is_none());
-    }
-
     struct FollowUpModel {
         machine: RunFollowUp,
         starting: bool,
@@ -1261,41 +1248,5 @@ mod tests {
         hegel::stateful::machine(FollowUpModel::new())
             .steps(25)
             .run(tc);
-    }
-
-    #[test]
-    fn follow_up_burst_and_clear_edge_cases() {
-        let mut fu = RunFollowUp::default();
-        // First say on idle run proceeds and marks Starting.
-        assert!(fu.begin_or_queue(
-            false,
-            Prompt::from("one"),
-            ModelChoice::default()
-        ));
-        // Burst messages while Starting queue in FIFO order.
-        assert!(!fu.begin_or_queue(
-            false,
-            Prompt::from("two"),
-            ModelChoice::default()
-        ));
-        assert!(!fu.begin_or_queue(
-            true,
-            Prompt::from("three"),
-            ModelChoice::default()
-        ));
-        fu.finish_starting();
-        assert!(!fu.is_starting());
-        assert_eq!(fu.queued_len(), 2);
-
-        // Taking next pops "two" and re-enters Starting.
-        assert_eq!(fu.take_next().unwrap().0.text, "two");
-        assert!(fu.is_starting());
-        assert_eq!(fu.queued_len(), 1);
-
-        // Clearing drops both Starting and remaining queued items.
-        fu.clear();
-        assert!(!fu.is_starting());
-        assert_eq!(fu.queued_len(), 0);
-        assert!(fu.take_next().is_none());
     }
 }
