@@ -20,7 +20,7 @@ use heiko_crdt::{
     merkle::RootDigest,
 };
 use heiko_ui_plugin::{
-    app::{App, ClientUp, Commit, ExecutedLookup, Reply, Sink, Up},
+    app::{App, Commit, ExecutedLookup, Reply, Sink, Up},
     wire::{Built, ViewKey},
 };
 use heiko_ui_state::{
@@ -180,8 +180,6 @@ impl App for Mirror {
     fn left(&self, device: &str) {
         self.ask(Ask::Left(device.to_owned()));
     }
-
-    fn client_up(&self, _up: ClientUp) {}
 }
 
 /// Interval between periodic BLAKE3 root heartbeats while mirrored.

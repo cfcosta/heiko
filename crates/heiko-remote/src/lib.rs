@@ -43,8 +43,6 @@ pub use pairing::{
 pub use reach::reach;
 pub use server::{ConnId, Server, ServerConfig, ServerEvent, ServerHandle};
 pub use server_core::{
-    ClientReplyError,
-    ClientReplyTarget,
     CommitUpDecision,
     HelloDecision,
     PendingCommit,

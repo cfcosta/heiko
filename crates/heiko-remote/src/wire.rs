@@ -24,9 +24,6 @@ pub const MAX_WS_MESSAGE: usize = 16 * 1024 * 1024;
 /// staying safely below [`MAX_WS_MESSAGE`] including CBOR framing overhead.
 pub const MAX_CHUNK_PAYLOAD: usize = 4 * 1024 * 1024;
 
-/// Payload limit for an unnumbered client service reply.
-pub const MAX_CLIENT_REPLY: usize = 1024 * 1024;
-
 /// Hard upper bound on a single reassembled [`Down`] frame (256 MiB) so a
 /// malformed or hostile peer cannot exhaust memory during chunk reassembly.
 pub const MAX_REASSEMBLED_DOWN: usize = 256 * 1024 * 1024;
@@ -231,19 +228,11 @@ pub enum Down {
         #[n(0)]
         body: Payload,
     },
-    /// A private, unnumbered answer on a negotiated client service connection.
-    #[n(4)]
-    ClientReply {
-        #[n(0)]
-        correlation: u64,
-        #[n(1)]
-        body: Payload,
-    },
     /// One ordered slice of a large [`Down`] frame (such as a cold snapshot
     /// exceeding [`MAX_CHUNK_PAYLOAD`]) split to stay within
     /// [`MAX_WS_MESSAGE`]. Reassembled transparently by the client before
     /// delivery.
-    #[n(5)]
+    #[n(4)]
     Chunk {
         #[n(0)]
         transfer_id: u64,
@@ -264,10 +253,9 @@ impl Down {
             Self::Snapshot { seq, .. } | Self::Message { seq, .. } => {
                 Some(*seq)
             }
-            Self::Ack { .. }
-            | Self::Transient { .. }
-            | Self::ClientReply { .. }
-            | Self::Chunk { .. } => None,
+            Self::Ack { .. } | Self::Transient { .. } | Self::Chunk { .. } => {
+                None
+            }
         }
     }
 }
@@ -482,16 +470,6 @@ pub enum Up {
         #[n(0)]
         body: Payload,
     },
-    /// Traffic for a negotiated client service connection. Service commands
-    /// carry a durable delivery number. Reads and legacy page interactions
-    /// are scoped to their live connection.
-    #[n(2)]
-    Client {
-        #[n(0)]
-        id: Option<u64>,
-        #[n(1)]
-        body: Payload,
-    },
 }
 
 impl Up {
@@ -499,23 +477,18 @@ impl Up {
         match self {
             Self::Up { id, .. } => Some(*id),
             Self::Ephemeral { .. } => None,
-            Self::Client { id, .. } => *id,
         }
     }
 
     pub fn body(&self) -> &Payload {
         match self {
-            Self::Up { body, .. }
-            | Self::Ephemeral { body }
-            | Self::Client { body, .. } => body,
+            Self::Up { body, .. } | Self::Ephemeral { body } => body,
         }
     }
 
     pub fn into_body(self) -> Payload {
         match self {
-            Self::Up { body, .. }
-            | Self::Ephemeral { body }
-            | Self::Client { body, .. } => body,
+            Self::Up { body, .. } | Self::Ephemeral { body } => body,
         }
     }
 }

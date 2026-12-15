@@ -415,35 +415,6 @@ pub enum Built {
     Nothing,
 }
 
-/// Explicit tagged envelope for `Down::ClientReply` frames (Host -> Phone),
-/// eliminating speculative try-decoding and correlation-ID range partitioning
-/// on the phone.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-#[serde(
-    tag = "reply",
-    content = "payload",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
-pub enum ClientReplyBody {
-    #[n(0)]
-    Read(#[n(0)] Box<heiko_ui_client::remote::ClientReadReply>),
-    #[n(1)]
-    Status(#[n(0)] heiko_ui_client::remote::ClientStatusReply),
-    #[n(2)]
-    Consumed(#[n(0)] heiko_ui_client::remote::ClientConsumedReply),
-    #[n(3)]
-    ReleaseChunk(#[n(0)] Box<heiko_ui_client::release::chunks::ChunkReply>),
-}
-
 #[cfg(test)]
 mod tests {
     use hegel::{TestCase, generators as gs};

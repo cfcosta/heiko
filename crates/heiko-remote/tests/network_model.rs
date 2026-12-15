@@ -676,9 +676,6 @@ impl Machine {
                     "Connection::recv reassembles chunks transparently"
                 )
             }
-            Down::ClientReply { .. } => {
-                panic!("the shared-feed model never requests a private reply")
-            }
         }
     }
 

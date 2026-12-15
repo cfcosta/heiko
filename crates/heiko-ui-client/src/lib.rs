@@ -209,8 +209,10 @@ pub(crate) mod cbor_unique_map {
 pub(crate) mod cbor_json {
     use std::collections::BTreeMap;
 
-    use minicbor::{Decoder, Encoder};
-    use serde_json::Value;
+    use minicbor::{Decoder, Encoder, data::Type};
+    use serde_json::{Map, Number, Value};
+
+    const MAX_DEPTH: usize = 64;
 
     pub fn encode<C, W>(
         value: &Value,
@@ -220,19 +222,141 @@ pub(crate) mod cbor_json {
     where
         W: minicbor::encode::Write,
     {
-        let bytes = serde_json::to_vec(value)
-            .map_err(|err| minicbor::encode::Error::message(err.to_string()))?;
-        e.bytes(&bytes)?;
-        Ok(())
+        encode_value(value, e)
     }
 
     pub fn decode<'b, C>(
         d: &mut Decoder<'b>,
         _ctx: &mut C,
     ) -> Result<Value, minicbor::decode::Error> {
-        let bytes = d.bytes()?;
-        serde_json::from_slice(bytes)
-            .map_err(|err| minicbor::decode::Error::message(err.to_string()))
+        decode_value(d, 0)
+    }
+
+    fn encode_value<W: minicbor::encode::Write>(
+        value: &Value,
+        e: &mut Encoder<W>,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        match value {
+            Value::Null => {
+                e.null()?;
+            }
+            Value::Bool(b) => {
+                e.bool(*b)?;
+            }
+            Value::Number(n) => {
+                if let Some(u) = n.as_u64() {
+                    e.u64(u)?;
+                } else if let Some(i) = n.as_i64() {
+                    e.i64(i)?;
+                } else if let Some(f) = n.as_f64() {
+                    e.f64(if f == 0.0 { 0.0 } else { f })?;
+                } else {
+                    return Err(minicbor::encode::Error::message(
+                        "unsupported JSON number representation",
+                    ));
+                }
+            }
+            Value::String(s) => {
+                e.str(s)?;
+            }
+            Value::Array(items) => {
+                e.array(items.len() as u64)?;
+                for item in items {
+                    encode_value(item, e)?;
+                }
+            }
+            Value::Object(map) => {
+                e.map(map.len() as u64)?;
+                for (k, val) in map {
+                    e.str(k)?;
+                    encode_value(val, e)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn decode_value(
+        d: &mut Decoder<'_>,
+        depth: usize,
+    ) -> Result<Value, minicbor::decode::Error> {
+        if depth > MAX_DEPTH {
+            return Err(minicbor::decode::Error::message(
+                "CBOR value exceeds maximum nesting depth",
+            ));
+        }
+        match d.datatype()? {
+            Type::Null | Type::Undefined => {
+                d.skip()?;
+                Ok(Value::Null)
+            }
+            Type::Bool => Ok(Value::Bool(d.bool()?)),
+            Type::U8 | Type::U16 | Type::U32 | Type::U64 => {
+                Ok(Value::Number(d.u64()?.into()))
+            }
+            Type::I8 | Type::I16 | Type::I32 | Type::I64 => {
+                Ok(Value::Number(d.i64()?.into()))
+            }
+            Type::F16 | Type::F32 | Type::F64 => {
+                let f = d.f64()?;
+                Number::from_f64(f).map(Value::Number).ok_or_else(|| {
+                    minicbor::decode::Error::message(
+                        "non-finite float in JSON value",
+                    )
+                })
+            }
+            Type::String => Ok(Value::String(d.str()?.to_owned())),
+            Type::StringIndef => {
+                let mut s = String::new();
+                for chunk in d.str_iter()? {
+                    s.push_str(chunk?);
+                }
+                Ok(Value::String(s))
+            }
+            Type::Array | Type::ArrayIndef => {
+                let len = d.array()?;
+                let mut items = Vec::new();
+                match len {
+                    Some(n) => {
+                        for _ in 0..n {
+                            items.push(decode_value(d, depth + 1)?);
+                        }
+                    }
+                    None => {
+                        while d.datatype()? != Type::Break {
+                            items.push(decode_value(d, depth + 1)?);
+                        }
+                        d.skip()?;
+                    }
+                }
+                Ok(Value::Array(items))
+            }
+            Type::Map | Type::MapIndef => {
+                let len = d.map()?;
+                let mut map = Map::new();
+                match len {
+                    Some(n) => {
+                        for _ in 0..n {
+                            let k = d.str()?.to_owned();
+                            let v = decode_value(d, depth + 1)?;
+                            map.insert(k, v);
+                        }
+                    }
+                    None => {
+                        while d.datatype()? != Type::Break {
+                            let k = d.str()?.to_owned();
+                            let v = decode_value(d, depth + 1)?;
+                            map.insert(k, v);
+                        }
+                        d.skip()?;
+                    }
+                }
+                Ok(Value::Object(map))
+            }
+            other => Err(minicbor::decode::Error::message(format!(
+                "unsupported CBOR type {other:?} for JSON value"
+            ))),
+        }
     }
 
     pub mod map {

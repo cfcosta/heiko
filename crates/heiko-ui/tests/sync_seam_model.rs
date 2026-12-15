@@ -704,13 +704,8 @@ impl SyncSeamHarness {
                 self.dispatch_server_actions(actions);
             }
             ServerEvent::Up {
-                dot,
-                device,
-                body,
-                client,
-                ..
+                dot, device, body, ..
             } => {
-                assert!(client.is_none(), "unexpected client request");
                 let Some(phone_up) = from_phone(body.into_vec()) else {
                     if let Some(dot) = dot {
                         self.commit_dot_now(dot, true, true);
@@ -889,9 +884,6 @@ impl SyncSeamHarness {
             }
             Up::Ephemeral { body } => {
                 self.server.ephemeral(conn, body, &self.devices)
-            }
-            Up::Client { id, body } => {
-                self.server.client_up(conn, id, body, &self.devices)
             }
         };
         self.dispatch_server_actions(actions);

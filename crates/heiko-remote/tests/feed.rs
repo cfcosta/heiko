@@ -67,9 +67,7 @@ impl Machine {
                 phone.seen = log.decode().unwrap();
                 phone.last = Some(seq);
             }
-            Down::Ack { .. }
-            | Down::Chunk { .. }
-            | Down::ClientReply { .. } => {
+            Down::Ack { .. } | Down::Chunk { .. } => {
                 unreachable!("the feed emits only shared app messages")
             }
             // Not part of the log: it takes no number, and a phone that
