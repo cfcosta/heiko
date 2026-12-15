@@ -817,6 +817,7 @@ declare regex: {
 	is_match: (pattern: string, text: string) -> boolean,
 	find: (pattern: string, text: string, start: number?) -> (string?, number?, number?),
 	replace_all: (pattern: string, text: string, replacement: string) -> (string, number),
+	replace_many: (patterns: { string }, text: string, replacement: string) -> (string, number),
 }
 
 declare base64: {
@@ -830,11 +831,14 @@ declare unicode: {
 	is_alnum: (code: number) -> boolean,
 	is_space: (code: number) -> boolean,
 	debug_quote: (text: string) -> string,
+	trim: (text: string) -> string,
+	one_line: (text: string) -> string,
 }
 
 declare rfc3339: {
 	format: (unix: number) -> string,
 	parse: (text: string) -> number?,
+	parse_duration: (text: string) -> number?,
 	format_local: (unix: number, offset: number) -> string,
 	parse_local: (text: string, offset: number) -> number?,
 }

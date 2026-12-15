@@ -1897,6 +1897,58 @@ fn install_extra_pure_globals(
             }
         },
     )?;
+    set_lifted(
+        lua,
+        &regex,
+        lifted,
+        "replace_many",
+        |lua, (patterns, text, replacement): (LuaValue, LuaValue, LuaValue)| {
+            let (
+                LuaValue::Table(patterns),
+                LuaValue::String(text),
+                LuaValue::String(replacement),
+            ) = (patterns, text, replacement)
+            else {
+                return fail(
+                    lua,
+                    "regex.replace_many(): patterns must be a table of strings, and text/replacement must be strings",
+                );
+            };
+            let (Ok(text), Ok(replacement)) =
+                (text.to_str(), replacement.to_str())
+            else {
+                return fail(
+                    lua,
+                    "regex.replace_many(): arguments must be UTF-8",
+                );
+            };
+            let mut list = Vec::new();
+            for item in patterns.sequence_values::<LuaValue>() {
+                let Ok(LuaValue::String(s)) = item else {
+                    return fail(
+                        lua,
+                        "regex.replace_many(): every pattern must be a string",
+                    );
+                };
+                let Ok(s) = s.to_str() else {
+                    return fail(
+                        lua,
+                        "regex.replace_many(): every pattern must be UTF-8",
+                    );
+                };
+                list.push(s.to_owned());
+            }
+            match crate::pure::regex_replace_many(&list, &text, &replacement) {
+                Ok((out, count)) => Ok(ok([
+                    LuaValue::String(lua.create_string(out)?),
+                    LuaValue::Number(count as f64),
+                ])),
+                Err(error) => {
+                    fail(lua, format!("regex.replace_many(): {error}"))
+                }
+            }
+        },
+    )?;
     globals.set("regex", regex)?;
 
     let b64 = lua.create_table()?;
@@ -1935,6 +1987,16 @@ fn install_extra_pure_globals(
             "unicode.debug_quote",
             crate::pure::unicode_debug_quote
                 as fn(&str) -> Result<String, String>,
+        ),
+        (
+            "trim",
+            "unicode.trim",
+            crate::pure::unicode_trim as fn(&str) -> Result<String, String>,
+        ),
+        (
+            "one_line",
+            "unicode.one_line",
+            crate::pure::unicode_one_line as fn(&str) -> Result<String, String>,
         ),
     ] {
         set_lifted(
@@ -2021,6 +2083,21 @@ fn install_extra_pure_globals(
         };
         Ok(rfc3339_opt(crate::pure::rfc3339_parse(&text)))
     })?;
+    set_lifted(
+        lua,
+        &rfc3339,
+        lifted,
+        "parse_duration",
+        |_lua, value: LuaValue| {
+            let LuaValue::String(text) = value else {
+                return Ok(ok([LuaValue::Nil]));
+            };
+            let Ok(text) = text.to_str() else {
+                return Ok(ok([LuaValue::Nil]));
+            };
+            Ok(rfc3339_opt(crate::pure::parse_duration(&text)))
+        },
+    )?;
     set_lifted(
         lua,
         &rfc3339,

@@ -17,17 +17,7 @@ function text.trim(s)
 	if utf8.len(s) == nil then
 		return (string.match(s, "^%s*(.-)%s*$"))
 	end
-	local first, last = nil, 0
-	for at, code in utf8.codes(s) do
-		if not is_space(code) then
-			first = first or at
-			last = utf8.offset(s, 2, at) - 1
-		end
-	end
-	if first == nil then
-		return ""
-	end
-	return string.sub(s, first, last)
+	return unicode.trim(s)
 end
 
 -- `s` on one line: each run of white space one space, none at its ends
@@ -36,21 +26,7 @@ function text.one_line(s)
 	if utf8.len(s) == nil then
 		return (string.gsub(string.match(s, "^%s*(.-)%s*$"), "%s+", " "))
 	end
-	local words, from = {}, nil
-	for at, code in utf8.codes(s) do
-		if is_space(code) then
-			if from ~= nil then
-				table.insert(words, string.sub(s, from, at - 1))
-				from = nil
-			end
-		elseif from == nil then
-			from = at
-		end
-	end
-	if from ~= nil then
-		table.insert(words, string.sub(s, from))
-	end
-	return table.concat(words, " ")
+	return unicode.one_line(s)
 end
 
 -- The first `chars` characters of `s`, and whether it has more

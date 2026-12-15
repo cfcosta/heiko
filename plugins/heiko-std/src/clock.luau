@@ -37,54 +37,10 @@ end
 time.SOONEST = 60
 time.FURTHEST = 366 * 86400
 
-local SCALES = { s = 1, m = 60, h = 3600, d = 86400 }
-
--- Maximum digit string for each unit that fits in signed 64-bit seconds
--- (`i64::MAX / scale`), matching `heiko_clock::duration`.
-local MAX_DIGITS_FOR_UNIT = {
-	s = "9223372036854775807",
-	m = "153722867280912930",
-	h = "2562047788015215",
-	d = "106751991167300",
-}
-
-local function digits_le(a, b)
-	if #a ~= #b then
-		return #a < #b
-	end
-	return a <= b
-end
-
--- Pure duration parser (`60s`, `15m`, `2h`, `3d`) returning whole positive
--- seconds, or nil if invalid or out of signed 64-bit range.
-function time.parse_duration(text)
-	if type(text) ~= "string" then
-		return nil
-	end
-	local s = heiko.text.trim(text)
-	if #s < 2 then
-		return nil
-	end
-	local unit = string.sub(s, -1)
-	local scale = SCALES[unit]
-	local max_digits = MAX_DIGITS_FOR_UNIT[unit]
-	if scale == nil or max_digits == nil then
-		return nil
-	end
-	local digits = string.sub(s, 1, -2)
-	if not string.match(digits, "^[0-9]+$") then
-		return nil
-	end
-	local normalized = string.gsub(digits, "^0+", "")
-	if normalized == "" or not digits_le(normalized, max_digits) then
-		return nil
-	end
-	local count = tonumber(normalized)
-	if count == nil or count <= 0 then
-		return nil
-	end
-	return count * scale
-end
+-- Pure duration parser (`60s`, `15m`, `2h`, `3d`) backed by Rust's checked
+-- 64-bit integer arithmetic (`rfc3339.parse_duration`), returning whole
+-- positive seconds or nil if invalid or out of signed 64-bit range.
+time.parse_duration = rfc3339.parse_duration
 
 -- Whether `name` can name a wake-up or schedule: lowercase ASCII letters,
 -- digits, `-` and `_`, starting with a letter, 1..40 bytes.

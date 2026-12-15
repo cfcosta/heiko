@@ -41,17 +41,9 @@ local INSTRUCTIONS = {
 }
 
 -- `s` with every recognizable secret replaced by the redaction mark, and
--- how many were.
+-- how many were. Runs in a single Rust `RegexSet` prefilter pass.
 function M.redact(s)
-	local count = 0
-	for _, pattern in ipairs(SECRETS) do
-		local replaced, found = regex.replace_all(pattern, s, M.REDACTED)
-		if found > 0 then
-			s = replaced
-			count += found
-		end
-	end
-	return s, count
+	return regex.replace_many(SECRETS, s, M.REDACTED)
 end
 
 -- Zero-width and direction-changing characters, which hide text.

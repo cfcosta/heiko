@@ -125,6 +125,40 @@ pub fn regex_replace_all(
     Ok((out, count))
 }
 
+/// Applies `regex_replace_all` across `patterns` in order using a single-pass
+/// `RegexSet` prefilter so non-matching inputs incur zero per-pattern scans or
+/// allocations.
+pub fn regex_replace_many(
+    patterns: &[String],
+    text: &str,
+    replacement: &str,
+) -> Result<(String, usize), String> {
+    check_len(text.len(), MAX_TEXT_BYTES, "regex input")?;
+    if patterns.is_empty() {
+        return Ok((text.to_owned(), 0));
+    }
+    let set = regex::RegexSetBuilder::new(patterns)
+        .size_limit(REGEX_SIZE_LIMIT)
+        .dfa_size_limit(REGEX_SIZE_LIMIT)
+        .build()
+        .map_err(|e| format!("invalid regex set: {e}"))?;
+    let matched: Vec<usize> = set.matches(text).into_iter().collect();
+    if matched.is_empty() {
+        return Ok((text.to_owned(), 0));
+    }
+    let mut current = text.to_owned();
+    let mut total = 0usize;
+    for idx in matched {
+        let (next, count) =
+            regex_replace_all(&patterns[idx], &current, replacement)?;
+        if count > 0 {
+            current = next;
+            total += count;
+        }
+    }
+    Ok((current, total))
+}
+
 /// Decode one YAML 1.2 document into a Luau value within node/depth/byte
 /// budgets, rejecting integers outside ±2^53 and multi-document streams.
 pub fn yaml_decode(
@@ -283,6 +317,50 @@ pub fn unicode_words(text: &str) -> Result<Vec<String>, String> {
 pub fn unicode_debug_quote(text: &str) -> Result<String, String> {
     check_len(text.len(), MAX_TEXT_BYTES, "text")?;
     Ok(format!("{text:?}"))
+}
+
+/// Trims leading and trailing Unicode whitespace (`str::trim`).
+pub fn unicode_trim(text: &str) -> Result<String, String> {
+    check_len(text.len(), MAX_TEXT_BYTES, "text")?;
+    Ok(text.trim().to_owned())
+}
+
+/// Collapses runs of Unicode whitespace to single spaces and trims ends.
+pub fn unicode_one_line(text: &str) -> Result<String, String> {
+    check_len(text.len(), MAX_TEXT_BYTES, "text")?;
+    let mut out = String::with_capacity(text.len());
+    for word in text.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    Ok(out)
+}
+
+/// Parses a positive duration string (`60s`, `15m`, `2h`, `3d`) into whole
+/// seconds, returning `None` if invalid, zero, or out of signed 64-bit range.
+pub fn parse_duration(text: &str) -> Option<i64> {
+    let s = text.trim();
+    if s.len() < 2 {
+        return None;
+    }
+    let (digits, unit) = s.split_at(s.len() - 1);
+    let scale: i64 = match unit {
+        "s" => 1,
+        "m" => 60,
+        "h" => 3600,
+        "d" => 86_400,
+        _ => return None,
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let value: i64 = digits.parse().ok()?;
+    if value <= 0 {
+        return None;
+    }
+    value.checked_mul(scale)
 }
 
 /// Formats `unix_secs` as UTC RFC 3339 (`YYYY-MM-DDTHH:MM:SSZ`) via `jiff`.
@@ -481,6 +559,13 @@ empty: null
                 assert(unicode.is_alnum(string.byte("a")) and not unicode.is_alnum(string.byte("-")))
                 assert(unicode.is_space(0x20) and unicode.is_space(0x3000) and not unicode.is_space(0x41))
                 assert(unicode.debug_quote('a"b\n\0') == '"a\\"b\\n\\0"')
+                assert(unicode.trim("  \u{3000}hi\t\n ") == "hi")
+                assert(unicode.one_line("  a\t\n\u{3000}b   c ") == "a b c")
+                assert(rfc3339.parse_duration("15m") == 900)
+                assert(rfc3339.parse_duration("0s") == nil)
+                assert(rfc3339.parse_duration("99999999999999999999s") == nil)
+                local red, n = regex.replace_many({"sk-[0-9]+", "ghp_[a-z]+"}, "a sk-123 b ghp_xyz", "[X]")
+                assert(red == "a [X] b [X]" and n == 2)
                 assert(rfc3339.format(0) == "1970-01-01T00:00:00Z")
                 assert(rfc3339.parse("2026-11-05") == 1793836800)
                 assert(rfc3339.parse("2026-11-05T14:00:00+02:00") == rfc3339.parse("2026-11-05T12:00:00Z"))
