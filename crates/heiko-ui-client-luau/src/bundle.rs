@@ -202,9 +202,11 @@ fn program_trusted(
 /// Maximum number of distinct verified bundle digests kept in the bytecode cache.
 const MAX_CACHED_BUNDLES: usize = 64;
 
-fn bundle_bytecode_cache(digest: &str) -> Arc<crate::bytecode::BytecodeCache> {
+fn bundle_bytecode_cache(
+    digest: &str,
+) -> Arc<heiko_luau::bytecode::BytecodeCache> {
     static CACHE: OnceLock<
-        RwLock<HashMap<String, Arc<crate::bytecode::BytecodeCache>>>,
+        RwLock<HashMap<String, Arc<heiko_luau::bytecode::BytecodeCache>>>,
     > = OnceLock::new();
     let cache = CACHE.get_or_init(|| RwLock::new(HashMap::new()));
     if let Some(existing) = cache
@@ -219,9 +221,10 @@ fn bundle_bytecode_cache(digest: &str) -> Arc<crate::bytecode::BytecodeCache> {
     if map.len() >= MAX_CACHED_BUNDLES && !map.contains_key(digest) {
         map.clear();
     }
-    Arc::clone(map.entry(digest.to_owned()).or_insert_with(|| {
-        Arc::new(crate::bytecode::BytecodeCache::with_v1_sdk())
-    }))
+    Arc::clone(
+        map.entry(digest.to_owned())
+            .or_insert_with(|| Arc::new(crate::v1_bytecode_cache())),
+    )
 }
 
 fn visit(
@@ -474,14 +477,14 @@ return h.ui.root({
         let client_bc = first
             .program()
             .bytecode
-            .cached_module("client")
+            .get("client")
             .expect("client bytecode cached");
         assert!(Arc::ptr_eq(
             &client_bc,
             &second
                 .program()
                 .bytecode
-                .cached_module("client")
+                .get("client")
                 .expect("shared client bytecode")
         ));
     }

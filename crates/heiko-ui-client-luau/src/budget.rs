@@ -1,20 +1,13 @@
 //! Resource accounting shared by all Luau work in one client evaluation.
 
-use std::{
-    fmt,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-    time::{Duration, Instant},
+use std::{fmt, sync::Arc, time::Duration};
+
+use heiko_luau::{
+    CancellationToken,
+    vm::{Budget, BudgetGuard, Clock, TripReason},
 };
-
 use heiko_ui_client::PackageId;
-use mlua::{Error, Lua, MultiValue, Result, Value, VmState};
-
-use crate::Imports;
-
-pub type Clock = Arc<dyn Fn() -> Duration + Send + Sync>;
+use mlua::{Error, Lua, MultiValue, Result, Value};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
@@ -36,11 +29,11 @@ impl Default for Limits {
 }
 
 #[derive(Clone, Default)]
-pub struct Cancellation(Arc<AtomicBool>);
+pub struct Cancellation(CancellationToken);
 
 impl Cancellation {
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::Relaxed);
+        self.0.cancel();
     }
 }
 
@@ -160,129 +153,15 @@ struct Stop {
 }
 
 struct Runtime {
-    clock: Clock,
+    guard: Arc<BudgetGuard>,
     limits: Limits,
     active: Option<Attempt>,
 }
 
 struct Attempt {
-    started: Duration,
-    remaining: u64,
-    cancelled: Cancellation,
     fallback_source: String,
     imports: Vec<String>,
-    cached: Vec<String>,
     stopped: Option<Stop>,
-}
-
-pub(crate) fn monotonic_clock() -> Clock {
-    let origin = Instant::now();
-    Arc::new(move || origin.elapsed())
-}
-
-pub(crate) fn install(lua: &Lua, limits: Limits, clock: Clock) -> Result<()> {
-    if limits.memory_bytes == 0 {
-        return Err(Error::runtime("a client VM requires a memory limit"));
-    }
-    lua.set_memory_limit(limits.memory_bytes)?;
-    lua.set_app_data(Runtime {
-        limits,
-        clock,
-        active: None,
-    });
-    lua.set_interrupt(|lua| {
-        check(lua, true)?;
-        Ok(VmState::Continue)
-    });
-    let original: mlua::Function = lua.globals().raw_get("pcall")?;
-    lua.globals().raw_set(
-        "pcall",
-        lua.create_function(move |lua, args: MultiValue| {
-            let results: MultiValue = original.call(args)?;
-            if matches!(results.front(), Some(Value::Boolean(false))) {
-                match results.get(1) {
-                    Some(Value::Error(error)) => failed(lua, error),
-                    Some(Value::String(text)) => {
-                        let text = text.to_string_lossy();
-                        let kind = if text == "not enough memory" {
-                            FailureKind::Memory
-                        } else {
-                            FailureKind::Runtime
-                        };
-                        stop(lua, kind, text);
-                    }
-                    _ => stop(
-                        lua,
-                        FailureKind::Runtime,
-                        "a protected call failed".to_owned(),
-                    ),
-                }
-            }
-            Ok(results)
-        })?,
-    )?;
-    // A custom error handler could replace the originating error value.
-    lua.globals().raw_set("xpcall", Value::Nil)?;
-    Ok(())
-}
-
-pub(crate) fn initialization_failure(
-    package: PackageId,
-    error: Error,
-) -> Failure {
-    Failure {
-        package,
-        source: "heiko".to_owned(),
-        phase: Phase::Load,
-        kind: error_kind(&error),
-        message: error.to_string(),
-    }
-}
-
-const CLOCK_POLL_INTERVAL: u64 = 32;
-const CLOCK_THROTTLE_THRESHOLD: Duration = Duration::from_millis(50);
-
-fn check(lua: &Lua, tick: bool) -> Result<()> {
-    let mut runtime = lua.app_data_mut::<Runtime>().expect("client budget");
-    let Runtime {
-        clock,
-        limits,
-        active,
-    } = &mut *runtime;
-    let Some(attempt) = active else {
-        return Ok(());
-    };
-    let elapsed = limits.elapsed;
-    let check_clock = !tick
-        || elapsed < CLOCK_THROTTLE_THRESHOLD
-        || attempt.remaining.is_multiple_of(CLOCK_POLL_INTERVAL);
-    let reason = if attempt.cancelled.0.load(Ordering::Relaxed) {
-        Some((FailureKind::Cancelled, "client evaluation cancelled"))
-    } else if check_clock
-        && (clock)().saturating_sub(attempt.started) >= elapsed
-    {
-        Some((
-            FailureKind::Elapsed,
-            "client evaluation exceeded its time limit",
-        ))
-    } else if tick && attempt.remaining == 0 {
-        Some((
-            FailureKind::Instructions,
-            "client evaluation exhausted its instruction budget",
-        ))
-    } else {
-        if tick {
-            attempt.remaining -= 1;
-        }
-        None
-    };
-    if let Some((kind, message)) = reason {
-        attempt.record_stop(kind, message.to_owned());
-    }
-    if let Some(stop) = &attempt.stopped {
-        return Err(Error::runtime(stop.message.clone()));
-    }
-    Ok(())
 }
 
 impl Attempt {
@@ -296,6 +175,82 @@ impl Attempt {
                 message,
             });
         }
+    }
+}
+
+fn trip_failure(reason: TripReason) -> (FailureKind, &'static str) {
+    match reason {
+        TripReason::Timeout => (
+            FailureKind::Elapsed,
+            "client evaluation exceeded its time limit",
+        ),
+        TripReason::Instructions => (
+            FailureKind::Instructions,
+            "client evaluation exhausted its instruction budget",
+        ),
+        TripReason::Cancelled => {
+            (FailureKind::Cancelled, "client evaluation cancelled")
+        }
+    }
+}
+
+pub(crate) fn install(
+    lua: &Lua,
+    limits: Limits,
+    clock: Arc<dyn Clock>,
+) -> Result<()> {
+    let guard = Arc::new(BudgetGuard::with_clock(clock));
+    guard.install(lua);
+    lua.set_app_data(Runtime {
+        guard,
+        limits,
+        active: None,
+    });
+    let original: mlua::Function = lua.globals().raw_get("pcall")?;
+    lua.globals().raw_set(
+        "pcall",
+        lua.create_function(move |lua, args: MultiValue| {
+            let results: MultiValue = original.call(args)?;
+            if matches!(results.front(), Some(Value::Boolean(false))) {
+                let message = match results.get(1) {
+                    Some(Value::Error(error)) => {
+                        failed(lua, error);
+                        error.to_string()
+                    }
+                    Some(Value::String(text)) => {
+                        let text = text.to_string_lossy();
+                        let kind = if text == "not enough memory" {
+                            FailureKind::Memory
+                        } else {
+                            FailureKind::Runtime
+                        };
+                        stop(lua, kind, text.clone());
+                        text
+                    }
+                    _ => {
+                        let text = "a protected call failed".to_owned();
+                        stop(lua, FailureKind::Runtime, text.clone());
+                        text
+                    }
+                };
+                return Err(Error::runtime(message));
+            }
+            Ok(results)
+        })?,
+    )?;
+    Ok(())
+}
+
+pub(crate) fn initialization_failure(
+    package: PackageId,
+    error: Error,
+) -> Failure {
+    Failure {
+        package,
+        source: "heiko".to_owned(),
+        phase: Phase::Load,
+        kind: error_kind(&error),
+        message: error.to_string(),
     }
 }
 
@@ -325,8 +280,14 @@ fn error_kind(error: &Error) -> FailureKind {
 
 fn stop(lua: &Lua, kind: FailureKind, message: String) {
     let mut runtime = lua.app_data_mut::<Runtime>().expect("client budget");
+    let tripped = runtime.guard.tripped();
     if let Some(attempt) = &mut runtime.active {
-        attempt.record_stop(kind, message);
+        if let Some(reason) = tripped {
+            let (kind, msg) = trip_failure(reason);
+            attempt.record_stop(kind, msg.to_owned());
+        } else {
+            attempt.record_stop(kind, message);
+        }
     }
 }
 
@@ -340,42 +301,29 @@ pub(crate) fn entering_import(lua: &Lua, name: &str) {
     active.imports.push(format!("src/{name}.luau"));
 }
 
-pub(crate) fn leaving_import(lua: &Lua, name: &str, result: &Result<Value>) {
+pub(crate) fn leaving_import(lua: &Lua, result: &Result<Value>) {
     if let Err(error) = result {
         failed(lua, error);
     }
     let mut runtime = lua.app_data_mut::<Runtime>().expect("client budget");
     let active = runtime.active.as_mut().expect("guarded client evaluation");
     active.imports.pop();
-    if result.is_ok() {
-        active.cached.push(name.to_owned());
-    }
 }
 
-/// Rolls back imports populated during this evaluation if it failed.
-struct Guard<'a> {
+/// Disarms the budget guard and collects garbage when an evaluation fails.
+struct EvalGuard<'a> {
     lua: &'a Lua,
     commit: bool,
 }
 
-impl Drop for Guard<'_> {
+impl Drop for EvalGuard<'_> {
     fn drop(&mut self) {
-        let attempt = self
-            .lua
-            .app_data_mut::<Runtime>()
-            .expect("client budget")
-            .active
-            .take()
-            .expect("evaluation");
+        let mut runtime =
+            self.lua.app_data_mut::<Runtime>().expect("client budget");
+        runtime.guard.disarm();
+        runtime.active.take().expect("evaluation");
+        drop(runtime);
         if !self.commit {
-            let mut imports =
-                self.lua.app_data_mut::<Imports>().expect("VM imports");
-            imports.loading.clear();
-            for name in attempt.cached {
-                imports.loaded.remove(&name);
-            }
-            drop(imports);
-            self.lua.expire_registry_values();
             let _ = self.lua.gc_collect();
         }
     }
@@ -395,30 +343,41 @@ pub(crate) fn evaluate<T>(
             runtime.active.is_none(),
             "a VM evaluation cannot reenter Rust"
         );
+        runtime.guard.arm(Budget {
+            timeout: Some(runtime.limits.elapsed),
+            instructions: Some(runtime.limits.instructions),
+            cancel: Some(cancellation.0.clone()),
+        });
         runtime.active = Some(Attempt {
-            started: (runtime.clock)(),
-            remaining: runtime.limits.instructions,
-            cancelled: cancellation,
             fallback_source: source.to_owned(),
             imports: Vec::new(),
-            cached: Vec::new(),
             stopped: None,
         });
     }
-    let mut guard = Guard { lua, commit: false };
-    let result = check(lua, false).and_then(|()| run(lua));
+    let mut eval_guard = EvalGuard { lua, commit: false };
+    let result = if cancellation.0.is_cancelled() {
+        stop(
+            lua,
+            FailureKind::Cancelled,
+            "client evaluation cancelled".to_owned(),
+        );
+        Err(Error::runtime("client evaluation cancelled"))
+    } else {
+        run(lua)
+    };
     if let Err(error) = &result {
         failed(lua, error);
     }
-    let _ = check(lua, false);
-    let stop = lua
-        .app_data_mut::<Runtime>()
-        .expect("client budget")
-        .active
-        .as_mut()
-        .expect("evaluation")
-        .stopped
-        .take();
+    let stop = {
+        let mut runtime = lua.app_data_mut::<Runtime>().expect("client budget");
+        let tripped = runtime.guard.disarm();
+        let active = runtime.active.as_mut().expect("evaluation");
+        if let Some(reason) = tripped {
+            let (kind, message) = trip_failure(reason);
+            active.record_stop(kind, message.to_owned());
+        }
+        active.stopped.take()
+    };
     if let Some(stop) = stop {
         return Err(Failure {
             package: package.clone(),
@@ -428,16 +387,34 @@ pub(crate) fn evaluate<T>(
             message: stop.message,
         });
     }
-    guard.commit = true;
+    eval_guard.commit = true;
     Ok(result.expect("failed evaluations have a stop"))
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicU64;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::*;
     use crate::{ClientVm, Program};
+
+    struct FnClock<F>(F);
+
+    impl<F: Fn() -> Duration + Send + Sync> Clock for FnClock<F> {
+        fn now(&self) -> Duration {
+            (self.0)()
+        }
+    }
+
+    fn fn_clock<F: Fn() -> Duration + Send + Sync + 'static>(
+        f: F,
+    ) -> Arc<dyn Clock> {
+        Arc::new(FnClock(f))
+    }
+
+    fn constant_clock() -> Arc<dyn Clock> {
+        fn_clock(|| Duration::ZERO)
+    }
 
     fn program(modules: &[(&str, &str)]) -> Program {
         Program::with_sdk(
@@ -456,10 +433,6 @@ mod tests {
             elapsed: Duration::from_millis(10),
             memory_bytes: 4 * 1024 * 1024,
         }
-    }
-
-    fn constant_clock() -> Clock {
-        Arc::new(|| Duration::ZERO)
     }
 
     #[test]
@@ -492,13 +465,6 @@ mod tests {
         assert_eq!(error.phase, Phase::Load);
         assert_eq!(error.source, "src/right.luau", "{error:?}");
         assert_eq!(error.kind, FailureKind::Instructions);
-        assert!(
-            vm.lua
-                .app_data_ref::<crate::Imports>()
-                .unwrap()
-                .loaded
-                .is_empty()
-        );
         let caught = vm
             .load_string("caught", Cancellation::default())
             .unwrap_err();
@@ -520,7 +486,7 @@ mod tests {
     #[test]
     fn client_vm_budget_checks_time_and_cancellation_inside_callbacks() {
         let elapsed = Arc::new(AtomicU64::new(0));
-        let clock: Clock = Arc::new({
+        let clock = fn_clock({
             let elapsed = Arc::clone(&elapsed);
             move || {
                 Duration::from_millis(elapsed.fetch_add(1, Ordering::Relaxed))
@@ -543,7 +509,7 @@ mod tests {
 
         let cancellation = Cancellation::default();
         let poll = AtomicU64::new(0);
-        let clock: Clock = Arc::new({
+        let clock = fn_clock({
             let cancellation = cancellation.clone();
             move || {
                 if poll.fetch_add(1, Ordering::Relaxed) == 5 {
@@ -607,7 +573,7 @@ mod tests {
     #[test]
     fn client_vm_budget_throttles_clock_for_production_elapsed_limits() {
         let polls = Arc::new(AtomicU64::new(0));
-        let clock: Clock = Arc::new({
+        let clock = fn_clock({
             let polls = Arc::clone(&polls);
             move || {
                 polls.fetch_add(1, Ordering::Relaxed);
@@ -632,11 +598,10 @@ mod tests {
             "20100"
         );
         let calls = polls.load(Ordering::Relaxed);
-        // 1 at start + 1 pre-run + 1 post-run + ~200/32 throttled ticks (< 25).
         assert!(calls < 25, "expected throttled clock polls, got {calls}");
 
         let elapsed = Arc::new(AtomicU64::new(0));
-        let clock: Clock = Arc::new({
+        let clock = fn_clock({
             let elapsed = Arc::clone(&elapsed);
             move || {
                 Duration::from_millis(

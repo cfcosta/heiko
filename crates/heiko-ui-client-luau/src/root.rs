@@ -1464,7 +1464,8 @@ pub(crate) fn list<T: serde::de::DeserializeOwned>(
 }
 
 fn output(lua: &Lua, value: Value) -> mlua::Result<Data> {
-    decode_output(lua, value)
+    Budget::default().lua_value(&value, 1)?;
+    heiko_luau::value::from_lua(lua, &value).map_err(Error::runtime)
 }
 
 fn decode_output<T: serde::de::DeserializeOwned>(
@@ -1486,7 +1487,7 @@ fn snapshot(lua: &Lua, value: &Data) -> mlua::Result<Value> {
         Ok(())
     }
     Budget::default().json_value(value, 1)?;
-    let value = lua.to_value(value)?;
+    let value = heiko_luau::value::to_lua(lua, value)?;
     freeze(&value)?;
     Ok(value)
 }

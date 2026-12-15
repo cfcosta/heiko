@@ -2,17 +2,26 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 
+use heiko_luau::{
+    bytecode::{BytecodeCache, compile},
+    vm::{
+        ModuleEntry,
+        MonotonicClock,
+        RequireOptions,
+        VmConfig,
+        install_require,
+    },
+};
 use heiko_ui_client::{ApiVersion, PackageId};
 use mlua::{
     Error,
     FromLua,
+    Function,
     Lua,
-    LuaOptions,
     LuaSerdeExt,
-    RegistryKey,
     Result,
     StdLib,
     Table,
@@ -21,11 +30,35 @@ use mlua::{
 
 mod budget;
 pub mod bundle;
-mod bytecode;
 pub mod contributions;
 pub mod imports;
 pub mod root;
-pub use budget::{Cancellation, Clock, Failure, FailureKind, Limits, Phase};
+pub use budget::{Cancellation, Failure, FailureKind, Limits, Phase};
+pub use heiko_luau::vm::Clock;
+
+/// Returns the bundled v1 client SDK source text.
+fn v1_sdk_source() -> &'static str {
+    const ROLE: &str = include_str!("sdk.luau");
+    const SOURCE: [u8; heiko_ui_client::luau_sdk::PURE.len() + ROLE.len()] =
+        heiko_ui_client::luau_sdk::with_prelude(ROLE);
+    std::str::from_utf8(&SOURCE).expect("the client SDK is UTF-8")
+}
+
+/// Returns precompiled Luau bytecode for the bundled v1 client SDK, compiled
+/// once per process.
+fn v1_sdk_bytecode() -> Arc<[u8]> {
+    static BYTECODE: OnceLock<Arc<[u8]>> = OnceLock::new();
+    Arc::clone(BYTECODE.get_or_init(|| {
+        compile(v1_sdk_source())
+            .expect("the bundled client SDK compiles to Luau bytecode")
+    }))
+}
+
+pub(crate) fn v1_bytecode_cache() -> BytecodeCache {
+    let cache = BytecodeCache::new();
+    cache.insert_precompiled("heiko", v1_sdk_bytecode());
+    cache
+}
 
 /// Sources already selected for one client bundle and its local SDK.
 #[derive(Clone)]
@@ -34,28 +67,24 @@ pub struct Program {
     pub api: ApiVersion,
     pub modules: Arc<BTreeMap<String, String>>,
     pub sdk: String,
-    bytecode: Arc<bytecode::BytecodeCache>,
+    bytecode: Arc<BytecodeCache>,
 }
 
 impl Program {
     pub fn v1(package: PackageId, modules: BTreeMap<String, String>) -> Self {
-        Self::v1_with_bytecode(
-            package,
-            modules,
-            Arc::new(bytecode::BytecodeCache::with_v1_sdk()),
-        )
+        Self::v1_with_bytecode(package, modules, Arc::new(v1_bytecode_cache()))
     }
 
     pub(crate) fn v1_with_bytecode(
         package: PackageId,
         modules: BTreeMap<String, String>,
-        bytecode: Arc<bytecode::BytecodeCache>,
+        bytecode: Arc<BytecodeCache>,
     ) -> Self {
         Self {
             package,
             api: ApiVersion::V1,
             modules: Arc::new(modules),
-            sdk: bytecode::v1_sdk_source().to_owned(),
+            sdk: v1_sdk_source().to_owned(),
             bytecode,
         }
     }
@@ -71,7 +100,7 @@ impl Program {
             api: ApiVersion::V1,
             modules: Arc::new(modules),
             sdk,
-            bytecode: Arc::new(bytecode::BytecodeCache::new()),
+            bytecode: Arc::new(BytecodeCache::new()),
         }
     }
 
@@ -79,9 +108,9 @@ impl Program {
     /// bytecode so subsequent `require()` calls and VM restarts load binary
     /// chunks without parsing Luau source text.
     pub fn precompile(&self) {
-        let _ = self.bytecode.sdk(&self.sdk);
+        let _ = self.bytecode.get_or_compile("heiko", &self.sdk);
         for (name, source) in self.modules.iter() {
-            let _ = self.bytecode.module(name, source);
+            let _ = self.bytecode.get_or_compile(name, source);
         }
     }
 }
@@ -92,78 +121,110 @@ pub struct ClientVm {
     package: PackageId,
 }
 
-#[derive(Default)]
-struct Imports {
-    sources: Arc<BTreeMap<String, String>>,
-    sdk: Arc<str>,
-    bytecode: Arc<bytecode::BytecodeCache>,
-    loaded: BTreeMap<String, RegistryKey>,
-    loading: BTreeSet<String>,
-}
-
 impl ClientVm {
     pub fn new(program: Program) -> std::result::Result<Self, Failure> {
-        Self::with_limits(program, Limits::default(), budget::monotonic_clock())
+        Self::with_limits(
+            program,
+            Limits::default(),
+            Arc::new(MonotonicClock::new()),
+        )
     }
 
     fn with_limits(
         program: Program,
         limits: Limits,
-        clock: Clock,
+        clock: Arc<dyn Clock>,
     ) -> std::result::Result<Self, Failure> {
         let package = program.package.clone();
         Self::build(program, limits, clock)
             .map_err(|error| budget::initialization_failure(package, error))
     }
 
-    fn build(program: Program, limits: Limits, clock: Clock) -> Result<Self> {
+    fn build(
+        program: Program,
+        limits: Limits,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self> {
         let ApiVersion::V1 = program.api;
-        let libraries = StdLib::TABLE
-            | StdLib::STRING
-            | StdLib::UTF8
-            | StdLib::MATH
-            | StdLib::BIT;
-        let lua = Lua::new_with(libraries, LuaOptions::default())?;
-        for name in program.modules.keys() {
+        if limits.memory_bytes == 0 {
+            return Err(Error::runtime("a client VM requires a memory limit"));
+        }
+        let mut modules = BTreeMap::new();
+        let mut known = BTreeSet::new();
+        modules.insert(
+            "heiko".to_owned(),
+            ModuleEntry::from_source("heiko", program.sdk.clone())
+                .with_chunk_name("=src/heiko.luau")
+                .with_bytecode(
+                    program.bytecode.get_or_compile("heiko", &program.sdk),
+                ),
+        );
+        known.insert("heiko".to_owned());
+        for (name, source) in program.modules.iter() {
             if !client_module_name(name) {
                 return Err(Error::runtime(format!(
                     "invalid client module name {name:?}"
                 )));
             }
+            modules.insert(
+                name.clone(),
+                ModuleEntry::from_source(name, source.clone())
+                    .with_chunk_name(format!("=src/{name}.luau"))
+                    .with_bytecode(
+                        program.bytecode.get_or_compile(name, source),
+                    ),
+            );
+            known.insert(name.clone());
         }
-        lua.set_app_data(Imports {
-            sources: Arc::clone(&program.modules),
-            sdk: Arc::from(program.sdk),
-            bytecode: Arc::clone(&program.bytecode),
-            ..Imports::default()
-        });
-        let globals = lua.globals();
-        for name in [
-            "debug",
-            "dofile",
-            "getfenv",
-            "load",
-            "loadfile",
-            "loadstring",
-            "print",
-            "setfenv",
-            "warn",
-        ] {
-            globals.raw_set(name, Value::Nil)?;
-        }
-        globals.raw_set(
-            "require",
-            lua.create_function(|lua, name: String| require(lua, &name))?,
-        )?;
-        globals.raw_set(
-            "array",
-            lua.create_function(|lua, table: Table| {
-                table.set_metatable(Some(lua.array_metatable()))?;
-                Ok(table)
-            })?,
-        )?;
-        budget::install(&lua, limits, clock)?;
-        lua.sandbox(true)?;
+
+        let lua = VmConfig::new()
+            .with_stdlib(
+                StdLib::TABLE
+                    | StdLib::STRING
+                    | StdLib::UTF8
+                    | StdLib::MATH
+                    | StdLib::BIT,
+            )
+            .with_deny_globals([
+                "debug",
+                "dofile",
+                "getfenv",
+                "load",
+                "loadfile",
+                "loadstring",
+                "print",
+                "require",
+                "setfenv",
+                "warn",
+                "xpcall",
+            ])
+            .with_memory_limit(Some(limits.memory_bytes))
+            .with_sandbox(true)
+            .build_with(|lua| {
+                install_require(lua, modules, RequireOptions::default())?;
+                let inner: Function = lua.globals().raw_get("require")?;
+                lua.globals().raw_set(
+                    "require",
+                    lua.create_function(move |lua, name: String| {
+                        if !known.contains(&name) {
+                            return inner.call::<Value>(name.as_str());
+                        }
+                        budget::entering_import(lua, &name);
+                        let result = inner.call::<Value>(name.as_str());
+                        budget::leaving_import(lua, &result);
+                        result
+                    })?,
+                )?;
+                lua.globals().raw_set(
+                    "array",
+                    lua.create_function(|lua, table: Table| {
+                        table.set_metatable(Some(lua.array_metatable()))?;
+                        Ok(table)
+                    })?,
+                )?;
+                budget::install(lua, limits, clock)?;
+                Ok(())
+            })?;
         Ok(Self {
             lua,
             package: program.package,
@@ -223,68 +284,9 @@ fn module_name(name: &str) -> bool {
         })
 }
 
-enum ModuleSource {
-    Sdk(Arc<str>),
-    Module(Arc<BTreeMap<String, String>>),
-}
-
-fn require(lua: &Lua, name: &str) -> Result<Value> {
-    let (source, bytecode) = {
-        let mut imports = lua.app_data_mut::<Imports>().expect("VM imports");
-        if let Some(key) = imports.loaded.get(name) {
-            return lua.registry_value(key);
-        }
-        let source = if name == "heiko" {
-            ModuleSource::Sdk(Arc::clone(&imports.sdk))
-        } else if imports.sources.contains_key(name) {
-            ModuleSource::Module(Arc::clone(&imports.sources))
-        } else {
-            return Err(Error::runtime(format!(
-                "client module {name:?} is unavailable"
-            )));
-        };
-        if !imports.loading.insert(name.to_owned()) {
-            return Err(Error::runtime(format!(
-                "cyclic client module {name:?}"
-            )));
-        }
-        (source, Arc::clone(&imports.bytecode))
-    };
-    budget::entering_import(lua, name);
-    let result = (|| {
-        let (compiled, source_bytes) = match &source {
-            ModuleSource::Sdk(sdk) => (bytecode.sdk(sdk), sdk.as_bytes()),
-            ModuleSource::Module(sources) => {
-                let text = sources[name].as_str();
-                (bytecode.module(name, text), text.as_bytes())
-            }
-        };
-        let chunk = match compiled.as_deref() {
-            Some(bytes) => lua
-                .load(bytes)
-                .set_name(format!("=src/{name}.luau"))
-                .set_mode(mlua::chunk::ChunkMode::Binary),
-            None => lua
-                .load(source_bytes)
-                .set_name(format!("=src/{name}.luau"))
-                .set_mode(mlua::chunk::ChunkMode::Text),
-        };
-        chunk.call::<Value>(())
-    })();
-    lua.app_data_mut::<Imports>()
-        .expect("VM imports")
-        .loading
-        .remove(name);
-    let result = result.and_then(|value| {
-        let key = lua.create_registry_value(value.clone())?;
-        lua.app_data_mut::<Imports>()
-            .expect("VM imports")
-            .loaded
-            .insert(name.to_owned(), key);
-        Ok(value)
-    });
-    budget::leaving_import(lua, name, &result);
-    result
+pub(crate) fn require(lua: &Lua, name: &str) -> Result<Value> {
+    let func: Function = lua.globals().get("require")?;
+    func.call(name)
 }
 
 #[cfg(test)]
@@ -414,10 +416,11 @@ return left.label
         let cloned = program.clone();
         assert!(Arc::ptr_eq(&program.modules, &cloned.modules));
         assert!(Arc::ptr_eq(&program.bytecode, &cloned.bytecode));
-        let vm = ClientVm::new(cloned).unwrap();
-        let imports = vm.lua.app_data_ref::<Imports>().expect("VM imports");
-        assert!(Arc::ptr_eq(&program.modules, &imports.sources));
-        assert!(Arc::ptr_eq(&program.bytecode, &imports.bytecode));
+        let mut vm = ClientVm::new(cloned).unwrap();
+        assert_eq!(
+            vm.load_string("client", Cancellation::default()).unwrap(),
+            "ok"
+        );
     }
 
     #[test]
@@ -443,7 +446,7 @@ return left.label
             ]),
         );
 
-        assert!(program.bytecode.cached_module("client").is_none());
+        assert!(program.bytecode.get("client").is_none());
         let mut first = ClientVm::new(program.clone()).unwrap();
         assert_eq!(
             first
@@ -453,12 +456,12 @@ return left.label
         );
         let client_bc = program
             .bytecode
-            .cached_module("client")
-            .expect("client bytecode cached after first require");
+            .get("client")
+            .expect("client bytecode cached after first VM");
         let helper_bc = program
             .bytecode
-            .cached_module("helper")
-            .expect("helper bytecode cached after first require");
+            .get("helper")
+            .expect("helper bytecode cached after first VM");
 
         // A restarted VM reuses the exact same Arc<[u8]> bytecode buffers.
         let mut second = ClientVm::new(program.clone()).unwrap();
@@ -470,11 +473,11 @@ return left.label
         );
         assert!(Arc::ptr_eq(
             &client_bc,
-            &program.bytecode.cached_module("client").unwrap()
+            &program.bytecode.get("client").unwrap()
         ));
         assert!(Arc::ptr_eq(
             &helper_bc,
-            &program.bytecode.cached_module("helper").unwrap()
+            &program.bytecode.get("helper").unwrap()
         ));
 
         // Runtime errors from binary chunks preserve chunk name and line number.
@@ -497,7 +500,7 @@ return left.label
             syntax_err.contains("src/broken.luau:1"),
             "expected chunk name and line in syntax error: {syntax_err}"
         );
-        assert!(program.bytecode.cached_module("broken").is_none());
+        assert!(program.bytecode.get("broken").is_none());
     }
 
     #[test]
@@ -509,11 +512,11 @@ return left.label
                 "return 'precompiled'".to_owned(),
             )]),
         );
-        assert!(program.bytecode.cached_module("client").is_none());
+        assert!(program.bytecode.get("client").is_none());
         program.precompile();
         let precompiled = program
             .bytecode
-            .cached_module("client")
+            .get("client")
             .expect("precompile populated bytecode");
         let mut vm = ClientVm::new(program.clone()).unwrap();
         assert_eq!(
@@ -522,7 +525,7 @@ return left.label
         );
         assert!(Arc::ptr_eq(
             &precompiled,
-            &program.bytecode.cached_module("client").unwrap()
+            &program.bytecode.get("client").unwrap()
         ));
     }
 }
