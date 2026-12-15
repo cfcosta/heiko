@@ -1008,8 +1008,10 @@ impl LlmSession for Session {
                 crate::common::vcs_commit(&format!("feat: {file}")),
             ),
             Reply::Spawn(file) => turn.tool_call(
-                "spawn",
-                serde_json::json!({ "task": format!("«write {file}»") }),
+                "codemode",
+                crate::common::spawn(
+                    serde_json::json!({ "task": format!("«write {file}»") }),
+                ),
             ),
         });
         self.inner.respond(transcript, timestamp)
@@ -1403,10 +1405,15 @@ impl Life {
         })?;
         messages[at..].iter().find_map(|message| match message {
             Message::ToolResult(result)
-                if result.tool_name == "spawn" && !result.is_error =>
+                if result.tool_name == "codemode" && !result.is_error =>
             {
                 let details = result.details.as_ref()?;
-                Some(RunId(details["run"].as_str()?.into()))
+                let spawn = details["calls"]
+                    .as_array()?
+                    .iter()
+                    .find(|call| call["name"] == "spawn")?;
+                let run = &spawn["result"]["details"]["run"];
+                Some(RunId(run.as_str()?.into()))
             }
             _ => None,
         })

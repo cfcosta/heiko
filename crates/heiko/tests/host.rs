@@ -51,6 +51,7 @@ use crate::common::{
         until_end,
         wait_until_done,
     },
+    spawn,
     vcs_commit,
 };
 
@@ -901,7 +902,12 @@ fn a_chat_drops_after_an_update() {
 #[test]
 fn a_sub_agent_stops_and_its_main_chat_goes_on() {
     let main_llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("spawn", serde_json::json!({ "task": "wait" })))
+        .turn(|t| {
+            t.tool_call(
+                "codemode",
+                spawn(serde_json::json!({ "task": "wait" })),
+            )
+        })
         .turn(|t| t.text("it works on it"));
     // The sub-agent's answer would take a minute.
     let child_llm = ScriptedModel::new()
@@ -1002,7 +1008,7 @@ impl heiko_ai::llm::LlmSession for RoutedSession {
     ) -> heiko_ai::llm::EventStream {
         // A sub-agent's transcript says which call it runs.
         let sub_agent = format!("{transcript:?}")
-            .contains("You are the sub-agent running this call");
+            .contains("You are a sub-agent this call started");
         let session = if sub_agent {
             &mut self.child
         } else {
@@ -1023,7 +1029,10 @@ fn a_sub_agent_nobody_waits_for_lands_and_is_reported() {
     let checkout = checkout_with_readme(src.path(), &repos.path().join("p"));
     let main_llm = ScriptedModel::new()
         .turn(|t| {
-            t.tool_call("spawn", serde_json::json!({ "task": "write c.txt" }))
+            t.tool_call(
+                "codemode",
+                spawn(serde_json::json!({ "task": "write c.txt" })),
+            )
         })
         .turn(|t| t.text("it works on c.txt"))
         // heiko's turn with the report.
@@ -1179,7 +1188,10 @@ fn detached_sub_agent(
 fn hand_off() -> (ScriptedModel, ScriptedModel) {
     let main_llm = ScriptedModel::new()
         .turn(|t| {
-            t.tool_call("spawn", serde_json::json!({ "task": "write c.txt" }))
+            t.tool_call(
+                "codemode",
+                spawn(serde_json::json!({ "task": "write c.txt" })),
+            )
         })
         .turn(|t| t.text("it works on c.txt"));
     let child_llm = ScriptedModel::new()
@@ -1203,8 +1215,10 @@ fn a_sub_agent_not_to_land_is_reported_and_kept_off_main() {
     let main_llm = ScriptedModel::new()
         .turn(|t| {
             t.tool_call(
-                "spawn",
-                serde_json::json!({ "task": "write c.txt", "land": false }),
+                "codemode",
+                spawn(
+                    serde_json::json!({ "task": "write c.txt", "land": false }),
+                ),
             )
         })
         .turn(|t| t.text("it works on c.txt"));
@@ -1342,8 +1356,10 @@ fn changes_nothing_and_is_reported(without_head: bool) {
     let main_llm = ScriptedModel::new()
         .turn(|t| {
             t.tool_call(
-                "spawn",
-                serde_json::json!({ "task": "what does README.md say?" }),
+                "codemode",
+                spawn(
+                    serde_json::json!({ "task": "what does README.md say?" }),
+                ),
             )
         })
         .turn(|t| t.text("it reads README.md"))
@@ -1434,8 +1450,14 @@ fn what_waits_lands_after_a_main_turn_that_finishes_slowly() {
     let checkout = checkout_with_readme(src.path(), &repos.path().join("p"));
     let main_llm = ScriptedModel::new()
         .turn(|t| {
-            t.tool_call("spawn", serde_json::json!({ "task": "read one" }))
-                .tool_call("spawn", serde_json::json!({ "task": "read two" }))
+            t.tool_call(
+                "codemode",
+                spawn(serde_json::json!({ "task": "read one" })),
+            )
+            .tool_call(
+                "codemode",
+                spawn(serde_json::json!({ "task": "read two" })),
+            )
         })
         .turn(|t| t.text("they read"))
         // heiko's turns with the reports.
@@ -2197,7 +2219,12 @@ fn landing_keeps_a_chat_whose_final_commit_failed() {
 fn only_the_main_chat_spawns() {
     let llm = ScriptedModel::new()
         .turn(|t| t.text("main"))
-        .turn(|t| t.tool_call("spawn", serde_json::json!({ "task": "nest" })))
+        .turn(|t| {
+            t.tool_call(
+                "codemode",
+                spawn(serde_json::json!({ "task": "nest" })),
+            )
+        })
         .turn(|t| t.text("chat"));
     let (host, mut events) = host(llm.clone());
     let main = top_level(&host, "hello main");
@@ -2215,7 +2242,7 @@ fn only_the_main_chat_spawns() {
         .flat_map(|r| r.transcript.iter())
         .find_map(|message| match message {
             heiko_ai::message::Message::ToolResult(result)
-                if result.tool_name == "spawn" =>
+                if result.tool_name == "codemode" =>
             {
                 Some(result.clone())
             }
@@ -2522,7 +2549,10 @@ fn a_landed_or_dropped_chat_takes_no_more_messages() {
 fn main_chats_and_sub_agents_send_the_same_prefix() {
     let main_llm = ScriptedModel::new()
         .turn(|t| {
-            t.tool_call("spawn", serde_json::json!({ "task": "look around" }))
+            t.tool_call(
+                "codemode",
+                spawn(serde_json::json!({ "task": "look around" })),
+            )
         })
         .turn(|t| t.text("main done"))
         .turn(|t| t.text("chat done"));
@@ -2555,7 +2585,8 @@ fn main_chats_and_sub_agents_send_the_same_prefix() {
             .map(|t| t.name.clone())
             .collect()
     };
-    assert!(names(main).iter().any(|name| name == "spawn"));
+    // `spawn` goes through codemode: the catalog names it.
+    assert!(!names(main).iter().any(|name| name == "spawn"));
     assert!(names(main).iter().any(|name| name == "edit"));
     assert!(names(main).iter().any(|name| name == "write"));
     assert!(names(main).iter().any(|name| name == "codemode"));
@@ -2564,14 +2595,37 @@ fn main_chats_and_sub_agents_send_the_same_prefix() {
     let first = |request: &heiko_testing::scripted::Request| {
         format!("{:?}", request.transcript.first())
     };
-    assert!(first(main).contains("function tools.vcs_land("));
+    // The first message without the prompt, which is each run's own.
+    let catalog = |request: &heiko_testing::scripted::Request| {
+        let first = first(request);
+        let (_, catalog) = first.split_once("```luau").expect("a catalog");
+        catalog.split_once("```").expect("its end").0.to_owned()
+    };
+    assert!(
+        first(main).contains("vcs_land"),
+        "main's codemode catalog should mention vcs_land"
+    );
+    assert!(first(main).contains("spawn"));
+    // What the prompt calls top-level only is declared to the model.
+    let tools = &main.settings.tools;
+    let codemode = tools.iter().find(|tool| tool.name == "codemode").unwrap();
+    let listed = codemode
+        .description
+        .lines()
+        .find(|line| line.contains("are top-level only"))
+        .unwrap();
+    let (listed, _) = listed.split_once(" are ").unwrap();
+    for name in listed.split('`').skip(1).step_by(2) {
+        assert!(names(main).iter().any(|tool| tool == name), "{name}");
+    }
     for (kind, other) in [("sub-agent", sub_agent), ("chat", chat)] {
         assert_eq!(names(other), names(main), "{kind}'s tool order");
         assert_eq!(other.settings.tools, main.settings.tools, "{kind}'s tools");
         assert!(
-            first(other).contains("function tools.vcs_land("),
+            first(other).contains("vcs_land"),
             "{kind}'s codemode catalog"
         );
+        assert_eq!(catalog(other), catalog(main), "{kind}'s catalog text");
         assert_eq!(
             other.settings.instructions, main.settings.instructions,
             "{kind}'s instructions"
@@ -2583,7 +2637,10 @@ fn main_chats_and_sub_agents_send_the_same_prefix() {
 fn fast_tier_runs_keep_direct_read_and_search_tools() {
     let main_llm = ScriptedModel::new()
         .turn(|t| {
-            t.tool_call("spawn", serde_json::json!({ "task": "quick check" }))
+            t.tool_call(
+                "codemode",
+                spawn(serde_json::json!({ "task": "quick check" })),
+            )
         })
         .turn(|t| t.text("fast done"));
     let child_llm = ScriptedModel::new().turn(|t| t.text("child done"));

@@ -1037,7 +1037,12 @@ fn a_sub_agent_of_the_main_chat_works_on_no_issue() {
     let disk = Disk::new();
     let main_llm = ScriptedModel::new()
         .turn(|t| {
-            t.tool_call("spawn", serde_json::json!({ "task": "look around" }))
+            t.tool_call(
+                "codemode",
+                crate::common::spawn(
+                    serde_json::json!({ "task": "look around" }),
+                ),
+            )
         })
         .turn(|t| t.text("it looks around"));
     let child_llm = ScriptedModel::new().turn(|t| t.text("nothing to see"));

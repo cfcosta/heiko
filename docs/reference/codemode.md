@@ -312,7 +312,7 @@ prompt cache holds across runs and as servers connect. It is pi's
 Run Luau code to orchestrate and compose tool calls
 - Evaluates the provided Luau code in a fresh sandbox as the body of a function: `return` works.
 - Every callable tool is a function on the global `tools` table, for example `tools.read({ path = "a.txt" })` or `tools.exec_command({ cmd = [=[ls -la]=] })`. MCP tools are named like `tools.mcp__linear__list_issues`.
-- File-editing (`edit`, `write`), sub-agent (`spawn`), and user-question (`ask`) tools are top-level only and not on `tools`: call them directly outside `codemode`.
+- File-editing (`edit`, `write`) and user-question (`ask`) tools are top-level only and not on `tools`: call them directly outside `codemode`.
 - Tool functions take one table as their argument.
 - Tool functions return a table or a string, as their signature says.
 - A tool call that fails, is blocked, or gets invalid arguments raises an error carrying the tool's error text. Use pcall to catch it.
@@ -390,7 +390,7 @@ tools (`RunPlan::tools`) in `plan.context`, within 6,000 tokens
 (chars / 4), shared round-robin across namespaces, cheapest first, as
 pi's `selectCatalog` does, and then nests those `Direct` tools
 (`RunPlan::nest_direct_tools_except`) so only `ModelOnly` tools (`codemode`,
-`edit`, `write`, `ask`, `spawn`) are declared in `Settings::tools`.
+`edit`, `write`, `ask`) are declared in `Settings::tools`.
 Tools that do not fit the budget are named in a trailing comment and
 left to `describe_tool(name)` and `search_tools`. The text is a heading
 (``Tools a `codemode` script can call, as Luau signatures. Others may

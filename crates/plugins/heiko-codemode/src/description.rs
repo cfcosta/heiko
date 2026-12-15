@@ -17,7 +17,7 @@ in `[=[ ... ]=]` (never backticks). Optional first line: `-- @options: {\"max_ou
 pub const INTRO: &str = r#"Run Luau code to orchestrate and compose tool calls
 - Fresh sandbox (256 MB memory limit; no direct file I/O, processes, network, or timers).
 - Callable tools live on `tools` (e.g. `tools.read({ path = "a.txt" })`, `tools.mcp__linear__list_issues`), taking one table and returning a table or string. Errors raise; catch with `pcall`.
-- `edit`, `write`, `spawn`, and `ask` are top-level only (call outside `codemode`).
+- `edit`, `write`, and `ask` are top-level only (call outside `codemode`).
 - Tool calls have real side effects; partial failures are not rolled back. When the script ends, in-flight calls are cancelled.
 - Defaults: `max_output_tokens = 10000`, no timeout.
 

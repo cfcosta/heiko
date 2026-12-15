@@ -81,6 +81,12 @@ pub fn vcs_commit(message: &str) -> serde_json::Value {
     script_call("vcs_commit", &serde_json::json!({ "message": message }))
 }
 
+/// Arguments to `codemode` that start a sub-agent with `spawn`'s `args`.
+#[allow(dead_code)]
+pub fn spawn(args: serde_json::Value) -> serde_json::Value {
+    script_call("spawn", &args)
+}
+
 /// Enables every built-in Luau plugin in `dir` before a test host starts,
 /// for tests that exercise plugins shipped disabled by default.
 #[allow(dead_code)]
