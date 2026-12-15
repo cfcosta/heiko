@@ -199,7 +199,6 @@ fn route_variant_name(route: &Route) -> &'static str {
         Route::Compare { .. } => "route::compare",
         Route::History => "route::history",
         Route::Plugins => "route::plugins",
-        Route::Plan(_) => "route::plan",
         Route::Setup(_) => "route::setup",
         Route::Pair(_) => "route::pair",
         Route::PullRequest(_) => "route::pull_request",

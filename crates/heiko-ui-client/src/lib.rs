@@ -55,7 +55,6 @@ pub mod pair_flow;
 pub mod phone_navigation;
 pub mod phones_management;
 pub mod plan;
-pub mod plan_screen;
 pub mod plugin_chats;
 pub mod plugin_details;
 pub mod plugin_directory;

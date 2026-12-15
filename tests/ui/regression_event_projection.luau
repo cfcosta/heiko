@@ -5,7 +5,6 @@ local ui = require("ui")
 for _, case in ipairs({
 	{ screen = "active", name = "active-close-backoff", target = function(app) return assert(ui.find_button(app, "Close", 244), "missing Close button").id end },
 	{ screen = "outbox", name = "outbox-discard-41", target = function(_) return "outbox-discard-41" end },
-	{ screen = "plan", name = "plan-approve-btn", target = function(app) return assert(ui.find_button(app, "Approve plan", 244), "missing Approve plan button").id end },
 }) do
 	t.screen("#152 observe and drain " .. case.name, function(app)
 		app:open(case.screen)

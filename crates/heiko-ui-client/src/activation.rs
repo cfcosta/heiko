@@ -100,7 +100,7 @@ define_effect! {
         WorkspaceConflicts => workspace_conflicts,
         WorkspaceMove => workspace_move, ReviewStatus => review_status,
         ActiveWork => active_work, History => history,
-        IssueDetail => issue_detail, PlanScreen => plan_screen,
+        IssueDetail => issue_detail,
         ReviewDraft => review_draft, ReviewMerge => review_merge,
         ReviewOpen => review_open, WorkspaceExtract => workspace_extract,
         WorkspaceDiscard => workspace_discard, IssueTriage => issue_triage,

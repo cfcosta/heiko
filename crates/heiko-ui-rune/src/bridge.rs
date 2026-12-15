@@ -356,7 +356,6 @@ pub fn project_route(route: &Route) -> ShellRoute {
         Route::More => ShellRoute::More,
         Route::NewRun => ShellRoute::NewRun,
         Route::Run(id) => ShellRoute::Run(id.0.to_string()),
-        Route::Plan(id) => ShellRoute::Plan(id.0.to_string()),
         Route::PullRequest(id) => ShellRoute::PullRequest(id.0.to_string()),
         Route::Compare { main, fork } => ShellRoute::Compare {
             main: main.0.to_string(),
@@ -387,7 +386,6 @@ pub fn shell_route_to_workspace(route: &ShellRoute) -> Route {
         ShellRoute::More => Route::More,
         ShellRoute::NewRun => Route::NewRun,
         ShellRoute::Run(id) => Route::Run(AgentRunId(id.as_str().into())),
-        ShellRoute::Plan(id) => Route::Plan(AgentRunId(id.as_str().into())),
         ShellRoute::PullRequest(id) => {
             Route::PullRequest(AgentRunId(id.as_str().into()))
         }
@@ -888,7 +886,6 @@ mod tests {
             ShellRoute::More,
             ShellRoute::NewRun,
             ShellRoute::Run("retry-after".into()),
-            ShellRoute::Plan("retry-after".into()),
             ShellRoute::PullRequest("retry-after".into()),
             ShellRoute::Compare {
                 main: "retry-after".into(),

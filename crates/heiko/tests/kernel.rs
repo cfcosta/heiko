@@ -118,11 +118,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "Luau root phones management adapter binds heiko-phones",
     ),
     (
-        "heiko-ui-rune/src/shell/luau_root/plan_screen.rs",
-        "heiko_luau_plugins",
-        "Luau root plan screen routes via heiko-luau-plugins",
-    ),
-    (
         "heiko-ui-rune/src/shell/luau_root/plugin_chats.rs",
         "heiko_luau_plugins",
         "Luau root plugin chats adapter binds heiko-luau-plugins",

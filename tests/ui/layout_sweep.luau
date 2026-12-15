@@ -230,7 +230,6 @@ t.screen("inbox, chat, review, and history render their expected controls", func
 		"ask",
 		"land",
 		"compare",
-		"plan",
 		"pr",
 		"pr-opened",
 		"history",
@@ -240,7 +239,7 @@ t.screen("inbox, chat, review, and history render their expected controls", func
 	end
 end)
 
-t.screen("ask, landing, compare, and plan fit on desktop and phone", function(app)
+t.screen("ask, landing, and compare fit on desktop and phone", function(app)
 	app:desktop()
 	local screens = {
 		"ask",
@@ -249,7 +248,6 @@ t.screen("ask, landing, compare, and plan fit on desktop and phone", function(ap
 		"land",
 		"land-repositories",
 		"compare",
-		"plan",
 	}
 	for _, name in ipairs(screens) do
 		app:open(name)
@@ -260,11 +258,6 @@ t.screen("ask, landing, compare, and plan fit on desktop and phone", function(ap
 	app:open("compare")
 	app:assert_text("Main")
 	app:assert_text("Fork")
-	app:assert_layout_clean()
-
-	-- Verify Plan screen header and clean layout.
-	app:open("plan")
-	app:assert_text("Plan")
 	app:assert_layout_clean()
 end)
 
@@ -279,7 +272,7 @@ t.screen("phone issue detail opens and neighboring screens render without overfl
 	app:assert_route('Issue { issue: "is-14cd" }')
 	app:assert_layout_clean()
 
-	for _, name in ipairs({ "inbox", "runs", "ask", "land", "compare", "plan", "models", "plugins" }) do
+	for _, name in ipairs({ "inbox", "runs", "ask", "land", "compare", "models", "plugins" }) do
 		app:open(name)
 		app:assert_layout_clean()
 	end

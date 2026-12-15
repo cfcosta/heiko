@@ -73,7 +73,6 @@ pub enum ShellRoute {
     More,
     NewRun,
     Run(RunId),
-    Plan(RunId),
     PullRequest(RunId),
     Compare { main: RunId, fork: RunId },
     Plugin { plugin: String, page: String },
@@ -98,10 +97,6 @@ impl ShellRoute {
         if let Some(id) = trimmed.strip_prefix("issue:") {
             let id = id.trim();
             return (!id.is_empty()).then(|| Self::Issue(id.to_owned()));
-        }
-        if let Some(id) = trimmed.strip_prefix("plan:") {
-            let id = id.trim();
-            return (!id.is_empty()).then(|| Self::Plan(id.to_owned()));
         }
         if let Some(id) = trimmed
             .strip_prefix("pull_request:")
@@ -156,7 +151,6 @@ impl ShellRoute {
             Self::More => "more".to_owned(),
             Self::NewRun => "new_run".to_owned(),
             Self::Run(id) => format!("run:{id}"),
-            Self::Plan(id) => format!("plan:{id}"),
             Self::PullRequest(id) => format!("pull_request:{id}"),
             Self::Compare { main, fork } => format!("compare:{main}..{fork}"),
             Self::Plugin { plugin, page } => {
@@ -187,7 +181,6 @@ impl ShellRoute {
             Self::More => "More",
             Self::NewRun => "New run",
             Self::Run(_) => "Run",
-            Self::Plan(_) => "Run plan",
             Self::PullRequest(_) => "Review & ship",
             Self::Compare { .. } => "Compare forks",
             Self::Plugin { .. } => "Plugin",
@@ -2796,7 +2789,6 @@ impl RuneShellState {
     pub fn active_run(&self) -> Option<&RunSummary> {
         match &self.route {
             ShellRoute::Run(id)
-            | ShellRoute::Plan(id)
             | ShellRoute::PullRequest(id)
             | ShellRoute::Compare { main: id, .. } => {
                 self.runs.iter().find(|r| &r.id == id)
@@ -3337,7 +3329,6 @@ mod tests {
             ShellRoute::More,
             ShellRoute::NewRun,
             ShellRoute::Run("run-1".into()),
-            ShellRoute::Plan("run-1".into()),
             ShellRoute::PullRequest("run-1".into()),
             ShellRoute::Compare {
                 main: "retry-after".into(),

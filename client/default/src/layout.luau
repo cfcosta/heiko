@@ -92,9 +92,6 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, body: he
 	if window.issue_detail then
 		return require("issue-detail").render(window.issue_detail, window, navigation, children)
 	end
-	if window.plan_screen then
-		return require("plan-screen").render(window.plan_screen, window, navigation, children)
-	end
 	if window.compare_forks then
 		return require("compare-forks").render(window.compare_forks, window, navigation, children)
 	end

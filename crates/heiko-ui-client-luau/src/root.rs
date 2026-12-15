@@ -1258,7 +1258,6 @@ mod route_type_tests {
             ),
             ("history", Route::History),
             ("plugins", Route::Plugins),
-            ("plan", Route::Plan { run: "P".into() }),
             (
                 "setup_welcome",
                 Route::Setup {

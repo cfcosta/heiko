@@ -85,10 +85,6 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("models", |ws, _| {
         let _ = ws.navigate(Route::Models);
     }),
-    ("plan", |ws, _| {
-        ensure_retry_after(ws);
-        let _ = ws.navigate(Route::Plan(run_id()));
-    }),
     ("compare", |ws, _| {
         ensure_retry_after(ws);
         let main = run_id();

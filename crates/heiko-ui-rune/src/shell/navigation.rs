@@ -189,7 +189,7 @@ fn destination(
                 }
             }
             match &destination {
-                Route::Run(id) | Route::Plan(id) | Route::PullRequest(id)
+                Route::Run(id) | Route::PullRequest(id)
                     if !accessible_run(id) =>
                 {
                     return None;
@@ -270,7 +270,6 @@ fn destination(
         | Effect::ActiveWork(_)
         | Effect::History(_)
         | Effect::IssueDetail(_)
-        | Effect::PlanScreen(_)
         | Effect::ReviewDraft(_)
         | Effect::ReviewMerge(_)
         | Effect::ReviewOpen(_)

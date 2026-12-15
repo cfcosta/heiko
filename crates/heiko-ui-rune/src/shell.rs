@@ -180,7 +180,6 @@ fn active_route_title(s: &RuneShellState) -> String {
             .unwrap_or_else(|| id.0.to_string()),
         Route::Issues { .. } => "Issues".to_owned(),
         Route::Issue { issue } => format!("Issues / {issue}"),
-        Route::Plan(_) => "Plan".to_owned(),
         Route::PullRequest(_) => "Review & ship".to_owned(),
         Route::Compare { .. } => "Compare forks".to_owned(),
         Route::Plugin { plugin, page, .. } => {

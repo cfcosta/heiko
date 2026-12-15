@@ -201,7 +201,6 @@ fn route_key(route: &Route) -> &'static str {
         Route::Compare { .. } => "route::compare",
         Route::History => "route::history",
         Route::Plugins => "route::plugins",
-        Route::Plan(_) => "route::plan",
         Route::Setup(_) => "route::setup",
         Route::Pair(_) => "route::pair",
         Route::PullRequest(_) => "route::pull_request",
@@ -233,7 +232,6 @@ fn sample_routes() -> Vec<(&'static str, Route)> {
         ),
         ("history/list", Route::History),
         ("plugins/directory", Route::Plugins),
-        ("plan/run", Route::Plan(main.clone())),
         ("setup/welcome", Route::Setup(SetupStep::Welcome)),
         ("pair/welcome", Route::Pair(PairStep::Welcome)),
         ("pull_request/review", Route::PullRequest(main)),
@@ -358,13 +356,6 @@ fn default_policy() -> Policy {
     add(
         &mut routes,
         "route::plugins",
-        SurfaceDecision::LuauPackageOwned,
-        SurfaceDecision::LuauPackageOwned,
-        "native-bundled-shell",
-    );
-    add(
-        &mut routes,
-        "route::plan",
         SurfaceDecision::LuauPackageOwned,
         SurfaceDecision::LuauPackageOwned,
         "native-bundled-shell",
@@ -1826,7 +1817,7 @@ end }
 #[test]
 fn client_review_ownership_inventory_forbids_legacy_review_fallback() {
     let policy = default_policy();
-    for route_name in ["route::plan", "route::compare", "route::pull_request"] {
+    for route_name in ["route::compare", "route::pull_request"] {
         let entry = policy
             .routes
             .get(route_name)
@@ -1839,7 +1830,6 @@ fn client_review_ownership_inventory_forbids_legacy_review_fallback() {
     let installed = load_default_luau_root(&mut roots);
     let choice = Choice::Installed(installed);
     let review_routes = [
-        Route::Plan(RunId("run-1".into())),
         Route::Compare {
             main: RunId("run-1".into()),
             fork: RunId("run-2".into()),
@@ -1899,7 +1889,7 @@ end }
             let summary = format!("{err:?}");
             assert!(
                 summary.contains(
-                    "plan, compare, and pull request routes cannot fall back to the legacy body"
+                    "compare and pull request routes cannot fall back to the legacy body"
                 ),
                 "unexpected rejection on {route:?} ({platform:?}): {summary}"
             );

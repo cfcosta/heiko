@@ -41,8 +41,6 @@ pub enum Route {
     },
     History,
     Plugins,
-    /// What each plugin's `start` decided for a run.
-    Plan(RunId),
     /// Onboarding: a model, plugins' steps, repositories, the first run.
     Setup(SetupStep),
     /// A phone pairing with the heiko on a computer, or failing to reach
@@ -165,9 +163,7 @@ impl Route {
     /// The run a screen is about, if any.
     pub fn run(&self) -> Option<&RunId> {
         match self {
-            Self::Run(run) | Self::Plan(run) | Self::PullRequest(run) => {
-                Some(run)
-            }
+            Self::Run(run) | Self::PullRequest(run) => Some(run),
             Self::Compare { main, .. } => Some(main),
             _ => None,
         }
@@ -241,7 +237,6 @@ impl Route {
             Self::Compare { .. } => "Compare forks",
             Self::History => "History",
             Self::Plugins => "Plugins",
-            Self::Plan(_) => "Run plan",
             Self::Setup(step) => step.title(),
             Self::Pair(step) => step.title(),
             Self::PullRequest(_) => "Review & ship",
@@ -306,9 +301,6 @@ impl From<&Route> for client::Route {
             },
             Route::History => Self::History,
             Route::Plugins => Self::Plugins,
-            Route::Plan(run) => Self::Plan {
-                run: run.0.to_string(),
-            },
             Route::Setup(step) => Self::Setup {
                 step: match step {
                     SetupStep::Welcome => client::SetupStep::Welcome,
@@ -407,7 +399,6 @@ impl Route {
             },
             client::Route::History => Self::History,
             client::Route::Plugins => Self::Plugins,
-            client::Route::Plan { run } => Self::Plan(run_id(run, "run")?),
             client::Route::Setup { step } => Self::Setup(match step {
                 client::SetupStep::Welcome => SetupStep::Welcome,
                 client::SetupStep::Repos => SetupStep::Repos,
@@ -525,7 +516,6 @@ mod tests {
             },
             Route::History,
             Route::Plugins,
-            Route::Plan(run.clone()),
             Route::PullRequest(run),
             Route::Models,
             Route::Repositories,
@@ -673,14 +663,6 @@ mod tests {
             ),
             (Route::History, None, None, Tab::More, false, false),
             (Route::Plugins, None, None, Tab::More, false, false),
-            (
-                Route::Plan(fork.clone()),
-                Some(&fork),
-                None,
-                Tab::Runs,
-                false,
-                false,
-            ),
             (
                 Route::Setup(SetupStep::Welcome),
                 None,

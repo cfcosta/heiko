@@ -134,7 +134,6 @@ tagged!(Route, "route" {
     Compare = "compare" { main: String, fork: String },
     History = "history",
     Plugins = "plugins",
-    Plan = "plan" { run: String },
     Setup = "setup" { step: SetupStep },
     Pair = "pair" { step: PairStep },
     PullRequest = "pull_request" { run: String },

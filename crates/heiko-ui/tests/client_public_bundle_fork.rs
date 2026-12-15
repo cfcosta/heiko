@@ -353,7 +353,6 @@ fn inventory_routes() -> Vec<(&'static str, &'static str, bool, Route)> {
         ),
         ("history/list", "route::history", true, Route::History),
         ("plugins/directory", "route::plugins", true, Route::Plugins),
-        ("plan/run", "route::plan", true, Route::Plan(main.clone())),
         (
             "setup/welcome",
             "route::setup",

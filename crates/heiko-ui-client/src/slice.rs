@@ -173,7 +173,6 @@ client_slices! {
     IssueDetail(issue_detail, "issue-detail", "this Issue detail action is unavailable"),
     IssueTriage(issue_triage, "issue-triage", "this Issue triage action is unavailable"),
     BeadsPage(beads_page, "beads-page", "this Beads page action is unavailable"),
-    PlanScreen(plan_screen, "plan-screen", "this Plan action is unavailable"),
     ReviewDraft(review_draft, "review-draft", "this pull request draft action is unavailable"),
     ReviewMerge(review_merge, "review-merge", "this pull request merge action is unavailable"),
     ReviewOpen(review_open, "review-open", "this pull request open action is unavailable"),

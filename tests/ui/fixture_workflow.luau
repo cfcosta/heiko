@@ -18,7 +18,6 @@ local families = {
 		.. "suggestions skills mcp plugins-yours plugins-yours-entry agents agent-new outputs-page phones",
 	Plugins = "plugins",
 	Models = "models",
-	Plan = "plan",
 	Compare = "compare",
 	NewRun = "new new-run",
 	Setup = "memory-import-setup welcome setup github token model github-signed-in plan-signing-in model-signed-in plan-declined not-eligible ready repos new-project",

@@ -81,7 +81,6 @@ mod openrouter_account;
 pub(crate) mod outputs_destination;
 mod outputs_read;
 mod phones_management;
-mod plan_screen;
 mod plugin_helpers;
 mod review_draft;
 mod review_merge;
@@ -535,7 +534,6 @@ struct CaptureContext<'a> {
     inspector_selected: Option<(&'a heiko_agent::tool::RunId, &'a str)>,
     review_selected_repo: Option<(&'a heiko_agent::tool::RunId, &'a str)>,
     history_selected: Option<(Option<&'a str>, &'a str)>,
-    approved_plans: &'a BTreeSet<(heiko_agent::tool::RunId, String)>,
     workspace_extract: &'a workspace_extract::Tracker,
     compare_drop_confirm: &'a compare_forks::PendingDropConfirm,
     openrouter_signin: &'a Arc<Mutex<openrouter_account::Tracker>>,
@@ -596,7 +594,6 @@ struct Input {
     beads_page: Option<beads_page::BeadsPage>,
     issue_detail: Option<issue_detail::IssueDetail>,
     issue_triage: Option<issue_triage::IssueTriage>,
-    plan_screen: Option<plan_screen::PlanScreen>,
     run_header: Option<heiko_ui_client::run_header::Read>,
     run_chrome: Option<run_header::RunHeader>,
     transcript_page: Option<transcript_page::TranscriptPage>,
@@ -789,7 +786,6 @@ impl Input {
         )>,
         ctx: Option<CaptureContext<'_>>,
     ) -> (Self, Option<StatusInput>) {
-        let empty_plans = BTreeSet::new();
         let empty_tests = BTreeSet::new();
         let default_extract = workspace_extract::Tracker::default();
         let default_confirm = compare_forks::PendingDropConfirm::default();
@@ -806,7 +802,6 @@ impl Input {
             inspector_selected: None,
             review_selected_repo: None,
             history_selected: None,
-            approved_plans: &empty_plans,
             workspace_extract: &default_extract,
             compare_drop_confirm: &default_confirm,
             openrouter_signin: &default_openrouter,
@@ -1024,8 +1019,6 @@ impl Input {
             ],
         );
         let inbox = inbox_list::Page::capture(state, compact, viewport_for);
-        let plan_screen =
-            plan_screen::PlanScreen::capture(state, ctx.approved_plans);
         let workspace_extract = workspace_extract::WorkspaceExtract::capture(
             state,
             ctx.workspace_extract,
@@ -1178,7 +1171,6 @@ impl Input {
                 beads_page,
                 issue_detail,
                 issue_triage,
-                plan_screen,
                 run_header,
                 run_chrome,
                 transcript_page,
@@ -1344,7 +1336,6 @@ impl Input {
                 inbox.has_plugin_rows => inbox_list::PLUGIN_ROWS,
                 issues_board.has_moves => issues_board::MOVES_SLOT,
                 issue_triage.has_reason_slot => issue_triage::REASON_SLOT,
-                plan_screen.has_plugin_steps => plan_screen::STEPS_SLOT,
                 new_run.has_composer_slot => new_run::COMPOSER_SLOT,
                 inspector.has_panel_body => inspector::PANEL_SLOT,
                 workspace_discard.has_confirm_slot => workspace_discard::CONFIRM_SLOT,
@@ -1412,7 +1403,7 @@ impl Input {
         insert_props!(&mut props, self;
             view: [
                 issues_board, beads_page, issue_detail, issue_triage,
-                plan_screen, inspector, workspace_rail, workspace_diff,
+                inspector, workspace_rail, workspace_diff,
                 workspace_conflicts, workspace_move, workspace_extract,
                 workspace_discard, review_status, review_draft, review_merge,
                 review_open, compare_forks, phones_management,
@@ -1475,7 +1466,6 @@ pub(crate) struct Live {
     native_diff: Option<native_diff::Mounted>,
     mounts: SliceMounts,
     outputs_read_state: outputs_read::OutputsReadState,
-    approved_plans: BTreeSet<(heiko_agent::tool::RunId, String)>,
     expanded_plugin_tests: BTreeSet<String>,
     workspace_extract: workspace_extract::Tracker,
     compare_drop_confirm: compare_forks::PendingDropConfirm,
@@ -1537,7 +1527,6 @@ impl Live {
             native_diff: None,
             mounts: SliceMounts::default(),
             outputs_read_state: outputs_read::OutputsReadState::default(),
-            approved_plans: BTreeSet::new(),
             expanded_plugin_tests: BTreeSet::new(),
             workspace_extract: workspace_extract::Tracker::default(),
             compare_drop_confirm: compare_forks::PendingDropConfirm::default(),
@@ -1675,7 +1664,6 @@ impl Live {
                     .history_selected
                     .as_ref()
                     .map(|(proj, run)| (proj.as_deref(), run.as_str())),
-                approved_plans: &current.approved_plans,
                 workspace_extract: &current.workspace_extract,
                 compare_drop_confirm: &current.compare_drop_confirm,
                 openrouter_signin: &current.openrouter_signin,
@@ -2017,10 +2005,8 @@ impl Live {
             Route::Workspace => {
                 Some("workspace route cannot fall back to the legacy body")
             }
-            Route::Plan { .. }
-            | Route::Compare { .. }
-            | Route::PullRequest { .. } => Some(
-                "plan, compare, and pull request routes cannot fall back to the legacy body",
+            Route::Compare { .. } | Route::PullRequest { .. } => Some(
+                "compare and pull request routes cannot fall back to the legacy body",
             ),
             Route::Plugins => {
                 Some("management routes cannot fall back to the legacy body")
@@ -2722,7 +2708,6 @@ impl Live {
                                 review_status::CONTROLS_SLOT => review_status.draw_controls(state, frame.layout, frame.theme),
                                 issue_detail::TRIAGE_SLOT => issue_detail.draw_triage(frame.theme),
                                 issue_triage::REASON_SLOT => issue_triage.draw_reason_input(state, frame.theme),
-                                plan_screen::STEPS_SLOT => plan_screen.draw_steps(state, frame.layout),
                                 inbox_preview::BODY => inbox_preview.draw_body(state, &child_frame, self.inbox_preview_plugin.as_ref()),
                                 issues_board::MOVES_SLOT => issues_board.draw_moves(frame.theme),
                                 settings::SLOT => settings.draw(state, &child_frame, self.settings.as_ref()),
@@ -3554,7 +3539,6 @@ impl Live {
                 AgentKeys => (agent_keys::Index, agent_keys_entry),
             ],
             state_mut_field: [
-                PlanScreen => (plan_screen::PlanScreen, approved_plans),
                 WorkspaceExtract => (workspace_extract::WorkspaceExtract, workspace_extract),
             ],
             state_ref_field: [
@@ -5483,7 +5467,6 @@ end}
     mod overlay_focus;
     mod phone_navigation;
     mod phones_management;
-    mod plan_screen;
     mod plugin_chats;
     mod plugin_details;
     mod plugin_directory;

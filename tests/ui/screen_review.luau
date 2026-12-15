@@ -69,43 +69,6 @@ t.screen("opened pull request screen shows checks and opens GitHub URL", functio
 	app:assert_layout_clean()
 end)
 
-t.screen("plan screen approves plan via Say and navigates back to run", function(app)
-	app:desktop()
-	app:open("plan")
-	app:assert_text("Plan")
-	t.equal(ui.find_button(app, "Approve plan") ~= nil, true, "Approve plan button is visible")
-	t.equal(ui.find_button(app, "Back to run") ~= nil, true, "Back to run button is visible")
-	app:assert_layout_clean()
-
-	app:take_events()
-	ui.click_button(app, "Approve plan")
-	local events = app:take_events()
-	local said = nil
-	for _, ev in ipairs(events) do
-		if type(ev) == "table" and ev.Say ~= nil then
-			said = ev.Say
-		end
-	end
-	t.equal(said ~= nil, true, "clicking Approve plan emits WorkspaceEvent::Say")
-	t.equal(said.run, "retry-after", "Approve plan targets the active run")
-	t.equal(
-		said.text,
-		"Approve the plan and proceed.",
-		"Approve plan sends the approval message"
-	)
-
-	ui.click_button(app, "Back to run")
-	t.equal(app:route(), 'Run(RunId("retry-after"))', "Back to run returns to the run screen")
-	app:assert_layout_clean()
-
-	app:fresh()
-	app:phone()
-	app:open("plan")
-	t.equal(ui.find_button(app, "Approve plan") ~= nil, true, "Approve plan button is visible on phone")
-	t.equal(ui.find_button(app, "Back to run") ~= nil, true, "Back to run button is visible on phone")
-	app:assert_layout_clean()
-end)
-
 t.screen("compare screen renders Main and Fork cards and emits branch decision events", function(app)
 	app:desktop()
 	app:open("compare")

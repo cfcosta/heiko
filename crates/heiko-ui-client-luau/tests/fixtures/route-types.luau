@@ -20,7 +20,6 @@ return ui.root {
 			ui.button("Compare", nav.go({route = "compare", main = "A", fork = "B"}), "compare"),
 			ui.button("History", nav.go({route = "history"}), "history"),
 			ui.button("Plugins", nav.go({route = "plugins"}), "plugins"),
-			ui.button("Plan", nav.go({route = "plan", run = "P"}), "plan"),
 			ui.button("Setup welcome", nav.go({route = "setup", step = {kind = "welcome"}}), "setup_welcome"),
 			ui.button("Setup repos", nav.go({route = "setup", step = {kind = "repos"}}), "setup_repos"),
 			ui.button("Setup plugin", nav.go({route = "setup", step = {kind = "plugin", package = "config", step = "ready"}}), "setup_plugin"),

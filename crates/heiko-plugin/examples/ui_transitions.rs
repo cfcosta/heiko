@@ -526,9 +526,7 @@ fn contract(
         "nav-pairing" => {
             r#"Plugin { plugin: "heiko-phones", page: "phones", params: {} }"#
         }
-        "plan-back-run-btn" | "pr-back-run-btn" => {
-            r#"Run(RunId("retry-after"))"#
-        }
+        "pr-back-run-btn" => r#"Run(RunId("retry-after"))"#,
         _ => "",
     };
     if !route.is_empty() {
@@ -559,7 +557,6 @@ fn contract(
         "ship-write" => "PreparePullRequest",
         "ship-open" => "CreatePullRequest",
         "ship-merge" => "MergePullRequest",
-        "plan-approve-btn" => "Say",
         "compare-drop-fork" => "DropChild",
         "compare-keep-main" | "compare-keep-fork" => "KeepBranch",
         "models-refresh" => "RefreshModels",
@@ -974,7 +971,7 @@ fn semantic_action_and_target_class(
         "pair-address-btn" => ("route:pair_address".into(), "route"),
         "pair-back-btn" => ("route:pair_welcome".into(), "route"),
         "pair-scan-btn" => ("route:pair_scan".into(), "route"),
-        "plan-back-run-btn" | "pr-back-run-btn" | "inbox-open-run" => {
+        "pr-back-run-btn" | "inbox-open-run" => {
             ("route:open_run".into(), "route")
         }
         "run-review-ship" => ("route:open_pull_request".into(), "route"),
@@ -1018,7 +1015,6 @@ fn semantic_action_and_target_class(
         "ship-write" => ("command:ship_write".into(), "command"),
         "ship-open" => ("command:ship_open".into(), "command"),
         "ship-merge" => ("command:ship_merge".into(), "command"),
-        "plan-approve-btn" => ("command:plan_approve".into(), "command"),
         "compare-drop-fork" => ("command:compare_drop_fork".into(), "command"),
         "compare-keep-main" => ("command:compare_keep_main".into(), "command"),
         "compare-keep-fork" => ("command:compare_keep_fork".into(), "command"),

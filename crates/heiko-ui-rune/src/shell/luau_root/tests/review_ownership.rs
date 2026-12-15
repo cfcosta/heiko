@@ -25,7 +25,6 @@ fn client_review_ownership_dual_root_plan_compare_ship_lifecycle_matches() {
         register_body_fallback_root(&mut roots, "faulted-review-root");
 
     let routes = [
-        Route::Plan(RunId("run-main".into())),
         Route::Compare {
             main: RunId("run-main".into()),
             fork: RunId("run-fork".into()),
@@ -79,7 +78,7 @@ fn client_review_ownership_dual_root_plan_compare_ship_lifecycle_matches() {
             let summary = format!("{err:?}");
             assert!(
                 summary.contains(
-                    "plan, compare, and pull request routes cannot fall back to the legacy body"
+                    "compare and pull request routes cannot fall back to the legacy body"
                 ),
                 "unexpected rejection on {route:?}: {summary}"
             );
