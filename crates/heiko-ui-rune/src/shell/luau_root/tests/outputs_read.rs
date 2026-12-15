@@ -276,13 +276,11 @@ fn client_outputs_read_identical_names_across_runs_offline_reorder_open_second_a
             runner.state_mut().take_workspace_events().is_empty(),
             "Back must emit 0 host commands"
         );
+        let read_state =
+            ui_state::cards::read_outputs_read_state(runner.state());
         let projected = runner.state().with_workspace(|ws| {
-            OutputsRead::capture(
-                runner.state(),
-                ws,
-                Some(&live.lock().unwrap().outputs_read_state),
-            )
-            .expect("outputs projection after back")
+            OutputsRead::capture(runner.state(), ws, Some(&read_state))
+                .expect("outputs projection after back")
         });
         assert_eq!(projected.view.phase, Phase::Cached);
         assert!(projected.view.stale);

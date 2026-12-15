@@ -16,13 +16,12 @@ end
 local function render_row(
 	row: heiko.OutputsReadRow,
 	view: heiko.OutputsRead,
-	compact: boolean,
-	nav: heiko.Navigation
+	compact: boolean
 ): heiko.Piece
 	local select_btn = ui.style(
 		ui.button(
 			row.display_name,
-			nav.outputs_read({ kind = "select", key = row.key, revision = view.revision }),
+			{ kind = "outputs_read_select", key = row.key, revision = view.revision },
 			"output-select-" .. row.key
 		),
 		{ selected = view.selected_key == row.key }
@@ -36,7 +35,7 @@ local function render_row(
 
 	local open_btn = ui.button(
 		"Open run",
-		nav.outputs_read({ kind = "open_run", key = row.key, run = row.run, revision = view.revision }),
+		{ kind = "outputs_read_open_run", key = row.key, run = row.run, revision = view.revision },
 		"output-open-" .. row.key
 	)
 
@@ -61,37 +60,53 @@ end
 local function render(
 	view: heiko.OutputsRead,
 	window: heiko.Window,
-	nav: heiko.Navigation
+	_nav: heiko.Navigation
 ): heiko.Piece
+	local state_view = (window :: any).state and (window :: any).state.outputs_read
+	local active_view: heiko.OutputsRead = if state_view ~= nil then state_view else view
 	local compact = window.viewport.width < 720
-	local badges: { heiko.Piece }? = if view.stale or view.phase == "cached"
+	local badges: { heiko.Piece }? = if active_view.stale or active_view.phase == "cached"
 		then { ui.badge("Offline · showing cached outputs", false) }
 		else nil
 	local header = kit.page_header({ title = "Outputs", badges = badges })
 
-	if view.phase == "loading" then
+	if active_view.phase == "loading" then
 		return ui.with_header(header, ui.text("Loading outputs…"))
 	end
-	if view.phase == "denied" then
+	if active_view.phase == "denied" then
 		return ui.with_header(header, ui.style(ui.text("Outputs are unavailable for this project."), { tone = "neutral" }))
 	end
-	if #view.items == 0 then
+	if #active_view.items == 0 then
 		return ui.with_header(header, ui.style(ui.text("No run has handed over an output yet."), { tone = "neutral" }))
 	end
 
 	local body_items: { heiko.Piece } = {}
-	for _, row in view.items do
-		table.insert(body_items, render_row(row, view, compact, nav))
+	for _, row in active_view.items do
+		table.insert(body_items, render_row(row, active_view, compact))
 	end
 
-	if view.page > 0 or view.has_more then
+	if active_view.page > 0 or active_view.has_more then
 		local pager: { heiko.Piece } = {}
-		if view.page > 0 then
-			table.insert(pager, ui.button("Previous", nav.outputs_read({ kind = "prev_page", revision = view.revision }), "outputs-prev-page"))
+		if active_view.page > 0 then
+			table.insert(
+				pager,
+				ui.button(
+					"Previous",
+					{ kind = "outputs_read_prev_page", revision = active_view.revision },
+					"outputs-prev-page"
+				)
+			)
 		end
-		table.insert(pager, kit.caption(string.format("Page %d", view.page + 1)))
-		if view.has_more then
-			table.insert(pager, ui.button("Next", nav.outputs_read({ kind = "next_page", revision = view.revision }), "outputs-next-page"))
+		table.insert(pager, kit.caption(string.format("Page %d", active_view.page + 1)))
+		if active_view.has_more then
+			table.insert(
+				pager,
+				ui.button(
+					"Next",
+					{ kind = "outputs_read_next_page", revision = active_view.revision },
+					"outputs-next-page"
+				)
+			)
 		end
 		table.insert(body_items, kit.row(pager, "small"))
 	end

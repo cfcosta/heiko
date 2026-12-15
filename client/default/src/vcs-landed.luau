@@ -58,11 +58,11 @@ local function render_selector(
 			ui.style(
 				ui.button(
 					label,
-					nav.vcs_landed({
-						kind = "select_landing",
+					{
+						kind = "vcs_landed_select",
 						repo_id = summary.repo_id,
 						landing_id = summary.landing_id,
-					}),
+					},
 					btn_key
 				),
 				{
@@ -128,12 +128,12 @@ local function render_file_row(
 		ui.style(
 			ui.button(
 				label,
-				nav.vcs_landed({
-					kind = "toggle_file",
+				{
+					kind = "vcs_landed_toggle_file",
 					repo_id = summary.repo_id,
 					landing_id = summary.landing_id,
 					path = file.path,
-				}),
+				},
 				row_key
 			),
 			{
@@ -214,6 +214,8 @@ local function render(
 	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
+	local state_landed = (window :: any).state and (window :: any).state.vcs_landed
+	local active_landed: heiko.VcsLanded = if state_landed ~= nil then state_landed else landed
 	local compact = window.viewport.width < 720
 	local available = math.max(
 		220,
@@ -222,21 +224,21 @@ local function render(
 
 	local header_items: { heiko.Piece } = {
 		ui.style(ui.text("Landed changes"), { text = "heading" }),
-		ui.style(ui.text(landed.owner), { text = "caption" }),
-		ui.style(ui.text(plural(#landed.landings, "landing", "landings")), { text = "caption" }),
+		ui.style(ui.text(active_landed.owner), { text = "caption" }),
+		ui.style(ui.text(plural(#active_landed.landings, "landing", "landings")), { text = "caption" }),
 	}
 
 	local items: { heiko.Piece } = {
 		ui.style(ui.row(header_items), { spacing = "small" }),
 	}
 
-	for _, row_piece in render_selector(landed, compact, available, nav) do
+	for _, row_piece in render_selector(active_landed, compact, available, nav) do
 		table.insert(items, row_piece)
 	end
 
 	local active: heiko.VcsLandedSummary? = nil
-	for _, summary in landed.landings do
-		if landed.selected_landing == landing_selection_key(summary.repo_id, summary.landing_id) then
+	for _, summary in active_landed.landings do
+		if active_landed.selected_landing == landing_selection_key(summary.repo_id, summary.landing_id) then
 			active = summary
 			break
 		end

@@ -756,6 +756,17 @@ impl VcsLanded {
         out
     }
 
+    pub(super) fn is_diff_loaded(
+        &self,
+        repo_id: &str,
+        landing_id: &str,
+        path: &str,
+    ) -> bool {
+        let key = (repo_id.to_owned(), landing_id.to_owned(), path.to_owned());
+        self.inline_diff_keys.contains(&key)
+            || matches!(self.diffs.get(&key), Some(DiffContent::Loaded(_)))
+    }
+
     pub(super) fn admits(&self, binding: &Binding) -> bool {
         self.view.admits(binding)
     }

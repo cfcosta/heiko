@@ -117,7 +117,7 @@ local function render_match_line(item: heiko.ToolOutputSearchMatch): heiko.Piece
 	return ui.style(ui.row(row_parts), { spacing = "none", align = "center" })
 end
 
-local function render_body(card: heiko.ToolOutputCard, nav: heiko.Navigation): heiko.Piece
+local function render_body(card: heiko.ToolOutputCard): heiko.Piece
 	local sections: { heiko.Piece } = {}
 
 	local pages = page_count(card)
@@ -133,11 +133,11 @@ local function render_body(card: heiko.ToolOutputCard, nav: heiko.Navigation): h
 				pager_parts,
 				ui.button(
 					"Previous",
-					nav.tool_output({
-						kind = "set_page",
+					{
+						kind = "tool_output_set_page",
 						call_id = card.call_id,
 						page = card.page - 1,
-					}),
+					},
 					"tool-output-prev-" .. card.call_id
 				)
 			)
@@ -147,11 +147,11 @@ local function render_body(card: heiko.ToolOutputCard, nav: heiko.Navigation): h
 				pager_parts,
 				ui.button(
 					"Next",
-					nav.tool_output({
-						kind = "set_page",
+					{
+						kind = "tool_output_set_page",
 						call_id = card.call_id,
 						page = card.page + 1,
-					}),
+					},
 					"tool-output-next-" .. card.call_id
 				)
 			)
@@ -249,7 +249,7 @@ local function render_card(
 			ui.style(
 				ui.button(
 					toggle_label,
-					nav.tool_output({ kind = "toggle_expand", call_id = card.call_id }),
+					{ kind = "tool_output_toggle_expand", call_id = card.call_id },
 					"tool-output-toggle-" .. card.call_id
 				),
 				{ selected = card.expanded, accessible_name = toggle_label .. " " .. card.tool }
@@ -262,7 +262,7 @@ local function render_card(
 	}
 
 	if card.expanded and has_body(card) then
-		table.insert(sections, render_body(card, nav))
+		table.insert(sections, render_body(card))
 	end
 
 	return ui.style(ui.stack(sections), { spacing = "none" })

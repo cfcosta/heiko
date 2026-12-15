@@ -5,8 +5,7 @@ local ui = heiko.ui
 
 local function render_row_controls(
 	row: heiko.OutputsSaveRowState,
-	view: heiko.OutputsDestination,
-	nav: heiko.Navigation
+	view: heiko.OutputsDestination
 ): heiko.Piece
 	local items: { heiko.Piece } = {}
 	local can_offer_save = view.connection == "connected" and row.can_save and view.pending_confirm == nil
@@ -39,15 +38,15 @@ local function render_row_controls(
 				items,
 				ui.button(
 					"Save on " .. view.host_label,
-					nav.outputs_destination({
-						kind = "request_save",
+					{
+						kind = "outputs_destination_request_save",
 						key = row.key,
 						run = row.run,
 						path = row.path,
 						version = row.version,
 						host_id = view.host_id,
 						revision = view.revision,
-					}),
+					},
 					"outputs-save-" .. row.key
 				)
 			)
@@ -65,15 +64,15 @@ local function render_row_controls(
 				items,
 				ui.button(
 					"Retry save on " .. view.host_label,
-					nav.outputs_destination({
-						kind = "retry_save",
+					{
+						kind = "outputs_destination_retry_save",
 						key = row.key,
 						run = row.run,
 						path = row.path,
 						version = row.version,
 						host_id = view.host_id,
 						revision = view.revision,
-					}),
+					},
 					"outputs-retry-" .. row.key
 				)
 			)
@@ -91,15 +90,15 @@ local function render_row_controls(
 				items,
 				ui.button(
 					"Retry save on " .. view.host_label,
-					nav.outputs_destination({
-						kind = "retry_save",
+					{
+						kind = "outputs_destination_retry_save",
 						key = row.key,
 						run = row.run,
 						path = row.path,
 						version = row.version,
 						host_id = view.host_id,
 						revision = view.revision,
-					}),
+					},
 					"outputs-retry-" .. row.key
 				)
 			)
@@ -110,15 +109,15 @@ local function render_row_controls(
 				items,
 				ui.button(
 					"Save on " .. view.host_label,
-					nav.outputs_destination({
-						kind = "request_save",
+					{
+						kind = "outputs_destination_request_save",
 						key = row.key,
 						run = row.run,
 						path = row.path,
 						version = row.version,
 						host_id = view.host_id,
 						revision = view.revision,
-					}),
+					},
 					"outputs-save-" .. row.key
 				)
 			)
@@ -147,29 +146,31 @@ end
 local function render(
 	view: heiko.OutputsDestination,
 	window: heiko.Window,
-	nav: heiko.Navigation,
-	children: heiko.RootChildren
+	_nav: heiko.Navigation,
+	_children: heiko.RootChildren
 ): heiko.Piece
+	local state_view = (window :: any).state and (window :: any).state.outputs_destination
+	local active_view: heiko.OutputsDestination = if state_view ~= nil then state_view else view
 	local compact = window.viewport.width < 720
 	local sections: { heiko.Piece } = {}
 
-	if view.connection == "offline" then
+	if active_view.connection == "offline" then
 		table.insert(
 			sections,
 			ui.style(
 				ui.text(
 					"Offline · Save unavailable — "
-						.. view.destination_label
+						.. active_view.destination_label
 						.. " cannot be reached (not queued offline)"
 				),
 				{ text = "caption", tone = "warn" }
 			)
 		)
-	elseif view.connection == "denied" then
+	elseif active_view.connection == "denied" then
 		table.insert(
 			sections,
 			ui.style(
-				ui.text("Save unavailable — access to " .. view.destination_label .. " is denied"),
+				ui.text("Save unavailable — access to " .. active_view.destination_label .. " is denied"),
 				{ text = "caption", tone = "bad" }
 			)
 		)
@@ -177,13 +178,13 @@ local function render(
 		table.insert(
 			sections,
 			ui.style(
-				ui.text("Saves to " .. view.destination_label .. " (not this phone)"),
+				ui.text("Saves to " .. active_view.destination_label .. " (not this phone)"),
 				{ text = "caption", tone = "neutral" }
 			)
 		)
 	end
 
-	local confirm = view.pending_confirm
+	local confirm = active_view.pending_confirm
 	if confirm ~= nil then
 		local confirm_items: { heiko.Piece } = {
 			ui.style(
@@ -204,20 +205,20 @@ local function render(
 		}
 
 		local confirm_actions: { heiko.Piece } = {}
-		if view.connection == "connected" then
+		if active_view.connection == "connected" then
 			table.insert(
 				confirm_actions,
 				ui.style(
 					ui.button(
 						"Save on " .. confirm.host_label,
-						nav.outputs_destination({
-							kind = "confirm_save",
+						{
+							kind = "outputs_destination_confirm_save",
 							operation_id = confirm.operation_id,
 							host_id = confirm.host_id,
 							key = confirm.row_key,
 							version = confirm.version,
-							revision = view.revision,
-						}),
+							revision = active_view.revision,
+						},
 						"outputs-btn-confirm-save"
 					),
 					{
@@ -232,12 +233,12 @@ local function render(
 			ui.style(
 				ui.button(
 					"Cancel",
-					nav.outputs_destination({
-						kind = "cancel_confirm",
+					{
+						kind = "outputs_destination_cancel_confirm",
 						key = confirm.row_key,
 						version = confirm.version,
-						revision = view.revision,
-					}),
+						revision = active_view.revision,
+					},
 					"outputs-cancel-confirm"
 				),
 				{ accessible_name = "Cancel save" }
@@ -250,12 +251,12 @@ local function render(
 		table.insert(sections, ui.style(ui.stack(confirm_items), { spacing = "small" }))
 	end
 
-	for _, row in view.rows do
+	for _, row in active_view.rows do
 		local row_header = ui.style(
 			ui.text(string.format("%s · v%d", row.path, row.version)),
 			{ text = "caption" }
 		)
-		local row_controls = render_row_controls(row, view, nav)
+		local row_controls = render_row_controls(row, active_view)
 		table.insert(
 			sections,
 			ui.style(ui.stack({ row_header, row_controls }), { spacing = "none" })

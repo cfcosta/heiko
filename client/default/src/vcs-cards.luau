@@ -56,11 +56,11 @@ local function render_file_row(
 			ui.style(
 				ui.button(
 					btn_label,
-					nav.vcs_cards({
-						kind = "toggle_file",
+					{
+						kind = "vcs_cards_toggle_file",
 						call_id = card.call_id,
 						file_id = file.file_id,
-					}),
+					},
 					"vcs-file-" .. file.file_id
 				),
 				{
@@ -148,11 +148,11 @@ local function render_log_change(
 		ui.style(
 			ui.button(
 				label,
-				nav.vcs_cards({
-					kind = "pick_change",
+				{
+					kind = "vcs_cards_pick_change",
 					call_id = card.call_id,
 					change_id = change.change_id,
-				}),
+				},
 				"vcs-change-" .. card.call_id .. "-" .. change.change_id
 			),
 			{
@@ -312,9 +312,11 @@ local function render(
 	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
+	local state_cards = (window :: any).state and (window :: any).state.vcs_cards
+	local active_cards: heiko.VcsCards = if state_cards ~= nil then state_cards else cards
 	local compact = window.viewport.width < 720
 	local items: { heiko.Piece } = {}
-	for _, card in cards.cards do
+	for _, card in active_cards.cards do
 		table.insert(items, render_card(card, compact, nav, children))
 	end
 	return ui.style(ui.stack(items), { spacing = "small" })

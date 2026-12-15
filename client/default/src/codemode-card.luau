@@ -30,11 +30,11 @@ local function render_nested_row(
 		ui.style(
 			ui.button(
 				title,
-				nav.codemode_card({
-					kind = "toggle_nested",
+				{
+					kind = "codemode_toggle_nested",
 					call_id = call_id,
 					inner_id = row.inner_id,
-				}),
+				},
 				"codemode-nested-" .. row.scoped_key
 			),
 			{ selected = row.expanded, accessible_name = title }
@@ -109,10 +109,10 @@ local function render_card(
 		ui.style(
 			ui.button(
 				title,
-				nav.codemode_card({
-					kind = "toggle_calls",
+				{
+					kind = "codemode_toggle_calls",
 					call_id = card.call_id,
-				}),
+				},
 				"codemode-calls-" .. card.call_id
 			),
 			{ selected = card.calls_open, accessible_name = title }
@@ -180,10 +180,10 @@ local function render_card(
 				ui.style(
 					ui.button(
 						label,
-						nav.codemode_card({
-							kind = "toggle_printed",
+						{
+							kind = "codemode_toggle_printed",
 							call_id = card.call_id,
-						}),
+						},
 						"codemode-printed-" .. card.call_id
 					),
 					{ selected = card.printed_open, accessible_name = label }
@@ -197,10 +197,10 @@ local function render_card(
 				ui.style(
 					ui.button(
 						label,
-						nav.codemode_card({
-							kind = "toggle_script",
+						{
+							kind = "codemode_toggle_script",
 							call_id = card.call_id,
-						}),
+						},
 						"codemode-script-" .. card.call_id
 					),
 					{ selected = card.code_open, accessible_name = label }

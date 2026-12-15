@@ -34,10 +34,10 @@ local function render_edit_card(
 			ui.style(
 				ui.button(
 					"Open",
-					nav.tool_artifacts({
-						kind = "open_resource",
+					{
+						kind = "tool_artifacts_open_resource",
 						resource_id = edit.resource_id,
-					}),
+					},
 					"tool-edit-open-" .. edit.call_id
 				),
 				{ accessible_name = "Open " .. edit.root_label .. "/" .. edit.display_path }
@@ -80,17 +80,17 @@ end
 
 local function render_artifact_row(
 	row: heiko.ToolArtifactRow,
-	nav: heiko.Navigation,
+	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
 	local sections: { heiko.Piece } = {
 		ui.style(
 			ui.button(
 				row.title,
-				nav.tool_artifacts({
-					kind = "select_artifact",
+				{
+					kind = "tool_artifacts_select",
 					artifact_id = row.artifact_id,
-				}),
+				},
 				"tool-artifact-select-" .. row.artifact_id
 			),
 			{ selected = row.selected, accessible_name = row.title }
@@ -98,7 +98,7 @@ local function render_artifact_row(
 		ui.style(ui.text(row.meta), { text = "caption" }),
 	}
 
-	if row.error ~= nil and row.error ~= "" then
+	if type(row.error) == "string" and #row.error > 0 then
 		table.insert(
 			sections,
 			ui.style(
@@ -113,7 +113,7 @@ local function render_artifact_row(
 		if image_mount ~= nil then
 			table.insert(sections, image_mount)
 		end
-	elseif row.preview_text ~= nil and row.preview_text ~= "" then
+	elseif type(row.preview_text) == "string" and #row.preview_text > 0 then
 		if row.preview_offset > 0 then
 			table.insert(
 				sections,
@@ -136,12 +136,12 @@ local function render_artifact_row(
 			actions,
 			ui.button(
 				"Preview",
-				nav.tool_artifacts({
-					kind = "preview_artifact",
+				{
+					kind = "tool_artifacts_preview",
 					artifact_id = row.artifact_id,
 					offset = offset,
 					encoding = "utf8",
-				}),
+				},
 				"tool-artifact-preview-" .. row.artifact_id
 			)
 		)
@@ -149,12 +149,12 @@ local function render_artifact_row(
 			actions,
 			ui.button(
 				"Base64",
-				nav.tool_artifacts({
-					kind = "preview_artifact",
+				{
+					kind = "tool_artifacts_preview",
 					artifact_id = row.artifact_id,
 					offset = offset,
 					encoding = "base64",
-				}),
+				},
 				"tool-artifact-base64-" .. row.artifact_id
 			)
 		)
@@ -164,10 +164,10 @@ local function render_artifact_row(
 			actions,
 			ui.button(
 				"Open",
-				nav.tool_artifacts({
-					kind = "open_resource",
+				{
+					kind = "tool_artifacts_open_resource",
 					resource_id = row.artifact_id,
-				}),
+				},
 				"tool-artifact-open-" .. row.artifact_id
 			)
 		)
