@@ -1205,3 +1205,214 @@ return { found = string.find(slice.data, "deadlock_timeout", 1, true) ~= nil, li
         model.assert_exhausted();
     });
 }
+
+#[test]
+fn recursive_worker_returns_typed_structured_output_matching_schema() {
+    block_on(async {
+        let parent_script = r#"
+local res = tools.infer({
+    task = "Summarize numbers and return structured stats",
+    context = { values = { 10, 20, 30 } },
+    depth = 1,
+    schema = {
+        type = "object",
+        properties = {
+            sum = { type = "integer" },
+            count = { type = "integer" },
+            label = { type = "string" },
+        },
+        required = { "sum", "count", "label" },
+        additionalProperties = false,
+    },
+})
+return {
+    ok = res.ok,
+    sum = res.value.sum,
+    count = res.value.count,
+    label = res.value.label,
+    error = res.error,
+}
+"#;
+        let child_code = r#"
+local ctx = load("context")
+local sum = 0
+for _, v in ipairs(ctx.values) do sum = sum + v end
+return { sum = sum, count = #ctx.values }
+"#;
+        let model = ScriptedModel::new()
+            .turn(outer_call(parent_script))
+            .turn(move |t| {
+                t.tool_call("codemode", json!({ "code": child_code }))
+            })
+            .turn(|t| t.text(r#"{"sum":60,"count":3,"label":"ok"}"#))
+            .turn(|t| t.text("done"));
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let agent = Agent::new(model.clone()).plugin(Codemode::new(None));
+        let outcome = agent.run("go", &store).await.unwrap();
+        let res = results(&store, &outcome.run.0).await;
+        assert!(!res[0].is_error, "result={:?}", res[0]);
+        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        assert_eq!(
+            body,
+            json!({
+                "ok": true,
+                "sum": 60,
+                "count": 3,
+                "label": "ok",
+                "error": null,
+            })
+        );
+
+        // Verify the depth=1 worker received native text_format, schema-aware
+        // instructions, and the explicit schema in its Turn-1 user prompt.
+        let calls = model.requests();
+        assert!(calls[1].settings.text_format.is_some());
+        let instructions = calls[1].settings.instructions.as_deref().unwrap();
+        assert!(instructions.contains("JSON Schema"), "{instructions}");
+        let child_turn1 = format!("{:?}", calls[1].transcript);
+        assert!(
+            child_turn1
+                .contains("Return only raw JSON that satisfies this schema:"),
+            "{child_turn1}"
+        );
+        model.assert_exhausted();
+    });
+}
+
+#[test]
+fn recursive_worker_retries_on_schema_violation_and_succeeds_on_correction() {
+    block_on(async {
+        let parent_script = r#"
+local res = tools.infer({
+    task = "Return verdict and score",
+    context = { input = "sample" },
+    depth = 1,
+    schema = {
+        type = "object",
+        properties = {
+            verdict = { type = "string", enum = { "pass", "fail" } },
+            score = { type = "integer" },
+        },
+        required = { "verdict", "score" },
+        additionalProperties = false,
+    },
+})
+return {
+    ok = res.ok,
+    verdict = res.value and res.value.verdict or nil,
+    score = res.value and res.value.score or nil,
+    error = res.error,
+}
+"#;
+        let model = ScriptedModel::new()
+            .turn(outer_call(parent_script))
+            // Turn 1: worker emits invalid prose instead of JSON.
+            .turn(|t| {
+                t.text("The verdict is pass with a score of 95.")
+                    .usage(10, 5)
+                    .cost(0.01)
+            })
+            // Turn 2: after validation retry feedback, worker emits valid JSON.
+            .turn(|t| {
+                t.text(r#"{"verdict":"pass","score":95}"#)
+                    .usage(12, 6)
+                    .cost(0.012)
+            })
+            .turn(|t| t.text("done"));
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let agent = Agent::new(model.clone()).plugin(Codemode::new(None));
+        let outcome = agent.run("go", &store).await.unwrap();
+        let res = results(&store, &outcome.run.0).await;
+        assert!(!res[0].is_error, "result={:?}", res[0]);
+        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        assert_eq!(
+            body,
+            json!({
+                "ok": true,
+                "verdict": "pass",
+                "score": 95,
+                "error": null,
+            })
+        );
+
+        // Verify the retry turn fed actionable validation feedback back to the worker.
+        let calls = model.requests();
+        assert_eq!(calls.len(), 4);
+        let retry_transcript = format!("{:?}", calls[2].transcript);
+        assert!(
+            retry_transcript.contains("Schema validation failed (retry 1/2)"),
+            "{retry_transcript}"
+        );
+        assert!(
+            retry_transcript.contains("not valid JSON"),
+            "{retry_transcript}"
+        );
+        model.assert_exhausted();
+    });
+}
+
+#[test]
+fn recursive_worker_exhausting_schema_retries_fails_cleanly_without_leaking_prose()
+ {
+    block_on(async {
+        let parent_script = r#"
+local res = tools.infer({
+    task = "Return an integer count",
+    context = { items = { "a", "b" } },
+    depth = 1,
+    schema = {
+        type = "object",
+        properties = {
+            count = { type = "integer" },
+        },
+        required = { "count" },
+        additionalProperties = false,
+    },
+})
+return {
+    ok = res.ok,
+    value = res.value,
+    value_is_null = res.value == json.null,
+    error = res.error,
+}
+"#;
+        let model = ScriptedModel::new()
+            .turn(outer_call(parent_script))
+            // Initial attempt: prose
+            .turn(|t| t.text("SECRET_UNVALIDATED_PROSE_1"))
+            // Retry 1/2: JSON with wrong type
+            .turn(|t| t.text(r#"{"count":"two"}"#))
+            // Retry 2/2: still invalid JSON (missing required field)
+            .turn(|t| t.text(r#"{"wrong":2}"#))
+            .turn(|t| t.text("done"));
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let agent = Agent::new(model.clone()).plugin(Codemode::new(None));
+        let outcome = agent.run("go", &store).await.unwrap();
+        let res = results(&store, &outcome.run.0).await;
+        assert!(!res[0].is_error, "result={:?}", res[0]);
+        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        assert_eq!(body["ok"], false, "{body}");
+        assert!(body["value"].is_null(), "{body}");
+        assert_eq!(body["value_is_null"], true, "{body}");
+        let err = body["error"].as_str().expect("structured error string");
+        assert!(
+            err.contains("validation failed after 2 retries"),
+            "unexpected error: {err}"
+        );
+        assert!(
+            !err.contains("SECRET_UNVALIDATED_PROSE_1"),
+            "error must not leak unvalidated prose: {err}"
+        );
+
+        // Verify both retry feedback turns happened and contained schema-specific feedback.
+        let calls = model.requests();
+        assert_eq!(calls.len(), 5);
+        let retry2_transcript = format!("{:?}", calls[3].transcript);
+        assert!(
+            retry2_transcript.contains("Schema validation failed (retry 2/2)"),
+            "{retry2_transcript}"
+        );
+        assert!(retry2_transcript.contains("count"), "{retry2_transcript}");
+        model.assert_exhausted();
+    });
+}

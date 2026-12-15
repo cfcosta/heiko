@@ -80,6 +80,17 @@ use crate::{
 /// Maximum turns a recursive (`depth > 0`) codemode loop may take.
 pub const MAX_RECURSIVE_TURNS: usize = 12;
 
+/// Maximum schema-validation retry turns fed back to a recursive (`depth > 0`)
+/// worker within [`MAX_RECURSIVE_TURNS`] when the caller supplied a `schema`.
+pub const MAX_RECURSIVE_SCHEMA_RETRIES: usize = 2;
+
+/// Maximum byte length for formatted JSON Schema validation errors sent back to
+/// a recursive worker during a retry turn.
+const MAX_SCHEMA_FEEDBACK_ERROR_BYTES: usize = 1024;
+
+/// Maximum number of individual JSON Schema errors listed in one retry turn.
+const MAX_SCHEMA_FEEDBACK_ERRORS: usize = 5;
+
 /// Maximum output tokens rendered per nested recursive codemode script.
 const RECURSIVE_SCRIPT_OUTPUT_TOKENS: u64 = 4000;
 
@@ -594,6 +605,7 @@ impl InferEngine {
             child_max_depth,
             has_artifacts,
             has_repo_tree,
+            request.schema.is_some(),
         );
         let settings = Settings {
             model,
@@ -641,12 +653,13 @@ impl InferEngine {
 
         let mut final_raw_output: Option<String> = None;
         let mut final_artifact: Option<FinalArtifact> = None;
+        let mut schema_retries: usize = 0;
         let mut turn_result: Result<Value, String> = Err(
             "recursive inference reached maximum turns without a final answer"
                 .into(),
         );
 
-        for _turn in 0..MAX_RECURSIVE_TURNS {
+        for turn in 0..MAX_RECURSIVE_TURNS {
             let response = tokio::select! {
                 biased;
                 _ = child_cancel.cancelled() => Err("inference cancelled".to_owned()),
@@ -718,8 +731,9 @@ impl InferEngine {
             }
 
             let text = answer.text();
+            let stop_reason = answer.stop_reason;
             final_raw_output = Some(text.clone());
-            turn_result = match answer.stop_reason {
+            let decoded = match stop_reason {
                 StopReason::Stop => request.decode_answer(&text),
                 StopReason::Length => {
                     Err("inference output was truncated".into())
@@ -730,20 +744,77 @@ impl InferEngine {
                 }
                 StopReason::Error | StopReason::Aborted => {
                     Err(answer.error_message.clone().unwrap_or_else(|| {
-                        format!("inference stopped: {:?}", answer.stop_reason)
+                        format!("inference stopped: {stop_reason:?}")
                     }))
                 }
             };
             transcript.push(Message::Assistant(answer));
-            if let Some(dir) = &self.workspace_dir {
-                let _ = heiko_agent::context_mirror::write_crew_mirror(
-                    dir,
-                    &trace_id,
-                    &transcript,
-                )
-                .await;
+
+            match decoded {
+                Ok(value) => {
+                    turn_result = Ok(value);
+                    if let Some(dir) = &self.workspace_dir {
+                        let _ = heiko_agent::context_mirror::write_crew_mirror(
+                            dir,
+                            &trace_id,
+                            &transcript,
+                        )
+                        .await;
+                    }
+                    break;
+                }
+                Err(decode_error)
+                    if request.schema.is_some()
+                        && stop_reason == StopReason::Stop
+                        && schema_retries < MAX_RECURSIVE_SCHEMA_RETRIES
+                        && turn + 1 < MAX_RECURSIVE_TURNS =>
+                {
+                    schema_retries += 1;
+                    let feedback = format_schema_validation_feedback(
+                        &request,
+                        &text,
+                        &decode_error,
+                        schema_retries,
+                    );
+                    updates.send(ToolOutput::text(format!(
+                        "recursive schema validation retry {schema_retries}/{MAX_RECURSIVE_SCHEMA_RETRIES}: {decode_error}"
+                    )));
+                    transcript.push(Message::User(UserMessage {
+                        content: UserContent::Text(feedback),
+                        timestamp: plugin.now(),
+                    }));
+                    if let Some(dir) = &self.workspace_dir {
+                        let _ = heiko_agent::context_mirror::write_crew_mirror(
+                            dir,
+                            &trace_id,
+                            &transcript,
+                        )
+                        .await;
+                    }
+                    continue;
+                }
+                Err(decode_error) => {
+                    turn_result = if request.schema.is_some()
+                        && stop_reason == StopReason::Stop
+                        && schema_retries > 0
+                    {
+                        Err(format!(
+                            "recursive structured output validation failed after {schema_retries} retries: {decode_error}"
+                        ))
+                    } else {
+                        Err(decode_error)
+                    };
+                    if let Some(dir) = &self.workspace_dir {
+                        let _ = heiko_agent::context_mirror::write_crew_mirror(
+                            dir,
+                            &trace_id,
+                            &transcript,
+                        )
+                        .await;
+                    }
+                    break;
+                }
             }
-            break;
         }
 
         // Cancel any lingering child work when the recursive loop ends.
@@ -1024,48 +1095,183 @@ fn finalize_attempts(
 /// larger contexts are replaced with constant-size metadata + bounded previews
 /// so the child's root window is never blown up (RLM Choice #1). The full value
 /// is always preloaded in `load("context")`.
+///
+/// When `request.schema` is set, the required JSON Schema is always included in
+/// the Turn-1 prompt (even for large contexts or when native `text_format` is
+/// also bound) so recursive workers know the exact output contract before
+/// running `codemode` turns.
 pub(crate) fn recursive_input_text(request: &InferRequest) -> String {
     let serialized = serde_json::to_string(&request.context)
         .unwrap_or_else(|_| "null".to_owned());
-    if serialized.len() <= RECURSIVE_INLINE_CONTEXT_BYTES {
-        return request.input_text();
-    }
-    let kind = match &request.context {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
-    };
-    let shape_hint = match &request.context {
-        Value::Array(items) => format!(", items={}", items.len()),
-        Value::Object(map) => format!(", keys={}", map.len()),
-        Value::String(text) => {
-            format!(", lines={}", heiko_agent::symbolic_io::line_count(text))
+    let mut prompt = if serialized.len() <= RECURSIVE_INLINE_CONTEXT_BYTES {
+        let mut base = request.input_text();
+        if let Some(schema) = &request.schema
+            && request.text_format().is_some()
+        {
+            let schema =
+                serde_json::to_string(schema).expect("Value serializes");
+            base.push_str(&format!(
+                "\n\nReturn only raw JSON that satisfies this schema:\n{schema}"
+            ));
         }
-        _ => String::new(),
+        return base;
+    } else {
+        let kind = match &request.context {
+            Value::Null => "null",
+            Value::Bool(_) => "boolean",
+            Value::Number(_) => "number",
+            Value::String(_) => "string",
+            Value::Array(_) => "array",
+            Value::Object(_) => "object",
+        };
+        let shape_hint = match &request.context {
+            Value::Array(items) => format!(", items={}", items.len()),
+            Value::Object(map) => format!(", keys={}", map.len()),
+            Value::String(text) => {
+                format!(
+                    ", lines={}",
+                    heiko_agent::symbolic_io::line_count(text)
+                )
+            }
+            _ => String::new(),
+        };
+        let preview_source = match &request.context {
+            Value::String(text) => text.as_str(),
+            _ => serialized.as_str(),
+        };
+        let head = heiko_agent::symbolic_io::preview_head(
+            preview_source,
+            heiko_agent::symbolic_io::DEFAULT_PREVIEW_BYTES,
+        );
+        let tail = heiko_agent::symbolic_io::preview_tail(
+            preview_source,
+            heiko_agent::symbolic_io::DEFAULT_PREVIEW_BYTES,
+        );
+        format!(
+            "Context metadata: kind={kind}, size_bytes={}{shape_hint}\n\
+             The full context is preloaded in codemode via `load(\"context\")` (not inlined here).\n\n\
+             --- head preview ---\n{head}\n\
+             --- tail preview ---\n{tail}\n\n\
+             Task:\n{}",
+            serialized.len(),
+            request.task,
+        )
     };
-    let preview_source = match &request.context {
-        Value::String(text) => text.as_str(),
-        _ => serialized.as_str(),
+    if let Some(schema) = &request.schema {
+        let schema = serde_json::to_string(schema).expect("Value serializes");
+        prompt.push_str(&format!(
+            "\n\nReturn only raw JSON that satisfies this schema:\n{schema}"
+        ));
+    }
+    prompt
+}
+
+fn format_schema_error_path(error: &jsonschema::ValidationError<'_>) -> String {
+    let instance_path = error.instance_path().as_str();
+    let base_path = instance_path.trim_start_matches('/').replace('/', ".");
+    if let jsonschema::error::ValidationErrorKind::Required { property } =
+        error.kind()
+        && let Some(name) = property.as_str()
+    {
+        return if base_path.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{base_path}.{name}")
+        };
+    }
+    if base_path.is_empty() {
+        "root".to_owned()
+    } else {
+        base_path
+    }
+}
+
+fn truncate_utf8(text: &str, max_bytes: usize) -> &str {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// Builds a concise, actionable validation-retry message fed back into a
+/// recursive worker's private transcript when its final answer fails JSON
+/// parsing or schema validation.
+pub(crate) fn format_schema_validation_feedback(
+    request: &InferRequest,
+    raw_answer: &str,
+    decode_error: &str,
+    retry_number: usize,
+) -> String {
+    let Some(schema) = &request.schema else {
+        return format!(
+            "Your final response failed validation (retry {retry_number}/{MAX_RECURSIVE_SCHEMA_RETRIES}): {decode_error}."
+        );
     };
-    let head = heiko_agent::symbolic_io::preview_head(
-        preview_source,
-        heiko_agent::symbolic_io::DEFAULT_PREVIEW_BYTES,
-    );
-    let tail = heiko_agent::symbolic_io::preview_tail(
-        preview_source,
-        heiko_agent::symbolic_io::DEFAULT_PREVIEW_BYTES,
-    );
+    let parsed = match crate::json::decode(raw_answer.as_bytes()) {
+        Ok(value) => value,
+        Err(parse_err) => {
+            return format!(
+                "Schema validation failed (retry {retry_number}/{MAX_RECURSIVE_SCHEMA_RETRIES}): \
+                 your final response was not valid JSON ({parse_err}).\n\
+                 Return ONLY a single raw JSON value matching the required schema — \
+                 no surrounding prose, no explanations, and no markdown code fences."
+            );
+        }
+    };
+    let candidate = if request.text_format().is_some() {
+        heiko_agent::schema::inline_refs(schema)
+            .map(|inlined| {
+                heiko_agent::schema::strip_nulls_for_optional(&inlined, &parsed)
+            })
+            .unwrap_or(parsed)
+    } else {
+        parsed
+    };
+    let details = match jsonschema::validator_for(schema) {
+        Ok(validator) => {
+            let mut lines = Vec::new();
+            let mut total_bytes = 0usize;
+            for error in validator
+                .iter_errors(&candidate)
+                .take(MAX_SCHEMA_FEEDBACK_ERRORS)
+            {
+                let line = format!(
+                    "- {}: {}",
+                    format_schema_error_path(&error),
+                    error
+                );
+                let remaining =
+                    MAX_SCHEMA_FEEDBACK_ERROR_BYTES.saturating_sub(total_bytes);
+                if remaining == 0 {
+                    break;
+                }
+                if line.len() > remaining {
+                    lines.push(format!(
+                        "{}...",
+                        truncate_utf8(&line, remaining.saturating_sub(3))
+                    ));
+                    break;
+                }
+                total_bytes += line.len() + 1;
+                lines.push(line);
+            }
+            if lines.is_empty() {
+                format!("- {decode_error}")
+            } else {
+                lines.join("\n")
+            }
+        }
+        Err(_) => format!("- {decode_error}"),
+    };
     format!(
-        "Context metadata: kind={kind}, size_bytes={}{shape_hint}\n\
-         The full context is preloaded in codemode via `load(\"context\")` (not inlined here).\n\n\
-         --- head preview ---\n{head}\n\
-         --- tail preview ---\n{tail}\n\n\
-         Task:\n{}",
-        serialized.len(),
-        request.task,
+        "Schema validation failed (retry {retry_number}/{MAX_RECURSIVE_SCHEMA_RETRIES}): \
+         your JSON did not satisfy the required schema:\n{details}\n\n\
+         Return ONLY a corrected raw JSON value matching the required schema — \
+         no surrounding prose, no explanations, and no markdown code fences."
     )
 }
 
@@ -1120,18 +1326,31 @@ fn recursive_instructions(
     child_max_depth: u8,
     has_artifacts: bool,
     has_repo_tree: bool,
+    has_schema: bool,
 ) -> String {
     let artifacts_note = if has_artifacts {
         ", `artifacts.read_range`, `artifacts.search`, `artifacts.write`, and `final_artifact`"
     } else {
         ""
     };
-    let finish_note = if has_artifacts {
-        " If the answer is large, write it with `artifacts.write`, pass its \
-         handle to `final_artifact`, and finish with one line about it: the \
-         caller receives the handle."
+    let finish_note = if has_schema {
+        if has_artifacts {
+            "When finished (when not calling `codemode`), return ONLY a single \
+             raw JSON value that strictly conforms to the required JSON Schema — \
+             no surrounding prose, no explanations, and no markdown code fences. \
+             If you also designate a large output with `final_artifact`, your \
+             final response must still be valid raw JSON matching the schema."
+        } else {
+            "When finished (when not calling `codemode`), return ONLY a single \
+             raw JSON value that strictly conforms to the required JSON Schema — \
+             no surrounding prose, no explanations, and no markdown code fences."
+        }
+    } else if has_artifacts {
+        "When finished, return only the final answer. If the answer is large, \
+         write it with `artifacts.write`, pass its handle to `final_artifact`, \
+         and finish with one line about it: the caller receives the handle."
     } else {
-        ""
+        "When finished, return only the final answer."
     };
     let repo_note = if has_repo_tree {
         ", plus read-only `tools.repo_list` and `tools.repo_read` (pass `rev` for any change/commit ID, or omit for `@`)"
@@ -1167,7 +1386,7 @@ fn recursive_instructions(
             unexpected, inspect and reconsider before finishing. Observe your `codemode` \
             output in one turn before returning the final answer in the next.\n\
          \n\
-         When finished, return only the final answer.{finish_note}"
+         {finish_note}"
     )
 }
 
@@ -1771,5 +1990,112 @@ impl AgentTool for InferTool {
                     .await
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_schema() -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "verdict": { "type": "string", "enum": ["pass", "fail"] },
+                "score": { "type": "integer" }
+            },
+            "required": ["verdict", "score"],
+            "additionalProperties": false
+        })
+    }
+
+    #[test]
+    fn recursive_input_text_includes_schema_for_small_and_large_contexts() {
+        let small = InferRequest::parse(json!({
+            "task": "judge",
+            "context": { "a": 1 },
+            "schema": sample_schema(),
+        }))
+        .unwrap();
+        assert!(small.text_format().is_some());
+        let small_prompt = recursive_input_text(&small);
+        assert!(
+            small_prompt
+                .contains("Return only raw JSON that satisfies this schema:"),
+            "{small_prompt}"
+        );
+        assert!(small_prompt.contains("\"verdict\""), "{small_prompt}");
+
+        let large = InferRequest::parse(json!({
+            "task": "judge large",
+            "context": "x".repeat(RECURSIVE_INLINE_CONTEXT_BYTES + 256),
+            "schema": sample_schema(),
+        }))
+        .unwrap();
+        let large_prompt = recursive_input_text(&large);
+        assert!(
+            large_prompt.contains("Context metadata: kind=string"),
+            "{large_prompt}"
+        );
+        assert!(
+            large_prompt
+                .contains("Return only raw JSON that satisfies this schema:"),
+            "{large_prompt}"
+        );
+        assert!(large_prompt.contains("\"verdict\""), "{large_prompt}");
+
+        let without_schema = InferRequest::parse(json!({
+            "task": "plain",
+            "context": { "a": 1 },
+        }))
+        .unwrap();
+        let plain_prompt = recursive_input_text(&without_schema);
+        assert!(!plain_prompt.contains("schema"), "{plain_prompt}");
+    }
+
+    #[test]
+    fn recursive_instructions_tailor_finish_clause_when_schema_is_present() {
+        let with_schema = recursive_instructions(1, 0, false, false, true);
+        assert!(with_schema.contains("raw JSON value"), "{with_schema}");
+        assert!(with_schema.contains("JSON Schema"), "{with_schema}");
+
+        let without_schema = recursive_instructions(1, 0, false, false, false);
+        assert!(
+            without_schema
+                .ends_with("When finished, return only the final answer."),
+            "{without_schema}"
+        );
+    }
+
+    #[test]
+    fn schema_validation_feedback_reports_non_json_and_field_errors() {
+        let req = InferRequest::parse(json!({
+            "task": "judge",
+            "context": null,
+            "schema": sample_schema(),
+        }))
+        .unwrap();
+
+        let prose_feedback = format_schema_validation_feedback(
+            &req,
+            "Here is my answer: pass with score 10",
+            "answer is not valid JSON",
+            1,
+        );
+        assert!(
+            prose_feedback.contains("not valid JSON"),
+            "{prose_feedback}"
+        );
+        assert!(prose_feedback.contains("retry 1/"), "{prose_feedback}");
+
+        let schema_feedback = format_schema_validation_feedback(
+            &req,
+            r#"{"verdict":"maybe"}"#,
+            "answer does not match schema (required)",
+            2,
+        );
+        assert!(schema_feedback.contains("retry 2/"), "{schema_feedback}");
+        assert!(schema_feedback.contains("score"), "{schema_feedback}");
+        assert!(schema_feedback.contains("verdict"), "{schema_feedback}");
     }
 }

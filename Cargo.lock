@@ -3375,6 +3375,7 @@ dependencies = [
  "heiko-testing",
  "heiko-ui-data",
  "heiko-ui-plugin",
+ "jsonschema",
  "mlua",
  "serde",
  "serde_json",
