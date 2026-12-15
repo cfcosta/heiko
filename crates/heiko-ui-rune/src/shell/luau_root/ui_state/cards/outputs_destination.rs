@@ -8,15 +8,20 @@ use heiko_ui_state::workspace::headless::HeadlessWorkspace;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::outputs_read::{
-    OutputRow,
-    SavedStatus,
-    SortOrder,
-    collect_active_outputs,
-    is_outputs_route,
-    route_project_param,
-    safe_saved_label,
-    sort_rows,
+use super::{
+    bool_field,
+    non_empty_str,
+    outputs_read::{
+        OutputRow,
+        PLUGIN,
+        SavedStatus,
+        SortOrder,
+        collect_active_outputs,
+        outputs_route_context,
+        safe_saved_label,
+        sort_rows,
+    },
+    trim_non_empty,
 };
 use crate::{
     RuneShellState,
@@ -32,14 +37,13 @@ use crate::{
 };
 
 const MAX_ROWS: usize = 128;
+const UI_NAMESPACE: &str = "heiko-outputs-destination";
+const TRACKER_KEY: &str = "tracker";
 
-/// Formats the explicit host destination label shown on desktop and phone.
 fn destination_label(host_label: &str) -> String {
-    let trimmed = host_label.trim();
-    if trimmed.is_empty() {
-        "~/Downloads on this computer".to_owned()
-    } else {
-        format!("~/Downloads on {trimmed}")
+    match trim_non_empty(host_label) {
+        None => "~/Downloads on this computer".to_owned(),
+        Some(trimmed) => format!("~/Downloads on {trimmed}"),
     }
 }
 
@@ -82,7 +86,7 @@ pub(crate) struct SaveRowState {
     pub(crate) can_save: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct PendingSaveConfirm {
     pub(crate) operation_id: String,
     pub(crate) host_id: String,
@@ -107,25 +111,30 @@ pub(crate) struct View {
     pub(crate) pending_confirm: Option<PendingSaveConfirm>,
 }
 
-const PLUGIN: &str = "heiko-outputs";
-const UI_NAMESPACE: &str = "heiko-outputs-destination";
-const TRACKER_KEY: &str = "tracker";
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct SaveTarget {
-    operation_id: String,
-    project: String,
-    host_id: String,
-    host_label: String,
-    row_key: String,
-    run: String,
-    path: String,
-    version: u32,
-    destination_label: String,
+pub(crate) struct SaveTarget {
+    pub(crate) project: String,
+    #[serde(flatten)]
+    pub(crate) confirm: PendingSaveConfirm,
+}
+
+impl SaveTarget {
+    pub(crate) fn matches_row(
+        &self,
+        project: &str,
+        host_id: &str,
+        row_key: &str,
+        version: u32,
+    ) -> bool {
+        self.project == project
+            && self.confirm.host_id == host_id
+            && self.confirm.row_key == row_key
+            && self.confirm.version == version
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct StoredOutcome {
+pub(crate) struct StoredOutcome {
     project: String,
     host_id: String,
     row_key: String,
@@ -134,13 +143,13 @@ struct StoredOutcome {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct Tracker {
+pub(crate) struct Tracker {
     #[serde(default)]
-    pending_confirm: Option<SaveTarget>,
+    pub(crate) pending_confirm: Option<SaveTarget>,
     #[serde(default)]
-    in_flight: BTreeMap<String, SaveTarget>,
+    pub(crate) in_flight: BTreeMap<String, SaveTarget>,
     #[serde(default)]
-    outcomes: BTreeMap<String, StoredOutcome>,
+    pub(crate) outcomes: BTreeMap<String, StoredOutcome>,
 }
 
 fn outcome_key(
@@ -152,11 +161,11 @@ fn outcome_key(
     format!("{project}\0{host_id}\0{row_key}\0{version}")
 }
 
-fn read_tracker(state: &RuneShellState) -> Tracker {
+pub(crate) fn read_tracker(state: &RuneShellState) -> Tracker {
     local_ui_get_or_default(state, UI_NAMESPACE, TRACKER_KEY)
 }
 
-fn write_tracker(state: &mut RuneShellState, tracker: &Tracker) {
+pub(crate) fn write_tracker(state: &mut RuneShellState, tracker: &Tracker) {
     local_ui_set(state, UI_NAMESPACE, TRACKER_KEY, tracker);
 }
 
@@ -165,43 +174,28 @@ fn resolve_host_identity(
     workspace: &HeadlessWorkspace,
     plugin_meta: Option<&Value>,
 ) -> (String, String) {
-    let meta_host_id = plugin_meta
-        .and_then(|json| json["host_id"].as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let meta_host_label = plugin_meta
-        .and_then(|json| {
-            json["host_label"]
-                .as_str()
-                .or_else(|| json["host"].as_str())
-        })
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let paired_computer_name = workspace
+    let meta_host_id = plugin_meta.and_then(|j| non_empty_str(j, "host_id"));
+    let meta_host_label = plugin_meta.and_then(|j| {
+        non_empty_str(j, "host_label").or_else(|| non_empty_str(j, "host"))
+    });
+    let paired_name = workspace
         .pairing
         .computer
         .as_ref()
-        .map(|c| c.name.trim())
-        .filter(|s| !s.is_empty());
+        .and_then(|c| trim_non_empty(&c.name));
 
     if let Some(scope) = state.client_scope.as_ref() {
-        let host_id = scope.host.to_string();
-        let label_raw = paired_computer_name
+        let label = paired_name
             .or(meta_host_label)
-            .or_else(|| {
-                let p = scope.pairing.trim();
-                (!p.is_empty()).then_some(p)
-            })
+            .or_else(|| trim_non_empty(&scope.pairing))
             .unwrap_or("paired computer");
-        (host_id, display(label_raw, 80))
+        (scope.host.to_string(), display(label, 80))
     } else {
         let host_id = meta_host_id
             .map(str::to_owned)
             .unwrap_or_else(|| workspace.replica().to_string());
-        let label_raw = paired_computer_name
-            .or(meta_host_label)
-            .unwrap_or("this computer");
-        (host_id, display(label_raw, 80))
+        let label = paired_name.or(meta_host_label).unwrap_or("this computer");
+        (host_id, display(label, 80))
     }
 }
 
@@ -238,13 +232,6 @@ pub(crate) struct OutputsDestination {
     pub(crate) view: View,
 }
 
-/// Correlates `HostUpdate::PluginActionFinished` for `heiko-outputs` against
-/// the exact in-flight `(operation_id, project, host_id, row_key, version)`.
-///
-/// A stale result for an earlier version (`v1`) arriving when a newer version
-/// (`v2`) is visible is dropped and never marks `v2` saved, failed, or needing
-/// review. Uncertain/ambiguous host failures map to [`SaveRowStatus::NeedsReview`]
-/// rather than false success or automatic retry.
 pub(crate) fn finish_save(
     state: &mut RuneShellState,
     plugin: &str,
@@ -258,28 +245,22 @@ pub(crate) fn finish_save(
     let Some(in_flight) = tracker.in_flight.remove(request) else {
         return false;
     };
+    let c = &in_flight.confirm;
 
-    // Verify the currently visible row on the same host still has the exact
-    // version that was saved. If the row advanced (e.g. v1 -> v2) or the host
-    // changed, drop the stale completion without mutating the newer row.
     let version_still_current = state.with_workspace(|workspace| {
-        let project_row = workspace
+        let plugin_meta = workspace
             .synced
             .catalog
             .listed_projects()
-            .find(|row| row.id.as_str() == in_flight.project);
-        let plugin_meta = project_row
+            .find(|row| row.id.as_str() == in_flight.project)
             .and_then(|row| row.plugins.get(PLUGIN))
             .map(|v| v.json());
         let (live_host_id, _) =
             resolve_host_identity(state, workspace, plugin_meta);
-        if live_host_id != in_flight.host_id {
-            return false;
-        }
-        let rows = collect_active_rows(workspace, plugin_meta);
-        rows.iter().any(|row| {
-            row.key == in_flight.row_key && row.version == in_flight.version
-        })
+        live_host_id == c.host_id
+            && collect_active_rows(workspace, plugin_meta)
+                .iter()
+                .any(|row| row.key == c.row_key && row.version == c.version)
     });
 
     if !version_still_current {
@@ -287,19 +268,16 @@ pub(crate) fn finish_save(
         return true;
     }
 
-    let status = match error.map(str::trim).filter(|s| !s.is_empty()) {
-        None => {
-            let label = safe_saved_label(&in_flight.path)
-                .unwrap_or_else(|| "~/Downloads/output".to_owned());
-            SaveRowStatus::Saved {
-                label,
-                host_label: in_flight.host_label.clone(),
-                version: in_flight.version,
-            }
-        }
+    let status = match error.and_then(trim_non_empty) {
+        None => SaveRowStatus::Saved {
+            label: safe_saved_label(&c.path)
+                .unwrap_or_else(|| "~/Downloads/output".to_owned()),
+            host_label: c.host_label.clone(),
+            version: c.version,
+        },
         Some(message) if is_uncertain_outcome(message) => {
             SaveRowStatus::NeedsReview {
-                operation_id: in_flight.operation_id.clone(),
+                operation_id: c.operation_id.clone(),
                 message: display(message, 240),
             }
         }
@@ -308,19 +286,15 @@ pub(crate) fn finish_save(
         },
     };
 
-    let key = outcome_key(
-        &in_flight.project,
-        &in_flight.host_id,
-        &in_flight.row_key,
-        in_flight.version,
-    );
+    let key =
+        outcome_key(&in_flight.project, &c.host_id, &c.row_key, c.version);
     tracker.outcomes.insert(
         key,
         StoredOutcome {
             project: in_flight.project,
-            host_id: in_flight.host_id,
-            row_key: in_flight.row_key,
-            version: in_flight.version,
+            host_id: in_flight.confirm.host_id,
+            row_key: in_flight.confirm.row_key,
+            version: in_flight.confirm.version,
             status,
         },
     );
@@ -331,9 +305,7 @@ pub(crate) fn finish_save(
 impl OutputsDestination {
     pub(crate) fn capture(state: &RuneShellState) -> Option<Self> {
         let tracker = read_tracker(state);
-        state.with_workspace(|workspace| {
-            Self::capture_from(state, workspace, &tracker)
-        })
+        state.with_workspace(|ws| Self::capture_from(state, ws, &tracker))
     }
 
     fn capture_from(
@@ -341,136 +313,99 @@ impl OutputsDestination {
         workspace: &HeadlessWorkspace,
         tracker: &Tracker,
     ) -> Option<Self> {
-        let route = workspace.route();
-        if !is_outputs_route(route) {
-            return None;
-        }
-
-        let active = workspace.active_project_id();
-        let active_str = active.as_ref().map(|id| id.as_str());
-        let requested_project = route_project_param(route).or(active_str);
-        let project = requested_project.unwrap_or_default().to_owned();
-
-        let project_row = requested_project.and_then(|proj| {
-            workspace
-                .synced
-                .catalog
-                .listed_projects()
-                .find(|row| row.id.as_str() == proj)
-        });
-        let plugin_meta = project_row
-            .and_then(|row| row.plugins.get(PLUGIN))
-            .map(|v| v.json());
-
+        let ctx = outputs_route_context(workspace)?;
         let (host_id, host_label) =
-            resolve_host_identity(state, workspace, plugin_meta);
+            resolve_host_identity(state, workspace, ctx.plugin_meta);
         let dest_label = destination_label(&host_label);
 
-        let remote_conn = state.remote_connection();
         let scope_denied = plugin_scope_denied(state, workspace, PLUGIN);
-        let file_grant_revoked = plugin_meta.is_some_and(|json| {
-            json["file_grant"].as_bool() == Some(false)
-                || json["downloads_grant"].as_bool() == Some(false)
-                || json["save_denied"].as_bool() == Some(true)
+        let grant_revoked = ctx.plugin_meta.is_some_and(|j| {
+            j["file_grant"].as_bool() == Some(false)
+                || j["downloads_grant"].as_bool() == Some(false)
+                || bool_field(j, "save_denied")
         });
-        let project_denied = requested_project.is_none()
-            || active_str != requested_project
-            || project_row.is_none();
-        let plugin_offline = plugin_meta.is_some_and(|json| {
-            json["offline"].as_bool() == Some(true)
-                || json["stale"].as_bool() == Some(true)
+        let plugin_offline = ctx.plugin_meta.is_some_and(|j| {
+            bool_field(j, "offline") || bool_field(j, "stale")
         });
 
-        let connection = if scope_denied || project_denied || file_grant_revoked
-        {
-            Connection::Denied
-        } else if remote_conn == Some(false) || plugin_offline {
-            Connection::Offline
-        } else {
-            Connection::Connected
-        };
-
-        let raw_rows = if project_denied || scope_denied {
-            Vec::new()
-        } else {
-            collect_active_rows(workspace, plugin_meta)
-        };
-
-        let mut rows = Vec::with_capacity(raw_rows.len());
-        for raw in raw_rows {
-            let in_flight = tracker.in_flight.values().find(|entry| {
-                entry.project == project
-                    && entry.host_id == host_id
-                    && entry.row_key == raw.key
-                    && entry.version == raw.version
-            });
-            let local_outcome = tracker
-                .outcomes
-                .get(&outcome_key(&project, &host_id, &raw.key, raw.version))
-                .map(|entry| entry.status.clone());
-
-            let status = if let Some(entry) = in_flight {
-                SaveRowStatus::Saving {
-                    operation_id: entry.operation_id.clone(),
-                }
-            } else if let Some(outcome) = local_outcome {
-                outcome
-            } else if let SavedStatus::Saved { label } = raw.saved {
-                SaveRowStatus::Saved {
-                    label,
-                    host_label: host_label.clone(),
-                    version: raw.version,
-                }
+        let connection =
+            if scope_denied || !ctx.project_allowed || grant_revoked {
+                Connection::Denied
+            } else if state.remote_connection() == Some(false) || plugin_offline
+            {
+                Connection::Offline
             } else {
-                SaveRowStatus::Idle
+                Connection::Connected
             };
 
-            let can_save = connection == Connection::Connected
-                && !matches!(status, SaveRowStatus::Saving { .. });
-
-            rows.push(SaveRowState {
-                key: raw.key,
-                run: raw.run,
-                path: raw.path,
-                version: raw.version,
-                status,
-                can_save,
-            });
-        }
-
-        let pending_confirm = if connection == Connection::Connected {
-            match tracker.pending_confirm.as_ref() {
-                Some(stored)
-                    if stored.project == project
-                        && stored.host_id == host_id
-                        && stored.destination_label == dest_label
-                        && rows.iter().any(|row| {
-                            row.key == stored.row_key
-                                && row.run == stored.run
-                                && row.path == stored.path
-                                && row.version == stored.version
-                                && row.can_save
-                        }) =>
-                {
-                    Some(PendingSaveConfirm {
-                        operation_id: stored.operation_id.clone(),
-                        host_id: stored.host_id.clone(),
-                        host_label: stored.host_label.clone(),
-                        row_key: stored.row_key.clone(),
-                        run: stored.run.clone(),
-                        path: stored.path.clone(),
-                        version: stored.version,
-                        destination_label: stored.destination_label.clone(),
-                    })
-                }
-                _ => None,
-            }
+        let raw_rows = if !ctx.project_allowed || scope_denied {
+            Vec::new()
         } else {
-            None
+            collect_active_rows(workspace, ctx.plugin_meta)
         };
 
+        let rows: Vec<SaveRowState> = raw_rows
+            .into_iter()
+            .map(|raw| {
+                let status = if let Some(entry) =
+                    tracker.in_flight.values().find(|e| {
+                        e.matches_row(
+                            &ctx.project,
+                            &host_id,
+                            &raw.key,
+                            raw.version,
+                        )
+                    }) {
+                    SaveRowStatus::Saving {
+                        operation_id: entry.confirm.operation_id.clone(),
+                    }
+                } else if let Some(outcome) = tracker.outcomes.get(
+                    &outcome_key(&ctx.project, &host_id, &raw.key, raw.version),
+                ) {
+                    outcome.status.clone()
+                } else if let SavedStatus::Saved { label } = raw.saved {
+                    SaveRowStatus::Saved {
+                        label,
+                        host_label: host_label.clone(),
+                        version: raw.version,
+                    }
+                } else {
+                    SaveRowStatus::Idle
+                };
+
+                let can_save = connection == Connection::Connected
+                    && !matches!(status, SaveRowStatus::Saving { .. });
+                SaveRowState {
+                    key: raw.key,
+                    run: raw.run,
+                    path: raw.path,
+                    version: raw.version,
+                    status,
+                    can_save,
+                }
+            })
+            .collect();
+
+        let pending_confirm = (connection == Connection::Connected)
+            .then_some(tracker.pending_confirm.as_ref())
+            .flatten()
+            .filter(|s| {
+                let c = &s.confirm;
+                s.project == ctx.project
+                    && c.host_id == host_id
+                    && c.destination_label == dest_label
+                    && rows.iter().any(|r| {
+                        r.key == c.row_key
+                            && r.run == c.run
+                            && r.path == c.path
+                            && r.version == c.version
+                            && r.can_save
+                    })
+            })
+            .map(|s| s.confirm.clone());
+
         let revision = digest((
-            &project,
+            &ctx.project,
             &host_id,
             &host_label,
             &dest_label,
@@ -481,7 +416,7 @@ impl OutputsDestination {
 
         Some(Self {
             view: View {
-                project,
+                project: ctx.project,
                 revision,
                 host_id,
                 host_label,

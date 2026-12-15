@@ -1,18 +1,16 @@
 //! Direct dispatch handlers for Cards, Tools & Outputs screens:
 //! `tool_output`, `tool_artifacts`, `vcs_cards`, `vcs_landed`,
 //! `codemode_card`, `outputs_read`, and `outputs_destination`.
-//!
-//! Every action validates directly against live [`RuneShellState`] without
-//! `BoundSlice` tickets or `admits()`.
-
-use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::operation::OperationId;
 use heiko_ui_plugin::tree::open_key;
-use heiko_ui_state::{route::Route, workspace::WorkspaceEvent};
+use heiko_ui_state::{
+    route::Route,
+    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+};
 use rune::Tx;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
@@ -22,14 +20,13 @@ use crate::{
             emit_plugin_act,
             emit_plugin_act_with_request,
             local_ui_bool,
-            local_ui_get_or_default,
             local_ui_remove,
-            local_ui_set,
             local_ui_set_raw,
         },
         ui_state::cards::{
             codemode_card::{
                 CodemodeCard,
+                UI_NAMESPACE as CODEMODE_NS,
                 calls_key,
                 code_key,
                 nested_key,
@@ -38,21 +35,32 @@ use crate::{
             outputs_destination::{
                 Connection,
                 OutputsDestination,
+                PendingSaveConfirm,
                 SaveRowStatus,
+                SaveTarget,
+                read_tracker,
+                write_tracker,
             },
             outputs_read::{
                 OutputsRead,
                 OutputsReadState,
+                PLUGIN as OUTPUTS_PLUGIN,
                 Phase as OutputsReadPhase,
             },
             read_outputs_read_state,
             tool_artifacts::{
                 ArtifactKind,
-                OWNER as TOOL_ARTIFACTS_OWNER,
+                OWNER as ARTIFACTS_OWNER,
                 PreviewEncoding,
+                SELECTED_PREFIX as ARTIFACTS_SEL_PREFIX,
                 ToolArtifacts,
+                UI_NAMESPACE as ARTIFACTS_NS,
             },
-            tool_output::ToolOutput,
+            tool_output::{
+                PAGE_PREFIX as TOOL_OUTPUT_PAGE_PREFIX,
+                ToolOutput,
+                UI_NAMESPACE as TOOL_OUTPUT_NS,
+            },
             vcs_cards::{
                 OWNER as VCS_CARDS_OWNER,
                 VcsCardKind,
@@ -62,6 +70,7 @@ use crate::{
             vcs_landed::{
                 LandingState,
                 OWNER as VCS_LANDED_OWNER,
+                UI_NAMESPACE as VCS_LANDED_NS,
                 VcsLanded,
                 landed_diff_fetch_key,
                 landing_selection_key,
@@ -70,16 +79,6 @@ use crate::{
         },
     },
 };
-
-const TOOL_OUTPUT_UI_NAMESPACE: &str = "heiko-tool-output";
-const TOOL_OUTPUT_PAGE_PREFIX: &str = "page:";
-const TOOL_ARTIFACTS_UI_NAMESPACE: &str = "heiko-tool-artifacts";
-const TOOL_ARTIFACTS_SELECTED_PREFIX: &str = "selected:";
-const VCS_LANDED_UI_NAMESPACE: &str = "heiko-vcs-landed";
-const CODEMODE_UI_NAMESPACE: &str = "heiko-codemode-card";
-const OUTPUTS_PLUGIN: &str = "heiko-outputs";
-const OUTPUTS_DEST_UI_NAMESPACE: &str = "heiko-outputs-destination";
-const OUTPUTS_DEST_TRACKER_KEY: &str = "tracker";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -177,62 +176,265 @@ enum CardsDispatchEvent {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct SaveTarget {
-    operation_id: String,
-    project: String,
-    host_id: String,
-    host_label: String,
-    row_key: String,
-    run: String,
-    path: String,
-    version: u32,
-    destination_label: String,
+fn capture_ws<T>(
+    state: &RuneShellState,
+    f: impl FnOnce(&RuneShellState, &HeadlessWorkspace) -> Option<T>,
+) -> Option<T> {
+    state.with_workspace(|ws| f(state, ws))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct StoredOutcome {
-    project: String,
-    host_id: String,
-    row_key: String,
-    version: u32,
-    status: SaveRowStatus,
+fn set_vcs_ui(state: &mut RuneShellState, key: String, next: Option<Value>) {
+    let now = heiko_ui_state::class_a::now_nanos();
+    state.update_workspace(|ws| {
+        ((), vec![ws.set_plugin_ui(VCS_CARDS_OWNER, key, next, now)])
+    });
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct OutputsDestTracker {
-    #[serde(default)]
-    pending_confirm: Option<SaveTarget>,
-    #[serde(default)]
-    in_flight: BTreeMap<String, SaveTarget>,
-    #[serde(default)]
-    outcomes: BTreeMap<String, StoredOutcome>,
+fn toggle_codemode(state: &mut RuneShellState, run_id: &str, key: &str) {
+    let scoped = format!("{run_id}\u{1f}{key}");
+    let next = !local_ui_bool(state, CODEMODE_NS, &scoped);
+    local_ui_set_raw(state, CODEMODE_NS, scoped, Value::Bool(next));
 }
 
-fn read_outputs_dest_tracker(state: &RuneShellState) -> OutputsDestTracker {
-    local_ui_get_or_default(
-        state,
-        OUTPUTS_DEST_UI_NAMESPACE,
-        OUTPUTS_DEST_TRACKER_KEY,
-    )
+fn capture_outputs_read(
+    state: &RuneShellState,
+    revision: &str,
+) -> Option<OutputsRead> {
+    let read_state = read_outputs_read_state(state);
+    let live = capture_ws(state, |st, ws| {
+        OutputsRead::capture(st, ws, Some(&read_state))
+    })?;
+    let ready = matches!(
+        live.view.phase,
+        OutputsReadPhase::Ready | OutputsReadPhase::Cached
+    );
+    (ready && !live.view.project.is_empty() && live.view.revision == revision)
+        .then_some(live)
 }
 
-fn write_outputs_dest_tracker(
+fn save_outputs_read(
     state: &mut RuneShellState,
-    tracker: &OutputsDestTracker,
+    live: OutputsRead,
+    selected_key: Option<String>,
+    page: u32,
 ) {
-    local_ui_set(
+    write_outputs_read_state(
         state,
-        OUTPUTS_DEST_UI_NAMESPACE,
-        OUTPUTS_DEST_TRACKER_KEY,
-        tracker,
+        &OutputsReadState {
+            project: Some(live.view.project),
+            selected_key,
+            page,
+            sort: live.view.sort,
+        },
     );
 }
 
-fn toggle_codemode_open(state: &mut RuneShellState, run_id: &str, key: &str) {
-    let scoped = format!("{run_id}\u{1f}{key}");
-    let next = !local_ui_bool(state, CODEMODE_UI_NAMESPACE, &scoped);
-    local_ui_set_raw(state, CODEMODE_UI_NAMESPACE, scoped, Value::Bool(next));
+fn toggle_vcs_landed_file(
+    state: &mut RuneShellState,
+    repo_id: &str,
+    landing_id: &str,
+    path: &str,
+) {
+    if repo_id.is_empty() || landing_id.is_empty() || path.is_empty() {
+        return;
+    }
+    let Some(live) = capture_ws(state, VcsLanded::capture) else {
+        return;
+    };
+    let Some(summary) = live.view.landings.iter().find(|e| {
+        e.repo_id == repo_id
+            && e.landing_id == landing_id
+            && e.state == LandingState::Ready
+    }) else {
+        return;
+    };
+    let Some(file) = summary.files.iter().find(|f| f.path == path) else {
+        return;
+    };
+    let next_expanded = !file.expanded;
+    if next_expanded {
+        local_ui_set_raw(
+            state,
+            VCS_LANDED_NS,
+            file.file_key.clone(),
+            Value::Bool(true),
+        );
+    } else {
+        local_ui_remove(state, VCS_LANDED_NS, &file.file_key);
+    }
+    if next_expanded
+        && !file.binary
+        && !live.is_diff_loaded(
+            &summary.repo_id,
+            &summary.landing_id,
+            &file.path,
+        )
+    {
+        let fetch_key = landed_diff_fetch_key(
+            &summary.repo_id,
+            &summary.landing_id,
+            &summary.landing_revision,
+            &file.path,
+        );
+        let should_fetch =
+            state.fetched_trees.lock().ok().is_some_and(|mut cache| {
+                use std::collections::hash_map::Entry;
+                match cache
+                    .entry((VCS_LANDED_OWNER.to_owned(), fetch_key.clone()))
+                {
+                    Entry::Vacant(slot) => {
+                        slot.insert(None);
+                        true
+                    }
+                    Entry::Occupied(_) => false,
+                }
+            });
+        if should_fetch {
+            state
+                .pending_workspace_events
+                .push(WorkspaceEvent::PluginFetch {
+                    plugin: VCS_LANDED_OWNER.to_owned(),
+                    key: fetch_key,
+                    action: json!({
+                        "act": "landed_diff",
+                        "repo_id": summary.repo_id,
+                        "landing_id": summary.landing_id,
+                        "landing_revision": summary.landing_revision,
+                        "path": file.path,
+                    }),
+                });
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stage_outputs_save(
+    state: &mut RuneShellState,
+    key: String,
+    run: String,
+    path: String,
+    version: u32,
+    host_id: String,
+    revision: String,
+    retry: bool,
+) {
+    let Some(live) = OutputsDestination::capture(state) else {
+        return;
+    };
+    let allowed = !live.view.project.is_empty()
+        && !live.view.revision.is_empty()
+        && live.view.revision == revision
+        && live.view.connection == Connection::Connected
+        && !live.view.host_id.is_empty()
+        && live.view.host_id == host_id
+        && live.view.pending_confirm.is_none()
+        && live.view.rows.iter().any(|r| {
+            r.key == key
+                && r.can_save
+                && r.run == run
+                && r.path == path
+                && r.version == version
+                && if retry {
+                    matches!(
+                        r.status,
+                        SaveRowStatus::Failed { .. }
+                            | SaveRowStatus::NeedsReview { .. }
+                    )
+                } else {
+                    matches!(
+                        r.status,
+                        SaveRowStatus::Idle | SaveRowStatus::Saved { .. }
+                    )
+                }
+        });
+    if allowed {
+        let mut tracker = read_tracker(state);
+        tracker.pending_confirm = Some(SaveTarget {
+            project: live.view.project,
+            confirm: PendingSaveConfirm {
+                operation_id: OperationId::new().to_string(),
+                host_id,
+                host_label: live.view.host_label,
+                row_key: key,
+                run,
+                path,
+                version,
+                destination_label: live.view.destination_label,
+            },
+        });
+        write_tracker(state, &tracker);
+    }
+}
+
+fn confirm_outputs_save(
+    state: &mut RuneShellState,
+    operation_id: &str,
+    host_id: &str,
+    key: &str,
+    version: u32,
+    revision: &str,
+) {
+    let Some(live) = OutputsDestination::capture(state) else {
+        return;
+    };
+    if live.view.project.is_empty()
+        || live.view.revision.is_empty()
+        || live.view.revision != revision
+    {
+        return;
+    }
+    let Some(pending) = live.view.pending_confirm.as_ref() else {
+        return;
+    };
+    let live_matches = live.view.connection == Connection::Connected
+        && live.view.host_id == host_id
+        && pending.operation_id == operation_id
+        && pending.host_id == host_id
+        && pending.row_key == key
+        && pending.version == version
+        && live.view.rows.iter().any(|r| {
+            r.key == pending.row_key
+                && r.run == pending.run
+                && r.path == pending.path
+                && r.version == pending.version
+                && r.can_save
+                && !matches!(r.status, SaveRowStatus::Saving { .. })
+        });
+
+    let mut tracker = read_tracker(state);
+    tracker.pending_confirm = None;
+    if !live_matches {
+        write_tracker(state, &tracker);
+        return;
+    }
+    let target = SaveTarget {
+        project: live.view.project,
+        confirm: pending.clone(),
+    };
+    let c = &target.confirm;
+    let already_in_flight = tracker.in_flight.values().any(|e| {
+        e.matches_row(&target.project, &c.host_id, &c.row_key, c.version)
+    });
+    if already_in_flight || tracker.in_flight.contains_key(&c.operation_id) {
+        write_tracker(state, &tracker);
+        return;
+    }
+    let op_id = c.operation_id.clone();
+    let payload = json!({
+        "action": "save",
+        "args": {
+            "run": c.run,
+            "path": c.path,
+            "version": c.version,
+            "host_id": c.host_id,
+            "host": c.host_label,
+            "operation_id": c.operation_id,
+            "destination": c.destination_label,
+        }
+    });
+    tracker.in_flight.insert(op_id.clone(), target);
+    write_tracker(state, &tracker);
+    emit_plugin_act_with_request(state, OUTPUTS_PLUGIN, payload, Some(op_id));
 }
 
 /// Attempts to handle a direct Luau dispatch payload for Cards, Tools & Outputs.
@@ -251,73 +453,51 @@ pub(super) fn try_apply(
 
     match event {
         CardsDispatchEvent::ToolOutputToggleExpand { call_id } => {
-            if call_id.is_empty() {
-                return true;
-            }
-            let Some(live) = ToolOutput::capture(state) else {
-                return true;
-            };
-            if live
-                .view
-                .cards
-                .iter()
-                .any(|card| card.call_id == call_id && card.has_body())
+            if !call_id.is_empty()
+                && let Some(live) = ToolOutput::capture(state)
+                && live
+                    .view
+                    .cards
+                    .iter()
+                    .any(|c| c.call_id == call_id && c.has_body())
             {
                 state.toggle_card(live.run_id.0.as_ref(), &call_id);
             }
         }
         CardsDispatchEvent::ToolOutputSetPage { call_id, page } => {
-            if call_id.is_empty() {
-                return true;
-            }
-            let Some(live) = ToolOutput::capture(state) else {
-                return true;
-            };
-            let allowed = live.view.cards.iter().any(|card| {
-                card.call_id == call_id
-                    && card.expanded
-                    && card.page_count() > 1
-                    && page < card.page_count()
-            });
-            if allowed {
-                let key = format!(
-                    "{TOOL_OUTPUT_PAGE_PREFIX}{}\u{1f}{call_id}",
-                    live.run_id.0
-                );
+            if !call_id.is_empty()
+                && let Some(live) = ToolOutput::capture(state)
+                && live.view.cards.iter().any(|c| {
+                    c.call_id == call_id
+                        && c.expanded
+                        && c.page_count() > 1
+                        && page < c.page_count()
+                })
+            {
                 local_ui_set_raw(
                     state,
-                    TOOL_OUTPUT_UI_NAMESPACE,
-                    key,
+                    TOOL_OUTPUT_NS,
+                    format!(
+                        "{TOOL_OUTPUT_PAGE_PREFIX}{}\u{1f}{call_id}",
+                        live.run_id.0
+                    ),
                     Value::from(page as u64),
                 );
             }
         }
         CardsDispatchEvent::ToolArtifactsSelect { artifact_id } => {
-            if artifact_id.is_empty() {
-                return true;
-            }
-            let live = {
-                let state_ref: &RuneShellState = &*state;
-                state_ref
-                    .with_workspace(|ws| ToolArtifacts::capture(state_ref, ws))
-            };
-            let Some(live) = live else {
-                return true;
-            };
-            let allowed = live
-                .view
-                .artifacts
-                .iter()
-                .any(|row| row.artifact_id == artifact_id);
-            if allowed {
-                let key = format!(
-                    "{TOOL_ARTIFACTS_SELECTED_PREFIX}{}",
-                    live.run_id.0
-                );
+            if !artifact_id.is_empty()
+                && let Some(live) = capture_ws(state, ToolArtifacts::capture)
+                && live
+                    .view
+                    .artifacts
+                    .iter()
+                    .any(|r| r.artifact_id == artifact_id)
+            {
                 local_ui_set_raw(
                     state,
-                    TOOL_ARTIFACTS_UI_NAMESPACE,
-                    key,
+                    ARTIFACTS_NS,
+                    format!("{ARTIFACTS_SEL_PREFIX}{}", live.run_id.0),
                     Value::String(artifact_id),
                 );
             }
@@ -327,28 +507,19 @@ pub(super) fn try_apply(
             offset,
             encoding,
         } => {
-            if artifact_id.is_empty() {
-                return true;
-            }
-            let live = {
-                let state_ref: &RuneShellState = &*state;
-                state_ref
-                    .with_workspace(|ws| ToolArtifacts::capture(state_ref, ws))
-            };
-            let Some(live) = live else {
-                return true;
-            };
-            let allowed = live.view.artifacts.iter().any(|row| {
-                row.artifact_id == artifact_id
-                    && row.kind != ArtifactKind::Unavailable
-                    && (offset == 0
-                        || row.next_offset == Some(offset)
-                        || offset < row.size_bytes)
-            });
-            if allowed {
+            if !artifact_id.is_empty()
+                && let Some(live) = capture_ws(state, ToolArtifacts::capture)
+                && live.view.artifacts.iter().any(|r| {
+                    r.artifact_id == artifact_id
+                        && r.kind != ArtifactKind::Unavailable
+                        && (offset == 0
+                            || r.next_offset == Some(offset)
+                            || offset < r.size_bytes)
+                })
+            {
                 emit_plugin_act(
                     state,
-                    TOOL_ARTIFACTS_OWNER,
+                    ARTIFACTS_OWNER,
                     json!({
                         "action": "read",
                         "run": live.run_id,
@@ -360,131 +531,105 @@ pub(super) fn try_apply(
             }
         }
         CardsDispatchEvent::ToolArtifactsOpenResource { resource_id } => {
-            if resource_id.is_empty() {
-                return true;
-            }
-            let live = {
-                let state_ref: &RuneShellState = &*state;
-                state_ref
-                    .with_workspace(|ws| ToolArtifacts::capture(state_ref, ws))
-            };
-            let Some(live) = live else {
-                return true;
-            };
-            if let Some(edit) = live.view.edits.iter().find(|edit| {
-                edit.can_open
-                    && edit.owner == TOOL_ARTIFACTS_OWNER
-                    && edit.resource_id == resource_id
-            }) {
-                emit_plugin_act(
-                    state,
-                    TOOL_ARTIFACTS_OWNER,
-                    json!({
-                        "action": "open_resource",
-                        "run": live.run_id,
-                        "resource_id": edit.resource_id,
-                        "call_id": edit.call_id,
-                        "root": edit.root_label,
-                        "path": edit.display_path,
-                    }),
-                );
-            } else if let Some(row) = live.view.artifacts.iter().find(|row| {
-                row.can_open
-                    && row.kind != ArtifactKind::Unavailable
-                    && row.artifact_id == resource_id
-            }) {
-                emit_plugin_act(
-                    state,
-                    TOOL_ARTIFACTS_OWNER,
-                    json!({
-                        "action": "open_resource",
-                        "run": live.run_id,
-                        "resource_id": row.artifact_id,
-                        "artifact_id": row.artifact_id,
-                    }),
-                );
+            if !resource_id.is_empty()
+                && let Some(live) = capture_ws(state, ToolArtifacts::capture)
+            {
+                if let Some(edit) = live.view.edits.iter().find(|e| {
+                    e.can_open
+                        && e.owner == ARTIFACTS_OWNER
+                        && e.resource_id == resource_id
+                }) {
+                    emit_plugin_act(
+                        state,
+                        ARTIFACTS_OWNER,
+                        json!({
+                            "action": "open_resource",
+                            "run": live.run_id,
+                            "resource_id": edit.resource_id,
+                            "call_id": edit.call_id,
+                            "root": edit.root_label,
+                            "path": edit.display_path,
+                        }),
+                    );
+                } else if let Some(row) = live.view.artifacts.iter().find(|r| {
+                    r.can_open
+                        && r.kind != ArtifactKind::Unavailable
+                        && r.artifact_id == resource_id
+                }) {
+                    emit_plugin_act(
+                        state,
+                        ARTIFACTS_OWNER,
+                        json!({
+                            "action": "open_resource",
+                            "run": live.run_id,
+                            "resource_id": row.artifact_id,
+                            "artifact_id": row.artifact_id,
+                        }),
+                    );
+                }
             }
         }
         CardsDispatchEvent::VcsCardsToggleFile {
             call_id,
             file_id: fid,
         } => {
-            if call_id.is_empty() || fid.is_empty() {
-                return true;
+            if !call_id.is_empty()
+                && !fid.is_empty()
+                && let Some(live) = VcsCards::capture(state)
+                && let Some(card) = live.view.cards.iter().find(|c| {
+                    c.call_id == call_id
+                        && matches!(
+                            c.kind,
+                            VcsCardKind::Diff | VcsCardKind::Status
+                        )
+                })
+                && let Some(row) = card.files.iter().find(|f| {
+                    f.file_id == fid
+                        && f.file_id
+                            == file_id(&live.view.run, &call_id, &f.path)
+                })
+            {
+                set_vcs_ui(
+                    state,
+                    open_key(&row.file_id),
+                    (!row.expanded).then_some(Value::Bool(true)),
+                );
             }
-            let Some(live) = VcsCards::capture(state) else {
-                return true;
-            };
-            let Some(card) =
-                live.view.cards.iter().find(|c| c.call_id == call_id)
-            else {
-                return true;
-            };
-            if !matches!(card.kind, VcsCardKind::Diff | VcsCardKind::Status) {
-                return true;
-            }
-            let Some(row) = card.files.iter().find(|f| f.file_id == fid) else {
-                return true;
-            };
-            if row.file_id != file_id(&live.view.run, &call_id, &row.path) {
-                return true;
-            }
-            let key = open_key(&row.file_id);
-            let next = (!row.expanded).then_some(Value::Bool(true));
-            let now = heiko_ui_state::class_a::now_nanos();
-            state.update_workspace(|ws| {
-                ((), vec![ws.set_plugin_ui(VCS_CARDS_OWNER, key, next, now)])
-            });
         }
         CardsDispatchEvent::VcsCardsPickChange { call_id, change_id } => {
-            if call_id.is_empty() || change_id.is_empty() {
-                return true;
+            if !call_id.is_empty()
+                && !change_id.is_empty()
+                && let Some(live) = VcsCards::capture(state)
+                && let Some(card) = live.view.cards.iter().find(|c| {
+                    c.call_id == call_id && c.kind == VcsCardKind::Log
+                })
+                && let Some(row) =
+                    card.changes.iter().find(|c| c.change_id == change_id)
+            {
+                set_vcs_ui(
+                    state,
+                    format!("pick:{}:{call_id}", live.view.run),
+                    (!row.selected)
+                        .then(|| Value::String(row.change_id.clone())),
+                );
             }
-            let Some(live) = VcsCards::capture(state) else {
-                return true;
-            };
-            let Some(card) =
-                live.view.cards.iter().find(|c| c.call_id == call_id)
-            else {
-                return true;
-            };
-            if card.kind != VcsCardKind::Log {
-                return true;
-            }
-            let Some(row) =
-                card.changes.iter().find(|c| c.change_id == change_id)
-            else {
-                return true;
-            };
-            let key = format!("pick:{}:{call_id}", live.view.run);
-            let next =
-                (!row.selected).then(|| Value::String(row.change_id.clone()));
-            let now = heiko_ui_state::class_a::now_nanos();
-            state.update_workspace(|ws| {
-                ((), vec![ws.set_plugin_ui(VCS_CARDS_OWNER, key, next, now)])
-            });
         }
         CardsDispatchEvent::VcsLandedSelect {
             repo_id,
             landing_id,
         } => {
-            if repo_id.is_empty() || landing_id.is_empty() {
-                return true;
-            }
-            let live = {
-                let state_ref: &RuneShellState = &*state;
-                state_ref.with_workspace(|ws| VcsLanded::capture(state_ref, ws))
-            };
-            let Some(live) = live else {
-                return true;
-            };
-            let exists = live.view.landings.iter().any(|entry| {
-                entry.repo_id == repo_id && entry.landing_id == landing_id
-            });
-            if exists {
+            if !repo_id.is_empty()
+                && !landing_id.is_empty()
+                && let Some(live) = capture_ws(state, VcsLanded::capture)
+                && live
+                    .view
+                    .landings
+                    .iter()
+                    .any(|e| e.repo_id == repo_id && e.landing_id == landing_id)
+            {
                 local_ui_set_raw(
                     state,
-                    VCS_LANDED_UI_NAMESPACE,
+                    VCS_LANDED_NS,
                     format!("selected_landing:{}", live.run_id.0),
                     Value::String(landing_selection_key(&repo_id, &landing_id)),
                 );
@@ -494,151 +639,43 @@ pub(super) fn try_apply(
             repo_id,
             landing_id,
             path,
-        } => {
-            if repo_id.is_empty() || landing_id.is_empty() || path.is_empty() {
-                return true;
-            }
-            let live = {
-                let state_ref: &RuneShellState = &*state;
-                state_ref.with_workspace(|ws| VcsLanded::capture(state_ref, ws))
-            };
-            let Some(live) = live else {
-                return true;
-            };
-            let Some(summary) = live.view.landings.iter().find(|entry| {
-                entry.repo_id == repo_id
-                    && entry.landing_id == landing_id
-                    && entry.state == LandingState::Ready
-            }) else {
-                return true;
-            };
-            let Some(file) = summary.files.iter().find(|f| f.path == path)
-            else {
-                return true;
-            };
-            let next_expanded = !file.expanded;
-            if next_expanded {
-                local_ui_set_raw(
-                    state,
-                    VCS_LANDED_UI_NAMESPACE,
-                    file.file_key.clone(),
-                    Value::Bool(true),
-                );
-            } else {
-                local_ui_remove(state, VCS_LANDED_UI_NAMESPACE, &file.file_key);
-            }
-
-            if next_expanded
-                && !file.binary
-                && !live.is_diff_loaded(
-                    &summary.repo_id,
-                    &summary.landing_id,
-                    &file.path,
-                )
+        } => toggle_vcs_landed_file(state, &repo_id, &landing_id, &path),
+        CardsDispatchEvent::CodemodeToggleCalls { ref call_id }
+        | CardsDispatchEvent::CodemodeToggleScript { ref call_id }
+        | CardsDispatchEvent::CodemodeTogglePrinted { ref call_id } => {
+            if !call_id.is_empty()
+                && let Some(live) = CodemodeCard::capture(state)
+                && let Some(card) =
+                    live.view.cards.iter().find(|c| c.call_id == *call_id)
             {
-                let fetch_key = landed_diff_fetch_key(
-                    &summary.repo_id,
-                    &summary.landing_id,
-                    &summary.landing_revision,
-                    &file.path,
-                );
-                let should_fetch =
-                    state.fetched_trees.lock().ok().is_some_and(|mut cache| {
-                        let cache_key =
-                            (VCS_LANDED_OWNER.to_owned(), fetch_key.clone());
-                        if cache.contains_key(&cache_key) {
-                            false
-                        } else {
-                            cache.insert(cache_key, None);
-                            true
-                        }
-                    });
-                if should_fetch {
-                    state.pending_workspace_events.push(
-                        WorkspaceEvent::PluginFetch {
-                            plugin: VCS_LANDED_OWNER.to_owned(),
-                            key: fetch_key,
-                            action: json!({
-                                "act": "landed_diff",
-                                "repo_id": summary.repo_id,
-                                "landing_id": summary.landing_id,
-                                "landing_revision": summary.landing_revision,
-                                "path": file.path,
-                            }),
-                        },
-                    );
+                let (allowed, key) = match &event {
+                    CardsDispatchEvent::CodemodeToggleCalls { .. } => {
+                        (true, calls_key(call_id))
+                    }
+                    CardsDispatchEvent::CodemodeToggleScript { .. } => {
+                        (card.has_script, code_key(call_id))
+                    }
+                    CardsDispatchEvent::CodemodeTogglePrinted { .. } => {
+                        (card.has_printed, printed_key(call_id))
+                    }
+                    _ => unreachable!(),
+                };
+                if allowed {
+                    toggle_codemode(state, live.run_id.0.as_ref(), &key);
                 }
             }
         }
-        CardsDispatchEvent::CodemodeToggleCalls { call_id } => {
-            if call_id.is_empty() {
-                return true;
-            }
-            let Some(live) = CodemodeCard::capture(state) else {
-                return true;
-            };
-            if live.view.cards.iter().any(|c| c.call_id == call_id) {
-                toggle_codemode_open(
-                    state,
-                    live.run_id.0.as_ref(),
-                    &calls_key(&call_id),
-                );
-            }
-        }
-        CardsDispatchEvent::CodemodeToggleScript { call_id } => {
-            if call_id.is_empty() {
-                return true;
-            }
-            let Some(live) = CodemodeCard::capture(state) else {
-                return true;
-            };
-            if live
-                .view
-                .cards
-                .iter()
-                .any(|c| c.call_id == call_id && c.has_script)
-            {
-                toggle_codemode_open(
-                    state,
-                    live.run_id.0.as_ref(),
-                    &code_key(&call_id),
-                );
-            }
-        }
-        CardsDispatchEvent::CodemodeTogglePrinted { call_id } => {
-            if call_id.is_empty() {
-                return true;
-            }
-            let Some(live) = CodemodeCard::capture(state) else {
-                return true;
-            };
-            if live
-                .view
-                .cards
-                .iter()
-                .any(|c| c.call_id == call_id && c.has_printed)
-            {
-                toggle_codemode_open(
-                    state,
-                    live.run_id.0.as_ref(),
-                    &printed_key(&call_id),
-                );
-            }
-        }
         CardsDispatchEvent::CodemodeToggleNested { call_id, inner_id } => {
-            if call_id.is_empty() || inner_id.is_empty() {
-                return true;
-            }
-            let Some(live) = CodemodeCard::capture(state) else {
-                return true;
-            };
-            let allowed = live.view.cards.iter().any(|card| {
-                card.call_id == call_id
-                    && card.calls_open
-                    && card.rows.iter().any(|row| row.inner_id == inner_id)
-            });
-            if allowed {
-                toggle_codemode_open(
+            if !call_id.is_empty()
+                && !inner_id.is_empty()
+                && let Some(live) = CodemodeCard::capture(state)
+                && live.view.cards.iter().any(|c| {
+                    c.call_id == call_id
+                        && c.calls_open
+                        && c.rows.iter().any(|r| r.inner_id == inner_id)
+                })
+            {
+                toggle_codemode(
                     state,
                     live.run_id.0.as_ref(),
                     &nested_key(&call_id, &inner_id),
@@ -646,122 +683,44 @@ pub(super) fn try_apply(
             }
         }
         CardsDispatchEvent::OutputsReadSelect { key, revision } => {
-            let read_state = read_outputs_read_state(state);
-            let live = {
-                let state_ref: &RuneShellState = &*state;
-                state_ref.with_workspace(|ws| {
-                    OutputsRead::capture(state_ref, ws, Some(&read_state))
-                })
-            };
-            let Some(live) = live else {
-                return true;
-            };
-            if !matches!(
-                live.view.phase,
-                OutputsReadPhase::Ready | OutputsReadPhase::Cached
-            ) || live.view.project.is_empty()
-                || live.view.revision != revision
-                || !live.view.items.iter().any(|row| row.key == key)
+            if let Some(live) = capture_outputs_read(state, &revision)
+                && live.view.items.iter().any(|r| r.key == key)
             {
-                return true;
+                let page = live.view.page;
+                save_outputs_read(state, live, Some(key), page);
             }
-            let next = OutputsReadState {
-                project: Some(live.view.project),
-                selected_key: Some(key),
-                page: live.view.page,
-                sort: live.view.sort,
-            };
-            write_outputs_read_state(state, &next);
         }
         CardsDispatchEvent::OutputsReadOpenRun { key, run, revision } => {
             let read_state = read_outputs_read_state(state);
-            let live_and_allowed = {
-                let state_ref: &RuneShellState = &*state;
-                state_ref.with_workspace(|ws| {
-                    let live =
-                        OutputsRead::capture(state_ref, ws, Some(&read_state))?;
-                    let allowed = live.can_open_run(ws, &run);
-                    Some((live, allowed))
-                })
-            };
-            let Some((live, allowed)) = live_and_allowed else {
-                return true;
-            };
-            if !allowed
-                || live.view.project.is_empty()
-                || live.view.revision != revision
-                || !live
-                    .view
-                    .items
-                    .iter()
-                    .any(|row| row.key == key && row.run == run)
+            let live_ok = capture_ws(state, |st, ws| {
+                let live = OutputsRead::capture(st, ws, Some(&read_state))?;
+                live.can_open_run(ws, &run).then_some(live)
+            });
+            if let Some(live) = live_ok
+                && !live.view.project.is_empty()
+                && live.view.revision == revision
+                && live.view.items.iter().any(|r| r.key == key && r.run == run)
             {
-                return true;
+                let page = live.view.page;
+                save_outputs_read(state, live, Some(key), page);
+                state.navigate_workspace(Route::Run(RunId(run.into())));
             }
-            let next = OutputsReadState {
-                project: Some(live.view.project),
-                selected_key: Some(key),
-                page: live.view.page,
-                sort: live.view.sort,
-            };
-            write_outputs_read_state(state, &next);
-            state.navigate_workspace(Route::Run(RunId(run.into())));
         }
         CardsDispatchEvent::OutputsReadNextPage { revision } => {
-            let read_state = read_outputs_read_state(state);
-            let live = {
-                let state_ref: &RuneShellState = &*state;
-                state_ref.with_workspace(|ws| {
-                    OutputsRead::capture(state_ref, ws, Some(&read_state))
-                })
-            };
-            let Some(live) = live else {
-                return true;
-            };
-            if !matches!(
-                live.view.phase,
-                OutputsReadPhase::Ready | OutputsReadPhase::Cached
-            ) || live.view.project.is_empty()
-                || live.view.revision != revision
-                || !live.view.has_more
+            if let Some(live) = capture_outputs_read(state, &revision)
+                && live.view.has_more
             {
-                return true;
+                let next = live.view.page.saturating_add(1);
+                save_outputs_read(state, live, None, next);
             }
-            let next = OutputsReadState {
-                project: Some(live.view.project),
-                selected_key: None,
-                page: live.view.page.saturating_add(1),
-                sort: live.view.sort,
-            };
-            write_outputs_read_state(state, &next);
         }
         CardsDispatchEvent::OutputsReadPrevPage { revision } => {
-            let read_state = read_outputs_read_state(state);
-            let live = {
-                let state_ref: &RuneShellState = &*state;
-                state_ref.with_workspace(|ws| {
-                    OutputsRead::capture(state_ref, ws, Some(&read_state))
-                })
-            };
-            let Some(live) = live else {
-                return true;
-            };
-            if !matches!(
-                live.view.phase,
-                OutputsReadPhase::Ready | OutputsReadPhase::Cached
-            ) || live.view.project.is_empty()
-                || live.view.revision != revision
-                || live.view.page == 0
+            if let Some(live) = capture_outputs_read(state, &revision)
+                && live.view.page > 0
             {
-                return true;
+                let prev = live.view.page - 1;
+                save_outputs_read(state, live, None, prev);
             }
-            let next = OutputsReadState {
-                project: Some(live.view.project),
-                selected_key: None,
-                page: live.view.page - 1,
-                sort: live.view.sort,
-            };
-            write_outputs_read_state(state, &next);
         }
         CardsDispatchEvent::OutputsDestinationRequestSave {
             key,
@@ -770,44 +729,9 @@ pub(super) fn try_apply(
             version,
             host_id,
             revision,
-        } => {
-            let Some(live) = OutputsDestination::capture(state) else {
-                return true;
-            };
-            let allowed = !live.view.project.is_empty()
-                && !live.view.revision.is_empty()
-                && live.view.revision == revision
-                && live.view.connection == Connection::Connected
-                && !live.view.host_id.is_empty()
-                && live.view.host_id == host_id
-                && live.view.pending_confirm.is_none()
-                && live.view.rows.iter().any(|row| {
-                    row.key == key
-                        && row.can_save
-                        && row.run == run
-                        && row.path == path
-                        && row.version == version
-                        && matches!(
-                            row.status,
-                            SaveRowStatus::Idle | SaveRowStatus::Saved { .. }
-                        )
-                });
-            if allowed {
-                let mut tracker = read_outputs_dest_tracker(state);
-                tracker.pending_confirm = Some(SaveTarget {
-                    operation_id: OperationId::new().to_string(),
-                    project: live.view.project,
-                    host_id,
-                    host_label: live.view.host_label,
-                    row_key: key,
-                    run,
-                    path,
-                    version,
-                    destination_label: live.view.destination_label,
-                });
-                write_outputs_dest_tracker(state, &tracker);
-            }
-        }
+        } => stage_outputs_save(
+            state, key, run, path, version, host_id, revision, false,
+        ),
         CardsDispatchEvent::OutputsDestinationRetrySave {
             key,
             run,
@@ -815,150 +739,41 @@ pub(super) fn try_apply(
             version,
             host_id,
             revision,
-        } => {
-            let Some(live) = OutputsDestination::capture(state) else {
-                return true;
-            };
-            let allowed = !live.view.project.is_empty()
-                && !live.view.revision.is_empty()
-                && live.view.revision == revision
-                && live.view.connection == Connection::Connected
-                && !live.view.host_id.is_empty()
-                && live.view.host_id == host_id
-                && live.view.pending_confirm.is_none()
-                && live.view.rows.iter().any(|row| {
-                    row.key == key
-                        && row.can_save
-                        && row.run == run
-                        && row.path == path
-                        && row.version == version
-                        && matches!(
-                            row.status,
-                            SaveRowStatus::Failed { .. }
-                                | SaveRowStatus::NeedsReview { .. }
-                        )
-                });
-            if allowed {
-                let mut tracker = read_outputs_dest_tracker(state);
-                tracker.pending_confirm = Some(SaveTarget {
-                    operation_id: OperationId::new().to_string(),
-                    project: live.view.project,
-                    host_id,
-                    host_label: live.view.host_label,
-                    row_key: key,
-                    run,
-                    path,
-                    version,
-                    destination_label: live.view.destination_label,
-                });
-                write_outputs_dest_tracker(state, &tracker);
-            }
-        }
+        } => stage_outputs_save(
+            state, key, run, path, version, host_id, revision, true,
+        ),
         CardsDispatchEvent::OutputsDestinationConfirmSave {
             operation_id,
             host_id,
             key,
             version,
             revision,
-        } => {
-            let Some(live) = OutputsDestination::capture(state) else {
-                return true;
-            };
-            if live.view.project.is_empty()
-                || live.view.revision.is_empty()
-                || live.view.revision != revision
-            {
-                return true;
-            }
-            let Some(pending) = live.view.pending_confirm.as_ref() else {
-                return true;
-            };
-            let live_matches = live.view.connection == Connection::Connected
-                && live.view.host_id == host_id
-                && pending.operation_id == operation_id
-                && pending.host_id == host_id
-                && pending.row_key == key
-                && pending.version == version
-                && live.view.rows.iter().any(|row| {
-                    row.key == pending.row_key
-                        && row.run == pending.run
-                        && row.path == pending.path
-                        && row.version == pending.version
-                        && row.can_save
-                        && !matches!(row.status, SaveRowStatus::Saving { .. })
-                });
-
-            let mut tracker = read_outputs_dest_tracker(state);
-            if !live_matches {
-                tracker.pending_confirm = None;
-                write_outputs_dest_tracker(state, &tracker);
-                return true;
-            }
-            let target = SaveTarget {
-                operation_id: pending.operation_id.clone(),
-                project: live.view.project.clone(),
-                host_id: pending.host_id.clone(),
-                host_label: pending.host_label.clone(),
-                row_key: pending.row_key.clone(),
-                run: pending.run.clone(),
-                path: pending.path.clone(),
-                version: pending.version,
-                destination_label: pending.destination_label.clone(),
-            };
-            tracker.pending_confirm = None;
-            let already_in_flight = tracker.in_flight.values().any(|entry| {
-                entry.project == target.project
-                    && entry.host_id == target.host_id
-                    && entry.row_key == target.row_key
-                    && entry.version == target.version
-            });
-            if already_in_flight
-                || tracker.in_flight.contains_key(&target.operation_id)
-            {
-                write_outputs_dest_tracker(state, &tracker);
-                return true;
-            }
-            tracker
-                .in_flight
-                .insert(target.operation_id.clone(), target.clone());
-            write_outputs_dest_tracker(state, &tracker);
-
-            emit_plugin_act_with_request(
-                state,
-                OUTPUTS_PLUGIN,
-                json!({
-                    "action": "save",
-                    "args": {
-                        "run": target.run,
-                        "path": target.path,
-                        "version": target.version,
-                        "host_id": target.host_id,
-                        "host": target.host_label,
-                        "operation_id": target.operation_id,
-                        "destination": target.destination_label,
-                    }
-                }),
-                Some(target.operation_id),
-            );
-        }
+        } => confirm_outputs_save(
+            state,
+            &operation_id,
+            &host_id,
+            &key,
+            version,
+            &revision,
+        ),
         CardsDispatchEvent::OutputsDestinationCancelConfirm {
             key,
             version,
             revision,
         } => {
-            let Some(live) = OutputsDestination::capture(state) else {
-                return true;
-            };
-            let matches_pending = !live.view.project.is_empty()
+            if let Some(live) = OutputsDestination::capture(state)
+                && !live.view.project.is_empty()
                 && !live.view.revision.is_empty()
                 && live.view.revision == revision
-                && live.view.pending_confirm.as_ref().is_some_and(|confirm| {
-                    confirm.row_key == key && confirm.version == version
-                });
-            if matches_pending {
-                let mut tracker = read_outputs_dest_tracker(state);
+                && live
+                    .view
+                    .pending_confirm
+                    .as_ref()
+                    .is_some_and(|c| c.row_key == key && c.version == version)
+            {
+                let mut tracker = read_tracker(state);
                 tracker.pending_confirm = None;
-                write_outputs_dest_tracker(state, &tracker);
+                write_tracker(state, &tracker);
             }
         }
     }

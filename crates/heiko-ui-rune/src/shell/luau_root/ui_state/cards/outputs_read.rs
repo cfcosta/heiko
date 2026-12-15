@@ -4,9 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::{bool_field, non_empty_str, paginate, trim_non_empty, u64_field};
 use crate::{
     shell::luau_root::{
         canonical_digest as digest,
@@ -16,22 +17,16 @@ use crate::{
     state::RuneShellState,
 };
 
+pub(crate) const PLUGIN: &str = "heiko-outputs";
+const PAGE: &str = "outputs";
+const LUAU_HOST: &str = "heiko-luau-plugins";
 const MAX_OUTPUTS: usize = 128;
 const MAX_PAGE_SIZE: usize = 50;
-
-/// Canonical collision-free key for an output row across runs.
-fn output_key(run: &str, path: &str) -> String {
-    format!("{run}:{path}")
-}
 
 /// Converts a saved destination string into a display-only `~/Downloads/<name>`
 /// label so raw host filesystem paths never cross the client boundary.
 pub(crate) fn safe_saved_label(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let name = trimmed
+    let name = trim_non_empty(raw)?
         .rsplit(['/', '\\'])
         .find(|segment| !segment.is_empty())?;
     if name == "." || name == ".." {
@@ -39,10 +34,7 @@ pub(crate) fn safe_saved_label(raw: &str) -> Option<String> {
     }
     let clean: String =
         name.chars().filter(|c| !c.is_control()).take(120).collect();
-    if clean.is_empty() {
-        return None;
-    }
-    Some(format!("~/Downloads/{clean}"))
+    (!clean.is_empty()).then(|| format!("~/Downloads/{clean}"))
 }
 
 heiko_ui_client::define_str_enum! {
@@ -100,15 +92,15 @@ pub(crate) struct View {
     pub(crate) items: Vec<OutputRow>,
 }
 
-const PLUGIN: &str = "heiko-outputs";
-const PAGE: &str = "outputs";
-const LUAU_HOST: &str = "heiko-luau-plugins";
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct OutputsReadState {
+    #[serde(default)]
     pub(crate) project: Option<String>,
+    #[serde(default)]
     pub(crate) selected_key: Option<String>,
+    #[serde(default)]
     pub(crate) page: u32,
+    #[serde(default)]
     pub(crate) sort: SortOrder,
 }
 
@@ -117,130 +109,113 @@ pub(crate) struct OutputsRead {
     pub(crate) view: View,
 }
 
-pub(crate) fn is_outputs_route(route: &Route) -> bool {
-    match route {
-        Route::Plugin {
-            plugin,
-            page,
-            params,
-        } => {
-            (plugin == PLUGIN && page == PAGE)
-                || (plugin == LUAU_HOST
-                    && params.get("entry").map(String::as_str) == Some(PLUGIN)
-                    && params.get("page").map(String::as_str) == Some(PAGE))
-        }
-        _ => false,
-    }
+pub(crate) struct OutputsRouteContext<'a> {
+    pub(crate) project: String,
+    pub(crate) requested_present: bool,
+    pub(crate) project_allowed: bool,
+    pub(crate) plugin_meta: Option<&'a Value>,
 }
 
-pub(crate) fn route_project_param(route: &Route) -> Option<&str> {
-    match route {
-        Route::Plugin { params, .. } => params
-            .get("project")
-            .map(String::as_str)
-            .filter(|project| !project.is_empty()),
-        _ => None,
+pub(crate) fn outputs_route_context(
+    workspace: &HeadlessWorkspace,
+) -> Option<OutputsRouteContext<'_>> {
+    let route = workspace.route();
+    let Route::Plugin {
+        plugin,
+        page,
+        params,
+    } = route
+    else {
+        return None;
+    };
+    let is_outputs = (plugin == PLUGIN && page == PAGE)
+        || (plugin == LUAU_HOST
+            && params.get("entry").map(String::as_str) == Some(PLUGIN)
+            && params.get("page").map(String::as_str) == Some(PAGE));
+    if !is_outputs {
+        return None;
     }
+
+    let active = workspace.active_project_id();
+    let active_str = active.as_ref().map(|id| id.as_str());
+    let route_project = params
+        .get("project")
+        .map(String::as_str)
+        .filter(|p| !p.is_empty());
+    let requested = route_project.or(active_str);
+    let project_row = requested.and_then(|proj| {
+        workspace
+            .synced
+            .catalog
+            .listed_projects()
+            .find(|row| row.id.as_str() == proj)
+    });
+    let plugin_meta = project_row
+        .and_then(|row| row.plugins.get(PLUGIN))
+        .map(|v| v.json());
+
+    Some(OutputsRouteContext {
+        project: requested.unwrap_or_default().to_owned(),
+        requested_present: requested.is_some(),
+        project_allowed: requested.is_some()
+            && active_str == requested
+            && project_row.is_some(),
+        plugin_meta,
+    })
 }
 
 fn parse_output_row(
     raw: &Value,
     fallback_run: Option<&str>,
 ) -> Option<OutputRow> {
-    let run = raw["run"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .or(fallback_run)?;
-    let path_raw = raw["path"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())?;
-    let path = display(path_raw, 256);
+    let run = non_empty_str(raw, "run").or(fallback_run)?;
+    let path = display(non_empty_str(raw, "path")?, 256);
     if path.is_empty() {
         return None;
     }
-    let display_source = raw["title"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            raw["name"]
-                .as_str()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-        })
+    let display_source = non_empty_str(raw, "title")
+        .or_else(|| non_empty_str(raw, "name"))
         .unwrap_or_else(|| path.rsplit('/').next().unwrap_or(path.as_str()));
-    let display_name = display(display_source, 160);
-    let safe_note = raw["note"]
-        .as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| display(s, 280));
-    let size_bytes = raw["size"]
-        .as_u64()
-        .or_else(|| raw["size_bytes"].as_u64())
-        .unwrap_or(0);
-    let version = raw["version"]
-        .as_u64()
-        .and_then(|v| u32::try_from(v).ok())
-        .unwrap_or(1)
-        .max(1);
-    let handed_at = raw["at"]
-        .as_i64()
-        .or_else(|| raw["handed_at"].as_i64())
-        .unwrap_or(0);
     let saved = raw["saved"]
         .as_str()
         .and_then(safe_saved_label)
         .map_or(SavedStatus::Unsaved, |label| SavedStatus::Saved { label });
 
     Some(OutputRow {
-        key: output_key(run, &path),
+        key: format!("{run}:{path}"),
         run: run.to_owned(),
+        display_name: display(display_source, 160),
+        safe_note: non_empty_str(raw, "note").map(|s| display(s, 280)),
+        size_bytes: u64_field(raw, "size")
+            .or_else(|| u64_field(raw, "size_bytes"))
+            .unwrap_or(0),
+        version: u64_field(raw, "version")
+            .and_then(|v| u32::try_from(v).ok())
+            .unwrap_or(1)
+            .max(1),
+        handed_at: raw["at"]
+            .as_i64()
+            .or_else(|| raw["handed_at"].as_i64())
+            .unwrap_or(0),
         path,
-        display_name,
-        safe_note,
-        size_bytes,
-        version,
-        handed_at,
         saved,
     })
 }
 
-fn insert_latest(rows: &mut BTreeMap<String, OutputRow>, row: OutputRow) {
-    match rows.get(&row.key) {
-        Some(existing)
-            if (existing.version, existing.handed_at)
-                > (row.version, row.handed_at) => {}
-        _ => {
-            rows.insert(row.key.clone(), row);
-        }
-    }
-}
-
 pub(crate) fn sort_rows(rows: &mut [OutputRow], sort: SortOrder) {
-    match sort {
-        SortOrder::NewestFirst => rows.sort_by(|a, b| {
-            b.handed_at
-                .cmp(&a.handed_at)
-                .then_with(|| a.path.cmp(&b.path))
-                .then_with(|| a.run.cmp(&b.run))
-        }),
-        SortOrder::OldestFirst => rows.sort_by(|a, b| {
-            a.handed_at
-                .cmp(&b.handed_at)
-                .then_with(|| a.path.cmp(&b.path))
-                .then_with(|| a.run.cmp(&b.run))
-        }),
-        SortOrder::NameAsc => rows.sort_by(|a, b| {
-            a.display_name
+    rows.sort_by(|a, b| {
+        let primary = match sort {
+            SortOrder::NewestFirst => b.handed_at.cmp(&a.handed_at),
+            SortOrder::OldestFirst => a.handed_at.cmp(&b.handed_at),
+            SortOrder::NameAsc => a
+                .display_name
                 .to_lowercase()
-                .cmp(&b.display_name.to_lowercase())
-                .then_with(|| a.path.cmp(&b.path))
-                .then_with(|| a.run.cmp(&b.run))
-        }),
-    }
+                .cmp(&b.display_name.to_lowercase()),
+        };
+        primary
+            .then_with(|| a.path.cmp(&b.path))
+            .then_with(|| a.run.cmp(&b.run))
+    });
 }
 
 pub(crate) fn collect_active_outputs(
@@ -256,36 +231,38 @@ pub(crate) fn collect_active_outputs(
         .collect();
 
     let mut deduped: BTreeMap<String, OutputRow> = BTreeMap::new();
+    let mut ingest = |list: &[Value], fallback_run: Option<&str>| {
+        for entry in list {
+            if let Some(row) = parse_output_row(entry, fallback_run)
+                && !foreign_runs.contains(row.run.as_str())
+                && !matches!(
+                    deduped.get(&row.key),
+                    Some(existing)
+                        if (existing.version, existing.handed_at)
+                            > (row.version, row.handed_at)
+                )
+            {
+                deduped.insert(row.key.clone(), row);
+            }
+        }
+    };
 
     if let Some(list) = plugin_meta.and_then(|json| json["outputs"].as_array())
     {
-        for entry in list {
-            if let Some(row) = parse_output_row(entry, None)
-                && !foreign_runs.contains(row.run.as_str())
-            {
-                insert_latest(&mut deduped, row);
-            }
-        }
+        ingest(list, None);
     }
-
     for run in workspace
         .synced
         .runs
         .iter()
         .filter(|run| workspace.run_in_active_project(run))
     {
-        let Some(plugin_state) = run.plugin_states.get(PLUGIN) else {
-            continue;
-        };
-        let Some(list) = plugin_state.json()["outputs"].as_array() else {
-            continue;
-        };
-        for entry in list {
-            if let Some(row) = parse_output_row(entry, Some(run.id.0.as_ref()))
-                && !foreign_runs.contains(row.run.as_str())
-            {
-                insert_latest(&mut deduped, row);
-            }
+        if let Some(list) = run
+            .plugin_states
+            .get(PLUGIN)
+            .and_then(|st| st.json()["outputs"].as_array())
+        {
+            ingest(list, Some(run.id.0.as_ref()));
         }
     }
 
@@ -293,19 +270,14 @@ pub(crate) fn collect_active_outputs(
 }
 
 impl OutputsRead {
-    fn status_view(
-        project: String,
-        phase: Phase,
-        stale: bool,
-        sort: SortOrder,
-    ) -> Self {
-        let revision = digest(&(&project, phase, stale, 0u32, 0usize, sort));
+    fn status_view(project: String, phase: Phase, sort: SortOrder) -> Self {
+        let revision = digest((&project, phase, false, 0u32, 0usize, sort));
         Self {
             view: View {
                 project,
                 revision,
                 phase,
-                stale,
+                stale: false,
                 page: 0,
                 total: 0,
                 has_more: false,
@@ -321,108 +293,51 @@ impl OutputsRead {
         workspace: &HeadlessWorkspace,
         ui_state: Option<&OutputsReadState>,
     ) -> Option<Self> {
-        let route = workspace.route();
-        if !is_outputs_route(route) {
-            return None;
-        }
-
-        let active = workspace.active_project_id();
-        let active_str = active.as_ref().map(|id| id.as_str());
-        let requested_project = route_project_param(route).or(active_str);
-        let project = requested_project.unwrap_or_default().to_owned();
-
+        let ctx = outputs_route_context(workspace)?;
         let scoped_state = ui_state
-            .filter(|st| st.project.as_deref() == Some(project.as_str()));
+            .filter(|st| st.project.as_deref() == Some(ctx.project.as_str()));
         let sort = scoped_state.map_or(SortOrder::NewestFirst, |st| st.sort);
         let requested_page = scoped_state.map_or(0, |st| st.page);
         let requested_selected =
             scoped_state.and_then(|st| st.selected_key.as_deref());
 
         if plugin_scope_denied(state, workspace, PLUGIN) {
-            return Some(Self::status_view(
-                project,
-                Phase::Denied,
-                false,
-                sort,
-            ));
+            return Some(Self::status_view(ctx.project, Phase::Denied, sort));
         }
-
-        let Some(project_str) = requested_project else {
-            return Some(Self::status_view(
-                project,
-                Phase::Loading,
-                false,
-                sort,
-            ));
-        };
-        if active_str != Some(project_str) {
-            return Some(Self::status_view(
-                project,
-                Phase::Denied,
-                false,
-                sort,
-            ));
+        if !ctx.requested_present {
+            return Some(Self::status_view(ctx.project, Phase::Loading, sort));
         }
-
-        let Some(project_row) = workspace
-            .synced
-            .catalog
-            .listed_projects()
-            .find(|row| row.id.as_str() == project_str)
-        else {
-            return Some(Self::status_view(
-                project,
-                Phase::Denied,
-                false,
-                sort,
-            ));
-        };
+        if !ctx.project_allowed {
+            return Some(Self::status_view(ctx.project, Phase::Denied, sort));
+        }
 
         let offline = state.remote_connection() == Some(false);
-        let plugin_meta = project_row.plugins.get(PLUGIN).map(|v| v.json());
-        if !offline
-            && plugin_meta
-                .and_then(|json| json["loading"].as_bool())
-                .unwrap_or(false)
+        if !offline && ctx.plugin_meta.is_some_and(|j| bool_field(j, "loading"))
         {
-            return Some(Self::status_view(
-                project,
-                Phase::Loading,
-                false,
-                sort,
-            ));
+            return Some(Self::status_view(ctx.project, Phase::Loading, sort));
         }
 
-        let mut all_rows = collect_active_outputs(workspace, plugin_meta);
+        let mut all_rows = collect_active_outputs(workspace, ctx.plugin_meta);
         sort_rows(&mut all_rows, sort);
         all_rows.truncate(MAX_OUTPUTS);
 
         let total = all_rows.len();
-        let max_page = if total == 0 {
-            0
-        } else {
-            ((total - 1) / MAX_PAGE_SIZE) as u32
-        };
-        let page = requested_page.min(max_page);
-        let start = (page as usize) * MAX_PAGE_SIZE;
-        let end = (start + MAX_PAGE_SIZE).min(total);
-        let items = all_rows[start..end].to_vec();
-        let has_more = end < total;
+        let (items, page_usize, has_more) =
+            paginate(&all_rows, MAX_PAGE_SIZE, requested_page as usize);
+        let page = page_usize as u32;
         let selected_key = requested_selected
             .filter(|key| items.iter().any(|row| row.key == *key))
             .map(str::to_owned);
 
-        let plugin_stale = plugin_meta
-            .and_then(|json| json["stale"].as_bool())
-            .unwrap_or(false);
-        let stale = offline || plugin_stale;
+        let stale =
+            offline || ctx.plugin_meta.is_some_and(|j| bool_field(j, "stale"));
         let phase = if stale { Phase::Cached } else { Phase::Ready };
         let revision =
-            digest(&(&project, phase, stale, page, total, sort, &items));
+            digest((&ctx.project, phase, stale, page, total, sort, &items));
 
         Some(Self {
             view: View {
-                project,
+                project: ctx.project,
                 revision,
                 phase,
                 stale,

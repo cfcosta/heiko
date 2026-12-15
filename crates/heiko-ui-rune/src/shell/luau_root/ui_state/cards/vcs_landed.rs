@@ -1,21 +1,11 @@
 //! Bounded host projection and native diff slot mounts for VCS landed changes
 //! independent of interactive tool-call cards (#378).
-//!
-//! Projects `heiko-vcs` landed summaries (`points::CHANGES` / `Item::Landed` /
-//! `run.landings` / structured `heiko-vcs` plugin state) under a dedicated UI
-//! state namespace (`heiko-vcs-landed`) and `landed:` key prefix so interactive
-//! tool-card expansion state (`expanded_cards`, `file:{run}:{call_id}:{path}`)
-//! is never touched. Late diff responses for a previously selected landing or
-//! superseded `landing_revision` are dropped.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::{binding::MountId, common::ChangeKind as FileKind};
-use heiko_ui_kit_rune::{
-    diff::unified_diff,
-    theme::{Theme, sp},
-};
+use heiko_ui_kit_rune::theme::Theme;
 pub(crate) use heiko_ui_plugin::wire_dto::vcs::LandingState;
 use heiko_ui_plugin::{
     tree::Node,
@@ -27,9 +17,10 @@ use heiko_ui_state::{
     view::{Item, LandedCard, RepoLanding, RunView},
     workspace::headless::HeadlessWorkspace,
 };
-use rune::{El, col, text};
+use rune::{El, text};
 use serde::Serialize;
 
+use super::{diff_scroll_box, first_line_or};
 use crate::{
     shell::luau_root::{
         canonical_digest as digest,
@@ -39,32 +30,34 @@ use crate::{
     state::RuneShellState,
 };
 
-/// Plugin owner identifier for VCS landed-change contributions.
 pub(crate) const OWNER: &str = "heiko-vcs";
+pub(crate) const UI_NAMESPACE: &str = "heiko-vcs-landed";
+
 const DIFF_SLOT_PREFIX: &str = "native/vcs-landed-diff/";
+const DIFF_FETCH_PREFIX: &str = "landed-diff:";
 const MAX_LANDINGS: usize = 32;
 const MAX_CHANGES_PER_LANDING: usize = 64;
 const MAX_FILES_PER_LANDING: usize = 128;
+const MAX_DIFF_BYTES: usize = 512 * 1024;
+const MAX_DIFF_LINES: usize = 10_000;
 
-fn landed_diff_slot(repo_id: &str, landing_id: &str, path: &str) -> String {
-    format!("{DIFF_SLOT_PREFIX}{repo_id}/{landing_id}/{path}")
+fn landed_file_key(repo: &str, run: &str, landing: &str, path: &str) -> String {
+    format!("landed:{repo}:{run}:{landing}:{path}")
 }
 
-/// Disjoint UI state key for one file inside a landed summary.
-///
-/// Strictly disjoint from `#377` tool-card keys (`file:{run}:{call_id}:{path}`).
-fn landed_file_key(
-    repo_id: &str,
-    run_id: &str,
-    landing_id: &str,
-    path: &str,
-) -> String {
-    format!("landed:{repo_id}:{run_id}:{landing_id}:{path}")
-}
-
-/// Stable selection key identifying one landing summary within a view.
 pub(crate) fn landing_selection_key(repo_id: &str, landing_id: &str) -> String {
     format!("landed:{repo_id}:{landing_id}")
+}
+
+pub(crate) fn landed_diff_fetch_key(
+    repo_id: &str,
+    landing_id: &str,
+    landing_revision: &str,
+    path: &str,
+) -> String {
+    format!(
+        "{DIFF_FETCH_PREFIX}{repo_id}:{landing_id}:{landing_revision}:{path}"
+    )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -118,29 +111,6 @@ pub(crate) struct View {
     pub(crate) landings: Vec<LandingSummary>,
 }
 
-const PLUGIN: &str = OWNER;
-const UI_NAMESPACE: &str = "heiko-vcs-landed";
-const DIFF_FETCH_PREFIX: &str = "landed-diff:";
-const MAX_DIFF_BYTES: usize = 512 * 1024;
-const MAX_DIFF_LINES: usize = 10_000;
-
-/// Fetch cache key for one landed file's unified diff, pinned to the exact
-/// `(repo_id, landing_id, landing_revision, path)` tuple.
-pub(crate) fn landed_diff_fetch_key(
-    repo_id: &str,
-    landing_id: &str,
-    landing_revision: &str,
-    path: &str,
-) -> String {
-    format!(
-        "{DIFF_FETCH_PREFIX}{repo_id}:{landing_id}:{landing_revision}:{path}"
-    )
-}
-
-fn selected_landing_ui_key(run_id: &str) -> String {
-    format!("selected_landing:{run_id}")
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct MountedDiff {
     repo_id: String,
@@ -149,8 +119,6 @@ struct MountedDiff {
     path: String,
 }
 
-/// Stable native mount table for expanded landed-file unified diffs so mount
-/// identity survives layout switches between desktop and phone widths.
 #[derive(Default)]
 pub(crate) struct LandedDiffMounts {
     table: crate::shell::luau_root::slot_mounts::SlotTable<MountedDiff>,
@@ -183,29 +151,26 @@ impl LandedDiffMounts {
         landed: &VcsLanded,
         theme: &Theme,
     ) -> Option<El> {
-        let mounted = self.table.get(mount)?;
-        let expected_selection =
-            landing_selection_key(&mounted.repo_id, &mounted.landing_id);
-        // Never render stale hunks from a previously selected landing.
+        let m = self.table.get(mount)?;
         if landed.view.selected_landing.as_deref()
-            != Some(expected_selection.as_str())
+            != Some(landing_selection_key(&m.repo_id, &m.landing_id).as_str())
         {
             return None;
         }
-        let summary = landed.view.landings.iter().find(|entry| {
-            entry.repo_id == mounted.repo_id
-                && entry.landing_id == mounted.landing_id
-                && entry.landing_revision == mounted.landing_revision
-                && entry.state == LandingState::Ready
+        let summary = landed.view.landings.iter().find(|e| {
+            e.repo_id == m.repo_id
+                && e.landing_id == m.landing_id
+                && e.landing_revision == m.landing_revision
+                && e.state == LandingState::Ready
         })?;
         let file = summary
             .files
             .iter()
-            .find(|f| f.path == mounted.path && f.expanded)?;
+            .find(|f| f.path == m.path && f.expanded)?;
         let content = landed.diffs.get(&(
-            mounted.repo_id.clone(),
-            mounted.landing_id.clone(),
-            mounted.path.clone(),
+            m.repo_id.clone(),
+            m.landing_id.clone(),
+            m.path.clone(),
         ));
         Some(draw_diff_content(mount, summary, file, content, theme))
     }
@@ -228,20 +193,11 @@ pub(crate) struct VcsLanded {
     inline_diff_keys: BTreeSet<(String, String, String)>,
 }
 
-fn first_description_line(text: &str) -> String {
-    let line = text.lines().next().unwrap_or("").trim();
-    if line.is_empty() {
-        "(no description)".to_owned()
-    } else {
-        display(line, 180)
-    }
-}
-
 fn map_change_info(info: &ChangeInfo, is_tip: bool) -> LandedChange {
     LandedChange {
         change_id: info.change_id.clone(),
         short_id: short_change_id(&info.change_id),
-        first_line: first_description_line(&info.description),
+        first_line: first_line_or(&info.description, 180, "(no description)"),
         is_tip,
         conflict: info.conflict,
         divergent: info.divergent,
@@ -253,11 +209,6 @@ fn map_change_info(info: &ChangeInfo, is_tip: bool) -> LandedChange {
             .map(|b| display(b, 64))
             .collect(),
     }
-}
-
-fn extract_diff_text(node: &Node) -> Option<&str> {
-    let (root, _, _) = node.plan_parts()?;
-    extract_plan_diff_text(root)
 }
 
 fn extract_plan_diff_text(node: &heiko_ui_client::plan::Node) -> Option<&str> {
@@ -272,11 +223,13 @@ fn extract_plan_diff_text(node: &heiko_ui_client::plan::Node) -> Option<&str> {
     }
 }
 
+fn extract_diff_text(node: &Node) -> Option<&str> {
+    node.plan_parts()
+        .and_then(|(root, _, _)| extract_plan_diff_text(root))
+}
+
 fn bounded_unified(text: &str) -> bool {
-    if text.len() > MAX_DIFF_BYTES {
-        return false;
-    }
-    text.lines().count() <= MAX_DIFF_LINES
+    text.len() <= MAX_DIFF_BYTES && text.lines().count() <= MAX_DIFF_LINES
 }
 
 fn resolve_repo_name(workspace: &HeadlessWorkspace, repo_id: &str) -> String {
@@ -285,29 +238,14 @@ fn resolve_repo_name(workspace: &HeadlessWorkspace, repo_id: &str) -> String {
         .catalog
         .repos
         .iter()
-        .find(|repo| repo.id.0 == repo_id || repo.name == repo_id)
-        .map(|repo| display(&repo.name, 120))
+        .find(|r| r.id.0 == repo_id || r.name == repo_id)
+        .map(|r| display(&r.name, 120))
         .unwrap_or_else(|| display(repo_id, 120))
-}
-
-fn is_file_expanded(state: &RuneShellState, file_key: &str) -> bool {
-    local_ui_bool(state, UI_NAMESPACE, file_key)
-}
-
-fn read_selected_landing(
-    state: &RuneShellState,
-    run_id: &str,
-) -> Option<String> {
-    local_ui_str(state, UI_NAMESPACE, &selected_landing_ui_key(run_id))
-        .map(str::to_owned)
 }
 
 fn resolve_diff_content(
     state: &RuneShellState,
-    repo_id: &str,
-    landing_id: &str,
-    landing_revision: &str,
-    path: &str,
+    fetch_key: String,
     binary: bool,
     inline_unified: Option<&str>,
 ) -> DiffContent {
@@ -321,17 +259,15 @@ fn resolve_diff_content(
             DiffContent::TooLarge
         };
     }
-    let fetch_key =
-        landed_diff_fetch_key(repo_id, landing_id, landing_revision, path);
     if let Ok(cache) = state.fetched_trees.lock()
-        && let Some(entry) = cache.get(&(PLUGIN.to_owned(), fetch_key))
+        && let Some(entry) = cache.get(&(OWNER.to_owned(), fetch_key))
     {
         return match entry {
             None => DiffContent::Loading,
             Some(Err(err)) => DiffContent::Unavailable(display(err, 240)),
             Some(Ok(node)) => match extract_diff_text(node) {
-                Some(unified) if bounded_unified(unified) => {
-                    DiffContent::Loaded(unified.to_owned())
+                Some(u) if bounded_unified(u) => {
+                    DiffContent::Loaded(u.to_owned())
                 }
                 Some(_) => DiffContent::TooLarge,
                 None => DiffContent::Unavailable(
@@ -354,12 +290,9 @@ fn collect_from_plugin_state(
     workspace: &HeadlessWorkspace,
     run: &RunView,
 ) -> Vec<CollectedLanding> {
-    let Some(raw_state) = run.plugin_states.get(PLUGIN) else {
-        return Vec::new();
-    };
-    let Ok(parsed) =
-        serde_json::from_value::<VcsPluginState>(raw_state.json().clone())
-    else {
+    let Some(parsed) = run.plugin_states.get(OWNER).and_then(|raw| {
+        serde_json::from_value::<VcsPluginState>(raw.json().clone()).ok()
+    }) else {
         return Vec::new();
     };
 
@@ -380,41 +313,37 @@ fn collect_from_plugin_state(
             || raw.changes.len() > MAX_CHANGES_PER_LANDING
             || raw.files.len() > MAX_FILES_PER_LANDING;
 
-        let changes: Vec<LandedChange> = raw
+        let changes = raw
             .changes
             .into_iter()
             .take(MAX_CHANGES_PER_LANDING)
             .enumerate()
-            .map(|(idx, ch)| {
-                let first_line = ch
-                    .first_line
-                    .or(ch.description)
-                    .map(|d| first_description_line(&d))
-                    .unwrap_or_else(|| "(no description)".to_owned());
-                let short_id = ch
+            .map(|(idx, ch)| LandedChange {
+                short_id: ch
                     .short_id
                     .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| short_change_id(&ch.change_id));
-                LandedChange {
-                    change_id: ch.change_id,
-                    short_id,
-                    first_line,
-                    is_tip: ch.is_tip.unwrap_or(idx == 0),
-                    conflict: ch.conflict,
-                    divergent: ch.divergent,
-                    empty: ch.empty,
-                    bookmarks: ch
-                        .bookmarks
-                        .into_iter()
-                        .take(8)
-                        .map(|b| display(&b, 64))
-                        .collect(),
-                }
+                    .unwrap_or_else(|| short_change_id(&ch.change_id)),
+                first_line: ch
+                    .first_line
+                    .or(ch.description)
+                    .map(|d| first_line_or(&d, 180, "(no description)"))
+                    .unwrap_or_else(|| "(no description)".to_owned()),
+                change_id: ch.change_id,
+                is_tip: ch.is_tip.unwrap_or(idx == 0),
+                conflict: ch.conflict,
+                divergent: ch.divergent,
+                empty: ch.empty,
+                bookmarks: ch
+                    .bookmarks
+                    .into_iter()
+                    .take(8)
+                    .map(|b| display(&b, 64))
+                    .collect(),
             })
             .collect();
 
         let mut inline_diffs = BTreeMap::new();
-        let files: Vec<LandedFile> = if raw.state == LandingState::Ready {
+        let files = if raw.state == LandingState::Ready {
             raw.files
                 .into_iter()
                 .take(MAX_FILES_PER_LANDING)
@@ -425,10 +354,11 @@ fn collect_from_plugin_state(
                         &raw.landing_id,
                         &file.path,
                     );
-                    let expanded = is_file_expanded(state, &file_key);
-                    if let Some(unified) = file.unified {
-                        inline_diffs.insert(file.path.clone(), unified);
+                    if let Some(u) = file.unified {
+                        inline_diffs.insert(file.path.clone(), u);
                     }
+                    let expanded =
+                        local_ui_bool(state, UI_NAMESPACE, &file_key);
                     LandedFile {
                         file_key,
                         path: file.path,
@@ -451,13 +381,11 @@ fn collect_from_plugin_state(
         } else {
             raw.landing_revision
         };
-        let unavailable_reason = if raw.state == LandingState::Unavailable {
-            raw.unavailable_reason
-                .filter(|r| !r.trim().is_empty())
-                .map(|r| display(&r, 240))
-        } else {
-            None
-        };
+        let unavailable_reason = (raw.state == LandingState::Unavailable)
+            .then_some(raw.unavailable_reason)
+            .flatten()
+            .filter(|r| !r.trim().is_empty())
+            .map(|r| display(&r, 240));
 
         out.push(CollectedLanding {
             summary: LandingSummary {
@@ -496,15 +424,13 @@ fn collect_from_landed_card(
     let landing_id = format!("card:{}:{card_index}", card.from.0);
     let run_id = run.id.0.to_string();
     let total_changes = card.changes.len();
-    let truncated = total_changes > MAX_CHANGES_PER_LANDING
-        || card.conflicts.len() > MAX_FILES_PER_LANDING;
     let landing_state = if total_changes == 0 {
         LandingState::Empty
     } else {
         LandingState::Ready
     };
 
-    let changes: Vec<LandedChange> = card
+    let changes = card
         .changes
         .iter()
         .take(MAX_CHANGES_PER_LANDING)
@@ -519,7 +445,7 @@ fn collect_from_landed_card(
             .map(|path| {
                 let file_key =
                     landed_file_key(&repo_id, &run_id, &landing_id, path);
-                let expanded = is_file_expanded(state, &file_key);
+                let expanded = local_ui_bool(state, UI_NAMESPACE, &file_key);
                 LandedFile {
                     file_key,
                     path: path.clone(),
@@ -537,16 +463,15 @@ fn collect_from_landed_card(
         Vec::new()
     };
 
-    let tip_commit = card
+    let landing_revision = card
         .changes
         .first()
         .map(|c| c.commit_id.as_str())
-        .unwrap_or("");
-    let landing_revision = if !tip_commit.is_empty() {
-        tip_commit.to_owned()
-    } else {
-        digest((&repo_id, &landing_id, total_changes, &card.conflicts))
-    };
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            digest((&repo_id, &landing_id, total_changes, &card.conflicts))
+        });
 
     CollectedLanding {
         summary: LandingSummary {
@@ -561,7 +486,8 @@ fn collect_from_landed_card(
             file_count: files.len(),
             changes,
             files,
-            truncated,
+            truncated: total_changes > MAX_CHANGES_PER_LANDING
+                || card.conflicts.len() > MAX_FILES_PER_LANDING,
         },
         inline_diffs: BTreeMap::new(),
     }
@@ -575,20 +501,20 @@ fn collect_from_repo_landing(
     let (landing_state, unavailable_reason, change_count) =
         if let Some(err) = entry.failed.as_deref().filter(|e| !e.is_empty()) {
             (LandingState::Unavailable, Some(display(err, 240)), 0)
-        } else if let Some(count) = entry.landed {
-            if count == 0 {
-                (LandingState::Empty, None, 0)
-            } else {
-                (LandingState::Ready, None, count)
-            }
         } else {
-            return None;
+            let count = entry.landed?;
+            let st = if count == 0 {
+                LandingState::Empty
+            } else {
+                LandingState::Ready
+            };
+            (st, None, count)
         };
 
     let repo_id = entry.repo.0.clone();
     let repo_name = resolve_repo_name(workspace, &repo_id);
     let landing_id = format!("repo-landing:{}", run.id.0);
-    let head = run
+    let landing_revision = run
         .heads
         .get(&repo_name)
         .or_else(|| run.heads.get(&repo_id))
@@ -603,7 +529,7 @@ fn collect_from_repo_landing(
             repo_name,
             run_id: run.id.0.to_string(),
             landing_id,
-            landing_revision: head,
+            landing_revision,
             state: landing_state,
             unavailable_reason,
             change_count,
@@ -629,121 +555,87 @@ impl VcsLanded {
 
         let mut collected = Vec::new();
         let mut seen = BTreeSet::new();
+        let mut push_unique = |entry: CollectedLanding| {
+            let key = (
+                entry.summary.repo_id.clone(),
+                entry.summary.landing_id.clone(),
+            );
+            if collected.len() < MAX_LANDINGS && seen.insert(key) {
+                collected.push(entry);
+            }
+        };
 
         for item in collect_from_plugin_state(state, workspace, run) {
-            let key = (
-                item.summary.repo_id.clone(),
-                item.summary.landing_id.clone(),
-            );
-            if seen.insert(key) {
-                collected.push(item);
-            }
+            push_unique(item);
         }
-
         for (idx, item) in run.items.iter().enumerate() {
-            if collected.len() >= MAX_LANDINGS {
-                break;
-            }
             if let Item::Landed(card) = item {
-                let entry =
-                    collect_from_landed_card(state, workspace, run, card, idx);
-                let key = (
-                    entry.summary.repo_id.clone(),
-                    entry.summary.landing_id.clone(),
-                );
-                if seen.insert(key) {
-                    collected.push(entry);
-                }
+                push_unique(collect_from_landed_card(
+                    state, workspace, run, card, idx,
+                ));
             }
         }
-
         for repo_landing in &run.landings {
-            if collected.len() >= MAX_LANDINGS {
-                break;
-            }
             if let Some(entry) =
                 collect_from_repo_landing(workspace, run, repo_landing)
             {
-                let key = (
-                    entry.summary.repo_id.clone(),
-                    entry.summary.landing_id.clone(),
-                );
-                if seen.insert(key) {
-                    collected.push(entry);
-                }
+                push_unique(entry);
             }
         }
-
         if collected.is_empty() {
             return None;
         }
 
-        let stored_selection = read_selected_landing(state, run.id.0.as_ref());
-        let selected_landing = stored_selection
-            .filter(|sel| {
-                collected.iter().any(|c| {
-                    landing_selection_key(
-                        &c.summary.repo_id,
-                        &c.summary.landing_id,
-                    ) == *sel
-                })
-            })
-            .or_else(|| {
-                collected.first().map(|c| {
-                    landing_selection_key(
-                        &c.summary.repo_id,
-                        &c.summary.landing_id,
-                    )
-                })
-            });
+        let sel_key = |c: &CollectedLanding| {
+            landing_selection_key(&c.summary.repo_id, &c.summary.landing_id)
+        };
+        let selected_landing = local_ui_str(
+            state,
+            UI_NAMESPACE,
+            &format!("selected_landing:{}", run.id.0),
+        )
+        .map(str::to_owned)
+        .filter(|sel| collected.iter().any(|c| sel_key(c) == *sel))
+        .or_else(|| collected.first().map(sel_key));
 
         let mut diffs = BTreeMap::new();
         let mut inline_diff_keys = BTreeSet::new();
         let mut landings = Vec::with_capacity(collected.len());
 
         for mut entry in collected {
+            let repo = entry.summary.repo_id.clone();
+            let lid = entry.summary.landing_id.clone();
             for path in entry.inline_diffs.keys() {
                 inline_diff_keys.insert((
-                    entry.summary.repo_id.clone(),
-                    entry.summary.landing_id.clone(),
+                    repo.clone(),
+                    lid.clone(),
                     path.clone(),
                 ));
             }
             let is_selected = selected_landing.as_deref()
-                == Some(
-                    landing_selection_key(
-                        &entry.summary.repo_id,
-                        &entry.summary.landing_id,
-                    )
-                    .as_str(),
-                );
+                == Some(landing_selection_key(&repo, &lid).as_str());
             if is_selected && entry.summary.state == LandingState::Ready {
+                let rev = &entry.summary.landing_revision;
                 for file in &mut entry.summary.files {
                     if file.expanded {
-                        let slot = landed_diff_slot(
-                            &entry.summary.repo_id,
-                            &entry.summary.landing_id,
-                            &file.path,
-                        );
-                        file.diff_slot = Some(slot);
+                        file.diff_slot = Some(format!(
+                            "{DIFF_SLOT_PREFIX}{repo}/{lid}/{}",
+                            file.path
+                        ));
+                        let inline = entry
+                            .inline_diffs
+                            .get(&file.path)
+                            .map(String::as_str);
+                        let fk =
+                            landed_diff_fetch_key(&repo, &lid, rev, &file.path);
                         let content = resolve_diff_content(
                             state,
-                            &entry.summary.repo_id,
-                            &entry.summary.landing_id,
-                            &entry.summary.landing_revision,
-                            &file.path,
+                            fk,
                             file.binary,
-                            entry
-                                .inline_diffs
-                                .get(&file.path)
-                                .map(String::as_str),
+                            inline,
                         );
                         diffs.insert(
-                            (
-                                entry.summary.repo_id.clone(),
-                                entry.summary.landing_id.clone(),
-                                file.path.clone(),
-                            ),
+                            (repo.clone(), lid.clone(), file.path.clone()),
                             content,
                         );
                     }
@@ -772,14 +664,12 @@ impl VcsLanded {
         let Some(selected) = self.view.selected_landing.as_deref() else {
             return out;
         };
-        let Some(summary) = self.view.landings.iter().find(|entry| {
-            landing_selection_key(&entry.repo_id, &entry.landing_id) == selected
+        let Some(summary) = self.view.landings.iter().find(|e| {
+            e.state == LandingState::Ready
+                && landing_selection_key(&e.repo_id, &e.landing_id) == selected
         }) else {
             return out;
         };
-        if summary.state != LandingState::Ready {
-            return out;
-        }
         for file in &summary.files {
             if file.expanded
                 && let Some(slot) = file.diff_slot.as_deref()
@@ -816,20 +706,16 @@ fn draw_diff_content(
     content: Option<&DiffContent>,
     theme: &Theme,
 ) -> El {
-    let key = format!("native-vcs-landed-diff-{:?}", mount);
-    let label = format!("Landed diff for {}/{}", summary.repo_id, file.path);
+    let key = format!("native-vcs-landed-diff-{mount:?}");
     match content {
-        Some(DiffContent::Loaded(unified)) => col()
-            .key(key)
-            .role("region")
-            .label(label)
-            .focusable(true)
-            .selection_group(true)
-            .w_full()
-            .min_w(0.0)
-            .max_h(sp(96.0))
-            .scroll(Default::default())
-            .child(unified_diff(unified, Some(&file.path), theme)),
+        Some(DiffContent::Loaded(unified)) => diff_scroll_box(
+            key,
+            format!("Landed diff for {}/{}", summary.repo_id, file.path),
+            true,
+            unified,
+            &file.path,
+            theme,
+        ),
         Some(DiffContent::Binary) => text("Binary file diff is unavailable.")
             .key(key)
             .wrap_anywhere(),

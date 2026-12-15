@@ -1,13 +1,5 @@
 //! Bounded host projection and expansion state for `heiko-codemode` call cards
 //! from streaming and stored data (#379).
-//!
-//! Normalizes live (`CallData::nested` + `CallData::updates`) and stored
-//! (`result.details.calls`) rows identically to `heiko_codemode::ui`, rejects
-//! mismatched `call_id` / stale updates, maps malformed stored details or
-//! absent results to [`SourceKind::Malformed`] without inferring success, and
-//! keeps script text strictly inert.
-
-use std::collections::BTreeSet;
 
 use heiko_agent::tool::RunId;
 use heiko_ui_plugin::{
@@ -16,13 +8,18 @@ use heiko_ui_plugin::{
     NestedMark,
     wire_dto::codemode::StoreWritesMirror,
 };
-use heiko_ui_state::{
-    route::Route,
-    view::{Item, RunView, ToolCard, ToolState},
-};
+use heiko_ui_state::view::{RunView, ToolCard, ToolState};
 use serde::Serialize;
 use serde_json::Value;
 
+use super::{
+    active_run,
+    bool_field,
+    str_field,
+    trim_non_empty,
+    u64_field,
+    unique_tool_cards,
+};
 use crate::{
     shell::luau_root::{
         display_capped as display,
@@ -32,6 +29,9 @@ use crate::{
 };
 
 const OWNER: &str = "heiko-codemode";
+const TOOL_NAME: &str = "codemode";
+pub(crate) const UI_NAMESPACE: &str = "heiko-codemode-card";
+
 const MAX_CARDS: usize = 64;
 const MAX_ROWS_PER_CARD: usize = 256;
 const MAX_ARGS_BYTES: usize = 512;
@@ -42,13 +42,7 @@ const MAX_PRINTED_LINES: usize = 128;
 const MAX_PRINTED_LINE_BYTES: usize = 512;
 const MAX_MARKS_PER_ROW: usize = 8;
 
-/// Scoped key for one nested call inside a codemode card (`"{call_id}/{inner_id}"`).
-fn scoped_nested_key(call_id: &str, inner_id: &str) -> String {
-    format!("{call_id}/{inner_id}")
-}
-
 heiko_ui_client::define_str_enum! {
-    /// Where a codemode card's rows came from.
     pub(crate) enum SourceKind {
         Live => "live",
         Stored => "stored",
@@ -57,7 +51,6 @@ heiko_ui_client::define_str_enum! {
 }
 
 heiko_ui_client::define_str_enum! {
-    /// Normalized status of one nested call row.
     pub(crate) enum NestedStatus {
         Running => "running",
         Ok => "ok",
@@ -66,7 +59,6 @@ heiko_ui_client::define_str_enum! {
     }
 }
 
-/// One nested tool or decider call inside a `codemode` script card.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct NestedCallRow {
     pub(crate) inner_id: String,
@@ -89,9 +81,12 @@ pub(crate) struct NestedCallRow {
     pub(crate) body_slot: Option<String>,
 }
 
-/// Projected view of one `codemode` tool call card.
-///
-/// `script_text` is strictly inert display text and is never evaluated.
+impl NestedCallRow {
+    fn is_terminal(&self) -> bool {
+        matches!(self.status, NestedStatus::Ok | NestedStatus::Error)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct CodemodeCallCard {
     pub(crate) call_id: String,
@@ -117,45 +112,32 @@ pub(crate) struct CodemodeCallCard {
     pub(crate) has_printed: bool,
 }
 
-/// Bounded read model for all `codemode` call cards on the active run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct View {
     pub(crate) run: String,
     pub(crate) cards: Vec<CodemodeCallCard>,
 }
 
-const TOOL_NAME: &str = "codemode";
-const UI_NAMESPACE: &str = "heiko-codemode-card";
-
-/// UI state key for a card's calls fold (mirrors `heiko_codemode::ui::calls_key`).
 pub(crate) fn calls_key(call_id: &str) -> String {
     format!("codemode-calls-{call_id}")
 }
 
-/// UI state key for a card's script fold (mirrors `heiko_codemode::ui::code_key`).
 pub(crate) fn code_key(call_id: &str) -> String {
     format!("codemode-code-{call_id}")
 }
 
-/// UI state key for a card's printed output fold (mirrors `heiko_codemode::ui::printed_key`).
 pub(crate) fn printed_key(call_id: &str) -> String {
     format!("codemode-printed-{call_id}")
 }
 
-/// UI state key for one nested call row inside a codemode card.
 pub(crate) fn nested_key(call_id: &str, inner_id: &str) -> String {
     format!("codemode-nested-{call_id}/{inner_id}")
 }
 
-fn scoped_ui_key(run_id: &str, key: &str) -> String {
-    format!("{run_id}\u{1f}{key}")
-}
-
 fn is_open(state: &RuneShellState, run_id: &str, key: &str) -> bool {
-    local_ui_bool(state, UI_NAMESPACE, &scoped_ui_key(run_id, key))
+    local_ui_bool(state, UI_NAMESPACE, &format!("{run_id}\u{1f}{key}"))
 }
 
-/// Mirrors `heiko_codemode::ui::wall`.
 pub(crate) fn wall(ms: u64) -> String {
     if ms < 1000 {
         format!("{ms} ms")
@@ -164,19 +146,16 @@ pub(crate) fn wall(ms: u64) -> String {
     }
 }
 
-/// Mirrors `heiko_codemode::ui::failure`.
 pub(crate) fn failure(text: &str, failed: bool) -> Option<String> {
     if !failed {
         return None;
     }
     let Some((_, rest)) = text.split_once("\nOutput:\n") else {
-        let trimmed = text.trim();
-        return (!trimmed.is_empty()).then(|| trimmed.to_owned());
+        return trim_non_empty(text).map(str::to_owned);
     };
     let (_, error) = rest.rsplit_once("Script error:\n")?;
-    let head = error.split("\n\n").next().unwrap_or(error);
-    let trimmed = head.trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    trim_non_empty(error.split("\n\n").next().unwrap_or(error))
+        .map(str::to_owned)
 }
 
 fn display_multiline_capped(text: &str, limit: usize) -> String {
@@ -194,239 +173,179 @@ fn display_multiline_capped(text: &str, limit: usize) -> String {
 }
 
 fn strip_inner_id<'a>(call_id: &str, raw_id: &'a str) -> Option<&'a str> {
-    let prefix = format!("{call_id}/");
-    if let Some(rest) = raw_id.strip_prefix(&prefix) {
+    if let Some(rest) = raw_id.strip_prefix(&format!("{call_id}/")) {
         return (!rest.is_empty()).then_some(rest);
     }
-    // Reject any row id scoped to a different parent call_id.
-    if raw_id.contains('/') {
-        return None;
-    }
-    (!raw_id.is_empty()).then_some(raw_id)
+    (!raw_id.contains('/') && !raw_id.is_empty()).then_some(raw_id)
 }
 
-fn format_cost(cost: Option<f64>) -> Option<String> {
-    cost.filter(|value| value.is_finite() && *value >= 0.0)
-        .map(|value| format!("${value:.4}"))
-}
-
-fn format_marks(marks: &[NestedMark]) -> Vec<String> {
-    marks
-        .iter()
-        .take(MAX_MARKS_PER_ROW)
-        .map(|mark| match &mark.mark {
-            CardMark::Blocked { reason, by } => {
-                let actor = by.as_deref().unwrap_or(mark.plugin.as_str());
-                display(&format!("blocked by {actor}: {reason}"), 160)
-            }
-            CardMark::Flagged => {
-                display(&format!("flagged by {}", mark.plugin), 120)
-            }
-        })
-        .collect()
-}
-
-fn has_blocked_mark(marks: &[NestedMark]) -> bool {
-    marks
-        .iter()
-        .any(|mark| matches!(mark.mark, CardMark::Blocked { .. }))
-}
-
-#[derive(Clone, Debug)]
-struct NormalizedRow {
-    inner_id: String,
-    scoped_key: String,
-    name: String,
-    args_preview: String,
-    status: NestedStatus,
-    ms: Option<u64>,
-    error: Option<String>,
-    cost_label: Option<String>,
-    usage_uncertain: bool,
-    progress: Option<String>,
-    marks: Vec<NestedMark>,
-}
-
-impl NormalizedRow {
-    fn is_bad(&self) -> bool {
-        matches!(self.status, NestedStatus::Error)
-            || has_blocked_mark(&self.marks)
-    }
-
-    fn is_terminal(&self) -> bool {
-        matches!(self.status, NestedStatus::Ok | NestedStatus::Error)
-    }
-}
-
-fn parse_update_row(
-    call_id: &str,
-    row: &Value,
-    card_running: bool,
-) -> Option<NormalizedRow> {
-    let obj = row.as_object()?;
-    let raw_id = obj.get("id")?.as_str()?;
-    let inner_id = strip_inner_id(call_id, raw_id)?.to_owned();
-    let name = obj.get("name")?.as_str()?.to_owned();
-    let status_str = obj.get("status")?.as_str()?;
-    let status = match status_str {
-        "running" => {
-            if card_running {
-                NestedStatus::Running
-            } else {
-                NestedStatus::Unknown
-            }
+fn format_mark(mark: &NestedMark) -> String {
+    match &mark.mark {
+        CardMark::Blocked { reason, by } => {
+            let actor = by.as_deref().unwrap_or(mark.plugin.as_str());
+            display(&format!("blocked by {actor}: {reason}"), 160)
         }
+        CardMark::Flagged => {
+            display(&format!("flagged by {}", mark.plugin), 120)
+        }
+    }
+}
+
+enum RowParse {
+    Row(Box<NestedCallRow>),
+    Skip,
+    Malformed,
+}
+
+fn parse_json_row(call_id: &str, row: &Value, card_running: bool) -> RowParse {
+    let Some(obj) = row.as_object() else {
+        return RowParse::Malformed;
+    };
+    let (Some(raw_id), Some(name), Some(status_str)) = (
+        obj.get("id").and_then(Value::as_str),
+        obj.get("name").and_then(Value::as_str),
+        obj.get("status").and_then(Value::as_str),
+    ) else {
+        return RowParse::Malformed;
+    };
+    let status = match status_str {
+        "running" if card_running => NestedStatus::Running,
+        "running" | "cancelled" => NestedStatus::Unknown,
         "ok" => NestedStatus::Ok,
         "error" => NestedStatus::Error,
-        "cancelled" => NestedStatus::Unknown,
-        _ => return None,
+        _ => return RowParse::Malformed,
     };
-    let args_preview = display(
-        obj.get("args").and_then(Value::as_str).unwrap_or_default(),
-        MAX_ARGS_BYTES,
-    );
-    let ms = if status == NestedStatus::Running {
-        None
-    } else {
-        obj.get("ms").and_then(Value::as_u64)
+    let Some(inner_id) = strip_inner_id(call_id, raw_id) else {
+        return RowParse::Skip;
     };
-    let error = obj
-        .get("error")
-        .and_then(Value::as_str)
-        .filter(|err| !err.is_empty())
-        .map(|err| display(err, MAX_ERROR_BYTES));
-    let cost_label = format_cost(obj.get("cost").and_then(Value::as_f64));
-    let usage_uncertain = obj
-        .get("usage_uncertain")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    Some(NormalizedRow {
-        scoped_key: scoped_nested_key(call_id, &inner_id),
-        inner_id,
-        name: display(&name, 128),
-        args_preview,
+    let cost_label = obj
+        .get("cost")
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .map(|v| format!("${v:.4}"));
+    RowParse::Row(Box::new(NestedCallRow {
+        scoped_key: format!("{call_id}/{inner_id}"),
+        inner_id: inner_id.to_owned(),
+        name: display(name, 128),
+        args_preview: display(
+            obj.get("args").and_then(Value::as_str).unwrap_or_default(),
+            MAX_ARGS_BYTES,
+        ),
+        ms: (status != NestedStatus::Running)
+            .then(|| obj.get("ms").and_then(Value::as_u64))
+            .flatten(),
         status,
-        ms,
-        error,
+        error: obj
+            .get("error")
+            .and_then(Value::as_str)
+            .filter(|err| !err.is_empty())
+            .map(|err| display(err, MAX_ERROR_BYTES)),
         cost_label,
-        usage_uncertain,
+        usage_uncertain: obj
+            .get("usage_uncertain")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         progress: None,
         marks: Vec::new(),
-    })
+        expanded: false,
+        body_slot: None,
+    }))
 }
 
-/// Normalizes live nested calls and updates in the exact order of
-/// `heiko_codemode::ui::live_rows`, rejecting mismatched `call_id`s,
-/// deduplicating rows, and ignoring stale running updates after completion.
-fn live_rows(call_id: &str, card: &ToolCard) -> Vec<NormalizedRow> {
-    let card_running = matches!(card.state, ToolState::Running);
-    let data = &card.data;
-    let mut keyed: Vec<((usize, u8, usize), NormalizedRow)> = Vec::new();
+fn upsert_keyed_row(
+    list: &mut Vec<((usize, u8, usize), NestedCallRow)>,
+    sort_key: (usize, u8, usize),
+    row: NestedCallRow,
+    update_key: bool,
+) {
+    if let Some((existing_key, existing)) =
+        list.iter_mut().find(|(_, e)| e.inner_id == row.inner_id)
+    {
+        if !existing.is_terminal() || row.is_terminal() {
+            if update_key {
+                *existing_key = sort_key;
+            }
+            *existing = row;
+        }
+    } else {
+        list.push((sort_key, row));
+    }
+}
 
-    for call in data.nested.iter().filter(|call| call.parent == call_id) {
+fn live_rows(call_id: &str, card: &ToolCard) -> Vec<NestedCallRow> {
+    let running = matches!(card.state, ToolState::Running);
+    let data = &card.data;
+    let mut keyed = Vec::new();
+
+    for call in data.nested.iter().filter(|c| c.parent == call_id) {
         let Some(inner_id) = strip_inner_id(call_id, &call.id) else {
             continue;
         };
         let (status, error) = match &call.result {
-            None => (
-                if card_running {
-                    NestedStatus::Running
-                } else {
-                    NestedStatus::Unknown
-                },
-                None,
-            ),
-            Some(result) if result.error => (
-                NestedStatus::Error,
-                Some(display(&result.text, MAX_ERROR_BYTES)),
-            ),
+            None if running => (NestedStatus::Running, None),
+            None => (NestedStatus::Unknown, None),
+            Some(r) if r.error => {
+                (NestedStatus::Error, Some(display(&r.text, MAX_ERROR_BYTES)))
+            }
             Some(_) => (NestedStatus::Ok, None),
         };
         let n = inner_id.parse::<usize>().unwrap_or(usize::MAX);
-        let row = NormalizedRow {
-            inner_id: inner_id.to_owned(),
-            scoped_key: scoped_nested_key(call_id, inner_id),
-            name: display(&call.tool, 128),
-            args_preview: display(&call.args.to_string(), MAX_ARGS_BYTES),
-            status,
-            ms: None,
-            error,
-            cost_label: None,
-            usage_uncertain: false,
-            progress: (status == NestedStatus::Running)
-                .then(|| call.partial.as_deref())
-                .flatten()
-                .map(|p| display(p, MAX_PROGRESS_BYTES)),
-            marks: Vec::new(),
-        };
-        if let Some((_, existing)) = keyed
-            .iter_mut()
-            .find(|(_, existing)| existing.inner_id == row.inner_id)
-        {
-            // Never let a stale non-terminal entry overwrite a terminal row.
-            if !existing.is_terminal() || row.is_terminal() {
-                *existing = row;
-            }
-        } else {
-            keyed.push(((n, 0, 0), row));
-        }
+        upsert_keyed_row(
+            &mut keyed,
+            (n, 0, 0),
+            NestedCallRow {
+                inner_id: inner_id.to_owned(),
+                scoped_key: format!("{call_id}/{inner_id}"),
+                name: display(&call.tool, 128),
+                args_preview: display(&call.args.to_string(), MAX_ARGS_BYTES),
+                status,
+                ms: None,
+                error,
+                cost_label: None,
+                usage_uncertain: false,
+                progress: (status == NestedStatus::Running)
+                    .then_some(call.partial.as_deref())
+                    .flatten()
+                    .map(|p| display(p, MAX_PROGRESS_BYTES)),
+                marks: Vec::new(),
+                expanded: false,
+                body_slot: None,
+            },
+            false,
+        );
     }
 
-    let mut decide: Vec<((usize, u8, usize), NormalizedRow)> = Vec::new();
+    let mut decide = Vec::new();
     for details in &data.updates {
-        let Some(row_val) = details.get("decide") else {
-            continue;
-        };
-        let Some(after) = details
-            .get("after")
-            .and_then(Value::as_u64)
-            .and_then(|v| usize::try_from(v).ok())
-        else {
-            continue;
-        };
-        let Some(row) = parse_update_row(call_id, row_val, card_running) else {
-            continue;
-        };
-        let n = row
-            .inner_id
-            .strip_prefix("decide/")
-            .and_then(|num| num.parse::<usize>().ok())
-            .unwrap_or(usize::MAX);
-        if let Some((sort_key, kept)) = decide
-            .iter_mut()
-            .find(|(_, kept)| kept.inner_id == row.inner_id)
+        if let Some(row_val) = details.get("decide")
+            && let Some(after) = u64_field(details, "after")
+                .and_then(|v| usize::try_from(v).ok())
+            && let RowParse::Row(row) =
+                parse_json_row(call_id, row_val, running)
         {
-            if !kept.is_terminal() || row.is_terminal() {
-                *sort_key = (after, 1, n);
-                *kept = row;
-            }
-        } else {
-            decide.push(((after, 1, n), row));
+            let n = row
+                .inner_id
+                .strip_prefix("decide/")
+                .and_then(|num| num.parse::<usize>().ok())
+                .unwrap_or(usize::MAX);
+            upsert_keyed_row(&mut decide, (after, 1, n), *row, true);
         }
     }
     keyed.extend(decide);
 
     for details in &data.updates {
-        let Some(row_val) = details.get("infer") else {
-            continue;
-        };
-        let Some(mut latest) = parse_update_row(call_id, row_val, card_running)
-        else {
-            continue;
-        };
-        if let Some((_, row)) = keyed
-            .iter_mut()
-            .find(|(_, row)| row.inner_id == latest.inner_id)
+        if let Some(row_val) = details.get("infer")
+            && let RowParse::Row(mut latest) =
+                parse_json_row(call_id, row_val, running)
+            && let Some((_, row)) = keyed
+                .iter_mut()
+                .find(|(_, r)| r.inner_id == latest.inner_id)
+            && (!row.is_terminal() || latest.is_terminal())
         {
-            if row.is_terminal() && !latest.is_terminal() {
-                continue;
-            }
-            latest.progress = if latest.status == NestedStatus::Running {
-                row.progress.take()
-            } else {
-                None
-            };
-            *row = latest;
+            latest.progress = (latest.status == NestedStatus::Running)
+                .then(|| row.progress.take())
+                .flatten();
+            *row = *latest;
         }
     }
 
@@ -440,16 +359,13 @@ fn live_rows(call_id: &str, card: &ToolCard) -> Vec<NormalizedRow> {
 
 enum StoredParse {
     Rows {
-        rows: Vec<NormalizedRow>,
+        rows: Vec<NestedCallRow>,
         complete: bool,
     },
     Absent,
     Malformed,
 }
 
-/// Normalizes stored `details.calls`, rejecting mismatched `call_id` rows and
-/// returning [`StoredParse::Malformed`] on corrupt structures rather than
-/// inferring success.
 fn stored_rows(call_id: &str, details: &Value) -> StoredParse {
     let Some(obj) = details.as_object() else {
         return StoredParse::Malformed;
@@ -460,85 +376,53 @@ fn stored_rows(call_id: &str, details: &Value) -> StoredParse {
     let Some(arr) = calls_val.as_array() else {
         return StoredParse::Malformed;
     };
-    let mut rows: Vec<NormalizedRow> = Vec::new();
+    let mut rows: Vec<NestedCallRow> = Vec::new();
     for entry in arr.iter().take(MAX_ROWS_PER_CARD) {
-        let Some(entry_obj) = entry.as_object() else {
-            return StoredParse::Malformed;
-        };
-        let Some(raw_id) = entry_obj.get("id").and_then(Value::as_str) else {
-            return StoredParse::Malformed;
-        };
-        let Some(name) = entry_obj.get("name").and_then(Value::as_str) else {
-            return StoredParse::Malformed;
-        };
-        let Some(status_str) = entry_obj.get("status").and_then(Value::as_str)
-        else {
-            return StoredParse::Malformed;
-        };
-        let status = match status_str {
-            "ok" => NestedStatus::Ok,
-            "error" => NestedStatus::Error,
-            "running" | "cancelled" => NestedStatus::Unknown,
-            _ => return StoredParse::Malformed,
-        };
-        // Reject rows belonging to another codemode call_id.
-        let Some(inner_id) = strip_inner_id(call_id, raw_id) else {
-            continue;
-        };
-        let row = NormalizedRow {
-            inner_id: inner_id.to_owned(),
-            scoped_key: scoped_nested_key(call_id, inner_id),
-            name: display(name, 128),
-            args_preview: display(
-                entry_obj
-                    .get("args")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-                MAX_ARGS_BYTES,
-            ),
-            status,
-            ms: entry_obj.get("ms").and_then(Value::as_u64),
-            error: entry_obj
-                .get("error")
-                .and_then(Value::as_str)
-                .filter(|err| !err.is_empty())
-                .map(|err| display(err, MAX_ERROR_BYTES)),
-            cost_label: format_cost(
-                entry_obj.get("cost").and_then(Value::as_f64),
-            ),
-            usage_uncertain: entry_obj
-                .get("usage_uncertain")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            progress: None,
-            marks: Vec::new(),
-        };
-        if let Some(existing) = rows
-            .iter_mut()
-            .find(|existing| existing.inner_id == row.inner_id)
-        {
-            *existing = row;
-        } else {
-            rows.push(row);
+        match parse_json_row(call_id, entry, false) {
+            RowParse::Row(row) => {
+                if let Some(existing) =
+                    rows.iter_mut().find(|e| e.inner_id == row.inner_id)
+                {
+                    *existing = *row;
+                } else {
+                    rows.push(*row);
+                }
+            }
+            RowParse::Skip => {}
+            RowParse::Malformed => return StoredParse::Malformed,
         }
     }
     let complete = obj.get("complete").and_then(Value::as_bool).unwrap_or(true);
     StoredParse::Rows { rows, complete }
 }
 
-fn attach_marks(rows: &mut [NormalizedRow], data: &CallData) {
+fn attach_marks_and_count_bad(
+    rows: &mut [NestedCallRow],
+    data: &CallData,
+) -> usize {
+    let mut bad = 0;
     for row in rows {
-        let mut marks: Vec<NestedMark> =
-            data.marks_of(&row.scoped_key).cloned().collect();
-        if marks.is_empty() && row.inner_id != row.scoped_key {
-            marks = data.marks_of(&row.inner_id).cloned().collect();
+        let mut raw: Vec<&NestedMark> =
+            data.marks_of(&row.scoped_key).collect();
+        if raw.is_empty() && row.inner_id != row.scoped_key {
+            raw = data.marks_of(&row.inner_id).collect();
         }
-        row.marks = marks;
+        let blocked = raw
+            .iter()
+            .any(|m| matches!(m.mark, CardMark::Blocked { .. }));
+        if matches!(row.status, NestedStatus::Error) || blocked {
+            bad += 1;
+        }
+        row.marks = raw
+            .into_iter()
+            .take(MAX_MARKS_PER_ROW)
+            .map(format_mark)
+            .collect();
     }
+    bad
 }
 
-/// Mirrors `heiko_codemode::ui::counts` and `heiko_codemode::ui::subject`.
-fn subject_for_rows(rows: &[NormalizedRow], ended: bool) -> String {
+fn subject_for_rows(rows: &[NestedCallRow], ended: bool) -> String {
     let mut counts: Vec<(&str, usize)> = Vec::new();
     for row in rows {
         match counts.iter_mut().find(|(name, _)| *name == row.name) {
@@ -546,55 +430,17 @@ fn subject_for_rows(rows: &[NormalizedRow], ended: bool) -> String {
             None => counts.push((&row.name, 1)),
         }
     }
-    let mut parts = Vec::new();
-    for (name, count) in counts {
-        parts.push(match count {
+    let mut parts: Vec<String> = counts
+        .into_iter()
+        .map(|(name, n)| match n {
             1 => name.to_owned(),
             n => format!("{name} ×{n}"),
-        });
-    }
+        })
+        .collect();
     if rows.is_empty() && ended {
         parts.push("no calls".into());
     }
     parts.join(", ")
-}
-
-fn counted_calls(n: usize) -> String {
-    if n == 1 {
-        "1 call".into()
-    } else {
-        format!("{n} calls")
-    }
-}
-
-/// Mirrors `heiko_codemode::ui::receipt`.
-fn receipt_for_rows(
-    rows: &[NormalizedRow],
-    failed: Option<&str>,
-) -> (Vec<String>, Option<String>) {
-    let n = rows.len();
-    let count = (n > 0).then(|| counted_calls(n));
-    let mut parts = Vec::new();
-    let line_failed = match failed {
-        Some(error) => {
-            parts.extend(count);
-            Some(display(
-                error.lines().next().unwrap_or_default(),
-                MAX_ERROR_BYTES,
-            ))
-        }
-        None => match rows.iter().filter(|row| row.is_bad()).count() {
-            0 => {
-                parts.extend(count);
-                None
-            }
-            bad => Some(format!("{bad} of {n} failed")),
-        },
-    };
-    if rows.iter().any(|row| row.usage_uncertain) {
-        parts.push("final usage unknown".into());
-    }
-    (parts, line_failed)
 }
 
 fn human_size(bytes: usize) -> String {
@@ -602,6 +448,15 @@ fn human_size(bytes: usize) -> String {
         0..1024 => format!("{bytes} B"),
         1024..1_048_576 => format!("{:.1} KB", bytes as f64 / 1024.0),
         _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
+    }
+}
+
+fn push_capped_lines(lines: &mut Vec<String>, text: &str) {
+    for line in text.lines() {
+        if lines.len() >= MAX_PRINTED_LINES {
+            break;
+        }
+        lines.push(display(line, MAX_PRINTED_LINE_BYTES));
     }
 }
 
@@ -617,45 +472,31 @@ fn extract_printed_lines(details: Option<&Value>) -> Vec<String> {
         if lines.len() >= MAX_PRINTED_LINES {
             break;
         }
-        let text = item.get("text").and_then(Value::as_str);
-        let bytes = item.get("bytes").and_then(Value::as_u64).unwrap_or(0);
-        match item.get("kind").and_then(Value::as_str) {
-            _ if item.get("cut").and_then(Value::as_bool) == Some(true) => {
-                for line in text.unwrap_or_default().lines() {
-                    if lines.len() >= MAX_PRINTED_LINES {
-                        break;
-                    }
-                    lines.push(display(line, MAX_PRINTED_LINE_BYTES));
-                }
+        let text = str_field(item, "text");
+        let bytes = u64_field(item, "bytes").unwrap_or(0) as usize;
+        match str_field(item, "kind") {
+            _ if bool_field(item, "cut") => {
+                push_capped_lines(&mut lines, text.unwrap_or_default());
                 if lines.len() < MAX_PRINTED_LINES {
                     lines.push(format!(
                         "[the card keeps the head of {}]",
-                        human_size(bytes as usize)
+                        human_size(bytes)
                     ));
                 }
             }
             Some("text") => {
-                let Some(text) = text else { continue };
-                for line in text.lines() {
-                    if lines.len() >= MAX_PRINTED_LINES {
-                        break;
-                    }
-                    lines.push(display(line, MAX_PRINTED_LINE_BYTES));
+                if let Some(t) = text {
+                    push_capped_lines(&mut lines, t);
                 }
             }
             Some("json") => {
-                let Some(value) = item.get("value") else {
-                    continue;
-                };
-                lines.push(display(&value.to_string(), MAX_PRINTED_LINE_BYTES));
+                if let Some(v) = item.get("value") {
+                    lines.push(display(&v.to_string(), MAX_PRINTED_LINE_BYTES));
+                }
             }
             Some("image") => {
-                let mime =
-                    item.get("mime").and_then(Value::as_str).unwrap_or("image");
-                lines.push(format!(
-                    "[image · {mime} · {}]",
-                    human_size(bytes as usize)
-                ));
+                let mime = str_field(item, "mime").unwrap_or("image");
+                lines.push(format!("[image · {mime} · {}]", human_size(bytes)));
             }
             _ => {}
         }
@@ -664,12 +505,8 @@ fn extract_printed_lines(details: Option<&Value>) -> Vec<String> {
 }
 
 fn extract_store_summary(details: Option<&Value>) -> Option<String> {
-    let store = details?.get("store")?;
     let writes: StoreWritesMirror =
-        serde_json::from_value(store.clone()).ok()?;
-    if writes.set.is_empty() && writes.delete.is_empty() {
-        return None;
-    }
+        serde_json::from_value(details?.get("store")?.clone()).ok()?;
     let mut parts = Vec::new();
     if !writes.set.is_empty() {
         let keys: Vec<&str> = writes.set.keys().map(String::as_str).collect();
@@ -678,7 +515,7 @@ fn extract_store_summary(details: Option<&Value>) -> Option<String> {
     if !writes.delete.is_empty() {
         parts.push(format!("deleted {}", writes.delete.join(", ")));
     }
-    Some(display(&parts.join(" · "), 256))
+    (!parts.is_empty()).then(|| display(&parts.join(" · "), 256))
 }
 
 fn project_card(
@@ -688,162 +525,111 @@ fn project_card(
 ) -> CodemodeCallCard {
     let run_id = run.id.0.as_ref();
     let call_id = card.call_id.as_str();
-    let details = card
-        .data
-        .result
-        .as_ref()
-        .and_then(|result| result.details.as_ref());
+    let details = card.data.result.as_ref().and_then(|r| r.details.as_ref());
 
-    let (source_kind, mut norm_rows, complete, malformed_reason) =
+    let malformed =
+        |rows, msg: String| (SourceKind::Malformed, rows, false, Some(msg));
+    let (source_kind, mut rows, complete, malformed_reason) =
         match (&card.data.result, &card.state) {
-            (Some(result), _) => match details {
-                Some(details_val) => match stored_rows(call_id, details_val) {
-                    StoredParse::Rows { rows, complete } => {
-                        (SourceKind::Stored, rows, complete, None)
-                    }
-                    StoredParse::Absent => {
-                        if result.error {
-                            (SourceKind::Stored, Vec::new(), true, None)
-                        } else {
-                            (
-                                SourceKind::Malformed,
-                                Vec::new(),
-                                false,
-                                Some(
-                                    "Malformed codemode call details"
-                                        .to_owned(),
-                                ),
-                            )
-                        }
-                    }
-                    StoredParse::Malformed => (
-                        SourceKind::Malformed,
-                        Vec::new(),
-                        false,
-                        Some("Malformed codemode call details".to_owned()),
-                    ),
-                },
-                None => {
-                    if result.error {
-                        (SourceKind::Stored, Vec::new(), true, None)
-                    } else {
-                        (
-                            SourceKind::Malformed,
-                            Vec::new(),
-                            false,
-                            Some("Missing codemode call details".to_owned()),
-                        )
-                    }
+            (Some(res), _) => match details.map(|d| stored_rows(call_id, d)) {
+                Some(StoredParse::Rows { rows, complete }) => {
+                    (SourceKind::Stored, rows, complete, None)
                 }
+                Some(StoredParse::Absent) | None if res.error => {
+                    (SourceKind::Stored, Vec::new(), true, None)
+                }
+                Some(StoredParse::Absent | StoredParse::Malformed) => {
+                    malformed(
+                        Vec::new(),
+                        "Malformed codemode call details".to_owned(),
+                    )
+                }
+                None => malformed(
+                    Vec::new(),
+                    "Missing codemode call details".to_owned(),
+                ),
             },
             (None, ToolState::Running) => {
                 (SourceKind::Live, live_rows(call_id, card), true, None)
             }
-            // Never infer success when the tool is no longer running yet has no result.
-            (None, ToolState::Failed(err)) => (
-                SourceKind::Malformed,
+            (None, ToolState::Failed(err)) => malformed(
                 live_rows(call_id, card),
-                false,
-                Some(if err.trim().is_empty() {
-                    "Codemode call failed without result".to_owned()
-                } else {
-                    display(err, MAX_ERROR_BYTES)
-                }),
+                trim_non_empty(err).map_or_else(
+                    || "Codemode call failed without result".to_owned(),
+                    |e| display(e, MAX_ERROR_BYTES),
+                ),
             ),
-            (None, ToolState::Blocked { reason, .. }) => (
-                SourceKind::Malformed,
+            (None, ToolState::Blocked { reason, .. }) => malformed(
                 live_rows(call_id, card),
-                false,
-                Some(if reason.trim().is_empty() {
-                    "Codemode call was blocked".to_owned()
-                } else {
-                    display(reason, MAX_ERROR_BYTES)
-                }),
+                trim_non_empty(reason).map_or_else(
+                    || "Codemode call was blocked".to_owned(),
+                    |r| display(r, MAX_ERROR_BYTES),
+                ),
             ),
-            (None, ToolState::Done { .. } | ToolState::Flagged { .. }) => (
-                SourceKind::Malformed,
-                live_rows(call_id, card),
-                false,
-                Some("Missing codemode result".to_owned()),
-            ),
+            (None, ToolState::Done { .. } | ToolState::Flagged { .. }) => {
+                malformed(
+                    live_rows(call_id, card),
+                    "Missing codemode result".to_owned(),
+                )
+            }
         };
 
-    attach_marks(&mut norm_rows, &card.data);
+    let bad_count = attach_marks_and_count_bad(&mut rows, &card.data);
+    for row in &mut rows {
+        row.expanded =
+            is_open(state, run_id, &nested_key(call_id, &row.inner_id));
+    }
 
-    let script_failure = card
+    let raw_failed = card
         .data
         .result
         .as_ref()
-        .and_then(|result| failure(&result.text, result.error));
-    let raw_failed = script_failure.or(malformed_reason);
+        .and_then(|res| failure(&res.text, res.error))
+        .or(malformed_reason);
 
     let ended =
         card.data.result.is_some() || !matches!(card.state, ToolState::Running);
-    let subject =
-        if source_kind == SourceKind::Malformed && norm_rows.is_empty() {
-            "malformed details".to_owned()
-        } else {
-            subject_for_rows(&norm_rows, ended)
-        };
-    let (mut receipt, failed) =
-        receipt_for_rows(&norm_rows, raw_failed.as_deref());
+    let subject = if source_kind == SourceKind::Malformed && rows.is_empty() {
+        "malformed details".to_owned()
+    } else {
+        subject_for_rows(&rows, ended)
+    };
+
+    let n = rows.len();
+    let count = (n > 0).then(|| match n {
+        1 => "1 call".into(),
+        n => format!("{n} calls"),
+    });
+    let mut receipt = Vec::new();
+    let failed = match raw_failed.as_deref() {
+        Some(error) => {
+            receipt.extend(count);
+            Some(display(
+                error.lines().next().unwrap_or_default(),
+                MAX_ERROR_BYTES,
+            ))
+        }
+        None if bad_count == 0 => {
+            receipt.extend(count);
+            None
+        }
+        None => Some(format!("{bad_count} of {n} failed")),
+    };
+    if rows.iter().any(|r| r.usage_uncertain) {
+        receipt.push("final usage unknown".into());
+    }
     if source_kind == SourceKind::Malformed
-        && !receipt.iter().any(|part| part == "malformed")
+        && !receipt.iter().any(|p| p == "malformed")
     {
         receipt.push("malformed".into());
     }
 
-    let calls_open = is_open(state, run_id, &calls_key(call_id));
     let code_open = is_open(state, run_id, &code_key(call_id));
     let printed_open = is_open(state, run_id, &printed_key(call_id));
-
-    let raw_script = card
-        .data
-        .args
-        .get("code")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let raw_script = str_field(&card.data.args, "code").unwrap_or_default();
     let has_script = !raw_script.is_empty();
-    let script_text = (code_open && has_script)
-        .then(|| display_multiline_capped(raw_script, MAX_SCRIPT_BYTES));
-
     let all_printed = extract_printed_lines(details);
     let has_printed = !all_printed.is_empty();
-    let printed_lines = if printed_open {
-        all_printed
-    } else {
-        Vec::new()
-    };
-
-    let elapsed_label = details
-        .and_then(|d| d.get("wall_ms"))
-        .and_then(Value::as_u64)
-        .map(wall);
-    let store_summary = extract_store_summary(details);
-
-    let rows = norm_rows
-        .into_iter()
-        .map(|row| {
-            let expanded =
-                is_open(state, run_id, &nested_key(call_id, &row.inner_id));
-            let marks = format_marks(&row.marks);
-            NestedCallRow {
-                inner_id: row.inner_id,
-                scoped_key: row.scoped_key,
-                name: row.name,
-                args_preview: row.args_preview,
-                status: row.status,
-                ms: row.ms,
-                error: row.error,
-                cost_label: row.cost_label,
-                usage_uncertain: row.usage_uncertain,
-                progress: row.progress,
-                marks,
-                expanded,
-                body_slot: None,
-            }
-        })
-        .collect();
 
     CodemodeCallCard {
         call_id: card.call_id.clone(),
@@ -852,15 +638,20 @@ fn project_card(
         subject,
         receipt,
         failed,
-        elapsed_label,
+        elapsed_label: details.and_then(|d| u64_field(d, "wall_ms")).map(wall),
         rows,
         complete,
-        calls_open,
+        calls_open: is_open(state, run_id, &calls_key(call_id)),
         code_open,
         printed_open,
-        script_text,
-        printed_lines,
-        store_summary,
+        script_text: (code_open && has_script)
+            .then(|| display_multiline_capped(raw_script, MAX_SCRIPT_BYTES)),
+        printed_lines: if printed_open {
+            all_printed
+        } else {
+            Vec::new()
+        },
+        store_summary: extract_store_summary(details),
         has_script,
         has_printed,
     }
@@ -875,31 +666,13 @@ pub(crate) struct CodemodeCard {
 impl CodemodeCard {
     pub(crate) fn capture(state: &RuneShellState) -> Option<Self> {
         state.with_workspace(|workspace| {
-            let Route::Run(run_id) = workspace.route() else {
-                return None;
-            };
-            let run = workspace.synced.runs.iter().find(|r| r.id == *run_id)?;
-            let mut seen_calls = BTreeSet::new();
-            let mut cards = Vec::new();
-            for item in &run.items {
-                if cards.len() >= MAX_CARDS {
-                    break;
-                }
-                let Item::Tool(card) = item else {
-                    continue;
-                };
-                if card.tool != TOOL_NAME {
-                    continue;
-                }
-                if !seen_calls.insert(card.call_id.clone()) {
-                    continue;
-                }
-                cards.push(project_card(state, run, card));
-            }
-            if cards.is_empty() {
-                return None;
-            }
-            Some(Self {
+            let run = active_run(workspace)?;
+            let cards: Vec<CodemodeCallCard> =
+                unique_tool_cards(run, MAX_CARDS, |c| c.tool == TOOL_NAME)
+                    .into_iter()
+                    .map(|card| project_card(state, run, card))
+                    .collect();
+            (!cards.is_empty()).then(|| Self {
                 view: View {
                     run: run.id.0.to_string(),
                     cards,

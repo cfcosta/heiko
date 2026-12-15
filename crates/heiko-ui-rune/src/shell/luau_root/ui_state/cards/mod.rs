@@ -2,12 +2,27 @@
 //! `tool_output`, `tool_artifacts`, `vcs_cards`, `vcs_landed`,
 //! `codemode_card`, `outputs_read`, and `outputs_destination`.
 
-use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+use heiko_ui_kit_rune::{
+    diff::unified_diff,
+    theme::{Theme, sp},
+};
+use heiko_ui_state::{
+    route::Route,
+    view::{Item, RunView, ToolCard},
+    workspace::headless::HeadlessWorkspace,
+};
+use rune::{El, col};
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::{
     RuneShellState,
-    shell::luau_root::plugin_helpers::{local_ui_get_or_default, local_ui_set},
+    shell::luau_root::{
+        display_capped,
+        plugin_helpers::{local_ui_get_or_default, local_ui_set},
+    },
 };
 
 pub(crate) mod codemode_card;
@@ -20,7 +35,7 @@ pub(crate) mod vcs_landed;
 
 use codemode_card::CodemodeCard;
 use outputs_destination::OutputsDestination;
-use outputs_read::{OutputsRead, OutputsReadState, SortOrder};
+use outputs_read::{OutputsRead, OutputsReadState};
 use tool_artifacts::ToolArtifacts;
 use tool_output::ToolOutput;
 use vcs_cards::VcsCards;
@@ -29,51 +44,165 @@ use vcs_landed::VcsLanded;
 const OUTPUTS_READ_UI_NAMESPACE: &str = "heiko-outputs-read";
 const OUTPUTS_READ_STATE_KEY: &str = "state";
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct StoredOutputsReadState {
-    #[serde(default)]
-    project: Option<String>,
-    #[serde(default)]
-    selected_key: Option<String>,
-    #[serde(default)]
-    page: u32,
-    #[serde(default)]
-    sort: SortOrder,
-}
-
 pub(crate) fn read_outputs_read_state(
     state: &RuneShellState,
 ) -> OutputsReadState {
-    let stored: StoredOutputsReadState = local_ui_get_or_default(
+    local_ui_get_or_default(
         state,
         OUTPUTS_READ_UI_NAMESPACE,
         OUTPUTS_READ_STATE_KEY,
-    );
-    OutputsReadState {
-        project: stored.project,
-        selected_key: stored.selected_key,
-        page: stored.page,
-        sort: stored.sort,
-    }
+    )
 }
 
 pub(crate) fn write_outputs_read_state(
     state: &mut RuneShellState,
     read_state: &OutputsReadState,
 ) {
-    let stored = StoredOutputsReadState {
-        project: read_state.project.clone(),
-        selected_key: read_state.selected_key.clone(),
-        page: read_state.page,
-        sort: read_state.sort,
-    };
     local_ui_set(
         state,
         OUTPUTS_READ_UI_NAMESPACE,
         OUTPUTS_READ_STATE_KEY,
-        &stored,
+        read_state,
     );
 }
+
+// ---------------------------------------------------------------------------
+// Shared flat helpers for card projections
+// ---------------------------------------------------------------------------
+
+pub(super) fn trim_non_empty(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
+pub(super) fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value.get(key).and_then(Value::as_str)
+}
+
+pub(super) fn non_empty_str<'a>(
+    value: &'a Value,
+    key: &str,
+) -> Option<&'a str> {
+    str_field(value, key).and_then(trim_non_empty)
+}
+
+pub(super) fn u64_field(value: &Value, key: &str) -> Option<u64> {
+    value.get(key).and_then(Value::as_u64)
+}
+
+pub(super) fn bool_field(value: &Value, key: &str) -> bool {
+    value.get(key).and_then(Value::as_bool) == Some(true)
+}
+
+pub(super) fn first_line_or(text: &str, cap: usize, fallback: &str) -> String {
+    match text.lines().next().and_then(trim_non_empty) {
+        Some(line) => display_capped(line, cap),
+        None => fallback.to_owned(),
+    }
+}
+
+pub(super) fn paginate<T: Clone>(
+    items: &[T],
+    page_size: usize,
+    requested_page: usize,
+) -> (Vec<T>, usize, bool) {
+    let total = items.len();
+    let max_page = total.saturating_sub(1) / page_size;
+    let page = requested_page.min(max_page);
+    let start = page.saturating_mul(page_size);
+    let end = start.saturating_add(page_size).min(total);
+    let slice = if start < total {
+        items[start..end].to_vec()
+    } else {
+        Vec::new()
+    };
+    (slice, page, end < total)
+}
+
+pub(super) fn active_run(workspace: &HeadlessWorkspace) -> Option<&RunView> {
+    let Route::Run(run_id) = workspace.route() else {
+        return None;
+    };
+    workspace.synced.runs.iter().find(|run| run.id == *run_id)
+}
+
+pub(super) fn unique_tool_cards(
+    run: &RunView,
+    limit: usize,
+    predicate: impl Fn(&ToolCard) -> bool,
+) -> Vec<&ToolCard> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for item in &run.items {
+        if out.len() >= limit {
+            break;
+        }
+        if let Item::Tool(card) = item
+            && predicate(card)
+            && seen.insert(card.call_id.as_str())
+        {
+            out.push(card.as_ref());
+        }
+    }
+    out
+}
+
+pub(super) fn diff_scroll_box(
+    key: String,
+    label: String,
+    focusable: bool,
+    unified: &str,
+    path: &str,
+    theme: &Theme,
+) -> El {
+    let mut box_el = col()
+        .key(key)
+        .role("region")
+        .label(label)
+        .w_full()
+        .min_w(0.0)
+        .max_h(sp(96.0))
+        .scroll(Default::default());
+    if focusable {
+        box_el = box_el.focusable(true).selection_group(true);
+    }
+    box_el.child(unified_diff(unified, Some(path), theme))
+}
+
+macro_rules! define_slot_mounts {
+    ($slice:ty) => {
+        #[derive(Default)]
+        pub(crate) struct Mounts {
+            slot_ids: crate::shell::luau_root::slot_mounts::SlotIds,
+        }
+
+        impl Mounts {
+            pub(crate) fn clear(&mut self) {
+                self.slot_ids.clear();
+            }
+
+            pub(crate) fn sync_slots(&mut self, slice: Option<&$slice>) {
+                match slice {
+                    Some(slice) => self
+                        .slot_ids
+                        .sync(slice.slots.keys().map(String::as_str)),
+                    None => self.slot_ids.clear(),
+                }
+            }
+
+            pub(crate) fn slot_mounts(
+                &self,
+            ) -> impl Iterator<Item = (String, MountId)> + '_ {
+                self.slot_ids.iter()
+            }
+
+            fn slot_for_mount(&self, mount: MountId) -> Option<&str> {
+                self.slot_ids.slot_for_mount(mount)
+            }
+        }
+    };
+}
+pub(super) use define_slot_mounts;
 
 fn strip_nulls(value: &mut Value) {
     match value {

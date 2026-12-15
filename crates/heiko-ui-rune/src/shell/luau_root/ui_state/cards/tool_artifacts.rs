@@ -1,16 +1,13 @@
 //! Bounded host projection and native diff/image slot rendering for
 //! `heiko-tools` edit cards and the Tools artifact inspector (#376).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use base64::Engine as _;
 use heiko_agent::tool::RunId;
 use heiko_ui_client::binding::MountId;
 use heiko_ui_data::diff;
-use heiko_ui_kit_rune::{
-    diff::unified_diff,
-    theme::{Theme, Type, radius, sp, text_style},
-};
+use heiko_ui_kit_rune::theme::{Theme, Type, radius, text_style};
 use heiko_ui_plugin::wire_dto::tools::{
     ToolsArtifactGrant,
     ToolsPluginState,
@@ -18,38 +15,50 @@ use heiko_ui_plugin::wire_dto::tools::{
 };
 use heiko_ui_state::{
     route::Route,
-    view::{Item, RunView, ToolCard},
+    view::ToolCard,
     workspace::headless::HeadlessWorkspace,
 };
-use rune::{El, Pixels, SurfaceFit, col, el, text};
+use rune::{El, Pixels, SurfaceFit, el, text};
 use serde::Serialize;
 use serde_json::Value;
 
+use super::{
+    bool_field,
+    define_slot_mounts,
+    diff_scroll_box,
+    non_empty_str,
+    str_field,
+    trim_non_empty,
+    u64_field,
+    unique_tool_cards,
+};
 use crate::{
     bridge::resolve_run_repository_names,
     shell::luau_root::{
         display_capped as display,
-        plugin_helpers::local_ui_str,
+        plugin_helpers::{local_ui_str, merged_plugin_ui},
     },
     state::RuneShellState,
 };
 
-/// Canonical plugin owner for tool edit cards and artifact grants.
 pub(crate) const OWNER: &str = "heiko-tools";
+pub(crate) const UI_NAMESPACE: &str = "heiko-tool-artifacts";
+pub(crate) const SELECTED_PREFIX: &str = "selected:";
 
 const MAX_EDITS: usize = 128;
 const MAX_ARTIFACTS: usize = 64;
 const MAX_PREVIEW_BYTES: usize = 4096;
 const MAX_DIFF_BYTES: usize = 256 * 1024;
 const MAX_DIFF_LINES: usize = 4_000;
-
-fn diff_slot(call_id: &str) -> String {
-    format!("native/tool-edit-diff/{call_id}")
-}
-
-fn image_slot(artifact_id: &str) -> String {
-    format!("native/tool-artifact-image/{artifact_id}")
-}
+const PREVIEW_PREFIX: &str = "preview/";
+const MAX_ROOT_BYTES: usize = 64;
+const MAX_PATH_BYTES: usize = 160;
+const MAX_ERROR_BYTES: usize = 240;
+const MAX_IMAGE_WIDTH: u32 = 8192;
+const MAX_IMAGE_HEIGHT: u32 = 8192;
+const MAX_IMAGE_ALLOC: u64 = 32 * 1024 * 1024;
+const THUMBNAIL_W: u32 = 320;
+const THUMBNAIL_H: u32 = 200;
 
 heiko_ui_client::define_str_enum! {
     pub(crate) enum EditTool {
@@ -74,10 +83,6 @@ heiko_ui_client::define_str_enum! {
     }
 }
 
-/// Bounded transcript edit/write card projected from `heiko-tools`.
-///
-/// The actual diff hunks stay on the native side behind [`Self::diff_slot`] so
-/// large diffs are never expanded into untrusted Luau plans.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct EditCard {
     pub(crate) call_id: String,
@@ -96,11 +101,6 @@ pub(crate) struct EditCard {
     pub(crate) can_open: bool,
 }
 
-/// Compact inspector row for one granted artifact.
-///
-/// Exposes only the compact basename/title, human size, and 8-char digest;
-/// raw host paths, `/nix/store/...` prefixes, full 64-char digests, and raw
-/// binary blobs are never serialized into this view.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct ArtifactRow {
     pub(crate) artifact_id: String,
@@ -135,18 +135,6 @@ pub(crate) struct View {
     pub(crate) selected_artifact: Option<String>,
 }
 
-const PREVIEW_PREFIX: &str = "preview/";
-const UI_NAMESPACE: &str = "heiko-tool-artifacts";
-const SELECTED_PREFIX: &str = "selected:";
-const MAX_ROOT_BYTES: usize = 64;
-const MAX_PATH_BYTES: usize = 160;
-const MAX_ERROR_BYTES: usize = 240;
-const MAX_IMAGE_WIDTH: u32 = 8192;
-const MAX_IMAGE_HEIGHT: u32 = 8192;
-const MAX_IMAGE_ALLOC: u64 = 32 * 1024 * 1024;
-const THUMBNAIL_W: u32 = 320;
-const THUMBNAIL_H: u32 = 200;
-
 #[derive(Clone, PartialEq, Eq)]
 struct DecodedImage {
     width: u32,
@@ -170,36 +158,7 @@ enum NativeSlot {
     },
 }
 
-/// Native mount-id table for reserved `tool_artifacts` diff and image slots.
-#[derive(Default)]
-pub(crate) struct Mounts {
-    slot_ids: crate::shell::luau_root::slot_mounts::SlotIds,
-}
-
-impl Mounts {
-    pub(crate) fn clear(&mut self) {
-        self.slot_ids.clear();
-    }
-
-    pub(crate) fn sync_slots(&mut self, slice: Option<&ToolArtifacts>) {
-        match slice {
-            Some(slice) => {
-                self.slot_ids.sync(slice.slots.keys().map(String::as_str))
-            }
-            None => self.slot_ids.clear(),
-        }
-    }
-
-    pub(crate) fn slot_mounts(
-        &self,
-    ) -> impl Iterator<Item = (String, MountId)> + '_ {
-        self.slot_ids.iter()
-    }
-
-    fn slot_for_mount(&self, mount: MountId) -> Option<&str> {
-        self.slot_ids.slot_for_mount(mount)
-    }
-}
+define_slot_mounts!(ToolArtifacts);
 
 #[derive(PartialEq)]
 pub(crate) struct ToolArtifacts {
@@ -230,8 +189,7 @@ fn artifact_summary(grant: &ToolsArtifactGrant) -> (String, String, String) {
 
 fn is_host_or_store_path(raw: &str) -> bool {
     let trimmed = raw.trim();
-    trimmed.starts_with('/')
-        || trimmed.starts_with('\\')
+    trimmed.starts_with(['/', '\\'])
         || trimmed.starts_with("~/")
         || trimmed.contains("/nix/store/")
         || (trimmed.len() >= 2
@@ -241,27 +199,23 @@ fn is_host_or_store_path(raw: &str) -> bool {
 }
 
 fn sanitize_edit_path(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
+    let Some(trimmed) = trim_non_empty(raw) else {
         return "untitled".to_owned();
-    }
+    };
     if is_host_or_store_path(trimmed) {
-        if let Some((basename, parent)) = parse_source_path(trimmed) {
-            return match parent {
-                Some(dir) => {
-                    display(&format!("{dir}/{basename}"), MAX_PATH_BYTES)
-                }
-                None => display(&basename, MAX_PATH_BYTES),
-            };
-        }
-        return "untitled".to_owned();
+        return match parse_source_path(trimmed) {
+            Some((base, Some(dir))) => {
+                display(&format!("{dir}/{base}"), MAX_PATH_BYTES)
+            }
+            Some((base, None)) => display(&base, MAX_PATH_BYTES),
+            None => "untitled".to_owned(),
+        };
     }
     display(trimmed, MAX_PATH_BYTES)
 }
 
 fn sanitize_root_label(raw: Option<&str>, fallback: &str) -> String {
-    let candidate = raw.map(str::trim).filter(|s| !s.is_empty());
-    let chosen = match candidate {
+    let chosen = match raw.and_then(trim_non_empty) {
         Some(value) if is_host_or_store_path(value) => parse_source_path(value)
             .map(|(base, _)| base)
             .unwrap_or_else(|| fallback.to_owned()),
@@ -276,11 +230,6 @@ fn sanitize_root_label(raw: Option<&str>, fallback: &str) -> String {
     }
 }
 
-fn diff_within_bounds(diff_text: &str) -> bool {
-    diff_text.len() <= MAX_DIFF_BYTES
-        && diff_text.lines().take(MAX_DIFF_LINES + 1).count() <= MAX_DIFF_LINES
-}
-
 fn project_edit_card(
     card: &ToolCard,
     default_root: &str,
@@ -292,66 +241,48 @@ fn project_edit_card(
         _ => return None,
     };
     let args = &card.data.args;
-    let details = card
-        .data
-        .result
-        .as_ref()
-        .and_then(|res| res.details.as_ref());
+    let details = card.data.result.as_ref().and_then(|r| r.details.as_ref());
 
     let raw_root = details
-        .and_then(|d| {
-            d.get("root")
-                .or_else(|| d.get("repo"))
-                .and_then(Value::as_str)
-        })
+        .and_then(|d| str_field(d, "root").or_else(|| str_field(d, "repo")))
         .or_else(|| {
-            args.get("root")
-                .or_else(|| args.get("repo"))
-                .and_then(Value::as_str)
+            str_field(args, "root").or_else(|| str_field(args, "repo"))
         });
     let root_label = sanitize_root_label(raw_root, default_root);
 
     let raw_path = details
-        .and_then(|d| d.get("path").and_then(Value::as_str))
-        .or_else(|| args.get("path").and_then(Value::as_str))
+        .and_then(|d| str_field(d, "path"))
+        .or_else(|| str_field(args, "path"))
         .unwrap_or(&card.summary);
     let display_path = sanitize_edit_path(raw_path);
     let resource_id =
         format!("edit:{}:{root_label}:{display_path}", card.call_id);
 
-    let mut added = 0_u64;
-    let mut removed = 0_u64;
-    let mut created = false;
-    let mut diff_slot_name = None;
-    let mut unavailable = None;
-    let mut can_open = false;
+    let (mut added, mut removed, mut created, mut can_open) =
+        (0_u64, 0_u64, false, false);
+    let (mut diff_slot_name, mut unavailable) = (None, None);
 
     if let Some(result) = card.data.result.as_ref() {
         if result.error {
-            let reason = if result.text.trim().is_empty() {
-                "Edit failed".to_owned()
-            } else {
-                display(result.text.trim(), MAX_ERROR_BYTES)
-            };
-            unavailable = Some(reason);
+            unavailable = Some(match trim_non_empty(&result.text) {
+                Some(t) => display(t, MAX_ERROR_BYTES),
+                None => "Edit failed".to_owned(),
+            });
         } else if let Some(details) = result.details.as_ref() {
-            created =
-                details.get("created").and_then(Value::as_bool) == Some(true);
-            if let Some(err) = details
-                .get("artifact_error")
-                .and_then(Value::as_str)
-                .filter(|s| !s.trim().is_empty())
-            {
-                unavailable = Some(display(err.trim(), MAX_ERROR_BYTES));
+            created = bool_field(details, "created");
+            if let Some(err) = non_empty_str(details, "artifact_error") {
+                unavailable = Some(display(err, MAX_ERROR_BYTES));
             }
-            if let Some(diff_text) = details.get("diff").and_then(Value::as_str)
-            {
-                if diff_within_bounds(diff_text) {
-                    let parsed = diff::parse(diff_text);
-                    let (a, r) = diff::counts(&parsed);
+            if let Some(diff_text) = str_field(details, "diff") {
+                let in_bounds = diff_text.len() <= MAX_DIFF_BYTES
+                    && diff_text.lines().take(MAX_DIFF_LINES + 1).count()
+                        <= MAX_DIFF_LINES;
+                if in_bounds {
+                    let (a, r) = diff::counts(&diff::parse(diff_text));
                     added = a as u64;
                     removed = r as u64;
-                    let slot = diff_slot(&card.call_id);
+                    let slot =
+                        format!("native/tool-edit-diff/{}", card.call_id);
                     slots.insert(
                         slot.clone(),
                         NativeSlot::EditDiff {
@@ -362,12 +293,11 @@ fn project_edit_card(
                         },
                     );
                     diff_slot_name = Some(slot);
-                    can_open = true;
                 } else {
                     unavailable =
                         Some("Diff is too large to display inline.".into());
-                    can_open = true;
                 }
+                can_open = true;
             } else if unavailable.is_none() {
                 unavailable = Some("Diff unavailable.".into());
             }
@@ -394,11 +324,9 @@ fn project_edit_card(
 
 fn looks_like_image_title(title: &str) -> bool {
     let lower = title.to_ascii_lowercase();
-    lower.ends_with(".png")
-        || lower.ends_with(".jpg")
-        || lower.ends_with(".jpeg")
-        || lower.ends_with(".gif")
-        || lower.ends_with(".webp")
+    [".png", ".jpg", ".jpeg", ".gif", ".webp"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
 }
 
 fn decode_image_preview(encoded: &str) -> Option<DecodedImage> {
@@ -425,44 +353,6 @@ fn decode_image_preview(encoded: &str) -> Option<DecodedImage> {
     })
 }
 
-fn read_tools_state(run: &RunView) -> Option<ToolsPluginState> {
-    let raw = run.plugin_states.get(OWNER)?;
-    serde_json::from_value(raw.json().clone()).ok()
-}
-
-fn read_previews(
-    state: &RuneShellState,
-    workspace: &HeadlessWorkspace,
-) -> BTreeMap<String, Value> {
-    let mut previews = BTreeMap::new();
-    for (key, value) in workspace.synced.ui_state.of(OWNER) {
-        if let Some(id) = key.strip_prefix(PREVIEW_PREFIX) {
-            previews.insert(id.to_owned(), value.clone());
-        }
-    }
-    if let Some(local) = state.local_plugin_ui.get(OWNER) {
-        for (key, value) in local {
-            if let Some(id) = key.strip_prefix(PREVIEW_PREFIX) {
-                previews.insert(id.to_owned(), value.clone());
-            }
-        }
-    }
-    previews
-}
-
-fn selected_key(run_id: &RunId) -> String {
-    format!("{SELECTED_PREFIX}{}", run_id.0)
-}
-
-fn read_selected_artifact(
-    state: &RuneShellState,
-    run_id: &RunId,
-) -> Option<String> {
-    local_ui_str(state, UI_NAMESPACE, &selected_key(run_id))
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned)
-}
-
 impl ToolArtifacts {
     pub(crate) fn capture(
         state: &RuneShellState,
@@ -483,37 +373,37 @@ impl ToolArtifacts {
             .unwrap_or("workspace");
 
         let mut slots = BTreeMap::new();
-        let mut edits = Vec::new();
-        let mut seen_calls = BTreeSet::new();
-        for item in &run.items {
-            if edits.len() >= MAX_EDITS {
-                break;
-            }
-            let Item::Tool(card) = item else {
-                continue;
-            };
-            if !matches!(card.tool.as_str(), "edit" | "write") {
-                continue;
-            }
-            if !seen_calls.insert(card.call_id.clone()) {
-                continue;
-            }
-            if let Some(edit) =
-                project_edit_card(card, default_root, &mut slots)
-            {
-                edits.push(edit);
-            }
-        }
+        let edits: Vec<EditCard> = unique_tool_cards(run, MAX_EDITS, |c| {
+            matches!(c.tool.as_str(), "edit" | "write")
+        })
+        .into_iter()
+        .filter_map(|card| project_edit_card(card, default_root, &mut slots))
+        .collect();
 
-        let tools_state = read_tools_state(run).unwrap_or_default();
-        let previews = read_previews(state, workspace);
-        let stored_selected = read_selected_artifact(state, &run.id);
+        let tools_state: ToolsPluginState = run
+            .plugin_states
+            .get(OWNER)
+            .and_then(|raw| serde_json::from_value(raw.json().clone()).ok())
+            .unwrap_or_default();
+        let previews: BTreeMap<String, Value> =
+            merged_plugin_ui(state, workspace, OWNER)
+                .into_iter()
+                .filter_map(|(k, v)| {
+                    k.strip_prefix(PREVIEW_PREFIX).map(|id| (id.to_owned(), v))
+                })
+                .collect();
+        let stored_selected = local_ui_str(
+            state,
+            UI_NAMESPACE,
+            &format!("{SELECTED_PREFIX}{}", run.id.0),
+        )
+        .filter(|id| !id.is_empty());
 
         let grant_error = tools_state
             .error
             .as_deref()
-            .filter(|e| !e.trim().is_empty())
-            .map(|e| display(e.trim(), MAX_ERROR_BYTES));
+            .and_then(trim_non_empty)
+            .map(|e| display(e, MAX_ERROR_BYTES));
 
         let mut artifacts = Vec::new();
         let mut total_owned_grants = 0_usize;
@@ -532,30 +422,18 @@ impl ToolArtifacts {
             let (title, meta, short_digest) = artifact_summary(grant);
             let preview = previews.get(id);
             let preview_error = preview
-                .and_then(|v| v.get("error"))
-                .and_then(Value::as_str)
-                .filter(|s| !s.trim().is_empty())
-                .map(|s| display(s.trim(), MAX_ERROR_BYTES));
-            let preview_offset = preview
-                .and_then(|v| v.get("offset"))
-                .and_then(Value::as_u64)
-                .unwrap_or(0);
-            let next_offset = preview
-                .and_then(|v| v.get("next_offset"))
-                .and_then(Value::as_u64);
-            let preview_kind =
-                preview.and_then(|v| v.get("kind")).and_then(Value::as_str);
-            let preview_mime =
-                preview.and_then(|v| v.get("mime")).and_then(Value::as_str);
-            let preview_encoding = preview
-                .and_then(|v| v.get("encoding"))
-                .and_then(Value::as_str);
-            let preview_data =
-                preview.and_then(|v| v.get("data")).and_then(Value::as_str);
+                .and_then(|v| non_empty_str(v, "error"))
+                .map(|s| display(s, MAX_ERROR_BYTES));
+            let preview_offset =
+                preview.and_then(|v| u64_field(v, "offset")).unwrap_or(0);
+            let next_offset = preview.and_then(|v| u64_field(v, "next_offset"));
+            let preview_kind = preview.and_then(|v| str_field(v, "kind"));
+            let preview_mime = preview.and_then(|v| str_field(v, "mime"));
+            let preview_encoding =
+                preview.and_then(|v| str_field(v, "encoding"));
+            let preview_data = preview.and_then(|v| str_field(v, "data"));
             let marked_unavailable = preview
-                .and_then(|v| v.get("unavailable"))
-                .and_then(Value::as_bool)
-                == Some(true)
+                .is_some_and(|v| bool_field(v, "unavailable"))
                 || preview_kind == Some("unavailable")
                 || (grant.artifact.size_bytes == 0
                     && grant.source_complete == Some(false));
@@ -584,28 +462,27 @@ impl ToolArtifacts {
                     false,
                 ),
                 ArtifactKind::Image => {
-                    let slot = image_slot(id);
-                    let decoded = preview_data.and_then(decode_image_preview);
+                    let slot = format!("native/tool-artifact-image/{id}");
                     slots.insert(
                         slot.clone(),
                         NativeSlot::ArtifactImage {
                             artifact_id: id.clone(),
                             title: title.clone(),
-                            image: decoded,
+                            image: preview_data.and_then(decode_image_preview),
                             error: preview_error.clone(),
                         },
                     );
                     (None, Some(slot), preview_error, true)
                 }
-                ArtifactKind::Text | ArtifactKind::Binary => {
-                    let text = preview_data
+                ArtifactKind::Text | ArtifactKind::Binary => (
+                    preview_data
                         .filter(|d| !d.is_empty())
-                        .map(|d| display(d, MAX_PREVIEW_BYTES));
-                    (text, None, preview_error, true)
-                }
+                        .map(|d| display(d, MAX_PREVIEW_BYTES)),
+                    None,
+                    preview_error,
+                    true,
+                ),
             };
-
-            let selected = stored_selected.as_deref() == Some(id.as_str());
 
             artifacts.push(ArtifactRow {
                 artifact_id: id.clone(),
@@ -619,7 +496,7 @@ impl ToolArtifacts {
                 next_offset,
                 image_slot: image_slot_name,
                 error,
-                selected,
+                selected: stored_selected == Some(id.as_str()),
                 can_open,
             });
         }
@@ -629,19 +506,17 @@ impl ToolArtifacts {
             .find(|row| row.selected)
             .map(|row| row.artifact_id.clone());
 
-        let view = View {
-            run: run.id.0.to_string(),
-            owner: OWNER.to_owned(),
-            edits,
-            artifact_count: total_owned_grants,
-            artifacts,
-            grant_error,
-            selected_artifact,
-        };
-
         Some(Self {
             run_id: run.id.clone(),
-            view,
+            view: View {
+                run: run.id.0.to_string(),
+                owner: OWNER.to_owned(),
+                edits,
+                artifact_count: total_owned_grants,
+                artifacts,
+                grant_error,
+                selected_artifact,
+            },
             slots,
         })
     }
@@ -651,8 +526,7 @@ impl ToolArtifacts {
         mount: MountId,
         mounts: &Mounts,
     ) -> Option<El> {
-        let slot_name = mounts.slot_for_mount(mount)?;
-        let slot = self.slots.get(slot_name)?;
+        let slot = self.slots.get(mounts.slot_for_mount(mount)?)?;
         let t = Theme::heiko();
         match slot {
             NativeSlot::EditDiff {
@@ -660,17 +534,14 @@ impl ToolArtifacts {
                 path,
                 root_label,
                 diff_text,
-            } => Some(
-                col()
-                    .key(format!("tool-edit-diff-{call_id}"))
-                    .role("region")
-                    .label(format!("Diff for {path} ({root_label})"))
-                    .w_full()
-                    .min_w(0.0)
-                    .max_h(sp(96.0))
-                    .scroll(Default::default())
-                    .child(unified_diff(diff_text, Some(path), &t)),
-            ),
+            } => Some(diff_scroll_box(
+                format!("tool-edit-diff-{call_id}"),
+                format!("Diff for {path} ({root_label})"),
+                false,
+                diff_text,
+                path,
+                &t,
+            )),
             NativeSlot::ArtifactImage {
                 artifact_id,
                 title,
