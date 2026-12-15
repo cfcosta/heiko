@@ -53,7 +53,6 @@ use rune::{
 use serde_json::{Value, json};
 
 mod agent_form;
-mod external_package;
 mod issue_form;
 mod mcp_summary;
 mod phone_lists;
@@ -328,15 +327,9 @@ impl ScreenRunner for DemoScreenRunner {
 
     fn for_client(
         &self,
-        package: Arc<heiko_luau_plugins_host::client_fixture::Package>,
+        _package: Arc<heiko_luau_plugins_host::client_fixture::Package>,
     ) -> Option<Arc<dyn ScreenRunner>> {
-        if !self.0.requires_archive()
-            && self.0.platform == ScreenPlatform::Desktop
-        {
-            Some(Arc::new(client_fixture::ClientScreen { package }))
-        } else {
-            Some(screen_runner_with(self.0.clone()))
-        }
+        Some(screen_runner_with(self.0.clone()))
     }
 }
 
@@ -368,7 +361,6 @@ fn start_worker<S: FnMut(Value) -> Result<Value, String> + 'static>(
     Ok(Box::new(ChannelSession { tx }))
 }
 
-mod client_fixture;
 mod client_graph;
 pub mod preview;
 
@@ -460,7 +452,6 @@ struct RuneSession {
     pairing_events_seen: usize,
     typed_pairing: Option<Address>,
     agent_form: agent_form::Fixture,
-    external_package: Option<external_package::Harness>,
     issue_form: Option<issue_form::Fixture>,
     tree: Option<Runtime<TreeSandboxState>>,
     in_tree: bool,
@@ -523,7 +514,6 @@ impl RuneSession {
             pairing_events_seen: 0,
             typed_pairing: None,
             agent_form: agent_form::Fixture::default(),
-            external_package: None,
             issue_form: None,
             tree: None,
             in_tree: false,
@@ -826,7 +816,6 @@ impl RuneSession {
             .ok_or_else(|| "missing `op` in tools.ui call".to_owned())?;
         match op {
             "agent_form" => self.handle_agent_form(&args),
-            "external_package" => self.handle_external_package(&args),
             "issue_form" => self.handle_issue_form(&args),
             "screens" => {
                 let names: Vec<&str> =

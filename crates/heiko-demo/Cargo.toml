@@ -71,13 +71,3 @@ heiko-vcs = { path = "../plugins/heiko-vcs", default-features = false }
 heiko-plugins.workspace = true
 heiko-testing.workspace = true
 sqlx.workspace = true
-
-[[test]]
-name = "client_checklist"
-path = "tests/client_checklist.rs"
-required-features = ["test-harness"]
-
-[[test]]
-name = "client_surface_inventory"
-path = "tests/client_surface_inventory.rs"
-required-features = ["test-harness"]

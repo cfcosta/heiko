@@ -19,8 +19,6 @@ use std::{
 };
 
 mod agent_form;
-#[cfg(test)]
-mod desktop_submissions_tests;
 mod scripted_demo;
 
 use heiko_agent::tool::RunId as AgentRunId;

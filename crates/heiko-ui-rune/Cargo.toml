@@ -40,15 +40,3 @@ path = "tests/main.rs"
 [[test]]
 name = "client_setup_steps"
 path = "tests/client_setup_steps.rs"
-
-[[test]]
-name = "client_surface_inventory"
-path = "tests/client_surface_inventory.rs"
-
-[[test]]
-name = "client_full_root"
-path = "tests/client_full_root.rs"
-
-[[test]]
-name = "client_default_gate"
-path = "tests/client_default_gate.rs"

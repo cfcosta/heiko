@@ -112,10 +112,24 @@ fn state(width: f32) -> RuneShellState {
     with_book(width, book())
 }
 
+#[track_caller]
+fn install_registry(expected: &[&str], build: impl FnOnce() -> Registry) {
+    heiko_ui_state::plugins::install_if_unset(build);
+    let mut installed: Vec<_> = heiko_ui_state::plugins::registry()
+        .plugins()
+        .map(|plugin| plugin.name())
+        .collect();
+    installed.sort_unstable();
+    let mut expected = expected.to_vec();
+    expected.sort_unstable();
+    assert_eq!(
+        installed, expected,
+        "Rune fixture registry mismatch. Run independent fixtures through nextest."
+    );
+}
+
 fn with_book(width: f32, book: Value) -> RuneShellState {
-    crate::client_registry_comparison::install(&[PLUGIN], || {
-        Registry::new().with(Issues)
-    });
+    install_registry(&[PLUGIN], || Registry::new().with(Issues));
     let mut catalog = make_catalog(&[("heiko", "heiko")]);
     catalog.plugin_data.insert(
         PLUGIN.to_owned(),

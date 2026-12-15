@@ -20,7 +20,6 @@
 //! (heiko-ui-state) for the outbox file, and heiko-remote's server tests
 //! for the socket.
 
-mod client_releases;
 mod issue_journey;
 
 use std::{

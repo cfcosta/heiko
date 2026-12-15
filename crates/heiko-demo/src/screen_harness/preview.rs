@@ -9,7 +9,9 @@ use heiko_luau_plugins_host::client_fixture::{
     Spec,
 };
 use heiko_ui_client::{
+    ApiVersion,
     ClientContribution,
+    ContributionId,
     PackageId,
     diagnostic::Control as InspectedControl,
     operation::{Frozen, Outcome},
@@ -30,14 +32,67 @@ use heiko_ui_rune::{
     RuneShellState,
     shell::{
         client_page::{CommandReport, InspectedEditorControl, Mounted},
-        root::Choice,
+        root::{Catalog as Roots, Choice},
     },
+};
+use heiko_ui_state::{
+    catalog::{Catalog, Project},
+    route::Route,
+    update::HostUpdate,
 };
 use rune::{App, AppSpec, Chrome, Cx, El, Tx, el, text};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::client_fixture::{mount_shell, project_shell};
+fn project_shell(project: &str, viewport: (f32, f32)) -> RuneShellState {
+    let mut state = RuneShellState::new_workspace(viewport.0);
+    state.apply_host_update(
+        &HostUpdate::catalog(Catalog {
+            projects: vec![Project::new(project, project, [])],
+            ..Default::default()
+        }),
+        0,
+    );
+    state.select_workspace_project(&project.into());
+    state.window_size = viewport;
+    state
+}
+
+fn mount_shell(
+    mounted: &Arc<Mounted>,
+    project: &str,
+    viewport: (f32, f32),
+    root_package: &str,
+    root_source: String,
+) -> Result<RuneShellState, String> {
+    let address = mounted.address();
+    let mut state = project_shell(project, viewport);
+    state.mount_client_page(mounted.clone())?;
+    state.navigate_workspace(Route::Plugin {
+        plugin: address.package.as_str().to_owned(),
+        page: address.page.as_str().to_owned(),
+        params: address.params,
+    });
+    state.take_workspace_events();
+    let id = ClientContribution {
+        api: ApiVersion::V1,
+        package: PackageId::new(root_package),
+        contribution: ContributionId::new("root"),
+    };
+    let mut roots = Roots::default();
+    roots
+        .register_luau(
+            id.clone(),
+            1,
+            [("root".to_owned(), root_source)].into(),
+            "root".to_owned(),
+        )
+        .map_err(|error| format!("{error:?}"))?;
+    state
+        .choose_root(&roots, &Choice::Installed(id))
+        .map_err(|error| format!("{error:?}"))?;
+    Ok(state)
+}
 
 pub const WATCH_INTERVAL: Duration = Duration::from_millis(200);
 

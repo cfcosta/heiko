@@ -1,7 +1,6 @@
 //! Integration and property-based state-machine tests for `heiko-ui-rune`.
 
 mod active_work;
-mod client_registry_comparison;
 mod common;
 mod draft_sync;
 mod issue_triage;
