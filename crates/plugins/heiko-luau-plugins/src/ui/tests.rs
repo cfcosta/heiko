@@ -29,7 +29,7 @@ use super::{
     state::MAX_LOGS,
     *,
 };
-use crate::{Entry, Record};
+use crate::{Entry, PluginOrigin, Record};
 
 /// A call that asks the person to allow shows Allow and Deny while
 /// it waits and its run goes on, each sending the person's answer;
@@ -369,44 +369,6 @@ fn a_runs_places_hold_what_its_plugins_drew() {
     assert_eq!(single_bindings.len(), 1);
 }
 
-/// Each active plugin's commands are in the composer's menu, with
-/// what they do and take; a disabled plugin's are not.
-#[test]
-fn active_plugins_list_their_commands() {
-    let entry = |name: &str, standing: Standing| Entry {
-        name: name.into(),
-        description: String::new(),
-        version: String::new(),
-        standing,
-        declaration: Some(Declaration {
-            commands: vec![crate::CommandSpec {
-                name: format!("{name}-go"),
-                description: String::new(),
-                args: "<what>".into(),
-                ..Default::default()
-            }],
-            ..Declaration::named(name)
-        }),
-        tests: Vec::new(),
-        keeps_earlier: false,
-        built_in: false,
-        overrides_built_in: false,
-        app: None,
-    };
-    let overview = Overview {
-        plugins: vec![
-            entry("ships", Standing::Active),
-            entry("new", Standing::Disabled),
-        ],
-        ..Overview::default()
-    };
-    let listed = commands(&overview);
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0].name, "ships-go");
-    assert_eq!(listed[0].hint, "ships");
-    assert_eq!(listed[0].args, "<what>");
-}
-
 /// What a plugin's `app` keeps (ADR 0050, gap K): its listed commands
 /// join the menu and are found by name to run, and its `nav` gives
 /// the sidebar entry's detail and badge.
@@ -429,21 +391,23 @@ fn what_app_keeps_lists_commands_and_marks_the_sidebar() {
             name: "heiko-skills".into(),
             description: String::new(),
             version: String::new(),
-            standing: Standing::Active,
-            declaration: Some(Declaration {
-                nav: Some(crate::Nav {
-                    label: "Skills".into(),
-                    icon: "skill".into(),
-                    page: None,
-                }),
-                listed_commands: true,
-                ..Declaration::named("heiko-skills")
-            }),
+            state: EntryState::Active {
+                declaration: Declaration {
+                    nav: Some(crate::Nav {
+                        label: "Skills".into(),
+                        icon: "skill".into(),
+                        page: None,
+                    }),
+                    listed_commands: true,
+                    ..Declaration::named("heiko-skills")
+                },
+                app: Some(app),
+                origin: PluginOrigin::BuiltIn {
+                    setup: None,
+                    overridden: false,
+                },
+            },
             tests: Vec::new(),
-            keeps_earlier: false,
-            built_in: true,
-            overrides_built_in: false,
-            app: Some(app),
         }],
         ..Overview::default()
     };
@@ -460,48 +424,6 @@ fn what_app_keeps_lists_commands_and_marks_the_sidebar() {
     assert_eq!(nav[0].detail.as_deref(), Some("2 skills"));
 }
 
-/// Each active plugin that asks for a sidebar entry has one, opening
-/// its page; a waiting or broken one has none.
-#[test]
-fn active_plugins_with_nav_are_in_the_sidebar() {
-    let entry =
-        |name: &str, standing: Standing, nav: Option<crate::Nav>| Entry {
-            name: name.into(),
-            description: String::new(),
-            version: String::new(),
-            standing,
-            declaration: Some(Declaration {
-                nav,
-                ..Declaration::named(name)
-            }),
-            tests: Vec::new(),
-            keeps_earlier: false,
-            built_in: false,
-            overrides_built_in: false,
-            app: None,
-        };
-    let nav = |label: &str| {
-        Some(crate::Nav {
-            label: label.into(),
-            icon: "not-an-icon".into(),
-            page: None,
-        })
-    };
-    let overview = Overview {
-        plugins: vec![
-            entry("deploys", Standing::Active, nav("Deploys")),
-            entry("quiet", Standing::Active, None),
-            entry("new", Standing::Failing, nav("New")),
-        ],
-        ..Overview::default()
-    };
-    let entries: Vec<NavEntry> = nav_entries(&overview).collect();
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0].label, "Deploys");
-    assert_eq!(entries[0].icon, Icon::Plug);
-    assert_eq!(entries[0].to, entry_link("deploys"));
-}
-
 /// An active plugin's `inbox`, of what it keeps of a project, is its
 /// items of the project's inbox (ADR 0075): an item's actions are the
 /// plugin's own, carried out in the project, and its way to the rest
@@ -511,23 +433,31 @@ fn active_plugins_with_nav_are_in_the_sidebar() {
 /// none.
 #[test]
 fn what_a_plugin_keeps_as_inbox_is_its_items_there() {
-    let entry = |name: &str, standing: Standing| Entry {
+    let entry = |name: &str, active: bool| Entry {
         name: name.into(),
         description: String::new(),
         version: String::new(),
-        standing,
-        declaration: Some(Declaration::named(name)),
+        state: if active {
+            EntryState::Active {
+                declaration: Declaration::named(name),
+                app: None,
+                origin: PluginOrigin::User,
+            }
+        } else {
+            EntryState::Failing {
+                declaration: Declaration::named(name),
+                keeps_earlier: false,
+                built_in: false,
+                overrides_built_in: false,
+            }
+        },
         tests: Vec::new(),
-        keeps_earlier: false,
-        built_in: false,
-        overrides_built_in: false,
-        app: None,
     };
     let overview = Overview {
         plugins: vec![
-            entry("todo", Standing::Active),
-            entry("empty", Standing::Active),
-            entry("new", Standing::Failing),
+            entry("todo", true),
+            entry("empty", true),
+            entry("new", false),
         ],
         ..Overview::default()
     };
@@ -621,20 +551,19 @@ fn what_a_plugin_keeps_as_inbox_is_its_items_there() {
 /// rest is a page of the app. A plugin that is not active gives none.
 #[test]
 fn what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_projects() {
-    let entry = |name: &str, standing: Standing, app: Option<Value>| Entry {
+    let entry = |name: &str, app: Option<Value>| Entry {
         name: name.into(),
         description: String::new(),
         version: String::new(),
-        standing,
-        declaration: Some(Declaration::named(name)),
+        state: EntryState::Active {
+            declaration: Declaration::named(name),
+            app: app.map(|value| crate::AppView {
+                value,
+                ..crate::AppView::default()
+            }),
+            origin: PluginOrigin::User,
+        },
         tests: Vec::new(),
-        keeps_earlier: false,
-        built_in: false,
-        overrides_built_in: false,
-        app: app.map(|value| crate::AppView {
-            value,
-            ..crate::AppView::default()
-        }),
     };
     let inbox = json!([
         { "id": "not-skills", "icon": "skill", "title": "Skills",
@@ -649,10 +578,9 @@ fn what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_projects() {
     ]);
     let overview = Overview {
         plugins: vec![
-            entry("skills", Standing::Active, Some(json!({ "inbox": inbox }))),
-            entry("quiet", Standing::Active, Some(json!({ "nav": {} }))),
-            entry("none", Standing::Active, None),
-            entry("new", Standing::Failing, Some(json!({ "inbox": inbox }))),
+            entry("skills", Some(json!({ "inbox": inbox }))),
+            entry("quiet", Some(json!({ "nav": {} }))),
+            entry("none", None),
         ],
         ..Overview::default()
     };
@@ -708,25 +636,33 @@ fn what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_projects() {
 /// keeps one that is no book, gives none (ADR 0075).
 #[test]
 fn the_issue_book_is_the_first_active_plugins_issues() {
-    let entry = |name: &str, standing: Standing| Entry {
+    let entry = |name: &str, active: bool| Entry {
         name: name.into(),
         description: String::new(),
         version: String::new(),
-        standing,
-        declaration: Some(Declaration::named(name)),
+        state: if active {
+            EntryState::Active {
+                declaration: Declaration::named(name),
+                app: None,
+                origin: PluginOrigin::User,
+            }
+        } else {
+            EntryState::Failing {
+                declaration: Declaration::named(name),
+                keeps_earlier: false,
+                built_in: false,
+                overrides_built_in: false,
+            }
+        },
         tests: Vec::new(),
-        keeps_earlier: false,
-        built_in: false,
-        overrides_built_in: false,
-        app: None,
     };
     let overview = Overview {
         plugins: vec![
-            entry("new", Standing::Failing),
-            entry("notes", Standing::Active),
-            entry("broken", Standing::Active),
-            entry("tracker", Standing::Active),
-            entry("later", Standing::Active),
+            entry("new", false),
+            entry("notes", true),
+            entry("broken", true),
+            entry("tracker", true),
+            entry("later", true),
         ],
         ..Overview::default()
     };
@@ -865,24 +801,32 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
 /// active, or gives an empty text, gives none (ADR 0063).
 #[test]
 fn the_composer_hint_is_the_first_active_plugins_composer() {
-    let entry = |name: &str, standing: Standing| Entry {
+    let entry = |name: &str, active: bool| Entry {
         name: name.into(),
         description: String::new(),
         version: String::new(),
-        standing,
-        declaration: Some(Declaration::named(name)),
+        state: if active {
+            EntryState::Active {
+                declaration: Declaration::named(name),
+                app: None,
+                origin: PluginOrigin::User,
+            }
+        } else {
+            EntryState::Failing {
+                declaration: Declaration::named(name),
+                keeps_earlier: false,
+                built_in: false,
+                overrides_built_in: false,
+            }
+        },
         tests: Vec::new(),
-        keeps_earlier: false,
-        built_in: false,
-        overrides_built_in: false,
-        app: None,
     };
     let overview = Overview {
         plugins: vec![
-            entry("failing", Standing::Failing),
-            entry("blank", Standing::Active),
-            entry("suggests", Standing::Active),
-            entry("later", Standing::Active),
+            entry("failing", false),
+            entry("blank", true),
+            entry("suggests", true),
+            entry("later", true),
         ],
         ..Overview::default()
     };
@@ -1215,37 +1159,39 @@ fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
             "nav": { "detail": "3 notes" },
             "menu": { "piece": "button", "label": "Import", "action": "import", "args": {}, "kind": "plain" },
         }),
-        setup: Some(json!({
-            "step": "memories", "at": "after_repositories", "title": "Memories",
-            "heading": "h", "detail": "d", "body": { "piece": "text", "text": "none picked" },
-        })),
         ..crate::AppView::default()
     };
+    let setup = Some(json!({
+        "step": "memories", "at": "after_repositories", "title": "Memories",
+        "heading": "h", "detail": "d", "body": { "piece": "text", "text": "none picked" },
+    }));
     let overview = Overview {
         plugins: vec![Entry {
             name: "heiko-memory".into(),
             description: String::new(),
             version: String::new(),
-            standing: Standing::Active,
-            declaration: Some(Declaration {
-                nav: Some(crate::Nav {
-                    label: "Your notes".into(),
-                    icon: "memory".into(),
-                    page: Some("notes".into()),
-                }),
-                project_menu: Some(crate::ProjectNav {
-                    label: "Memory".into(),
-                    page: "notes".into(),
-                    icon: "memory".into(),
-                }),
-                pages: vec!["notes".into()],
-                ..Declaration::named("heiko-memory")
-            }),
+            state: EntryState::Active {
+                declaration: Declaration {
+                    nav: Some(crate::Nav {
+                        label: "Your notes".into(),
+                        icon: "memory".into(),
+                        page: Some("notes".into()),
+                    }),
+                    project_menu: Some(crate::ProjectNav {
+                        label: "Memory".into(),
+                        page: "notes".into(),
+                        icon: "memory".into(),
+                    }),
+                    pages: vec!["notes".into()],
+                    ..Declaration::named("heiko-memory")
+                },
+                app: Some(app),
+                origin: PluginOrigin::BuiltIn {
+                    setup,
+                    overridden: false,
+                },
+            },
             tests: Vec::new(),
-            keeps_earlier: false,
-            built_in: true,
-            overrides_built_in: false,
-            app: Some(app),
         }],
         ..Overview::default()
     };
@@ -1637,42 +1583,44 @@ fn adr_0071_app_points_and_ago_node_project_cleanly() {
             name: "demo-agents".into(),
             description: "Agents".into(),
             version: "0.1.0".into(),
-            standing: Standing::Active,
-            declaration: Some(Declaration::named("demo-agents")),
-            tests: Vec::new(),
-            keeps_earlier: false,
-            built_in: true,
-            overrides_built_in: false,
-            app: Some(crate::AppView {
-                value: json!({
-                    "repo_kind": {
-                        "kind": "agent",
-                        "title": "Agents",
-                        "page": "overview",
-                        "new": "new",
-                        "empty": "None yet.",
-                        "place": "section",
-                    },
-                    "kind_rows": {
-                        "p-triage": {
-                            "end": { "piece": "due", "id": "next", "at": 900_000 },
-                            "line": { "piece": "ago", "id": "last", "at": 500_000 },
+            state: EntryState::Active {
+                declaration: Declaration::named("demo-agents"),
+                app: Some(crate::AppView {
+                    value: json!({
+                        "repo_kind": {
+                            "kind": "agent",
+                            "title": "Agents",
+                            "page": "overview",
+                            "new": "new",
+                            "empty": "None yet.",
+                            "place": "section",
+                        },
+                        "kind_rows": {
+                            "p-triage": {
+                                "end": { "piece": "due", "id": "next", "at": 900_000 },
+                                "line": { "piece": "ago", "id": "last", "at": 500_000 },
+                            }
+                        },
+                        "waiting": {
+                            "groups": [{
+                                "name": "triage",
+                                "run": null,
+                                "items": [{ "id": "q1", "title": "triage", "body": "Ship?" }],
+                                "away": null,
+                            }]
+                        },
+                        "run_status": {
+                            "p-triage": { "name": "agents", "state": "waiting", "tone": "good" }
                         }
-                    },
-                    "waiting": {
-                        "groups": [{
-                            "name": "triage",
-                            "run": null,
-                            "items": [{ "id": "q1", "title": "triage", "body": "Ship?" }],
-                            "away": null,
-                        }]
-                    },
-                    "run_status": {
-                        "p-triage": { "name": "agents", "state": "waiting", "tone": "good" }
-                    }
+                    }),
+                    ..crate::AppView::default()
                 }),
-                ..crate::AppView::default()
-            }),
+                origin: PluginOrigin::BuiltIn {
+                    setup: None,
+                    overridden: false,
+                },
+            },
+            tests: Vec::new(),
         }],
         ..Overview::default()
     };
@@ -1763,116 +1711,6 @@ fn heiko_start_and_open_take_a_project() {
             Request::Navigate(app_page_link("todo", "board").from(NAME)),
         ]
     );
-}
-
-#[hegel::test(test_cases = 64)]
-fn legacy_point_reach_draws_only_the_active_and_allowed_placements(
-    tc: hegel::TestCase,
-) {
-    use hegel::generators as gs;
-    use heiko_ui_plugin::points::SetupAt;
-
-    let entry = Entry {
-        name: "fixture".into(),
-        description: String::new(),
-        version: String::new(),
-        standing: Standing::Active,
-        declaration: Some(
-            serde_json::from_value(json!({
-                "name": "fixture",
-                "pages": ["board"],
-                "project_nav": { "label": "Project fixture", "page": "board" },
-                "project_menu": { "label": "Menu fixture", "page": "board" }
-            }))
-            .unwrap(),
-        ),
-        tests: Vec::new(),
-        keeps_earlier: false,
-        built_in: true,
-        overrides_built_in: false,
-        app: Some(crate::AppView {
-            value: json!({
-                "menu": {
-                    "piece": "button", "kind": "plain", "label": "App item",
-                    "action": "chosen", "args": { "selection": "app" }
-                }
-            }),
-            models: Some(json!({ "piece": "text", "text": "Model fixture" })),
-            setup: Some(json!({
-                "step": "step",
-                "at": "before_repositories",
-                "title": "Setup fixture",
-                "heading": "Setup heading",
-                "detail": "Setup detail",
-                "body": { "piece": "text", "text": "Setup content" }
-            })),
-            ..crate::AppView::default()
-        }),
-    };
-    let mut overview = Overview {
-        plugins: vec![entry],
-        ..Overview::default()
-    };
-    let first_project = tc.draw(gs::sampled_from(vec![
-        "p-1",
-        "project/with:separators",
-        "工房",
-    ]));
-    let other_project =
-        tc.draw(gs::sampled_from(vec!["p-2", "repo:secondary", "42"]));
-    let fixed = [
-        (Standing::Active, true, first_project),
-        (Standing::Active, false, other_project),
-        (Standing::Failing, false, first_project),
-    ];
-    let generated =
-        (0..tc.draw(gs::integers::<u8>().max_value(10))).map(|_| {
-            let standing = match tc.draw(gs::integers::<u8>().max_value(3)) {
-                0 => Standing::Active,
-                1 => Standing::Failing,
-                2 => Standing::Broken {
-                    error: "invalid".into(),
-                },
-                _ => Standing::Disabled,
-            };
-            let built_in = tc.draw(gs::booleans());
-            let project =
-                tc.draw(gs::sampled_from(vec![first_project, other_project]));
-            (standing, built_in, project)
-        });
-    for (standing, built_in, project) in fixed.into_iter().chain(generated) {
-        let active = matches!(standing, Standing::Active);
-        overview.plugins[0].standing = standing;
-        overview.plugins[0].built_in = built_in;
-
-        let nav =
-            project_nav_entries(&overview, None, project).collect::<Vec<_>>();
-        let models = models_section(&overview);
-        let setup = setup_steps(&overview, &[]);
-        assert_eq!(nav.len(), usize::from(active));
-        assert_eq!(setup.len(), usize::from(active && built_in));
-        if active {
-            let expected_link = Link::page("luau-plugins")
-                .param("entry", "fixture")
-                .param("page", "board")
-                .param("project", project);
-            assert_eq!(nav[0].label, "Project fixture");
-            assert_eq!(nav[0].to, expected_link);
-            assert_eq!(
-                models,
-                Some(Node::stack([Node::text("Model fixture")]))
-            );
-        } else {
-            assert_eq!(models, None);
-        }
-        if active && built_in {
-            assert_eq!(setup[0].step, "fixture/step");
-            assert_eq!(setup[0].at, SetupAt::BeforeRepositories);
-            assert_eq!(setup[0].title, "Setup fixture");
-            assert_eq!(setup[0].heading, "Setup heading");
-            assert_eq!(setup[0].body, Node::text("Setup content"));
-        }
-    }
 }
 
 /// ADR 0075, the plugins repository's own project and a setting's

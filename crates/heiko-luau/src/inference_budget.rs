@@ -14,24 +14,83 @@ use tokio_util::sync::CancellationToken;
 
 use crate::inference_trace::RestoredBudget;
 
+/// Validated concurrency ceiling (`1..=Semaphore::MAX_PERMITS`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct BoundedConcurrency(usize);
+
+impl BoundedConcurrency {
+    pub const MAX: usize = Semaphore::MAX_PERMITS;
+
+    pub fn new(value: usize) -> Result<Self, String> {
+        if value == 0 {
+            return Err("max_concurrency must be positive".into());
+        }
+        if value > Self::MAX {
+            return Err("max_concurrency exceeds semaphore capacity".into());
+        }
+        Ok(Self(value))
+    }
+
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
+/// Validated wall-time timeout guaranteed to fit in a monotonic deadline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct BoundedTimeout(Duration);
+
+impl BoundedTimeout {
+    /// Upper bound guaranteed to add safely to `tokio::time::Instant::now()`.
+    pub const MAX: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+
+    pub fn new(value: Duration) -> Result<Self, String> {
+        if value > Self::MAX {
+            return Err("timeout cannot be represented as a deadline".into());
+        }
+        Ok(Self(value))
+    }
+
+    pub const fn get(self) -> Duration {
+        self.0
+    }
+}
+
+/// Validated finite, strictly positive USD cost ceiling.
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+pub struct PositiveFiniteUsd(f64);
+
+impl PositiveFiniteUsd {
+    pub fn new(value: f64) -> Result<Self, String> {
+        if !value.is_finite() || value <= 0.0 {
+            return Err("max_cost_usd must be finite and positive".into());
+        }
+        Ok(Self(value))
+    }
+
+    pub const fn get(self) -> f64 {
+        self.0
+    }
+}
+
 /// Limits shared by every inference attempt in an agent run.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Limits {
     pub max_calls: usize,
-    pub max_concurrency: usize,
-    pub timeout: Duration,
+    pub max_concurrency: BoundedConcurrency,
+    pub timeout: BoundedTimeout,
     pub max_tokens: Option<u64>,
-    pub max_cost_usd: Option<f64>,
+    pub max_cost_usd: Option<PositiveFiniteUsd>,
 }
 
 impl Default for Limits {
     fn default() -> Self {
         Self {
             max_calls: 16,
-            max_concurrency: 4,
-            timeout: Duration::from_secs(60),
+            max_concurrency: BoundedConcurrency(4),
+            timeout: BoundedTimeout(Duration::from_secs(60)),
             max_tokens: Some(100_000),
-            max_cost_usd: Some(1.0),
+            max_cost_usd: Some(PositiveFiniteUsd(1.0)),
         }
     }
 }
@@ -63,41 +122,26 @@ pub struct Budget {
 
 impl Budget {
     /// Creates a budget. A zero call limit is valid and disables admissions.
-    pub fn new(limits: Limits) -> Result<Arc<Self>, String> {
+    pub fn new(limits: Limits) -> Arc<Self> {
         Self::restored(limits, RestoredBudget::default())
     }
 
     /// Restores persisted allowances; the monotonic deadline starts now.
-    pub fn restored(
-        limits: Limits,
-        restored: RestoredBudget,
-    ) -> Result<Arc<Self>, String> {
-        if limits.max_concurrency == 0 {
-            return Err("max_concurrency must be positive".into());
-        }
-        if limits.max_concurrency > Semaphore::MAX_PERMITS {
-            return Err("max_concurrency exceeds semaphore capacity".into());
-        }
-        if limits
-            .max_cost_usd
-            .is_some_and(|cost| !cost.is_finite() || cost <= 0.0)
-        {
-            return Err("max_cost_usd must be finite and positive".into());
-        }
+    pub fn restored(limits: Limits, restored: RestoredBudget) -> Arc<Self> {
         let deadline = Instant::now()
-            .checked_add(limits.timeout)
-            .ok_or("timeout cannot be represented as a deadline")?;
-        Ok(Arc::new(Self {
+            .checked_add(limits.timeout.get())
+            .expect("BoundedTimeout fits in a monotonic deadline");
+        Arc::new(Self {
             limits,
             deadline,
-            slots: Arc::new(Semaphore::new(limits.max_concurrency)),
+            slots: Arc::new(Semaphore::new(limits.max_concurrency.get())),
             state: Mutex::new(State {
                 calls: restored.calls,
                 usage: restored.usage,
                 incomplete_attempt: restored.incomplete_attempt,
                 ..State::default()
             }),
-        }))
+        })
     }
 
     /// Waits for a slot, then atomically checks limits and counts one attempt.
@@ -141,7 +185,7 @@ impl Budget {
         if self
             .limits
             .max_cost_usd
-            .is_some_and(|max| state.usage.cost.total >= max)
+            .is_some_and(|max| state.usage.cost.total >= max.get())
         {
             return Err("inference cost limit reached".into());
         }
@@ -150,7 +194,6 @@ impl Budget {
         Ok(Permit {
             budget: self.clone(),
             _slot: slot,
-            reported: false,
         })
     }
 
@@ -180,21 +223,17 @@ impl Budget {
     }
 }
 
-/// One admitted attempt; dropping it frees its concurrency slot.
+/// One admitted attempt; dropping or reporting it frees its concurrency slot.
 #[derive(Debug)]
 pub struct Permit {
     budget: Arc<Budget>,
     _slot: OwnedSemaphorePermit,
-    reported: bool,
 }
 
 impl Permit {
-    /// Adds the attempt's reported usage at most once, even when called again.
-    pub fn report(&mut self, usage: &Usage) {
-        if !self.reported {
-            self.budget.state.lock().unwrap().usage += usage;
-            self.reported = true;
-        }
+    /// Adds the attempt's reported usage once and releases the permit.
+    pub fn report(self, usage: &Usage) {
+        self.budget.state.lock().unwrap().usage += usage;
     }
 
     /// Stop later admissions when this attempt has no final SDK usage.

@@ -3,10 +3,10 @@
 use heiko_agent::plugin::Plugin;
 use heiko_luau_plugins::{
     Act,
+    EntryState,
     LuauPluginsUi,
     LuauSettings,
     Overview,
-    Standing,
     ui::PAGE,
 };
 use heiko_ui_data::theme::Tone;
@@ -566,15 +566,17 @@ impl HostHalf for LuauPluginsHost {
             let active = overview
                 .plugins
                 .iter()
-                .filter(|entry| matches!(entry.standing, Standing::Active))
+                .filter(|entry| {
+                    matches!(entry.state, EntryState::Active { .. })
+                })
                 .count();
             let waiting = overview
                 .plugins
                 .iter()
                 .filter(|entry| {
                     !matches!(
-                        entry.standing,
-                        Standing::Active | Standing::Disabled
+                        entry.state,
+                        EntryState::Active { .. } | EntryState::Disabled { .. }
                     )
                 })
                 .count();
@@ -852,15 +854,16 @@ fn entry_row(entry: &crate::Entry) -> heiko_ui_plugin::CatalogEntry {
     use heiko_ui_plugin::{CatalogEntry, Note};
 
     let seams = entry
-        .declaration
-        .as_ref()
+        .declaration()
         .map(heiko_luau_plugins::Declaration::seams)
         .unwrap_or_default();
-    let note = match &entry.standing {
-        Standing::Active => None,
-        Standing::Disabled => Some(Note::new("disabled", Tone::Quiet)),
-        Standing::Failing => Some(Note::new("tests fail", Tone::Danger)),
-        Standing::Broken { .. } => {
+    let note = match &entry.state {
+        EntryState::Active { .. } => None,
+        EntryState::Disabled { .. } => Some(Note::new("disabled", Tone::Quiet)),
+        EntryState::Failing { .. } => {
+            Some(Note::new("tests fail", Tone::Danger))
+        }
+        EntryState::Broken { .. } => {
             Some(Note::new("does not load", Tone::Danger))
         }
     };
@@ -871,8 +874,7 @@ fn entry_row(entry: &crate::Entry) -> heiko_ui_plugin::CatalogEntry {
         seams,
         note,
         accent: entry
-            .declaration
-            .as_ref()
+            .declaration()
             .and_then(|declaration| declaration.accent),
     }
 }

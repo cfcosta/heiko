@@ -38,7 +38,6 @@ use serde_json::{Value, json};
 use super::{
     LuauPlugins,
     MAX_CONTINUATIONS,
-    MOST_CONTINUATIONS,
     RunState,
     mailbox::in_conversation,
     tools::LiveTools,
@@ -920,8 +919,7 @@ impl PluginRun for LuauRun {
                 .loaded
                 .declaration
                 .continues
-                .unwrap_or(MAX_CONTINUATIONS)
-                .min(MOST_CONTINUATIONS);
+                .map_or(MAX_CONTINUATIONS, |limit| u32::from(limit.get()));
             if self.continued.get(name).copied().unwrap_or(0) >= most {
                 continue;
             }

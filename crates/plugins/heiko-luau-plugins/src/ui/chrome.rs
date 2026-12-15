@@ -24,7 +24,7 @@ use super::{
     embed::{LUAU_APP, LUAU_PROJECT, embed_app, embed_as, embed_project},
     pages::{app_page_link, entry_link, project_page_link},
 };
-use crate::{Act, Overview, Standing};
+use crate::{Act, EntryState, Overview, PluginOrigin};
 
 /// The step of first-run setup one of heiko's own plugins draws (ADR 0050,
 /// gap E): `{ step, at, title, heading, detail, body }`, `at` one of
@@ -41,17 +41,24 @@ pub(super) fn setup_steps(
     overview
         .plugins
         .iter()
-        .filter(|entry| {
-            entry.built_in && matches!(entry.standing, Standing::Active)
-        })
         .filter_map(|entry| {
-            let app = entry.app.as_ref()?;
-            let setup = app.setup.as_ref()?;
+            let EntryState::Active {
+                app,
+                origin:
+                    PluginOrigin::BuiltIn {
+                        setup: Some(setup), ..
+                    },
+                ..
+            } = &entry.state
+            else {
+                return None;
+            };
             if setup.is_null() {
                 return None;
             }
             let plugin = entry.name.as_str();
-            let app = &app.value;
+            let app_value =
+                app.as_ref().map(|app| &app.value).unwrap_or(&Value::Null);
             let text =
                 |key: &str| setup[key].as_str().unwrap_or_default().to_owned();
             let at = match setup["at"].as_str() {
@@ -77,7 +84,7 @@ pub(super) fn setup_steps(
                         })
                     })
                     .collect();
-                let key_digest = setup_key_hash(&picked, app);
+                let key_digest = setup_key_hash(&picked, app_value);
                 Node::Fetched {
                     key: format!("luau-setup/{plugin}/{key_digest:016x}"),
                     fetch: json!(Act::Setup {
@@ -139,9 +146,11 @@ pub(super) fn models_section(overview: &Overview) -> Option<Node> {
     let sections: Vec<Node> = overview
         .plugins
         .iter()
-        .filter(|entry| matches!(entry.standing, Standing::Active))
         .filter_map(|entry| {
-            let models = entry.app.as_ref()?.models.as_ref()?;
+            let EntryState::Active { app: Some(app), .. } = &entry.state else {
+                return None;
+            };
+            let models = app.models.as_ref()?;
             (!models.is_null()).then(|| embed_as(models, &entry.name, LUAU_APP))
         })
         .collect();
@@ -157,26 +166,25 @@ pub(super) fn project_nav_entries<'a>(
     kept: Option<&'a crate::ProjectValues>,
     project: &'a str,
 ) -> impl Iterator<Item = NavEntry> + 'a {
-    overview
-        .plugins
-        .iter()
-        .filter(|entry| matches!(entry.standing, Standing::Active))
-        .filter_map(move |entry| {
-            let nav = entry.declaration.as_ref()?.project_nav.as_ref()?;
-            let icon = Icon::named(&nav.icon).unwrap_or(Icon::Plug);
-            let said = kept
-                .and_then(|values| values.0.get(&entry.name))
-                .map(|value| &value["nav"]);
-            let mut item = NavEntry::new(
-                nav.label.clone(),
-                icon,
-                project_page_link(&entry.name, &nav.page, project),
-            );
-            item.detail = said
-                .and_then(|nav| nav["detail"].as_str())
-                .map(str::to_owned);
-            Some(item)
-        })
+    overview.plugins.iter().filter_map(move |entry| {
+        let EntryState::Active { declaration, .. } = &entry.state else {
+            return None;
+        };
+        let nav = declaration.project_nav.as_ref()?;
+        let icon = Icon::named(&nav.icon).unwrap_or(Icon::Plug);
+        let said = kept
+            .and_then(|values| values.0.get(&entry.name))
+            .map(|value| &value["nav"]);
+        let mut item = NavEntry::new(
+            nav.label.clone(),
+            icon,
+            project_page_link(&entry.name, &nav.page, project),
+        );
+        item.detail = said
+            .and_then(|nav| nav["detail"].as_str())
+            .map(str::to_owned);
+        Some(item)
+    })
 }
 
 /// What the active plugins list on Home of a project, of what each
@@ -191,24 +199,23 @@ pub(super) fn composer_hint(
     overview: &Overview,
     kept: Option<&crate::ProjectValues>,
 ) -> Option<ComposerHint> {
-    overview
-        .plugins
-        .iter()
-        .filter(|entry| matches!(entry.standing, Standing::Active))
-        .find_map(|entry| {
-            let composer = &kept?.0.get(&entry.name)?["composer"];
-            let text = |key: &str| {
-                composer[key]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|text| !text.is_empty())
-                    .map(str::to_owned)
-            };
-            Some(ComposerHint {
-                placeholder: text("placeholder")?,
-                prompt: text("prompt")?,
-            })
+    overview.plugins.iter().find_map(|entry| {
+        let EntryState::Active { .. } = &entry.state else {
+            return None;
+        };
+        let composer = &kept?.0.get(&entry.name)?["composer"];
+        let text = |key: &str| {
+            composer[key]
+                .as_str()
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+        };
+        Some(ComposerHint {
+            placeholder: text("placeholder")?,
+            prompt: text("prompt")?,
         })
+    })
 }
 
 /// What the active plugins put in the inbox of the project with the id
@@ -233,21 +240,20 @@ pub(super) fn inbox_items<'a>(
             .map(Vec::as_slice)
             .unwrap_or_default()
     };
-    overview
-        .plugins
-        .iter()
-        .filter(|entry| matches!(entry.standing, Standing::Active))
-        .flat_map(move |entry| {
-            let own = listed(kept.and_then(|kept| kept.0.get(&entry.name)))
-                .iter()
-                .filter_map(move |item| {
-                    inbox_item(&entry.name, item, Some(project))
-                });
-            let app = listed(entry.app.as_ref().map(|app| &app.value))
-                .iter()
-                .filter_map(move |item| inbox_item(&entry.name, item, None));
-            own.chain(app)
-        })
+    overview.plugins.iter().flat_map(move |entry| {
+        let EntryState::Active { app, .. } = &entry.state else {
+            return Vec::new().into_iter();
+        };
+        let own = listed(kept.and_then(|kept| kept.0.get(&entry.name)))
+            .iter()
+            .filter_map(move |item| {
+                inbox_item(&entry.name, item, Some(project))
+            });
+        let app = listed(app.as_ref().map(|app| &app.value))
+            .iter()
+            .filter_map(move |item| inbox_item(&entry.name, item, None));
+        own.chain(app).collect::<Vec<_>>().into_iter()
+    })
 }
 
 /// One of `plugin`'s inbox items, read from its table: of `project`, or
@@ -345,77 +351,75 @@ pub(super) fn issue_book(
     kept: Option<&crate::ProjectValues>,
     project: &str,
 ) -> Option<IssueBook> {
-    overview
-        .plugins
-        .iter()
-        .filter(|entry| matches!(entry.standing, Standing::Active))
-        .find_map(|entry| {
-            let issues = &kept?.0.get(&entry.name)?["issues"];
-            let mut table = issues.as_object()?.clone();
-            let views = table.remove("views").unwrap_or_default();
-            // An empty Luau table reads as no list.
-            as_lists(&mut table, &["columns", "issues", "moves", "filters"]);
-            for issue in table.get_mut("issues")?.as_array_mut()? {
-                as_lists(
-                    issue.as_object_mut()?,
-                    &[
-                        "runs",
-                        "waits_on",
-                        "blocks",
-                        "tags",
-                        "prs",
-                        "github_issues",
-                        "triage",
-                    ],
-                );
+    overview.plugins.iter().find_map(|entry| {
+        let EntryState::Active { .. } = &entry.state else {
+            return None;
+        };
+        let issues = &kept?.0.get(&entry.name)?["issues"];
+        let mut table = issues.as_object()?.clone();
+        let views = table.remove("views").unwrap_or_default();
+        // An empty Luau table reads as no list.
+        as_lists(&mut table, &["columns", "issues", "moves", "filters"]);
+        for issue in table.get_mut("issues")?.as_array_mut()? {
+            as_lists(
+                issue.as_object_mut()?,
+                &[
+                    "runs",
+                    "waits_on",
+                    "blocks",
+                    "tags",
+                    "prs",
+                    "github_issues",
+                    "triage",
+                ],
+            );
+        }
+        let mut book: IssueBook =
+            serde_json::from_value(Value::Object(table)).ok()?;
+        let own = |action: &mut String| {
+            if !action.is_empty() {
+                *action = format!("{LUAU_PROJECT}{}/{action}", entry.name);
             }
-            let mut book: IssueBook =
-                serde_json::from_value(Value::Object(table)).ok()?;
-            let own = |action: &mut String| {
-                if !action.is_empty() {
-                    *action = format!("{LUAU_PROJECT}{}/{action}", entry.name);
-                }
-            };
-            if let Some(save) = &mut book.save {
-                own(save);
+        };
+        if let Some(save) = &mut book.save {
+            own(save);
+        }
+        if let Some(link_github) = &mut book.link_github {
+            own(link_github);
+        }
+        if let Some(edit) = &mut book.edit {
+            own(edit);
+        }
+        for issue in &mut book.issues {
+            for answer in &mut issue.triage {
+                own(&mut answer.action);
             }
-            if let Some(link_github) = &mut book.link_github {
-                own(link_github);
-            }
-            if let Some(edit) = &mut book.edit {
-                own(edit);
-            }
-            for issue in &mut book.issues {
-                for answer in &mut issue.triage {
-                    own(&mut answer.action);
-                }
-            }
-            for proposed in &mut book.moves {
-                own(&mut proposed.confirm.action);
-                own(&mut proposed.refuse.action);
-            }
-            book.views = views
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|view| {
-                    let page = view["page"].as_str()?;
-                    let mut link =
-                        project_page_link(&entry.name, page, project);
-                    let params = view["params"].as_object();
-                    for (name, value) in params.into_iter().flatten() {
-                        if let Some(value) = value.as_str() {
-                            link = link.param(name, value);
-                        }
+        }
+        for proposed in &mut book.moves {
+            own(&mut proposed.confirm.action);
+            own(&mut proposed.refuse.action);
+        }
+        book.views = views
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|view| {
+                let page = view["page"].as_str()?;
+                let mut link = project_page_link(&entry.name, page, project);
+                let params = view["params"].as_object();
+                for (name, value) in params.into_iter().flatten() {
+                    if let Some(value) = value.as_str() {
+                        link = link.param(name, value);
                     }
-                    Some(IssueView {
-                        label: view["label"].as_str()?.to_owned(),
-                        link,
-                    })
+                }
+                Some(IssueView {
+                    label: view["label"].as_str()?.to_owned(),
+                    link,
                 })
-                .collect();
-            Some(book)
-        })
+            })
+            .collect();
+        Some(book)
+    })
 }
 
 /// Makes each of `table`'s `keys` a list: one left out, or an empty
@@ -437,37 +441,36 @@ fn as_lists(table: &mut serde_json::Map<String, Value>, keys: &[&str]) {
 pub(super) fn app_repo_kinds<'a>(
     overview: &'a Overview,
 ) -> impl Iterator<Item = heiko_ui_plugin::RepoKind> + 'a {
-    overview
-        .plugins
-        .iter()
-        .filter(|entry| matches!(entry.standing, Standing::Active))
-        .filter_map(|entry| {
-            let rk = entry.app.as_ref()?.value.get("repo_kind")?;
-            let kind = rk.get("kind")?.as_str()?.to_owned();
-            let title = rk.get("title")?.as_str()?.to_owned();
-            let page = rk.get("page")?.as_str()?;
-            let new = rk
-                .get("new")
-                .and_then(Value::as_str)
-                .map(|p| app_page_link(&entry.name, p));
-            let empty = rk
-                .get("empty")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned();
-            let place = match rk.get("place").and_then(Value::as_str) {
-                Some("plugins") => heiko_ui_plugin::KindPlace::Plugins,
-                _ => heiko_ui_plugin::KindPlace::Section,
-            };
-            Some(heiko_ui_plugin::RepoKind {
-                kind,
-                title,
-                page: app_page_link(&entry.name, page),
-                new,
-                empty,
-                place,
-            })
+    overview.plugins.iter().filter_map(|entry| {
+        let EntryState::Active { app: Some(app), .. } = &entry.state else {
+            return None;
+        };
+        let rk = app.value.get("repo_kind")?;
+        let kind = rk.get("kind")?.as_str()?.to_owned();
+        let title = rk.get("title")?.as_str()?.to_owned();
+        let page = rk.get("page")?.as_str()?;
+        let new = rk
+            .get("new")
+            .and_then(Value::as_str)
+            .map(|p| app_page_link(&entry.name, p));
+        let empty = rk
+            .get("empty")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let place = match rk.get("place").and_then(Value::as_str) {
+            Some("plugins") => heiko_ui_plugin::KindPlace::Plugins,
+            _ => heiko_ui_plugin::KindPlace::Section,
+        };
+        Some(heiko_ui_plugin::RepoKind {
+            kind,
+            title,
+            page: app_page_link(&entry.name, page),
+            new,
+            empty,
+            place,
         })
+    })
 }
 
 /// Waiting notification groups from active plugins' `app.waiting` (`WAITING`).
@@ -475,16 +478,11 @@ pub(super) fn app_waiting(
     overview: &Overview,
 ) -> Option<heiko_ui_plugin::Waiting> {
     let mut groups = Vec::new();
-    for entry in overview
-        .plugins
-        .iter()
-        .filter(|entry| matches!(entry.standing, Standing::Active))
-    {
-        let Some(waiting) = entry
-            .app
-            .as_ref()
-            .and_then(|app| app.value.get("waiting"))
-            .filter(|v| !v.is_null())
+    for entry in &overview.plugins {
+        let EntryState::Active { app: Some(app), .. } = &entry.state else {
+            continue;
+        };
+        let Some(waiting) = app.value.get("waiting").filter(|v| !v.is_null())
         else {
             continue;
         };
@@ -504,54 +502,53 @@ pub(super) fn app_run_status<'a>(
     overview: &'a Overview,
     project: &'a str,
 ) -> impl Iterator<Item = heiko_ui_plugin::PluginStatus> + 'a {
-    overview
-        .plugins
-        .iter()
-        .filter(|entry| matches!(entry.standing, Standing::Active))
-        .filter_map(move |entry| {
-            let status = entry
-                .app
-                .as_ref()?
-                .value
-                .get("run_status")?
-                .get(project)
-                .filter(|v| !v.is_null())?;
-            let state = status.get("state")?.as_str()?.to_owned();
-            let name = status
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or(&entry.name)
-                .to_owned();
-            let tone = status.get("tone").and_then(Value::as_str).map_or(
-                heiko_ui_data::theme::Tone::Quiet,
-                heiko_ui_data::theme::Tone::from_luau_name,
-            );
-            Some(heiko_ui_plugin::PluginStatus { name, state, tone })
-        })
+    overview.plugins.iter().filter_map(move |entry| {
+        let EntryState::Active { app: Some(app), .. } = &entry.state else {
+            return None;
+        };
+        let status = app
+            .value
+            .get("run_status")?
+            .get(project)
+            .filter(|v| !v.is_null())?;
+        let state = status.get("state")?.as_str()?.to_owned();
+        let name = status
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or(&entry.name)
+            .to_owned();
+        let tone = status.get("tone").and_then(Value::as_str).map_or(
+            heiko_ui_data::theme::Tone::Quiet,
+            heiko_ui_data::theme::Tone::from_luau_name,
+        );
+        Some(heiko_ui_plugin::PluginStatus { name, state, tone })
+    })
 }
 
 /// The active plugins' sidebar entries, by name, each opening its page.
 pub(super) fn nav_entries(
     overview: &Overview,
 ) -> impl Iterator<Item = NavEntry> + '_ {
-    overview
-        .plugins
-        .iter()
-        .filter(|entry| matches!(entry.standing, Standing::Active))
-        .filter_map(|entry| {
-            let nav = entry.declaration.as_ref()?.nav.as_ref()?;
-            let icon = Icon::named(&nav.icon).unwrap_or(Icon::Plug);
-            // Its page of the app, when it names one; else its card's.
-            let to = match &nav.page {
-                Some(page) => app_page_link(&entry.name, page),
-                None => entry_link(&entry.name),
-            };
-            let mut item = NavEntry::new(nav.label.clone(), icon, to);
-            // What its `app` keeps says the entry's detail.
-            let said = entry.app.as_ref().map(|app| &app.value["nav"]);
-            item.detail = said
-                .and_then(|nav| nav["detail"].as_str())
-                .map(str::to_owned);
-            Some(item)
-        })
+    overview.plugins.iter().filter_map(|entry| {
+        let EntryState::Active {
+            declaration, app, ..
+        } = &entry.state
+        else {
+            return None;
+        };
+        let nav = declaration.nav.as_ref()?;
+        let icon = Icon::named(&nav.icon).unwrap_or(Icon::Plug);
+        // Its page of the app, when it names one; else its card's.
+        let to = match &nav.page {
+            Some(page) => app_page_link(&entry.name, page),
+            None => entry_link(&entry.name),
+        };
+        let mut item = NavEntry::new(nav.label.clone(), icon, to);
+        // What its `app` keeps says the entry's detail.
+        let said = app.as_ref().map(|app| &app.value["nav"]);
+        item.detail = said
+            .and_then(|nav| nav["detail"].as_str())
+            .map(str::to_owned);
+        Some(item)
+    })
 }

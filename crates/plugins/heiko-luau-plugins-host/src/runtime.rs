@@ -835,7 +835,7 @@ impl Hook {
             Self::PrDraft => declaration.hooks.pr_draft,
             Self::AgentPolicy(_) => declaration.hooks.agent_policy,
             Self::Job(name) => {
-                declaration.jobs.iter().any(|job| &job.name == name)
+                declaration.jobs.iter().any(|job| job.name.as_str() == name)
             }
             Self::ProjectData => declaration.hooks.project_data,
             Self::App => declaration.hooks.app,
@@ -1278,28 +1278,6 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
         return Err(format!(
             "{entry}: `project_nav` opens the page `{}`, which `pages` lacks",
             nav.page
-        ));
-    }
-    if let Some(job) = declaration
-        .jobs
-        .iter()
-        .find(|job| !crate::jobs::valid_name(&job.name))
-    {
-        return Err(format!(
-            "{entry}: job `{}` must name a job with letters, digits, `-` or `_`",
-            job.name
-        ));
-    }
-    if let Some(job) = declaration
-        .jobs
-        .iter()
-        .find(|job| job.every < heiko_luau_plugins::SHORTEST_EVERY)
-    {
-        return Err(format!(
-            "{entry}: job `{}` runs `every` {} seconds; the shortest is {}",
-            job.name,
-            job.every,
-            heiko_luau_plugins::SHORTEST_EVERY
         ));
     }
     if let Some(unknown) = declaration

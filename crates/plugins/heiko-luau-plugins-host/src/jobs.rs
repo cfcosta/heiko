@@ -41,10 +41,7 @@ struct Kept {
 /// Whether `name` is a safe single-component job identifier (ASCII
 /// alphanumerics, `-`, `_`, 1..=64 bytes, no path separators or dots).
 pub fn valid_name(name: &str) -> bool {
-    (1..=64).contains(&name.len())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    heiko_luau_plugins::JobName::is_valid(name)
 }
 
 fn file(dir: &Path, plugin: &str, job: &str) -> anyhow::Result<PathBuf> {
@@ -103,18 +100,19 @@ pub async fn due_now(
     for active in registry.active().await {
         let plugin = &active.loaded.declaration.name;
         for job in &active.loaded.declaration.jobs {
-            let key = (plugin.clone(), job.name.clone());
+            let key = (plugin.clone(), job.name.as_str().to_owned());
             let ran_at = match ran.get(&key) {
                 Some(at) => *at,
-                None => kept(dir, plugin, &job.name).await.ran_at,
+                None => kept(dir, plugin, job.name.as_str()).await.ran_at,
             };
-            if due(ran_at, job.every, now) {
+            let every = job.every.get();
+            if due(ran_at, every, now) {
                 ran.insert(key, now);
                 due_now.push(Due {
                     plugin: plugin.clone(),
-                    job: job.name.clone(),
+                    job: job.name.as_str().to_owned(),
                     label: job.label.clone(),
-                    every: job.every,
+                    every,
                 });
             }
         }
@@ -163,10 +161,9 @@ pub async fn run(
         .plugin(plugin)
         .await
         .with_context(|| format!("{plugin} is not active"))?;
-    let tick =
-        active.loaded.declaration.jobs.iter().any(|declared| {
-            declared.name == job && declared.every < TICK_UNDER
-        });
+    let tick = active.loaded.declaration.jobs.iter().any(|declared| {
+        declared.name.as_str() == job && declared.every.get() < TICK_UNDER
+    });
     let key = (plugin.to_owned(), job.to_owned());
     let (remembered, cached_vm) = {
         let guard = ticks.0.lock().expect("not poisoned");

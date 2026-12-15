@@ -85,11 +85,11 @@ pub fn app_view(
         ))),
         job: None,
     };
-    let view = runtime.block_on(heiko_luau_plugins_host::registry::app_view(
+    let drawn = runtime.block_on(heiko_luau_plugins_host::registry::app_view(
         &active, files, &context,
     ));
-    match &view.error {
+    match &drawn.view.error {
         Some(error) => anyhow::bail!("heiko-skills: {error}"),
-        None => Ok(view),
+        None => Ok(drawn.view),
     }
 }

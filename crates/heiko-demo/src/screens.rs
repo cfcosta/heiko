@@ -731,9 +731,10 @@ fn yours(ws: &mut HeadlessWorkspace, host: &DemoHost, entry: Option<&str>) {
     use heiko_luau_plugins::{
         Declaration,
         Entry,
+        EntryState,
         Hooks,
         Overview,
-        Standing,
+        PluginOrigin,
         TestResult,
         Uses,
     };
@@ -745,28 +746,25 @@ fn yours(ws: &mut HeadlessWorkspace, host: &DemoHost, entry: Option<&str>) {
         error: error.map(Into::into),
         ..Default::default()
     };
-    let entry_fn = |name: &str,
-                    description: &str,
-                    standing: Standing,
-                    tests: Vec<TestResult>| Entry {
-        name: name.into(),
-        description: description.into(),
-        version: "0.1.0".into(),
-        keeps_earlier: !matches!(standing, Standing::Active),
-        standing,
-        declaration: Some(Declaration {
+    let entry_fn =
+        |name: &str, description: &str, tests: Vec<TestResult>| Entry {
             name: name.into(),
             description: description.into(),
-            uses: Uses::default(),
-            settings: None,
-            hooks: Hooks::default(),
-            ..Default::default()
-        }),
-        tests,
-        built_in: false,
-        overrides_built_in: false,
-        app: None,
-    };
+            version: "0.1.0".into(),
+            state: EntryState::Active {
+                declaration: Declaration {
+                    name: name.into(),
+                    description: description.into(),
+                    uses: Uses::default(),
+                    settings: None,
+                    hooks: Hooks::default(),
+                    ..Default::default()
+                },
+                app: None,
+                origin: PluginOrigin::User,
+            },
+            tests,
+        };
     let overview = Overview {
         projects: Vec::new(),
         own_project: None,
@@ -777,13 +775,11 @@ fn yours(ws: &mut HeadlessWorkspace, host: &DemoHost, entry: Option<&str>) {
             entry_fn(
                 "commit-style",
                 "Checks commit messages match conventional commits.",
-                Standing::Active,
                 vec![test("style", "accepts feat(ui)", None)],
             ),
             entry_fn(
                 "no-force-push",
                 "Blocks git push --force on protected branches.",
-                Standing::Active,
                 vec![
                     test("push", "allows normal push", None),
                     test("push", "blocks --force", None),

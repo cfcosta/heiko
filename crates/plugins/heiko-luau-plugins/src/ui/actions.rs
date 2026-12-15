@@ -281,7 +281,7 @@ pub(super) fn reveal(
         .plugins
         .iter()
         .find(|entry| entry.name == plugin)
-        .and_then(|entry| entry.app.as_ref())
+        .and_then(|entry| entry.app())
         .map(|app| app.roots.as_slice())
     else {
         return;

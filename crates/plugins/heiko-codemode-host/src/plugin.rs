@@ -203,8 +203,7 @@ impl Plugin for Codemode {
         let records = ctx.records().await.map_err(PluginError::from)?;
         let restored = inference_trace::restore_budget(&records, &ctx.run)
             .map_err(PluginError::from)?;
-        let budget = Budget::restored(self.inference_limits, restored)
-            .map_err(PluginError::from)?;
+        let budget = Budget::restored(self.inference_limits, restored);
         let infer = Arc::new(crate::infer_recursive::InferTool::new(
             budget,
             plan.model().to_owned(),

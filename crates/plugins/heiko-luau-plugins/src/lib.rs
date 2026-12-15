@@ -449,12 +449,142 @@ pub struct ProjectNav {
 #[serde(transparent)]
 pub struct ProjectValues(pub BTreeMap<String, Value>);
 
+/// Validated single-component job identifier (ASCII alphanumerics, `-`, `_`,
+/// `1..=64` bytes, no path separators or dots).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(transparent)]
+pub struct JobName(String);
+
+impl JobName {
+    pub fn is_valid(name: &str) -> bool {
+        (1..=64).contains(&name.len())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    }
+
+    pub fn new(name: impl Into<String>) -> Result<Self, String> {
+        let name = name.into();
+        if Self::is_valid(&name) {
+            Ok(Self(name))
+        } else {
+            Err(format!(
+                "job `{name}` must name a job with letters, digits, `-` or `_`"
+            ))
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for JobName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl AsRef<str> for JobName {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for JobName {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl PartialEq<str> for JobName {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
+impl PartialEq<&str> for JobName {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == *other
+    }
+}
+
+impl<'de> Deserialize<'de> for JobName {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        Self::new(name).map_err(serde::de::Error::custom)
+    }
+}
+
+/// Validated job cadence in seconds (`>= 1`).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[serde(transparent)]
+pub struct JobInterval(std::num::NonZeroU64);
+
+impl JobInterval {
+    pub const MIN: u64 = SHORTEST_EVERY;
+
+    pub fn new(seconds: u64) -> Result<Self, String> {
+        std::num::NonZeroU64::new(seconds).map(Self).ok_or_else(|| {
+            format!(
+                "job runs `every` {seconds} seconds; the shortest is {}",
+                Self::MIN
+            )
+        })
+    }
+
+    pub const fn get(self) -> u64 {
+        self.0.get()
+    }
+}
+
+/// Validated per-plugin `before_stop` continuation limit (`1..=20`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(transparent)]
+pub struct ContinuationLimit(u8);
+
+impl ContinuationLimit {
+    pub const MIN: u8 = 1;
+    pub const MAX: u8 = 20;
+
+    pub fn new(value: u8) -> Result<Self, String> {
+        if (Self::MIN..=Self::MAX).contains(&value) {
+            Ok(Self(value))
+        } else {
+            Err(format!(
+                "`continues` is a whole number from {} to {}",
+                Self::MIN,
+                Self::MAX
+            ))
+        }
+    }
+
+    pub const fn get(self) -> u8 {
+        self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for ContinuationLimit {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
+        let value = u8::deserialize(deserializer)?;
+        Self::new(value).map_err(serde::de::Error::custom)
+    }
+}
+
 /// One of its jobs: work it does by itself, every `every` seconds, while
 /// heiko runs.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobSpec {
-    pub name: String,
-    pub every: u64,
+    pub name: JobName,
+    pub every: JobInterval,
     /// What it does, as the jobs it shows say.
     #[serde(default)]
     pub label: String,
@@ -552,7 +682,7 @@ pub struct Declaration {
     /// Times its `before_stop` may keep a run going (`continues`), when
     /// it says.
     #[serde(default)]
-    pub continues: Option<u32>,
+    pub continues: Option<ContinuationLimit>,
     /// Its `commands` are `{ list, run }`: listed from what `app` keeps,
     /// each run as the action `/name` (ADR 0050, gap K).
     #[serde(default)]
@@ -646,33 +776,362 @@ pub enum Standing {
     Disabled,
 }
 
+/// Where an active plugin came from (shipped built-in vs user-installed).
+#[derive(Debug, Clone, PartialEq)]
+pub enum PluginOrigin {
+    /// One of the Luau plugins heiko ships (running as shipped or overridden
+    /// by a fork in the plugins repository, ADR 0066). Only built-in plugins
+    /// may contribute first-run setup steps.
+    BuiltIn {
+        setup: Option<Value>,
+        overridden: bool,
+    },
+    /// A user-authored plugin in the plugins repository.
+    User,
+}
+
+/// Lifecycle state of a plugin entry in [`Overview`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum EntryState {
+    /// Its version at trunk is active and supplies declarations, app views,
+    /// and (for built-ins) setup steps.
+    Active {
+        declaration: Declaration,
+        app: Option<AppView>,
+        origin: PluginOrigin,
+    },
+    /// Explicitly disabled by the person: neither shipped nor overridden
+    /// versions run until re-enabled.
+    Disabled {
+        built_in: bool,
+        overrides_built_in: bool,
+    },
+    /// Its tests fail at trunk: the version before stays active if
+    /// `keeps_earlier` is true.
+    Failing {
+        declaration: Declaration,
+        keeps_earlier: bool,
+        built_in: bool,
+        overrides_built_in: bool,
+    },
+    /// It does not load at trunk: the version before stays active if
+    /// `keeps_earlier` is true.
+    Broken {
+        error: String,
+        keeps_earlier: bool,
+        built_in: bool,
+        overrides_built_in: bool,
+    },
+}
+
 /// A plugin of the plugins repository, as the Plugins screen shows it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     /// Its folder.
     pub name: String,
     pub description: String,
     /// The version declared in its manifest.
-    #[serde(default)]
     pub version: String,
-    pub standing: Standing,
-    /// What it declares at trunk, when it loads.
-    pub declaration: Option<Declaration>,
+    pub state: EntryState,
     pub tests: Vec<TestResult>,
-    /// An earlier version is active while this one is not.
-    pub keeps_earlier: bool,
-    /// It is one of the Luau plugins heiko ships (running as shipped or
-    /// overridden by a fork in the plugins repository, ADR 0066).
+}
+
+impl Entry {
+    /// Summary standing for wire encoding and test assertions.
+    pub fn standing(&self) -> Standing {
+        match &self.state {
+            EntryState::Active { .. } => Standing::Active,
+            EntryState::Disabled { .. } => Standing::Disabled,
+            EntryState::Failing { .. } => Standing::Failing,
+            EntryState::Broken { error, .. } => Standing::Broken {
+                error: error.clone(),
+            },
+        }
+    }
+
+    /// Declaration at trunk, when the plugin loaded.
+    pub fn declaration(&self) -> Option<&Declaration> {
+        match &self.state {
+            EntryState::Active { declaration, .. }
+            | EntryState::Failing { declaration, .. } => Some(declaration),
+            EntryState::Disabled { .. } | EntryState::Broken { .. } => None,
+        }
+    }
+
+    /// App view, when active and holding one.
+    pub fn app(&self) -> Option<&AppView> {
+        match &self.state {
+            EntryState::Active { app, .. } => app.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Whether this entry is one of the shipped built-in plugins.
+    pub fn is_built_in(&self) -> bool {
+        match &self.state {
+            EntryState::Active { origin, .. } => {
+                matches!(origin, PluginOrigin::BuiltIn { .. })
+            }
+            EntryState::Disabled { built_in, .. }
+            | EntryState::Failing { built_in, .. }
+            | EntryState::Broken { built_in, .. } => *built_in,
+        }
+    }
+
+    /// Whether a package in the plugins repository overrides this shipped
+    /// built-in (ADR 0066).
+    pub fn overrides_built_in(&self) -> bool {
+        match &self.state {
+            EntryState::Active { origin, .. } => matches!(
+                origin,
+                PluginOrigin::BuiltIn {
+                    overridden: true,
+                    ..
+                }
+            ),
+            EntryState::Disabled {
+                overrides_built_in, ..
+            }
+            | EntryState::Failing {
+                overrides_built_in, ..
+            }
+            | EntryState::Broken {
+                overrides_built_in, ..
+            } => *overrides_built_in,
+        }
+    }
+
+    /// Whether an earlier version stays active while this trunk version is not.
+    pub fn keeps_earlier(&self) -> bool {
+        match &self.state {
+            EntryState::Failing { keeps_earlier, .. }
+            | EntryState::Broken { keeps_earlier, .. } => *keeps_earlier,
+            EntryState::Active { .. } | EntryState::Disabled { .. } => false,
+        }
+    }
+
+    /// Transitions this entry to [`EntryState::Disabled`], preserving its
+    /// built-in / override provenance and clearing any active runtime state.
+    pub fn disable(&mut self) {
+        let built_in = self.is_built_in();
+        let overrides_built_in = self.overrides_built_in();
+        self.state = EntryState::Disabled {
+            built_in,
+            overrides_built_in,
+        };
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct WireAppView {
+    value: Value,
     #[serde(default)]
-    pub built_in: bool,
-    /// A package in the plugins repository overrides this shipped built-in
-    /// (ADR 0066).
+    commands: Vec<CommandSpec>,
     #[serde(default)]
-    pub overrides_built_in: bool,
-    /// What it keeps of the whole app, as the host last read it (ADR 0050,
-    /// gap K); none for a plugin with no `app`.
+    page: Option<Value>,
     #[serde(default)]
-    pub app: Option<AppView>,
+    setup: Option<Value>,
+    #[serde(default)]
+    models: Option<Value>,
+    #[serde(default)]
+    roots: Vec<String>,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct WireEntry {
+    name: String,
+    description: String,
+    #[serde(default)]
+    version: String,
+    standing: Standing,
+    declaration: Option<Declaration>,
+    tests: Vec<TestResult>,
+    keeps_earlier: bool,
+    #[serde(default)]
+    built_in: bool,
+    #[serde(default)]
+    overrides_built_in: bool,
+    #[serde(default)]
+    app: Option<WireAppView>,
+}
+
+impl Serialize for Entry {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let (
+            standing,
+            declaration,
+            keeps_earlier,
+            built_in,
+            overrides_built_in,
+            app,
+        ) = match &self.state {
+            EntryState::Active {
+                declaration,
+                app,
+                origin,
+            } => {
+                let (built_in, overrides_built_in, setup) = match origin {
+                    PluginOrigin::BuiltIn { setup, overridden } => {
+                        (true, *overridden, setup.clone())
+                    }
+                    PluginOrigin::User => (false, false, None),
+                };
+                let wire_app = match (app, setup) {
+                    (Some(app), setup) => Some(WireAppView {
+                        value: app.value.clone(),
+                        commands: app.commands.clone(),
+                        page: app.page.clone(),
+                        setup,
+                        models: app.models.clone(),
+                        roots: app.roots.clone(),
+                        error: app.error.clone(),
+                    }),
+                    (None, Some(setup)) => Some(WireAppView {
+                        value: Value::Null,
+                        commands: Vec::new(),
+                        page: None,
+                        setup: Some(setup),
+                        models: None,
+                        roots: Vec::new(),
+                        error: None,
+                    }),
+                    (None, None) => None,
+                };
+                (
+                    Standing::Active,
+                    Some(declaration.clone()),
+                    false,
+                    built_in,
+                    overrides_built_in,
+                    wire_app,
+                )
+            }
+            EntryState::Disabled {
+                built_in,
+                overrides_built_in,
+            } => (
+                Standing::Disabled,
+                None,
+                false,
+                *built_in,
+                *overrides_built_in,
+                None,
+            ),
+            EntryState::Failing {
+                declaration,
+                keeps_earlier,
+                built_in,
+                overrides_built_in,
+            } => (
+                Standing::Failing,
+                Some(declaration.clone()),
+                *keeps_earlier,
+                *built_in,
+                *overrides_built_in,
+                None,
+            ),
+            EntryState::Broken {
+                error,
+                keeps_earlier,
+                built_in,
+                overrides_built_in,
+            } => (
+                Standing::Broken {
+                    error: error.clone(),
+                },
+                None,
+                *keeps_earlier,
+                *built_in,
+                *overrides_built_in,
+                None,
+            ),
+        };
+        WireEntry {
+            name: self.name.clone(),
+            description: self.description.clone(),
+            version: self.version.clone(),
+            standing,
+            declaration,
+            tests: self.tests.clone(),
+            keeps_earlier,
+            built_in,
+            overrides_built_in,
+            app,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Entry {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
+        let wire = WireEntry::deserialize(deserializer)?;
+        let state = match wire.standing {
+            Standing::Active => {
+                let declaration = wire
+                    .declaration
+                    .unwrap_or_else(|| Declaration::named(&wire.name));
+                let (app, setup) = match wire.app {
+                    Some(app) => (
+                        Some(AppView {
+                            value: app.value,
+                            commands: app.commands,
+                            page: app.page,
+                            models: app.models,
+                            roots: app.roots,
+                            error: app.error,
+                        }),
+                        app.setup,
+                    ),
+                    None => (None, None),
+                };
+                let origin = if wire.built_in {
+                    PluginOrigin::BuiltIn {
+                        setup,
+                        overridden: wire.overrides_built_in,
+                    }
+                } else {
+                    PluginOrigin::User
+                };
+                EntryState::Active {
+                    declaration,
+                    app,
+                    origin,
+                }
+            }
+            Standing::Disabled => EntryState::Disabled {
+                built_in: wire.built_in,
+                overrides_built_in: wire.overrides_built_in,
+            },
+            Standing::Failing => EntryState::Failing {
+                declaration: wire
+                    .declaration
+                    .unwrap_or_else(|| Declaration::named(&wire.name)),
+                keeps_earlier: wire.keeps_earlier,
+                built_in: wire.built_in,
+                overrides_built_in: wire.overrides_built_in,
+            },
+            Standing::Broken { error } => EntryState::Broken {
+                error,
+                keeps_earlier: wire.keeps_earlier,
+                built_in: wire.built_in,
+                overrides_built_in: wire.overrides_built_in,
+            },
+        };
+        Ok(Self {
+            name: wire.name,
+            description: wire.description,
+            version: wire.version,
+            state,
+            tests: wire.tests,
+        })
+    }
 }
 
 /// What a plugin's `app` keeps, and what it draws and lists of it.
@@ -687,9 +1146,6 @@ pub struct AppView {
     /// What `page` drew of it: the page `nav` opens.
     #[serde(default)]
     pub page: Option<Value>,
-    /// What `setup` drew: `{ step, at, title, heading, detail, body }`.
-    #[serde(default)]
-    pub setup: Option<Value>,
     /// What `models` drew: its section of the Models screen.
     #[serde(default)]
     pub models: Option<Value>,

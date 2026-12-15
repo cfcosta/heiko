@@ -36,15 +36,12 @@ impl HierarchicalBudget {
 
     /// Creates a child budget node with additional local `limits`, still
     /// strictly bounded by this node and all of its ancestors.
-    pub fn child(
-        self: &Arc<Self>,
-        limits: Limits,
-    ) -> Result<Arc<Self>, String> {
-        let budget = Budget::new(limits)?;
-        Ok(Arc::new(Self {
+    pub fn child(self: &Arc<Self>, limits: Limits) -> Arc<Self> {
+        let budget = Budget::new(limits);
+        Arc::new(Self {
             budget,
             parent: Some(self.clone()),
-        }))
+        })
     }
 
     /// Admits one provider attempt from root to leaf so every ancestor enforces
@@ -79,7 +76,7 @@ impl HierarchicalBudget {
 
     /// Effective concurrency ceiling across this node and all ancestors.
     pub fn max_concurrency(&self) -> usize {
-        let own = self.budget.limits().max_concurrency;
+        let own = self.budget.limits().max_concurrency.get();
         match &self.parent {
             Some(parent) => own.min(parent.max_concurrency()),
             None => own,
@@ -108,9 +105,10 @@ pub struct HierarchicalPermit {
 }
 
 impl HierarchicalPermit {
-    /// Reports usage once across every ancestor permit in the tree.
-    pub fn report(&mut self, usage: &Usage) {
-        for permit in &mut self.permits {
+    /// Reports usage once across every ancestor permit in the tree and releases
+    /// all slots.
+    pub fn report(self, usage: &Usage) {
+        for permit in self.permits {
             permit.report(usage);
         }
     }

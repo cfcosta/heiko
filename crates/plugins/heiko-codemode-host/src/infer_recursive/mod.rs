@@ -116,10 +116,9 @@ struct InferObserver {
 }
 
 struct InferAttempt {
-    permit: HierarchicalPermit,
+    permit: Option<HierarchicalPermit>,
     number: u32,
     attempts: Arc<Mutex<Vec<Attempt>>>,
-    reported: bool,
     updates: ToolUpdates,
 }
 
@@ -150,10 +149,9 @@ impl AskObserver for InferObserver {
         self.updates
             .send(ToolOutput::text(format!("attempt {number} started")));
         Ok(Box::new(InferAttempt {
-            permit,
+            permit: Some(permit),
             number,
             attempts: self.attempts.clone(),
-            reported: false,
             updates: self.updates.clone(),
         }))
     }
@@ -161,14 +159,13 @@ impl AskObserver for InferObserver {
 
 impl AskPermit for InferAttempt {
     fn report(&mut self, usage: &Usage, end: AskAttemptEnd) {
-        if self.reported {
+        let Some(permit) = self.permit.take() else {
             return;
-        }
-        self.reported = true;
+        };
         if end != AskAttemptEnd::Finished {
-            self.permit.block_incomplete();
+            permit.block_incomplete();
         }
-        self.permit.report(usage);
+        permit.report(usage);
         let outcome = match end {
             AskAttemptEnd::Finished => AttemptOutcome::Finished,
             AskAttemptEnd::Cancelled => AttemptOutcome::Cancelled,

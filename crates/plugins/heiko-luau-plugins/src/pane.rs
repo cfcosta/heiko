@@ -265,7 +265,7 @@ pub fn pane(view: &mut ViewCx<'_, LuauPluginsUi>) -> (Node, Option<Saver>) {
         .plugins
         .iter()
         .find(|plugin| plugin.name == entry)
-        .and_then(|plugin| plugin.declaration.clone())
+        .and_then(|plugin| plugin.declaration().cloned())
     else {
         return (Node::text(format!("{entry} does not load.")), None);
     };

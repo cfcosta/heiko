@@ -31,7 +31,11 @@ use heiko_ai::{
     },
     responses::request::{ReasoningEffort, Settings},
 };
-use heiko_codemode_host::{Codemode, PLUGIN, inference_budget::Limits};
+use heiko_codemode_host::{
+    Codemode,
+    PLUGIN,
+    inference_budget::{BoundedConcurrency, BoundedTimeout, Limits},
+};
 use heiko_store::{Entry, Store};
 use heiko_testing::{block_on_io as block_on, scripted::ScriptedModel};
 use serde_json::{Value, json};
@@ -598,8 +602,8 @@ return { a.ok, b.ok }
         let store = heiko_store_sqlite::memory().await.unwrap();
         let agent = Agent::new(model.clone())
             .plugin(Codemode::new(None).with_inference_limits(Limits {
-                max_concurrency: 1,
-                timeout: Duration::from_secs(1),
+                max_concurrency: BoundedConcurrency::new(1).unwrap(),
+                timeout: BoundedTimeout::new(Duration::from_secs(1)).unwrap(),
                 ..Limits::default()
             }))
             .plugin(events.clone());
@@ -658,8 +662,8 @@ fn script_timeout_keeps_incomplete_attempt_from_reopening_budget() {
         let events = Events::default();
         let agent = Agent::new(model.clone())
             .plugin(Codemode::new(None).with_inference_limits(Limits {
-                max_concurrency: 1,
-                timeout: Duration::from_secs(30),
+                max_concurrency: BoundedConcurrency::new(1).unwrap(),
+                timeout: BoundedTimeout::new(Duration::from_secs(30)).unwrap(),
                 ..Limits::default()
             }))
             .plugin(events.clone());

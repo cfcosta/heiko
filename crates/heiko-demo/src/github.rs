@@ -109,19 +109,21 @@ impl GitHub {
     /// itself, active, keeping `app` of the app.
     pub fn entry(
         &self,
-        app: heiko_luau_plugins::AppView,
+        drawn: heiko_luau_plugins_host::registry::DrawnApp,
     ) -> heiko_luau_plugins::Entry {
         heiko_luau_plugins::Entry {
             name: NAME.into(),
             description: self.active.loaded.declaration.description.clone(),
             version: self.active.loaded.files.manifest.version.clone(),
-            standing: heiko_luau_plugins::Standing::Active,
-            declaration: Some(self.active.loaded.declaration.clone()),
+            state: heiko_luau_plugins::EntryState::Active {
+                declaration: self.active.loaded.declaration.clone(),
+                app: Some(drawn.view),
+                origin: heiko_luau_plugins::PluginOrigin::BuiltIn {
+                    setup: drawn.setup,
+                    overridden: false,
+                },
+            },
             tests: Vec::new(),
-            keeps_earlier: false,
-            built_in: true,
-            overrides_built_in: false,
-            app: Some(app),
         }
     }
 
@@ -131,7 +133,7 @@ impl GitHub {
     pub async fn app_view(
         &self,
         state: State,
-    ) -> anyhow::Result<heiko_luau_plugins::AppView> {
+    ) -> anyhow::Result<heiko_luau_plugins_host::registry::DrawnApp> {
         let dir = tempfile::tempdir()?;
         let secrets = dir.path().join("secrets.json");
         let kv = std::sync::Arc::new(
@@ -177,15 +179,15 @@ impl GitHub {
         };
         let files =
             Files::new(&self.active.loaded.declaration.uses.files, None, None);
-        let view = heiko_luau_plugins_host::registry::app_view(
+        let drawn = heiko_luau_plugins_host::registry::app_view(
             &self.active,
             files,
             &context,
         )
         .await;
-        match &view.error {
+        match &drawn.view.error {
             Some(error) => anyhow::bail!("heiko-github: {error}"),
-            None => Ok(view),
+            None => Ok(drawn),
         }
     }
 }

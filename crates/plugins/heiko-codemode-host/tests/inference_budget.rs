@@ -20,7 +20,14 @@ use hegel::{TestCase, generators as gs};
 use heiko_ai::message::{Usage, UsageCost};
 use heiko_codemode_host::{
     CancellationToken,
-    inference_budget::{Budget, Limits, Permit},
+    inference_budget::{
+        BoundedConcurrency,
+        BoundedTimeout,
+        Budget,
+        Limits,
+        Permit,
+        PositiveFiniteUsd,
+    },
 };
 
 fn limits() -> Limits {
@@ -39,42 +46,12 @@ fn usage(tokens: u64, cost: f64) -> Usage {
     }
 }
 
-#[test]
-fn defaults_and_invalid_limits() {
-    assert_eq!(
-        limits(),
-        Limits {
-            max_calls: 16,
-            max_concurrency: 4,
-            timeout: Duration::from_secs(60),
-            max_tokens: Some(100_000),
-            max_cost_usd: Some(1.0),
-        }
-    );
-    let mut candidate = limits();
-    candidate.max_concurrency = 0;
-    assert!(Budget::new(candidate).is_err());
-    candidate.max_concurrency = usize::MAX;
-    assert!(Budget::new(candidate).is_err());
-    candidate.max_concurrency = 1;
-    candidate.timeout = Duration::MAX;
-    assert!(Budget::new(candidate).is_err());
-    candidate.timeout = Duration::from_secs(1);
-    for cost in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        candidate.max_cost_usd = Some(cost);
-        assert!(Budget::new(candidate).is_err());
-    }
-    candidate.max_cost_usd = None;
-    assert!(Budget::new(candidate).is_ok());
-}
-
 #[tokio::test(start_paused = true)]
 async fn concurrent_waiter_is_counted_only_after_a_slot_is_free() {
     let budget = Budget::new(Limits {
-        max_concurrency: 2,
+        max_concurrency: BoundedConcurrency::new(2).unwrap(),
         ..limits()
-    })
-    .unwrap();
+    });
     let cancel = CancellationToken::new();
     let first = budget.admit(&cancel).await.unwrap();
     let second = budget.admit(&cancel).await.unwrap();
@@ -98,10 +75,9 @@ async fn concurrent_waiter_is_counted_only_after_a_slot_is_free() {
 #[tokio::test(start_paused = true)]
 async fn cancelled_waiter_and_dropped_waiter_do_not_count() {
     let budget = Budget::new(Limits {
-        max_concurrency: 1,
+        max_concurrency: BoundedConcurrency::new(1).unwrap(),
         ..limits()
-    })
-    .unwrap();
+    });
     let cancel = CancellationToken::new();
     let held = budget.admit(&cancel).await.unwrap();
     let cancelled = {
@@ -131,11 +107,10 @@ async fn cancelled_waiter_and_dropped_waiter_do_not_count() {
 #[tokio::test(start_paused = true)]
 async fn deadline_stops_a_waiter_and_a_later_admission() {
     let budget = Budget::new(Limits {
-        max_concurrency: 1,
-        timeout: Duration::from_secs(5),
+        max_concurrency: BoundedConcurrency::new(1).unwrap(),
+        timeout: BoundedTimeout::new(Duration::from_secs(5)).unwrap(),
         ..limits()
-    })
-    .unwrap();
+    });
     let cancel = CancellationToken::new();
     let held = budget.admit(&cancel).await.unwrap();
     let waiting = {
@@ -176,14 +151,16 @@ fn sequential_attempts_match_counter_model(tc: TestCase) {
     runtime.block_on(async {
         let budget = Budget::new(Limits {
             max_calls: max_calls.into(),
-            max_concurrency: max_concurrency.into(),
-            timeout: Duration::from_secs(60),
+            max_concurrency: BoundedConcurrency::new(max_concurrency.into())
+                .unwrap(),
+            timeout: BoundedTimeout::new(Duration::from_secs(60)).unwrap(),
             max_tokens: Some(max_tokens.into()),
-            max_cost_usd: Some(f64::from(max_cost)),
-        })
-        .unwrap();
+            max_cost_usd: Some(
+                PositiveFiniteUsd::new(f64::from(max_cost)).unwrap(),
+            ),
+        });
         let cancel = CancellationToken::new();
-        let mut permits: Vec<(Permit, bool)> = Vec::new();
+        let mut permits: Vec<Permit> = Vec::new();
         let mut calls = 0;
         let mut tokens = 0_u64;
         let mut cost = 0_f64;
@@ -197,20 +174,17 @@ fn sequential_attempts_match_counter_model(tc: TestCase) {
                     let admission = budget.admit(&cancel).await;
                     assert_eq!(admission.is_ok(), allowed);
                     if let Ok(permit) = admission {
-                        permits.push((permit, false));
+                        permits.push(permit);
                         calls += 1;
                     }
                 }
                 1 => {
-                    if let Some((permit, reported)) =
-                        permits.iter_mut().find(|(_, done)| !*done)
-                    {
+                    if !permits.is_empty() {
+                        let permit = permits.remove(0);
                         permit.report(&usage(
                             u64::from(token_charge),
                             f64::from(cost_charge),
                         ));
-                        permit.report(&usage(100, 100.0));
-                        *reported = true;
                         tokens += u64::from(token_charge);
                         cost += f64::from(cost_charge);
                     }

@@ -58,7 +58,10 @@ pub struct DemoHost {
     /// heiko-github, and what it keeps of the app with its sign-in as the
     /// demo has it now.
     github: crate::github::GitHub,
-    github_now: Mutex<(crate::github::State, heiko_luau_plugins::AppView)>,
+    github_now: Mutex<(
+        crate::github::State,
+        heiko_luau_plugins_host::registry::DrawnApp,
+    )>,
     // Dropped last: the plugins' files, and the runtime their work runs
     // on.
     runtime: Runtime,
@@ -516,7 +519,7 @@ fn luau_built_ins(
     skills: &heiko_luau_plugins::AppView,
     github: heiko_luau_plugins::Entry,
 ) -> (PluginInfo, PluginValue) {
-    use heiko_luau_plugins::{Entry, Overview, Standing};
+    use heiko_luau_plugins::{Entry, EntryState, Overview, PluginOrigin};
     let plugins: Vec<Entry> = loaded
         .iter()
         .map(|plugin| {
@@ -524,21 +527,29 @@ fn luau_built_ins(
             if declaration.name == heiko_luau_plugins::names::GITHUB {
                 return github.clone();
             }
+            let (app, setup) = match declaration.name.as_str() {
+                heiko_luau_plugins::names::SKILLS => {
+                    (Some(skills.clone()), None)
+                }
+                heiko_luau_plugins::names::MEMORY => {
+                    let (view, setup) = memory_app();
+                    (Some(view), setup)
+                }
+                _ => (None, None),
+            };
             Entry {
                 name: declaration.name.clone(),
                 description: declaration.description.clone(),
                 version: plugin.files.manifest.version.clone(),
-                standing: Standing::Active,
-                declaration: Some(declaration.clone()),
-                tests: Vec::new(),
-                keeps_earlier: false,
-                built_in: true,
-                overrides_built_in: false,
-                app: match declaration.name.as_str() {
-                    heiko_luau_plugins::names::SKILLS => Some(skills.clone()),
-                    heiko_luau_plugins::names::MEMORY => Some(memory_app()),
-                    _ => None,
+                state: EntryState::Active {
+                    declaration: declaration.clone(),
+                    app,
+                    origin: PluginOrigin::BuiltIn {
+                        setup,
+                        overridden: false,
+                    },
                 },
+                tests: Vec::new(),
             }
         })
         .collect();
@@ -558,12 +569,11 @@ fn luau_built_ins(
             description: entry.description.clone(),
             group: heiko_ui_plugin::Group::Yours,
             seams: entry
-                .declaration
-                .as_ref()
+                .declaration()
                 .map(heiko_luau_plugins::Declaration::seams)
                 .unwrap_or_default(),
             note: None,
-            accent: entry.declaration.as_ref().and_then(|d| d.accent),
+            accent: entry.declaration().and_then(|d| d.accent),
         })
         .collect();
     let active = overview.plugins.len();
@@ -587,13 +597,15 @@ fn luau_built_ins(
 
 /// What heiko-memory keeps of the app in the demo, from its fixture: the
 /// person's notes, the imports, its menu entry and its setup step.
-fn memory_app() -> heiko_luau_plugins::AppView {
+fn memory_app() -> (heiko_luau_plugins::AppView, Option<Value>) {
     let demo = crate::luau_fixture(heiko_luau_plugins::names::MEMORY, "demo");
-    heiko_luau_plugins::AppView {
-        value: demo["app"].clone(),
-        setup: Some(demo["setup"].clone()),
-        ..Default::default()
-    }
+    (
+        heiko_luau_plugins::AppView {
+            value: demo["app"].clone(),
+            ..Default::default()
+        },
+        Some(demo["setup"].clone()),
+    )
 }
 
 /// The pages of the Luau plugins the demo cannot draw with Luau, as

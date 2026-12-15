@@ -395,7 +395,7 @@ pub fn loaded_registry(
 
 /// Standing of the first plugin in `registry`'s overview.
 pub fn first_standing(registry: &Registry) -> Standing {
-    block_on_io(registry.overview()).plugins[0].standing.clone()
+    block_on_io(registry.overview()).plugins[0].standing()
 }
 
 /// Standing of the named plugin in `registry`'s overview.
@@ -406,7 +406,7 @@ pub fn standing_of(registry: &Registry, name: &str) -> Standing {
         .into_iter()
         .find(|entry| entry.name == name)
         .unwrap_or_else(|| panic!("plugin {name:?} not found in overview"))
-        .standing
+        .standing()
 }
 
 /// Names of all currently active plugins in `registry`, in canonical order.

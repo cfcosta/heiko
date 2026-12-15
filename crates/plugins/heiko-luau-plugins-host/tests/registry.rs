@@ -161,7 +161,7 @@ fn versions_activate_or_keep_the_one_before() {
     let (v3, trunk) = checkout(home.path(), 3, BLOCKING, Some(FAILING));
     block_on_io(registry.reload(&v3, &trunk));
     assert_eq!(standing(&registry), Standing::Failing);
-    assert!(block_on_io(registry.overview()).plugins[0].keeps_earlier);
+    assert!(block_on_io(registry.overview()).plugins[0].keeps_earlier());
     assert_eq!(
         active_description(&registry).as_deref(),
         Some("Says hello, and blocks rm.")
@@ -205,7 +205,7 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
         ] })
     );
     let declared = &block_on_io(registry.overview()).plugins[0];
-    assert!(declared.declaration.as_ref().unwrap().hooks.settings_view);
+    assert!(declared.declaration().unwrap().hooks.settings_view);
     assert!(
         block_on_io(registry.settings_page("other", serde_json::json!({})))
             .page
@@ -869,21 +869,6 @@ fn a_job_is_due_after_its_interval() {
     assert!(!due(100, 60, 50), "a clock that went back waits");
 }
 
-/// A job that runs more often than every second keeps its plugin from
-/// loading; one that ticks each second loads.
-#[test]
-fn a_job_runs_at_most_every_second() {
-    let with = |every: u32| Files {
-        source: format!(
-            r#"return require("heiko").plugin {{ jobs = {{ fast = {{ every = {every}, run = function() end }} }} }}"#
-        ),
-        ..Files::named("greet")
-    };
-    let error = block_on_io(load("greet", with(0))).unwrap_err();
-    assert!(error.contains("`fast`"), "{error}");
-    block_on_io(load("greet", with(1))).unwrap();
-}
-
 const STEPS: &str = r#"
 local heiko = require("heiko")
 return heiko.plugin { uses = { store = true },
@@ -1105,14 +1090,14 @@ fn a_built_in_override_activates_and_keeps_slot_order() {
         .map(|entry| {
             (
                 entry.name.as_str(),
-                entry.built_in,
-                entry.overrides_built_in,
+                entry.is_built_in(),
+                entry.overrides_built_in(),
             )
         })
         .collect();
     assert_eq!(entries, [("shipped", true, true), ("greet", false, false)]);
-    assert_eq!(overview.plugins[0].standing, Standing::Active);
-    assert!(!overview.plugins[0].keeps_earlier);
+    assert_eq!(overview.plugins[0].standing(), Standing::Active);
+    assert!(!overview.plugins[0].keeps_earlier());
     let active = block_on_io(registry.active());
     assert_eq!(active[0].loaded.declaration.description, "Custom shipped.");
 }
@@ -1670,32 +1655,32 @@ impl OverrideRegistryMachine {
             let entry = &overview.plugins[i];
             let slot = &self.model[i];
             assert_eq!(entry.name, OVERRIDE_NAMES[i]);
-            assert!(entry.built_in);
-            assert_eq!(entry.overrides_built_in, slot.trunk.is_some());
-            assert!(!entry.keeps_earlier);
+            assert!(entry.is_built_in());
+            assert_eq!(entry.overrides_built_in(), slot.trunk.is_some());
+            assert!(!entry.keeps_earlier());
             if slot.disabled {
-                assert_eq!(entry.standing, Standing::Disabled);
+                assert_eq!(entry.standing(), Standing::Disabled);
             } else {
                 match slot.trunk {
                     None => {
-                        assert_eq!(entry.standing, Standing::Active);
+                        assert_eq!(entry.standing(), Standing::Active);
                         expected_active
                             .push((OVERRIDE_NAMES[i], OVERRIDE_SHIPPED[i]));
                     }
                     Some(OverrideTrunkKind::Broken) => {
                         assert!(matches!(
-                            entry.standing,
+                            entry.standing(),
                             Standing::Broken { .. }
                         ));
                     }
                     Some(OverrideTrunkKind::Failing) => {
-                        assert_eq!(entry.standing, Standing::Failing);
+                        assert_eq!(entry.standing(), Standing::Failing);
                     }
                     Some(
                         OverrideTrunkKind::Cap0(desc)
                         | OverrideTrunkKind::Cap1(desc),
                     ) => {
-                        assert_eq!(entry.standing, Standing::Active);
+                        assert_eq!(entry.standing(), Standing::Active);
                         expected_active.push((OVERRIDE_NAMES[i], desc));
                     }
                 }

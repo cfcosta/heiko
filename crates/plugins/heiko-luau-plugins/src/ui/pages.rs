@@ -34,7 +34,7 @@ pub(super) fn page(view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
             .plugins
             .iter()
             .find(|plugin| plugin.name == entry)
-            .and_then(|plugin| plugin.app.as_ref())
+            .and_then(|plugin| plugin.app())
             .and_then(|app| app.page.as_ref())
     {
         return embed_as(page, entry, LUAU_APP);
@@ -98,7 +98,7 @@ fn app_page(
         .plugins
         .iter()
         .find(|entry| entry.name == plugin)
-        .and_then(|entry| entry.app.as_ref())
+        .and_then(|entry| entry.app())
         .map(|app| app.value.to_string())
         .unwrap_or_default();
     fetched_page("luau-app-page", plugin, page, kept, view)
@@ -115,7 +115,7 @@ pub(super) fn page_drafts(
         .plugins
         .iter()
         .find(|entry| entry.name == plugin)
-        .and_then(|entry| entry.declaration.as_ref())
+        .and_then(|entry| entry.declaration())
     else {
         return BTreeMap::new();
     };

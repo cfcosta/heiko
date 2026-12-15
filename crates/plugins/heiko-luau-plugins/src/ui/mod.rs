@@ -37,11 +37,11 @@ use crate::{
     Act,
     ActionDone,
     Declaration,
+    EntryState,
     KIND,
     LuauSettings,
     NAME,
     Overview,
-    Standing,
 };
 
 mod actions;
@@ -165,8 +165,8 @@ impl UiPlugin for LuauPluginsUi {
                 .find(|entry| entry.name == plugin)
                 .map(|entry| {
                     (
-                        entry.declaration.clone().unwrap_or_default(),
-                        entry.built_in,
+                        entry.declaration().cloned().unwrap_or_default(),
+                        entry.is_built_in(),
                     )
                 })
                 .unwrap_or_default()
@@ -383,7 +383,7 @@ impl UiPlugin for LuauPluginsUi {
                             .plugins
                             .iter()
                             .find(|entry| entry.name == name)
-                            .and_then(|entry| entry.declaration.as_ref());
+                            .and_then(|entry| entry.declaration());
                         // Its settings, with no page named, keep its name.
                         let of_project =
                             view.params.contains_key(PROJECT_PARAM);
@@ -568,10 +568,9 @@ impl UiPlugin for LuauPluginsUi {
                 |data| {
                     let mut keys = Vec::new();
                     for entry in &data.plugins {
-                        if !matches!(entry.standing, Standing::Active) {
-                            continue;
-                        }
-                        let Some(declaration) = &entry.declaration else {
+                        let EntryState::Active { declaration, .. } =
+                            &entry.state
+                        else {
                             continue;
                         };
                         for key in declaration.keys.keys() {
@@ -587,10 +586,12 @@ impl UiPlugin for LuauPluginsUi {
                         return;
                     };
                     let bound = view.data.plugins.iter().find_map(|entry| {
-                        if !matches!(entry.standing, Standing::Active) {
+                        let EntryState::Active { declaration, .. } =
+                            &entry.state
+                        else {
                             return None;
-                        }
-                        let page = entry.declaration.as_ref()?.keys.get(key)?;
+                        };
+                        let page = declaration.keys.get(key)?;
                         Some(project_page_link(&entry.name, page, &project))
                     });
                     if let Some(link) = bound {

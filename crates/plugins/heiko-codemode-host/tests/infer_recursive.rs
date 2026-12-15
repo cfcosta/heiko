@@ -47,7 +47,13 @@ use heiko_codemode_host::{
         SEQUENTIAL_UNBATCHED_WARN_THRESHOLD,
         parse_infer_input,
     },
-    inference_budget::{Budget, Limits},
+    inference_budget::{
+        BoundedConcurrency,
+        BoundedTimeout,
+        Budget,
+        Limits,
+        PositiveFiniteUsd,
+    },
 };
 use heiko_store::{Entry, Store};
 use heiko_testing::{block_on_io as block_on, scripted::ScriptedModel};
@@ -521,39 +527,34 @@ return { tools_ok = tools_ok, leaf = leaf.value }
 async fn hierarchical_budget_enforces_limits_and_rolls_up_usage() {
     let root_budget = Budget::new(Limits {
         max_calls: 3,
-        max_concurrency: 2,
-        timeout: Duration::from_secs(10),
+        max_concurrency: BoundedConcurrency::new(2).unwrap(),
+        timeout: BoundedTimeout::new(Duration::from_secs(10)).unwrap(),
         max_tokens: Some(100),
-        max_cost_usd: Some(1.0),
-    })
-    .unwrap();
+        max_cost_usd: Some(PositiveFiniteUsd::new(1.0).unwrap()),
+    });
     let root = HierarchicalBudget::root(root_budget);
-    let child = root
-        .child(Limits {
-            max_calls: 2,
-            max_concurrency: 1,
-            timeout: Duration::from_secs(30),
-            max_tokens: Some(500),
-            max_cost_usd: Some(5.0),
-        })
-        .unwrap();
+    let child = root.child(Limits {
+        max_calls: 2,
+        max_concurrency: BoundedConcurrency::new(1).unwrap(),
+        timeout: BoundedTimeout::new(Duration::from_secs(30)).unwrap(),
+        max_tokens: Some(500),
+        max_cost_usd: Some(PositiveFiniteUsd::new(5.0).unwrap()),
+    });
 
     // Child deadline is bounded by root's earlier deadline.
     assert_eq!(child.deadline(), root.deadline());
     assert_eq!(child.max_concurrency(), 1);
 
     let cancel = CancellationToken::new();
-    let mut p1 = child.admit(&cancel).await.unwrap();
+    let p1 = child.admit(&cancel).await.unwrap();
     p1.report(&usage(60, 0.4));
-    drop(p1);
     assert_eq!(root.snapshot().calls, 1);
     assert_eq!(root.snapshot().usage.input, 60);
     assert_eq!(child.snapshot().calls, 1);
 
     // Second child call succeeds and pushes root tokens to 100.
-    let mut p2 = child.admit(&cancel).await.unwrap();
+    let p2 = child.admit(&cancel).await.unwrap();
     p2.report(&usage(40, 0.2));
-    drop(p2);
     assert_eq!(root.snapshot().calls, 2);
     assert_eq!(root.snapshot().usage.input, 100);
 

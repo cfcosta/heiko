@@ -33,8 +33,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     Entry,
+    EntryState,
     Overview,
-    Standing,
+    PluginOrigin,
     agent::Active,
     runtime::{Files, Loaded, load},
 };
@@ -213,10 +214,7 @@ struct State {
     preferences_error: Option<String>,
     /// What each active plugin's `app` kept, by plugin, and when it was
     /// read (ADR 0050, gap K).
-    app: Option<(
-        std::time::Instant,
-        BTreeMap<String, heiko_luau_plugins::AppView>,
-    )>,
+    app: Option<(std::time::Instant, BTreeMap<String, DrawnApp>)>,
     /// Cached `project_data` per project id, keyed by store-write generation,
     /// timestamp (`APP_EVERY` TTL for external file changes), and effective
     /// Luau settings so catalog rebuilds unrelated to plugin stores avoid
@@ -976,13 +974,15 @@ impl Registry {
                     name: declaration.name.clone(),
                     description: declaration.description.clone(),
                     version: plugin.files.manifest.version.clone(),
-                    standing: Standing::Active,
-                    declaration: Some(declaration),
+                    state: EntryState::Active {
+                        declaration,
+                        app: None,
+                        origin: PluginOrigin::BuiltIn {
+                            setup: None,
+                            overridden: false,
+                        },
+                    },
                     tests: Vec::new(),
-                    keeps_earlier: false,
-                    built_in: true,
-                    overrides_built_in: false,
-                    app: None,
                 };
                 (
                     entry,
@@ -1122,12 +1122,19 @@ impl Registry {
         let mut overview = self.overview().await;
         let views = self.app_views().await;
         for entry in &mut overview.plugins {
-            entry.app = views.get(&entry.name).cloned();
+            if let EntryState::Active { app, origin, .. } = &mut entry.state
+                && let Some(drawn) = views.get(&entry.name)
+            {
+                *app = Some(drawn.view.clone());
+                if let PluginOrigin::BuiltIn { setup, .. } = origin {
+                    *setup = drawn.setup.clone();
+                }
+            }
         }
         overview
     }
 
-    async fn app_views(&self) -> BTreeMap<String, heiko_luau_plugins::AppView> {
+    async fn app_views(&self) -> BTreeMap<String, DrawnApp> {
         {
             let state = self.0.state.read().expect("not poisoned");
             if let Some((at, views)) = &state.app
@@ -1159,7 +1166,7 @@ impl Registry {
 
     /// What `active`'s `app` keeps, with its tools' folders read, and what
     /// it lists and draws of it.
-    async fn app_view(&self, active: &Active) -> heiko_luau_plugins::AppView {
+    async fn app_view(&self, active: &Active) -> DrawnApp {
         let declaration = &active.loaded.declaration;
         let files = self.files_for(declaration, None).unwrap_or_else(|| {
             let files =
@@ -1632,7 +1639,7 @@ impl Registry {
             return failed(format!("{plugin} has no setup"));
         }
         let app = match self.app_views().await.get(plugin) {
-            Some(view) => view.value.clone(),
+            Some(drawn) => drawn.view.value.clone(),
             None => serde_json::Value::Null,
         };
         let mut context = self.app_context(&active).await;
@@ -2014,13 +2021,11 @@ impl Registry {
                     name,
                     description,
                     version,
-                    standing: Standing::Disabled,
-                    declaration: None,
+                    state: EntryState::Disabled {
+                        built_in: is_built_in,
+                        overrides_built_in: is_built_in,
+                    },
                     tests: Vec::new(),
-                    keeps_earlier: false,
-                    built_in: is_built_in,
-                    overrides_built_in: is_built_in,
-                    app: None,
                 });
                 continue;
             }
@@ -2047,13 +2052,13 @@ impl Registry {
                         name: name.clone(),
                         description: String::new(),
                         version: String::new(),
-                        standing: Standing::Broken { error },
-                        declaration: None,
+                        state: EntryState::Broken {
+                            error,
+                            keeps_earlier: earlier.is_some(),
+                            built_in: is_built_in,
+                            overrides_built_in: is_built_in,
+                        },
                         tests: Vec::new(),
-                        keeps_earlier: earlier.is_some(),
-                        built_in: is_built_in,
-                        overrides_built_in: is_built_in,
-                        app: None,
                     });
                     state.active.extend(earlier);
                     continue;
@@ -2061,23 +2066,34 @@ impl Registry {
             };
             let tests = loaded.test(CancellationToken::new()).await;
             let declaration = loaded.declaration.clone();
-            let standing = if tests.iter().any(|test| !test.passed) {
-                Standing::Failing
+            let active = !tests.iter().any(|test| !test.passed);
+            let entry_state = if active {
+                EntryState::Active {
+                    declaration: declaration.clone(),
+                    app: None,
+                    origin: if is_built_in {
+                        PluginOrigin::BuiltIn {
+                            setup: None,
+                            overridden: true,
+                        }
+                    } else {
+                        PluginOrigin::User
+                    },
+                }
             } else {
-                Standing::Active
+                EntryState::Failing {
+                    declaration: declaration.clone(),
+                    keeps_earlier: earlier.is_some(),
+                    built_in: is_built_in,
+                    overrides_built_in: is_built_in,
+                }
             };
-            let active = matches!(standing, Standing::Active);
             state.overview.plugins.push(Entry {
                 name: name.clone(),
                 description: declaration.description.clone(),
                 version: loaded.files.manifest.version.clone(),
-                standing,
-                declaration: Some(declaration),
+                state: entry_state,
                 tests,
-                keeps_earlier: !active && earlier.is_some(),
-                built_in: is_built_in,
-                overrides_built_in: is_built_in,
-                app: None,
             });
             if active {
                 let settings = loaded.declaration.default_settings();
@@ -2688,9 +2704,9 @@ fn merge_built_in(state: &mut State) {
     let mut trunk_overrides: BTreeMap<String, Entry> = BTreeMap::new();
     let mut user_entries: Vec<Entry> = Vec::new();
     for entry in std::mem::take(&mut state.overview.plugins) {
-        if entry.overrides_built_in {
+        if entry.overrides_built_in() {
             trunk_overrides.insert(entry.name.clone(), entry);
-        } else if !entry.built_in {
+        } else if !entry.is_built_in() {
             user_entries.push(entry);
         }
     }
@@ -2708,9 +2724,8 @@ fn merge_built_in(state: &mut State) {
         let is_disabled = prefs_unconfirmed || state.disabled.contains(name);
         if let Some(mut entry) = trunk_overrides.remove(name) {
             if is_disabled {
-                entry.standing = Standing::Disabled;
-                entry.keeps_earlier = false;
-            } else if matches!(entry.standing, Standing::Active)
+                entry.disable();
+            } else if matches!(entry.state, EntryState::Active { .. })
                 && let Some(active) = existing_active.remove(name)
             {
                 new_active.push(active);
@@ -2721,9 +2736,8 @@ fn merge_built_in(state: &mut State) {
             // its overview entry has been evaluated.
             let mut entry = shipped_entry.clone();
             if is_disabled {
-                entry.standing = Standing::Disabled;
+                entry.disable();
             } else {
-                entry.standing = Standing::Active;
                 new_active.push(shipped_active.clone());
             }
             new_plugins.push(entry);
@@ -2731,8 +2745,7 @@ fn merge_built_in(state: &mut State) {
     }
     for mut entry in user_entries {
         if prefs_unconfirmed || state.disabled.contains(&entry.name) {
-            entry.standing = Standing::Disabled;
-            entry.keeps_earlier = false;
+            entry.disable();
         } else if let Some(active) = existing_active.remove(&entry.name) {
             new_active.push(active);
         }
@@ -2742,6 +2755,15 @@ fn merge_built_in(state: &mut State) {
     state.active = new_active;
 }
 
+/// What `app_view` drew for an active plugin: its [`heiko_luau_plugins::AppView`]
+/// plus any first-run setup step (kept separately so only built-in active
+/// entries can carry a setup step).
+#[derive(Debug, Clone, Default)]
+pub struct DrawnApp {
+    pub view: heiko_luau_plugins::AppView,
+    pub setup: Option<serde_json::Value>,
+}
+
 /// What `active`'s `app` keeps in `context`, its tools' folders read
 /// through `files`, and the commands it lists and the page it draws of it
 /// (ADR 0050, gap K): what the demo draws.
@@ -2749,7 +2771,7 @@ pub async fn app_view(
     active: &Active,
     files: crate::files::Files,
     context: &crate::runtime::Context,
-) -> heiko_luau_plugins::AppView {
+) -> DrawnApp {
     use crate::runtime::{NoReach, Reach, WithFiles};
     let declaration = &active.loaded.declaration;
     let roots = files.root_paths();
@@ -2769,7 +2791,7 @@ async fn app_view_with(
     roots: Vec<String>,
     reach: Arc<dyn crate::runtime::Reach>,
     context: &crate::runtime::Context,
-) -> heiko_luau_plugins::AppView {
+) -> DrawnApp {
     use crate::runtime::Hook;
     let declaration = &active.loaded.declaration;
     let call = |hook: Hook, input: serde_json::Value| {
@@ -2788,8 +2810,12 @@ async fn app_view_with(
         error: kept.error,
         ..Default::default()
     };
+    let mut setup_value = None;
     if view.error.is_some() {
-        return view;
+        return DrawnApp {
+            view,
+            setup: setup_value,
+        };
     }
     if declaration.listed_commands {
         let listed = call(Hook::ListCommands, view.value.clone()).await;
@@ -2818,7 +2844,7 @@ async fn app_view_with(
         let setup = matches!(hook, Hook::AppSetup);
         let drawn = call(hook, view.value.clone()).await;
         match drawn.error {
-            None if setup => view.setup = Some(drawn.value),
+            None if setup => setup_value = Some(drawn.value),
             None => view.models = Some(drawn.value),
             Some(error) => {
                 let place = if setup { "setup" } else { "models" };
@@ -2826,7 +2852,10 @@ async fn app_view_with(
             }
         }
     }
-    view
+    DrawnApp {
+        view,
+        setup: setup_value,
+    }
 }
 
 /// A run and a plugin of it, by name.

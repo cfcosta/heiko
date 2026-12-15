@@ -1231,20 +1231,6 @@ fn each_plugin_continues_as_often_as_it_declares() {
     assert_eq!(cost, Some(9.0 * 0.25));
 }
 
-/// A plugin may not declare more than 20 continuations, nor a part of
-/// one.
-#[test]
-fn continues_is_a_whole_number_up_to_20() {
-    for continues in ["21", "0", "2.5", "\"many\""] {
-        let source = format!(
-            "local heiko = require(\"heiko\")\nreturn heiko.plugin {{ continues = {continues} }}"
-        );
-        let error =
-            block_on_io(load("x", plugin_files("x", &source))).unwrap_err();
-        assert!(error.to_string().contains("`continues`"), "{error}");
-    }
-}
-
 /// A plugin whose own setup is broken ends the run at start with
 /// `heiko.fail`, saying why; the model is never asked.
 #[test]

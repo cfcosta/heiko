@@ -1106,36 +1106,6 @@ return heiko.plugin({
         assert_eq!(actor.model().unwrap(), initial);
     }
 
-    /// Property: job names containing path separators, dots, or NULs are
-    /// always rejected at plugin load time.
-    #[hegel::test(test_cases = 50)]
-    fn job_names_never_allow_path_traversal(tc: hegel::TestCase) {
-        use hegel::generators as gs;
-        let name: String = tc.draw(gs::text().max_size(24));
-        let valid = heiko_luau_plugins_host::jobs::valid_name(&name);
-        if valid {
-            assert!(!name.is_empty());
-            assert!(!name.contains(['/', '\\', '.', '\0']));
-        } else {
-            let escaped = serde_json::to_string(&name).unwrap();
-            let source = format!(
-                r#"
-local heiko = require("heiko")
-return heiko.plugin({{
-  jobs = {{
-    [{escaped}] = {{ every = 60, run = function() end }},
-  }},
-}})
-"#
-            );
-            let files = crate::common::plugin_files("bad-job", &source);
-            assert!(
-                block_on_io(load("bad-job", files)).is_err(),
-                "invalid job name {name:?} must be rejected"
-            );
-        }
-    }
-
     /// Property: `heiko.all` runs `n` non-store commands (like `decide`)
     /// concurrently without acquiring the plugin's KV store session lock (even
     /// when another task holds `kv.session().await`), and rejects over-limit

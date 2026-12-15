@@ -9,21 +9,29 @@ use heiko_ui_plugin::{
 use serde_json::{Value, json};
 
 use super::{LuauPluginsUi, actions::luau_action, embed::embed};
-use crate::{Overview, Standing};
+use crate::{EntryState, Overview};
 
 /// The active plugins' slash commands, for the composer's menu.
 pub(super) fn commands(overview: &Overview) -> Vec<ListedCommand> {
     overview
         .plugins
         .iter()
-        .filter(|entry| matches!(entry.standing, Standing::Active))
-        .flat_map(|entry| {
-            let declared = entry.declaration.iter().flat_map(|d| &d.commands);
-            let listed = entry.app.iter().flat_map(|app| &app.commands);
-            declared.chain(listed).map(|command| ListedCommand {
+        .filter_map(|entry| {
+            let EntryState::Active {
+                declaration, app, ..
+            } = &entry.state
+            else {
+                return None;
+            };
+            Some((entry.name.as_str(), declaration, app.as_ref()))
+        })
+        .flat_map(|(name, declaration, app)| {
+            let declared = declaration.commands.iter();
+            let listed = app.into_iter().flat_map(|app| &app.commands);
+            declared.chain(listed).map(move |command| ListedCommand {
                 name: command.name.clone(),
                 hint: if command.description.is_empty() {
-                    entry.name.clone()
+                    name.to_owned()
                 } else {
                     command.description.clone()
                 },
@@ -89,19 +97,20 @@ pub(super) fn command_of<'a>(
     overview: &'a Overview,
     command: &str,
 ) -> Option<(&'a str, &'a crate::CommandSpec)> {
-    overview
-        .plugins
-        .iter()
-        .filter(|entry| matches!(entry.standing, Standing::Active))
-        .find_map(|entry| {
-            let spec = entry
-                .declaration
-                .iter()
-                .flat_map(|d| &d.commands)
-                .chain(entry.app.iter().flat_map(|app| &app.commands))
-                .find(|c| c.name == command)?;
-            Some((entry.name.as_str(), spec))
-        })
+    overview.plugins.iter().find_map(|entry| {
+        let EntryState::Active {
+            declaration, app, ..
+        } = &entry.state
+        else {
+            return None;
+        };
+        let spec = declaration
+            .commands
+            .iter()
+            .chain(app.iter().flat_map(|app| &app.commands))
+            .find(|c| c.name == command)?;
+        Some((entry.name.as_str(), spec))
+    })
 }
 
 /// The popover of `command` while it is written: its pieces, as there

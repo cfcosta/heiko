@@ -107,7 +107,7 @@ pub(super) fn declared<'a>(
     overview
         .plugins
         .iter()
-        .filter_map(|entry| entry.declaration.as_ref())
+        .filter_map(|entry| entry.declaration())
         .flat_map(|declaration| &declaration.tools)
         .find(|spec| spec.name == tool)
 }
