@@ -1,5 +1,5 @@
-//! Process-wide cache of compiled Luau bytecode for content-addressed modules
-//! and static engine preludes.
+//! Luau bytecode compilation helpers and caches for content-addressed modules,
+//! per-program bundles, and static engine preludes.
 
 use std::{
     collections::HashMap,
@@ -8,8 +8,16 @@ use std::{
 
 use mlua::chunk::Compiler;
 
-/// Maximum number of distinct module versions kept in the bytecode cache.
+/// Maximum number of distinct module versions kept in the process-wide cache.
 const MAX_CACHED_MODULES: usize = 2048;
+
+/// Compiles Luau `source` text into Luau bytecode.
+///
+/// Returns `None` when `source` does not compile so callers can fall back to
+/// `ChunkMode::Text` and surface the VM's exact syntax error.
+pub fn compile(source: &str) -> Option<Arc<[u8]>> {
+    Compiler::default().compile(source).ok().map(Arc::from)
+}
 
 fn cache() -> &'static RwLock<HashMap<String, Arc<[u8]>>> {
     static CACHE: OnceLock<RwLock<HashMap<String, Arc<[u8]>>>> =
@@ -18,7 +26,7 @@ fn cache() -> &'static RwLock<HashMap<String, Arc<[u8]>>> {
 }
 
 /// Compiles `source` to Luau bytecode, caching the result by its content
-/// digest `version`.
+/// digest `version` in a process-wide cache.
 ///
 /// Returns `None` when `source` does not compile so callers can fall back to
 /// `ChunkMode::Text` and surface the VM's exact syntax error.
@@ -31,7 +39,7 @@ pub fn compile_module(version: &str, source: &str) -> Option<Arc<[u8]>> {
     {
         return Some(cached);
     }
-    let bytes: Arc<[u8]> = Compiler::default().compile(source).ok()?.into();
+    let bytes = compile(source)?;
     let mut map = cache().write().unwrap_or_else(|e| e.into_inner());
     if map.len() >= MAX_CACHED_MODULES && !map.contains_key(version) {
         map.clear();
@@ -41,6 +49,65 @@ pub fn compile_module(version: &str, source: &str) -> Option<Arc<[u8]>> {
             .or_insert_with(|| Arc::clone(&bytes))
             .clone(),
     )
+}
+
+/// Scoped lazy bytecode cache keyed by module name or content key.
+///
+/// Unlike [`compile_module`], entries live only as long as this cache (for
+/// example, attached to a single bundle or program and shared across VM
+/// restarts). Failed compilations are also memoized as `None` so broken
+/// sources are not recompiled on every lookup.
+#[derive(Default)]
+pub struct BytecodeCache {
+    entries: RwLock<HashMap<String, Option<Arc<[u8]>>>>,
+}
+
+impl BytecodeCache {
+    /// Creates an empty bytecode cache.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Inserts precompiled `bytecode` under `key`.
+    pub fn insert_precompiled(
+        &self,
+        key: impl Into<String>,
+        bytecode: Arc<[u8]>,
+    ) {
+        self.entries
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key.into(), Some(bytecode));
+    }
+
+    /// Returns cached bytecode for `key` if it has already been compiled and
+    /// succeeded.
+    pub fn get(&self, key: &str) -> Option<Arc<[u8]>> {
+        self.entries
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key)
+            .and_then(|entry| entry.as_ref().map(Arc::clone))
+    }
+
+    /// Returns cached bytecode for `key`, compiling and memoizing `source` on
+    /// first access.
+    pub fn get_or_compile(&self, key: &str, source: &str) -> Option<Arc<[u8]>> {
+        if let Some(cached) = self
+            .entries
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key)
+        {
+            return cached.as_ref().map(Arc::clone);
+        }
+        let compiled = compile(source);
+        let mut map = self.entries.write().unwrap_or_else(|e| e.into_inner());
+        map.entry(key.to_owned())
+            .or_insert(compiled)
+            .as_ref()
+            .map(Arc::clone)
+    }
 }
 
 #[cfg(test)]
@@ -78,5 +145,27 @@ mod tests {
     #[test]
     fn compile_module_returns_none_for_syntax_errors() {
         assert!(compile_module("test-version-bad-1", "local = ").is_none());
+    }
+
+    #[test]
+    fn bytecode_cache_compiles_caches_and_supports_precompiled_entries() {
+        let cache = BytecodeCache::new();
+        assert!(cache.get("mod_a").is_none());
+
+        let first = cache
+            .get_or_compile("mod_a", "return 42")
+            .expect("valid Luau compiles");
+        let second = cache
+            .get_or_compile("mod_a", "return 999")
+            .expect("cached entry returned");
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(Arc::ptr_eq(&first, &cache.get("mod_a").expect("present")));
+
+        assert!(cache.get_or_compile("bad", "local = ").is_none());
+        assert!(cache.get("bad").is_none());
+
+        let pre = compile("return 'sdk'").expect("sdk compiles");
+        cache.insert_precompiled("heiko", Arc::clone(&pre));
+        assert!(Arc::ptr_eq(&pre, &cache.get("heiko").expect("precompiled")));
     }
 }

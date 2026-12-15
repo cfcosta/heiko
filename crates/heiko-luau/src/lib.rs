@@ -17,8 +17,9 @@ pub mod search;
 pub mod signature;
 pub mod toml;
 pub mod value;
+pub mod vm;
 
-pub use bytecode::compile_module;
+pub use bytecode::{BytecodeCache, compile, compile_module};
 pub use engine::{
     MAX_OUTPUT_BYTES,
     MEMORY_LIMIT,

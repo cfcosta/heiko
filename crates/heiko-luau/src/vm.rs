@@ -1,0 +1,720 @@
+//! Shared Luau VM sandbox builder, interrupt budget guard, and module loader.
+//!
+//! Provides the common kernel shared across `heiko-luau`'s script engine,
+//! `heiko-luau-plugins-host`'s plugin actors, and UI client VMs:
+//! - [`VmConfig`]: builds a sandboxed `mlua::Lua` VM with configurable standard
+//!   libraries, optional deterministic stripping of clock/randomness globals,
+//!   global deny-list, memory limit, and `sandbox(true)`.
+//! - [`BudgetGuard`]: unified interrupt handler enforcing wall-clock deadlines,
+//!   optional instruction budgets, and `CancellationToken` checks every
+//!   [`CLOCK_EVERY`] ticks, with an injectable [`Clock`] and a sticky
+//!   `pcall`-proof trip flag.
+//! - [`install_require`] & [`load_chunk`]: shared module loader with cycle
+//!   detection, module caching, binary bytecode loading with text fallback, and
+//!   an optional per-module environment hook.
+
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        Mutex,
+        atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use mlua::{
+    Function,
+    Lua,
+    LuaOptions,
+    StdLib,
+    Table,
+    Value as LuaValue,
+    VmState,
+    chunk::ChunkMode,
+};
+use tokio_util::sync::CancellationToken;
+
+use crate::module::Definition;
+
+/// Default memory limit for sandboxed Luau VMs (256 MiB).
+pub const DEFAULT_MEMORY_LIMIT: usize = 256 * 1024 * 1024;
+
+/// How often [`BudgetGuard`] polls the clock and cancellation token, in Luau
+/// interrupt ticks.
+pub const CLOCK_EVERY: u64 = 256;
+
+/// Configuration for constructing a sandboxed Luau VM.
+#[derive(Debug, Clone)]
+pub struct VmConfig {
+    /// Standard libraries exposed to the VM. Defaults to [`StdLib::ALL_SAFE`].
+    pub stdlib: StdLib,
+    /// When `true`, removes non-deterministic clock (`os.time`, `os.clock`,
+    /// `os.date`) and randomness (`math.random`, `math.randomseed`) globals.
+    pub deterministic: bool,
+    /// Global names removed via `raw_remove` before caller setup and sandboxing.
+    /// Defaults to `["require"]` so mlua's filesystem `require` is never exposed.
+    pub deny_globals: Vec<String>,
+    /// Optional VM memory limit in bytes (`Lua::set_memory_limit`).
+    /// Defaults to `Some(DEFAULT_MEMORY_LIMIT)`.
+    pub memory_limit: Option<usize>,
+    /// Whether to seal the VM with `Lua::sandbox(true)` after caller setup.
+    /// Defaults to `true`.
+    pub sandbox: bool,
+}
+
+impl Default for VmConfig {
+    fn default() -> Self {
+        Self {
+            stdlib: StdLib::ALL_SAFE,
+            deterministic: false,
+            deny_globals: vec!["require".to_owned()],
+            memory_limit: Some(DEFAULT_MEMORY_LIMIT),
+            sandbox: true,
+        }
+    }
+}
+
+impl VmConfig {
+    /// Creates a [`VmConfig`] with safe defaults (`StdLib::ALL_SAFE`,
+    /// `"require"` denied, 256 MiB memory limit, `sandbox(true)`).
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets the Luau standard libraries to load.
+    pub fn with_stdlib(mut self, stdlib: StdLib) -> Self {
+        self.stdlib = stdlib;
+        self
+    }
+
+    /// Enables or disables stripping non-deterministic clock and RNG globals.
+    pub fn with_deterministic(mut self, deterministic: bool) -> Self {
+        self.deterministic = deterministic;
+        self
+    }
+
+    /// Replaces the global deny-list.
+    pub fn with_deny_globals<I, S>(mut self, globals: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.deny_globals = globals.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// Adds one global name to the deny-list.
+    pub fn deny_global(mut self, name: impl Into<String>) -> Self {
+        self.deny_globals.push(name.into());
+        self
+    }
+
+    /// Sets the VM memory limit in bytes, or `None` to leave it unset during
+    /// construction.
+    pub fn with_memory_limit(mut self, limit: Option<usize>) -> Self {
+        self.memory_limit = limit;
+        self
+    }
+
+    /// Controls whether `Lua::sandbox(true)` is called after setup.
+    pub fn with_sandbox(mut self, sandbox: bool) -> Self {
+        self.sandbox = sandbox;
+        self
+    }
+
+    /// Builds a configured Luau VM with no extra caller globals.
+    pub fn build(&self) -> mlua::Result<Lua> {
+        self.build_with(|_| Ok(()))
+    }
+
+    /// Builds a configured Luau VM, running `setup` after stripping denied /
+    /// non-deterministic globals and before `sandbox(true)` and
+    /// `set_memory_limit`.
+    pub fn build_with<F>(&self, setup: F) -> mlua::Result<Lua>
+    where
+        F: FnOnce(&Lua) -> mlua::Result<()>,
+    {
+        let lua = Lua::new_with(self.stdlib, LuaOptions::default())?;
+        let globals = lua.globals();
+        if self.deterministic {
+            if let Some(os) = globals.raw_get::<Option<Table>>("os")? {
+                for name in ["time", "clock", "date"] {
+                    os.raw_remove(name)?;
+                }
+            }
+            if let Some(math) = globals.raw_get::<Option<Table>>("math")? {
+                for name in ["random", "randomseed"] {
+                    math.raw_remove(name)?;
+                }
+            }
+        }
+        for name in &self.deny_globals {
+            globals.raw_remove(name.as_str())?;
+        }
+        setup(&lua)?;
+        if self.sandbox {
+            lua.sandbox(true)?;
+        }
+        if let Some(limit) = self.memory_limit {
+            lua.set_memory_limit(limit)?;
+        }
+        Ok(lua)
+    }
+}
+
+/// Monotonic time source used by [`BudgetGuard`].
+pub trait Clock: Send + Sync {
+    /// Elapsed monotonic time since an arbitrary fixed origin.
+    fn now(&self) -> Duration;
+}
+
+/// Default [`Clock`] backed by [`std::time::Instant`].
+pub struct MonotonicClock {
+    origin: Instant,
+}
+
+impl MonotonicClock {
+    pub fn new() -> Self {
+        Self {
+            origin: Instant::now(),
+        }
+    }
+}
+
+impl Default for MonotonicClock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Clock for MonotonicClock {
+    fn now(&self) -> Duration {
+        self.origin.elapsed()
+    }
+}
+
+/// Why a [`BudgetGuard`] tripped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TripReason {
+    Timeout,
+    Instructions,
+    Cancelled,
+}
+
+const TRIP_NONE: u8 = 0;
+const TRIP_TIMEOUT: u8 = 1;
+const TRIP_INSTRUCTIONS: u8 = 2;
+const TRIP_CANCELLED: u8 = 3;
+
+fn trip_to_u8(reason: TripReason) -> u8 {
+    match reason {
+        TripReason::Timeout => TRIP_TIMEOUT,
+        TripReason::Instructions => TRIP_INSTRUCTIONS,
+        TripReason::Cancelled => TRIP_CANCELLED,
+    }
+}
+
+fn trip_from_u8(code: u8) -> Option<TripReason> {
+    match code {
+        TRIP_TIMEOUT => Some(TripReason::Timeout),
+        TRIP_INSTRUCTIONS => Some(TripReason::Instructions),
+        TRIP_CANCELLED => Some(TripReason::Cancelled),
+        _ => None,
+    }
+}
+
+/// Resource limits armed for one VM evaluation window.
+#[derive(Debug, Clone, Default)]
+pub struct Budget {
+    /// Wall-clock time limit for the armed window.
+    pub timeout: Option<Duration>,
+    /// Maximum interrupt checkpoints (ticks) allowed in the armed window.
+    pub instructions: Option<u64>,
+    /// Optional external cancellation signal.
+    pub cancel: Option<CancellationToken>,
+}
+
+struct Window {
+    deadline: Option<Duration>,
+    timeout_ms: u128,
+    cancel: Option<CancellationToken>,
+}
+
+/// Sticky, `pcall`-proof VM interrupt budget guard.
+///
+/// Once armed via [`Self::arm`], [`Self::check`] enforces:
+/// - instruction tick limits on every interrupt checkpoint (lock-free atomic),
+/// - cancellation and wall-clock deadlines every [`CLOCK_EVERY`] ticks.
+///
+/// Once tripped, every subsequent interrupt tick continues to fail until
+/// [`Self::disarm`] is called, preventing Luau `pcall` / `coroutine.resume`
+/// from swallowing or escaping a timeout, instruction limit, or cancellation.
+pub struct BudgetGuard {
+    clock: Arc<dyn Clock>,
+    active: AtomicBool,
+    tripped: AtomicU8,
+    ticks: AtomicU64,
+    instruction_limit: AtomicU64,
+    window: Mutex<Option<Window>>,
+}
+
+impl Default for BudgetGuard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BudgetGuard {
+    /// Creates a disarmed guard using [`MonotonicClock`].
+    pub fn new() -> Self {
+        Self::with_clock(Arc::new(MonotonicClock::new()))
+    }
+
+    /// Creates a disarmed guard using a custom [`Clock`].
+    pub fn with_clock(clock: Arc<dyn Clock>) -> Self {
+        Self {
+            clock,
+            active: AtomicBool::new(false),
+            tripped: AtomicU8::new(TRIP_NONE),
+            ticks: AtomicU64::new(0),
+            instruction_limit: AtomicU64::new(u64::MAX),
+            window: Mutex::new(None),
+        }
+    }
+
+    /// Installs this guard as the VM's interrupt callback.
+    pub fn install(self: &Arc<Self>, lua: &Lua) {
+        let watched = Arc::clone(self);
+        lua.set_interrupt(move |_| watched.check());
+    }
+
+    /// Arms the guard for a new evaluation window with `budget`.
+    pub fn arm(&self, budget: Budget) {
+        let deadline = budget
+            .timeout
+            .map(|limit| self.clock.now().saturating_add(limit));
+        let timeout_ms = budget.timeout.map_or(0, |limit| limit.as_millis());
+        *self.window.lock().unwrap_or_else(|e| e.into_inner()) = Some(Window {
+            deadline,
+            timeout_ms,
+            cancel: budget.cancel,
+        });
+        self.ticks.store(0, Ordering::Relaxed);
+        self.instruction_limit
+            .store(budget.instructions.unwrap_or(u64::MAX), Ordering::Relaxed);
+        self.tripped.store(TRIP_NONE, Ordering::Release);
+        self.active.store(true, Ordering::Release);
+    }
+
+    /// Disarms the guard and returns why it tripped during the window, if any.
+    pub fn disarm(&self) -> Option<TripReason> {
+        self.active.store(false, Ordering::Release);
+        let tripped =
+            trip_from_u8(self.tripped.swap(TRIP_NONE, Ordering::AcqRel));
+        self.instruction_limit.store(u64::MAX, Ordering::Relaxed);
+        *self.window.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        tripped
+    }
+
+    /// Externally trips the guard (first trip wins).
+    pub fn trip(&self, reason: TripReason) {
+        let _ = self.tripped.compare_exchange(
+            TRIP_NONE,
+            trip_to_u8(reason),
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+    }
+
+    /// Returns the current sticky trip reason, if tripped.
+    pub fn tripped(&self) -> Option<TripReason> {
+        trip_from_u8(self.tripped.load(Ordering::Acquire))
+    }
+
+    /// Returns the number of interrupt ticks observed in the current window.
+    pub fn ticks(&self) -> u64 {
+        self.ticks.load(Ordering::Relaxed)
+    }
+
+    fn timeout_ms(&self) -> u128 {
+        self.window
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map_or(0, |w| w.timeout_ms)
+    }
+
+    fn error_for(&self, reason: TripReason) -> mlua::Error {
+        match reason {
+            TripReason::Timeout => mlua::Error::runtime(format!(
+                "it ran past its {} ms",
+                self.timeout_ms()
+            )),
+            TripReason::Instructions => {
+                mlua::Error::runtime("instruction limit exceeded")
+            }
+            TripReason::Cancelled => mlua::Error::runtime("it was cancelled"),
+        }
+    }
+
+    /// Evaluates one VM interrupt tick against the armed budget.
+    pub fn check(&self) -> mlua::Result<VmState> {
+        if !self.active.load(Ordering::Acquire) {
+            return Ok(VmState::Continue);
+        }
+        // Once tripped, keep failing on every interrupt tick so `pcall` inside
+        // Luau can never clear or escape the budget/cancel limit.
+        if let Some(reason) = self.tripped() {
+            return Err(self.error_for(reason));
+        }
+        let tick = self.ticks.fetch_add(1, Ordering::Relaxed);
+        if tick >= self.instruction_limit.load(Ordering::Relaxed) {
+            self.trip(TripReason::Instructions);
+            return Err(self.error_for(TripReason::Instructions));
+        }
+        if !tick.is_multiple_of(CLOCK_EVERY) {
+            return Ok(VmState::Continue);
+        }
+        let window = self.window.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ref w) = *window {
+            if w.cancel
+                .as_ref()
+                .is_some_and(CancellationToken::is_cancelled)
+            {
+                self.trip(TripReason::Cancelled);
+                return Err(mlua::Error::runtime("it was cancelled"));
+            }
+            if w.deadline.is_some_and(|at| self.clock.now() >= at) {
+                let ms = w.timeout_ms;
+                self.trip(TripReason::Timeout);
+                return Err(mlua::Error::runtime(format!(
+                    "it ran past its {ms} ms"
+                )));
+            }
+        }
+        Ok(VmState::Continue)
+    }
+}
+
+/// Loads a Luau chunk from precompiled `bytecode` (binary mode) when available,
+/// falling back to `source` (text mode) so syntax errors preserve exact source
+/// locations.
+pub fn load_chunk(
+    lua: &Lua,
+    source: &str,
+    bytecode: Option<&[u8]>,
+    chunk_name: &str,
+    env: Option<Table>,
+) -> mlua::Result<Function> {
+    let chunk = match bytecode {
+        Some(bytes) => lua.load(bytes).set_mode(ChunkMode::Binary),
+        None => lua.load(source).set_mode(ChunkMode::Text),
+    }
+    .set_name(chunk_name);
+    let chunk = match env {
+        Some(table) => chunk.set_environment(table),
+        None => chunk,
+    };
+    chunk.into_function()
+}
+
+/// A module source entry registered with [`install_require`].
+#[derive(Debug, Clone)]
+pub struct ModuleEntry {
+    /// Luau source text.
+    pub source: String,
+    /// Chunk name shown in stack traces (e.g. `"=module:foo@<sha256>"`).
+    pub chunk_name: String,
+    /// Optional content digest used to look up/store compiled bytecode in
+    /// [`crate::bytecode::compile_module`] when `bytecode` is `None`.
+    pub version: Option<String>,
+    /// Optional precompiled Luau bytecode.
+    pub bytecode: Option<Arc<[u8]>>,
+}
+
+impl ModuleEntry {
+    /// Builds a [`ModuleEntry`] from a content-addressed [`Definition`].
+    pub fn from_definition(definition: &Definition) -> Self {
+        Self {
+            source: definition.source().to_owned(),
+            chunk_name: format!(
+                "=module:{}@{}",
+                definition.name(),
+                definition.version()
+            ),
+            version: Some(definition.version().to_owned()),
+            bytecode: None,
+        }
+    }
+
+    /// Builds a [`ModuleEntry`] from plain source text.
+    pub fn from_source(name: &str, source: impl Into<String>) -> Self {
+        Self {
+            source: source.into(),
+            chunk_name: format!("=module:{name}"),
+            version: None,
+            bytecode: None,
+        }
+    }
+
+    /// Overrides the chunk name shown in stack traces.
+    pub fn with_chunk_name(mut self, chunk_name: impl Into<String>) -> Self {
+        self.chunk_name = chunk_name.into();
+        self
+    }
+
+    /// Attaches precompiled bytecode for this module.
+    pub fn with_bytecode(mut self, bytecode: Option<Arc<[u8]>>) -> Self {
+        self.bytecode = bytecode;
+        self
+    }
+}
+
+/// Optional per-module environment hook called immediately before evaluating a
+/// module chunk. Returning `Ok(Some(table))` evaluates the module inside that
+/// environment; returning `Ok(None)` uses the VM's default globals.
+pub type ModuleEnvHook =
+    Box<dyn Fn(&Lua, &str) -> mlua::Result<Option<Table>> + Send + Sync>;
+
+/// Options controlling [`install_require`].
+#[derive(Default)]
+pub struct RequireOptions {
+    /// Optional per-module environment hook.
+    pub env_hook: Option<ModuleEnvHook>,
+}
+
+struct LoadingGuard<'a> {
+    loading: &'a Mutex<Vec<String>>,
+    name: String,
+}
+
+impl Drop for LoadingGuard<'_> {
+    fn drop(&mut self) {
+        let mut stack = self.loading.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(pos) = stack.iter().rposition(|item| item == &self.name) {
+            stack.remove(pos);
+        }
+    }
+}
+
+/// Installs a sandboxed `require(name)` global over `modules`.
+///
+/// Each module is evaluated at most once and cached in a Lua table; circular
+/// `require` chains are rejected cleanly. Modules with precompiled bytecode or
+/// a content `version` are loaded in binary mode with automatic fallback to
+/// text mode so syntax errors still report exact source locations.
+pub fn install_require(
+    lua: &Lua,
+    modules: BTreeMap<String, ModuleEntry>,
+    options: RequireOptions,
+) -> mlua::Result<()> {
+    let loaded = lua.create_table()?;
+    let loading: Mutex<Vec<String>> = Mutex::default();
+    let require = lua.create_function(move |lua, name: String| {
+        if let Some(value) =
+            loaded.raw_get::<Option<LuaValue>>(name.as_str())?
+        {
+            return Ok(value);
+        }
+        let Some(entry) = modules.get(&name) else {
+            return Err(mlua::Error::runtime(format!("no module {name}")));
+        };
+        {
+            let mut stack = loading.lock().unwrap_or_else(|e| e.into_inner());
+            if stack.iter().any(|active| active == &name) {
+                return Err(mlua::Error::runtime(format!(
+                    "circular require of module {name}"
+                )));
+            }
+            stack.push(name.clone());
+        }
+        let _guard = LoadingGuard {
+            loading: &loading,
+            name: name.clone(),
+        };
+        let env = match options.env_hook.as_ref() {
+            Some(hook) => hook(lua, &name)?,
+            None => None,
+        };
+        let bytecode = entry.bytecode.clone().or_else(|| {
+            entry
+                .version
+                .as_deref()
+                .and_then(|v| crate::bytecode::compile_module(v, &entry.source))
+        });
+        let func = load_chunk(
+            lua,
+            &entry.source,
+            bytecode.as_deref(),
+            &entry.chunk_name,
+            env,
+        )?;
+        let value: LuaValue = func.call(())?;
+        loaded.raw_set(name.as_str(), value.clone())?;
+        Ok(value)
+    })?;
+    lua.globals().set("require", require)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicU64;
+
+    use super::*;
+
+    struct FakeClock {
+        ms: AtomicU64,
+    }
+
+    impl FakeClock {
+        fn new(ms: u64) -> Self {
+            Self {
+                ms: AtomicU64::new(ms),
+            }
+        }
+
+        fn advance(&self, ms: u64) {
+            self.ms.fetch_add(ms, Ordering::SeqCst);
+        }
+    }
+
+    impl Clock for FakeClock {
+        fn now(&self) -> Duration {
+            Duration::from_millis(self.ms.load(Ordering::SeqCst))
+        }
+    }
+
+    #[test]
+    fn vm_config_deterministic_and_deny_list() {
+        let lua = VmConfig::new()
+            .with_deterministic(true)
+            .deny_global("print")
+            .build()
+            .expect("vm builds");
+
+        let ok: bool = lua
+            .load(
+                "return os.time == nil and os.clock == nil and os.date == nil \
+                 and math.random == nil and math.randomseed == nil \
+                 and require == nil and print == nil and math.abs(-3) == 3",
+            )
+            .eval()
+            .expect("eval");
+        assert!(ok);
+    }
+
+    #[test]
+    fn budget_guard_enforces_instructions_and_is_pcall_proof() {
+        let lua = VmConfig::new().build().expect("vm builds");
+        let guard = Arc::new(BudgetGuard::new());
+        guard.install(&lua);
+
+        guard.arm(Budget {
+            instructions: Some(50),
+            ..Budget::default()
+        });
+        // Even if Luau wraps the loop in pcall, the sticky trip flag must keep
+        // tripping so Luau cannot swallow or escape the budget.
+        let res: mlua::Result<()> = lua
+            .load(
+                "local ok = pcall(function() while true do end end)\n\
+                 while true do end",
+            )
+            .exec();
+        let reason = guard.disarm();
+        assert!(res.is_err());
+        assert_eq!(reason, Some(TripReason::Instructions));
+    }
+
+    #[test]
+    fn budget_guard_uses_injectable_clock_and_cancel_token() {
+        let clock = Arc::new(FakeClock::new(100));
+        let guard = Arc::new(BudgetGuard::with_clock(
+            Arc::clone(&clock) as Arc<dyn Clock>
+        ));
+        let cancel = CancellationToken::new();
+
+        guard.arm(Budget {
+            timeout: Some(Duration::from_millis(50)),
+            instructions: None,
+            cancel: Some(cancel.clone()),
+        });
+        assert!(guard.check().is_ok()); // tick 0: now=100 < 150
+        clock.advance(50); // now=150 == deadline
+        for _ in 1..CLOCK_EVERY {
+            assert!(guard.check().is_ok());
+        }
+        assert!(guard.check().is_err()); // tick 256: hits deadline
+        assert_eq!(guard.disarm(), Some(TripReason::Timeout));
+
+        // Cancellation trips cleanly.
+        guard.arm(Budget {
+            timeout: Some(Duration::from_secs(60)),
+            instructions: None,
+            cancel: Some(cancel.clone()),
+        });
+        cancel.cancel();
+        assert!(guard.check().is_err()); // tick 0 checks cancel immediately
+        assert_eq!(guard.disarm(), Some(TripReason::Cancelled));
+    }
+
+    #[test]
+    fn install_require_caches_detects_cycles_and_supports_env_hook() {
+        let mut modules = BTreeMap::new();
+        modules.insert(
+            "counter".into(),
+            ModuleEntry::from_source(
+                "counter",
+                "return { injected = custom_val, id = {} }",
+            ),
+        );
+        modules.insert(
+            "a".into(),
+            ModuleEntry::from_source("a", "return require('b')"),
+        );
+        modules.insert(
+            "b".into(),
+            ModuleEntry::from_source("b", "return require('a')"),
+        );
+
+        let lua = VmConfig::new()
+            .build_with(|lua| {
+                install_require(
+                    lua,
+                    modules,
+                    RequireOptions {
+                        env_hook: Some(Box::new(|lua, name| {
+                            if name == "counter" {
+                                let env = lua.create_table()?;
+                                env.set("custom_val", 77)?;
+                                return Ok(Some(env));
+                            }
+                            Ok(None)
+                        })),
+                    },
+                )
+            })
+            .expect("vm builds");
+
+        let (val, same): (i64, bool) = lua
+            .load(
+                "local c1 = require('counter')\n\
+                 local c2 = require('counter')\n\
+                 return c1.injected, c1.id == c2.id",
+            )
+            .eval()
+            .expect("eval");
+        assert_eq!(val, 77);
+        assert!(same, "module must be cached across requires");
+
+        let cycle_err = lua
+            .load("return require('a')")
+            .eval::<LuaValue>()
+            .expect_err("cycle must fail");
+        assert!(
+            cycle_err.to_string().contains("circular require"),
+            "unexpected cycle error: {cycle_err}"
+        );
+    }
+}

@@ -25,7 +25,7 @@ use std::{
         Arc,
         Mutex,
         OnceLock,
-        atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -36,15 +36,13 @@ use heiko_decide::Decider;
 use mlua::{
     Function,
     Lua,
-    LuaOptions,
     LuaSerdeExt,
     MultiValue,
-    StdLib,
     Table,
     Thread,
     Value as LuaValue,
     VmState,
-    chunk::{ChunkMode, Compiler},
+    chunk::ChunkMode,
 };
 use serde_json::{Value, json};
 use tokio::sync::{Notify, Semaphore};
@@ -75,16 +73,14 @@ use crate::{
     signature,
     store::{Snapshot, Store},
     value::{display, from_lua, item, to_lua},
+    vm::{Budget, BudgetGuard, TripReason, VmConfig, load_chunk},
 };
 
 /// The VM's memory limit.
-pub const MEMORY_LIMIT: usize = 256 * 1024 * 1024;
+pub const MEMORY_LIMIT: usize = crate::vm::DEFAULT_MEMORY_LIMIT;
 
 /// Interrupt ticks between yields of the engine's threads.
 pub const YIELD_EVERY: u64 = 4096;
-
-/// Interrupt ticks between deadline checks.
-const CLOCK_EVERY: u64 = 256;
 
 /// The most output text a script may make, in bytes. The VM's memory
 /// limit does not cover output, which lives outside it.
@@ -143,21 +139,22 @@ end
 "#;
 
 fn prelude_bytecode() -> &'static [u8] {
-    static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
-    BYTES.get_or_init(|| {
-        Compiler::default()
-            .compile(PRELUDE)
-            .expect("static PRELUDE compiles")
-    })
+    static BYTES: OnceLock<Arc<[u8]>> = OnceLock::new();
+    BYTES
+        .get_or_init(|| {
+            crate::bytecode::compile(PRELUDE).expect("static PRELUDE compiles")
+        })
+        .as_ref()
 }
 
 fn http_bytecode() -> &'static [u8] {
-    static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
-    BYTES.get_or_init(|| {
-        Compiler::default()
-            .compile(HTTP)
-            .expect("static HTTP prelude compiles")
-    })
+    static BYTES: OnceLock<Arc<[u8]>> = OnceLock::new();
+    BYTES
+        .get_or_init(|| {
+            crate::bytecode::compile(HTTP)
+                .expect("static HTTP prelude compiles")
+        })
+        .as_ref()
 }
 
 /// One script to run.
@@ -177,16 +174,14 @@ pub struct Request {
 /// Runs `request` against `host` to its end.
 pub async fn run(host: Arc<dyn Host>, request: Request) -> Outcome {
     let started = Instant::now();
-    let deadline = request
-        .source
-        .options
-        .timeout_ms
-        .map(|ms| started + Duration::from_millis(ms));
+    let timeout = request.source.options.timeout_ms.map(Duration::from_millis);
+    let deadline = timeout.map(|d| started + d);
     let state = Arc::new(State::new(
         host,
         request.call_id,
         request.store,
         request.cancel,
+        timeout,
         deadline,
     ));
     let failure =
@@ -209,11 +204,11 @@ async fn drive(
     code: &str,
     inputs: &[(String, Value)],
 ) -> Result<Vec<Item>, Failure> {
-    let lua = Lua::new_with(StdLib::ALL_SAFE, LuaOptions::default())
-        .map_err(|error| Failure::Sandbox(error.to_string()))?;
+    let lua = VmConfig::new()
+        .with_memory_limit(None)
+        .build_with(|lua| install(lua, state))
+        .map_err(|error| Failure::Sandbox(error_text(&error)))?;
     let setup = (|| -> mlua::Result<Thread> {
-        install(&lua, state)?;
-        lua.sandbox(true)?;
         // After the sandbox, which freezes the tables it finds among the
         // globals: an input is the script's to change.
         for (name, value) in inputs {
@@ -280,9 +275,11 @@ async fn drive(
     };
     if matches!(ended, Ended::Cancelled) {
         state.stop.store(CANCELLED, Ordering::SeqCst);
+        state.budget.trip(TripReason::Cancelled);
     }
     if matches!(ended, Ended::TimedOut) {
         state.stop.store(TIMED_OUT, Ordering::SeqCst);
+        state.budget.trip(TripReason::Timeout);
     }
     let outcome = match (state.stop.load(Ordering::SeqCst), ended) {
         (TIMED_OUT, _) => Err(Failure::TimedOut { timeout_ms: 0 }),
@@ -327,6 +324,7 @@ fn close(lua: &Lua, state: &State, main: &Thread) {
         .stop
         .compare_exchange(RUNNING, EXITED, Ordering::SeqCst, Ordering::SeqCst)
         .ok();
+    state.budget.disarm();
     let threads: Vec<Thread> = state
         .threads
         .lock()
@@ -452,7 +450,7 @@ struct State {
     exit: Notify,
     cancel: CancellationToken,
     deadline: Option<Instant>,
-    ticks: AtomicU64,
+    budget: Arc<BudgetGuard>,
     /// A yield of the engine's threads is due at the next point one may
     /// be taken ([`set_interrupt`]).
     yield_owed: AtomicBool,
@@ -479,6 +477,7 @@ impl State {
         call_id: String,
         store: Snapshot,
         cancel: CancellationToken,
+        timeout: Option<Duration>,
         deadline: Option<Instant>,
     ) -> Self {
         let output_byte_limit = host.output_byte_limit();
@@ -493,6 +492,12 @@ impl State {
             .collect();
         let index = Index::new(&tools, &namespaces);
         let decide = host.decide();
+        let budget = Arc::new(BudgetGuard::new());
+        budget.arm(Budget {
+            timeout,
+            instructions: None,
+            cancel: Some(cancel.clone()),
+        });
         Self {
             host,
             call_id,
@@ -515,7 +520,7 @@ impl State {
             exit: Notify::new(),
             cancel,
             deadline,
-            ticks: AtomicU64::new(0),
+            budget,
             yield_owed: AtomicBool::new(false),
             threads: Mutex::default(),
             modules: Mutex::default(),
@@ -765,23 +770,25 @@ impl Drop for CallGuard<'_> {
 fn set_interrupt(lua: &Lua, state: &Arc<State>) {
     let state = Arc::clone(state);
     lua.set_interrupt(move |lua| {
-        let tick = state.ticks.fetch_add(1, Ordering::Relaxed);
         match state.stop.load(Ordering::Relaxed) {
             RUNNING => {}
             TIMED_OUT => return Err(mlua::Error::runtime("Script timed out")),
             CANCELLED => return Err(mlua::Error::runtime("Script cancelled")),
             _ => return Err(mlua::Error::runtime("exit")),
         }
-        if state.cancel.is_cancelled() {
-            state.stop.store(CANCELLED, Ordering::SeqCst);
-            return Err(mlua::Error::runtime("Script cancelled"));
+        if state.budget.check().is_err() {
+            return match state.budget.tripped() {
+                Some(TripReason::Cancelled) => {
+                    state.stop.store(CANCELLED, Ordering::SeqCst);
+                    Err(mlua::Error::runtime("Script cancelled"))
+                }
+                _ => {
+                    state.stop.store(TIMED_OUT, Ordering::SeqCst);
+                    Err(mlua::Error::runtime("Script timed out"))
+                }
+            };
         }
-        if tick.is_multiple_of(CLOCK_EVERY)
-            && state.deadline.is_some_and(|at| Instant::now() >= at)
-        {
-            state.stop.store(TIMED_OUT, Ordering::SeqCst);
-            return Err(mlua::Error::runtime("Script timed out"));
-        }
+        let tick = state.budget.ticks().saturating_sub(1);
         if tick % YIELD_EVERY == YIELD_EVERY - 1 {
             state.yield_owed.store(true, Ordering::Relaxed);
         }
@@ -2647,23 +2654,17 @@ async fn evaluate_module(
         .map_err(|e| e.to_string())?;
     let chunk_name =
         format!("=module:{}@{}", definition.name(), definition.version());
-    let function = match crate::bytecode::compile_module(
+    let bytecode = crate::bytecode::compile_module(
         definition.version(),
         definition.source(),
-    ) {
-        Some(bytecode) => lua
-            .load(bytecode.as_ref())
-            .set_name(chunk_name)
-            .set_mode(ChunkMode::Binary)
-            .set_environment(environment)
-            .into_function(),
-        None => lua
-            .load(definition.source())
-            .set_name(chunk_name)
-            .set_mode(ChunkMode::Text)
-            .set_environment(environment)
-            .into_function(),
-    }
+    );
+    let function = load_chunk(
+        lua,
+        definition.source(),
+        bytecode.as_deref(),
+        &chunk_name,
+        Some(environment),
+    )
     .map_err(|error| error_text(&error))?;
     let thread = lua.create_thread(function).map_err(|e| e.to_string())?;
     state.own(&thread);

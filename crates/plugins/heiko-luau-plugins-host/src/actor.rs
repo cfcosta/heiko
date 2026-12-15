@@ -12,115 +12,35 @@
 //!   model and waits on nothing.
 
 use std::{
-    collections::{BTreeMap, HashSet},
-    sync::{
-        Arc,
-        Mutex,
-        atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering},
-    },
+    collections::BTreeMap,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
-use heiko_luau::value::{from_lua, to_lua};
-use mlua::{
-    Function,
-    Lua,
-    LuaOptions,
-    StdLib,
-    Table,
-    Value as LuaValue,
-    VmState,
+use heiko_luau::{
+    value::{from_lua, to_lua},
+    vm::{
+        Budget,
+        BudgetGuard,
+        DEFAULT_MEMORY_LIMIT,
+        ModuleEntry,
+        RequireOptions,
+        TripReason,
+        VmConfig,
+        install_require,
+    },
 };
+use mlua::{Function, Lua, Table, Value as LuaValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::runtime::Modules;
 
-/// The memory a plugin's VM may hold.
-const MEMORY_LIMIT: usize = 256 * 1024 * 1024;
 /// Startup budget for loading a plugin's modules and building its actor.
 const LOAD_LIMIT: Duration = Duration::from_secs(5);
 /// Rollback budget for restoring the model after a tripped interrupt.
 const ROLLBACK_LIMIT: Duration = Duration::from_millis(500);
-/// How often the VM interrupt checks wall-clock time and cancellation.
-const CLOCK_EVERY: u32 = 256;
-
-const TRIP_NONE: u8 = 0;
-const TRIP_TIMEOUT: u8 = 1;
-const TRIP_CANCELLED: u8 = 2;
-
-#[derive(Default)]
-struct LimitGuard {
-    active: AtomicBool,
-    tripped: AtomicU8,
-    ticks: AtomicU32,
-    window: Mutex<Option<(Instant, Duration, Option<CancellationToken>)>>,
-}
-
-impl LimitGuard {
-    fn arm(&self, limit: Duration, cancel: Option<CancellationToken>) {
-        *self.window.lock().expect("not poisoned") =
-            Some((Instant::now() + limit, limit, cancel));
-        self.ticks.store(0, Ordering::Relaxed);
-        self.tripped.store(TRIP_NONE, Ordering::Release);
-        self.active.store(true, Ordering::Release);
-    }
-
-    fn disarm(&self) -> u8 {
-        self.active.store(false, Ordering::Release);
-        let tripped = self.tripped.swap(TRIP_NONE, Ordering::AcqRel);
-        *self.window.lock().expect("not poisoned") = None;
-        tripped
-    }
-
-    fn limit_ms(&self) -> u128 {
-        self.window
-            .lock()
-            .expect("not poisoned")
-            .as_ref()
-            .map_or(0, |(_, limit, _)| limit.as_millis())
-    }
-
-    fn check(&self) -> mlua::Result<VmState> {
-        if !self.active.load(Ordering::Acquire) {
-            return Ok(VmState::Continue);
-        }
-        // Once tripped, keep failing on every interrupt tick so `pcall`
-        // inside Luau can never clear or escape the CPU/cancel limit.
-        match self.tripped.load(Ordering::Acquire) {
-            TRIP_TIMEOUT => {
-                return Err(mlua::Error::runtime(format!(
-                    "it ran past its {} ms",
-                    self.limit_ms()
-                )));
-            }
-            TRIP_CANCELLED => {
-                return Err(mlua::Error::runtime("it was cancelled"));
-            }
-            _ => {}
-        }
-        let tick = self.ticks.fetch_add(1, Ordering::Relaxed);
-        if !tick.is_multiple_of(CLOCK_EVERY) {
-            return Ok(VmState::Continue);
-        }
-        let window = self.window.lock().expect("not poisoned");
-        if let Some((at, limit, ref cancel)) = *window {
-            if cancel.as_ref().is_some_and(CancellationToken::is_cancelled) {
-                self.tripped.store(TRIP_CANCELLED, Ordering::Release);
-                return Err(mlua::Error::runtime("it was cancelled"));
-            }
-            if Instant::now() >= at {
-                let ms = limit.as_millis();
-                self.tripped.store(TRIP_TIMEOUT, Ordering::Release);
-                return Err(mlua::Error::runtime(format!(
-                    "it ran past its {ms} ms"
-                )));
-            }
-        }
-        Ok(VmState::Continue)
-    }
-}
 
 /// What a hook gives the host to carry out: the host call it makes, and
 /// its args. `all` carries several, answered together.
@@ -242,7 +162,7 @@ impl Message {
 pub struct Actor {
     lua: Lua,
     actor: Table,
-    guard: Arc<LimitGuard>,
+    guard: Arc<BudgetGuard>,
     /// Whose it is: the name its time on the thread is kept under.
     name: String,
 }
@@ -261,39 +181,35 @@ impl Actor {
         entry: &str,
         model: &Value,
     ) -> Result<Self, String> {
-        let lua = Lua::new_with(StdLib::ALL_SAFE, LuaOptions::default())
-            .map_err(|error| error.to_string())?;
-        let guard = Arc::new(LimitGuard::default());
-        let made = (|| -> mlua::Result<Table> {
-            heiko_luau::install_pure_globals(&lua)?;
-            let globals = lua.globals();
-            globals.raw_remove("require")?;
-            // Steps are deterministic: no clock, no randomness.
-            let os: Table = globals.get("os")?;
-            for name in ["time", "clock", "date"] {
-                os.raw_remove(name)?;
-            }
-            let math: Table = globals.get("math")?;
-            for name in ["random", "randomseed"] {
-                math.raw_remove(name)?;
-            }
-            install_require(&lua, modules)?;
-            lua.sandbox(true)?;
-            lua.set_memory_limit(MEMORY_LIMIT)?;
-            let watched = Arc::clone(&guard);
-            lua.set_interrupt(move |_| watched.check());
-            guard.arm(LOAD_LIMIT, None);
-            let loaded = (|| -> mlua::Result<Table> {
-                let require: Function = lua.globals().get("require")?;
-                let heiko: Table = require.call("heiko")?;
-                let plugin: LuaValue = require.call(entry)?;
-                let make: Function = heiko.get("_actor")?;
-                make.call((plugin, to_lua(&lua, model)?))
-            })();
-            guard.disarm();
-            loaded
+        let sources: BTreeMap<String, ModuleEntry> = modules
+            .iter()
+            .map(|(name, definition)| {
+                (name.clone(), ModuleEntry::from_definition(definition))
+            })
+            .collect();
+        let lua = VmConfig::new()
+            .with_deterministic(true)
+            .with_memory_limit(Some(DEFAULT_MEMORY_LIMIT))
+            .build_with(|lua| {
+                heiko_luau::install_pure_globals(lua)?;
+                install_require(lua, sources, RequireOptions::default())
+            })
+            .map_err(|error| heiko_luau::error_text(&error))?;
+        let guard = Arc::new(BudgetGuard::new());
+        guard.install(&lua);
+        guard.arm(Budget {
+            timeout: Some(LOAD_LIMIT),
+            ..Budget::default()
+        });
+        let loaded = (|| -> mlua::Result<Table> {
+            let require: Function = lua.globals().get("require")?;
+            let heiko: Table = require.call("heiko")?;
+            let plugin: LuaValue = require.call(entry)?;
+            let make: Function = heiko.get("_actor")?;
+            make.call((plugin, to_lua(&lua, model)?))
         })();
-        let actor = made.map_err(|error| heiko_luau::error_text(&error))?;
+        guard.disarm();
+        let actor = loaded.map_err(|error| heiko_luau::error_text(&error))?;
         Ok(Self {
             lua,
             actor,
@@ -336,7 +252,7 @@ impl Actor {
             let deliver: Function = self.actor.get("deliver")?;
             deliver.call::<LuaValue>(to_lua(&self.lua, &message_json)?)
         });
-        if tripped != TRIP_NONE {
+        if let Some(reason) = tripped {
             // The CPU limit or cancellation tripped (whether Luau caught it
             // in `pcall` / `coroutine.resume` or aborted `deliver` itself);
             // roll the model and in-flight coroutine back from Rust and
@@ -344,9 +260,11 @@ impl Actor {
             if let Some(before) = before.as_ref() {
                 let _ = self.restore_with_drop(before, Some(message.id()));
             }
-            let err = match tripped {
-                TRIP_CANCELLED => "it was cancelled".to_owned(),
-                _ => format!("it ran past its {} ms", limit.as_millis()),
+            let err = match reason {
+                TripReason::Cancelled => "it was cancelled".to_owned(),
+                TripReason::Timeout | TripReason::Instructions => {
+                    format!("it ran past its {} ms", limit.as_millis())
+                }
             };
             let mut ended = BTreeMap::new();
             ended.insert(message.id().to_owned(), Ended::Error { error: err });
@@ -407,7 +325,7 @@ impl Actor {
                 to_lua(&self.lua, env)?,
             ))
         });
-        if tripped != TRIP_NONE {
+        if tripped.is_some() {
             return Err(format!("it ran past its {} ms", limit.as_millis()));
         }
         let value = res?;
@@ -419,7 +337,7 @@ impl Actor {
         let (res, tripped) = self.with_limit(ROLLBACK_LIMIT, None, || {
             self.actor.get::<LuaValue>("model")
         });
-        if tripped != TRIP_NONE {
+        if tripped.is_some() {
             return Err("reading the model ran past its limit".into());
         }
         let model = res?;
@@ -433,7 +351,7 @@ impl Actor {
                 let waiting: Function = self.actor.get("waiting")?;
                 waiting.call::<LuaValue>(())
             });
-        if tripped != TRIP_NONE {
+        if tripped.is_some() {
             return Err("reading waiting hooks ran past its limit".into());
         }
         let value = res?;
@@ -447,8 +365,12 @@ impl Actor {
         limit: Duration,
         cancel: Option<CancellationToken>,
         run: impl FnOnce() -> mlua::Result<T>,
-    ) -> (Result<T, String>, u8) {
-        self.guard.arm(limit, cancel);
+    ) -> (Result<T, String>, Option<TripReason>) {
+        self.guard.arm(Budget {
+            timeout: Some(limit),
+            instructions: None,
+            cancel,
+        });
         // The thread is the VM's alone meanwhile: what a slow plugin
         // costs whatever else runs there.
         let started = Instant::now();
@@ -458,65 +380,6 @@ impl Actor {
         let mapped = result.map_err(|error| heiko_luau::error_text(&error));
         (mapped, tripped)
     }
-}
-
-/// `require(name)` over `modules`: each loaded once, its value kept,
-/// rejecting circular requires cleanly.
-fn install_require(lua: &Lua, modules: &Modules) -> mlua::Result<()> {
-    let sources: BTreeMap<String, (String, String)> = modules
-        .iter()
-        .map(|(name, definition)| {
-            (
-                name.clone(),
-                (
-                    definition.source().to_owned(),
-                    definition.version().to_owned(),
-                ),
-            )
-        })
-        .collect();
-    let loaded = lua.create_table()?;
-    let loading: Mutex<HashSet<String>> = Mutex::default();
-    let require = lua.create_function(move |lua, name: String| {
-        if let Some(value) =
-            loaded.raw_get::<Option<LuaValue>>(name.as_str())?
-        {
-            return Ok(value);
-        }
-        let Some((source, version)) = sources.get(&name) else {
-            return Err(mlua::Error::runtime(format!("no module {name}")));
-        };
-        if !loading
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(name.clone())
-        {
-            return Err(mlua::Error::runtime(format!(
-                "circular require of module {name}"
-            )));
-        }
-        let chunk_name = format!("=module:{name}@{version}");
-        let evaluated = match heiko_luau::compile_module(version, source) {
-            Some(bytecode) => lua
-                .load(bytecode.as_ref())
-                .set_name(chunk_name)
-                .set_mode(mlua::chunk::ChunkMode::Binary)
-                .call::<LuaValue>(()),
-            None => lua
-                .load(source.as_str())
-                .set_name(chunk_name)
-                .set_mode(mlua::chunk::ChunkMode::Text)
-                .call::<LuaValue>(()),
-        };
-        loading
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&name);
-        let value = evaluated?;
-        loaded.raw_set(name.as_str(), value.clone())?;
-        Ok(value)
-    })?;
-    lua.globals().set("require", require)
 }
 
 fn step_of(lua: &Lua, value: &LuaValue) -> Result<Step, String> {
