@@ -571,46 +571,6 @@ fn a_folder_has_its_repositorys_remote() {
     )
     .unwrap_err();
     assert!(missing_err.contains("Cannot read"), "{missing_err}");
-    // `files_decode_path` decodes Claude Code encoded folder names under
-    // `$HOME` (handling `_`, `.`, and `-`) when `repository` is declared,
-    // and rejects when `repository` is not declared.
-    let special = root.join("Code/_tmp/home.nix-app");
-    std::fs::create_dir_all(&special).unwrap();
-    let canon_home = std::fs::canonicalize(root).unwrap();
-    let canon_special = std::fs::canonicalize(&special).unwrap();
-    let encoded: String = canon_special
-        .display()
-        .to_string()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect();
-    let with_repo_home = Files::new(&["repository".to_owned()], None, None)
-        .with_home(Some(canon_home));
-    assert_eq!(
-        call(
-            &with_repo_home,
-            "files_decode_path",
-            json!({ "encoded": encoded }),
-        )
-        .unwrap(),
-        json!(canon_special.display().to_string())
-    );
-    assert_eq!(
-        call(
-            &with_repo_home,
-            "files_decode_path",
-            json!({ "encoded": "-nonexistent-folder-path" }),
-        )
-        .unwrap(),
-        Value::Null
-    );
-    let decode_err = call(
-        &Files::new(&["~/elsewhere".to_owned()], None, None),
-        "files_decode_path",
-        json!({ "encoded": "-tmp" }),
-    )
-    .unwrap_err();
-    assert!(decode_err.contains("needs `repository`"), "{decode_err}");
     assert_eq!(
         remote::normalize("https://GitHub.com/o/n.git/"),
         Some("github.com/o/n".into())

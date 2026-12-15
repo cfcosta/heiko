@@ -2910,8 +2910,6 @@ impl PluginHost {
             || (self.chats && matches!(name, "chat_start" | "chat_steer"))
             || (self.agents && crate::agents_bridge::handles(name))
             || matches!(name, "allow" | "ask" | "answer" | "interface")
-            // Sizes only, where the hook holds the run's conversation.
-            || name == "measure"
             // Only the notify slot's reach offers it (ADR 0050).
             || name == crate::desktop::NOTICE
     }

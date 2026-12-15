@@ -1551,7 +1551,6 @@ return heiko.plugin({
             "infer",
             "infer_turn",
             "transcript",
-            "measure",
             "hegel",
             "chat_wake",
             "desktop_notice",

@@ -331,23 +331,6 @@ fn changed(
     Ok((working, gone, changed))
 }
 
-/// How many bytes of JSON `transcript` is, and would be after the
-/// rewrite `answer` asks: `{ before, after }`, for `ctx.measure`.
-pub fn measure(
-    transcript: &[Message],
-    answer: &Value,
-) -> Result<Value, String> {
-    let size = |messages: &[Message]| {
-        serde_json::to_string(messages).map_or(0, |text| text.len())
-    };
-    let before = size(transcript);
-    let after = match rebuild(transcript, answer, "", 0)? {
-        Some(rewrite) => size(&rewrite.messages),
-        None => before,
-    };
-    Ok(json!({ "before": before, "after": after }))
-}
-
 /// Keeps every tool call's message with its result's: a kept call keeps
 /// its results, and a kept result its call.
 fn keep_pairs(transcript: &[Message], keep: &mut BTreeSet<usize>) {

@@ -239,9 +239,6 @@ cmd.files = {
 	remote = function(path)
 		return command("files_remote", { path = tostring(path) })
 	end,
-	decode_path = function(encoded)
-		return command("files_decode_path", { encoded = tostring(encoded) })
-	end,
 	repositories = function()
 		return command("files_repositories")
 	end,
@@ -312,10 +309,6 @@ cmd.decide = {
 
 function cmd.transcript(opts)
 	return command("transcript", opts)
-end
-
-function cmd.measure(rewrite)
-	return command("measure", heiko.rewrite(rewrite).rewrite)
 end
 
 function cmd.notice(notice)

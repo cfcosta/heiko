@@ -674,7 +674,6 @@ impl PluginRun for LuauRun {
                 ctx,
                 Some(current),
                 Some(asks.clone()),
-                Some(current),
             );
             let Some((ready, failures)) = inner
                 .ready_hook(active, &hook, input, &self.state, ctx, reach, None)

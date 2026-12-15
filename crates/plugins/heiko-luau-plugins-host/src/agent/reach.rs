@@ -180,9 +180,6 @@ pub(super) struct RunReach {
     /// Where `infer{ conversation }` asks, in the hook that holds the
     /// run's conversation.
     pub(super) conversation: Option<Asks>,
-    /// The transcript `ctx.measure` sizes rewrites of, in
-    /// `rewrite_context`.
-    pub(super) rewriting: Option<Arc<[Message]>>,
     /// The host's chats, for `chat_start` / `chat_steer` (`uses.chats`).
     pub(super) chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
     /// Autonomous-agent runtime control bridge (`uses.agents`, ADR 0071).
@@ -213,12 +210,6 @@ impl Reach for RunReach {
             return Ok(ToolReply::success(crate::rewrite::transcript_slice(
                 transcript, from, limit,
             )));
-        }
-        if let ("measure", Some(transcript)) =
-            (call.name.as_str(), &self.rewriting)
-        {
-            return crate::rewrite::measure(transcript, &call.args)
-                .map(ToolReply::success);
         }
         if let Some(reply) = crate::runtime::dispatch_host_command(
             &call,

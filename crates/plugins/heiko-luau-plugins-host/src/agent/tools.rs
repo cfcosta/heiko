@@ -122,7 +122,6 @@ impl AgentTool for LuauTool {
             run_model: inner.run["model"].as_str().unwrap_or_default().into(),
             transcript: None,
             conversation: None,
-            rewriting: None,
             chats: inner.dispatch.as_ref().and_then(|d| d.chats.clone()),
             agents: inner.dispatch.as_ref().and_then(|d| d.registry.agents()),
             place: inner.place(),

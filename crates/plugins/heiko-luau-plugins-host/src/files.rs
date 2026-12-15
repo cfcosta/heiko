@@ -210,7 +210,6 @@ impl Files {
                 | "files_rename"
                 | "files_mkdir"
                 | "files_remote"
-                | "files_decode_path"
                 | "files_repository"
                 | "files_repositories"
                 | "blobs_put"
@@ -247,29 +246,6 @@ impl Files {
                     .map_or(Value::Null, |(_, dir)| {
                         json!(dir.display().to_string())
                     }),
-            ));
-        }
-        if name == "files_decode_path" {
-            if !self.declares_repository() {
-                return Err("`cmd.files.decode_path` needs `repository` among uses.files".into());
-            }
-            let encoded = args["encoded"]
-                .as_str()
-                .ok_or("`files_decode_path` needs `encoded`, a string")?;
-            let mut bases = Vec::new();
-            if let Some(home) = &self.home
-                && let Ok(canon) = tokio::fs::canonicalize(home).await
-            {
-                bases.push(canon);
-            }
-            for root in self.canonical_roots().await {
-                if !bases.contains(&root) {
-                    bases.push(root);
-                }
-            }
-            let decoded = decode_claude_path(encoded, &bases).await;
-            return Ok(ToolReply::success(
-                decoded.map_or(Value::Null, |p| json!(p.display().to_string())),
             ));
         }
         let input = args["path"]
@@ -1108,108 +1084,6 @@ fn front_keys(front: &str) -> Result<Vec<Value>, String> {
         .collect())
 }
 
-/// Maximum directory reads performed by a single `files_decode_path` lookup.
-const MAX_DECODE_DIRS: usize = 256;
-
-/// Encodes a path or component the way Claude Code names project folders:
-/// every character other than an ASCII letter or digit becomes `-`.
-fn encode_claude_path(path: &str) -> String {
-    path.chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect()
-}
-
-/// Decodes a Claude Code encoded project folder name (e.g.
-/// `-home-alice-Code--tmp-app`) to the existing directory under one of
-/// `bases` (typically `$HOME` and declared roots), using longest-first DFS
-/// without exposing arbitrary directory listings.
-async fn decode_claude_path(
-    encoded: &str,
-    bases: &[PathBuf],
-) -> Option<PathBuf> {
-    if encoded.is_empty() {
-        return None;
-    }
-    let mut ordered: Vec<&PathBuf> = bases.iter().collect();
-    ordered.sort_by(|a, b| {
-        b.as_os_str()
-            .len()
-            .cmp(&a.as_os_str().len())
-            .then_with(|| a.cmp(b))
-    });
-    let mut dirs_read = 0usize;
-    for base in ordered {
-        let base_str = base.to_str()?;
-        let base_enc = encode_claude_path(base_str);
-        let Some(initial_rest) = encoded.strip_prefix(&base_enc) else {
-            continue;
-        };
-        if !initial_rest.is_empty() && !initial_rest.starts_with('-') {
-            continue;
-        }
-        let mut stack: Vec<(PathBuf, &str)> =
-            vec![(base.clone(), initial_rest)];
-        while let Some((dir, rest)) = stack.pop() {
-            if rest.is_empty() {
-                return Some(dir);
-            }
-            let Some(after_slash) = rest.strip_prefix('-') else {
-                continue;
-            };
-            if dirs_read >= MAX_DECODE_DIRS {
-                return None;
-            }
-            dirs_read += 1;
-            let Ok(mut entries) = tokio::fs::read_dir(&dir).await else {
-                continue;
-            };
-            let mut fits: Vec<(String, usize, PathBuf)> = Vec::new();
-            let mut seen = 0usize;
-            while let Ok(Some(entry)) = entries.next_entry().await {
-                if seen >= MAX_LIST_ENTRIES {
-                    break;
-                }
-                seen += 1;
-                let Ok(name) = entry.file_name().into_string() else {
-                    continue;
-                };
-                let enc = encode_claude_path(&name);
-                let Some(tail) = after_slash.strip_prefix(&enc) else {
-                    continue;
-                };
-                if !tail.is_empty() && !tail.starts_with('-') {
-                    continue;
-                }
-                let entry_path = entry.path();
-                let is_dir =
-                    match tokio::fs::symlink_metadata(&entry_path).await {
-                        Ok(sym) if sym.file_type().is_symlink() => {
-                            match tokio::fs::canonicalize(&entry_path).await {
-                                Ok(canon) if canon.starts_with(base) => {
-                                    tokio::fs::metadata(&canon)
-                                        .await
-                                        .is_ok_and(|m| m.is_dir())
-                                }
-                                _ => false,
-                            }
-                        }
-                        Ok(meta) => meta.is_dir(),
-                        Err(_) => false,
-                    };
-                if is_dir {
-                    fits.push((name, enc.len(), entry_path));
-                }
-            }
-            // Longest match first (`heiko-agent` before `heiko`), then by name.
-            fits.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-            for (_, len, path) in fits.into_iter().rev() {
-                stack.push((path, &after_slash[len..]));
-            }
-        }
-    }
-    None
-}
-
 #[cfg(all(test, unix))]
 #[allow(
     clippy::disallowed_methods,
@@ -1302,62 +1176,6 @@ mod tests {
             assert!(
                 files.writable(&bad_input).await.is_err(),
                 "writable must refuse {bad_input:?}"
-            );
-        });
-    }
-
-    #[hegel::test(test_cases = 60)]
-    fn decode_claude_path_recovers_encoded_dirs_and_blocks_outside_symlinks(
-        tc: hegel::TestCase,
-    ) {
-        use hegel::generators as gs;
-
-        let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().join("home");
-        let outside = dir.path().join("outside");
-        std::fs::create_dir_all(&home).unwrap();
-        std::fs::create_dir_all(&outside).unwrap();
-        symlink(&outside, home.join("escape-link")).unwrap();
-
-        let segs = tc.draw(
-            gs::vecs(gs::sampled_from(vec![
-                "Code",
-                "_tmp",
-                "home.nix",
-                "you-need-a-bean",
-                "tau-agent",
-                "tau",
-            ]))
-            .min_size(1)
-            .max_size(3),
-        );
-        let mut target = home.clone();
-        for seg in &segs {
-            target = target.join(seg);
-        }
-        std::fs::create_dir_all(&target).unwrap();
-
-        let canon_home = std::fs::canonicalize(&home).unwrap();
-        let canon_target = std::fs::canonicalize(&target).unwrap();
-        let encoded = encode_claude_path(&canon_target.display().to_string());
-        let escaped_encoded = encode_claude_path(
-            &canon_home.join("escape-link").display().to_string(),
-        );
-
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        rt.block_on(async {
-            assert_eq!(
-                decode_claude_path(&encoded, std::slice::from_ref(&canon_home))
-                    .await,
-                Some(canon_target)
-            );
-            assert_eq!(
-                decode_claude_path(&escaped_encoded, &[canon_home]).await,
-                None,
-                "symlink escaping base must never be decoded"
             );
         });
     }

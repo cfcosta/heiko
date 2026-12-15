@@ -133,20 +133,18 @@ impl Inner {
         ctx: &PluginCtx,
         transcript: Option<&[Message]>,
     ) -> Arc<dyn Reach> {
-        self.reach_asking(active, ctx, transcript, None, None)
+        self.reach_asking(active, ctx, transcript, None)
     }
 
     /// [`Self::reach`], `infer` asking in the run's own conversation
-    /// through `conversation` too, and `ctx.measure` sizing rewrites of
-    /// `rewriting` (`rewrite_context`, which holds them), wrapped with
-    /// `ctx.files` whenever `uses.files` names folders.
+    /// through `conversation` too, wrapped with `ctx.files` whenever
+    /// `uses.files` names folders.
     pub(super) fn reach_asking(
         &self,
         active: &Active,
         ctx: &PluginCtx,
         transcript: Option<&[Message]>,
         conversation: Option<Asks>,
-        rewriting: Option<&[Message]>,
     ) -> Arc<dyn Reach> {
         let uses = &active.loaded.declaration.uses;
         let transcript = transcript
@@ -157,7 +155,6 @@ impl Inner {
             && !uses.chats
             && !uses.agents
             && transcript.is_none()
-            && rewriting.is_none()
         {
             Arc::new(NoReach)
         } else {
@@ -171,8 +168,6 @@ impl Inner {
                     .into(),
                 transcript,
                 conversation: conversation.filter(|_| uses.infer),
-                rewriting: rewriting
-                    .map(|messages| Arc::from(messages.to_vec())),
                 chats: self.dispatch.as_ref().and_then(|d| d.chats.clone()),
                 agents: self
                     .dispatch

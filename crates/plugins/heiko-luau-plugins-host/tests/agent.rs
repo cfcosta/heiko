@@ -1480,7 +1480,6 @@ return heiko.plugin { rewrite_context = function(view, model, env)
       end
     end
     local rewrite = { keep = keep, drop_calls = { first }, texts = { { index = second, text = "cut" } } }
-    model.measured = heiko.await(heiko.cmd.measure(rewrite))
     return heiko.rewrite(rewrite)
   end,
 }
@@ -1501,7 +1500,7 @@ fn a_rewrite_drops_calls_and_replaces_texts() {
     let store = memory_store();
     let plugins = main_plugin("pruner", PRUNER);
     let agent = Agent::new(llm.clone()).tool(ExecCommand).plugin(plugins);
-    let (outcome, events) = run_with_events(&agent, "go", &store);
+    let (_outcome, events) = run_with_events(&agent, "go", &store);
     assert!(
         events
             .iter()
@@ -1533,13 +1532,6 @@ fn a_rewrite_drops_calls_and_replaces_texts() {
         .flatten()
         .collect();
     assert_eq!(calls, ["\"second\"", "\"third\""]);
-    let measured =
-        last_state(&records(&store, &outcome.run)).unwrap()["measured"].clone();
-    let (before, after) = (
-        measured["before"].as_u64().unwrap(),
-        measured["after"].as_u64().unwrap(),
-    );
-    assert!(after < before, "{measured}");
 }
 
 const TRANSCRIPT_READER: &str = r#"

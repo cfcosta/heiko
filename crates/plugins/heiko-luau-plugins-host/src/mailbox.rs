@@ -98,7 +98,6 @@ pub(crate) fn needs_journal(command: &crate::actor::Command) -> bool {
             | "files_frontmatter"
             | "files_roots"
             | "files_remote"
-            | "files_decode_path"
             | "files_repository"
             | "files_repositories"
             | "store_get"
