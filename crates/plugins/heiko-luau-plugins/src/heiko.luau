@@ -316,12 +316,6 @@ function ui.num(text)
 	return { piece = "num", text = tostring(text) }
 end
 
--- What is said to the person, as the chat's prose is: large, with
--- `code` in the tool color.
-function ui.say(text)
-	return { piece = "say", text = tostring(text) }
-end
-
 -- Rows of a key and a value: a list of `{ key, value }`, or a table,
 -- in its keys' order.
 function ui.rows(rows)
@@ -363,12 +357,6 @@ end
 -- A big line, as a screen's headline, with a line under it.
 function ui.toned(text, of, mono)
 	return { piece = "toned", text = tostring(text), tone = tone(of), mono = mono == true }
-end
-
--- Pieces on one line that never wraps: the last takes what is left of
--- the width, cut where it does not fit.
-function ui.line(children)
-	return { piece = "line", children = pieces(children) }
 end
 
 local BUTTONS = { primary = true, plain = true, ghost = true }
@@ -414,43 +402,6 @@ function ui.gap(size)
 	return { piece = "gap", size = size }
 end
 
--- A labelled choice: `choices` side by side, each a string or
--- `{ label, value }`, the one whose value is `picked` outlined. A click
--- carries out the plugin's `actions[action]` with `args` and the
--- choice's `value`; a string's value is the string.
-function ui.segments(choices, picked, action, args)
-	local out = array({})
-	for _, choice in ipairs(choices or {}) do
-		if type(choice) == "table" then
-			if choice.label == nil then
-				error("a choice is a string or { label, value }", 2)
-			end
-			local value = choice.value
-			if value == nil then
-				value = tostring(choice.label)
-			end
-			table.insert(out, { label = tostring(choice.label), value = value })
-		else
-			table.insert(out, { label = tostring(choice), value = tostring(choice) })
-		end
-	end
-	if picked == nil then
-		picked = json.null
-	end
-	return { piece = "segments", choices = out, picked = picked, action = tostring(action), args = args or {} }
-end
-
--- `text` as a QR code for a phone's camera, `opts.size` pixels wide
--- (200 when not given).
-function ui.qr(text, opts)
-	opts = opts or {}
-	return {
-		piece = "qr",
-		text = tostring(text),
-		size = math.max(40, tonumber(opts.size) or 200),
-	}
-end
-
 -- A switch that shows `on`, and carries out the plugin's
 -- `actions[action]` with `args` when flipped (ADR 0050, gap L);
 -- `detail` is a line under its label.
@@ -468,11 +419,6 @@ end
 -- Markdown, drawn as a model's reply is.
 function ui.markdown(text)
 	return { piece = "markdown", text = tostring(text) }
-end
-
--- One of heiko's icons, by name: `memory`, `sub-agent`, `check`.
-function ui.icon(name, of)
-	return { piece = "icon", name = tostring(name), tone = tone(of) }
 end
 
 -- A word in an outline: a kind, a column; `mono` for a code, such as a
@@ -530,19 +476,6 @@ function ui.header(title, opts)
 		meta = pieces(meta),
 		actions = pieces(opts.actions),
 	}
-end
-
--- One line of code, parts of it marked: a line a search found, and
--- where. `spans` are `{ from, to }`, the first and last byte of each
--- part, from 1, as `string.find` gives them.
-function ui.marked(text, spans)
-	local out = array({})
-	for _, span in ipairs(spans or {}) do
-		local from = math.max(1, math.floor(tonumber(span[1]) or 1))
-		local to = math.max(0, math.floor(tonumber(span[2]) or 0))
-		table.insert(out, { from, to })
-	end
-	return { piece = "marked", text = tostring(text), spans = out }
 end
 
 local function places(list)
@@ -657,70 +590,6 @@ function ui.step(step)
 	}
 end
 
--- A measured number set large, in the code face.
-function ui.figure(text)
-	return { piece = "figure", text = tostring(text) }
-end
-
--- A change, an issue or a rule as one row: its title, with `opts.id`
--- before it in quiet mono, or in its tag when `opts.named` (a rule's
--- `R6`), the title in the code face when
--- `opts.mono`, and the pieces of `opts.trailing` at its end. A click
--- opens `opts.page` (of this plugin, or of `opts.plugin`, with
--- `opts.params`), or carries out `opts.action` with `opts.args`.
--- Several in a `ui.card` are one list.
-function ui.change(title, opts)
-	opts = opts or {}
-	return {
-		piece = "change",
-		id = opts.id ~= nil and tostring(opts.id) or nil,
-		title = tostring(title),
-		mono = flag(opts.mono, "a change's mono") or nil,
-		named = flag(opts.named, "a change's named") or nil,
-		trailing = pieces(opts.trailing),
-		to = target(opts),
-		action = opts.action and tostring(opts.action) or nil,
-		args = opts.action and (opts.args or {}) or nil,
-	}
-end
-
--- A rule of the constitution as its row. `rule` holds its `name` (a
--- tag: `R1`) and `text`, and may hold `checks` (the line of what it
--- reads), `example` (the last thing it caught), its thresholds as
--- `marks` (places from 0 on a row of `total` bars, 20 when not given)
--- with `labels` (`{ at, text }`) under them, its `state` with `count`
--- (met, the default, with no count: the rule is clear), and `actions`.
-function ui.rule_row(rule)
-	return {
-		piece = "rule_row",
-		name = tostring(rule.name or ""),
-		text = tostring(rule.text or ""),
-		checks = tostring(rule.checks or ""),
-		example = rule.example ~= nil and tostring(rule.example) or json.null,
-		total = math.max(1, math.floor(tonumber(rule.total) or 20)),
-		marks = places(rule.marks),
-		labels = bar_labels(rule.labels),
-		state = state(rule.state or "met", "a rule's state"),
-		count = count_or_null(rule.count),
-		actions = pieces(rule.actions),
-	}
-end
-
--- A server as its row. `server` holds its `state` (as `ui.status`
--- names them) and `name`, and may hold its `command`, the `actions` on
--- it, and `children`: what shows under them (its tools, its entry, its
--- error).
-function ui.server(server)
-	return {
-		piece = "server",
-		state = state(server.state, "a server's state"),
-		name = tostring(server.name or ""),
-		command = tostring(server.command or ""),
-		actions = pieces(server.actions),
-		children = pieces(server.children),
-	}
-end
-
 -- A tool's name in an outline.
 function ui.tool(name)
 	return { piece = "tool", name = tostring(name) }
@@ -746,12 +615,6 @@ function ui.note(note)
 		action = note.action and tostring(note.action) or nil,
 		args = note.action and (note.args or {}) or nil,
 	}
-end
-
--- A setting: what it decides, and its control at the right, such as
--- `ui.segments` or `ui.switch`.
-function ui.setting(label, children)
-	return { piece = "setting", label = tostring(label), children = pieces(children) }
 end
 
 -- The field a list is searched with. `id` names it, and heiko keeps
@@ -788,11 +651,6 @@ function ui.table(head, rows, opts)
 		end
 	end
 	return { piece = "table", head = h, rows = out, widths = widths }
-end
-
--- Pieces that scroll past `height` rems (24 when not given).
-function ui.scroll(children, height)
-	return { piece = "scroll", children = pieces(children), height = height and tonumber(height) or json.null }
 end
 
 -- A heading that opens and closes `children`. `id` names it among the
@@ -894,69 +752,10 @@ function ui.spacer()
 	return { piece = "spacer" }
 end
 
--- A panel over the page, for a choice or a form: put it in the view only
--- while it is open. A click outside it carries out `opts.dismiss`.
-function ui.modal(title, children, opts)
-	opts = opts or {}
-	return {
-		piece = "modal",
-		title = tostring(title),
-		children = pieces(children),
-		dismiss = opts.dismiss and tostring(opts.dismiss) or json.null,
-	}
-end
-
 -- A unified diff, its lines numbered, colored as `path`'s language when
 -- given.
 function ui.diff(text, path)
 	return { piece = "diff", text = tostring(text), path = path and tostring(path) or json.null }
-end
-
--- What a program wrote to a terminal, escapes and all. `id` names it, so
--- heiko keeps its screen, scrolled where the person left it.
--- `opts.cols`, `opts.rows` (80 by 24 when not given), and `opts.live`
--- while more is coming.
-function ui.terminal(id, text, opts)
-	opts = opts or {}
-	return {
-		piece = "terminal",
-		id = tostring(id),
-		text = tostring(text),
-		cols = tonumber(opts.cols) or 80,
-		rows = tonumber(opts.rows) or 24,
-		live = opts.live == true,
-		fold = opts.fold == true,
-	}
-end
-
--- The time since `since`, in milliseconds since 1970 (`ctx.now.unix *
--- 1000` from a hook), counting until it `stopped`. `id` names it.
-function ui.ticker(id, since, stopped)
-	return {
-		piece = "ticker",
-		id = tostring(id),
-		since = math.floor(tonumber(since) or 0),
-		["until"] = stopped and math.floor(tonumber(stopped) or 0) or json.null,
-	}
-end
-
--- An image the plugin kept with `ctx.blobs.put_file`, in the project
--- with the id `project` (`env.run.project`): the interface asks for its
--- bytes once and keeps them. `height` is in rems; it keeps its shape.
-function ui.image(blob, mime, project, height)
-	return {
-		piece = "image",
-		key = tostring(blob.id),
-		mime = tostring(mime),
-		fetch = { blob = blob, project = tostring(project) },
-		height = height,
-	}
-end
-
--- The time left until `at`, in milliseconds since 1970 (`ctx.now.unix *
--- 1000` from a hook): `in 5m`, then `now`. `id` names it.
-function ui.due(id, at)
-	return { piece = "due", id = tostring(id), at = math.floor(tonumber(at) or 0) }
 end
 
 -- The time elapsed since `at`, in milliseconds since 1970 (`ctx.now.unix *
@@ -986,21 +785,6 @@ function ui.graph(nodes, edges, height)
 		table.insert(lines, { tostring(edge[1]), tostring(edge[2]) })
 	end
 	return { piece = "graph", nodes = out, edges = lines, height = tonumber(height) or 12.5 }
-end
-
--- Columns of cards: a list of `{ id, title, cards = { { id, pieces } } }`.
--- Dragging a card to another column carries out the plugin's `action`
--- with `{ card, from, to }`: the card's id and the two columns'.
-function ui.board(columns, action)
-	local out = array({})
-	for _, column in ipairs(columns or {}) do
-		local cards = array({})
-		for _, card in ipairs(column.cards or {}) do
-			table.insert(cards, { id = tostring(card.id or card[1]), children = pieces(card.children or card[2]) })
-		end
-		table.insert(out, { id = tostring(column.id), title = tostring(column.title or column.id), cards = cards })
-	end
-	return { piece = "board", action = tostring(action), columns = out }
 end
 
 -- Tabs, one shown at a time: a list of `{ label, { pieces } }`. A tab
@@ -1105,11 +889,6 @@ function ui.receipt.count(n, noun)
 	return { part = "count", n = count_of(n), noun = tostring(noun) }
 end
 
--- `+3 −1`, with its diffstat; `new` for a file the call made.
-function ui.receipt.diff(added, removed, new)
-	return { part = "diff", added = count_of(added), removed = count_of(removed), new = new == true }
-end
-
 -- `exit 100`, `worked`: a word or two in the tone `of`.
 function ui.receipt.stamp(text, of)
 	return { part = "stamp", text = tostring(text), tone = tone(of) }
@@ -1150,11 +929,6 @@ function ui.form.matches(lines)
 	return { form = "matches", lines = out }
 end
 
--- A unified diff: its added and removed lines.
-function ui.form.diff(text, path)
-	return { form = "diff", text = tostring(text), path = path and tostring(path) or json.null }
-end
-
 -- Names in columns, each a string or `{ text, tone }`; `noun` is what
 -- one is, for `+ N more`.
 function ui.form.names(names, noun)
@@ -1167,15 +941,6 @@ function ui.form.names(names, noun)
 		end
 	end
 	return { form = "names", names = out, noun = tostring(noun or "name") }
-end
-
--- A program's lines.
-function ui.form.output(lines)
-	local out = array({})
-	for _, line in ipairs(lines or {}) do
-		table.insert(out, tostring(line))
-	end
-	return { form = "output", lines = out }
 end
 
 -- Keys and their values, in order: each `{ key, value }`.

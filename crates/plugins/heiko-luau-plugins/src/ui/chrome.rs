@@ -432,38 +432,6 @@ fn as_lists(table: &mut serde_json::Map<String, Value>, keys: &[&str]) {
     }
 }
 
-/// The active plugins' entries in `project`'s menu: a link to the page its
-/// `project_menu` names, then what its `app` keeps as `menu`, a tree of the
-/// app's (ADR 0050, gap L).
-pub(super) fn project_menu<'a>(
-    overview: &'a Overview,
-    project: &'a str,
-) -> impl Iterator<Item = Node> + 'a {
-    overview
-        .plugins
-        .iter()
-        .filter(|entry| matches!(entry.standing, Standing::Active))
-        .flat_map(move |entry| {
-            let link = entry
-                .declaration
-                .as_ref()
-                .and_then(|declaration| declaration.project_menu.as_ref())
-                .map(|menu| {
-                    Node::link(
-                        menu.label.clone(),
-                        project_page_link(&entry.name, &menu.page, project),
-                    )
-                });
-            let kept = entry
-                .app
-                .as_ref()
-                .map(|app| &app.value["menu"])
-                .filter(|menu| !menu.is_null())
-                .map(|menu| embed_app(menu, &entry.name));
-            link.into_iter().chain(kept)
-        })
-}
-
 /// Sidebar repository-kind sections declared by active plugins' `app.repo_kind`
 /// (ADR 0071): `{ kind, title, page, new?, empty?, place? }`.
 pub(super) fn app_repo_kinds<'a>(
@@ -499,33 +467,6 @@ pub(super) fn app_repo_kinds<'a>(
                 empty,
                 place,
             })
-        })
-}
-
-/// Trailing node or sub-line for the repository whose project is
-/// `project` in its kind's sidebar section, from the first active plugin
-/// whose `app.kind_rows[project][field]` sets it (`field` is `"end"` for
-/// `KIND_ROW_END` or `"line"` for `KIND_ROW_LINE`): each of heiko's own
-/// repositories of a kind is a project of one, keyed by its id.
-pub(super) fn app_kind_row(
-    overview: &Overview,
-    project: &str,
-    field: &str,
-) -> Option<Node> {
-    overview
-        .plugins
-        .iter()
-        .filter(|entry| matches!(entry.standing, Standing::Active))
-        .find_map(|entry| {
-            let piece = entry
-                .app
-                .as_ref()?
-                .value
-                .get("kind_rows")?
-                .get(project)?
-                .get(field)
-                .filter(|v| !v.is_null())?;
-            Some(embed_app(piece, &entry.name))
         })
 }
 

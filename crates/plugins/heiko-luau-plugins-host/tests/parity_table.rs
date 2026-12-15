@@ -92,9 +92,6 @@ pub fn point(name: &str) -> Option<Luau> {
         n if n == SIDEBAR_PROJECT.name => {
             return Some(Luau::Derived(&["project_nav"]));
         }
-        n if n == PROJECT_MENU.name => {
-            return Some(Luau::Derived(&["project_menu", "menu"]));
-        }
         _ => {}
     }
     let hooks = [
@@ -102,16 +99,10 @@ pub fn point(name: &str) -> Option<Luau> {
         (TRANSCRIPT.name, "note"),
         (CARD.name, "step"),
         (CARD_BADGE.name, "badge"),
-        (RUN_DOING.name, "doing"),
         (RUN_BANNER.name, "banner"),
         (INSPECTOR.name, "inspector"),
         (COMPOSER_BAND.name, "band"),
-        (RUN_ROW.name, "row"),
-        (ASKS.name, "asks"),
         (SIDEBAR.name, "nav"),
-        (PLAN.name, "plan"),
-        (PLAN_STEPS.name, "plan_steps"),
-        (PICKER_AUTO.name, "picker_auto"),
         (USER_MESSAGE.name, "messages"),
         (CARD_BODY.name, "calls"),
         (CARD_STAT.name, "calls.stat"),
@@ -122,10 +113,7 @@ pub fn point(name: &str) -> Option<Luau> {
         (ISSUES.name, "project_data.issues"),
         (INBOX.name, "project_data.inbox"),
         (REPO_KIND.name, "app.repo_kind"),
-        (KIND_ROW_END.name, "app.kind_rows"),
-        (KIND_ROW_LINE.name, "app.kind_rows"),
         (WAITING.name, "app.waiting"),
-        (REWRITE.name, "rewrite_context"),
     ];
     if let Some((_, hook)) = hooks.iter().find(|(point, _)| *point == name) {
         return Some(Luau::Hook(hook));
@@ -133,16 +121,9 @@ pub fn point(name: &str) -> Option<Luau> {
     let outside = "drawn outside any run, where a Luau plugin has no view; \
                    its place there is its sidebar entry (`nav`)";
     let excluded = [
-        (
-            CONTEXT_TRIGGER.name,
-            "a typed answer the kernel reads, not a tree",
-        ),
         (EVERYWHERE.name, outside),
         (SEARCH.name, outside),
-        (PROJECT_ACTIONS.name, outside),
-        (ACTIVITY.name, outside),
         (CONTEXT.name, NOT_YET),
-        (CHANGES.name, NOT_YET),
     ];
     excluded
         .iter()

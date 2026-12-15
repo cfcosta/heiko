@@ -504,14 +504,6 @@ impl UiPlugin for AgentsUi {
                     place: KindPlace::Section,
                 })
             })
-            .contribute(points::KIND_ROW_END, |at: &AtProject, view| {
-                row_end(agent_of(at.project.as_str(), view)?)
-            })
-            .contribute(points::KIND_ROW_LINE, |at: &AtProject, view| {
-                let last =
-                    agent_of(at.project.as_str(), view)?.last.as_ref()?;
-                Some(Node::text(last.line.clone()))
-            })
             // In an agent's tree, and wherever its project's entries
             // are listed: what wakes it, and the keys it needs.
             .contribute(points::SIDEBAR_PROJECT, |at: &AtProject, view| {
@@ -681,22 +673,6 @@ pub fn inbox_items(agent: &Agent, project: &str) -> Vec<InboxItem> {
         ));
     }
     items
-}
-
-/// Where an agent stands, on its row's end: how many things it left
-/// the person first, then whether it works or is paused, else when it
-/// wakes next.
-fn row_end(agent: &Agent) -> Option<Node> {
-    let waits = agent.waits_on_you();
-    Some(match agent.status {
-        _ if waits > 0 => Node::badge(waits.to_string(), true),
-        Status::Working => Node::toned("Working", tree::Tone::Good, false),
-        Status::Paused => Node::toned("Paused", tree::Tone::Warn, false),
-        _ => {
-            let _ = agent.next()?;
-            Node::text("Scheduled")
-        }
-    })
 }
 
 /// `/agent <purpose>`: the New agent form, filled in from what follows.

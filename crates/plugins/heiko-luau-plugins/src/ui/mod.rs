@@ -25,7 +25,6 @@ use heiko_ui_plugin::{
         AtCard,
         AtMessage,
         AtProject,
-        AtRewrite,
         AtRun,
         AtSetup,
     },
@@ -71,7 +70,6 @@ use chrome::{
     issue_book,
     models_section,
     nav_entries,
-    project_menu,
     project_nav_entries,
     setup_steps,
 };
@@ -83,15 +81,12 @@ use pages::page;
 pub use pages::{app_page_link, entry_link, project_page_link};
 use run::{
     declared,
-    doing,
     drawn,
     first_drawn,
     on_card,
     over_step,
     own_step,
     pane,
-    plan_field,
-    row,
     user_message,
 };
 pub use state::{PluginState, RewriteEntry, State};
@@ -433,7 +428,6 @@ impl UiPlugin for LuauPluginsUi {
             })
             // What each plugin's `view` draws at the run's places.
             .contribute(points::PANE, |_: &AtRun, view| pane(view.state?))
-            .contribute(points::RUN_DOING, |_: &AtRun, view| doing(view.state?))
             .contribute(points::RUN_BANNER, |_: &AtRun, view| {
                 drawn(view.state?, "banner")
             })
@@ -458,33 +452,6 @@ impl UiPlugin for LuauPluginsUi {
                     return None;
                 }
                 run::composer_answer(view.state?)
-            })
-            .contribute(points::PLAN_STEPS, |_: &AtRun, view| {
-                drawn(view.state?, "plan_steps")
-            })
-            .contribute(points::PLAN, |_: &AtRun, view| plan_field(view.state?))
-            .contribute(points::PICKER_AUTO, |_: &AtApp, view| {
-                let keyed = heiko_decide::keyed(view);
-                view.data.plugins.iter().find_map(|entry| {
-                    let auto =
-                        entry.declaration.as_ref()?.picker_auto.as_ref()?;
-                    Some(if keyed {
-                        auto.decide.clone()
-                    } else {
-                        auto.no_decide.clone()
-                    })
-                })
-            })
-            .contribute(points::RUN_ROW, |_: &AtRun, view| row(view.state?))
-            .contribute(points::ASKS, |_: &AtRun, view| {
-                let asks: Vec<&str> = view
-                    .state?
-                    .plugins
-                    .values()
-                    .filter(|plugin| plugin.off.is_none())
-                    .filter_map(|plugin| plugin.view["asks"].as_str())
-                    .collect();
-                (!asks.is_empty()).then(|| asks.join(" "))
             })
             .contribute(points::CARD, |at: &AtCard, view| {
                 let details =
@@ -554,35 +521,6 @@ impl UiPlugin for LuauPluginsUi {
                     None => Node::card([embed(&note, &plugin)]),
                 })
             })
-            // A package's rewrite, as a row under its own name: what it
-            // says it did, the context before and after, and its body
-            // when it gave one to open onto.
-            .contribute(points::REWRITE, |at: &AtRewrite, view| {
-                let entry = view.state?.rewrites.get(&at.key)?;
-                let mut parts = vec![
-                    Node::mono(entry.plugin.clone()),
-                    Node::text(
-                        entry
-                            .says
-                            .clone()
-                            .unwrap_or_else(|| "Rewrote the context".into()),
-                    ),
-                ];
-                if let Some((before, after)) = at.tokens {
-                    parts.push(Node::mono(format!(
-                        "{} to {}",
-                        heiko_ui_data::format::tokens(before),
-                        heiko_ui_data::format::tokens(after)
-                    )));
-                }
-                let step = Node::row(parts);
-                Some(match &entry.body {
-                    Some(body) => {
-                        Node::stack([step, embed(body, &entry.plugin)])
-                    }
-                    None => step,
-                })
-            })
             .contribute(points::USER_MESSAGE, |at: &AtMessage, view| {
                 user_message(view.state?, &at.text)
             })
@@ -624,15 +562,6 @@ impl UiPlugin for LuauPluginsUi {
             .contribute_many(points::SIDEBAR, |_: &AtApp, view| {
                 nav_entries(view.data).collect()
             })
-            // In each project's menu, the plugins' entries for it, and
-            // what their `app` adds there (ADR 0050, gap L).
-            .contribute_many_at(
-                points::PROJECT_MENU,
-                -10,
-                |at: &AtProject, view| {
-                    project_menu(view.data, at.project.as_str()).collect()
-                },
-            )
             // Dynamic manifest-declared keys from active Luau plugins,
             // resolved in active plugin order (first claimant wins, ADR 0068).
             .listed_keys(
@@ -684,12 +613,6 @@ impl UiPlugin for LuauPluginsUi {
             .contribute(points::ISSUES, |at: &AtProject, view| {
                 let project = at.project.as_str();
                 issue_book(view.data, view.project(project), project)
-            })
-            .contribute(points::KIND_ROW_END, |at: &AtProject, view| {
-                chrome::app_kind_row(view.data, at.project.as_str(), "end")
-            })
-            .contribute(points::KIND_ROW_LINE, |at: &AtProject, view| {
-                chrome::app_kind_row(view.data, at.project.as_str(), "line")
             })
             .contribute(points::WAITING, |_: &AtApp, view| {
                 chrome::app_waiting(view.data)

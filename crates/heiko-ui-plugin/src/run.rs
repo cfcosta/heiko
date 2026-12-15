@@ -517,10 +517,9 @@ pub trait RunCx {
     /// Says the call `call_id`'s result reached the model cut; false when
     /// the run has no such card.
     fn cut(&mut self, call_id: &str, cut: OutputCut) -> bool;
-    /// Names one of the plugin's context rewrites `key`, for it to draw
-    /// at [`crate::points::REWRITE`]: the rewrite it is about to make, or,
-    /// folding a stored rewrite's details ([`crate::REWRITE`]), the one
-    /// history placed.
+    /// Names one of the plugin's context rewrites `key`: the rewrite it is
+    /// about to make, or, folding a stored rewrite's details
+    /// ([`crate::REWRITE`]), the one history placed.
     fn rewrite(&mut self, key: &str);
     /// The run's tool calls so far, in order.
     fn cards(&self) -> Vec<CardInfo>;

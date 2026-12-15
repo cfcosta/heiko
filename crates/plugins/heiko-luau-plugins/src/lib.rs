@@ -139,8 +139,8 @@ pub struct Uses {
     #[serde(default)]
     pub files: Vec<String>,
     /// The folders of [`Self::files`] it writes too (`{ "folder", write
-    /// = true }`, ADR 0050, gap L): its own in heiko's folders,
-    /// [`own_folders`], with no Allow; any other with an Allow of its own.
+    /// = true }`, ADR 0050, gap L): its own in heiko's folders, with no
+    /// Allow; any other with an Allow of its own.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub writes: Vec<String>,
 }
@@ -165,25 +165,20 @@ pub const SKILLS: &str = "skills";
 /// a folder in it.
 pub const REPOSITORY: &str = "repository";
 
-/// The folders `plugin` writes with no Allow: its own, in heiko's data
-/// folder and in heiko's directory for a repository, and the folders in
-/// them.
-pub fn own_folders(plugin: &str) -> [String; 2] {
-    [format!("{DATA}/{plugin}"), format!("{REPOSITORY}/{plugin}")]
-}
-
 /// Whether `folder` of `uses.files` is one of `plugin`'s own, or in one.
 /// A folder through `.` or `..` is none: `data/p/..` is the whole data
 /// folder.
 pub fn is_own_folder(plugin: &str, folder: &str) -> bool {
     !plugin.is_empty()
         && !has_dot_segment(folder)
-        && own_folders(plugin).iter().any(|own| {
-            folder == own
-                || folder
-                    .strip_prefix(own.as_str())
-                    .is_some_and(|rest| rest.starts_with('/'))
-        })
+        && [format!("{DATA}/{plugin}"), format!("{REPOSITORY}/{plugin}")]
+            .iter()
+            .any(|own| {
+                folder == own
+                    || folder
+                        .strip_prefix(own.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
 }
 
 /// Whether `folder` of `uses.files` goes through `.` or `..`, which no
@@ -192,11 +187,6 @@ pub fn has_dot_segment(folder: &str) -> bool {
     folder
         .split(['/', '\\'])
         .any(|segment| matches!(segment, "." | ".."))
-}
-
-/// What writing a folder of `uses.files` is, in words for the Allow.
-pub fn write_words(folder: &str) -> String {
-    folder_words(folder).replacen("reading", "writing", 1)
 }
 
 /// What a folder of `uses.files` is, in words for the Allow.
@@ -254,7 +244,9 @@ impl Uses {
             self.writes
                 .iter()
                 .filter(|folder| !is_own_folder(plugin, folder))
-                .map(|folder| write_words(folder)),
+                .map(|folder| {
+                    folder_words(folder).replacen("reading", "writing", 1)
+                }),
         );
         if self.chats {
             reaches.push("waking chats".into());

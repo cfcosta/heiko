@@ -273,17 +273,21 @@ impl PluginHost for Registry {
             cx.plugin_dir(crate::NAME).join("disabled.json"),
             move || refresher(),
         );
-        Arc::get_mut(&mut registry.0)
-            .expect("registry is still local")
-            .title_policy_settings = saved.clone();
-        let registry = registry
-            .with_settings(move || {
+        {
+            let shared =
+                Arc::get_mut(&mut registry.0).expect("registry is still local");
+            shared.title_policy_settings = saved.clone();
+            shared.settings = Box::new(move || {
                 saved
                     .as_ref()
                     .and_then(|saved| saved.read(crate::NAME, None))
                     .and_then(|value| serde_json::from_value(value).ok())
                     .unwrap_or_default()
-            })
+            });
+            shared.chats = cx.conversations();
+            shared.blobs = cx.plugin_dir(crate::NAME).join("blobs");
+        }
+        let registry = registry
             .with_built_in(
                 crate::built_in::loaded()
                     .await
@@ -293,8 +297,7 @@ impl PluginHost for Registry {
                 crate::built_in::default_disabled()
                     .await
                     .map_err(anyhow::Error::msg)?,
-            )
-            .with_chats(cx.conversations());
+            );
         let registry = match cx.config_dir() {
             Some(config) => registry.with_config(config.to_owned()),
             None => registry,
@@ -327,8 +330,6 @@ impl PluginHost for Registry {
             registry.with_searches(Arc::new(crate::search::SearchIndexes::at(
                 cx.plugin_dir(crate::NAME).join("search"),
             )));
-        let registry =
-            registry.with_blobs(cx.plugin_dir(crate::NAME).join("blobs"));
         let registry = registry
             .with_skills(
                 cx.services
@@ -412,16 +413,6 @@ impl Registry {
     /// alive past host drop.
     pub(crate) fn downgrade(&self) -> WeakRegistry {
         WeakRegistry(Arc::downgrade(&self.0))
-    }
-
-    /// The registry, starting and steering the host's `chats`.
-    pub fn with_chats(
-        self,
-        chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
-    ) -> Self {
-        let shared = Arc::into_inner(self.0)
-            .expect("the chats are given before the registry is shared");
-        Self(Arc::new(Shared { chats, ..shared }))
     }
 
     /// Sets heiko's shared data directory (`HostCx::dir`).
@@ -717,15 +708,6 @@ impl Registry {
 
     pub fn home(&self) -> Option<PathBuf> {
         self.0.home.clone()
-    }
-
-    pub fn with_blobs(self, dir: PathBuf) -> Self {
-        let shared = Arc::into_inner(self.0)
-            .expect("the blobs are given before the registry is shared");
-        Self(Arc::new(Shared {
-            blobs: dir,
-            ..shared
-        }))
     }
 
     /// Where each plugin's blobs are, by plugin and project.
@@ -1083,22 +1065,6 @@ impl Registry {
         }
         (self.0.refresh)();
         Ok(())
-    }
-
-    /// The registry, reading the person's settings with `settings`.
-    pub fn with_settings(
-        self,
-        settings: impl Fn() -> heiko_luau_plugins::LuauSettings
-        + Send
-        + Sync
-        + 'static,
-    ) -> Self {
-        let shared = Arc::into_inner(self.0)
-            .expect("settings are given before the registry is shared");
-        Self(Arc::new(Shared {
-            settings: Box::new(settings),
-            ..shared
-        }))
     }
 
     /// The active plugin that fills `slot`, with the person's settings

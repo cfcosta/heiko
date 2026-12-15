@@ -140,10 +140,10 @@ what the action answered), and heiko keeps it with
 the result and draws the line (ADR 0064): the tool's name, the
 `subject`, the `receipt` and, folded under it, the `body`. The receipt
 is a list of `ui.receipt.count(n, noun)` (`noun` in the singular),
-`ui.receipt.diff(added, removed, new)`, `ui.receipt.stamp(text, of)`
+`ui.receipt.stamp(text, of)`
 and `ui.receipt.measure(text)`; the body is one of `ui.form.code(lang,
-text)`, `ui.form.matches(lines)`, `ui.form.diff(text, path)`,
-`ui.form.names(names, noun)`, `ui.form.output(lines)`,
+text)`, `ui.form.matches(lines)`,
+`ui.form.names(names, noun)`,
 `ui.form.record({ { key, value } })`, or `ui.form.tree(piece, { folds
 })` for one the person works in. heiko cuts a long form short with
 `+ N more`. A tool whose step needs more than the model reads returns
@@ -630,8 +630,6 @@ Plain tables, drawn by heiko on the computer and on the phone:
   `ui.mono(text)`
 - `ui.badge(text, hot)`: a count; `hot` when it needs the person
 - `ui.num(text)`: a number that is data, such as `5 checked` or a time
-- `ui.say(text)`: what is said to the person, large, as the chat's
-  prose, with `` `code` ``
 - `ui.rows({ { "key", "value" }, ... })`, or `ui.rows({ key = value })`
 - `ui.list({ ... })`, `ui.stack({ ... })` (one under another),
   `ui.row({ ... })` (side by side); strings in them are text
@@ -658,37 +656,20 @@ Plain tables, drawn by heiko on the computer and on the phone:
   `"held"`, `"goal"` or `"idle"`, with `count` beside it when it is
   more than one; `label` names it for who cannot see the icon. A state
   is never a word
-- `ui.change(title, { id, mono, named, trailing = { ... }, page, plugin, params, action, args })`:
-  a change, an issue or a rule as one row, `id` before it in quiet
-  mono (or an outlined tag when `named = true`) and `trailing` pieces
-  at its end; a click opens `page` or carries out `action`. Several in
-  a `ui.card` are one list
-- `ui.rule_row({ name, text, checks, example, total, marks, labels, state, count, actions })`:
-  a rule of the constitution as its row
-- `ui.server({ state, name, command, actions, children })`: a server as
-  its row, its tools (`ui.tool(name)`) and its entry under it
 - `ui.note({ title, pill, links, age, text, page, plugin, params, action, args })`:
   a note as its row: its title, its kind, how many link it and how old
   it is, and its first line
-- `ui.setting(label, { ... })`: a setting, what it decides and its
-  control at the right
 - `ui.search(id, { placeholder, submit, focus })`: the field a list is
   searched with
-- `ui.line({ ... })`: pieces on one non-wrapping line, truncating when
-  narrow
 - `ui.step({ tool, kind, subject, receipt, state })`: a call made
   inside another, as a row of the feed: its tool in the color of its
   `kind` (`"look"`, `"search"`, `"change"`, `"run"`, `"reach"` or
   `"people"`), what it was about (a path, a command), what came back
   (`"29 lines"`), and its `state` (`"done"`, `"running"`, `"failed"`,
   `"waits"` or `"stopped"`)
-- `ui.figure(text)`: a measured number set large
-- `ui.icon(name, tone)`: one of heiko's icons by name, such as
-  `"memory"`, `"check"` or `"sub-agent"`
 - `ui.table({ "head", ... }, { { piece, ... }, ... }, { widths = { 1, 4 } })`:
   a header over rows of pieces or strings; `widths` are the columns'
   shares of the width. With no head (`{}`), rows only
-- `ui.scroll({ ... }, height)`: pieces that scroll past `height` rems
 - `ui.rule()`, `ui.empty(text)`, `ui.spacer()` (room that pushes what
   follows in a row to its end), `ui.card({ ... })` (pieces in a box of
   their own)
@@ -704,29 +685,10 @@ Plain tables, drawn by heiko on the computer and on the phone:
   the keys there once. `ui.input`'s `focus` does the same for a field
 - `ui.diff(text, path)`: a unified diff, its lines numbered, colored as
   `path`'s language
-- `ui.marked(text, { { from, to }, ... })`: one line of code with parts
-  of it marked: a line a search found, and where. `from` and `to` are
-  the first and last byte of a part, from 1, as `string.find` gives them
-- `ui.terminal(id, text, { cols = 80, rows = 24, live = false, fold = true })`:
-  what a program wrote, escapes and all, on a terminal heiko keeps under
-  `id`; with `fold`, it shows a few rows until the person opens it
-- `ui.ticker(id, since, stopped)`: the time since `since` (milliseconds
-  since 1970), counting until `stopped` is given; keep `since` in the
-  model
-- `ui.due(id, at)` and `ui.ago(id, at)`: live countdown (`in 5m`, then `now`)
-  or elapsed time (`5m ago`) for `at` (milliseconds since 1970)
-- `ui.image(blob, mime, project, height)`: a blob `cmd.blobs.put_file`
-  kept in the project with the id `project` (`env.run.project`),
-  `height` rems tall; the interface asks for its bytes once and keeps
-  them
+- `ui.ago(id, at)`: elapsed time (`5m ago`) for `at` (milliseconds since 1970)
 - `ui.graph(nodes, edges, height)`: a small map of nodes
   (`{ id, label, x, y, tone, focus, page }`, `x` and `y` from 0 to 1)
   joined by `{ from, to }` edges
-- `ui.board({ { id, title, cards = { { id = "td-1", children = { ... } } } } }, action)`:
-  columns of cards; dragging a card to another column carries out
-  `actions[action]` with `{ card, from, to }`, the card's id and the
-  two columns'. Too narrow for its columns, as on a phone, it shows
-  them as tabs, so give each card a button for what a drag would do
 - `ui.section(id, title, { ... }, { open = true, small = false, lead = { ... } })`:
   a heading that opens and closes what is under it
 - `ui.tabs(id, { { label = "All", badge = 3, hot = false, children = { ... } }, ... }, { before = { ... } })`:
@@ -740,19 +702,9 @@ Plain tables, drawn by heiko on the computer and on the phone:
   is `"small"` (in a row or a card's foot), `"medium"` (when not given:
   in a bar or on a page) or `"large"` (on an end card; a finger's
   height on a phone). With `wide` true, the button takes the whole width
-- `ui.segments(choices, picked, action, args)`: a labelled choice, its
-  `choices` side by side in one outline, the one whose value is
-  `picked` raised. A
-  choice is a string, or `{ label = "refuse", value = "block" }`; a
-  string's value is the string. A click carries out `actions[action]`
-  with `args` and the choice's `value`
-- `ui.qr(text, { size = 200 })`: `text` as a QR code for a phone's
-  camera, `size` pixels wide
 - `ui.input(id, { placeholder = "...", multiline = true, submit = "action" })`:
   a text input; Enter carries out `submit` with `{ text = ... }` and
   empties it, or keeps what it holds with `keep = true`
-- `ui.modal(title, { ... }, { dismiss = "action" })`: a panel over the
-  page; return it from `view` only while it should show
 - heiko keeps where the person left a section or tabs, and what they
   typed in an input, under its `id`, on every device and across
   restarts

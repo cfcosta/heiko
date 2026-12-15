@@ -685,16 +685,6 @@ fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
     Some(serde_json::json!({ "tree": tree.value() }))
 }
 
-/// A run started from New run a moment ago, on no issue: it only
-/// investigates, so it has none (ADR 0075).
-#[allow(dead_code)]
-pub const INVESTIGATING_RUN: &str = "last-day-audit";
-
-/// What the person asked [`INVESTIGATING_RUN`].
-#[allow(dead_code)]
-pub const INVESTIGATING_ASKED: &str =
-    "Hey, I want you to do an audit of the last 24h of changes.";
-
 #[cfg(all(test, feature = "test-harness"))]
 mod tests {
     use serde_json::json;

@@ -362,15 +362,11 @@ fn a_runs_places_hold_what_its_plugins_drew() {
         .collect();
     assert_eq!(actions, [format!("{LUAU}a/go"), format!("{LUAU}b/go")]);
     assert_eq!(drawn(&state, "inspector"), None);
-    let drawn_row = row(&state).unwrap();
-    assert_eq!(drawn_row.line.as_deref(), Some("3 left"));
-    assert_eq!(drawn_row.tone, heiko_ui_data::theme::Tone::Warn);
 
     state.plugins.get_mut("b").unwrap().off = Some("failed".into());
     let single = drawn(&state, "banner").expect("single banner");
     let (_, single_bindings, _) = single.plan_parts().expect("plan");
     assert_eq!(single_bindings.len(), 1);
-    assert_eq!(row(&state), None);
 }
 
 /// Each active plugin's commands are in the composer's menu, with
@@ -916,37 +912,6 @@ fn the_composer_hint_is_the_first_active_plugins_composer() {
     assert_eq!(composer_hint(&overview, None), None);
 }
 
-/// A view's `plan` is a field of the run's plan, set by the plugin
-/// whose view it is; a view without one sets none.
-#[test]
-fn a_views_plan_is_the_plans_field() {
-    let mut state = State::default();
-    let mut run = heiko_ui_plugin::testing::FakeRun::default();
-    state.apply(
-        Record::View {
-            plugin: "quiet".into(),
-            view: json!({}),
-        },
-        &mut run,
-    );
-    assert_eq!(plan_field(&state), None);
-    state.apply(
-        Record::View {
-            plugin: "picks".into(),
-            view: json!({ "plan": { "name": "reasoning", "value": "high" } }),
-        },
-        &mut run,
-    );
-    assert_eq!(
-        plan_field(&state),
-        Some(heiko_ui_plugin::PlanField {
-            name: "reasoning".into(),
-            value: "high".into(),
-            set_by: Some("picks".into()),
-        })
-    );
-}
-
 /// A view's `composer_answer` is what the run's composer answers: the
 /// first plugin's whose words are not blank, its action marked as the
 /// plugin's; an off plugin's and a view without one give none.
@@ -1286,33 +1251,6 @@ fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
     };
     let nav: Vec<NavEntry> = nav_entries(&overview).collect();
     assert_eq!(nav[0].to, app_page_link("heiko-memory", "notes"));
-    let menu: Vec<Node> = project_menu(&overview, "shop").collect();
-    assert_eq!(menu.len(), 2);
-    let opens = |node: &Node| -> Vec<Link> {
-        node.plan_parts()
-            .map(|(_, bindings, _)| {
-                bindings
-                    .values()
-                    .filter_map(|act| match act {
-                        heiko_ui_plugin::tree::Act::Navigate(to) => {
-                            Some(to.clone())
-                        }
-                        _ => None,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    assert_eq!(
-        opens(&menu[0]),
-        [project_page_link("heiko-memory", "notes", "shop")]
-    );
-    let (_, menu1_bindings, _) = menu[1].plan_parts().expect("plan");
-    assert!(menu1_bindings.values().any(|act| matches!(
-        act,
-        heiko_ui_plugin::tree::Act::Plugin { action, .. }
-            if action == &format!("{LUAU_APP}heiko-memory/import")
-    )));
 
     let step = setup_step(&overview, 0, &[]).unwrap();
     assert_eq!(step.body, Node::text("none picked"));
@@ -1335,6 +1273,21 @@ fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
     let graph = json!({ "piece": "graph", "height": 10.0, "edges": [], "nodes": [
         { "id": "a", "x": 0.5, "y": 0.5, "to": { "plugin": null, "page": "notes", "params": { "note": "b" } } },
     ] });
+    let opens = |node: &Node| -> Vec<Link> {
+        node.plan_parts()
+            .map(|(_, bindings, _)| {
+                bindings
+                    .values()
+                    .filter_map(|act| match act {
+                        heiko_ui_plugin::tree::Act::Navigate(to) => {
+                            Some(to.clone())
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
     let embedded_graph = embed_app(&graph, "heiko-memory");
     assert_eq!(
         opens(&embedded_graph),
@@ -1432,36 +1385,6 @@ fn notes_are_placed_where_they_change() {
         state.notes["note-1"].1,
         json!({ "piece": "text", "text": "second" })
     );
-}
-
-/// What the run is doing comes from the first plugin by name whose
-/// view says it as text; blank text, any other value, or a plugin
-/// that is off says nothing.
-#[test]
-fn the_run_is_doing_what_the_first_view_says() {
-    fn put(state: &mut State, name: &str, view: Value, off: bool) {
-        state.plugins.insert(
-            name.into(),
-            PluginState {
-                view,
-                off: off.then(|| "failed".to_owned()),
-                ..PluginState::default()
-            },
-        );
-    }
-    let mut state = State::default();
-    put(&mut state, "a", json!({ "doing": "  " }), false);
-    put(&mut state, "b", json!({ "doing": 3 }), false);
-    put(&mut state, "c", json!({ "doing": "skipped" }), true);
-    assert_eq!(doing(&state), None);
-    put(
-        &mut state,
-        "d",
-        json!({ "doing": " Fix the parser " }),
-        false,
-    );
-    put(&mut state, "e", json!({ "doing": "later" }), false);
-    assert_eq!(doing(&state).as_deref(), Some("Fix the parser"));
 }
 
 /// A Luau plugin's tree keeps its state under the plugin's name, and
@@ -1783,14 +1706,11 @@ fn adr_0071_app_points_and_ago_node_project_cleanly() {
     assert_eq!(kinds[0].title, "Agents");
     assert!(kinds[0].new.is_some());
 
-    assert!(chrome::app_kind_row(&overview, "p-triage", "end").is_some());
-    assert!(chrome::app_kind_row(&overview, "p-triage", "line").is_some());
     let waiting = chrome::app_waiting(&overview).expect("waiting groups");
     assert_eq!(waiting.groups.len(), 1);
     assert_eq!(waiting.groups[0].items[0].id, "q1");
 
     // The repository's name is no key.
-    assert_eq!(chrome::app_kind_row(&overview, "triage", "end"), None);
     assert_eq!(chrome::app_run_status(&overview, "triage").count(), 0);
     let statuses: Vec<_> =
         chrome::app_run_status(&overview, "p-triage").collect();
@@ -2093,11 +2013,9 @@ fn legacy_point_reach_draws_only_the_active_and_allowed_placements(
 
         let nav =
             project_nav_entries(&overview, None, project).collect::<Vec<_>>();
-        let menu = project_menu(&overview, project).collect::<Vec<_>>();
         let models = models_section(&overview);
         let setup = setup_steps(&overview, &[]);
         assert_eq!(nav.len(), usize::from(active));
-        assert_eq!(menu.len(), 2 * usize::from(active));
         assert_eq!(setup.len(), usize::from(active && built_in));
         if active {
             let expected_link = Link::page("luau-plugins")
@@ -2106,18 +2024,6 @@ fn legacy_point_reach_draws_only_the_active_and_allowed_placements(
                 .param("project", project);
             assert_eq!(nav[0].label, "Project fixture");
             assert_eq!(nav[0].to, expected_link);
-            let (_, menu0_bindings, _) = menu[0].plan_parts().expect("plan");
-            assert!(menu0_bindings.values().any(|act| matches!(
-                act,
-                heiko_ui_plugin::tree::Act::Navigate(to) if to == &expected_link
-            )));
-            let (_, menu1_bindings, _) = menu[1].plan_parts().expect("plan");
-            assert!(menu1_bindings.values().any(|act| matches!(
-                act,
-                heiko_ui_plugin::tree::Act::Plugin { action, args }
-                    if action == &format!("{LUAU_APP}fixture/chosen")
-                        && args == &json!({ "selection": "app" })
-            )));
             assert_eq!(
                 models,
                 Some(Node::stack([Node::text("Model fixture")]))
@@ -2318,29 +2224,8 @@ fn a_note_that_names_its_icon_or_state_is_a_step() {
     assert_ne!(plain["piece"], "step", "{plain}");
 }
 
-#[test]
-fn run_row_preserves_danger_and_info_tones() {
-    use heiko_ui_data::theme::Tone;
-
-    for (name, expected) in [
-        ("good", Tone::Good),
-        ("warn", Tone::Warn),
-        ("bad", Tone::Danger),
-        ("danger", Tone::Danger),
-        ("info", Tone::Info),
-        ("quiet", Tone::Quiet),
-        ("unknown", Tone::Quiet),
-    ] {
-        let state = with_views(&[(
-            "p",
-            json!({ "row": { "line": "status", "tone": name } }),
-        )]);
-        assert_eq!(row(&state).unwrap().tone, expected, "tone={name}");
-    }
-}
-
 #[hegel::test(test_cases = 100)]
-fn luau_tone_names_agree_across_row_card_stat_and_app_run_status(
+fn luau_tone_names_agree_across_card_stat_and_app_run_status(
     tc: hegel::TestCase,
 ) {
     use hegel::generators as gs;
@@ -2367,7 +2252,6 @@ fn luau_tone_names_agree_across_row_card_stat_and_app_run_status(
     let state = with_views(&[(
         "p",
         json!({
-            "row": { "line": "status", "tone": tone_json },
             "calls": {
                 "c1": {
                     "stat": {
@@ -2379,7 +2263,6 @@ fn luau_tone_names_agree_across_row_card_stat_and_app_run_status(
             },
         }),
     )]);
-    assert_eq!(row(&state).unwrap().tone, expected);
     assert_eq!(run::card_stat(&state, "c1").unwrap().tone, expected);
 
     let overview = Overview {

@@ -113,11 +113,7 @@ fn legacy_point_reach_matches_the_live_luau_provider_set() {
         parity::point(points::SIDEBAR_PROJECT.name),
         Some(Luau::Derived(&["project_nav"]))
     );
-    assert_eq!(
-        parity::point(points::PROJECT_MENU.name),
-        Some(Luau::Derived(&["project_menu", "menu"]))
-    );
-    for point in [points::EVERYWHERE.name, points::CHANGES.name] {
+    for point in [points::EVERYWHERE.name, points::CONTEXT.name] {
         assert!(
             matches!(parity::point(point), Some(Luau::Excluded(_))),
             "{point}"

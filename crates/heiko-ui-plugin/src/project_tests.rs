@@ -21,13 +21,11 @@ use crate::{
     wire::AtKey,
 };
 
-/// The points at a project carry their names: `SIDEBAR_PROJECT`,
-/// `PROJECT_MENU`, `PROJECT_ACTIONS`, and the composer's hint.
+/// The points at a project carry their names: `SIDEBAR_PROJECT`
+/// and the composer's hint.
 #[test]
 fn the_points_at_a_project_are_named_for_it() {
     assert_eq!(points::SIDEBAR_PROJECT.name, "heiko.sidebar.project");
-    assert_eq!(points::PROJECT_MENU.name, "heiko.sidebar.project.menu");
-    assert_eq!(points::PROJECT_ACTIONS.name, "heiko.project.actions");
     assert_eq!(points::COMPOSER_HINT.name, "heiko.project.composer.hint");
     // A kind of heiko's own repository keeps its word: it is about a
     // repository's kind.

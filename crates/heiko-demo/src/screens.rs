@@ -48,7 +48,6 @@ pub static SCREENS: &[(&str, Screen)] = &[
         let _ = ws.navigate(Route::More);
     }),
     ("run", open_run),
-    ("crew", open_run),
     ("repositories", open_repositories),
     ("repository-open", open_repositories),
     // Every project's open runs (ADR 0080).
@@ -115,17 +114,6 @@ pub static SCREENS: &[(&str, Screen)] = &[
                 "heiko-agent",
             )
             .param("note", "0"),
-        );
-    }),
-    ("memory-block", |ws, _| {
-        navigate_luau_link(
-            ws,
-            heiko_luau_plugins::ui::project_page_link(
-                heiko_luau_plugins::names::MEMORY,
-                "notes",
-                "heiko-agent",
-            )
-            .param("note", "0-3"),
         );
     }),
     ("memory-import-setup", |ws, _| {
@@ -337,13 +325,15 @@ pub static SCREENS: &[(&str, Screen)] = &[
     }),
     // Additional README / board demo screens
     ("run-investigating", |ws, _| {
-        let run = RunId(Arc::from(crate::host::INVESTIGATING_RUN));
+        let run = RunId(Arc::from("last-day-audit"));
         if !ws.synced.runs.iter().any(|r| r.id == run) {
             let mut view =
                 RunView::new(run.clone(), "Audit the last day", "coder", MODEL)
                     .in_repo("heiko-agent")
                     .started("today 11:58");
-            view.push_user(crate::host::INVESTIGATING_ASKED);
+            view.push_user(
+                "Hey, I want you to do an audit of the last 24h of changes.",
+            );
             view.status = RunStatus::Running;
             let _ = ws.apply(&HostUpdate::Run(Box::new(view)), 0);
         }
@@ -366,16 +356,6 @@ pub static SCREENS: &[(&str, Screen)] = &[
             json!(true),
         );
     }),
-    ("land-queue", |ws, _| {
-        ensure_retry_after(ws);
-        seed_land_queue(ws);
-        let _ = ws.navigate(Route::Run(run_id()));
-    }),
-    ("land-queued", |ws, _| {
-        ensure_retry_after(ws);
-        seed_land_queue(ws);
-        let _ = ws.navigate(Route::Run(fork_id()));
-    }),
     ("log", |ws, _| open_vcs_log(ws)),
     ("status", |ws, _| open_vcs_card(ws, STATUS_CALL, SHOW_FILE)),
     ("show", |ws, _| open_vcs_card(ws, SHOW_CALL, SHOW_FILE)),
@@ -392,9 +372,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
         open_scheduled(ws, "rescheduling");
     }),
     ("codemode", |ws, _| open_codemode(ws)),
-    ("envrc-consent", |ws, _| open_envrc_consent(ws)),
-    ("skill", |ws, _| open_skill(ws, true)),
-    ("skill-missing", |ws, _| open_skill(ws, false)),
+    ("skill", |ws, _| open_skill(ws)),
     ("todo", |ws, _| open_todo(ws)),
 ];
 
@@ -1003,43 +981,6 @@ fn seed_turn(ws: &mut HeadlessWorkspace, run: &RunId, turn: u32, used: u64) {
     );
 }
 
-fn seed_land_queue(ws: &mut HeadlessWorkspace) {
-    let fork = fork_id();
-    let title = ws
-        .synced
-        .runs
-        .iter()
-        .find(|v| v.id == fork)
-        .map_or_else(|| "Queue landings".to_owned(), |v| v.title.clone());
-    let host_rs = "crates/heiko-ui/src/host.rs".to_owned();
-    let queue = vec![
-        heiko_ui_state::queue::Waiting {
-            run: fork.0.to_string(),
-            title,
-            changes: 4,
-            conflicts: Vec::new(),
-            confirmed: Vec::new(),
-            sub_agent: None,
-        },
-        heiko_ui_state::queue::Waiting {
-            run: "load-agents".into(),
-            title: "Load AGENTS.md".into(),
-            changes: 2,
-            conflicts: vec![host_rs.clone()],
-            confirmed: vec![host_rs],
-            sub_agent: None,
-        },
-    ];
-    let _ = ws.apply(
-        &HostUpdate::LandingQueue {
-            main: run_id(),
-            queue,
-            conflicts: None,
-        },
-        0,
-    );
-}
-
 fn open_vcs_log(ws: &mut HeadlessWorkspace) {
     ensure_retry_after(ws);
     let run = run_id();
@@ -1502,43 +1443,14 @@ fn open_codemode(ws: &mut HeadlessWorkspace) {
     let _ = ws.navigate(Route::Run(run));
 }
 
-fn open_envrc_consent(ws: &mut HeadlessWorkspace) {
+fn open_skill(ws: &mut HeadlessWorkspace) {
     ensure_retry_after(ws);
     let run = run_id();
-    let record = heiko_direnv::Record::Asked {
-        repo: "heiko-agent".into(),
-        envrc: "watch_file flake.nix flake.lock nix/*.nix\n\
-                watch_file rust-toolchain.toml\n\nuse flake\n"
-            .into(),
-    };
-    let _ = ws.apply(
-        &HostUpdate::PluginFold {
-            run: run.clone(),
-            plugin: heiko_direnv::NAME.into(),
-            body: serde_json::to_value(record).expect("direnv record JSON"),
-        },
-        0,
-    );
-    let _ = ws.navigate(Route::Run(run));
-}
-
-fn open_skill(ws: &mut HeadlessWorkspace, found: bool) {
-    ensure_retry_after(ws);
-    let run = run_id();
-    let call = if found {
-        "call_skill"
-    } else {
-        "call_skill_missing"
-    };
+    let call = "call_skill";
     if has_tool_call(ws, &run, call) {
         let _ = ws.navigate(Route::Run(run));
         return;
     }
-    let name = if found {
-        "release-notes"
-    } else {
-        "deploy-prod"
-    };
     if run_is_empty(ws, &run) {
         let _ = ws.apply(
             &HostUpdate::Event(RunEvent::Steered {
@@ -1554,32 +1466,24 @@ fn open_skill(ws: &mut HeadlessWorkspace, found: bool) {
     }
     let fixture =
         crate::luau_fixture(heiko_luau_plugins::names::SKILLS, "skill");
-    let text = if found {
-        fixture["text"].as_str().unwrap_or_default().to_owned()
-    } else {
-        "There is no skill \"deploy-prod\". The skills are: code-review, \
-         release-notes."
-            .to_owned()
-    };
-    let details = found.then(|| {
-        json!({
-            "plugin": heiko_luau_plugins::names::SKILLS,
-            "value": fixture["value"],
-            "step": fixture["step"],
-            "kind": "look",
-        })
-    });
+    let text = fixture["text"].as_str().unwrap_or_default().to_owned();
+    let details = Some(json!({
+        "plugin": heiko_luau_plugins::names::SKILLS,
+        "value": fixture["value"],
+        "step": fixture["step"],
+        "kind": "look",
+    }));
     apply_tool_call(
         ws,
         &run,
         call,
         "skill",
-        json!({ "name": name }),
+        json!({ "name": "release-notes" }),
         heiko_agent::tool::ToolOutput {
             details,
             ..heiko_agent::tool::ToolOutput::text(text)
         },
-        !found,
+        false,
     );
     let _ = ws.navigate(Route::Run(run));
 }

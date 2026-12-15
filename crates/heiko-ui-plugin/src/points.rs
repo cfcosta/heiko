@@ -8,15 +8,7 @@ use crate::{
     host::{ProjectId, RepoId},
     manifest::{Point, PointCx},
     tree::Node,
-    view::{
-        NavEntry,
-        PlanField,
-        PluginStatus,
-        RepoKind,
-        RowNote,
-        RunInfo,
-        Waiting,
-    },
+    view::{NavEntry, PluginStatus, RepoKind, RunInfo, Waiting},
     wire::AtKey,
 };
 
@@ -260,67 +252,6 @@ impl PointCx for AtAnchor {
             run: self.run.id.clone(),
             key: self.key.clone(),
             index: self.index,
-        })
-    }
-}
-
-/// One of the plugin's context rewrites in a run's transcript.
-#[derive(Debug, Clone)]
-pub struct AtRewrite {
-    pub run: RunInfo,
-    /// What the plugin named it ([`crate::RunCx::rewrite`]).
-    pub key: String,
-    /// The context's tokens before and after it, when the run saw it.
-    pub tokens: Option<(u64, u64)>,
-    /// Its place among the transcript's items, for element ids.
-    pub index: usize,
-}
-
-impl PointCx for AtRewrite {
-    fn run(&self) -> Option<&RunInfo> {
-        Some(&self.run)
-    }
-
-    fn key(&self) -> String {
-        format!("{}-{}", self.run.id.0, self.key)
-    }
-
-    fn wire(&self) -> Option<AtKey> {
-        Some(AtKey::Rewrite {
-            run: self.run.id.clone(),
-            key: self.key.clone(),
-            index: self.index,
-        })
-    }
-}
-
-/// Changes as they sit on a run's stack, newest first: a landing's
-/// preview, and the card a landing leaves in the parent's chat.
-#[derive(Debug, Clone)]
-pub struct AtChanges {
-    /// The run whose chat shows them: the child's, in its landing's
-    /// preview; the parent's, on the card a landing leaves.
-    pub run: RunInfo,
-    pub changes: Vec<crate::vcs::ChangeInfo>,
-}
-
-impl PointCx for AtChanges {
-    fn run(&self) -> Option<&RunInfo> {
-        Some(&self.run)
-    }
-
-    fn key(&self) -> String {
-        let newest = self
-            .changes
-            .first()
-            .map_or("", |change| change.commit_id.as_str());
-        format!("{}-{newest}", self.run.id.0)
-    }
-
-    fn wire(&self) -> Option<AtKey> {
-        Some(AtKey::Changes {
-            run: self.run.id.clone(),
-            changes: self.changes.clone(),
         })
     }
 }
@@ -970,8 +901,6 @@ pub struct MoveAnswer {
 
 /// An item in a run's transcript, at a plugin's anchor.
 pub const TRANSCRIPT: Point<AtAnchor> = Point::new("heiko.run.transcript");
-/// One of the plugin's context rewrites, drawn whole.
-pub const REWRITE: Point<AtRewrite> = Point::new("heiko.run.rewrite");
 /// Under the inspector's context meter.
 pub const CONTEXT: Point<AtRun> = Point::new("heiko.run.context");
 /// A tool call's card, drawn by the plugin whose tool it is: the first
@@ -987,45 +916,18 @@ pub const CARD_BODY: Point<AtCard> = Point::new("heiko.run.card.body");
 /// output.
 pub const CARD_STAT: Point<AtCard, PluginStatus> =
     Point::new("heiko.run.card.stat");
-/// Changes a landing brings, drawn by the VCS slot's plugin: the first
-/// contribution draws them.
-pub const CHANGES: Point<AtChanges> = Point::new("heiko.run.changes");
 /// A kind of repository the plugin makes, with a section of the sidebar
 /// and of the phone's list for them.
 pub const REPO_KIND: Point<AtApp, RepoKind> = Point::new("heiko.sidebar.kind");
-/// At the end of a repository's row in its kind's section: where it
-/// stands, as an agent's `working` or when it wakes.
-pub const KIND_ROW_END: Point<AtProject> = Point::new("heiko.sidebar.kind.end");
-/// Under a repository's row in its kind's section while the row is
-/// open, and under its name on the phone: its last word.
-pub const KIND_ROW_LINE: Point<AtProject> =
-    Point::new("heiko.sidebar.kind.line");
 /// What waits on the person among the plugin's things: each new one is
 /// a notice while they are away, on the computer and on the phone.
 pub const WAITING: Point<AtApp, Waiting> = Point::new("heiko.app.waiting");
-/// What the run is doing now, after "working" in its header while it is
-/// live: the step in progress (heiko-todo's). The first contribution is
-/// shown.
-pub const RUN_DOING: Point<AtRun, String> = Point::new("heiko.run.doing");
 /// Above a run's transcript.
 pub const RUN_BANNER: Point<AtRun> = Point::new("heiko.run.banner");
 /// A section of the run inspector.
 pub const INSPECTOR: Point<AtRun> = Point::new("heiko.run.inspector");
 /// The plugin's line in the run's plugin list.
 pub const STATUS: Point<AtRun, PluginStatus> = Point::new("heiko.run.status");
-/// A field of the run's plan.
-pub const PLAN: Point<AtRun, PlanField> = Point::new("heiko.run.plan");
-/// Where on the context meter the plugin steps in, as a share of the
-/// window.
-pub const CONTEXT_TRIGGER: Point<AtRun, f32> =
-    Point::new("heiko.run.context.trigger");
-/// A line and small print on a run's row in the sidebar: a goal's.
-pub const RUN_ROW: Point<AtRun, RowNote> = Point::new("heiko.sidebar.run.row");
-/// What a live run waits on the person to answer, while it waits: a
-/// question heiko-ask holds the run for. The first contribution says it.
-/// The run's row says the run asks, and a notification shows the
-/// question while heiko's window is not focused.
-pub const ASKS: Point<AtRun, String> = Point::new("heiko.run.asks");
 /// A message the person sent, or heiko did, drawn by the plugin that reads
 /// it as its own (a `/goal`, an agent's events); the first contribution
 /// draws it.
@@ -1048,10 +950,6 @@ pub const INBOX: Point<AtProject, InboxItem> =
 pub const MODELS: Point<AtApp> = Point::new("heiko.models.section");
 /// Hits search offers besides the navigation's entries.
 pub const SEARCH: Point<AtApp, NavEntry> = Point::new("heiko.search");
-/// A step on a run's Plan screen: what the plugin's `start` decided.
-pub const PLAN_STEPS: Point<AtRun> = Point::new("heiko.run.plan.steps");
-/// What the model picker says auto does, under its efforts.
-pub const PICKER_AUTO: Point<AtApp, String> = Point::new("heiko.picker.auto");
 /// In the composer's place under a run's transcript, while a plugin
 /// needs the person's input there more than a message: a question the
 /// run waits on. The first contribution draws in its place; the
@@ -1077,21 +975,6 @@ pub const COMPOSER_HINT: Point<AtProject, ComposerHint> =
 /// first contribution is the project's.
 pub const ISSUES: Point<AtProject, IssueBook> =
     Point::new("heiko.project.issues");
-/// Entries in a repository's menu in the sidebar, after heiko's own: a
-/// setting the plugin keeps per repository.
-pub const PROJECT_MENU: Point<AtProject> =
-    Point::new("heiko.sidebar.project.menu");
-/// Buttons in a repository page's header, before its New run: what the
-/// plugin does for the whole repository. Every contribution is drawn, in
-/// order.
-pub const PROJECT_ACTIONS: Point<AtProject> =
-    Point::new("heiko.project.actions");
-
-/// An item in the status bar under the desktop, after heiko's own news and
-/// the jobs going on: what the plugin has to say that is not a job,
-/// drawn from its data. Every contribution is drawn, in order; the bar
-/// shows while any is. A phone has no status bar.
-pub const ACTIVITY: Point<AtApp> = Point::new("heiko.status.activity");
 /// A step of first-run setup, before Repositories or between them and
 /// Ready as its [`SetupView::at`] says, in the registry's order: the
 /// step bar counts it. A contribution that gives
@@ -1107,27 +990,18 @@ pub const SETUP: Point<AtSetup, SetupView> = Point::new("heiko.setup.step");
 pub const PANE: Point<AtRun, PaneView> = Point::new("heiko.run.pane");
 
 /// Every point `heiko-ui` declares.
-pub const ALL: [&str; 39] = [
+pub const ALL: [&str; 25] = [
     CARD.name,
     CARD_STAT.name,
-    CHANGES.name,
     REPO_KIND.name,
-    KIND_ROW_END.name,
-    KIND_ROW_LINE.name,
     WAITING.name,
     TRANSCRIPT.name,
-    REWRITE.name,
     CONTEXT.name,
     CARD_BADGE.name,
     CARD_BODY.name,
-    RUN_DOING.name,
     RUN_BANNER.name,
     INSPECTOR.name,
     STATUS.name,
-    PLAN.name,
-    CONTEXT_TRIGGER.name,
-    RUN_ROW.name,
-    ASKS.name,
     USER_MESSAGE.name,
     SIDEBAR.name,
     EVERYWHERE.name,
@@ -1135,16 +1009,11 @@ pub const ALL: [&str; 39] = [
     INBOX.name,
     MODELS.name,
     SEARCH.name,
-    PLAN_STEPS.name,
-    PICKER_AUTO.name,
     COMPOSER.name,
     COMPOSER_BAND.name,
     COMPOSER_ANSWER.name,
     COMPOSER_HINT.name,
     ISSUES.name,
-    PROJECT_MENU.name,
-    PROJECT_ACTIONS.name,
-    ACTIVITY.name,
     SETUP.name,
     PANE.name,
 ];

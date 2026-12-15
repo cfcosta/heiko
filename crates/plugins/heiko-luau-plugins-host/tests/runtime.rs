@@ -552,7 +552,7 @@ return heiko.plugin {
       "plain",
       ui.text("text"), ui.rich("**rich**"), ui.mono("mono"),
       ui.heading("Heading"), ui.markdown("# md\n\n- a"),
-      ui.icon("memory", "info"), ui.badge("b", true), ui.pill("p", true),
+      ui.badge("b", true), ui.pill("p", true),
       ui.status("working", 2, "2 running"), ui.status("met"),
       ui.rows { a = 1, b = 2 }, ui.rows { { "k", "v" } },
       ui.table({ "name", "n" }, { { "a", ui.badge("1") }, { "b", "2" } }),
@@ -560,16 +560,13 @@ return heiko.plugin {
       ui.bars(8), ui.bars(19, { look = "hot", marks = { 6, 16 }, labels = { { at = 16, text = "block" } } }),
       ui.code("lua", "x = 1"), ui.code(nil, "plain", { first_line = 10 }), ui.toned("PASS", "good", true),
       ui.row { ui.button("Go", "go"), ui.button("Drop", "drop", { id = 1 }, "ghost", nil, "small") },
-      ui.num("5 checked"), ui.say("Make it `honor` retry-after"), ui.figure("0.95"),
+      ui.num("5 checked"),
       ui.header("Rules", { meta = 6, actions = { ui.button("Add", "add") } }),
-      ui.card { ui.change("The rule", { id = "R6", trailing = { ui.pill("P2", true) } }) },
-      ui.rule_row { name = "R6", text = "Names the tests.", marks = { 7, 14 }, state = "held", count = 1 },
-      ui.server { state = "ask", name = "db", command = "./db-mcp", children = { ui.tool("query") } },
+      ui.card { "in card" },
+      ui.tool("query"),
       ui.note { title = "16 in flight", pill = "fact", links = "1 link", age = "3 days ago", page = "notes" },
-      ui.setting("Answers sent back", { ui.segments({ "1", "2" }, "1", "set") }),
       ui.search("q", { placeholder = "Search notes" }),
       ui.step { tool = "read", kind = "look", subject = "a.rs" },
-      ui.scroll({ "a", "b" }, 10), ui.scroll {},
       ui.rule(), ui.empty("Nothing yet."),
       ui.link("Notes", "notes"),
       ui.link("Theirs", "page", { plugin = "heiko-memory", params = { project = "p" } }),
@@ -577,9 +574,7 @@ return heiko.plugin {
       ui.tabs("views", { { "One", { "first" } }, { "Two", { ui.mono("second") } } }),
       ui.input("note", { placeholder = "A note", multiline = true, submit = "save" }), ui.input("q"),
       ui.diff("@@ -1 +1 @@\n-a\n+b\n", "src/lib.rs"), ui.diff("-x\n"),
-      ui.terminal("out", "ok\r\n", { cols = 40, rows = 4 }), ui.terminal("live", "", { live = true }),
-      ui.ticker("load", 1000), ui.ticker("done", 1000, 61000),
-      ui.input("limit", { keep = true }), ui.modal("Sure?", { "It cannot be undone." }, { dismiss = "cancel" }),
+      ui.input("limit", { keep = true }),
       ui.graph({ { id = "a", label = "A", focus = true }, { id = "b", x = 0.2, y = 0.2, tone = "info", page = "note" } }, { { "a", "b" } }),
     } }
   end,
@@ -610,7 +605,7 @@ async fn every_ui_piece_reads_as_a_tree() {
     else {
         panic!("a stack: {node:?}")
     };
-    assert_eq!(children.len(), 52);
+    assert_eq!(children.len(), 40);
 }
 
 const ECHO: &str = r#"

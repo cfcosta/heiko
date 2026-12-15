@@ -66,7 +66,7 @@ return heiko.plugin({
     names = function()
       return {
         projects = type(cmd.projects), stores = type(cmd.stores),
-        repos = type(cmd.repos), image = heiko.ui.image({ id = "b" }, "image/png", "p-1", 2).fetch,
+        repos = type(cmd.repos),
       }
     end,
   },
@@ -399,7 +399,6 @@ fn a_plugins_store_is_one_per_project_by_id() {
         act("p-1", "names", json!({})),
         json!({
             "projects": "function", "stores": "function", "repos": "nil",
-            "image": { "blob": { "id": "b" }, "project": "p-1" },
         })
     );
 }
@@ -1056,7 +1055,6 @@ t.case("the old names are gone", function()
   t.equal(heiko.cmd.stores("p").get("k"), { op = "project_store_get", args = { project = "p", key = "k" } })
   t.equal(heiko.cmd.chats.start({ project = "p", repo = "r", text = "x" }),
     { op = "chat_start", args = { project = "p", repo = "r", text = "x" } })
-  t.equal(heiko.ui.image({ id = "b" }, "image/png", "p", 2).fetch, { blob = { id = "b" }, project = "p" })
 end)
 "#,
     );

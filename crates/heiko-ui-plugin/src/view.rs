@@ -731,15 +731,6 @@ impl Handle {
         });
     }
 
-    /// Drops `project`'s own copy of the plugin's settings: its runs
-    /// take the value everywhere again.
-    pub fn drop_settings(&self, project: &str) {
-        self.request(Request::Settings {
-            project: Some(project.to_owned()),
-            value: None,
-        });
-    }
-
     pub fn record(&self, run: &RunId, body: impl Serialize) {
         let body = serde_json::to_value(body).unwrap_or_default();
         self.request(Request::Record {

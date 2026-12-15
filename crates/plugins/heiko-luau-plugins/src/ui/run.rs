@@ -1,8 +1,6 @@
 //! Run-level UI projections drawn from each Luau plugin's folded state.
 
-use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
-    RowNote,
     step::{Body, Step},
     tree::Node,
 };
@@ -16,23 +14,6 @@ use crate::{Overview, ToolSpec};
 
 /// What every plugin on in the run drew as `key` of its view, each in
 /// its own actions; one under the other when several did.
-/// The plan's field a plugin's view sets (`plan = { name, value }`):
-/// the first plugin's that sets one, as its own.
-pub(super) fn plan_field(state: &State) -> Option<heiko_ui_plugin::PlanField> {
-    state
-        .plugins
-        .iter()
-        .filter(|(_, plugin)| plugin.off.is_none())
-        .find_map(|(name, plugin)| {
-            let field = plugin.view.get("plan")?;
-            Some(heiko_ui_plugin::PlanField {
-                name: field["name"].as_str()?.to_owned(),
-                value: field["value"].as_str()?.to_owned(),
-                set_by: Some(name.clone()),
-            })
-        })
-}
-
 pub(super) fn drawn(state: &State, key: &str) -> Option<Node> {
     let mut trees: Vec<Node> = state
         .plugins
@@ -49,19 +30,6 @@ pub(super) fn drawn(state: &State, key: &str) -> Option<Node> {
         1 => trees.pop(),
         _ => Some(Node::stack(trees)),
     }
-}
-
-/// What the run is doing now, from the first plugin by name whose view
-/// says: `doing`, a line of text.
-pub(super) fn doing(state: &State) -> Option<String> {
-    state
-        .plugins
-        .values()
-        .filter(|plugin| plugin.off.is_none())
-        .find_map(|plugin| {
-            let text = plugin.view.get("doing")?.as_str()?.trim();
-            (!text.is_empty()).then(|| text.to_owned())
-        })
 }
 
 /// What the composer answers, from the first plugin by name whose view
@@ -358,58 +326,4 @@ pub(super) fn user_message(state: &State, text: &str) -> Option<Node> {
             let piece = plugin.view.get("messages")?.get(text)?;
             (!piece.is_null()).then(|| embed(piece, name))
         })
-}
-
-/// The run's row in the sidebar, from the first plugin whose view says
-/// `row = { line, count?, tone?, icon?, phone_line?, waits? }`. `waits`
-/// words the run's item in the inbox (ADR 0075): `{ line, prompt?,
-/// answer? }`, `answer` being `{ label, action, args?, said? }`, one of
-/// the plugin's actions, carried out on the run.
-pub(super) fn row(state: &State) -> Option<RowNote> {
-    state
-        .plugins
-        .iter()
-        .filter(|(_, plugin)| plugin.off.is_none())
-        .find_map(|(name, plugin)| {
-            let row = plugin.view.get("row")?;
-            let line = row["line"].as_str()?.to_owned();
-            Some(RowNote {
-                phone_line: Some(
-                    row["phone_line"].as_str().unwrap_or(&line).to_owned(),
-                ),
-                line: Some(line),
-                count: row["count"].as_str().map(str::to_owned),
-                icon: row["icon"]
-                    .as_str()
-                    .and_then(Icon::named)
-                    .unwrap_or(Icon::Plug),
-                tone: row["tone"].as_str().map_or(
-                    heiko_ui_data::theme::Tone::Quiet,
-                    heiko_ui_data::theme::Tone::from_luau_name,
-                ),
-                waits: row_waits(name, &row["waits"]),
-            })
-        })
-}
-
-/// What `plugin`'s row says of its run's item in the inbox.
-fn row_waits(plugin: &str, waits: &Value) -> Option<heiko_ui_plugin::RowWaits> {
-    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-    let answer = &waits["answer"];
-    Some(heiko_ui_plugin::RowWaits {
-        line: waits["line"].as_str()?.to_owned(),
-        prompt: text(&waits["prompt"]),
-        answer: match (answer["label"].as_str(), answer["action"].as_str()) {
-            (Some(label), Some(action)) => {
-                Some(heiko_ui_plugin::points::InboxAction {
-                    label: label.to_owned(),
-                    action: format!("{LUAU}{plugin}/{action}"),
-                    args: answer["args"].clone(),
-                    primary: true,
-                    said: text(&answer["said"]),
-                })
-            }
-            _ => None,
-        },
-    })
 }

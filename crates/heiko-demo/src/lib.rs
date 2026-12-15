@@ -611,22 +611,6 @@ pub fn fork_run(
     (view, s.steps)
 }
 
-/// A reply the demo plays when a finished run goes on: one more turn,
-/// numbered after the run's last.
-pub fn resume_script(run: &RunView, prompt: &str) -> Vec<Step> {
-    let mut s = Script::for_run(run.id.clone());
-    s.turn = run.turn;
-    s.start_run(300, &run.agent);
-    s.turn();
-    s.say(&format!(
-        "Going on from turn {}. You asked: {prompt}",
-        run.turn
-    ));
-    s.end_turn(12_000, 200, 0.012);
-    s.end_run(200, StopReason::Stop, 0.012);
-    s.steps
-}
-
 fn repos() -> Vec<RepoChoice> {
     [
         ("cfcosta/heiko-agent", "Rust library for LLM agents", true),
@@ -1328,11 +1312,6 @@ pub fn luau_fixture(plugin: &str, name: &str) -> Value {
     let text = heiko_luau_plugins::packages::fixture(plugin, name)
         .unwrap_or_else(|error| panic!("the demo needs a fixture: {error}"));
     serde_json::from_str(&text).expect("a Luau plugin's fixtures are JSON")
-}
-
-/// [`luau`] of the `n`th of a fixture's steps (`[{ state, view }]`).
-pub fn luau_step(plugin: &str, fixture: &str, n: usize) -> [Value; 2] {
-    luau_records(plugin, &luau_fixture(plugin, fixture)[n])
 }
 
 /// [`luau`] of a fixture already read, as `{ state, view }`.
@@ -2428,126 +2407,6 @@ fn edit(path: &str, new_text: &str, lines: &str) -> (Value, ToolOutput) {
     )
 }
 
-/// A long run played fast, to measure the interface under load
-/// (`heiko --demo --stress <rounds>`, with `HEIKO_PERF`): each round is a
-/// turn that thinks, says a few paragraphs with code in them, reads a
-/// file, edits one and runs a command, an update every few
-/// milliseconds; then one long answer. Every tenth round is a big one
-/// ([`stress_is_big`]): a file of 1 500 lines, a diff of 300 and 600
-/// lines from the command.
-pub fn stress(rounds: usize) -> Vec<Step> {
-    stress_for(run_id(), rounds)
-}
-
-/// Whether `round` of a stress run is one of its big ones.
-pub fn stress_is_big(round: usize) -> bool {
-    round % 10 == 9
-}
-
-/// The calls of `round` of a stress run: its read, its edit and its
-/// command.
-pub fn stress_calls(round: usize) -> [String; 3] {
-    ["read", "edit", "test"].map(|call| format!("s{round}-{call}"))
-}
-
-/// A run for [`stress_for`] to play in, or to have played: `id` in the
-/// demo's repository.
-pub fn stress_run(id: &str) -> RunView {
-    RunView::new(RunId(id.into()), id, "coder", MODEL)
-        .in_repo("heiko-agent")
-        .started("today 04:31")
-}
-
-/// [`stress`], in `run`.
-pub fn stress_for(run: RunId, rounds: usize) -> Vec<Step> {
-    let mut s = Script::for_run(run);
-    s.at(
-        0,
-        RunUpdate::User("Go through every module and tidy it.".into()),
-    );
-    s.start_run(0, "coder");
-    for round in 0..rounds {
-        s.turn();
-        s.think("The module has two callers, and both pass the same delay.");
-        s.say(&format!(
-            "Module {round} keeps its own copy of the delay, so the two \
-             callers can drift apart. I'll read it first, then fold the \
-             copies into one **policy** value that both take.\n\n\
-             ```rust\n\
-             pub fn delay(policy: &Policy, attempt: u32) -> Duration {{\n\
-             \x20   let base = policy.base.mul_f64(2f64.powi(attempt as i32));\n\
-             \x20   base.min(policy.max)\n\
-             }}\n\
-             ```\n\n\
-             The cap stays where it is, and the tests for `retry-after` \
-             cover the header's two forms, seconds and a date."
-        ));
-        let path = format!("crates/heiko-ai/src/module_{round}.rs");
-        let big = stress_is_big(round);
-        let [read, edited, test] = stress_calls(round);
-        s.tool(
-            20,
-            &read,
-            "read",
-            json!({ "path": path }),
-            lines(if big { 1_500 } else { 160 }),
-        );
-        let changed: String = if big {
-            (0..150)
-                .map(|n| {
-                    format!(
-                        "-    let delay_{n} = self.base * 2u32.pow({n});\n\
-                         +    let delay_{n} = policy.delay({n});\n"
-                    )
-                })
-                .collect()
-        } else {
-            "-    let base = self.base * 2u32.pow(attempt);\n\
-             +    let base = policy.base.mul_f64(2f64.powi(attempt as i32));\n\
-             \x20   ...\n\
-             -    base\n\
-             +    base.min(policy.max)\n"
-                .into()
-        };
-        let (args, output) = edit(&path, "base.min(policy.max)", &changed);
-        s.tool(20, &edited, "edit", args, output);
-        let passed: String = (0..if big { 600 } else { 24 })
-            .map(|n| {
-                let test = format!("heiko-ai module_{round}::tests::case_{n}");
-                pass(0.012, &test)
-            })
-            .collect();
-        s.tool(
-            40,
-            &test,
-            "exec_command",
-            json!({
-                "cmd": format!("cargo nextest run -p heiko-ai module_{round}"),
-            }),
-            term_output(&passed, 0, 1, None),
-        );
-        s.end_turn(18_000 + 4_000 * round as u64, 900, 0.018);
-    }
-    // One long answer, as a report at the end of a run is: what is drawn
-    // of it grows with every word.
-    s.turn();
-    let section = "The policy now owns the delay, and each caller asks it \
-                   rather than keeping a copy. `retry-after` wins over the \
-                   computed delay, capped at the policy's longest.\n\n\
-                   - the header's seconds form is parsed as an integer\n\
-                   - its date form is read against the response's `date`\n\n\
-                   ```rust\n\
-                   let wait = header.unwrap_or(computed).min(policy.max);\n\
-                   ```\n\n";
-    s.say(&section.repeat(60));
-    s.end_turn(400_000, 9_000, 0.2);
-    // Ten times as fast as the demo's own script.
-    s.steps
-        .into_iter()
-        .map(|(wait, update)| (wait / 10, update))
-        .collect()
-}
-
 /// The whole session, from the user's message to the notes memory
 /// suggests keeping.
 pub fn script() -> Vec<Step> {
@@ -2867,44 +2726,6 @@ pub fn script() -> Vec<Step> {
         0,
         RunUpdate::Plugins(plugins(["3 in · 2 proposed", "1 rewrite · −91k"])),
     );
-    s.steps
-}
-
-/// The demo run as the board `tool-states` draws it: at its third
-/// turn, a sub-agent at work, an edit, a status, a test run that fails
-/// and one that passes with its output pruned, two reads and
-/// fast-compaction's rewrite, then the person stopped it; with
-/// `stopped` false, it and its sub-agent end by themselves.
-pub fn tool_states_script(stopped: bool) -> Vec<Step> {
-    let mut s = Script::new();
-    let run = s.run.clone();
-    s.start_run(0, "coder");
-    s.turn();
-    s.turn();
-    s.turn();
-    let reviewer = s.spawn_reviewer(0);
-    s.apply_retry_loop_edit(0, 0);
-    s.failed_ws_tests("c11");
-    s.pruned_workspace_tests_and_reads(0, 0);
-    s.rewrote(172_000, 81_000);
-    s.end_turn(21_000, 2_400, 0.063);
-    // Stopping the run stops its sub-agent with it.
-    let stop = if stopped {
-        StopReason::Cancelled
-    } else {
-        StopReason::Stop
-    };
-    for (ended, parent) in [(reviewer, Some(run.clone())), (run, None)] {
-        s.event(
-            0,
-            RunEvent::RunEnd {
-                run: ended,
-                parent,
-                stop: stop.clone(),
-                cost: 0.0,
-            },
-        );
-    }
     s.steps
 }
 
