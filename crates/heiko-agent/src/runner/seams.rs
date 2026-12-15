@@ -341,7 +341,7 @@ impl Runner {
         }
     }
 
-    /// CLM Appendix E overflow recovery: rolls back the trailing turn (archiving
+    /// CLM Appendix E overflow recovery: rolls back the last tool exchange (archiving
     /// it into `heiko-artifacts` when `symbolic_io` is active) and appends a
     /// compact notice instructing the model to prune `.heiko/context.md`.
     ///
@@ -399,10 +399,12 @@ impl Runner {
             }
         }
         let notice = format!(
-            "[Context overflow: rolled back the previous turn{archive_note}. \
-             Edit .heiko/context.md to free space before continuing.]"
+            "[Context overflow: rolled back your last tool calls and their \
+             results{archive_note}. Edit .heiko/context.md to free space \
+             before continuing.]"
         );
-        rolled.push(self.user(notice));
+        // In the place of what it rolled back: a steer after it stays last.
+        rolled.insert(removed_indices[0], self.user(notice));
         let tokens = estimate_context_tokens(transcript);
         let rewrite = Rewrite {
             messages: rolled,

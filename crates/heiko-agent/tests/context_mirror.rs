@@ -44,6 +44,13 @@ fn edit_mirror_tool(root: std::path::PathBuf) -> FnTool {
     )
 }
 
+fn user_text(message: &Message) -> String {
+    match message {
+        Message::User(user) => user.content.text(),
+        other => panic!("expected a user message, got {other:?}"),
+    }
+}
+
 #[test]
 fn model_edit_syncs_via_context_rewritten_and_keeps_lossless_store() {
     block_on(async {
@@ -439,5 +446,59 @@ fn clm_overflow_rolls_back_last_turn_archives_it_and_retries() {
                 .any(|r| r.contains("context_overflow_rollback")),
             "{records:?}"
         );
+    });
+}
+
+/// The person steers while the tool that fills the window runs. Rolling back
+/// "the last message" used to drop their words and keep the tool output.
+#[test]
+fn overflow_rollback_keeps_a_steer_sent_during_the_tool_call() {
+    block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let store = memory_store().await;
+        let started = Arc::new(tokio::sync::Notify::new());
+        let steered = Arc::new(tokio::sync::Notify::new());
+        let tool = {
+            let (started, steered) = (started.clone(), steered.clone());
+            FnTool::new(
+                "produce",
+                json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+                move |_, _| {
+                    let (started, steered) = (started.clone(), steered.clone());
+                    async move {
+                        started.notify_one();
+                        steered.notified().await;
+                        Ok(ToolOutput::text("payload that fills the window"))
+                    }
+                },
+            )
+        };
+        let llm = ScriptedModel::new()
+            .turn(|t| t.tool_call("produce", json!({})))
+            .turn(|t| {
+                t.error(
+                    "context_length_exceeded",
+                    "prompt exceeds context window",
+                )
+            })
+            .turn(|t| t.text("on it"));
+        let agent = Agent::new(llm.clone())
+            .context_mirror_dir(dir.path())
+            .tool(tool);
+
+        let run = agent.start("start task", &store);
+        started.notified().await;
+        run.steer("look at the other file instead");
+        steered.notify_one();
+        let outcome = run.outcome().await.unwrap();
+        assert_eq!(outcome.text, "on it");
+
+        let requests = llm.requests();
+        let [task, notice, steer] = &requests[2].transcript[..] else {
+            panic!("unexpected retry: {:?}", requests[2].transcript);
+        };
+        assert_eq!(user_text(task), "start task");
+        assert!(user_text(notice).contains("Context overflow"), "{notice:?}");
+        assert_eq!(user_text(steer), "look at the other file instead");
     });
 }

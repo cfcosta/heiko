@@ -1091,36 +1091,36 @@ pub fn apply_mirror_edit(
     }))
 }
 
-/// Rolls back the trailing turn from `transcript` for CLM Appendix E overflow
-/// recovery, returning `(kept_messages, removed_indices)` when a non-empty
-/// valid prefix remains.
+/// Rolls back the last tool exchange of `transcript` for CLM Appendix E
+/// overflow recovery, returning `(kept_messages, removed_indices)`.
 ///
-/// If the transcript ends with one or more `ToolResult` messages, the entire
-/// trailing assistant-call + tool-result exchange is rolled back together so
-/// tool-call pairing invariants stay valid.
+/// What goes is one assistant message and the results of its tool calls, so
+/// pairing stays valid. What the person said after it (a steer, or the next
+/// prompt) stays: those words are the task, and are never what filled the
+/// window. The removed indices are contiguous, and `kept_messages` continues
+/// with those later messages at the first of them.
+///
+/// Returns `None` when the transcript does not end in a tool exchange, where
+/// there is nothing the model could fetch again.
 pub fn rollback_last_turn(
     transcript: &[Message],
 ) -> Option<(Vec<Message>, Vec<usize>)> {
-    if transcript.len() < 2 {
+    let end = transcript
+        .iter()
+        .rposition(|message| !matches!(message, Message::User(_)))?
+        + 1;
+    let start = transcript[..end]
+        .iter()
+        .rposition(|message| !matches!(message, Message::ToolResult(_)))?;
+    let exchange =
+        start + 1 < end && matches!(transcript[start], Message::Assistant(_));
+    if !exchange || start == 0 {
         return None;
     }
-    let mut cut = transcript.len() - 1;
-    if matches!(transcript[cut], Message::ToolResult(_)) {
-        while cut > 0 && matches!(transcript[cut], Message::ToolResult(_)) {
-            cut -= 1;
-        }
-        // `cut` now points at the matching Assistant message (if any).
-        if !matches!(transcript[cut], Message::Assistant(_)) {
-            return None;
-        }
-    }
-    if cut == 0 {
-        return None;
-    }
-    let kept = transcript[..cut].to_vec();
+    let mut kept = transcript[..start].to_vec();
+    kept.extend_from_slice(&transcript[end..]);
     validate_transcript(&kept).ok()?;
-    let removed_indices = (cut..transcript.len()).collect();
-    Some((kept, removed_indices))
+    Some((kept, (start..end).collect()))
 }
 
 #[cfg(test)]
@@ -1745,5 +1745,54 @@ mod tests {
 
         // Single-message transcript cannot be rolled back.
         assert!(rollback_last_turn(&kept).is_none());
+    }
+
+    #[test]
+    fn rollback_keeps_what_the_person_said_after_the_exchange() {
+        let exchange = [
+            assistant_calls(None, vec![("c1", "read", json!({}))], 2),
+            tool_result("c1", "read", "huge output", false, 3),
+        ];
+        let mut steered = vec![user("task", 1)];
+        steered.extend(exchange);
+        steered.push(user("no, look at b instead", 4));
+        let (kept, removed) = rollback_last_turn(&steered).expect("rollback");
+        assert_eq!(kept, [steered[0].clone(), steered[3].clone()]);
+        assert_eq!(removed, vec![1, 2]);
+
+        // A follow-up prompt after a plain answer: nothing to roll back.
+        let follow_up = [
+            user("task", 1),
+            assistant_text("done", 2),
+            user("now the other half", 3),
+        ];
+        assert!(rollback_last_turn(&follow_up).is_none());
+    }
+
+    #[hegel::test(test_cases = 200)]
+    fn rollback_drops_one_tool_exchange_and_never_a_person_s_words(
+        tc: TestCase,
+    ) {
+        let transcript = arbitrary_transcript(&tc);
+        let users = |messages: &[Message]| {
+            messages
+                .iter()
+                .filter(|m| matches!(m, Message::User(_)))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let Some((kept, removed)) = rollback_last_turn(&transcript) else {
+            return;
+        };
+        assert_eq!(validate_transcript(&kept), Ok(()));
+        assert_eq!(users(&kept), users(&transcript));
+        assert_eq!(kept.len() + removed.len(), transcript.len());
+        assert!(matches!(transcript[removed[0]], Message::Assistant(_)));
+        assert!(
+            removed[1..]
+                .iter()
+                .all(|&i| matches!(transcript[i], Message::ToolResult(_)))
+        );
+        assert!(removed.len() > 1);
     }
 }
