@@ -4,10 +4,13 @@ local heiko = require("heiko")
 local ui = heiko.ui
 
 local function render(
-	view: heiko.ReviewMerge,
-	_window: heiko.Window,
-	nav: heiko.Navigation
+	view_arg: any,
+	window: any,
+	_nav: heiko.Navigation
 ): heiko.Piece?
+	local view = if window and window.state and window.state.review_merge ~= nil
+		then window.state.review_merge
+		else view_arg
 	if view.state == "unavailable" then
 		return nil
 	end
@@ -20,7 +23,9 @@ local function render(
 			ui.style(ui.text("Merging..."), { text = "caption", tone = "info" })
 		)
 	elseif view.state == "merged" then
-		local outcome = view.outcome or "Merged pull request"
+		local outcome = if type(view.outcome) == "string" and #view.outcome > 0
+			then view.outcome
+			else "Merged pull request"
 		table.insert(
 			items,
 			ui.style(ui.text(outcome), { text = "caption", tone = "good" })
@@ -30,7 +35,7 @@ local function render(
 			items,
 			ui.style(ui.text("Merge failed"), { text = "caption", tone = "bad" })
 		)
-		if view.error and view.error ~= "" then
+		if type(view.error) == "string" and #view.error > 0 then
 			table.insert(items, ui.style(ui.text(view.error), { tone = "bad" }))
 		end
 		if view.can_merge and view.can_retry then
@@ -38,12 +43,11 @@ local function render(
 				items,
 				ui.button(
 					view.label,
-					nav.review_merge({
-						kind = "merge",
+					{
+						kind = "review_merge",
 						run = view.run,
-						revisions = view.revisions,
-						confirmed = true,
-					}),
+						revisions_digest = view.revisions_digest,
+					},
 					"ship-merge"
 				)
 			)
@@ -53,12 +57,11 @@ local function render(
 			items,
 			ui.button(
 				view.label,
-				nav.review_merge({
-					kind = "merge",
+				{
+					kind = "review_merge",
 					run = view.run,
-					revisions = view.revisions,
-					confirmed = true,
-				}),
+					revisions_digest = view.revisions_digest,
+				},
 				"ship-merge"
 			)
 		)

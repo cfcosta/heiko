@@ -22,7 +22,7 @@ local function stage_tone(stage_key: string): "neutral" | "good" | "warn" | "bad
 	return "neutral"
 end
 
-local function find_selected_repo(view: heiko.ReviewStatus): heiko.ReviewStatusRepo?
+local function find_selected_repo(view: any): any
 	for _, repo in view.repos do
 		if repo.selected then
 			return repo
@@ -31,7 +31,7 @@ local function find_selected_repo(view: heiko.ReviewStatus): heiko.ReviewStatusR
 	return view.repos[1]
 end
 
-local function render_steps(view: heiko.ReviewStatus, compact: boolean): heiko.Piece
+local function render_steps(view: any, compact: boolean): heiko.Piece
 	local items: { heiko.Piece } = {}
 	for index, name in view.steps do
 		local step_idx = index - 1
@@ -48,10 +48,7 @@ local function render_steps(view: heiko.ReviewStatus, compact: boolean): heiko.P
 	return ui.style(ui.row(items), { spacing = "small" })
 end
 
-local function render_validation(
-	item: heiko.ReviewStatusValidation,
-	compact: boolean
-): heiko.Piece
+local function render_validation(item: any, compact: boolean): heiko.Piece
 	local freshness = item.freshness
 	local freshness_label: string = if freshness.kind == "current"
 		then "current"
@@ -98,13 +95,16 @@ local function render_validation(
 end
 
 local function render(
-	view: heiko.ReviewStatus,
-	window: heiko.Window,
+	view_arg: any,
+	window: any,
 	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
-	local compact = window.viewport.width < 720
-	local available = math.max(200, window.viewport.width - (if window.sidebar then 244 else 0))
+	local state = window.state
+	local view = if state and state.review_status ~= nil then state.review_status else view_arg
+	local viewport_width = if state and state.viewport then state.viewport.width else window.viewport.width
+	local compact = viewport_width < 720
+	local available = math.max(200, viewport_width - (if window.sidebar then 244 else 0))
 	local selected_repo = find_selected_repo(view)
 
 	local header_items: { heiko.Piece } = {
@@ -127,12 +127,12 @@ local function render(
 	local stage_parts: { heiko.Piece } = {
 		ui.style(ui.text(view.stage), { text = "caption", tone = stage_tone(view.stage_key) }),
 	}
-	if view.review_label and view.review_label ~= "" then
+	if type(view.review_label) == "string" and #view.review_label > 0 then
 		table.insert(stage_parts, ui.style(ui.text(view.review_label), { text = "caption" }))
 	end
 	table.insert(header_items, ui.style(ui.row(stage_parts), { spacing = "small" }))
 
-	if view.summary and view.summary ~= "" then
+	if type(view.summary) == "string" and #view.summary > 0 then
 		table.insert(header_items, ui.style(ui.text(view.summary), { text = "caption" }))
 	end
 
@@ -140,7 +140,7 @@ local function render(
 
 	local body_items: { heiko.Piece } = {}
 
-	if view.error and view.error ~= "" then
+	if type(view.error) == "string" and #view.error > 0 then
 		table.insert(body_items, ui.style(ui.text(view.error), { tone = "bad" }))
 	end
 
@@ -159,14 +159,14 @@ local function render(
 			nav_buttons,
 			ui.button(
 				selected_repo.link.label,
-				nav.review_status({ kind = "open_link", repo = selected_repo.repo }),
+				{ kind = "review_open_link", repo = selected_repo.repo },
 				"review-open-link"
 			)
 		)
 	end
 	table.insert(
 		nav_buttons,
-		ui.button("Back to run", nav.review_status({ kind = "back_to_run" }), "review-back-to-run")
+		ui.button("Back to run", { kind = "review_back_to_run" }, "review-back-to-run")
 	)
 	local nav_per_row = if compact then 1 else 2
 	for _, line in chunk_rows(nav_buttons, nav_per_row) do
@@ -186,11 +186,11 @@ local function render(
 				ui.style(
 					ui.button(
 						label,
-						nav.review_status({
-							kind = "select_repo",
+						{
+							kind = "review_select_repo",
 							repo = repo.repo,
 							revision = repo.revision,
-						}),
+						},
 						"review-repo-" .. repo.repo
 					),
 					{ selected = repo.selected }
@@ -207,21 +207,24 @@ local function render(
 	local footer_items: { heiko.Piece } = {}
 
 	-- Pull request write & per-repository draft editors (#357).
-	if window.review_draft then
-		table.insert(body_items, review_draft.render(window.review_draft, nav, children))
+	local review_draft_state = if state then state.review_draft else nil
+	if review_draft_state ~= nil then
+		table.insert(body_items, review_draft.render(review_draft_state, nav, children, window))
 	end
 
 	-- Pull request open control (#358).
-	if window.review_open then
-		local open = review_open.render(window.review_open, window, nav)
+	local review_open_state = if state then state.review_open else nil
+	if review_open_state ~= nil then
+		local open = review_open.render(review_open_state, window, nav)
 		if open then
 			table.insert(footer_items, open)
 		end
 	end
 
 	-- Pull request merge control (#359).
-	if window.review_merge then
-		local merge = review_merge.render(window.review_merge, window, nav)
+	local review_merge_state = if state then state.review_merge else nil
+	if review_merge_state ~= nil then
+		local merge = review_merge.render(review_merge_state, window, nav)
 		if merge then
 			table.insert(footer_items, merge)
 		end
@@ -273,7 +276,7 @@ local function render(
 	end
 
 	-- Native diff slot when applicable.
-	if view.diff_slot then
+	if type(view.diff_slot) == "string" and #view.diff_slot > 0 then
 		local diff = children[view.diff_slot]
 		if diff then
 			table.insert(body_items, diff)

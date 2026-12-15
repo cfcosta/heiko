@@ -748,6 +748,11 @@ pub struct RuneShellState {
     pub inspector_events_open: bool,
     /// Expanded tool cards `(run_id, call_id)` on run/inbox screens.
     pub expanded_cards: HashSet<(String, String)>,
+    /// Selected repository on the Review & ship screen (`(run_id, repo)`).
+    pub(crate) review_selected_repo: Option<(heiko_agent::tool::RunId, String)>,
+    /// Pending drop-fork confirmation on Compare forks (`(main_id, fork_id)`).
+    pub(crate) compare_drop_confirm:
+        Option<(heiko_agent::tool::RunId, heiko_agent::tool::RunId)>,
     /// In-flight or undelivered steering messages keyed by run ID.
     pub pending_steers: HashMap<RunId, Vec<PendingSteer>>,
     next_steer_id: u64,
@@ -911,6 +916,8 @@ impl RuneShellState {
             selected_speed: Speed::Standard,
             inspector_events_open: false,
             expanded_cards: HashSet::new(),
+            review_selected_repo: None,
+            compare_drop_confirm: None,
             pending_steers: HashMap::new(),
             next_steer_id: 1,
             settled_steers: HashMap::new(),

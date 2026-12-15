@@ -4,10 +4,13 @@ local heiko = require("heiko")
 local ui = heiko.ui
 
 local function render(
-	view: heiko.ReviewOpen,
-	_window: heiko.Window,
-	nav: heiko.Navigation
+	view_arg: any,
+	window: any,
+	_nav: heiko.Navigation
 ): heiko.Piece?
+	local view = if window and window.state and window.state.review_open ~= nil
+		then window.state.review_open
+		else view_arg
 	if view.state == "unavailable" then
 		return nil
 	end
@@ -20,7 +23,9 @@ local function render(
 			ui.style(ui.text("Opening pull request..."), { text = "caption", tone = "info" })
 		)
 	elseif view.state == "opened" then
-		local outcome = view.outcome or "Opened pull request"
+		local outcome = if type(view.outcome) == "string" and #view.outcome > 0
+			then view.outcome
+			else "Opened pull request"
 		table.insert(
 			items,
 			ui.style(ui.text(outcome), { text = "caption", tone = "good" })
@@ -30,7 +35,7 @@ local function render(
 			items,
 			ui.style(ui.text("Open failed"), { text = "caption", tone = "bad" })
 		)
-		if view.error and view.error ~= "" then
+		if type(view.error) == "string" and #view.error > 0 then
 			table.insert(items, ui.style(ui.text(view.error), { tone = "bad" }))
 		end
 		if view.can_open and view.can_retry then
@@ -38,13 +43,11 @@ local function render(
 				items,
 				ui.button(
 					view.label,
-					nav.review_open({
-						kind = "open",
+					{
+						kind = "review_open",
 						run = view.run,
 						proposal_version = view.proposal_version,
-						repos = view.repos,
-						confirmed = true,
-					}),
+					},
 					"ship-open"
 				)
 			)
@@ -54,13 +57,11 @@ local function render(
 			items,
 			ui.button(
 				view.label,
-				nav.review_open({
-					kind = "open",
+				{
+					kind = "review_open",
 					run = view.run,
 					proposal_version = view.proposal_version,
-					repos = view.repos,
-					confirmed = true,
-				}),
+				},
 				"ship-open"
 			)
 		)

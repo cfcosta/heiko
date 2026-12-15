@@ -4,7 +4,7 @@ local heiko = require("heiko")
 local ui = heiko.ui
 
 local function render_repo_draft(
-	repo: heiko.ReviewDraftRepo,
+	repo: any,
 	children: heiko.RootChildren
 ): heiko.Piece
 	local header_parts: { heiko.Piece } = {
@@ -13,7 +13,7 @@ local function render_repo_draft(
 			{ text = "caption", tone = "info" }
 		),
 	}
-	if repo.state_label and repo.state_label ~= "" then
+	if type(repo.state_label) == "string" and #repo.state_label > 0 then
 		table.insert(header_parts, ui.style(ui.text(repo.state_label), { text = "caption" }))
 	end
 
@@ -31,12 +31,12 @@ local function render_repo_draft(
 		local body_input = children[repo.body_slot]
 		if body_input then
 			table.insert(items, body_input)
-		elseif repo.body ~= "" then
+		elseif type(repo.body) == "string" and #repo.body > 0 then
 			table.insert(items, ui.text(repo.body))
 		end
 	else
 		table.insert(items, ui.text(repo.title))
-		if repo.body ~= "" then
+		if type(repo.body) == "string" and #repo.body > 0 then
 			table.insert(items, ui.text(repo.body))
 		end
 	end
@@ -45,10 +45,14 @@ local function render_repo_draft(
 end
 
 local function render(
-	view: heiko.ReviewDraft,
-	nav: heiko.Navigation,
-	children: heiko.RootChildren
+	view_arg: any,
+	_nav: heiko.Navigation,
+	children: heiko.RootChildren,
+	window: any?
 ): heiko.Piece
+	local view = if window and window.state and window.state.review_draft ~= nil
+		then window.state.review_draft
+		else view_arg
 	local items: { heiko.Piece } = {}
 
 	if view.write_state.kind == "writing" then
@@ -57,10 +61,10 @@ local function render(
 			ui.style(ui.text("Writing pull request..."), { text = "caption", tone = "info" })
 		)
 	elseif view.write_state.kind == "failed" then
-		if view.write_state.message ~= "" then
+		if type(view.write_state.message) == "string" and #view.write_state.message > 0 then
 			table.insert(items, ui.style(ui.text(view.write_state.message), { tone = "bad" }))
 		end
-	elseif view.error and view.error ~= "" then
+	elseif type(view.error) == "string" and #view.error > 0 then
 		table.insert(items, ui.style(ui.text(view.error), { tone = "bad" }))
 	end
 
@@ -69,12 +73,10 @@ local function render(
 			items,
 			ui.button(
 				view.write_label,
-				nav.review_draft({
-					kind = "write",
+				{
+					kind = "review_draft_write",
 					run = view.run,
-					revision = view.revision,
-					draft_revision = view.draft_revision,
-				}),
+				},
 				"review-draft-write"
 			)
 		)

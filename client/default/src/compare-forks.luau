@@ -4,13 +4,13 @@ local heiko = require("heiko")
 local ui = heiko.ui
 local kit = require("ui-kit")
 
-local function render_branch_card(card: heiko.CompareBranchCard, compact: boolean): heiko.Piece
+local function render_branch_card(card: any, compact: boolean): heiko.Piece
 	local role_label = if card.role == "main" then "Main" else "Fork"
 	local meta_parts: { heiko.Piece } = {}
-	if card.model ~= "" then
+	if type(card.model) == "string" and #card.model > 0 then
 		table.insert(meta_parts, kit.caption(card.model))
 	end
-	if card.turn_summary ~= "" then
+	if type(card.turn_summary) == "string" and #card.turn_summary > 0 then
 		table.insert(meta_parts, kit.caption(card.turn_summary))
 	end
 
@@ -21,7 +21,7 @@ local function render_branch_card(card: heiko.CompareBranchCard, compact: boolea
 	if #meta_parts > 0 then
 		table.insert(items, if compact then kit.stack(meta_parts, "none") else kit.row(meta_parts, "small"))
 	end
-	if card.diff_summary ~= "" then
+	if type(card.diff_summary) == "string" and #card.diff_summary > 0 then
 		table.insert(items, ui.text(card.diff_summary))
 	end
 
@@ -29,15 +29,18 @@ local function render_branch_card(card: heiko.CompareBranchCard, compact: boolea
 end
 
 local function render(
-	view: heiko.CompareForks,
-	window: heiko.Window,
-	nav: heiko.Navigation,
-	children: heiko.RootChildren
+	view_arg: any,
+	window: any,
+	_nav: heiko.Navigation,
+	_children: heiko.RootChildren
 ): heiko.Piece
-	local compact = window.viewport.width < 720
+	local state = window.state
+	local view = if state and state.compare_forks ~= nil then state.compare_forks else view_arg
+	local viewport_width = if state and state.viewport then state.viewport.width else window.viewport.width
+	local compact = viewport_width < 720
 	local header_items: { heiko.Piece } = { kit.heading("Compare") }
 	if view.can_back then
-		table.insert(header_items, ui.button("Back", nav.compare_forks({ kind = "back", main_id = view.main_id, fork_id = view.fork_id, revision = view.revision }), "compare-back"))
+		table.insert(header_items, ui.button("Back", { kind = "compare_back" }, "compare-back"))
 	end
 	local header = if compact then kit.stack(header_items, "small") else kit.row(header_items, "small")
 
@@ -52,13 +55,13 @@ local function render(
 	if view.pending_confirm ~= nil then
 		local confirm_btn = kit.button(
 			"Confirm drop fork",
-			nav.compare_forks({ kind = "confirm_drop_fork", main_id = view.main_id, fork_id = view.fork_id, revision = view.revision }),
+			{ kind = "compare_confirm_drop_fork", main_id = view.main_id, fork_id = view.fork_id },
 			"compare-confirm-drop-fork",
 			"danger"
 		)
 		local cancel_btn = kit.button(
 			"Cancel drop",
-			nav.compare_forks({ kind = "cancel_drop", main_id = view.main_id, fork_id = view.fork_id, revision = view.revision }),
+			{ kind = "compare_cancel_drop" },
 			"compare-cancel-drop"
 		)
 		table.insert(body_items, kit.stack({
@@ -67,9 +70,9 @@ local function render(
 		}, "small"))
 	else
 		local decision_buttons: { heiko.Piece } = {
-			ui.button("Keep main", nav.compare_forks({ kind = "keep_main", main_id = view.main_id, fork_id = view.fork_id, revision = view.revision }), "compare-keep-main"),
-			ui.button("Keep fork", nav.compare_forks({ kind = "keep_fork", main_id = view.main_id, fork_id = view.fork_id, revision = view.revision }), "compare-keep-fork"),
-			ui.style(ui.button("Drop fork", nav.compare_forks({ kind = "request_drop_fork", main_id = view.main_id, fork_id = view.fork_id, revision = view.revision }), "compare-drop-fork"), { tone = "bad" }),
+			ui.button("Keep main", { kind = "compare_keep_main", main_id = view.main_id, fork_id = view.fork_id }, "compare-keep-main"),
+			ui.button("Keep fork", { kind = "compare_keep_fork", main_id = view.main_id, fork_id = view.fork_id }, "compare-keep-fork"),
+			ui.style(ui.button("Drop fork", { kind = "compare_request_drop_fork", main_id = view.main_id, fork_id = view.fork_id }, "compare-drop-fork"), { tone = "bad" }),
 		}
 		table.insert(body_items, if compact then kit.stack(decision_buttons, "small") else kit.row(decision_buttons, "small"))
 	end

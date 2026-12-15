@@ -7,6 +7,7 @@ use serde::Deserialize;
 
 use crate::RuneShellState;
 
+mod review;
 mod workspace;
 
 /// Tagged dispatch events sent directly from Luau UI controls.
@@ -25,10 +26,13 @@ pub(super) enum UiDispatchEvent {
 /// Applies a direct Luau dispatch payload to native shell state.
 pub(super) fn apply(
     state: &mut RuneShellState,
-    tx: Option<&mut Tx>,
+    mut tx: Option<&mut Tx>,
     value: serde_json::Value,
 ) {
-    if workspace::try_apply(state, tx, &value) {
+    if workspace::try_apply(state, tx.as_deref_mut(), &value) {
+        return;
+    }
+    if review::try_apply(state, tx.as_deref_mut(), &value) {
         return;
     }
     let Ok(event) = serde_json::from_value::<UiDispatchEvent>(value) else {
