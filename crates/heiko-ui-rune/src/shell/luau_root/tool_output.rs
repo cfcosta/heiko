@@ -49,6 +49,7 @@ use heiko_ui_plugin::{
     points::{self, AtCard},
     step::{Body, Receipt, Step},
     tree::{Node, Tone as TreeTone},
+    wire_dto::tools::{DirListingFallback, format_bytes},
 };
 use heiko_ui_state::{
     route::Route,
@@ -61,7 +62,6 @@ use super::{
     ContentFrame,
     canonical_digest as digest,
     display_capped as capped,
-    mirrors::tools::{DirListingFallback, format_bytes},
     plugin_helpers::{local_ui_get_raw, local_ui_set_raw},
     transcript_tools::{draw_mark_slot, draw_receipt_slot},
 };

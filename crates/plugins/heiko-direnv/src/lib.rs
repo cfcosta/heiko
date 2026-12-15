@@ -26,8 +26,6 @@ pub mod host;
 pub mod launch;
 pub mod ui;
 
-use std::collections::BTreeMap;
-
 #[cfg(feature = "host")]
 pub use half::DirenvHost;
 use serde::{Deserialize, Serialize};
@@ -61,11 +59,7 @@ pub enum Record {
 
 /// What the person decided, by repository: whether heiko loads its
 /// `.envrc`. A repository missing has not been asked.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Settings {
-    #[serde(default)]
-    pub repos: BTreeMap<String, bool>,
-}
+pub use heiko_ui_plugin::wire_dto::direnv::DirenvStoredSettings as Settings;
 
 /// What the host knows of a project, for its menu.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -17,6 +17,14 @@ use heiko_ui_client::agents_overview::{
 use heiko_ui_plugin::{
     ProjectId,
     tree::{ButtonSize, Kind, Node, State, draft_key},
+    wire_dto::agents::{
+        AgentData,
+        NoticeData,
+        OverviewData,
+        PLUGIN,
+        StatusData,
+        TriggerKindData,
+    },
 };
 use heiko_ui_state::{
     plugins::Origin,
@@ -30,16 +38,7 @@ use super::{
     ContentFrame,
     canonical_digest as digest,
     display_capped as display,
-    mirrors::agents::{
-        AgentData,
-        NoticeData,
-        OverviewData,
-        PLUGIN,
-        StatusData,
-        TriggerKindData,
-        read_overview as read_overview_opt,
-    },
-    plugin_helpers::emit_plugin_act,
+    plugin_helpers::{emit_plugin_act, read_overview as read_overview_opt},
     scoped_plugin::{Mounted, Scope},
 };
 use crate::{RuneShellState, plugins};

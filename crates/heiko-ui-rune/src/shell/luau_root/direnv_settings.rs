@@ -12,6 +12,12 @@ use heiko_ui_client::direnv_settings::{
     SETTINGS_PAGE,
     View,
 };
+use heiko_ui_plugin::wire_dto::direnv::{
+    DirenvProjectData,
+    DirenvRecord,
+    DirenvRunState,
+    DirenvStoredSettings,
+};
 use heiko_ui_state::{
     route::{PROJECT_PARAM, Route},
     workspace::headless::HeadlessWorkspace,
@@ -21,12 +27,6 @@ use serde_json::json;
 use super::{
     canonical_digest as digest,
     display_capped as display,
-    mirrors::direnv::{
-        DirenvProjectData,
-        DirenvRecord,
-        DirenvRunState,
-        DirenvStoredSettings,
-    },
     plugin_helpers::{catalog_settings_or_default, emit_plugin_act},
 };
 use crate::state::RuneShellState;

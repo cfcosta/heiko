@@ -25,6 +25,7 @@ use heiko_ui_kit_rune::theme::{Theme, Type, radius, size, sp, text_style};
 use heiko_ui_plugin::{
     points::{self, AtApp},
     tree::draft_key,
+    wire_dto::agents::{OverviewData, PLUGIN, StatusData},
 };
 use heiko_ui_state::{
     route::Route,
@@ -37,13 +38,6 @@ use serde_json::{Value, json};
 use super::{
     canonical_digest as digest,
     display_capped as display,
-    mirrors::agents::{
-        OverviewData,
-        PLUGIN,
-        StatusData,
-        project_agent_name as agent_of_project,
-        read_overview,
-    },
     plugin_helpers::{
         local_ui_get_or_default,
         local_ui_get_raw,
@@ -51,6 +45,8 @@ use super::{
         local_ui_set,
         local_ui_set_raw,
         plugin_input_set,
+        project_agent_name as agent_of_project,
+        read_overview,
     },
 };
 use crate::state::RuneShellState;

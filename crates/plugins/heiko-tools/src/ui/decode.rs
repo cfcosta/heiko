@@ -7,7 +7,6 @@ use heiko_ui_data::diff;
 use heiko_ui_plugin::{CallData, step};
 use serde_json::Value;
 
-use super::listing;
 use crate::artifact_grant::{ArtifactGrant, ArtifactMetadata};
 
 /// Metadata or an explicit absence reason from a finished tool result.
@@ -61,143 +60,16 @@ pub fn artifact_status(data: &CallData) -> Option<ArtifactStatus> {
     Some(ArtifactStatus::Unavailable(reason.to_owned()))
 }
 
-/// Compact title and quiet metadata for one artifact in the narrow inspector.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ArtifactSummary {
-    pub title: String,
-    pub meta: String,
-}
-
-fn short_prefix(text: &str, max_chars: usize) -> &str {
-    match text.char_indices().nth(max_chars) {
-        Some((idx, _)) => &text[..idx],
-        None => text,
-    }
-}
-
-fn strip_nix_store_hash(segment: &str) -> Option<&str> {
-    let (hash, rest) = segment.split_once('-')?;
-    (hash.len() == 32
-        && hash.bytes().all(|b| b.is_ascii_alphanumeric())
-        && !rest.is_empty())
-    .then_some(rest)
-}
-
-fn extract_http_context(source: &str) -> Option<String> {
-    let (method, url) = if let Some(rest) = source.strip_prefix("http ") {
-        let (method, url) = rest.split_once(' ')?;
-        (Some(method.trim()), url.trim())
-    } else if source.starts_with("http://") || source.starts_with("https://") {
-        (None, source)
-    } else {
-        return None;
-    };
-    let host = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))
-        .unwrap_or(url)
-        .split(['/', '?', '#'])
-        .next()
-        .unwrap_or("")
-        .trim();
-    match (method.filter(|m| !m.is_empty()), host.is_empty()) {
-        (Some(m), false) => Some(format!("{m} {host}")),
-        (Some(m), true) => Some(m.to_owned()),
-        (None, false) => Some(host.to_owned()),
-        (None, true) => None,
-    }
-}
-
-fn parse_source_path(source: &str) -> Option<(String, Option<String>)> {
-    if source.is_empty()
-        || source.starts_with("http ")
-        || source.starts_with("http://")
-        || source.starts_with("https://")
-    {
-        return None;
-    }
-    let looks_like_path = source.contains('/')
-        || source.contains('\\')
-        || (!source.chars().any(char::is_whitespace)
-            && source.rsplit_once('.').is_some_and(|(stem, ext)| {
-                !stem.is_empty() && !ext.is_empty()
-            }));
-    if !looks_like_path {
-        return None;
-    }
-    let segments: Vec<&str> = source
-        .split(['/', '\\'])
-        .filter(|seg| !seg.is_empty() && *seg != ".")
-        .collect();
-    if segments.is_empty() {
-        return None;
-    }
-    if segments.len() >= 3 && segments[0] == "nix" && segments[1] == "store" {
-        return if segments.len() == 3 {
-            let name = strip_nix_store_hash(segments[2]).unwrap_or(segments[2]);
-            Some((name.to_owned(), None))
-        } else {
-            let basename = *segments.last()?;
-            let parent = (segments.len() >= 5)
-                .then(|| segments[segments.len() - 2])
-                .filter(|dir| {
-                    !dir.is_empty() && *dir != ".." && dir.chars().count() <= 24
-                })
-                .map(str::to_owned);
-            Some((basename.to_owned(), parent))
-        };
-    }
-    let basename = *segments.last()?;
-    let parent = (segments.len() >= 2)
-        .then(|| segments[segments.len() - 2])
-        .filter(|dir| {
-            !matches!(
-                *dir,
-                "" | "."
-                    | ".."
-                    | "home"
-                    | "Users"
-                    | "tmp"
-                    | "var"
-                    | "root"
-                    | "private"
-            ) && dir.chars().count() <= 24
-        })
-        .map(str::to_owned);
-    Some((basename.to_owned(), parent))
-}
+pub use heiko_ui_plugin::wire_dto::tools::ArtifactSummary;
 
 pub fn artifact_summary(grant: &ArtifactGrant) -> ArtifactSummary {
-    let short_id = short_prefix(&grant.artifact.id, 8);
-    let short_digest = short_prefix(&grant.artifact.digest, 8);
-    let source = grant.source.trim();
-    let (title, context) = match parse_source_path(source) {
-        Some((basename, parent)) => (basename, parent),
-        None => {
-            let title = format!("Artifact {short_id}");
-            let context = extract_http_context(source).or_else(|| {
-                (!source.is_empty()
-                    && source != "unknown"
-                    && source.chars().count() <= 24)
-                    .then(|| source.to_owned())
-            });
-            (title, context)
-        }
-    };
-    let mut parts = vec![listing::size(grant.artifact.size_bytes)];
-    if !short_digest.is_empty() {
-        parts.push(short_digest.to_owned());
-    }
-    if let Some(ctx) = context {
-        parts.push(ctx);
-    }
-    if grant.source_complete == Some(false) {
-        parts.push("incomplete".into());
-    }
-    ArtifactSummary {
-        title,
-        meta: parts.join(" · "),
-    }
+    heiko_ui_plugin::wire_dto::tools::artifact_summary(
+        &grant.artifact.id,
+        &grant.artifact.digest,
+        grant.artifact.size_bytes,
+        &grant.source,
+        grant.source_complete,
+    )
 }
 
 /// What a `read` gave the model: its lines, numbered from `first`, of a

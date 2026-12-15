@@ -2,7 +2,10 @@
 //! size and age, whether `.gitignore` leaves them out, and, with the
 //! vcs plugin, what `@` changes in them.
 
-pub use heiko_ui_data::{diff::ChangeKind, format::counted as count};
+pub use heiko_ui_data::{
+    diff::ChangeKind,
+    format::{counted as count, size},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -94,27 +97,6 @@ impl DirListing {
             return "empty".into();
         }
         parts.join(" · ")
-    }
-}
-
-/// `83 B`, `4.2 KB`, `267 KB`, `1.4 MB`: the smallest unit whose
-/// number, as printed, stays under 1024, with one decimal but for KB from
-/// 10 up. The unit is picked after rounding, so 1023.99 KB is `1.0 MB`.
-pub fn size(bytes: u64) -> String {
-    const KB: f64 = 1024.;
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    let kb = bytes as f64 / KB;
-    let mb = kb / KB;
-    if (kb * 10.).round() < 100. {
-        format!("{kb:.1} KB")
-    } else if kb.round() < KB {
-        format!("{kb:.0} KB")
-    } else if (mb * 10.).round() < KB * 10. {
-        format!("{mb:.1} MB")
-    } else {
-        format!("{:.1} GB", mb / KB)
     }
 }
 

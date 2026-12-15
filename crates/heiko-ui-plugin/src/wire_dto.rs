@@ -1,0 +1,702 @@
+//! Shared pure wire DTOs and formatters for built-in plugins (`heiko-agents`,
+//! `heiko-codemode`, `heiko-vcs`, `heiko-direnv`, `heiko-tools`, `heiko-mcp`).
+//!
+//! Keeps `heiko-ui-rune` decoupled from plugin crates (ADR 0069) while giving
+//! plugins and UI adapters a single source of truth for wire schemas and
+//! pure summary/path formatters.
+
+/// Wire DTOs for `heiko-agents` catalog `plugin_data` and `Settings`.
+pub mod agents {
+    use serde::{Deserialize, Serialize};
+
+    pub const PLUGIN: &str = "heiko-agents";
+    pub const DEFAULT_DAILY_CAP: u64 = 1_000_000;
+    pub const DEFAULT_WINDOW_SECS: u64 = 30;
+
+    /// Lightweight deserialization of `heiko-agents`'s catalog `plugin_data`.
+    /// Intentionally omits any secret values so private key material is never
+    /// retained or projected; only secret names and `set` flags are decoded.
+    #[derive(Debug, Default, Deserialize)]
+    pub struct OverviewData {
+        #[serde(default)]
+        pub agents: Vec<AgentData>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct AgentData {
+        pub name: String,
+        #[serde(default)]
+        pub purpose: String,
+        #[serde(default)]
+        pub status: StatusData,
+        #[serde(default)]
+        pub versions: Vec<VersionData>,
+        #[serde(default)]
+        pub triggers: Vec<TriggerData>,
+        #[serde(default)]
+        pub scheduled: Vec<ScheduledData>,
+        #[serde(default)]
+        pub used_today: u64,
+        #[serde(default)]
+        pub cap_today: u64,
+        #[serde(default)]
+        pub queued: usize,
+        #[serde(default)]
+        pub model: String,
+        #[serde(default)]
+        pub effort: String,
+        #[serde(default)]
+        pub last: Option<LastData>,
+        #[serde(default)]
+        pub chat: Option<String>,
+        #[serde(default)]
+        pub sandbox: Option<String>,
+        #[serde(default)]
+        pub notices: Vec<NoticeData>,
+        #[serde(default)]
+        pub secrets: Vec<SecretData>,
+    }
+
+    #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
+    #[serde(tag = "state", rename_all = "snake_case")]
+    pub enum StatusData {
+        #[default]
+        Waiting,
+        Working,
+        Paused,
+        AtCap,
+        Broken {
+            #[serde(default)]
+            error: String,
+        },
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct SecretData {
+        pub name: String,
+        #[serde(default)]
+        pub set: bool,
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct TestResultData {
+        #[serde(default)]
+        pub passed: bool,
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct VersionData {
+        #[serde(default)]
+        pub commit: String,
+        #[serde(default)]
+        pub summary: String,
+        #[serde(default)]
+        pub tests: Vec<TestResultData>,
+        #[serde(default)]
+        pub live: bool,
+        #[serde(default)]
+        pub error: Option<String>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct TriggerData {
+        #[serde(default)]
+        pub name: String,
+        pub kind: TriggerKindData,
+        #[serde(default)]
+        pub last: Option<i64>,
+        #[serde(default)]
+        pub next: Option<i64>,
+        #[serde(default)]
+        pub error: Option<String>,
+        #[serde(default)]
+        pub live: Option<bool>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    pub enum TriggerKindData {
+        Schedule {
+            #[serde(default)]
+            every: Option<String>,
+            #[serde(default)]
+            at: Option<String>,
+            #[serde(default)]
+            days: Vec<String>,
+        },
+        Command {
+            command: String,
+            #[serde(default)]
+            hint: Option<String>,
+        },
+        Poll {
+            source: String,
+            every: String,
+        },
+        Stream {
+            url: String,
+        },
+        Mcp {
+            server: String,
+            uri: String,
+        },
+        Message,
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct ScheduledData {
+        #[serde(default)]
+        pub name: String,
+        #[serde(default)]
+        pub note: String,
+        #[serde(default)]
+        pub when: Option<WhenData>,
+        #[serde(default)]
+        pub next: i64,
+    }
+
+    #[derive(Debug, Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    pub enum WhenData {
+        Once {
+            #[serde(default)]
+            at: i64,
+        },
+        Every {
+            every: String,
+        },
+        Daily {
+            at: String,
+            #[serde(default)]
+            days: Vec<String>,
+        },
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct LastData {
+        pub at: i64,
+        pub line: String,
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct NoticeData {
+        #[serde(default)]
+        pub id: String,
+        #[serde(default)]
+        pub at: i64,
+        #[serde(default)]
+        pub text: String,
+        #[serde(default)]
+        pub choices: Option<Vec<String>>,
+    }
+
+    /// Wire shape of `heiko-agents::Settings`.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(default)]
+    pub struct StoredSettings {
+        pub model: Option<String>,
+        pub effort: Option<String>,
+        pub daily_cap: u64,
+        pub window_secs: u64,
+        pub extra_today: u64,
+        pub extra_day: Option<String>,
+    }
+
+    impl Default for StoredSettings {
+        fn default() -> Self {
+            Self {
+                model: None,
+                effort: None,
+                daily_cap: DEFAULT_DAILY_CAP,
+                window_secs: DEFAULT_WINDOW_SECS,
+                extra_today: 0,
+                extra_day: None,
+            }
+        }
+    }
+}
+
+/// Wire DTOs for `heiko-codemode` folded run state and tool details.
+pub mod codemode {
+    use std::collections::BTreeMap;
+
+    use serde::Deserialize;
+    use serde_json::Value;
+
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    pub struct StoreWritesMirror {
+        pub set: BTreeMap<String, Value>,
+        pub delete: Vec<String>,
+    }
+}
+
+/// Wire DTOs for `heiko-vcs` tool details and landed plugin state.
+pub mod vcs {
+    use heiko_ui_client::vcs_landed::{FileKind, LandingState};
+    use serde::Deserialize;
+
+    use crate::vcs::{ChangeInfo, FileChange};
+
+    #[derive(Deserialize)]
+    pub struct StatusDetails {
+        pub working_copy: ChangeInfo,
+        #[serde(default)]
+        pub parents: Vec<ChangeInfo>,
+        pub changes: Vec<FileChange>,
+        #[serde(default)]
+        pub conflicts: Vec<String>,
+        #[serde(default)]
+        pub too_large: Vec<TooLargeDetails>,
+        pub diff: String,
+        pub truncated: bool,
+    }
+
+    #[derive(Deserialize)]
+    pub struct TooLargeDetails {
+        pub path: String,
+        pub size: u64,
+        pub max_size: u64,
+    }
+
+    #[derive(Deserialize)]
+    pub struct DiffAuthor {
+        pub name: String,
+    }
+
+    #[derive(Deserialize)]
+    pub struct DiffDetails {
+        pub change: ChangeInfo,
+        pub files: Vec<FileChange>,
+        pub diff: String,
+        pub truncated: bool,
+        #[serde(default)]
+        pub parents: Vec<ChangeInfo>,
+        pub author: Option<DiffAuthor>,
+    }
+
+    #[derive(Deserialize)]
+    pub struct LogDetails {
+        pub changes: Vec<ChangeInfo>,
+        pub more: bool,
+    }
+
+    #[derive(Deserialize)]
+    pub struct CommitDetails {
+        pub committed: ChangeInfo,
+        pub working_copy: ChangeInfo,
+        pub parent: Option<ChangeInfo>,
+        pub files: Vec<FileChange>,
+        pub diff: String,
+        pub truncated: bool,
+        #[serde(default)]
+        pub left_files: Vec<FileChange>,
+        #[serde(default)]
+        pub left_diff: String,
+        #[serde(default)]
+        pub left_truncated: bool,
+    }
+
+    #[derive(Debug, Default, Deserialize)]
+    pub struct VcsPluginState {
+        #[serde(default)]
+        pub landed: Vec<RawLanding>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct RawLanding {
+        pub repo_id: String,
+        #[serde(default)]
+        pub repo_name: Option<String>,
+        #[serde(default)]
+        pub run_id: Option<String>,
+        pub landing_id: String,
+        #[serde(default)]
+        pub landing_revision: String,
+        #[serde(default = "default_landing_state")]
+        pub state: LandingState,
+        #[serde(default)]
+        pub unavailable_reason: Option<String>,
+        #[serde(default)]
+        pub change_count: Option<usize>,
+        #[serde(default)]
+        pub file_count: Option<usize>,
+        #[serde(default)]
+        pub changes: Vec<RawChange>,
+        #[serde(default)]
+        pub files: Vec<RawFile>,
+        #[serde(default)]
+        pub truncated: bool,
+    }
+
+    fn default_landing_state() -> LandingState {
+        LandingState::Ready
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct RawChange {
+        pub change_id: String,
+        #[serde(default)]
+        pub short_id: Option<String>,
+        #[serde(default)]
+        pub first_line: Option<String>,
+        #[serde(default)]
+        pub description: Option<String>,
+        #[serde(default)]
+        pub is_tip: Option<bool>,
+        #[serde(default)]
+        pub conflict: bool,
+        #[serde(default)]
+        pub divergent: bool,
+        #[serde(default)]
+        pub empty: bool,
+        #[serde(default)]
+        pub bookmarks: Vec<String>,
+    }
+
+    #[derive(Debug, Deserialize)]
+    pub struct RawFile {
+        pub path: String,
+        #[serde(default = "default_file_kind")]
+        pub kind: FileKind,
+        #[serde(default)]
+        pub added: usize,
+        #[serde(default)]
+        pub removed: usize,
+        #[serde(default)]
+        pub conflicted: bool,
+        #[serde(default)]
+        pub binary: bool,
+        #[serde(default)]
+        pub unified: Option<String>,
+    }
+
+    fn default_file_kind() -> FileKind {
+        FileKind::Modified
+    }
+}
+
+/// Wire DTOs for `heiko-direnv` project data, settings, and live run records.
+pub mod direnv {
+    use std::collections::BTreeMap;
+
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    pub enum DirenvRecord {
+        Asked {
+            repo: String,
+            envrc: String,
+        },
+        Loading {
+            since: u64,
+        },
+        Loaded,
+        Failed {
+            status: String,
+            output: String,
+        },
+        Denied,
+        Off,
+        #[serde(other)]
+        Other,
+    }
+
+    #[derive(Debug, Default, Deserialize)]
+    pub struct DirenvRunState {
+        #[serde(default)]
+        pub now: Option<DirenvRecord>,
+    }
+
+    #[derive(Debug, Default, Deserialize)]
+    pub struct DirenvProjectData {
+        #[serde(default)]
+        pub envrc: Vec<String>,
+        #[serde(default)]
+        pub direnv: bool,
+        #[serde(default)]
+        pub digests: BTreeMap<String, String>,
+        #[serde(default)]
+        pub labels: BTreeMap<String, String>,
+    }
+
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct DirenvStoredSettings {
+        #[serde(default)]
+        pub repos: BTreeMap<String, bool>,
+    }
+}
+
+/// Wire DTOs and pure summary/listing helpers for `heiko-tools`.
+pub mod tools {
+    use std::collections::BTreeMap;
+
+    pub use heiko_ui_data::format::size as format_bytes;
+    use serde::Deserialize;
+    use serde_json::Value;
+
+    #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+    pub struct ToolsArtifactMetadata {
+        pub id: String,
+        pub digest: String,
+        pub size_bytes: u64,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+    pub struct ToolsArtifactGrant {
+        pub artifact: ToolsArtifactMetadata,
+        pub owner_run_id: String,
+        pub source: String,
+        #[serde(default)]
+        pub source_complete: Option<bool>,
+    }
+
+    #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
+    pub struct ToolsPluginState {
+        #[serde(default)]
+        pub grants: BTreeMap<String, ToolsArtifactGrant>,
+        #[serde(default)]
+        pub error: Option<String>,
+    }
+
+    /// Compact title and quiet metadata for one artifact in the narrow inspector.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct ArtifactSummary {
+        pub title: String,
+        pub meta: String,
+    }
+
+    pub fn short_prefix(text: &str, max_chars: usize) -> &str {
+        match text.char_indices().nth(max_chars) {
+            Some((idx, _)) => &text[..idx],
+            None => text,
+        }
+    }
+
+    fn strip_nix_store_hash(segment: &str) -> Option<&str> {
+        let (hash, rest) = segment.split_once('-')?;
+        (hash.len() == 32
+            && hash.bytes().all(|b| b.is_ascii_alphanumeric())
+            && !rest.is_empty())
+        .then_some(rest)
+    }
+
+    pub fn extract_http_context(source: &str) -> Option<String> {
+        let (method, url) = if let Some(rest) = source.strip_prefix("http ") {
+            let (method, url) = rest.split_once(' ')?;
+            (Some(method.trim()), url.trim())
+        } else if source.starts_with("http://")
+            || source.starts_with("https://")
+        {
+            (None, source)
+        } else {
+            return None;
+        };
+        let host = url
+            .strip_prefix("https://")
+            .or_else(|| url.strip_prefix("http://"))
+            .unwrap_or(url)
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or("")
+            .trim();
+        match (method.filter(|m| !m.is_empty()), host.is_empty()) {
+            (Some(m), false) => Some(format!("{m} {host}")),
+            (Some(m), true) => Some(m.to_owned()),
+            (None, false) => Some(host.to_owned()),
+            (None, true) => None,
+        }
+    }
+
+    /// Extracts only a safe basename and optional non-host parent directory,
+    /// stripping `/nix/store/<hash>-` and host root prefixes.
+    pub fn parse_source_path(source: &str) -> Option<(String, Option<String>)> {
+        if source.is_empty()
+            || source.starts_with("http ")
+            || source.starts_with("http://")
+            || source.starts_with("https://")
+        {
+            return None;
+        }
+        let looks_like_path = source.contains('/')
+            || source.contains('\\')
+            || (!source.chars().any(char::is_whitespace)
+                && source.rsplit_once('.').is_some_and(|(stem, ext)| {
+                    !stem.is_empty() && !ext.is_empty()
+                }));
+        if !looks_like_path {
+            return None;
+        }
+        let segments: Vec<&str> = source
+            .split(['/', '\\'])
+            .filter(|seg| !seg.is_empty() && *seg != ".")
+            .collect();
+        if segments.is_empty() {
+            return None;
+        }
+        if segments.len() >= 3 && segments[0] == "nix" && segments[1] == "store"
+        {
+            return if segments.len() == 3 {
+                let name =
+                    strip_nix_store_hash(segments[2]).unwrap_or(segments[2]);
+                Some((name.to_owned(), None))
+            } else {
+                let basename = *segments.last()?;
+                let parent = (segments.len() >= 5)
+                    .then(|| segments[segments.len() - 2])
+                    .filter(|dir| {
+                        !dir.is_empty()
+                            && *dir != ".."
+                            && dir.chars().count() <= 24
+                    })
+                    .map(str::to_owned);
+                Some((basename.to_owned(), parent))
+            };
+        }
+        let basename = *segments.last()?;
+        let parent = (segments.len() >= 2)
+            .then(|| segments[segments.len() - 2])
+            .filter(|dir| {
+                !matches!(
+                    *dir,
+                    "" | "."
+                        | ".."
+                        | "home"
+                        | "Users"
+                        | "tmp"
+                        | "var"
+                        | "root"
+                        | "private"
+                ) && dir.chars().count() <= 24
+            })
+            .map(str::to_owned);
+        Some((basename.to_owned(), parent))
+    }
+
+    /// Builds compact basename + size + 8-char hash summary for an artifact.
+    pub fn artifact_summary(
+        id: &str,
+        digest: &str,
+        size_bytes: u64,
+        source: &str,
+        source_complete: Option<bool>,
+    ) -> ArtifactSummary {
+        let short_id = short_prefix(id, 8);
+        let short_digest = short_prefix(digest, 8);
+        let source = source.trim();
+        let (title, context) = match parse_source_path(source) {
+            Some((basename, parent)) => (basename, parent),
+            None => {
+                let title = format!("Artifact {short_id}");
+                let context = extract_http_context(source).or_else(|| {
+                    (!source.is_empty()
+                        && source != "unknown"
+                        && source.chars().count() <= 24)
+                        .then(|| source.to_owned())
+                });
+                (title, context)
+            }
+        };
+        let mut parts = vec![format_bytes(size_bytes)];
+        if !short_digest.is_empty() {
+            parts.push(short_digest.to_owned());
+        }
+        if let Some(ctx) = context {
+            parts.push(ctx);
+        }
+        if source_complete == Some(false) {
+            parts.push("incomplete".into());
+        }
+        ArtifactSummary {
+            title,
+            meta: parts.join(" · "),
+        }
+    }
+
+    #[derive(Deserialize)]
+    pub struct DirEntryFallback {
+        pub name: String,
+        pub kind: String,
+        #[serde(default)]
+        pub size: Option<u64>,
+        #[serde(default)]
+        pub ignored: bool,
+    }
+
+    #[derive(Deserialize)]
+    pub struct DirListingFallback {
+        pub entries: Vec<DirEntryFallback>,
+        pub truncated: bool,
+    }
+
+    impl DirListingFallback {
+        pub fn parse(details: &Value) -> Option<Self> {
+            let parsed: Self = serde_json::from_value(details.clone()).ok()?;
+            let (mut dirs, files): (Vec<_>, Vec<_>) =
+                parsed.entries.into_iter().partition(|e| e.kind == "dir");
+            dirs.extend(files);
+            Some(Self {
+                entries: dirs,
+                truncated: parsed.truncated,
+            })
+        }
+
+        pub fn summary(&self) -> String {
+            let dirs = self.entries.iter().filter(|e| e.kind == "dir").count();
+            let files = self.entries.iter().filter(|e| e.kind != "dir").count();
+            let bytes: u64 = self
+                .entries
+                .iter()
+                .filter(|e| e.kind != "dir" && !e.ignored)
+                .filter_map(|e| e.size)
+                .sum();
+            let mut parts = Vec::new();
+            if dirs > 0 {
+                parts.push(heiko_ui_data::format::counted(dirs, "folder"));
+            }
+            if files > 0 {
+                parts.push(heiko_ui_data::format::counted(files, "file"));
+                parts.push(format_bytes(bytes));
+            }
+            if parts.is_empty() {
+                return "empty".into();
+            }
+            parts.join(" · ")
+        }
+    }
+}
+
+/// Shared `heiko-mcp` JSON wire DTOs and tool-name parser.
+pub mod mcp {
+    use heiko_ui_client::contract::valid_server_name;
+    use serde::Deserialize;
+    use serde_json::Value;
+
+    #[derive(Debug, Default, Clone, Deserialize)]
+    #[serde(default)]
+    pub struct McpAuthInfo {
+        pub signed_in: bool,
+    }
+
+    #[derive(Debug, Default, Clone, Deserialize)]
+    #[serde(default)]
+    pub struct McpServerRow {
+        pub name: String,
+        pub defined: Option<String>,
+        pub enabled: bool,
+        pub state: Option<String>,
+        pub off: Option<String>,
+        pub entry: Option<Value>,
+        pub auth: Option<McpAuthInfo>,
+    }
+
+    pub fn parse_mcp_tool_name(tool: &str) -> Option<(&str, &str)> {
+        let rest = tool.strip_prefix("mcp__")?;
+        let (server, tool_name) = rest.split_once("__")?;
+        if !valid_server_name(server) || tool_name.is_empty() {
+            return None;
+        }
+        Some((server, tool_name))
+    }
+}

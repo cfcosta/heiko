@@ -44,6 +44,7 @@ use heiko_ui_plugin::{
     CallData,
     tree::open_key,
     vcs::{ChangeInfo, FileChange, LAND, SPAWN, spawned},
+    wire_dto::vcs::{CommitDetails, DiffDetails, LogDetails, StatusDetails},
 };
 use heiko_ui_state::{
     route::Route,
@@ -57,7 +58,6 @@ use serde_json::Value;
 use super::{
     canonical_digest as digest,
     display_capped as display,
-    mirrors::vcs::{CommitDetails, DiffDetails, LogDetails, StatusDetails},
     native_diff::file_diff_bounded,
     plugin_helpers::map_change_kind,
 };

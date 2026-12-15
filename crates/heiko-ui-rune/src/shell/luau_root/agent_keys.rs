@@ -30,6 +30,7 @@ use heiko_ui_client::{
     },
     binding::MountId,
 };
+use heiko_ui_plugin::wire_dto::agents::AgentData;
 use heiko_ui_state::{
     pairing::ClientScope,
     route::Route,
@@ -42,8 +43,12 @@ use super::{
     ContentFrame,
     canonical_digest as digest,
     display_capped,
-    mirrors::agents::{AgentData, read_overview},
-    plugin_helpers::{emit_plugin_act, is_desktop_local, plugin_input_text},
+    plugin_helpers::{
+        emit_plugin_act,
+        is_desktop_local,
+        plugin_input_text,
+        read_overview,
+    },
     secret_slot::{
         SecretEntryState,
         SecretFieldSpec,

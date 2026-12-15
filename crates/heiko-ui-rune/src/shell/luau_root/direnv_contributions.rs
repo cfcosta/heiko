@@ -37,6 +37,12 @@ use heiko_ui_kit_rune::{
         text_style_weighted,
     },
 };
+use heiko_ui_plugin::wire_dto::direnv::{
+    DirenvProjectData,
+    DirenvRecord,
+    DirenvRunState,
+    DirenvStoredSettings,
+};
 use heiko_ui_state::{
     route::Route,
     view::RunView,
@@ -49,12 +55,6 @@ use serde_json::{Value, json};
 use super::{
     canonical_digest as digest,
     display_capped as display,
-    mirrors::direnv::{
-        DirenvProjectData,
-        DirenvRecord,
-        DirenvRunState,
-        DirenvStoredSettings,
-    },
     plugin_helpers::{
         catalog_settings_or_default,
         local_ui_get,

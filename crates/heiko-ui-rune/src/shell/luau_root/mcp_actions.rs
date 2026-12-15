@@ -15,12 +15,12 @@ use heiko_ui_client::{
         is_valid_entry_hash,
     },
 };
+use heiko_ui_plugin::wire_dto::mcp::McpServerRow;
 use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
 use serde_json::{Value, json};
 
 use super::{
     canonical_digest as digest,
-    mirrors::mcp::McpServerRow,
     plugin_helpers::{emit_plugin_act, local_ui_get, local_ui_set},
 };
 use crate::state::RuneShellState;

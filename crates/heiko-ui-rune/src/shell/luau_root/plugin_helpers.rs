@@ -585,3 +585,36 @@ pub(super) fn confirm_if_current(
         state.dispatch_project_workspace(ProjectWorkspaceIntent::CancelDiscard);
     }
 }
+
+pub(super) fn read_overview(
+    workspace: &HeadlessWorkspace,
+) -> Option<heiko_ui_plugin::wire_dto::agents::OverviewData> {
+    let raw = workspace
+        .synced
+        .catalog
+        .plugin_data
+        .get(heiko_ui_plugin::wire_dto::agents::PLUGIN)?;
+    serde_json::from_value(raw.json().clone()).ok()
+}
+
+pub(super) fn project_agent_name(
+    workspace: &HeadlessWorkspace,
+    project_id: &str,
+) -> Option<String> {
+    workspace
+        .synced
+        .catalog
+        .projects
+        .iter()
+        .find(|project| project.id.as_str() == project_id)
+        .and_then(|project| {
+            project
+                .plugins
+                .get(heiko_ui_plugin::wire_dto::agents::PLUGIN)
+        })
+        .and_then(|value| value.json().get("agent"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+}

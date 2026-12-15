@@ -76,7 +76,6 @@ mod issues_board;
 mod mcp_actions;
 mod mcp_contributions;
 pub(crate) mod mcp_editor;
-mod mirrors;
 mod oauth_adapter;
 mod openrouter_account;
 pub(crate) mod outputs_destination;

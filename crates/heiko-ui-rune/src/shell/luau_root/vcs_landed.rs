@@ -35,7 +35,11 @@ use heiko_ui_kit_rune::{
     diff::unified_diff,
     theme::{Theme, sp},
 };
-use heiko_ui_plugin::{tree::Node, vcs::ChangeInfo};
+use heiko_ui_plugin::{
+    tree::Node,
+    vcs::ChangeInfo,
+    wire_dto::vcs::VcsPluginState,
+};
 use heiko_ui_state::{
     route::Route,
     view::{Item, LandedCard, RepoLanding, RunView},
@@ -47,7 +51,6 @@ use serde_json::{Value, json};
 use super::{
     canonical_digest as digest,
     display_capped as display,
-    mirrors::vcs::VcsPluginState,
     plugin_helpers::{
         local_ui_bool,
         local_ui_remove,

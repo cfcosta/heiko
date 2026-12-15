@@ -18,6 +18,12 @@ use heiko_ui_client::agent_panel::{
     VersionState,
     View,
 };
+use heiko_ui_plugin::wire_dto::agents::{
+    AgentData,
+    PLUGIN,
+    StatusData,
+    VersionData,
+};
 use heiko_ui_state::{
     route::Route,
     view::Item,
@@ -28,15 +34,7 @@ use serde_json::json;
 use super::{
     canonical_digest as digest,
     display_capped as display,
-    mirrors::agents::{
-        AgentData,
-        PLUGIN,
-        StatusData,
-        VersionData,
-        project_agent_name,
-        read_overview,
-    },
-    plugin_helpers::emit_plugin_act,
+    plugin_helpers::{emit_plugin_act, project_agent_name, read_overview},
 };
 use crate::{ShellAction, state::RuneShellState};
 

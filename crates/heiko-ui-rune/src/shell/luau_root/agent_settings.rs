@@ -10,6 +10,7 @@ use heiko_ui_client::agent_settings::{
     Row,
     View,
 };
+use heiko_ui_plugin::wire_dto::agents::StoredSettings;
 use heiko_ui_state::{
     route::{PROJECT_PARAM, Route},
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
@@ -19,12 +20,11 @@ use serde_json::Value;
 use super::{
     canonical_digest as digest,
     display_capped as display,
-    mirrors::agents::StoredSettings,
     plugin_helpers::{catalog_plugin_data_raw, catalog_settings_in},
 };
 use crate::state::RuneShellState;
 
-pub(super) const PLUGIN: &str = super::mirrors::agents::PLUGIN;
+pub(super) const PLUGIN: &str = heiko_ui_plugin::wire_dto::agents::PLUGIN;
 const PAGE: &str = "settings";
 
 const DEFAULT_EFFORT: &str = "low";

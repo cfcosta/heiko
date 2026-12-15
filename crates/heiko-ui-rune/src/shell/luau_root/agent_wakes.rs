@@ -22,6 +22,14 @@ use heiko_ui_client::{
     },
     operation::OperationId,
 };
+use heiko_ui_plugin::wire_dto::agents::{
+    OverviewData,
+    PLUGIN,
+    ScheduledData,
+    TriggerData,
+    TriggerKindData,
+    WhenData,
+};
 use heiko_ui_state::{
     route::Route,
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
@@ -32,17 +40,13 @@ use serde_json::{Value, json};
 use super::{
     canonical_digest as digest,
     display_capped as display,
-    mirrors::agents::{
-        OverviewData,
-        PLUGIN,
-        ScheduledData,
-        TriggerData,
-        TriggerKindData,
-        WhenData,
+    plugin_helpers::{
+        local_ui_get,
+        local_ui_remove,
+        local_ui_set,
         project_agent_name as agent_of_project,
         read_overview,
     },
-    plugin_helpers::{local_ui_get, local_ui_remove, local_ui_set},
 };
 use crate::state::RuneShellState;
 

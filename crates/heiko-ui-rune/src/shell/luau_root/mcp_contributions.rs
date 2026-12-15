@@ -39,6 +39,7 @@ use heiko_ui_client::{
         sanitize_value,
     },
 };
+use heiko_ui_plugin::wire_dto::mcp::parse_mcp_tool_name;
 use heiko_ui_state::{
     client_workspace::SelectedRun,
     route::Route,
@@ -50,7 +51,6 @@ use serde_json::{Value, json};
 use super::{
     canonical_digest as digest,
     display_capped as display,
-    mirrors::mcp::parse_mcp_tool_name,
     plugin_helpers::emit_plugin_act,
 };
 use crate::RuneShellState;

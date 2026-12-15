@@ -30,7 +30,12 @@ use heiko_ui_client::codemode_card::{
     View,
     scoped_nested_key,
 };
-use heiko_ui_plugin::{CallData, CardMark, NestedMark};
+use heiko_ui_plugin::{
+    CallData,
+    CardMark,
+    NestedMark,
+    wire_dto::codemode::StoreWritesMirror,
+};
 use heiko_ui_state::{
     route::Route,
     view::{Item, RunView, ToolCard, ToolState},
@@ -40,7 +45,6 @@ use serde_json::Value;
 use super::{
     canonical_digest as digest,
     display_capped as display,
-    mirrors::codemode::StoreWritesMirror,
     plugin_helpers::{local_ui_bool, local_ui_set_raw},
 };
 use crate::state::RuneShellState;
