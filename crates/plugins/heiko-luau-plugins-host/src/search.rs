@@ -35,13 +35,111 @@ use tantivy::{
         STORED,
         STRING,
         Schema,
-        TEXT,
         TextFieldIndexing,
+        TextOptions,
         Value as TantivyValue,
     },
     snippet::SnippetGenerator,
-    tokenizer::TokenizerManager,
+    tokenizer::{
+        Language,
+        LowerCaser,
+        RemoveLongFilter,
+        Stemmer,
+        TextAnalyzer,
+        Token,
+        TokenStream,
+        Tokenizer,
+        TokenizerManager,
+    },
 };
+
+/// Custom code-aware + English-stemmed tokenizer name registered on every
+/// [`SearchIndex`]. Splits non-alphanumeric boundaries AND `camelCase` /
+/// `PascalCase` / `HTTPServer` identifier boundaries, lowercases, and stems.
+const CODE_TOKENIZER: &str = "heiko_code_en";
+
+#[derive(Clone, Default)]
+struct CodeTokenizer;
+
+struct CodeTokenStream {
+    tokens: Vec<Token>,
+    index: usize,
+}
+
+impl TokenStream for CodeTokenStream {
+    fn advance(&mut self) -> bool {
+        if self.index < self.tokens.len() {
+            self.index += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn token(&self) -> &Token {
+        &self.tokens[self.index - 1]
+    }
+
+    fn token_mut(&mut self) -> &mut Token {
+        &mut self.tokens[self.index - 1]
+    }
+}
+
+impl Tokenizer for CodeTokenizer {
+    type TokenStream<'a> = CodeTokenStream;
+
+    fn token_stream<'a>(&'a mut self, text: &'a str) -> Self::TokenStream<'a> {
+        let mut tokens = Vec::new();
+        let mut position = 0usize;
+        let chars: Vec<(usize, char)> = text.char_indices().collect();
+        let len = chars.len();
+        let mut i = 0usize;
+        while i < len {
+            while i < len && !chars[i].1.is_alphanumeric() {
+                i += 1;
+            }
+            if i >= len {
+                break;
+            }
+            let start_idx = i;
+            let start_byte = chars[start_idx].0;
+            i += 1;
+            while i < len && chars[i].1.is_alphanumeric() {
+                let prev = chars[i - 1].1;
+                let curr = chars[i].1;
+                let next = chars.get(i + 1).map(|(_, c)| *c);
+                // Split `camel|Case` (`lower -> Upper`) and `HTTP|Server`
+                // (`Upper -> Upper + lower`).
+                let camel_split = prev.is_lowercase() && curr.is_uppercase();
+                let acronym_split = prev.is_uppercase()
+                    && curr.is_uppercase()
+                    && next.is_some_and(char::is_lowercase);
+                if camel_split || acronym_split {
+                    break;
+                }
+                i += 1;
+            }
+            let end_byte = if i < len { chars[i].0 } else { text.len() };
+            tokens.push(Token {
+                offset_from: start_byte,
+                offset_to: end_byte,
+                position,
+                text: text[start_byte..end_byte].to_owned(),
+                position_length: 1,
+            });
+            position += 1;
+        }
+        CodeTokenStream { tokens, index: 0 }
+    }
+}
+
+fn code_text_analyzer() -> TextAnalyzer {
+    TextAnalyzer::builder(CodeTokenizer)
+        .filter(RemoveLongFilter::limit(100))
+        .filter(LowerCaser)
+        .filter(Stemmer::new(Language::English))
+        .build()
+}
 
 /// Maximum bytes in a document `id`.
 pub const MAX_ID_BYTES: usize = 4 * 1024;
@@ -96,6 +194,17 @@ impl SearchHit {
     }
 }
 
+impl Drop for SearchIndex {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.writer.lock()
+            && guard.dirty
+        {
+            let _ = guard.writer.commit();
+            guard.dirty = false;
+        }
+    }
+}
+
 /// Options for [`SearchIndex::query`].
 #[derive(Debug, Clone, Default)]
 pub struct QueryOpts<'a> {
@@ -127,13 +236,17 @@ fn build_schema() -> (Schema, SchemaFields) {
     let doc_key = builder.add_text_field("doc_key", STRING);
     let namespace = builder.add_text_field("namespace", STRING | STORED);
     let id = builder.add_text_field("id", STRING | STORED);
-    let body = builder.add_text_field("body", TEXT | STORED);
+    let text_indexing = TextFieldIndexing::default()
+        .set_tokenizer(CODE_TOKENIZER)
+        .set_index_option(IndexRecordOption::WithFreqsAndPositions);
+    let body = builder.add_text_field(
+        "body",
+        TextOptions::default()
+            .set_indexing_options(text_indexing.clone())
+            .set_stored(),
+    );
     let json_opts = JsonObjectOptions::default()
-        .set_indexing_options(
-            TextFieldIndexing::default()
-                .set_tokenizer("default")
-                .set_index_option(IndexRecordOption::WithFreqsAndPositions),
-        )
+        .set_indexing_options(text_indexing)
         .set_stored();
     let fields = builder.add_json_field("fields", json_opts);
     let filter_kv = builder.add_text_field("filter_kv", STRING);
@@ -200,6 +313,9 @@ impl SearchIndex {
     }
 
     fn from_index(index: Index, fields: SchemaFields) -> Result<Self, String> {
+        index
+            .tokenizers()
+            .register(CODE_TOKENIZER, code_text_analyzer());
         let writer = index
             .writer_with_num_threads(1, WRITER_HEAP_BYTES)
             .map_err(|error| format!("cannot create search writer: {error}"))?;
@@ -217,6 +333,17 @@ impl SearchIndex {
                 dirty: false,
             }),
         })
+    }
+
+    fn body_tokenizer_name(&self) -> String {
+        let schema = self.index.schema();
+        match schema.get_field_entry(self.schema.body).field_type() {
+            tantivy::schema::FieldType::Str(opts) => opts
+                .get_indexing_options()
+                .map(|idx| idx.tokenizer().to_owned())
+                .unwrap_or_else(|| "default".to_owned()),
+            _ => "default".to_owned(),
+        }
     }
 
     /// Upserts document `id` (scoped to `namespace`, default `""`) with
@@ -377,7 +504,9 @@ impl SearchIndex {
         // Flush buffered writes so queries always see prior upserts/deletes.
         self.commit()?;
 
-        let tokens = tokenize_query(self.index.tokenizers(), text);
+        let tokenizer_name = self.body_tokenizer_name();
+        let tokens =
+            tokenize_query(self.index.tokenizers(), &tokenizer_name, text);
         if tokens.is_empty() {
             return Ok(Vec::new());
         }
@@ -643,8 +772,12 @@ fn build_document(
     Ok(doc)
 }
 
-fn tokenize_query(manager: &TokenizerManager, text: &str) -> Vec<String> {
-    let Some(mut analyzer) = manager.get("default") else {
+fn tokenize_query(
+    manager: &TokenizerManager,
+    tokenizer_name: &str,
+    text: &str,
+) -> Vec<String> {
+    let Some(mut analyzer) = manager.get(tokenizer_name) else {
         return Vec::new();
     };
     let mut stream = analyzer.token_stream(text);
@@ -1294,6 +1427,49 @@ mod tests {
                     assert_eq!(got, expected);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn drop_commits_buffered_writes_to_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let idx = SearchIndex::open(dir.path()).unwrap();
+            idx.upsert(
+                "mem-1",
+                &json!({ "headline": "persisted on drop" }),
+                Some("log"),
+            )
+            .unwrap();
+            // Intentionally drop without calling query() or commit().
+        }
+        let reopened = SearchIndex::open(dir.path()).unwrap();
+        let hits = reopened
+            .query(
+                "persisted",
+                QueryOpts {
+                    namespace: Some("log"),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].id, "mem-1");
+    }
+
+    #[test]
+    fn code_tokenizer_splits_camelcase_and_stems_english() {
+        let idx = SearchIndex::in_memory().unwrap();
+        idx.upsert(
+            "d1",
+            &json!({ "headline": "RunWorkspace HTTPServer caching" }),
+            None,
+        )
+        .unwrap();
+        for q in ["workspace", "server", "http", "cached", "caches"] {
+            let hits = idx.query(q, QueryOpts::default()).unwrap();
+            assert_eq!(hits.len(), 1, "expected match for query `{q}`");
+            assert_eq!(hits[0].id, "d1");
         }
     }
 }

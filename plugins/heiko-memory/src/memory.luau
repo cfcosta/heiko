@@ -135,13 +135,16 @@ local function search_doc_fields(entry)
 	return fields
 end
 
-function Scope:index_entry(entry)
+function Scope:index_entry(entry, new_count)
 	if self.search == nil or type(entry) ~= "table" or type(entry.id) ~= "number" then
 		return
 	end
 	self.search.upsert(tostring(entry.id), search_doc_fields(entry))
-	if entry.id == 0 then
-		self.search.upsert(SEARCH_SENTINEL_ID, { _index = SEARCH_SENTINEL_VALUE })
+	if type(new_count) == "number" then
+		self.search.upsert(SEARCH_SENTINEL_ID, {
+			_index = SEARCH_SENTINEL_VALUE,
+			count = new_count,
+		})
 	end
 end
 
@@ -173,8 +176,9 @@ function Scope:all_entries()
 	return out
 end
 
--- Lazily backfills the Tantivy `log` index from SQLite when the store already
--- holds entries but the search namespace has not been initialized yet.
+-- Lazily backfills or heals the Tantivy `log` index from SQLite whenever the
+-- indexed entry count watermark does not match `meta.count` (e.g., first run,
+-- after `import_log`, or after a crash before commit).
 function Scope:ensure_search_index()
 	if self.search == nil then
 		return false
@@ -185,13 +189,17 @@ function Scope:ensure_search_index()
 	end
 	local probe = self.search.query(SEARCH_SENTINEL_VALUE, {
 		fields = { "_index" },
+		filter = { count = meta.count },
 		limit = 1,
 	})
 	if type(probe) == "table" and #probe > 0 then
 		return true
 	end
 	local docs = {
-		{ id = SEARCH_SENTINEL_ID, fields = { _index = SEARCH_SENTINEL_VALUE } },
+		{
+			id = SEARCH_SENTINEL_ID,
+			fields = { _index = SEARCH_SENTINEL_VALUE, count = meta.count },
+		},
 	}
 	for _, entry in ipairs(self:all_entries()) do
 		table.insert(docs, {
@@ -376,7 +384,7 @@ function Scope:note(draft, now_ms, date_str)
 	end
 
 	local written_entry = result_or_err.entry
-	self:index_entry(written_entry)
+	self:index_entry(written_entry, written_entry.id + 1)
 	if result_or_err.superseded_entry ~= nil then
 		self:index_entry(result_or_err.superseded_entry)
 	end
