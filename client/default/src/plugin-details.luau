@@ -75,11 +75,11 @@ local function render_scope_selector(
 		local btn = ui.style(
 			ui.button(
 				scope.label,
-				nav.plugin_chats({
-					kind = "select_scope",
+				({
+					kind = "plugin_chats_select_scope",
 					entry = entry,
 					project_id = scope.id,
-				}),
+				} :: any),
 				key
 			),
 			{
@@ -391,14 +391,18 @@ local function render(
 	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
-	local data: any = if window ~= nil and (window :: any).state ~= nil and (window :: any).state.plugin_details ~= nil
-		then (window :: any).state.plugin_details
+	local state: any = if window ~= nil then (window :: any).state else nil
+	local data: any = if state ~= nil and state.plugin_details ~= nil
+		then state.plugin_details
 		else view
+	local chats: heiko.PluginChats? = if state ~= nil and state.plugin_chats ~= nil
+		then state.plugin_chats
+		else window.plugin_chats
 	local compact = window.viewport.width < 720
 	if data.detail then
-		return render_detail(data.detail, window, compact, children, window.plugin_chats, nav)
+		return render_detail(data.detail, window, compact, children, chats, nav)
 	end
-	return render_overview(data, compact, window.plugin_chats, nav)
+	return render_overview(data, compact, chats, nav)
 end
 
 return table.freeze({ render = render })

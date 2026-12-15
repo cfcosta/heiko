@@ -2671,6 +2671,14 @@ impl RuneShellState {
                 };
                 let enabled = !currently_enabled;
                 let name = plugin_name;
+                self.update_workspace(|ws| {
+                    crate::plugins::set_luau_plugin_enabled_optimistic(
+                        &mut ws.synced.catalog,
+                        &name,
+                        enabled,
+                    );
+                    ((), Vec::new())
+                });
                 if heiko_ui_state::plugins::registry()
                     .get("heiko-luau-plugins")
                     .is_some()

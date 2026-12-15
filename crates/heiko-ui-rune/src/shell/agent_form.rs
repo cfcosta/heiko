@@ -303,7 +303,9 @@ impl Mounted {
             effect["kind"] == "create"
                 && effect["attempt"]["id"] == id.to_string()
                 && effect["attempt"]["instance"] == draft.instance
-                && effect["attempt"]["submitted_revision"] == draft.revision
+                && effect["attempt"]["submitted_revision"]
+                    .as_str()
+                    .is_some_and(|rev| rev == draft.revision.to_string())
         });
         if !pending {
             draft.model = previous;

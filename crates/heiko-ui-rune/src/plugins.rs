@@ -485,7 +485,12 @@ fn draw_fetched_subtree(
             let t = Theme::heiko();
             text(err).font(text_style(Type::CAPTION)).color(t.red)
         }
-        None => col(),
+        None => {
+            let t = Theme::heiko();
+            text("Drawing…")
+                .font(text_style(Type::CAPTION))
+                .color(t.muted)
+        }
     }
 }
 
@@ -1409,6 +1414,61 @@ pub(crate) fn luau_plugin_enabled(
         .into_iter()
         .find(|entry| entry.name == name)
         .map(|entry| entry.enabled)
+}
+
+/// Optimistically updates a Luau plugin's enabled state in `catalog` until the
+/// next authoritative `Catalog` arrives from the host.
+pub(crate) fn set_luau_plugin_enabled_optimistic(
+    catalog: &mut heiko_ui_state::catalog::Catalog,
+    name: &str,
+    enabled: bool,
+) {
+    if let Some(overview) = catalog.plugin_data.get("heiko-luau-plugins") {
+        let mut json = overview.json().clone();
+        if let Some(entries) =
+            json.get_mut("plugins").and_then(Value::as_array_mut)
+        {
+            for entry in entries {
+                if entry.get("name").and_then(Value::as_str) == Some(name) {
+                    let state = if enabled { "active" } else { "disabled" };
+                    if let Some(standing) =
+                        entry.get_mut("standing").and_then(Value::as_object_mut)
+                    {
+                        standing.insert(
+                            "state".into(),
+                            Value::String(state.into()),
+                        );
+                    } else if let Some(obj) = entry.as_object_mut() {
+                        obj.insert(
+                            "standing".into(),
+                            serde_json::json!({ "state": state }),
+                        );
+                    }
+                }
+            }
+            catalog.plugin_data.insert(
+                "heiko-luau-plugins".into(),
+                heiko_ui_plugin::PluginValue::from_json(json),
+            );
+        }
+    }
+    if let Some(host) = catalog
+        .plugins
+        .iter_mut()
+        .find(|p| p.name == "heiko-luau-plugins")
+        && let Some(entry) = host.entries.iter_mut().find(|e| e.name == name)
+    {
+        if enabled {
+            if entry.note.as_ref().is_some_and(|n| n.text == "disabled") {
+                entry.note = None;
+            }
+        } else {
+            entry.note = Some(heiko_ui_plugin::Note {
+                text: "disabled".into(),
+                tone: Default::default(),
+            });
+        }
+    }
 }
 
 /// Returns `true` when `name` is explicitly disabled in `catalog`.
