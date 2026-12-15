@@ -72,7 +72,7 @@ separately from the UI rollout.
 
 ## Try the documented examples first
 
-Use the [checklist provider](../../crates/heiko-demo/tests/fixtures/client-checklist/provider)
+Use the checklist provider (`heiko-demo/tests/fixtures/client-checklist/provider`, since removed)
 and the [authoring examples](luau-plugin-authoring.md). Copy each case into
 a fresh temporary folder. Set `HEIKO_PLUGINS_DIR` to the absolute path of
 the repository's `plugins` directory. Run `heiko-plugin types DIR --out OUT`
