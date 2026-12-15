@@ -21,10 +21,7 @@ use heiko_ui_client_luau::{
     contributions::Collection,
     root::Root,
 };
-use heiko_ui_state::{
-    client_release_selection::Identity,
-    pairing::ClientScope,
-};
+use heiko_ui_state::pairing::ClientScope;
 use rune::El;
 
 use super::{
@@ -275,25 +272,6 @@ impl RuneShellState {
         Ok(staged)
     }
 
-    pub(super) fn stage_release_root_with_children(
-        &self,
-        verified: &heiko_ui_client::bundle::Verified,
-        notice: &Notice,
-        children: &Children,
-        pages: Option<&ReleasePages>,
-        manages_children: bool,
-    ) -> Result<StagedRelease, String> {
-        let collection = load_release_collection(verified, notice)?;
-        self.stage_release_root_from_collection(
-            verified,
-            notice,
-            collection,
-            children,
-            pages,
-            manages_children,
-        )
-    }
-
     fn stage_release_root_from_collection(
         &self,
         verified: &heiko_ui_client::bundle::Verified,
@@ -357,11 +335,11 @@ impl RuneShellState {
         }
     }
 
-    fn release_children_owner(&self) -> Option<Identity> {
+    fn release_children_owner(&self) -> Option<Notice> {
         self.window_root
             .release_owner()
             .filter(|owner| owner.manages_children)
-            .and_then(|owner| Identity::from_notice(&owner.notice))
+            .map(|owner| owner.notice.clone())
     }
 
     fn unmount_packaged_default_children(&mut self) {

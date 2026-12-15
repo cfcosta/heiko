@@ -1,13 +1,11 @@
 //! Toolkit-free phone remote state machine ([`machine`]) and Tokio channel
 //! driver ([`driver`]).
 
-mod client_chunk;
 mod client_lookup;
 mod client_read;
 pub mod driver;
 pub mod machine;
 
-pub use client_chunk::Error as ReleaseChunkError;
 pub use client_read::{
     Input as ClientReadInput,
     Notice as ClientReadNotice,
@@ -566,120 +564,6 @@ mod tests {
             let retries = submit(&mut restarted, &first);
             assert!(wire(&retries).is_empty());
             assert_eq!(restarted.outbox().client_operations(&scope).count(), 2);
-        }
-
-        #[test]
-        fn client_release_chunks_only_leave_on_the_current_negotiated_connection()
-         {
-            use heiko_ui_client::{
-                ApiVersion,
-                release::{FORMAT, Notice, Release, chunks::ChunkRequest},
-            };
-
-            let credentials = default_credentials();
-            let scope = ClientScope::from(&credentials);
-            let (mut machine, _) =
-                boot_phone(Some(credentials), phone_outbox(9));
-            let package = PackageId::new("layout");
-            let digest = "f".repeat(64);
-            let generation = 1.try_into().unwrap();
-            let notice = Notice {
-                format: FORMAT,
-                host: scope.host.to_string(),
-                generation,
-                package: package.clone(),
-                publisher: "publisher".into(),
-                release: Release::Published {
-                    api: ApiVersion::V1,
-                    digest: digest.clone(),
-                    bytes: 100,
-                    grants: Vec::new(),
-                    services: Default::default(),
-                },
-            };
-            let range = ChunkRequest {
-                generation,
-                package,
-                digest,
-                offset: 16,
-                length: 40,
-            };
-            let request = |id, scope, request| MachineEvent::ReleaseChunk {
-                id,
-                scope,
-                notice: notice.clone(),
-                request,
-            };
-            let rejected = |step: MachineStep, id, error| {
-                assert!(step.commands.iter().all(|command| !matches!(
-                    command,
-                    DriverCommand::SendEphemeral { .. }
-                )));
-                assert!(step.commands.contains(
-                    &DriverCommand::AnswerReleaseChunk {
-                        id,
-                        result: Err(error),
-                    }
-                ));
-            };
-            rejected(
-                machine.handle(request(1, scope.clone(), range.clone())),
-                1,
-                ReleaseChunkError::Disconnected,
-            );
-            session(&mut machine, 7);
-            rejected(
-                machine.handle(request(
-                    2,
-                    ClientScope {
-                        pairing: "another".into(),
-                        ..scope.clone()
-                    },
-                    range.clone(),
-                )),
-                2,
-                ReleaseChunkError::Disconnected,
-            );
-            rejected(
-                machine.handle(request(
-                    3,
-                    scope.clone(),
-                    ChunkRequest {
-                        offset: 61,
-                        ..range.clone()
-                    },
-                )),
-                3,
-                ReleaseChunkError::Invalid,
-            );
-            let accepted = machine.handle(request(4, scope, range.clone()));
-            let [
-                DriverCommand::SendEphemeral {
-                    conn_id,
-                    up: Up::Client { id: None, body },
-                },
-            ] = accepted.commands.as_slice()
-            else {
-                panic!("expected one private range: {accepted:?}")
-            };
-            assert_eq!(*conn_id, 7);
-            let ClientRequest::ReleaseChunk {
-                correlation,
-                request: received,
-            } = body.decode().unwrap()
-            else {
-                panic!("range request")
-            };
-            assert_eq!(correlation >> 62, 1);
-            assert_eq!(received, range);
-            assert!(machine.outbox().is_empty());
-            let forgotten = machine.handle(MachineEvent::Forget);
-            assert!(forgotten.commands.contains(
-                &DriverCommand::AnswerReleaseChunk {
-                    id: 4,
-                    result: Err(ReleaseChunkError::Disconnected),
-                }
-            ));
         }
 
         mod subscriptions {
@@ -1586,34 +1470,11 @@ mod tests {
             })
         }
 
-        fn exact_release_peer(
-            step: &MachineStep,
-            connection: u64,
-            scope: &ClientScope,
-        ) -> bool {
-            let peers: Vec<_> = step
-                .outs
-                .iter()
-                .filter_map(|out| match out {
-                    RemoteOut::ClientReleaseConnection(peer) => Some(peer),
-                    _ => None,
-                })
-                .collect();
-            matches!(peers.as_slice(), [Some((actual, active))]
-                if *actual == connection && active == scope)
-        }
-
         fn recovered_receipt(
             step: &MachineStep,
             connection: u64,
-            scope: &ClientScope,
             pending: Option<(OperationId, &heiko_ui_client::operation::Status)>,
         ) -> Result<Option<(u64, u64)>, &'static str> {
-            if !exact_release_peer(step, connection, scope) {
-                return Err(
-                    "expected only the exact release peer notification",
-                );
-            }
             let traffic: Vec<_> = step
                 .commands
                 .iter()
@@ -1741,7 +1602,7 @@ mod tests {
                 machine.client_operation_state(id),
                 Some(State::AppliedAwaitingRefresh(_))
             ));
-            let mut connected = session(&mut machine, 10);
+            let connected = session(&mut machine, 10);
             let [(10, missed, operation, ref received)] =
                 consumptions(&connected)[..]
             else {
@@ -1749,26 +1610,16 @@ mod tests {
             };
             assert_eq!((operation, received), (id, &outcome));
             let receipt = Some((id, &outcome));
-            let (exact_correlation, token) = recovered_receipt(&connected, 10, &scope, receipt)
-                .expect("recovery only notifies the current peer and consumes the durable receipt")
-                .unwrap();
+            let (exact_correlation, token) =
+                recovered_receipt(&connected, 10, receipt)
+                    .expect("recovery only consumes the durable receipt")
+                    .unwrap();
             assert_eq!(exact_correlation, missed);
-            assert!(recovered_receipt(&connected, 9, &scope, receipt).is_err());
+            assert!(recovered_receipt(&connected, 9, receipt).is_err());
             let different_pairing = ClientScope {
                 pairing: "another-phone".into(),
                 ..scope.clone()
             };
-            assert!(
-                recovered_receipt(&connected, 10, &different_pairing, receipt)
-                    .is_err()
-            );
-            connected
-                .outs
-                .push(RemoteOut::ClientReleaseConnection(None));
-            assert!(
-                recovered_receipt(&connected, 10, &scope, receipt).is_err()
-            );
-            connected.outs.pop().unwrap();
             let conn_id = 10;
             let retry = machine
                 .handle(MachineEvent::ClientLookupReady { conn_id, token });
@@ -1809,11 +1660,11 @@ mod tests {
                 "a lost confirmation save is retried"
             );
             assert!(
-                recovered_receipt(&after_loss, 11, &scope, receipt)
+                recovered_receipt(&after_loss, 11, receipt)
                     .unwrap()
                     .is_some()
             );
-            assert!(recovered_receipt(&after_loss, 11, &scope, None).is_err());
+            assert!(recovered_receipt(&after_loss, 11, None).is_err());
             durable_confirmation.store(root.path()).unwrap();
             let stored = Outbox::load_existing(root.path()).unwrap();
             let [pending] =
@@ -1826,7 +1677,7 @@ mod tests {
             let mut machine = boot();
             let after_confirmation = session(&mut machine, 12);
             assert_eq!(
-                recovered_receipt(&after_confirmation, 12, &scope, None),
+                recovered_receipt(&after_confirmation, 12, None),
                 Ok(None)
             );
             assert!(
@@ -1838,15 +1689,6 @@ mod tests {
             let from = From::Session(machine.session_gen());
             let lost =
                 machine.handle(MachineEvent::SessionDisconnected { from });
-            let peers: Vec<_> = lost
-                .outs
-                .iter()
-                .filter_map(|out| match out {
-                    RemoteOut::ClientReleaseConnection(peer) => Some(peer),
-                    _ => None,
-                })
-                .collect();
-            assert_eq!(peers, [&None]);
             assert!(
                 lost.outs.iter().all(|out| !matches!(
                     out,
@@ -1871,7 +1713,6 @@ mod tests {
                 result: Ok(()),
             });
             let connected = session(&mut repaired, 13);
-            assert!(exact_release_peer(&connected, 13, &different_pairing));
             for (save, snapshot) in saves(&connected) {
                 snapshot.store(root.path()).unwrap();
                 repaired.handle(MachineEvent::OutboxSaved {

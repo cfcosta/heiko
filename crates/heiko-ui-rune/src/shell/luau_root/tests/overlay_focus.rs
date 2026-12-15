@@ -207,8 +207,6 @@ fn client_overlay_focus_tracks_its_anchor_and_dismisses_one_layer() {
 
 #[test]
 fn client_overlay_focus_expires_handles_on_opener_loss_and_native_permission() {
-    use heiko_ui_client::release::{FORMAT, Notice, Release};
-
     for width in [390.0, 1200.0] {
         let (mut runner, live, _) = fixture(width);
         click(&mut runner, "Open options");
@@ -223,44 +221,6 @@ fn client_overlay_focus_expires_handles_on_opener_loss_and_native_permission() {
                 || textbox(&runner, &field(&live)).focused
         );
         replay(&mut runner, &live, child);
-        assert_eq!(route(runner.state()), Route::inbox());
-
-        runner.resize(width, 900.);
-        click(&mut runner, "Open options");
-        click(&mut runner, "Review draft");
-        let old = handle(&live, "overlay-route");
-        runner.state_mut().client_consent.offer =
-            Some(crate::client_consent::Offer {
-                id: uuid::Uuid::from_u128(31),
-                notice: Notice {
-                    format: FORMAT,
-                    host: "paired-host".into(),
-                    generation: 1.try_into().unwrap(),
-                    package: PackageId::new("publisher-layout"),
-                    publisher: "owner".into(),
-                    release: Release::Published {
-                        digest: "1".repeat(64),
-                        bytes: 101,
-                        api: ApiVersion::V1,
-                        grants: Vec::new(),
-                        services: BTreeMap::new(),
-                    },
-                },
-            });
-        runner.invalidate();
-        runner.settle();
-        replay(&mut runner, &live, old);
-        assert!(find(&runner, "client-consent-once").is_some());
-        assert!(find(&runner, "client-overlay-review").is_none());
-        assert_eq!(route(runner.state()), Route::inbox());
-        key(&mut runner, Key::Escape);
-        assert!(find(&runner, "client-consent-once").is_some());
-
-        runner.state_mut().client_consent.offer = None;
-        runner.invalidate();
-        runner.settle();
-        replay(&mut runner, &live, old);
-        assert!(find(&runner, "client-overlay-options").is_none());
         assert_eq!(route(runner.state()), Route::inbox());
         assert!(runner.state_mut().take_workspace_events().is_empty());
     }

@@ -241,7 +241,6 @@ fn handle_slash_key_preview(
         || state.composer.is_composing()
         || state.overlay != crate::ShellOverlay::None
         || state.secret_entry_active()
-        || state.client_consent.offer.is_some()
         || state.effect_confirmations.is_active()
     {
         return false;
@@ -367,31 +366,6 @@ pub(crate) fn reconcile_account_slices(state: &mut RuneShellState) {
     if let Ok(live) = live.try_lock() {
         live.sync_account_trackers(state);
     }
-}
-
-#[cfg(test)]
-pub(super) fn capture_installed_root_press(
-    state: &RuneShellState,
-) -> (u64, impl Fn(&mut RuneShellState, Source) + use<>) {
-    let ActiveRoot::Installed {
-        client: Some(live),
-        installation,
-        ..
-    } = &state.window_root
-    else {
-        panic!("expected an installed client root")
-    };
-    let client = Arc::clone(live);
-    let captured = {
-        let client = client.lock().unwrap();
-        let rendered = client.rendered.as_ref().unwrap();
-        assert_eq!(rendered.frame.bindings.len(), 1);
-        let key = rendered.frame.bindings.values().next().unwrap();
-        client.registry.handle(rendered.mount, key).unwrap()
-    };
-    (*installation, move |state, source| {
-        client.lock().unwrap().activate(state, captured, source);
-    })
 }
 
 #[cfg(test)]
@@ -1081,9 +1055,7 @@ impl Input {
             plugin_directory::Index::capture(state, ws)
                 .map(|index| index.view(viewport_for(plugin_directory::KEY)))
         });
-        let plugin_directory_releases = plugin_directory.is_some()
-            && !compact
-            && state.desktop_layouts.is_some();
+        let plugin_directory_releases = false;
         let dedicated_plugin_route = mcp_summary.is_some()
             || state.agent_form_view(selected).is_some()
             || beads_page.is_some()
@@ -2534,20 +2506,7 @@ impl Live {
                                 "",
                                 frame.theme,
                             )),
-                            plugin_directory::RELEASES => {
-                                super::release_controls::panel(
-                                    state,
-                                    frame.theme,
-                                )
-                                .map(|panel| {
-                                    col()
-                                        .w_full()
-                                        .h_full()
-                                        .min_h(0.0)
-                                        .scroll(Default::default())
-                                        .child(panel)
-                                })
-                            }
+                            plugin_directory::RELEASES => None,
                             repository_rows::ADD => {
                                 Some(repository_add::repository_add_actions(
                                     state,
@@ -4142,7 +4101,6 @@ impl Live {
                 .window_root
                 .release_owner()
                 .is_none_or(|owner| owner.peer == state.client_scope)
-            && state.client_consent.offer.is_none()
             && !state.secret_entry_active()
             && self.input.as_ref().is_some_and(|input| {
                 state.with_workspace(|workspace| {

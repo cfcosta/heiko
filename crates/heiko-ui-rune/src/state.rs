@@ -662,31 +662,10 @@ pub(crate) struct PrInput {
     pub(crate) body: TextEdit,
 }
 
-#[cfg(test)]
-#[derive(Default)]
-pub(crate) struct LayoutCopyProbe(Arc<std::sync::atomic::AtomicUsize>);
-
-#[cfg(test)]
-impl LayoutCopyProbe {
-    pub(crate) fn count(&self) -> usize {
-        self.0.load(std::sync::atomic::Ordering::Relaxed)
-    }
-}
-
-#[cfg(test)]
-impl Clone for LayoutCopyProbe {
-    fn clone(&self) -> Self {
-        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Self(Arc::clone(&self.0))
-    }
-}
-
 /// Complete Rune shell state (Rune frontend state).
 #[derive(Clone)]
 pub struct RuneShellState {
     pub(crate) project_picker: crate::shell::project_picker::Picker,
-    #[cfg(test)]
-    pub(crate) layout_copy_probe: LayoutCopyProbe,
     pub(crate) window_root: crate::shell::root::ActiveRoot,
     pub(crate) client_editors: crate::shell::client_fields::LocalEditors,
     pub(crate) packaged_root_recovery: bool,
@@ -705,8 +684,6 @@ pub struct RuneShellState {
     pub(crate) release_project_pages:
         Option<crate::shell::client_page::ReleasePages>,
     pub(crate) public_children: crate::shell::client_children::Children,
-    pub(crate) desktop_layouts:
-        Option<crate::shell::desktop_layout::DesktopLayouts>,
     pub(crate) client_submissions: Vec<crate::shell::client_page::Submission>,
     /// Cached [`heiko_ui_plugin::tree::Node::Fetched`] subtrees keyed by
     /// `(plugin, key)`. `None` means a fetch is currently in flight.
@@ -771,8 +748,6 @@ pub struct RuneShellState {
         heiko_ui_state::client_operations::Notice,
     >,
     pub client_scope: Option<heiko_ui_state::pairing::ClientScope>,
-    pub(crate) desktop_releases: crate::shell::release_controls::Controls,
-    pub(crate) client_consent: crate::client_consent::Consent,
     pub(crate) setup_route: Option<heiko_ui_state::setup::SetupStep>,
     pub(crate) setup_revision: u64,
     pair_scope: Option<(
@@ -901,9 +876,6 @@ impl RuneShellState {
             client_pages: BTreeMap::new(),
             release_project_pages: None,
             public_children: Default::default(),
-            desktop_layouts: None,
-            #[cfg(test)]
-            layout_copy_probe: LayoutCopyProbe::default(),
             client_submissions: Vec::new(),
             fetched_trees: Arc::new(Mutex::new(HashMap::new())),
             pending_fetches: Arc::new(Mutex::new(Vec::new())),
@@ -937,8 +909,6 @@ impl RuneShellState {
             client_operations: BTreeMap::new(),
             project_picker: Default::default(),
             client_scope: None,
-            desktop_releases: Default::default(),
-            client_consent: Default::default(),
             setup_route: None,
             setup_revision: 0,
             pair_scope: None,
@@ -1562,7 +1532,6 @@ impl RuneShellState {
             ws.route(),
             ws.active_project_id().as_ref().map(|id| id.as_str()),
         );
-        self.client_consent.observe(ws.client_release());
         self.client_editors.reconcile(&ws.synced.crdt);
         if self.pending_open_fork.as_ref().is_some_and(
             |(source, project, _)| !matches_fork_scope(&ws, source, project),
@@ -1588,9 +1557,6 @@ impl RuneShellState {
             });
         }
         crate::bridge::project_workspace_into_shell(&ws, self);
-        if self.route != ShellRoute::Plugins {
-            self.close_release_review();
-        }
         self.setup_project_name
             .pull_from_workspace(ws.fields.project_name.text().to_owned());
         self.setup_repo_filter
@@ -1635,8 +1601,6 @@ impl RuneShellState {
             }
         }
         drop(ws);
-        self.revalidate_desktop_layouts();
-        self.refresh_local_project_pages();
         self.refresh_release_project_pages();
         self.sync_issue_form();
         self.sync_agent_form();

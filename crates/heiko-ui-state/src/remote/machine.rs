@@ -357,15 +357,6 @@ pub enum MachineEvent {
         scope: ClientScope,
         input: ReadInput,
     },
-    ReleaseChunk {
-        id: u64,
-        scope: ClientScope,
-        notice: heiko_ui_client::release::Notice,
-        request: heiko_ui_client::release::chunks::ChunkRequest,
-    },
-    CancelReleaseChunk {
-        id: u64,
-    },
     ClientReadExpired {
         conn_id: u64,
         token: u64,
@@ -502,7 +493,6 @@ pub enum RemoteOut {
         saved: SavedForm,
     },
     ClientScopeChanged(Option<ClientScope>),
-    ClientReleaseConnection(Option<(u64, ClientScope)>),
     ClientRead {
         scope: ClientScope,
         notice: ReadNotice,
@@ -568,13 +558,6 @@ pub enum DriverCommand {
         conn_id: u64,
         token: u64,
         delay: Duration,
-    },
-    AnswerReleaseChunk {
-        id: u64,
-        result: Result<
-            heiko_ui_client::release::chunks::ChunkReply,
-            super::ReleaseChunkError,
-        >,
     },
     WaitClientRead {
         conn_id: u64,
@@ -1604,8 +1587,6 @@ pub struct RemoteMachine {
     session: StateMachine<SessionFlow>,
     lookup: Lookups,
     reads: Reads,
-    release_chunks: super::client_chunk::Transfers,
-    release_connection: Option<(u64, ClientScope)>,
     operations: Operations,
     operations_scope: Option<ClientScope>,
 }
@@ -1648,8 +1629,6 @@ impl RemoteMachine {
             session: SessionFlow::default().state_machine(),
             lookup: Lookups::default(),
             reads: Reads::default(),
-            release_chunks: Default::default(),
-            release_connection: None,
             operations: Operations::default(),
             operations_scope: None,
         }
@@ -1687,13 +1666,6 @@ impl RemoteMachine {
         if let Some(mut replica) = replica_to_restore {
             let peer = credentials.as_ref().map(ClientScope::from);
             replica.client_graph.retain_peer(peer.as_ref());
-            if let Some(credentials) = &credentials {
-                replica
-                    .client_release
-                    .bind_host(&credentials.host_id.to_string());
-            } else {
-                replica.client_release = Default::default();
-            }
             step.outs.push(RemoteOut::RestoreReplica(Box::new(replica)));
         } else {
             step.outs.push(RemoteOut::RestoreClassA(Box::new(
@@ -1994,21 +1966,6 @@ impl RemoteMachine {
             MachineEvent::ClientRead { scope, input } => {
                 self.reads.input(&scope, input, &mut step);
             }
-            MachineEvent::ReleaseChunk {
-                id,
-                scope,
-                notice,
-                request,
-            } => {
-                let connection = self
-                    .active_connection()
-                    .filter(|_| self.operations_scope.as_ref() == Some(&scope));
-                self.release_chunks
-                    .start(id, connection, scope, notice, request, &mut step);
-            }
-            MachineEvent::CancelReleaseChunk { id } => {
-                self.release_chunks.cancel(id, &mut step)
-            }
             MachineEvent::ClientReadExpired { conn_id, token } => {
                 self.reads.expire(conn_id, token, &mut step);
             }
@@ -2021,15 +1978,6 @@ impl RemoteMachine {
                     return step;
                 }
                 match body.decode::<ClientReplyBody>() {
-                    Ok(ClientReplyBody::ReleaseChunk(reply)) => {
-                        self.release_chunks.receive(
-                            conn_id,
-                            self.operations_scope.as_ref(),
-                            correlation,
-                            Some(*reply),
-                            &mut step,
-                        );
-                    }
                     Ok(ClientReplyBody::Read(reply)) => {
                         if let Some(((package, pin), page)) = self.reads.answer(
                             conn_id,
@@ -2058,15 +2006,7 @@ impl RemoteMachine {
                             &mut step,
                         );
                     }
-                    Err(_) => {
-                        self.release_chunks.receive(
-                            conn_id,
-                            self.operations_scope.as_ref(),
-                            correlation,
-                            None,
-                            &mut step,
-                        );
-                    }
+                    Ok(ClientReplyBody::ReleaseChunk(_)) | Err(_) => {}
                 }
             }
             MachineEvent::ClientLookupReady { conn_id, token } => {
@@ -2168,17 +2108,6 @@ impl RemoteMachine {
         self.flush(&mut step);
         self.advance_client_lookups(&mut step);
         let connection = self.active_connection();
-        self.release_chunks.disconnect_unless(
-            connection,
-            self.operations_scope.as_ref(),
-            &mut step,
-        );
-        let release_peer = connection.zip(self.operations_scope.clone());
-        if self.release_connection != release_peer {
-            step.outs
-                .push(RemoteOut::ClientReleaseConnection(release_peer.clone()));
-            self.release_connection = release_peer;
-        }
         self.reads.connect(connection, &mut step);
         self.reads.flush(&mut step);
         step

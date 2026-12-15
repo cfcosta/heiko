@@ -53,8 +53,6 @@ use rune::{App, AppSpec, Tx, Waker};
 
 use crate::qr::{Frame, pairing_code};
 
-mod client_release;
-
 /// Standard phone viewport dimensions in logical pixels (`390×844`).
 pub const PHONE_VIEWPORT: (f32, f32) = (390.0, 844.0);
 const MIN_PHONE_SIZE: (f32, f32) = (320.0, 560.0);
@@ -76,7 +74,6 @@ struct PhoneBridge {
     last_alert: Option<(String, String)>,
     pending_ups: Vec<PhoneUp>,
     client_read: Option<(MountId, ClientReadSelection)>,
-    client_release: Option<client_release::Activation>,
     remote: Option<PhoneRemote>,
 }
 
@@ -90,7 +87,6 @@ impl PhoneBridge {
             last_alert: None,
             pending_ups: Vec::new(),
             client_read: None,
-            client_release: None,
             remote: None,
         }
     }
@@ -100,15 +96,6 @@ impl PhoneBridge {
         shell: &mut RuneShellState,
         platform: Platform,
     ) -> std::io::Result<()> {
-        let dir = platform.dir.clone();
-        let approvals =
-            heiko_ui_rune::client_consent::DiskStore::at(&platform.dir);
-        if let Err(error) = shell.configure_client_consent(Arc::new(approvals))
-        {
-            eprintln!(
-                "heiko-phone: could not read local client approvals: {error}"
-            );
-        }
         let RemoteChannels {
             events_tx,
             mut updates_rx,
@@ -141,14 +128,6 @@ impl PhoneBridge {
                 }
             });
 
-        if let Some(runtime) = handle.runtime_handle() {
-            self.client_release = Some(client_release::Activation::new(
-                &dir,
-                runtime,
-                Arc::clone(&waker_slot),
-                events_tx.clone(),
-            ));
-        }
         self.remote = Some(PhoneRemote {
             events_tx,
             updates_rx: std_rx,
@@ -214,10 +193,6 @@ impl PhoneBridge {
                 changed = true;
             }
         }
-        changed |= shell.poll_client_consent();
-        if let Some(activation) = &mut self.client_release {
-            changed |= activation.poll(shell);
-        }
         if self.forward_events(shell, send) {
             changed = true;
         }
@@ -229,12 +204,7 @@ impl PhoneBridge {
         shell: &mut RuneShellState,
         out: RemoteOut,
     ) -> bool {
-        let changed = self.reduce_remote_out(shell, out);
-        let activation_changed = self
-            .client_release
-            .as_mut()
-            .is_some_and(|activation| activation.observe(shell));
-        changed || activation_changed
+        self.reduce_remote_out(shell, out)
     }
 
     fn reduce_remote_out(
@@ -310,11 +280,6 @@ impl PhoneBridge {
             }
             RemoteOut::Alert { title, message } => {
                 self.last_alert = Some((title, message));
-            }
-            RemoteOut::ClientReleaseConnection(connection) => {
-                if let Some(activation) = &mut self.client_release {
-                    activation.set_connection(connection);
-                }
             }
             RemoteOut::ClientScopeChanged(scope) => {
                 if shell.client_scope != scope {
@@ -409,7 +374,6 @@ impl PhoneBridge {
     }
 
     fn stop(&mut self) {
-        self.client_release = None;
         if let Some(remote) = self.remote.take() {
             remote.handle.stop();
         }
@@ -690,8 +654,7 @@ fn phone_bridge_slot() -> &'static Mutex<Option<PhoneBridge>> {
     PHONE_BRIDGE.get_or_init(|| Mutex::new(None))
 }
 
-fn setup_phone_bridge(shell: &mut RuneShellState, waker: Waker) {
-    shell.set_client_consent_waker(waker.clone());
+fn setup_phone_bridge(_shell: &mut RuneShellState, waker: Waker) {
     if let Ok(slot) = phone_bridge_slot().lock()
         && let Some(bridge) = slot.as_ref()
     {
@@ -709,7 +672,7 @@ fn poll_phone_bridge(
     {
         bridge.poll(shell)
     } else {
-        shell.poll_client_consent()
+        false
     };
     for text in shell.take_clipboard() {
         tx.copy(text);
@@ -820,9 +783,6 @@ pub(self) fn with_phone_runner<T>(
 
 #[cfg(test)]
 mod client_phone_vm_tests;
-
-#[cfg(test)]
-mod client_release_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2590,6 +2550,3 @@ mod tests {
         bridge.stop();
     }
 }
-
-#[cfg(test)]
-mod client_scope_tests;

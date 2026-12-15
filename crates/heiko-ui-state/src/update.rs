@@ -553,10 +553,6 @@ impl Catalog {
     pub fn strip_for_phones(&mut self) {
         let kept = |plugin: &String, _: &mut _| !computer_only(plugin);
         self.plugin_data.retain(kept);
-        if self.client_release_for_phones().is_none() {
-            self.plugin_data
-                .remove(heiko_ui_client::release::CATALOG_KEY);
-        }
         self.plugin_settings.retain(kept);
         for settings in self.project_plugin_settings.values_mut() {
             settings.retain(kept);

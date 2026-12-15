@@ -16,7 +16,6 @@ use crate::{
 
 pub(crate) mod agent_form;
 pub(crate) mod client_children;
-mod client_consent;
 pub(crate) mod issue_form;
 pub use agent_form::{
     Connection as AgentFormConnection,
@@ -27,7 +26,6 @@ pub(crate) mod create_confirmation;
 pub use create_confirmation::{Decision as EffectDecision, EffectWindow};
 pub(crate) mod client_fields;
 pub mod client_page;
-pub(crate) mod desktop_layout;
 mod frame;
 pub(crate) mod luau_root;
 pub(crate) use luau_root::{
@@ -39,11 +37,9 @@ mod mcp_summary;
 pub mod navigation;
 pub mod packaged_root;
 mod phone_client;
-pub(crate) mod project_picker;
-pub(crate) mod release_controls;
-pub use release_controls::{PublishId, PublishRelease};
 #[cfg(test)]
 mod point_inventory_tests;
+pub(crate) mod project_picker;
 pub mod root;
 mod search;
 pub(crate) mod secret_entry;
@@ -122,29 +118,13 @@ fn recovery_shell(s: &RuneShellState, frame: ContentFrame<'_>) -> El {
             );
     }
 
-    let mut actions = row().w_full().min_w(0.0).gap(sp(2.0)).flex_wrap().child(
+    let actions = row().w_full().min_w(0.0).gap(sp(2.0)).flex_wrap().child(
         pieces::btn("Reload client", BtnKind::Primary, btn_size, t)
             .key("recovery-retry-client")
             .on_press(|state: &mut RuneShellState| {
                 let _ = packaged_root::activate(state);
             }),
     );
-
-    if s.has_desktop_layout_override() {
-        actions = actions.child(
-            pieces::btn(
-                "Reset client override",
-                BtnKind::Secondary,
-                btn_size,
-                t,
-            )
-            .key("recovery-reset-override")
-            .on_press(|state: &mut RuneShellState| {
-                state.reset_desktop_layout_override();
-                let _ = packaged_root::activate(state);
-            }),
-        );
-    }
 
     col()
         .key("recovery-shell")
@@ -167,7 +147,7 @@ pub fn handle_key(s: &mut RuneShellState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return false;
     }
-    if s.client_consent.offer.is_some() || s.effect_confirmations.is_active() {
+    if s.effect_confirmations.is_active() {
         return false;
     }
     shortcuts::activate_client(s, ev, tx) || shortcuts::handle(s, ev)
@@ -179,7 +159,7 @@ pub(crate) fn phone_back(s: &mut RuneShellState) -> bool {
     {
         return false;
     }
-    if s.client_consent.offer.is_some() || s.effect_confirmations.is_active() {
+    if s.effect_confirmations.is_active() {
         return true;
     }
     if s.secret_entry_active() {

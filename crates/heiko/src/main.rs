@@ -303,31 +303,6 @@ struct InstalledReadChanges {
 }
 
 /// Live host connection owned by the desktop Rune process.
-enum ReleaseUpdate {
-    Builds(u64, Vec<heiko_ui_plugin::client_services::ReleaseBuild>),
-    Preview(Option<heiko_ui_plugin::client_services::PreviewedRelease>),
-    Published(
-        heiko_ui_rune::shell::PublishId,
-        Result<
-            heiko_ui_client::release::Notice,
-            heiko_ui_plugin::client_services::Error,
-        >,
-    ),
-}
-
-fn send_release_update(
-    sender: &std_mpsc::Sender<ReleaseUpdate>,
-    waker: &Mutex<Option<Waker>>,
-    update: ReleaseUpdate,
-) {
-    if sender.send(update).is_ok()
-        && let Ok(slot) = waker.lock()
-        && let Some(wake) = slot.as_ref()
-    {
-        wake();
-    }
-}
-
 struct LiveBridge {
     host: Arc<Host>,
     events_tx: HostEventsTx,
@@ -346,9 +321,6 @@ struct LiveBridge {
     installed_reads_rx: std_mpsc::Receiver<InstalledReadReply>,
     client_reports_tx: std_mpsc::Sender<(CommandKey, CommandReport)>,
     client_reports_rx: std_mpsc::Receiver<(CommandKey, CommandReport)>,
-    release_build_generation: u64,
-    releases_tx: std_mpsc::Sender<ReleaseUpdate>,
-    releases_rx: std_mpsc::Receiver<ReleaseUpdate>,
     _instance_lock: Option<std::fs::File>,
 }
 
@@ -396,30 +368,6 @@ impl LiveBridge {
 
         let (installed_reads_tx, installed_reads_rx) = std_mpsc::channel();
         let (client_reports_tx, client_reports_rx) = std_mpsc::channel();
-        let (releases_tx, releases_rx) = std_mpsc::channel();
-        let preview_tx = releases_tx.clone();
-        let preview_wake = Arc::clone(&waker_slot);
-        let preview_stop = closed.clone();
-        host.spawn(async move |_| {
-            use heiko_ui_plugin::client_services::PreviewedRelease;
-            let data = heiko_luau_plugins_host::packages::data_dir();
-            let mut last = None;
-            let mut clock = tokio::time::interval(std::time::Duration::from_secs(1));
-            loop {
-                tokio::select! {
-                    () = preview_stop.cancelled() => break,
-                    _ = clock.tick() => {
-                        let path = data.clone();
-                        let preview = tokio::task::spawn_blocking(move || PreviewedRelease::load(&path))
-                            .await.ok().and_then(Result::ok).flatten();
-                        if preview != last {
-                            last = preview.clone();
-                            send_release_update(&preview_tx, &preview_wake, ReleaseUpdate::Preview(preview));
-                        }
-                    }
-                }
-            }
-        });
         Self {
             host,
             events_tx,
@@ -436,9 +384,6 @@ impl LiveBridge {
             installed_reads_rx,
             client_reports_tx,
             client_reports_rx,
-            release_build_generation: 0,
-            releases_tx,
-            releases_rx,
             _instance_lock: instance_lock,
         }
     }
@@ -467,28 +412,6 @@ impl LiveBridge {
                 matches!(&out, HostOut::Update(HostUpdate::Catalog(_)));
             changed |= apply_host_out(state, &self.publisher, out);
         }
-        if catalog_changed {
-            self.release_build_generation =
-                self.release_build_generation.wrapping_add(1);
-            let generation = self.release_build_generation;
-            let sender = self.releases_tx.clone();
-            let wake = Arc::clone(&self.waker_slot);
-            self.host.spawn(move |host| async move {
-                let builds = tokio::task::spawn_blocking(move || {
-                    host.approved_client_release_builds()
-                })
-                .await
-                .unwrap_or_default();
-                send_release_update(
-                    &sender,
-                    &wake,
-                    ReleaseUpdate::Builds(generation, builds),
-                );
-            });
-            changed |= state.update_installed_presentations(
-                self.host.installed_client_presentations(),
-            );
-        }
         let issue_connection = if state.uses_bundled_issue_form() {
             self.events_tx.bundled_issue_edit()
         } else if let heiko_ui_rune::shell::root::Choice::Installed(id) =
@@ -504,7 +427,6 @@ impl LiveBridge {
         });
         changed |= state.connect_issue_form(issue_connection);
         changed |= self.poll_installed_reads(state, catalog_changed);
-        changed |= self.poll_client_releases(state);
         changed |= self.poll_client_submissions(state);
         changed |= self.agent_forms.poll(
             state,
@@ -514,48 +436,6 @@ impl LiveBridge {
         );
         changed |=
             forward_desktop_events(state, |event| self.events_tx.send(event));
-        changed
-    }
-
-    fn poll_client_releases(&self, state: &mut RuneShellState) -> bool {
-        let mut changed = false;
-        if let Some(request) = state.take_release_publication() {
-            if self.closed.is_cancelled() {
-                changed |= state.resolve_release_publication(
-                    request.id,
-                    Err(heiko_ui_plugin::client_services::Error::Unavailable),
-                );
-            } else {
-                let sender = self.releases_tx.clone();
-                let wake = Arc::clone(&self.waker_slot);
-                self.host.spawn(move |host| async move {
-                    let result = host
-                        .publish_installed_client_release(request.build)
-                        .await;
-                    send_release_update(
-                        &sender,
-                        &wake,
-                        ReleaseUpdate::Published(request.id, result),
-                    );
-                });
-            }
-        }
-        while let Ok(update) = self.releases_rx.try_recv() {
-            changed |= match update {
-                ReleaseUpdate::Builds(generation, builds)
-                    if generation == self.release_build_generation =>
-                {
-                    state.update_release_builds(builds)
-                }
-                ReleaseUpdate::Builds(..) => false,
-                ReleaseUpdate::Preview(preview) => {
-                    state.update_last_release_preview(preview)
-                }
-                ReleaseUpdate::Published(id, result) => {
-                    state.resolve_release_publication(id, result)
-                }
-            };
-        }
         changed
     }
 
@@ -993,8 +873,7 @@ fn install_demo_driver(driver: DemoDriver) {
     }
 }
 
-fn setup_live_bridge(state: &mut RuneShellState, waker: Waker) {
-    state.set_client_consent_waker(waker.clone());
+fn setup_live_bridge(_state: &mut RuneShellState, waker: Waker) {
     if let Ok(slot) = live_bridge_slot().lock()
         && let Some(bridge) = slot.as_ref()
     {
@@ -1007,8 +886,7 @@ fn poll_live_bridge(
     _now: f64,
     tx: &mut Tx,
 ) -> bool {
-    let mut changed = state.poll_client_consent();
-    changed |= state.poll_secret_entry(tx);
+    let mut changed = state.poll_secret_entry(tx);
     if let Ok(mut slot) = live_bridge_slot().lock()
         && let Some(bridge) = slot.as_mut()
         && bridge.poll(state)
@@ -2130,39 +2008,13 @@ fn main() {
             Ok((host, events)) => {
                 let catalog = host.catalog_now();
                 let signed_in = host.signed_in();
-                let installed = host.installed_client_presentations();
-                let host_id = host.replica_id();
                 let (host, channels) = host.drive(events);
                 install_live_bridge(LiveBridge::start(
                     host,
                     channels,
                     instance_lock,
                 ));
-                let mut state =
-                    build_live_state(&args, Some(catalog), signed_in);
-                state.update_workspace(|ws| {
-                    ws.bind_client_release_host(Some(host_id));
-                    ws.observe_client_release();
-                    ((), Vec::new())
-                });
-                let approvals =
-                    heiko_ui_rune::client_consent::DiskStore::at(&data_dir);
-                if let Err(error) =
-                    state.configure_client_consent(Arc::new(approvals))
-                {
-                    eprintln!(
-                        "heiko: could not read local client approvals: {error}"
-                    );
-                }
-                if let Err(error) = state
-                    .configure_desktop_layouts(&data_dir, host_id.to_string())
-                {
-                    eprintln!(
-                        "heiko: could not read installed desktop layouts: {error}"
-                    );
-                }
-                state.update_installed_presentations(installed);
-                state
+                build_live_state(&args, Some(catalog), signed_in)
             }
             Err(error) => {
                 eprintln!("heiko-rune: cannot start agents: {error:#}");

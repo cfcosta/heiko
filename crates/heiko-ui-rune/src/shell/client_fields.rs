@@ -96,9 +96,6 @@ impl RuneShellState {
         else {
             return None;
         };
-        if self.client_consent.offer.is_some() {
-            return None;
-        }
         let project =
             self.with_workspace(|workspace| workspace.active_project_id())?;
         Some(owner(id, *installation, Some(project.0)))

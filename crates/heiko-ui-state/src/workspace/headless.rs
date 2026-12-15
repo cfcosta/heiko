@@ -22,7 +22,6 @@ use heiko_crdt::{
     merkle::{NibblePrefix, NodeSummary, RootDigest},
     sync::{Domain, MerkleChunk, VerifiedReconciler},
 };
-use heiko_ui_client::release::{Notice, NoticeHistory};
 use heiko_ui_plugin::{
     ProjectId,
     UiEvent,
@@ -583,8 +582,6 @@ struct NavigationEntry {
 
 /// The workspace's state without a toolkit (see the module's docs).
 pub struct HeadlessWorkspace {
-    client_release: NoticeHistory,
-    client_release_host: Option<ReplicaId>,
     client_graph: crate::client_graph_replica::Replica,
     pub(super) client_peer: Option<heiko_remote::outbox::ClientScope>,
     /// What every interface of one heiko shows alike.
@@ -679,8 +676,6 @@ impl HeadlessWorkspace {
     /// Class A edits carry `replica`.
     pub fn new(replica: ReplicaId) -> Self {
         let mut workspace = Self {
-            client_release: NoticeHistory::default(),
-            client_release_host: None,
             client_graph: crate::client_graph_replica::Replica::default(),
             client_peer: None,
             synced: crate::client_navigation::WorkspaceReplica::default(),
@@ -811,7 +806,6 @@ impl HeadlessWorkspace {
             self.synced.clone(),
             self.views.clone(),
         );
-        replica.client_release = self.client_release.clone();
         replica.client_graph = self.client_graph.clone();
         replica
     }
@@ -907,29 +901,6 @@ impl HeadlessWorkspace {
         }
     }
 
-    pub fn client_release(&self) -> Option<&Notice> {
-        self.client_release.latest()
-    }
-
-    pub fn client_release_history(&self) -> &NoticeHistory {
-        &self.client_release
-    }
-
-    pub fn bind_client_release_host(&mut self, host: Option<ReplicaId>) {
-        self.client_release_host = host;
-        if let Some(host) = host {
-            self.client_release.bind_host(&host.to_string());
-        } else {
-            self.client_release = NoticeHistory::default();
-        }
-    }
-
-    pub fn observe_client_release(&mut self) {
-        if let Ok(notice) = self.synced.catalog.client_release() {
-            let _ = self.client_release.observe(notice);
-        }
-    }
-
     /// Restores a persisted offline phone replica (`replica.cbor`), replacing
     /// the workspace's HLC clock, synced state, and cached plugin views, then
     /// re-projecting projects and the collaborative composer draft.
@@ -942,7 +913,6 @@ impl HeadlessWorkspace {
             hlc,
             synced,
             views,
-            mut client_release,
             mut client_graph,
             ..
         } = replica;
@@ -951,11 +921,6 @@ impl HeadlessWorkspace {
             client_graph.retain_peer(Some(peer));
         }
         self.client_graph = client_graph;
-        client_release.validate();
-        if let Some(host) = self.client_release_host {
-            client_release.bind_host(&host.to_string());
-        }
-        self.client_release = client_release;
         self.hlc = hlc;
         self.synced = crate::client_navigation::WorkspaceReplica::default();
         self.flows = RunFlows::default();
@@ -994,8 +959,6 @@ impl HeadlessWorkspace {
     /// state and cached plugin views, composer draft, and causal HLC clock)
     /// when forgetting or switching paired computers.
     pub fn reset_replica(&mut self) {
-        self.client_release = NoticeHistory::default();
-        self.bind_client_release_host(self.client_release_host);
         self.client_graph = Default::default();
         self.synced = crate::client_navigation::WorkspaceReplica::default();
         self.flows = RunFlows::default();
@@ -1406,7 +1369,6 @@ impl HeadlessWorkspace {
             }
             HostUpdate::Setup(setup) => self.setup.update(setup.clone()),
             HostUpdate::Catalog(_) => {
-                self.observe_client_release();
                 self.observe_shared_client_graph();
                 // The query box starts from the store's sample, until
                 // typed in.
@@ -1426,7 +1388,6 @@ impl HeadlessWorkspace {
             }
             HostUpdate::Snapshot(_) => {
                 self.inbox_history_loaded = true;
-                self.observe_client_release();
                 self.observe_shared_client_graph();
                 self.restore_projects();
                 for (project, snapshot) in &self.synced.project_workspaces {

@@ -4,7 +4,6 @@
 //! host fills it from its agents and plugin crates; `heiko_demo` has
 //! an example.
 
-use heiko_ui_client::release::{CATALOG_KEY, Notice, Release};
 use heiko_ui_plugin::{PluginValue, ProjectId, RepoId};
 use serde::{Deserialize, Serialize};
 
@@ -79,46 +78,6 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    /// Installs the host's notice after ordinary plugin projection.
-    pub fn set_client_release(&mut self, host: &str, notice: Option<Notice>) {
-        self.plugin_data.remove(CATALOG_KEY);
-        if let Some(notice) = notice
-            && notice.validate(host).is_ok()
-            && let Ok(encoded) = serde_json::to_string(&notice)
-        {
-            self.plugin_data
-                .insert(CATALOG_KEY.into(), PluginValue::typed(encoded));
-        }
-    }
-
-    pub(crate) fn client_release(&self) -> Result<Option<Notice>, String> {
-        self.plugin_data
-            .get(CATALOG_KEY)
-            .map(|value| {
-                let encoded = value
-                    .json()
-                    .as_str()
-                    .ok_or("invalid client release value")?;
-                Notice::decode(encoded)
-            })
-            .transpose()
-    }
-
-    /// A validated release visible to paired phones.
-    pub fn client_release_for_phones(&self) -> Option<Notice> {
-        use crate::update::computer_only;
-
-        let notice = self.client_release().ok()??;
-        if notice.validate(&notice.host).is_err()
-            || computer_only(notice.package.as_str())
-            || matches!(&notice.release, Release::Published { services, .. }
-                if services.values().any(|pin| computer_only(pin.provider.as_str())))
-        {
-            return None;
-        }
-        Some(notice)
-    }
-
     /// Adds only the host's explicitly shared projections. Project plugin
     /// contributions cannot install values under this reserved key.
     pub fn set_shared_client_graphs(

@@ -180,21 +180,6 @@ impl Mounted {
         )
     }
 
-    pub(super) fn new_installed(
-        source: ListPage,
-        origin: Origin,
-        project: String,
-        window: u64,
-    ) -> Result<Arc<Self>, String> {
-        Self::with_authority(
-            source,
-            origin,
-            project,
-            window,
-            CommandAuthority::Installed,
-        )
-    }
-
     fn with_authority(
         source: ListPage,
         origin: Origin,
@@ -1259,31 +1244,16 @@ type MountedPages = BTreeMap<(PackageId, ContributionId), Arc<Mounted>>;
 #[derive(Clone)]
 enum ReleasePageOwner {
     Paired(ClientScope),
-    Desktop(Arc<heiko_ui_client::release::Notice>),
 }
 
 impl ReleasePageOwner {
     fn is_desktop(&self) -> bool {
-        matches!(self, Self::Desktop(_))
+        false
     }
 
     fn accepts(&self, state: &RuneShellState) -> bool {
-        use crate::client_consent::Approval;
         match self {
             Self::Paired(scope) => state.client_scope.as_ref() == Some(scope),
-            Self::Desktop(notice) => {
-                state.client_scope.is_none()
-                    && state.window_root.release_owner().is_some_and(|active| {
-                        active.peer.is_none() && active.notice == **notice
-                    })
-                    && state.with_workspace(|workspace| {
-                        workspace.client_release_history().permits(notice)
-                    })
-                    && matches!(
-                        state.client_release_approval_for(notice),
-                        Approval::AllowedOnce | Approval::AllowedFollow
-                    )
-            }
         }
     }
 
@@ -1291,9 +1261,6 @@ impl ReleasePageOwner {
         let (host, principal) = match self {
             Self::Paired(scope) => {
                 (scope.host.to_string(), scope.pairing.clone())
-            }
-            Self::Desktop(notice) => {
-                (notice.host.clone(), notice.publisher.clone())
             }
         };
         Origin {
@@ -1319,18 +1286,6 @@ impl ReleasePages {
         sources: Vec<ListPage>,
     ) -> Result<Self, String> {
         Self::prepare(state, ReleasePageOwner::Paired(scope), sources)
-    }
-
-    pub(super) fn desktop(
-        state: &RuneShellState,
-        notice: &heiko_ui_client::release::Notice,
-        sources: Vec<ListPage>,
-    ) -> Result<Self, String> {
-        Self::prepare(
-            state,
-            ReleasePageOwner::Desktop(Arc::new(notice.clone())),
-            sources,
-        )
     }
 
     fn prepare(
@@ -1461,10 +1416,6 @@ impl RuneShellState {
 
     pub(crate) fn refresh_release_project_pages(&mut self) {
         self.reconcile_release_project_pages(false);
-    }
-
-    pub(super) fn refresh_desktop_release_project_pages(&mut self) {
-        self.reconcile_release_project_pages(true);
     }
 
     fn reconcile_release_project_pages(&mut self, local_changed: bool) {

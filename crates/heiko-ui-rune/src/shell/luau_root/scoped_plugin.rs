@@ -167,7 +167,6 @@ fn permitted(
 ) -> bool {
     token.strong_count() > 0
         && matches!(&state.window_root, ActiveRoot::Installed { installation: active, .. } if *active == installation)
-        && state.client_consent.offer.is_none()
         && !state.secret_entry_active()
         && !super::super::shortcuts::has_overlay(state)
         && !state.effect_confirmations.is_active()

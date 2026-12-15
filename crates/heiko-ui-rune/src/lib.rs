@@ -1,7 +1,6 @@
 //! heiko's cross-platform Rune interface.
 
 pub mod bridge;
-pub mod client_consent;
 mod composer;
 mod format;
 mod inbox_controls;

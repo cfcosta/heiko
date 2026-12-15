@@ -1293,17 +1293,11 @@ impl Host {
         };
         let host = self.replica_id().to_string();
         let services = self.provided(Services::default());
-        let (notice, shared_graphs) =
+        let shared_graphs =
             match heiko_ui_plugin::client_services::port(&services) {
-                Ok(port) => tokio::join!(
-                    async {
-                        port.release_notice(host.clone()).await.ok().flatten()
-                    },
-                    port.shared_graphs(host.clone()),
-                ),
-                Err(_) => (None, Vec::new()),
+                Ok(port) => port.shared_graphs(host.clone()).await,
+                Err(_) => Vec::new(),
             };
-        catalog.set_client_release(&host, notice);
         catalog.set_shared_client_graphs(&host, shared_graphs);
         catalog
     }

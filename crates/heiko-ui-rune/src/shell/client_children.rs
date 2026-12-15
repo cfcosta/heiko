@@ -13,7 +13,7 @@ use heiko_ui_client::{
 };
 use heiko_ui_client_luau::{
     Cancellation,
-    bundle::{Approval, load_contributions},
+    bundle::Approval,
     composer::{Base, FieldProps, Mode, Wrapper},
     contributions::Collection,
     list_page::ListPage,
@@ -21,7 +21,6 @@ use heiko_ui_client_luau::{
 };
 use heiko_ui_data::theme::Palette;
 use heiko_ui_state::{
-    client_release_selection::Identity,
     pairing::ClientScope,
     route::Route,
     workspace::headless::HeadlessWorkspace,
@@ -240,7 +239,8 @@ impl Package {
     ) -> Result<Self, String> {
         let pages = if notice.as_deref().is_some_and(|notice| {
             peer.is_some()
-                || notice.publisher != super::desktop_layout::LOCAL_PUBLISHER
+                || notice.publisher
+                    != heiko_ui_plugin::client_services::INSTALLED_PRINCIPAL
         }) {
             project_pages(&collection)?
         } else {
@@ -327,6 +327,7 @@ fn release_approval(notice: &Notice) -> Result<Approval<'_>, String> {
 }
 
 impl Children {
+    #[cfg(test)]
     pub(super) fn mount_release(
         &mut self,
         verified: &Verified,
@@ -375,6 +376,7 @@ impl Children {
         self.mount_child_collection(verified, approval, None, peer, collection)
     }
 
+    #[cfg(test)]
     fn mount_child_package(
         &mut self,
         verified: &Verified,
@@ -383,8 +385,12 @@ impl Children {
         peer: Option<&ClientScope>,
     ) -> Result<(), String> {
         self.mount_child_with(verified, approval, notice, peer, || {
-            load_contributions(verified, approval, &Cancellation::default())
-                .map_err(|error| error.safe_summary())
+            heiko_ui_client_luau::bundle::load_contributions(
+                verified,
+                approval,
+                &Cancellation::default(),
+            )
+            .map_err(|error| error.safe_summary())
         })
     }
 
@@ -448,29 +454,6 @@ impl Children {
         Ok(())
     }
 
-    pub(super) fn release_pages(
-        &self,
-        verified: &Verified,
-        notice: &Notice,
-        peer: Option<&ClientScope>,
-    ) -> Result<Vec<ListPage>, String> {
-        if let Some(package) = self.packages.iter().find(|package| {
-            package.notice.as_deref() == Some(notice)
-                && package.peer.as_ref() == peer
-        }) {
-            return Ok(package.pages.clone());
-        }
-        // A separate owner may supply the selected composer for equal archive
-        // bytes. Prepare the root's page recipes under its own approval.
-        let collection = load_contributions(
-            verified,
-            &release_approval(notice)?,
-            &Cancellation::default(),
-        )
-        .map_err(|error| error.safe_summary())?;
-        project_pages(&collection)
-    }
-
     pub(super) fn release_pages_from_collection(
         &self,
         notice: &Notice,
@@ -486,15 +469,9 @@ impl Children {
         project_pages(collection)
     }
 
-    pub(super) fn unmount_release(&mut self, identity: &Identity) {
-        self.packages.retain(|installed| {
-            installed
-                .notice
-                .as_deref()
-                .and_then(Identity::from_notice)
-                .as_ref()
-                != Some(identity)
-        });
+    pub(super) fn unmount_release(&mut self, notice: &Notice) {
+        self.packages
+            .retain(|installed| installed.notice.as_deref() != Some(notice));
     }
 
     pub(super) fn unmount_package(&mut self, package: &PackageId) {
@@ -502,6 +479,7 @@ impl Children {
     }
 
     /// Selects the exact composer override for this window.
+    #[cfg(test)]
     pub(super) fn set_composer_override(
         &mut self,
         choice: Option<ClientContribution>,
@@ -623,82 +601,6 @@ impl Children {
         }
         slots
     }
-
-    #[cfg(test)]
-    pub(super) fn preparation_count(&self) -> usize {
-        self.preparations.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    pub(super) fn stage_composer_override(
-        &mut self,
-        state: &RuneShellState,
-        archive: &Verified,
-        notice: &Notice,
-    ) -> Result<(), String> {
-        let mut composers = self
-            .packages
-            .iter()
-            .filter(|entry| {
-                entry.id == notice.package && entry.available(state)
-            })
-            .flat_map(|entry| &entry.entries)
-            .filter_map(|entry| match &entry.view {
-                View::Composer(wrapper) => Some((entry.mount, wrapper)),
-                _ => None,
-            });
-        let (Some((mount, wrapper)), None) =
-            (composers.next(), composers.next())
-        else {
-            return Err(format!(
-                "{} must declare one selectable composer",
-                notice.package.as_str()
-            ));
-        };
-        let identity = wrapper.identity().clone();
-        let mounted = state
-            .public_children
-            .packages
-            .iter()
-            .flat_map(|package| &package.entries)
-            .any(|entry| entry.mount == mount);
-        if mounted
-            && self
-                .composer_override
-                .as_ref()
-                .is_some_and(|(previous, _)| previous == &identity)
-        {
-            return Ok(());
-        }
-        let isolated = if mounted {
-            #[cfg(test)]
-            self.preparations
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            // A failed choice must leave already mounted Lua state untouched.
-            let collection =
-                super::root::load_release_collection(archive, notice)?;
-            Some(
-                Wrapper::from_collection(
-                    collection,
-                    Some(identity.contribution.as_str()),
-                )
-                .map_err(|error| error.safe_summary())?,
-            )
-        } else {
-            None
-        };
-        state.draw_composer_wrapper(
-            ComposerWrap {
-                wrapper: isolated.as_ref().unwrap_or(wrapper),
-                mount,
-                window: 0,
-                layout: state.layout,
-                mode: Mode::Run,
-                width: state.screen_width(),
-            },
-            || Some(el()),
-        )?;
-        self.set_composer_override(Some(identity))
-    }
 }
 
 struct ComposerWrap<'a> {
@@ -732,6 +634,7 @@ impl RuneShellState {
     }
 
     /// Selects the exact composer override for this window.
+    #[cfg(test)]
     pub(super) fn set_client_composer_override(
         &mut self,
         choice: Option<ClientContribution>,
@@ -940,16 +843,6 @@ impl RuneShellState {
         })
     }
 
-    pub(super) fn has_client_composer_override(
-        &self,
-        package: &PackageId,
-    ) -> bool {
-        self.public_children
-            .composer_override
-            .as_ref()
-            .is_some_and(|(identity, _)| &identity.package == package)
-    }
-
     fn composer_slot(&self) -> (PackageId, u64, Option<Slot>) {
         let (selected, installation) = self.root_composer_selection();
         let slot = self.with_workspace(|workspace| {
@@ -1019,9 +912,7 @@ impl RuneShellState {
                 )
             });
         let authority: ComposerAuthority = Rc::new(move |state| {
-            if state.client_consent.offer.is_some()
-                || state.root_composer_selection().1 != installation
-            {
+            if state.root_composer_selection().1 != installation {
                 return false;
             }
             state.with_workspace(|workspace| {
@@ -1076,9 +967,7 @@ impl RuneShellState {
                 )
             });
         Rc::new(move |state| {
-            if placement.strong_count() == 0
-                || state.client_consent.offer.is_some()
-            {
+            if placement.strong_count() == 0 {
                 return false;
             }
             let ActiveRoot::Installed {
