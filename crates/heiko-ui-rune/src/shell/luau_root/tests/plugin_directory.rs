@@ -1,4 +1,3 @@
-use heiko_ui_client::plugin_directory::Action;
 use heiko_ui_state::{catalog::SlotInfo, models::ModelChoice};
 use serde_json::json;
 
@@ -81,8 +80,11 @@ end }
         let control = rendered.frame.base_controls.iter().find(|control| {
             matches!(
                 &rendered.frame.targets[*control],
-                Effect::PluginDirectory(binding)
-                    if matches!(binding.action, Action::SetEnabled { enabled: false, .. })
+                Effect::Dispatch(value)
+                    if value.get("kind").and_then(serde_json::Value::as_str)
+                        == Some("plugin_directory_set_enabled")
+                        && value.get("enabled").and_then(serde_json::Value::as_bool)
+                            == Some(false)
             )
         }).unwrap();
         live.registry.handle(rendered.mount, control).unwrap()

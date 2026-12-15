@@ -3,8 +3,9 @@ local heiko = require("heiko")
 local layout = {}
 
 local function main(window: heiko.Window, navigation: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
-	if window.inbox then
-		return require("inbox-list").render(window.inbox, window, navigation, children)
+	local state = (window :: any).state
+	if (state and state.inbox_list) or window.inbox then
+		return require("inbox-list").render((state and state.inbox_list) or window.inbox, window, navigation, children)
 	end
 	if window.repository_rows then
 		return require("repository-rows").render(window.repository_rows, window, navigation, children)
@@ -12,8 +13,8 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 	if window.models_page then
 		return require("models-page").render(window.models_page, window, navigation, children)
 	end
-	if window.plugin_directory then
-		return require("plugin-directory").render(window.plugin_directory, window.virtual_lists["plugin-directory"], navigation, children["native/client-releases"], window, children)
+	if (state and state.plugin_directory) or window.plugin_directory then
+		return require("plugin-directory").render((state and state.plugin_directory) or window.plugin_directory, window.virtual_lists["plugin-directory"], navigation, children["native/client-releases"], window, children)
 	end
 	if window.phone_list then
 		return require("phone-lists").render(window, navigation)
@@ -73,11 +74,11 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 	if window.review_status then
 		return require("review-status").render(window.review_status, window, navigation, children)
 	end
-	if window.active_work then
-		return require("active-work").render(window.active_work, window, navigation)
+	if (state and state.active_work) or window.active_work then
+		return require("active-work").render((state and state.active_work) or window.active_work, window, navigation)
 	end
-	if window.history then
-		return require("history").render(window.history, window, navigation)
+	if (state and state.history) or window.history then
+		return require("history").render((state and state.history) or window.history, window, navigation)
 	end
 	if type(window.issues_graph) == "table" then
 		return require("issues_graph").render(window.issues_graph, window.viewport.width, navigation)
@@ -201,15 +202,19 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body
 			inspector_drawer_id = inspector.DRAWER
 		end
 	end
-	if window.sidebar then
+	local state = (window :: any).state
+	local sidebar_data = (state and state.sidebar) or window.sidebar
+	local phone_nav_data = (state and state.phone_navigation) or window.phone_navigation
+	local phone_drawer_data = (state and state.phone_drawer) or window.phone_drawer
+	if sidebar_data then
 		local mcp_entry: heiko.Piece? = nil
 		if window.mcp_contributions ~= nil and window.mcp_contributions.sidebar ~= nil then
-			if not sidebar_has_link(window.sidebar, window.mcp_contributions.sidebar.label) then
+			if not sidebar_has_link(sidebar_data, window.mcp_contributions.sidebar.label) then
 				mcp_entry = require("mcp-contributions").render_sidebar(window.mcp_contributions, navigation)
 			end
 		end
-		content = heiko.ui.split(require("sidebar").render(window.sidebar, window.virtual_lists["desktop-sidebar"], navigation, children, picker, mcp_entry), content)
-	elseif window.phone_navigation and window.phone_drawer then
+		content = heiko.ui.split(require("sidebar").render(sidebar_data, window.virtual_lists["desktop-sidebar"], navigation, children, picker, mcp_entry), content)
+	elseif phone_nav_data and phone_drawer_data then
 		local drawer: heiko.Overlay
 		content, drawer = require("phone-navigation").render(window, navigation, content, picker, inspector_drawer_id)
 		table.insert(overlays, drawer)

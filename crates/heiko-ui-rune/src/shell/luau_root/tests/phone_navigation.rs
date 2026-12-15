@@ -82,8 +82,14 @@ fn client_phone_navigation_retires_removed_drawer_rows_and_restores_the_exact_op
             .find(|row| row.label == DRAWER_ROW)
             .unwrap();
         let key = current.frame.overlays[&NodeKey(DRAWER.into())].controls.iter().find(|key| {
-            matches!(&current.frame.targets[*key], Effect::Sidebar(binding)
-                if matches!(&binding.action, Action::Open { row: id } if id == &row.id))
+            matches!(
+                &current.frame.targets[*key],
+                Effect::Dispatch(value)
+                    if value.get("kind").and_then(serde_json::Value::as_str)
+                        == Some("sidebar_open")
+                        && value.get("row").and_then(serde_json::Value::as_str)
+                            == Some(row.id.as_str())
+            )
         }).unwrap();
         live.registry.handle(current.mount, key).unwrap()
     };

@@ -3,15 +3,19 @@
 local heiko = require("heiko")
 local ui = heiko.ui
 
-local function render_write_button(view: heiko.PluginChats, nav: heiko.Navigation): heiko.Piece?
+local function dispatch(payload: { [string]: any }): heiko.Action
+	return payload :: any
+end
+
+local function render_write_button(view: heiko.PluginChats, _nav: heiko.Navigation): heiko.Piece?
 	if view.can_write_plugin and view.workspace_available then
 		return ui.button(
 			"Write a plugin",
-			nav.plugin_chats({ kind = "write_plugin" }),
+			dispatch({ kind = "plugin_chats_write_plugin" }),
 			"plugin-chats-write"
 		)
 	end
-	if view.notice and view.notice ~= "" then
+	if type(view.notice) == "string" and #view.notice > 0 then
 		return ui.style(ui.text(view.notice), { text = "caption", tone = "warn" })
 	end
 	return nil
@@ -20,10 +24,10 @@ end
 local function render_scopes(
 	view: heiko.PluginChats,
 	compact: boolean,
-	nav: heiko.Navigation
+	_nav: heiko.Navigation
 ): heiko.Piece?
 	local entry = view.entry
-	if not entry or entry == "" or #view.scopes == 0 then
+	if type(entry) ~= "string" or #entry == 0 or #view.scopes == 0 then
 		return nil
 	end
 
@@ -35,8 +39,8 @@ local function render_scopes(
 		local btn = ui.style(
 			ui.button(
 				scope.label,
-				nav.plugin_chats({
-					kind = "select_scope",
+				dispatch({
+					kind = "plugin_chats_select_scope",
 					entry = entry,
 					project_id = scope.id,
 				}),
@@ -66,7 +70,7 @@ end
 local function render_chats(
 	view: heiko.PluginChats,
 	compact: boolean,
-	nav: heiko.Navigation
+	_nav: heiko.Navigation
 ): heiko.Piece
 	local heading = if #view.chats > 0
 		then string.format("Chats (%d)", #view.chats)
@@ -82,8 +86,8 @@ local function render_chats(
 			local open_btn = ui.style(
 				ui.button(
 					chat.title,
-					nav.plugin_chats({
-						kind = "open_chat",
+					dispatch({
+						kind = "plugin_chats_open_chat",
 						run_id = chat.run_id,
 					}),
 					"plugin-chat-" .. chat.run_id
@@ -125,11 +129,13 @@ local function render(
 	window: heiko.Window,
 	nav: heiko.Navigation
 ): heiko.Piece?
+	local state = (window :: any).state
+	local chats_view: heiko.PluginChats = (state and state.plugin_chats) or view
 	local compact = window.viewport.width < 720
-	if view.entry and view.entry ~= "" then
-		return render_scopes(view, compact, nav)
+	if type(chats_view.entry) == "string" and #chats_view.entry > 0 then
+		return render_scopes(chats_view, compact, nav)
 	end
-	return render_overview(view, compact, nav)
+	return render_overview(chats_view, compact, nav)
 end
 
 return table.freeze({

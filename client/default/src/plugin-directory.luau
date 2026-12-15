@@ -4,20 +4,41 @@ local heiko = require("heiko")
 local ui = heiko.ui
 local KEY = "plugin-directory"
 
-local function compact_card(id: string, entry: heiko.DirectoryPackage, bind: (heiko.PluginDirectoryAction) -> heiko.Action): heiko.Piece
-	local open = if entry.can_open then ui.button(entry.name, bind({kind = "open", package = id}), "open")
+local function dispatch(payload: { [string]: any }): heiko.Action
+	return payload :: any
+end
+
+local function compact_card(id: string, entry: heiko.DirectoryPackage): heiko.Piece
+	local open = if entry.can_open
+		then ui.button(
+			entry.name,
+			dispatch({ kind = "plugin_directory_open", package = id, revision = entry.revision }),
+			"open"
+		)
 		else ui.style(ui.text(entry.name), {text = "body"})
 	local status = if entry.enabled then "on" else "off"
 	local toggle = if entry.can_toggle
-		then ui.style(ui.button(status, bind({kind = "set_enabled", package = id, enabled = not entry.enabled}), "toggle"), {
-			accessible_name = (if entry.enabled then "Disable " else "Enable ") .. entry.name,
-			variant = "pill",
-			selected = entry.enabled,
-		})
+		then ui.style(
+			ui.button(
+				status,
+				dispatch({
+					kind = "plugin_directory_set_enabled",
+					package = id,
+					enabled = not entry.enabled,
+					revision = entry.revision,
+				}),
+				"toggle"
+			),
+			{
+				accessible_name = (if entry.enabled then "Disable " else "Enable ") .. entry.name,
+				variant = "pill",
+				selected = entry.enabled,
+			}
+		)
 		else ui.style(ui.text(status), {text = "caption"})
 	local pieces: {heiko.Piece} = {ui.style(ui.row({open, toggle}), {justify = "between", align = "center", spacing = "small"})}
 	local description = entry.description
-	if entry.status then
+	if type(entry.status) == "string" and #entry.status > 0 then
 		description = if #description > 0 then description .. " · " .. entry.status else entry.status
 	end
 	if #description > 0 then
@@ -26,19 +47,38 @@ local function compact_card(id: string, entry: heiko.DirectoryPackage, bind: (he
 	return ui.style(ui.stack(pieces), {spacing = "none"})
 end
 
-local function rail_package(id: string, entry: heiko.DirectoryPackage, bind: (heiko.PluginDirectoryAction) -> heiko.Action): heiko.Piece
+local function rail_package(id: string, entry: heiko.DirectoryPackage): heiko.Piece
 	local open = if entry.can_open
-		then ui.style(ui.button(entry.name, bind({kind = "open", package = id}), "open"), {selected = entry.selected})
+		then ui.style(
+			ui.button(
+				entry.name,
+				dispatch({ kind = "plugin_directory_open", package = id, revision = entry.revision }),
+				"open"
+			),
+			{selected = entry.selected}
+		)
 		else ui.style(ui.text(entry.name), {text = "body"})
 	if not entry.can_toggle then
 		return open
 	end
 	local status = if entry.enabled then "on" else "off"
-	local toggle = ui.style(ui.button(status, bind({kind = "set_enabled", package = id, enabled = not entry.enabled}), "toggle"), {
-		accessible_name = (if entry.enabled then "Disable " else "Enable ") .. entry.name,
-		variant = "pill",
-		selected = entry.enabled,
-	})
+	local toggle = ui.style(
+		ui.button(
+			status,
+			dispatch({
+				kind = "plugin_directory_set_enabled",
+				package = id,
+				enabled = not entry.enabled,
+				revision = entry.revision,
+			}),
+			"toggle"
+		),
+		{
+			accessible_name = (if entry.enabled then "Disable " else "Enable ") .. entry.name,
+			variant = "pill",
+			selected = entry.enabled,
+		}
+	)
 	return ui.style(ui.row({open, toggle}), {justify = "between", align = "center", spacing = "small"})
 end
 
@@ -50,7 +90,7 @@ local function choice(name: string, selected: boolean, action: heiko.Action, key
 	})
 end
 
-local function row(id: string, item: heiko.DirectoryItem, bind: (heiko.PluginDirectoryAction) -> heiko.Action, desktop_rail: boolean): heiko.Piece
+local function row(id: string, item: heiko.DirectoryItem, desktop_rail: boolean): heiko.Piece
 	if item.kind == "heading" then
 		if string.find(item.label, ".", 1, true) ~= nil then
 			return ui.style(ui.text(item.label), {text = "mono"})
@@ -59,13 +99,26 @@ local function row(id: string, item: heiko.DirectoryItem, bind: (heiko.PluginDir
 	elseif item.kind == "message" then
 		return ui.style(ui.text(item.text), {text = "caption"})
 	elseif item.kind == "package" then
-		return if desktop_rail then rail_package(id, item, bind) else compact_card(id, item, bind)
+		return if desktop_rail then rail_package(id, item) else compact_card(id, item)
 	elseif item.kind == "role_choice" then
-		return choice(item.candidate, item.preferred, bind({kind = "choose_role", slot = item.slot, candidate = item.candidate}), "choose-role")
+		return choice(
+			item.candidate,
+			item.preferred,
+			dispatch({ kind = "plugin_directory_choose_role", slot = item.slot, candidate = item.candidate }),
+			"choose-role"
+		)
 	elseif item.kind == "title_choice" then
-		return choice(item.package, item.preferred, bind({kind = "choose_title_policy", package = item.package}), "choose-title")
+		return choice(
+			item.package,
+			item.preferred,
+			dispatch({ kind = "plugin_directory_choose_title_policy", package = item.package }),
+			"choose-title"
+		)
 	end
-	return ui.style(ui.button("Reset to default", bind({kind = "reset_title_policy"}), "reset-title"), {variant = "ghost"})
+	return ui.style(
+		ui.button("Reset to default", dispatch({ kind = "plugin_directory_reset_title_policy" }), "reset-title"),
+		{variant = "ghost"}
+	)
 end
 
 local function find_selected_package(directory: heiko.PluginDirectory): (string?, heiko.DirectoryPackage?)
@@ -98,9 +151,9 @@ local function rail_header(directory: heiko.PluginDirectory): heiko.Piece
 	return ui.style(ui.row({built_in_group, own_group}), {justify = "between", align = "center", spacing = "small"})
 end
 
-local function right_pane_summary(directory: heiko.PluginDirectory, bind: (heiko.PluginDirectoryAction) -> heiko.Action): heiko.Piece
+local function right_pane_summary(directory: heiko.PluginDirectory): heiko.Piece
 	local write_btn: heiko.Piece? = if directory.can_write
-		then ui.style(ui.button("Write a plugin", bind({kind = "write"}), "write"), {variant = "secondary", icon = "plus"})
+		then ui.style(ui.button("Write a plugin", dispatch({ kind = "plugin_directory_write" }), "write"), {variant = "secondary", icon = "plus"})
 		else nil
 	local selected_id, selected = find_selected_package(directory)
 	if selected_id == nil or selected == nil then
@@ -121,7 +174,7 @@ local function right_pane_summary(directory: heiko.PluginDirectory, bind: (heiko
 		ui.style(ui.row(title_items), {justify = "between", align = "center", spacing = "normal"}),
 	}
 	local description = selected.description
-	if selected.status then
+	if type(selected.status) == "string" and #selected.status > 0 then
 		description = if #description > 0 then description .. " · " .. selected.status else selected.status
 	end
 	if #description > 0 then
@@ -130,7 +183,7 @@ local function right_pane_summary(directory: heiko.PluginDirectory, bind: (heiko
 
 	local card_lines: {heiko.Piece} = {}
 	local meta_parts: {string} = {}
-	if selected.group and #selected.group > 0 then
+	if type(selected.group) == "string" and #selected.group > 0 then
 		table.insert(meta_parts, selected.group)
 	end
 	table.insert(meta_parts, if selected.enabled then "Active" else "Disabled")
@@ -141,16 +194,29 @@ local function right_pane_summary(directory: heiko.PluginDirectory, bind: (heiko
 
 	local actions: {heiko.Piece} = {}
 	if selected.can_open then
-		table.insert(actions, ui.style(ui.button("Open settings", bind({kind = "open", package = selected_id}), "detail-open"), {
-			variant = "primary",
-		}))
+		table.insert(actions, ui.style(
+			ui.button(
+				"Open settings",
+				dispatch({ kind = "plugin_directory_open", package = selected_id, revision = selected.revision }),
+				"detail-open"
+			),
+			{ variant = "primary" }
+		))
 	end
 	if selected.can_toggle then
-		table.insert(actions, ui.style(ui.button(
-			if selected.enabled then "Disable" else "Enable",
-			bind({kind = "set_enabled", package = selected_id, enabled = not selected.enabled}),
-			"detail-toggle"
-		), {variant = "secondary"}))
+		table.insert(actions, ui.style(
+			ui.button(
+				if selected.enabled then "Disable" else "Enable",
+				dispatch({
+					kind = "plugin_directory_set_enabled",
+					package = selected_id,
+					enabled = not selected.enabled,
+					revision = selected.revision,
+				}),
+				"detail-toggle"
+			),
+			{ variant = "secondary" }
+		))
 	end
 	if #actions > 0 then
 		table.insert(card_lines, ui.style(ui.row(actions), {spacing = "small", align = "center"}))
@@ -171,31 +237,41 @@ local function render(
 	window: heiko.Window?,
 	children: heiko.RootChildren?
 ): heiko.Piece
-	local bind = nav.plugin_directory
-	local is_desktop = if window ~= nil then window.viewport.width >= 720 else not directory.compact
+	local state = if window ~= nil then (window :: any).state else nil
+	local dir: heiko.PluginDirectory = (state and state.plugin_directory) or directory
+	local is_desktop = if window ~= nil then window.viewport.width >= 720 else not dir.compact
 	local source: heiko.VirtualSource = {
 		key = KEY,
-		count = directory.count,
-		revision = directory.revision,
+		count = dir.count,
+		revision = dir.revision,
 		row_height = if is_desktop then 36 else 56,
-		locate = function(_) return directory.anchor_index end,
+		locate = function(anchor: string): number?
+			for i, entry in dir.rows do
+				if entry.id == anchor then
+					return dir.start + i - 1
+				end
+			end
+			return dir.anchor_index
+		end,
 		read_rows = function(start, length)
 			local rows: {heiko.VirtualRow} = {}
 			for index = start, start + length - 1 do
-				local entry = directory.rows[index - directory.start + 1]
-				table.insert(rows, {id = entry.id, content = row(entry.id, entry.item, bind, is_desktop)})
+				local entry = dir.rows[index - dir.start + 1]
+				if entry ~= nil then
+					table.insert(rows, {id = entry.id, content = row(entry.id, entry.item, is_desktop)})
+				end
 			end
-			return {revision = directory.revision, rows = rows}
+			return {revision = dir.revision, rows = rows}
 		end,
 	}
 
 	if is_desktop then
-		local left_rail = ui.with_header(rail_header(directory), ui.virtual_list(source, viewport))
+		local left_rail = ui.with_header(rail_header(dir), ui.virtual_list(source, viewport))
 		local right_pane: heiko.Piece
 		if window ~= nil and window.plugin_details ~= nil and children ~= nil then
 			right_pane = require("plugin-details").render(window.plugin_details, window, nav, children)
 		else
-			right_pane = right_pane_summary(directory, bind)
+			right_pane = right_pane_summary(dir)
 		end
 		if releases ~= nil then
 			right_pane = ui.with_footer(right_pane, releases)
@@ -207,8 +283,8 @@ local function render(
 	end
 
 	local heading: {heiko.Piece} = {ui.style(ui.text("Plugins"), {text = "heading"})}
-	if directory.can_write then
-		table.insert(heading, ui.style(ui.button("Write a plugin", bind({kind = "write"}), "write"), {variant = "secondary", icon = "plus"}))
+	if dir.can_write then
+		table.insert(heading, ui.style(ui.button("Write a plugin", dispatch({ kind = "plugin_directory_write" }), "write"), {variant = "secondary", icon = "plus"}))
 	end
 	local content = ui.with_header(
 		ui.style(ui.row(heading), {justify = "between", align = "center", spacing = "normal"}),

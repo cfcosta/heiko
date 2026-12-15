@@ -115,7 +115,14 @@ fn client_sidebar_rejects_stale_local_actions_and_excludes_transcript_and_unsele
         let removed =
             view.rows.iter().find(|row| row.label == "Topic 0").unwrap();
         let key = frame.frame.base_controls.iter().find(|key| {
-            matches!(&frame.frame.targets[*key], Effect::Sidebar(binding) if matches!(&binding.action, Action::Open { row } if row == &removed.id))
+            matches!(
+                &frame.frame.targets[*key],
+                Effect::Dispatch(value)
+                    if value.get("kind").and_then(serde_json::Value::as_str)
+                        == Some("sidebar_open")
+                        && value.get("row").and_then(serde_json::Value::as_str)
+                            == Some(removed.id.as_str())
+            )
         }).unwrap();
         let handle = live.registry.handle(frame.mount, key).unwrap();
         let props = live.input.as_ref().unwrap().props().to_string();

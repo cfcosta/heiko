@@ -10,6 +10,7 @@ use crate::RuneShellState;
 
 mod issues;
 mod models;
+pub(super) mod nav;
 pub(super) mod review;
 mod setup;
 mod workspace;
@@ -51,5 +52,6 @@ pub(super) fn capture(
     models::populate(&mut map, state, navigation);
     issues::insert(state, &mut map);
     setup::populate(state, navigation, &mut map);
+    nav::populate(&mut map, state, navigation);
     map
 }

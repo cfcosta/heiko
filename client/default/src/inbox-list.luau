@@ -6,16 +6,19 @@ local direnv_contributions = require("direnv-contributions")
 local agents_notices = require("agents-notices")
 local mcp_contributions = require("mcp-contributions")
 
+local function dispatch(payload: { [string]: any }): heiko.Action
+	return payload :: any
+end
+
 local function render_preview(
 	preview: heiko.InboxPreview,
 	compact: boolean,
-	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
 	local title = ui.style(ui.text(preview.title), {text = "heading"})
 	local leading: heiko.Piece = if compact
 		then ui.style(ui.row({
-			ui.style(ui.button("Back", nav.inbox_preview({kind = "back"}), "back"), {
+			ui.style(ui.button("Back", dispatch({kind = "inbox_preview_back"}), "back"), {
 				icon = "back",
 				variant = "ghost",
 			}),
@@ -25,13 +28,13 @@ local function render_preview(
 	local top_row: heiko.Piece = if preview.can_open_run
 		then ui.style(ui.row({
 			leading,
-			ui.style(ui.button("Open the run", nav.inbox_preview({kind = "open_run"}), "open-run"), {
+			ui.style(ui.button("Open the run", dispatch({kind = "inbox_preview_open_run"}), "open-run"), {
 				kbd = "↵",
 				variant = "ghost",
 			}),
 		}), {justify = "between"})
 		else leading
-	local header: heiko.Piece = if preview.caption ~= ""
+	local header: heiko.Piece = if type(preview.caption) == "string" and #preview.caption > 0
 		then ui.style(ui.stack({
 			top_row,
 			ui.style(ui.text(preview.caption), {text = "caption"}),
@@ -46,7 +49,7 @@ local function render_preview(
 				then {tone = "info", variant = "primary"}
 				else {variant = "secondary"}
 			local btn = ui.style(
-				ui.button(answer.label, nav.inbox_preview({kind = "answer", id = answer.id}), "answer-" .. answer.id),
+				ui.button(answer.label, dispatch({kind = "inbox_preview_answer", id = answer.id}), "answer-" .. answer.id),
 				btn_style
 			)
 			table.insert(answer_buttons, btn)
@@ -60,7 +63,7 @@ local function render_preview(
 			footer_items,
 			ui.style(
 				ui.row({
-					ui.style(ui.button("Send", nav.inbox_preview({kind = "send"}), "send"), {
+					ui.style(ui.button("Send", dispatch({kind = "inbox_preview_send"}), "send"), {
 						disabled = not preview.can_send,
 						variant = "primary",
 					}),
@@ -77,70 +80,82 @@ local function render_preview(
 end
 
 local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+	local state = (window :: any).state
+	local inbox_view: heiko.InboxList = (state and state.inbox_list) or inbox
+	local preview_view: heiko.InboxPreview? = (state and state.inbox_preview) or window.inbox_preview
 	local compact = window.viewport.width < 720
-	if compact and window.inbox_preview then
-		return render_preview(window.inbox_preview, true, nav, children)
+	if compact and preview_view then
+		return render_preview(preview_view, true, children)
 	end
 	local function tab(label: string, count: number, done: boolean): heiko.Piece
 		local key = if done then "done" else "waiting"
 		local tab_style: heiko.Style = {
-			selected = inbox.showing_done == done,
+			selected = inbox_view.showing_done == done,
 			variant = "tab",
 		}
-		if not done and (inbox.loaded or count > 0) then
+		if not done and (inbox_view.loaded or count > 0) then
 			tab_style.badge = tostring(count)
 		end
-		return ui.style(ui.button(label, nav.inbox({kind = "tab", done = done}), key), tab_style)
+		return ui.style(ui.button(label, dispatch({kind = "inbox_tab", done = done}), key), tab_style)
 	end
-	local tabs = ui.row({tab("Waiting", inbox.waiting, false), tab("Done", inbox.done, true)})
-	local new_run = ui.style(ui.button("New run", nav.inbox({kind = "new_run"}), "new-run"), {
+	local tabs = ui.row({tab("Waiting", inbox_view.waiting, false), tab("Done", inbox_view.done, true)})
+	local new_run = ui.style(ui.button("New run", dispatch({kind = "inbox_new_run"}), "new-run"), {
 		icon = "plus",
 		variant = "secondary",
 	})
 	local header = if compact then tabs else ui.style(ui.row({tabs, new_run}), {justify = "between"})
 	local source: heiko.VirtualSource = {
-		key = if inbox.showing_done then "inbox-done" else "inbox-waiting",
-		count = inbox.count,
-		revision = inbox.revision,
+		key = if inbox_view.showing_done then "inbox-done" else "inbox-waiting",
+		count = inbox_view.count,
+		revision = inbox_view.revision,
 		row_height = 64,
-		locate = function(_) return inbox.anchor_index end,
+		locate = function(anchor: string): number?
+			for i, entry in inbox_view.rows do
+				if entry.id == anchor then
+					return inbox_view.start + i - 1
+				end
+			end
+			return inbox_view.anchor_index
+		end,
 		read_rows = function(start, length)
 			local rows: {heiko.VirtualRow} = {}
 			for index = start, start + length - 1 do
-				local entry = inbox.rows[index - inbox.start + 1]
-				local name_style: heiko.Style = if entry.selectable
-					then {selected = entry.selected}
-					else {}
-				if entry.mark then
-					if entry.mark == "repo" or entry.mark == "issues" or entry.mark == "plug" then
-						name_style.icon = entry.mark
-					else
-						name_style.mark = entry.mark
+				local entry = inbox_view.rows[index - inbox_view.start + 1]
+				if entry ~= nil then
+					local name_style: heiko.Style = if entry.selectable
+						then {selected = entry.selected}
+						else {}
+					if type(entry.mark) == "string" and #entry.mark > 0 then
+						if entry.mark == "repo" or entry.mark == "issues" or entry.mark == "plug" then
+							name_style.icon = entry.mark
+						else
+							name_style.mark = entry.mark
+						end
 					end
+					local name: heiko.Piece = if entry.selectable
+						then ui.style(ui.button(entry.title, dispatch({kind = "inbox_select", row = entry.id}), "open"), name_style)
+						elseif type(entry.mark) == "string" and #entry.mark > 0 then ui.style(ui.text(entry.title), name_style)
+						else ui.text(entry.title)
+					local ts: heiko.Piece? = if type(entry.timestamp) == "string" and #entry.timestamp > 0
+						then ui.style(ui.text(entry.timestamp), {text = "caption"})
+						else nil
+					local preview_btn: heiko.Piece? = if compact and entry.selectable
+						then ui.button("Preview", dispatch({kind = "inbox_preview", row = entry.id}), "preview")
+						else nil
+					local trailing: heiko.Piece? = if ts and preview_btn
+						then ui.style(ui.row({ts, preview_btn}), {spacing = "small"})
+						else ts or preview_btn
+					local heading: heiko.Piece = if trailing
+						then ui.style(ui.row({name, trailing}), {justify = "between", spacing = "small"})
+						else name
+					local item = ui.style(ui.stack({heading, ui.style(ui.text(entry.caption), {text = "caption"})}), {spacing = "small"})
+					table.insert(rows, {id = entry.id, content = item})
 				end
-				local name: heiko.Piece = if entry.selectable
-					then ui.style(ui.button(entry.title, nav.inbox({kind = "select", row = entry.id}), "open"), name_style)
-					elseif entry.mark then ui.style(ui.text(entry.title), name_style)
-					else ui.text(entry.title)
-				local ts: heiko.Piece? = if entry.timestamp and entry.timestamp ~= ""
-					then ui.style(ui.text(entry.timestamp), {text = "caption"})
-					else nil
-				local preview_btn: heiko.Piece? = if compact and entry.selectable
-					then ui.button("Preview", nav.inbox({kind = "preview", row = entry.id}), "preview")
-					else nil
-				local trailing: heiko.Piece? = if ts and preview_btn
-					then ui.style(ui.row({ts, preview_btn}), {spacing = "small"})
-					else ts or preview_btn
-				local heading: heiko.Piece = if trailing
-					then ui.style(ui.row({name, trailing}), {justify = "between", spacing = "small"})
-					else name
-				local item = ui.style(ui.stack({heading, ui.style(ui.text(entry.caption), {text = "caption"})}), {spacing = "small"})
-				table.insert(rows, {id = entry.id, content = item})
 			end
-			return {revision = inbox.revision, rows = rows}
+			return {revision = inbox_view.revision, rows = rows}
 		end,
 	}
-	local waiting = if not inbox.loaded then "Loading Inbox…" elseif inbox.showing_done then "No resolved items yet." else "All caught up."
+	local waiting = if not inbox_view.loaded then "Loading Inbox…" elseif inbox_view.showing_done then "No resolved items yet." else "All caught up."
 	local direnv_inbox = if window.direnv_contributions ~= nil
 		then direnv_contributions.render_inbox(window.direnv_contributions, nav, children)
 		else nil
@@ -165,21 +180,21 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 		elseif #inbox_banners > 1 then ui.style(ui.stack(inbox_banners), { spacing = "small" })
 		else nil
 	local plugins = children["native/inbox-plugin-rows"]
-	local body = if inbox.count > 0 then ui.virtual_list(source, window.virtual_lists[source.key]) else top_banners or plugins or ui.text(waiting)
-	if inbox.count > 0 and top_banners then
+	local body = if inbox_view.count > 0 then ui.virtual_list(source, window.virtual_lists[source.key]) else top_banners or plugins or ui.text(waiting)
+	if inbox_view.count > 0 and top_banners then
 		body = ui.with_header(top_banners, body)
-	elseif inbox.count == 0 and top_banners and plugins then
+	elseif inbox_view.count == 0 and top_banners and plugins then
 		body = ui.with_footer(top_banners, plugins)
 	end
-	if inbox.count > 0 and plugins then
+	if inbox_view.count > 0 and plugins then
 		body = ui.with_footer(body, plugins)
 	end
 	local list = ui.with_header(header, body)
 	if compact then
 		return list
 	end
-	local preview = if window.inbox_preview then render_preview(window.inbox_preview, false, nav, children) else nil
-	return ui.split(list, preview or ui.text(if inbox.count > 0 then "Select an item to preview." else ""), if window.viewport.width >= 1100 then 320 else 256)
+	local preview = if preview_view then render_preview(preview_view, false, children) else nil
+	return ui.split(list, preview or ui.text(if inbox_view.count > 0 then "Select an item to preview." else ""), if window.viewport.width >= 1100 then 320 else 256)
 end
 
 return table.freeze({render = render})

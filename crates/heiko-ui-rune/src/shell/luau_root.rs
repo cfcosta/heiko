@@ -1974,8 +1974,19 @@ impl Live {
                 serde_json::Value::String(selected.clone());
         }
         if input.phone_navigation.is_some() {
+            let drawer_open = self.overlays.contains(DRAWER);
             props["phone_navigation"]["drawer_open"] =
-                serde_json::Value::Bool(self.overlays.contains(DRAWER));
+                serde_json::Value::Bool(drawer_open);
+            if let Some(phone) = props["state"].get_mut("phone_navigation") {
+                phone["drawer_open"] = serde_json::Value::Bool(drawer_open);
+            }
+        }
+        if let Some((proj, run_id)) = &self.history_selected {
+            ui_state::nav::apply_history_selection(
+                &mut props["state"],
+                proj.as_deref(),
+                run_id,
+            );
         }
         let mounts = input.mounts(self.native_diff.as_ref(), &mut self.mounts);
         let frame = self
@@ -4062,6 +4073,11 @@ impl Live {
             }
             Effect::Dispatch(value) => {
                 if self.activate_direct(&owner, &event, &effect) {
+                    if let Some((proj, run_id)) =
+                        ui_dispatch::nav::validate_history_open(state, value)
+                    {
+                        self.history_selected = Some((proj, run_id));
+                    }
                     ui_dispatch::apply(state, tx, value.clone());
                     self.sync_account_trackers(state);
                 }

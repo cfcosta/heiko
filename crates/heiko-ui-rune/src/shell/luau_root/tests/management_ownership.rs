@@ -1,11 +1,6 @@
 use std::collections::BTreeMap;
 
-use heiko_ui_client::{
-    ApiVersion,
-    ClientContribution,
-    ContributionId,
-    plugin_directory::Action as PluginDirectoryAction,
-};
+use heiko_ui_client::{ApiVersion, ClientContribution, ContributionId};
 use heiko_ui_plugin::PluginValue;
 use heiko_ui_state::{catalog::SlotInfo, models::ModelChoice};
 use serde_json::json;
@@ -340,14 +335,13 @@ fn client_management_ownership_rejects_stale_scope_and_preserves_trusted_secret_
             .find(|control| {
                 matches!(
                     &rendered.frame.targets[*control],
-                    Effect::PluginDirectory(binding)
-                        if matches!(
-                            binding.action,
-                            PluginDirectoryAction::SetEnabled {
-                                enabled: false,
-                                ..
-                            }
-                        )
+                    Effect::Dispatch(value)
+                        if value.get("kind").and_then(serde_json::Value::as_str)
+                            == Some("plugin_directory_set_enabled")
+                            && value
+                                .get("enabled")
+                                .and_then(serde_json::Value::as_bool)
+                                == Some(false)
                 )
             })
             .expect("SetEnabled(false) control on waiting-plugin");

@@ -1,4 +1,3 @@
-use heiko_ui_client::history::Action;
 use heiko_ui_state::view::Item;
 
 use super::{harness::*, *};
@@ -252,11 +251,11 @@ fn client_history_rejects_stale_binding_after_row_replacement_or_project_switch(
             .find(|key| {
                 matches!(
                     &current.frame.targets[*key],
-                    Effect::History(binding)
-                        if matches!(
-                            &binding.action,
-                            Action::Open { run } if run == "hist-239"
-                        )
+                    Effect::Dispatch(value)
+                        if value.get("kind").and_then(serde_json::Value::as_str)
+                            == Some("history_open")
+                            && value.get("run").and_then(serde_json::Value::as_str)
+                                == Some("hist-239")
                 )
             })
             .expect("live handle for hist-239");
