@@ -1990,32 +1990,101 @@ fn is_sensitive_key(key: &str) -> bool {
         "api_key",
         "apikey",
         "authorization",
+        "credential",
+        "private_key",
+        "cookie",
     ]
     .iter()
     .any(|n| lower.contains(n))
+        || lower.ends_with("_key")
+        || lower.ends_with("-key")
+}
+
+/// Strips URL userinfo (`user:pass@`), query strings, and fragments from HTTP
+/// URLs, and redacts inline secret assignments in stdio command strings.
+fn sanitize_mcp_transport(transport: &str) -> String {
+    let trimmed = transport.trim();
+    if let Some((scheme, rest)) = trimmed
+        .strip_prefix("https://")
+        .map(|r| ("https://", r))
+        .or_else(|| trimmed.strip_prefix("http://").map(|r| ("http://", r)))
+    {
+        let without_query = rest.split(['?', '#']).next().unwrap_or_default();
+        let (authority, path) = match without_query.find('/') {
+            Some(idx) => (&without_query[..idx], &without_query[idx..]),
+            None => (without_query, ""),
+        };
+        let host = authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, host)| host);
+        return format!("{scheme}{host}{path}");
+    }
+    redact_inline_secrets(trimmed)
+}
+
+/// Redacts inline credential patterns (`Bearer ...`, `Basic ...`,
+/// `Authorization: ...`, `SECRET_KEY=...`, `--token=...`,
+/// `https://user:pass@host?token=...`) in display text.
+fn redact_inline_secrets(input: &str) -> String {
+    let mut out_lines = Vec::new();
+    for line in input.lines() {
+        let mut tokens = Vec::new();
+        let mut skip_next = false;
+        for raw_token in line.split_whitespace() {
+            if skip_next {
+                let lower = raw_token.to_ascii_lowercase();
+                tokens.push("[redacted]".to_owned());
+                skip_next =
+                    matches!(lower.as_str(), "bearer" | "basic" | "token");
+                continue;
+            }
+            let lower = raw_token.to_ascii_lowercase();
+            if matches!(
+                lower.as_str(),
+                "bearer" | "basic" | "authorization:" | "x-api-key:"
+            ) {
+                tokens.push(raw_token.to_owned());
+                skip_next = true;
+                continue;
+            }
+            if raw_token.starts_with("http://")
+                || raw_token.starts_with("https://")
+            {
+                tokens.push(sanitize_mcp_transport(raw_token));
+                continue;
+            }
+            if let Some((lhs, _rhs)) = raw_token.split_once('=') {
+                let key = lhs.trim_start_matches('-');
+                if is_sensitive_key(key) {
+                    tokens.push(format!("{lhs}=[redacted]"));
+                    continue;
+                }
+            }
+            if let Some(flag) = raw_token.strip_prefix("--")
+                && is_sensitive_key(flag)
+            {
+                tokens.push(raw_token.to_owned());
+                skip_next = true;
+                continue;
+            }
+            tokens.push(raw_token.to_owned());
+        }
+        out_lines.push(tokens.join(" "));
+    }
+    out_lines.join("\n")
 }
 
 fn sanitize_mcp_text(raw: &str, max_bytes: usize) -> (String, bool) {
-    let mut cleaned = String::with_capacity(raw.len().min(max_bytes));
-    let mut truncated = false;
-    for ch in raw.chars() {
-        if ch.is_control() && !matches!(ch, '\n' | '\t') {
-            continue;
-        }
-        if cleaned.len() + ch.len_utf8() > max_bytes {
-            truncated = true;
-            break;
-        }
-        cleaned.push(ch);
+    let cleaned: String = raw
+        .chars()
+        .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
+        .collect();
+    let redacted = redact_inline_secrets(&cleaned);
+    if redacted.len() <= max_bytes {
+        return (redacted, false);
     }
-    let lower = cleaned.to_ascii_lowercase();
-    if lower.contains("bearer ")
-        || lower.contains("authorization:")
-        || lower.contains("x-api-key")
-    {
-        return ("[redacted]".to_owned(), true);
-    }
-    (cleaned, truncated)
+    let cut = redacted.floor_char_boundary(max_bytes);
+    (redacted[..cut].to_owned(), true)
 }
 
 fn sanitize_mcp_value(value: &Value) -> Value {
@@ -2029,7 +2098,7 @@ fn sanitize_mcp_value(value: &Value) -> Value {
         Value::Array(items) => {
             Value::Array(items.iter().map(sanitize_mcp_value).collect())
         }
-        Value::String(s) => Value::String(sanitize_mcp_text(s, 160).0),
+        Value::String(s) => Value::String(redact_inline_secrets(s)),
         other => other.clone(),
     }
 }
@@ -2096,8 +2165,12 @@ fn project_mcp_inbox(project: &str, raw: &Value) -> Vec<Value> {
         if !seen.insert(item_id.clone()) {
             continue;
         }
-        let tr = json_str(row, "transport").unwrap_or_default().trim();
-        let transport = display(tr.split_once('?').map_or(tr, |(b, _)| b), 200);
+        let transport = display(
+            &sanitize_mcp_transport(
+                json_str(row, "transport").unwrap_or_default(),
+            ),
+            200,
+        );
         let entry = row.get("entry").unwrap_or(&Value::Null);
         let entry_preview = if entry.is_null() {
             String::new()
@@ -2750,4 +2823,48 @@ fn capture_direnv_contributions(
         "menu_repos": menu_repos,
         "has_review_slot": has_review_slot,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mcp_sanitization_strips_env_headers_tokens_and_url_credentials() {
+        let secret = "mcp-ui-env-secret-canary-77301";
+        let header = "tok-ui-header-canary-66209";
+
+        let http = sanitize_mcp_transport(&format!(
+            "https://alice:{secret}@mcp.example.invalid/sse?api_key={secret}#frag"
+        ));
+        assert_eq!(http, "https://mcp.example.invalid/sse");
+        assert!(!http.contains(secret));
+
+        let stdio = sanitize_mcp_transport(&format!(
+            "npx -y @example/docs --token={secret}"
+        ));
+        assert_eq!(stdio, "npx -y @example/docs --token=[redacted]");
+        assert!(!stdio.contains(secret));
+
+        let (late_text, _) =
+            sanitize_mcp_text(&format!("late response token={secret}"), 1024);
+        assert_eq!(late_text, "late response token=[redacted]");
+        assert!(!late_text.contains(secret));
+
+        let (auth_err, _) = sanitize_mcp_text(
+            &format!("permission denied Authorization: Bearer {header}"),
+            1024,
+        );
+        assert!(!auth_err.contains(header));
+
+        let sanitized = sanitize_mcp_value(&json!({
+            "command": "npx",
+            "args": ["-y", "@example/docs", format!("--token={secret}")],
+            "env": { "API_KEY": secret },
+            "headers": { "Authorization": format!("Bearer {header}") },
+        }));
+        let serialized = serde_json::to_string(&sanitized).unwrap();
+        assert!(!serialized.contains(secret));
+        assert!(!serialized.contains(header));
+    }
 }

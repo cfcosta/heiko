@@ -727,6 +727,10 @@ function test.hooks(name, spec, opts)
 			local given = table.clone(spec.run or {})
 			given.decide = paused(given.decide, "decide")
 			given.tools = paused(given.tools, "tool")
+			given.chats = paused(given.chats, "chats")
+			if type(given.allow) == "function" then
+				given.allow = waiting("allow", given.allow)
+			end
 			if type(given.http) == "function" then
 				given.http = waiting("http", given.http)
 			end

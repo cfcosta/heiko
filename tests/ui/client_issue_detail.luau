@@ -5,6 +5,90 @@ local ui = require("ui")
 local find_button, click_button, find_kind, has_text, require_client_root =
 	ui.find_button, ui.click_button, ui.find_kind, ui.has_text, ui.assert_default_root
 
+local empty = json.decode("[]")
+
+local function make_issue_project(id, issues)
+	return {
+		id = id,
+		name = id,
+		repos = empty,
+		hidden = false,
+		plugins = {
+			["heiko-luau-plugins"] = {
+				["heiko-issues"] = {
+					issues = {
+						columns = {
+							{ id = "ready", title = "Ready" },
+						},
+						issues = issues,
+						moves = empty,
+						filters = empty,
+						views = empty,
+					},
+				},
+			},
+		},
+	}
+end
+
+local function make_issues_catalog(projects)
+	return {
+		Catalog = {
+			agent = "coder",
+			plugins = empty,
+			plugin_data = {
+				["heiko-luau-plugins"] = {
+					plugins = {
+						{
+							name = "heiko-issues",
+							description = "Issues",
+							version = "1.0.0",
+							standing = { state = "active" },
+							keeps_earlier = false,
+							built_in = true,
+							overrides_built_in = false,
+							tests = empty,
+							declaration = {
+								name = "heiko-issues",
+								description = "Issues",
+							},
+						},
+					},
+				},
+			},
+			projects = projects,
+			repos = empty,
+			open_projects = empty,
+			closed_runs = empty,
+			store = { path = "", size = "", sample_query = "" },
+			pull_requests = false,
+			checkout = "Unknown",
+			plugin_settings = {},
+			models = {
+				options = empty,
+				settings = { hidden = empty },
+				agents = empty,
+				access = { label = "", signed_in = false },
+			},
+		},
+	}
+end
+
+local function make_issue(id, project)
+	return {
+		id = id,
+		title = project .. " title " .. id,
+		description = project .. " description " .. id,
+		column = "ready",
+		priority = "P2",
+		maker = "person",
+		tags = empty,
+		runs = empty,
+		waits_on = empty,
+		blocks = empty,
+	}
+end
+
 for _, mode in ipairs({ "desktop", "phone" }) do
 	t.screen(
 		"client_issue_detail " .. mode .. " opens B, follows dep to A, returns and launches scoped run once",
@@ -102,19 +186,31 @@ t.screen("client_issue_detail rejects removed issue, project switch with same id
 	assert(find_button(app, "Retry start", 244) ~= nil, "failed launch offers Retry start")
 
 	-- Issue detail in edit-work vs edit-home with identical issue id "42" isolates projects.
-	app:issue_form("init")
-	app:issue_form("go", { project = "edit-work", issue = "42" })
+	app:host_update(make_issues_catalog({
+		make_issue_project("edit-work", { make_issue("42", "edit-work") }),
+		make_issue_project("edit-home", { make_issue("42", "edit-home") }),
+	}))
+	click_button(app, "edit-work")
+	click_button(app, "Issues")
+	click_button(app, "edit-work title 42", 244)
 	require_client_root(app, 'Issue { issue: "42" }')
 	app:assert_text("edit-work title 42")
 
-	app:issue_form("go", { project = "edit-home", issue = "42" })
+	click_button(app, "edit-home")
+	if app:route() ~= 'Issue { issue: "42" }' then
+		click_button(app, "Issues")
+		click_button(app, "edit-home title 42", 244)
+	end
 	require_client_root(app, 'Issue { issue: "42" }')
 	app:assert_text("edit-home title 42")
 	t.equal(has_text(app, "edit-work title 42"), false, "project switch with same issue id shows target project issue")
 
-	-- Navigating to a removed/missing issue hides Start run and still allows Back.
-	app:issue_form("go", { project = "edit-home", issue = "missing-999" })
-	require_client_root(app, 'Issue { issue: "missing-999" }')
+	-- Removing the open issue from the active project hides Start run and still allows Back.
+	app:host_update(make_issues_catalog({
+		make_issue_project("edit-work", { make_issue("42", "edit-work") }),
+		make_issue_project("edit-home", empty),
+	}))
+	require_client_root(app, 'Issue { issue: "42" }')
 	app:assert_text("This issue is no longer available in this project.")
 	assert(find_button(app, "Start run") == nil, "removed issue cannot launch a run")
 	assert(find_button(app, "← Issues") ~= nil, "removed issue still allows returning to Issues")

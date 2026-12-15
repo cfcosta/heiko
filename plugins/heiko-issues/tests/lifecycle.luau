@@ -1046,19 +1046,6 @@ t.machine("issues lifecycle", {
 -- asked, heiko starts a run, and meanwhile tools, presses and heiko's
 -- own news go on. No model says what each must do; what holds of every
 -- store does.
-local function waiting(kind, answer)
-	return function(...)
-		if not coroutine.isyieldable() then
-			return answer(...)
-		end
-		local given = coroutine.yield({ kind = kind, args = table.pack(...), answer = answer })
-		if not given.ok then
-			error(given.why, 0)
-		end
-		return table.unpack(given.values, 1, given.values.n)
-	end
-end
-
 local started = 0
 
 local function pick_from(list, draw)
@@ -1112,14 +1099,14 @@ t.hooks("tools, presses, starts and landings in any order keep the store whole",
 	run = {
 		id = "r1",
 		now = "2026-11-05T09:00:00Z",
-		allow = waiting("allow", function(_, draw)
+		allow = function(_, draw)
 			return { allowed = draw(g.booleans({ p = 0.8 })) }
-		end),
+		end,
 		chats = {
-			start = waiting("chats.start", function(chat)
+			start = function(chat)
 				started += 1
 				return { run = "chat-" .. started, issue = chat.issue }
-			end),
+			end,
 		},
 	},
 	may_fail = function(hook, why)

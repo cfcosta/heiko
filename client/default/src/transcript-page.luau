@@ -136,20 +136,21 @@ local function render(
 	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
+	local state = if window ~= nil then window.state else nil
 	local page = if page_arg ~= nil
 		then page_arg
-		elseif window and window.state and window.state.transcript_page ~= nil
-		then window.state.transcript_page
+		elseif state ~= nil and state.transcript_page ~= nil
+		then state.transcript_page
 		else nil
 	if page == nil then
 		return ui.style(ui.text("No messages yet."), { text = "caption" })
 	end
 
-	local text_state = if window and window.state and window.state.transcript_text ~= nil
-		then window.state.transcript_text
+	local text_state = if state ~= nil and state.transcript_text ~= nil
+		then state.transcript_text
 		else window.transcript_text
-	local tools_state = if window and window.state and window.state.transcript_tools ~= nil
-		then window.state.transcript_tools
+	local tools_state = if state ~= nil and state.transcript_tools ~= nil
+		then state.transcript_tools
 		else window.transcript_tools
 
 	local content: heiko.Piece
