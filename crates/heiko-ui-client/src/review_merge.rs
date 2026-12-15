@@ -4,34 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_REPOS: usize = 32;
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type ReviewMergeRepoRevision = {\n",
-    "    read repo: string,\n",
-    "    read head_revision: string?,\n",
-    "    read pr_revision: string?,\n",
-    "    read pushed_revision: string?,\n",
-    "    read checks_on: string?,\n",
-    "}\n",
-    "export type ReviewMergeState = \"unavailable\" | \"ready\" | \"merging\" | \"failed\" | \"merged\"\n",
-    "export type ReviewMerge = {\n",
-    "    read run: string,\n",
-    "    read revision: string,\n",
-    "    read state: ReviewMergeState,\n",
-    "    read can_merge: boolean,\n",
-    "    read can_retry: boolean,\n",
-    "    read label: string,\n",
-    "    read revisions: { read [number]: ReviewMergeRepoRevision },\n",
-    "    read error: string?,\n",
-    "    read outcome: string?,\n",
-    "}\n",
-    "export type ReviewMergeAction =\n",
-    "    | {\n",
-    "        read kind: \"merge\",\n",
-    "        read run: string,\n",
-    "        read revisions: { read [number]: ReviewMergeRepoRevision },\n",
-    "        read confirmed: boolean,\n",
-    "    }\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/review_merge.luau");
 
 /// Full opaque revision state for one repository in a pull request set.
 #[derive(

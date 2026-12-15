@@ -8,24 +8,7 @@ pub const PLUGIN_NAME: &str = "heiko-decide";
 pub const KEY_PAGE: &str = "key";
 pub const KEY_SLOT: &str = "native/decide-key-entry";
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type DecidePlacement = \"models\" | \"key_page\"\n",
-    "export type DecideKeyStatus = \"unconfigured\" | \"configured\" | \"unreadable\"\n",
-    "export type DecideSettings = {\n",
-    "    read revision: string,\n",
-    "    read placement: DecidePlacement,\n",
-    "    read status: DecideKeyStatus,\n",
-    "    read summary: string,\n",
-    "    read stats_line: string?,\n",
-    "    read can_enter_key: boolean,\n",
-    "    read can_forget: boolean,\n",
-    "    read has_key_slot: boolean,\n",
-    "}\n",
-    "export type DecideSettingsAction =\n",
-    "    | { read kind: \"open_key_page\" }\n",
-    "    | { read kind: \"request_entry\" }\n",
-    "    | { read kind: \"forget\" }\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/decide_settings.luau");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

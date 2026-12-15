@@ -12,34 +12,8 @@ pub const MAX_ADDRESSES: usize = 64;
 pub const MAX_PAIRED: usize = 256;
 pub const PAIRING_SLOT: &str = "native/phones-pairing";
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type PhonesAddressRow = {\n",
-    "    read id: string,\n",
-    "    read label: string,\n",
-    "    read ip: string,\n",
-    "    read active: boolean,\n",
-    "}\n",
-    "export type PhonesPairedRow = {\n",
-    "    read id: string,\n",
-    "    read revision: string,\n",
-    "    read name: string,\n",
-    "    read paired_at: string,\n",
-    "    read last_seen: string?,\n",
-    "}\n",
-    "export type PhonesManagement = {\n",
-    "    read revision: string,\n",
-    "    read allowed: boolean,\n",
-    "    read listening: string?,\n",
-    "    read error: string?,\n",
-    "    read addresses: { read [number]: PhonesAddressRow },\n",
-    "    read paired: { read [number]: PhonesPairedRow },\n",
-    "    read has_pairing_slot: boolean,\n",
-    "}\n",
-    "export type PhonesManagementAction =\n",
-    "    | { read kind: \"set_allowed\", read allowed: boolean }\n",
-    "    | { read kind: \"listen_on\", read id: string }\n",
-    "    | { read kind: \"revoke\", read id: string }\n",
-);
+pub const LUAU_TYPES: &str =
+    include_str!("../luau_types/phones_management.luau");
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

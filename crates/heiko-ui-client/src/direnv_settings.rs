@@ -9,31 +9,7 @@ pub const SETTINGS_PAGE: &str = "settings";
 pub const REVIEW_SLOT: &str = "native/direnv-review";
 pub const MAX_REPOS: usize = 64;
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type DirenvRepoSetting = {\n",
-    "    read project_id: string,\n",
-    "    read repo_id: string,\n",
-    "    read label: string,\n",
-    "    read enabled: boolean,\n",
-    "    read content_digest: string,\n",
-    "    read revision: string,\n",
-    "}\n",
-    "export type DirenvSettings = {\n",
-    "    read revision: string,\n",
-    "    read scope_project: string?,\n",
-    "    read direnv_available: boolean,\n",
-    "    read rows: { read [number]: DirenvRepoSetting },\n",
-    "    read has_review_slot: boolean,\n",
-    "}\n",
-    "export type DirenvSettingsAction =\n",
-    "    | {\n",
-    "        read kind: \"toggle_repo\",\n",
-    "        read project_id: string,\n",
-    "        read repo_id: string,\n",
-    "        read load: boolean,\n",
-    "        read content_digest: string,\n",
-    "    }\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/direnv_settings.luau");
 
 /// One repository row in the direnv Settings pane.
 ///

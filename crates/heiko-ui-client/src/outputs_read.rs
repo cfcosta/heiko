@@ -7,41 +7,7 @@ use crate::common::{bind_revision, define_str_enum, impl_bound_slice};
 pub const MAX_OUTPUTS: usize = 128;
 pub const MAX_PAGE_SIZE: usize = 50;
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type OutputsReadPhase = \"loading\" | \"denied\" | \"ready\" | \"cached\"\n",
-    "export type OutputsSortOrder = \"newest_first\" | \"oldest_first\" | \"name_asc\"\n",
-    "export type OutputsSavedStatus =\n",
-    "    | { read kind: \"unsaved\" }\n",
-    "    | { read kind: \"saved\", read label: string }\n",
-    "export type OutputsReadRow = {\n",
-    "    read key: string,\n",
-    "    read run: string,\n",
-    "    read path: string,\n",
-    "    read display_name: string,\n",
-    "    read safe_note: string?,\n",
-    "    read size_bytes: number,\n",
-    "    read version: number,\n",
-    "    read handed_at: number,\n",
-    "    read saved: OutputsSavedStatus,\n",
-    "}\n",
-    "export type OutputsRead = {\n",
-    "    read project: string,\n",
-    "    read revision: string,\n",
-    "    read phase: OutputsReadPhase,\n",
-    "    read stale: boolean,\n",
-    "    read page: number,\n",
-    "    read total: number,\n",
-    "    read has_more: boolean,\n",
-    "    read sort: OutputsSortOrder,\n",
-    "    read selected_key: string?,\n",
-    "    read items: { read [number]: OutputsReadRow },\n",
-    "}\n",
-    "export type OutputsReadAction =\n",
-    "    | { read kind: \"select\", read key: string, read revision: string }\n",
-    "    | { read kind: \"open_run\", read key: string, read run: string, read revision: string }\n",
-    "    | { read kind: \"next_page\", read revision: string }\n",
-    "    | { read kind: \"prev_page\", read revision: string }\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/outputs_read.luau");
 
 /// Canonical collision-free key for an output row across runs.
 pub fn output_key(run: &str, path: &str) -> String {

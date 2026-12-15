@@ -16,38 +16,7 @@ pub const KEYS_SECTION: &str = "keys";
 pub const SECRET_ENTRY_SLOT: &str = "native/agent-keys-entry";
 pub const MAX_SECRETS: usize = 64;
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type AgentKeysPlacement = \"inspector_preview\" | \"full_page\"\n",
-    "export type AgentKeyEntryPhase = \"offered\" | \"editing\" | \"retry\" | \"saved\" | \"rejected\" | \"cancelled\"\n",
-    "export type AgentKeyActiveEntry = {\n",
-    "    read target: string,\n",
-    "    read phase: AgentKeyEntryPhase,\n",
-    "}\n",
-    "export type AgentSecretRow = {\n",
-    "    read agent: string,\n",
-    "    read name: string,\n",
-    "    read revision: string,\n",
-    "    read is_set: boolean,\n",
-    "    read pending: boolean,\n",
-    "}\n",
-    "export type AgentKeys = {\n",
-    "    read revision: string,\n",
-    "    read placement: AgentKeysPlacement,\n",
-    "    read agent: string,\n",
-    "    read project_id: string,\n",
-    "    read can_manage: boolean,\n",
-    "    read offline_reason: string?,\n",
-    "    read secrets: { read [number]: AgentSecretRow },\n",
-    "    read active_entry: AgentKeyActiveEntry?,\n",
-    "    read has_entry_slot: boolean,\n",
-    "}\n",
-    "export type AgentKeysAction =\n",
-    "    | { read kind: \"open_full\", read project_id: string }\n",
-    "    | { read kind: \"back\" }\n",
-    "    | { read kind: \"begin_set\", read agent: string, read name: string? }\n",
-    "    | { read kind: \"cancel_entry\" }\n",
-    "    | { read kind: \"request_remove\", read agent: string, read name: string }\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/agent_keys.luau");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

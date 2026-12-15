@@ -5,36 +5,7 @@ use serde::{Deserialize, Serialize};
 pub const MAX_LANES: usize = 3;
 pub const MAX_ROWS: usize = 256;
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type ActiveWorkRow = {\n",
-    "    read run: string,\n",
-    "    read revision: string,\n",
-    "    read project: string,\n",
-    "    read title: string,\n",
-    "    read context: string,\n",
-    "    read tone: \"neutral\" | \"good\" | \"warn\" | \"bad\" | \"info\",\n",
-    "    read unread_label: string?,\n",
-    "    read live: boolean,\n",
-    "    read cancelling: boolean,\n",
-    "}\n",
-    "export type ActiveWorkLane = {\n",
-    "    read key: \"needs_you\" | \"working\" | \"idle\",\n",
-    "    read title: string,\n",
-    "    read count: number,\n",
-    "    read accent: boolean,\n",
-    "    read rows: { read [number]: ActiveWorkRow },\n",
-    "}\n",
-    "export type ActiveWork = {\n",
-    "    read revision: string,\n",
-    "    read title: string,\n",
-    "    read empty_message: string,\n",
-    "    read lanes: { read [number]: ActiveWorkLane },\n",
-    "}\n",
-    "export type ActiveWorkAction =\n",
-    "    | { read kind: \"open\", read run: string, read project: string }\n",
-    "    | { read kind: \"stop\", read run: string }\n",
-    "    | { read kind: \"close\", read run: string }\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/active_work.luau");
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

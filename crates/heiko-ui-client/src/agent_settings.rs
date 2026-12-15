@@ -5,32 +5,7 @@ use serde::{Deserialize, Serialize};
 pub use crate::common::SettingsChoice as Choice;
 use crate::common::{SettingsRow, define_str_enum, impl_bound_slice};
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type AgentSettingsField = \"model\" | \"effort\" | \"daily_cap\" | \"window_secs\"\n",
-    "export type AgentSettingsChoice = {\n",
-    "    read id: string,\n",
-    "    read label: string,\n",
-    "    read value: string,\n",
-    "    read active: boolean,\n",
-    "}\n",
-    "export type AgentSettingsRow = {\n",
-    "    read field: AgentSettingsField,\n",
-    "    read label: string,\n",
-    "    read caption: string,\n",
-    "    read choices: { read [number]: AgentSettingsChoice },\n",
-    "}\n",
-    "export type AgentSettings = {\n",
-    "    read revision: string,\n",
-    "    read scope_project: string?,\n",
-    "    read rows: { read [number]: AgentSettingsRow },\n",
-    "    read error: string?,\n",
-    "}\n",
-    "export type AgentSettingsAction = {\n",
-    "    read kind: \"select\",\n",
-    "    read field: AgentSettingsField,\n",
-    "    read choice_id: string,\n",
-    "}\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/agent_settings.luau");
 
 define_str_enum! {
     pub enum Field {

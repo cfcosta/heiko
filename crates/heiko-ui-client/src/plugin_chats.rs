@@ -6,33 +6,7 @@ use serde::{Deserialize, Serialize};
 pub const MAX_SCOPES: usize = 128;
 pub const MAX_CHATS: usize = 128;
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type PluginChatScopeOption = {\n",
-    "    read id: string,\n",
-    "    read label: string,\n",
-    "    read selected: boolean,\n",
-    "}\n",
-    "export type PluginChatRow = {\n",
-    "    read run_id: string,\n",
-    "    read revision: string,\n",
-    "    read title: string,\n",
-    "    read live: boolean,\n",
-    "}\n",
-    "export type PluginChats = {\n",
-    "    read revision: string,\n",
-    "    read entry: string?,\n",
-    "    read selected_scope: string,\n",
-    "    read scopes: { read [number]: PluginChatScopeOption },\n",
-    "    read chats: { read [number]: PluginChatRow },\n",
-    "    read can_write_plugin: boolean,\n",
-    "    read workspace_available: boolean,\n",
-    "    read notice: string?,\n",
-    "}\n",
-    "export type PluginChatsAction =\n",
-    "    | { read kind: \"select_scope\", read entry: string, read project_id: string }\n",
-    "    | { read kind: \"open_chat\", read run_id: string }\n",
-    "    | { read kind: \"write_plugin\" }\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/plugin_chats.luau");
 
 /// One scope target for a plugin's settings (`""` = `Everywhere`).
 /// The host omits its own plugins repository project from this list.

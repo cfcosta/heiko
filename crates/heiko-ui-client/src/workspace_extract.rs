@@ -3,30 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type WorkspaceExtractPhase = \"idle\" | \"pending\" | \"created\" | \"failed\"\n",
-    "export type WorkspaceExtractModelRef = {\n",
-    "    read model: string,\n",
-    "    read effort: string,\n",
-    "    read speed: string,\n",
-    "}\n",
-    "export type WorkspaceExtract = {\n",
-    "    read project: string,\n",
-    "    read snapshot_revision: number,\n",
-    "    read revision: string,\n",
-    "    read can_start: boolean,\n",
-    "    read phase: WorkspaceExtractPhase,\n",
-    "    read model: WorkspaceExtractModelRef?,\n",
-    "    read request_id: string?,\n",
-    "    read created_run: string?,\n",
-    "    read created_title: string?,\n",
-    "    read file_count: number,\n",
-    "    read error: string?,\n",
-    "}\n",
-    "export type WorkspaceExtractAction =\n",
-    "    | { read kind: \"start\", read project: string, read snapshot_revision: number }\n",
-    "    | { read kind: \"open_created_run\", read project: string, read run: string, read request_id: string? }\n",
-);
+pub const LUAU_TYPES: &str =
+    include_str!("../luau_types/workspace_extract.luau");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

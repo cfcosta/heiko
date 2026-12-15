@@ -14,33 +14,7 @@ pub const MAX_CHOICES: usize = 16;
 /// Upper bound in bytes on a free-text answer or draft.
 pub const MAX_ANSWER_BYTES: usize = 4096;
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type AgentsNoticeKind = \"note\" | \"choices\" | \"free_text\"\n",
-    "export type AgentsNoticesSurface = \"overview\" | \"inbox\" | \"inspector\"\n",
-    "export type AgentsNoticeRow = {\n",
-    "    read agent: string,\n",
-    "    read notice_id: string,\n",
-    "    read revision: string,\n",
-    "    read kind: AgentsNoticeKind,\n",
-    "    read text: string,\n",
-    "    read at_ms: number,\n",
-    "    read choices: { read [number]: string },\n",
-    "    read draft: string,\n",
-    "    read pending: boolean,\n",
-    "    read error: string?,\n",
-    "    read input_key: string,\n",
-    "}\n",
-    "export type AgentsNotices = {\n",
-    "    read revision: string,\n",
-    "    read surface: AgentsNoticesSurface,\n",
-    "    read waiting_count: number,\n",
-    "    read notices: { read [number]: AgentsNoticeRow },\n",
-    "}\n",
-    "export type AgentsNoticesAction =\n",
-    "    | { read kind: \"set_draft\", read agent: string, read notice_id: string, read text: string }\n",
-    "    | { read kind: \"answer\", read agent: string, read notice_id: string, read answer: string }\n",
-    "    | { read kind: \"dismiss\", read agent: string, read notice_id: string }\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/agents_notices.luau");
 
 /// Canonical input identifier for `agent`'s free-text question `notice_id`,
 /// matching `heiko-agents`'s `answer_input`.

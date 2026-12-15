@@ -74,27 +74,8 @@ pub enum Action {
 }
 
 /// Luau type declarations exported for `Point::Composer` clients.
-pub const LUAU_TYPES: &str = "\
-export type ComposerIssueOption = { read id: string, read title: string, read active: boolean }\n\
-export type ComposerMountSlot = { read mount: string, read owner: string }\n\
-export type ComposerHint = { read placeholder: string, read has_prompt: boolean }\n\
-export type ComposerAnswer = { read placeholder: string, read owner: string, read action: string }\n\
-export type ComposerContext = {\n\
-    read revision: string,\n\
-    read project: string?,\n\
-    read show_issue_picker: boolean,\n\
-    read issue_picker_open: boolean,\n\
-    read selected_issue_label: string,\n\
-    read issues: { read [number]: ComposerIssueOption },\n\
-    read bands: { read [number]: ComposerMountSlot },\n\
-    read replacement: ComposerMountSlot?,\n\
-    read hint: ComposerHint?,\n\
-    read answer: ComposerAnswer?,\n\
-}\n\
-export type ComposerContextAction =\n\
-    | { read kind: \"toggle_issue_picker\" }\n\
-    | { read kind: \"select_issue\", read id: string? }\n\
-    | { read kind: \"apply_hint\" }\n";
+pub const LUAU_TYPES: &str =
+    include_str!("../luau_types/composer_context.luau");
 
 impl View {
     /// Binds an action only when it is currently eligible in this snapshot.

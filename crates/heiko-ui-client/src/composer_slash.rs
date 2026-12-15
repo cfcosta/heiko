@@ -12,30 +12,7 @@ pub const MAX_ITEMS: usize = 64;
 pub const PROVIDER_POPOVER_SLOT: &str = "native/composer-slash-popover";
 
 /// Luau type definitions exported by `heiko-plugin` for composer slash props.
-pub const LUAU_TYPES: &str = concat!(
-    "export type ComposerSlashOwner = {\n",
-    "    read package: string,\n",
-    "    read plugin: string?,\n",
-    "}\n",
-    "export type ComposerSlashItem = {\n",
-    "    read name: string,\n",
-    "    read hint: string,\n",
-    "    read summary: string,\n",
-    "    read owner: ComposerSlashOwner,\n",
-    "    read popover_mount: string?,\n",
-    "}\n",
-    "export type ComposerSlashView = {\n",
-    "    read revision: string,\n",
-    "    read open: boolean,\n",
-    "    read active_index: number?,\n",
-    "    read items: { read [number]: ComposerSlashItem },\n",
-    "    read provider_popover_mount: string?,\n",
-    "}\n",
-    "export type ComposerSlashAction =\n",
-    "    | { read kind: \"toggle\" }\n",
-    "    | { read kind: \"dismiss\" }\n",
-    "    | { read kind: \"select\", read name: string }\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/composer_slash.luau");
 
 /// Identifies who owns a suggested slash command (built-in or plugin).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

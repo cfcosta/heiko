@@ -13,48 +13,7 @@ pub const ALLOWANCE_BARS: u32 = 25;
 /// Upper bound on agents projected into one overview snapshot.
 pub const MAX_AGENTS: usize = 256;
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type AgentsOverviewStatus = \"working\" | \"waiting\" | \"paused\" | \"at_cap\" | \"broken\"\n",
-    "export type AgentsOverviewWake = {\n",
-    "\tread kind: string,\n",
-    "\tread label: string,\n",
-    "\tread error: boolean,\n",
-    "}\n",
-    "export type AgentsOverviewRow = {\n",
-    "\tread id: string,\n",
-    "\tread revision: string,\n",
-    "\tread name: string,\n",
-    "\tread purpose: string,\n",
-    "\tread status: AgentsOverviewStatus,\n",
-    "\tread status_label: string,\n",
-    "\tread caption: string?,\n",
-    "\tread sandbox_warning: string?,\n",
-    "\tread wakes: { AgentsOverviewWake },\n",
-    "\tread last_line: string?,\n",
-    "\tread last_at_ms: number?,\n",
-    "\tread allowance_percent: string,\n",
-    "\tread allowance_lit: number,\n",
-    "\tread allowance_total: number,\n",
-    "\tread allowance_hot: boolean,\n",
-    "\tread project_id: string?,\n",
-    "\tread chat_run_id: string?,\n",
-    "\tread has_chat: boolean,\n",
-    "\tread can_allow_more: boolean,\n",
-    "}\n",
-    "export type AgentsOverview = {\n",
-    "\tread revision: string,\n",
-    "\tread total: number,\n",
-    "\tread waits: number,\n",
-    "\tread can_create: boolean,\n",
-    "\tread has_needs_you: boolean,\n",
-    "\tread rows: { AgentsOverviewRow },\n",
-    "}\n",
-    "export type AgentsOverviewAction =\n",
-    "\t| { kind: \"open_chat\", id: string }\n",
-    "\t| { kind: \"open_project\", id: string }\n",
-    "\t| { kind: \"new_agent\" }\n",
-    "\t| { kind: \"allow_more\", id: string }\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/agents_overview.luau");
 
 /// Coarse status of an agent on the overview page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

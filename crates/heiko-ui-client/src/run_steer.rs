@@ -3,41 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type PendingSteerStatus =\n",
-    "    | { read kind: \"sending\" }\n",
-    "    | { read kind: \"queued\" }\n",
-    "    | { read kind: \"cancelled\" }\n",
-    "    | { read kind: \"failed\", read error: string }\n",
-    "export type PendingSteerRow = {\n",
-    "    read id: number,\n",
-    "    read request: string,\n",
-    "    read text: string,\n",
-    "    read image_labels: { read [number]: string },\n",
-    "    read status: PendingSteerStatus,\n",
-    "    read recoverable: boolean,\n",
-    "}\n",
-    "export type EndedBar = {\n",
-    "    read headline: string,\n",
-    "    read parent_run: string?,\n",
-    "}\n",
-    "export type RunSteer = {\n",
-    "    read run: string,\n",
-    "    read project: string,\n",
-    "    read revision: string,\n",
-    "    read offline: boolean,\n",
-    "    read can_cancel: boolean,\n",
-    "    read cancelling: boolean,\n",
-    "    read pending: { read [number]: PendingSteerRow },\n",
-    "    read ended: EndedBar?,\n",
-    "}\n",
-    "export type RunSteerAction =\n",
-    "    | { read kind: \"cancel_run\", read run: string, read revision: string }\n",
-    "    | { read kind: \"recover_steer\", read run: string, read steer_id: number, read revision: string }\n",
-    "    | { read kind: \"dismiss_steer\", read run: string, read steer_id: number, read revision: string }\n",
-    "    | { read kind: \"open_parent_run\", read run: string, read revision: string }\n",
-    "    | { read kind: \"start_new_run\", read revision: string }\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/run_steer.luau");
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]

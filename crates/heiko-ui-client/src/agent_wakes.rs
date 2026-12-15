@@ -17,48 +17,7 @@ pub const DEFAULT_PREVIEW_LIMIT: usize = 6;
 /// Reserved native child slot in `agent-panel.luau` for the inspector preview.
 pub const WAKES_SLOT: &str = "native/agent-wakes-preview";
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type AgentWakesPlacement = \"inspector_preview\" | \"full_page\"\n",
-    "export type AgentWakeKind = \"trigger\" | \"scheduled\"\n",
-    "export type AgentWakeTriggerRow = {\n",
-    "    read name: string,\n",
-    "    read kind_label: string,\n",
-    "    read label: string,\n",
-    "    read connection: string?,\n",
-    "    read live: boolean?,\n",
-    "    read next_ms: number?,\n",
-    "    read last_ms: number?,\n",
-    "    read error: string?,\n",
-    "}\n",
-    "export type AgentWakeScheduledRow = {\n",
-    "    read agent: string,\n",
-    "    read name: string,\n",
-    "    read revision: string,\n",
-    "    read repeats: boolean,\n",
-    "    read next_ms: number,\n",
-    "    read note: string?,\n",
-    "    read pending: boolean,\n",
-    "}\n",
-    "export type AgentWakes = {\n",
-    "    read revision: string,\n",
-    "    read placement: AgentWakesPlacement,\n",
-    "    read agent: string,\n",
-    "    read project_id: string,\n",
-    "    read total_count: number,\n",
-    "    read preview_limit: number,\n",
-    "    read triggers: { read [number]: AgentWakeTriggerRow },\n",
-    "    read scheduled: { read [number]: AgentWakeScheduledRow },\n",
-    "    read confirming: string?,\n",
-    "    read can_open_full: boolean,\n",
-    "    read can_go_back: boolean,\n",
-    "}\n",
-    "export type AgentWakesAction =\n",
-    "    | { read kind: \"open_full\", read project_id: string }\n",
-    "    | { read kind: \"back\" }\n",
-    "    | { read kind: \"request_unschedule\", read agent: string, read name: string }\n",
-    "    | { read kind: \"confirm_unschedule\", read agent: string, read name: string }\n",
-    "    | { read kind: \"cancel_confirm\" }\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/agent_wakes.luau");
 
 /// Where the wake schedule list is being rendered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -10,51 +10,7 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_BETWEEN_FILES: usize = 64;
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type CompareBranchRole = \"main\" | \"fork\"\n",
-    "export type CompareFileChangeKind = \"added\" | \"modified\" | \"removed\"\n",
-    "export type CompareFileDiffSummary = {\n",
-    "    read path: string,\n",
-    "    read kind: CompareFileChangeKind,\n",
-    "    read added: number,\n",
-    "    read removed: number,\n",
-    "}\n",
-    "export type CompareBranchCard = {\n",
-    "    read role: CompareBranchRole,\n",
-    "    read run_id: string,\n",
-    "    read title: string,\n",
-    "    read status: string,\n",
-    "    read model: string,\n",
-    "    read turn_summary: string,\n",
-    "    read diff_summary: string,\n",
-    "}\n",
-    "export type CompareDiffState =\n",
-    "    | { read kind: \"loading\" }\n",
-    "    | { read kind: \"ready\", read between: { read [number]: CompareFileDiffSummary } }\n",
-    "    | { read kind: \"unavailable\", read reason: string }\n",
-    "    | { read kind: \"idle\" }\n",
-    "export type CompareConfirmDrop = {\n",
-    "    read main_id: string,\n",
-    "    read fork_id: string,\n",
-    "}\n",
-    "export type CompareForks = {\n",
-    "    read main_id: string,\n",
-    "    read fork_id: string,\n",
-    "    read revision: string,\n",
-    "    read main_card: CompareBranchCard,\n",
-    "    read fork_card: CompareBranchCard,\n",
-    "    read diff_state: CompareDiffState,\n",
-    "    read pending_confirm: CompareConfirmDrop?,\n",
-    "    read has_confirm_slot: boolean,\n",
-    "    read can_back: boolean,\n",
-    "}\n",
-    "export type CompareForksAction =\n",
-    "    | { read kind: \"keep_main\", read main_id: string, read fork_id: string, read revision: string }\n",
-    "    | { read kind: \"keep_fork\", read main_id: string, read fork_id: string, read revision: string }\n",
-    "    | { read kind: \"request_drop_fork\", read main_id: string, read fork_id: string, read revision: string }\n",
-    "    | { read kind: \"cancel_drop\", read main_id: string, read fork_id: string, read revision: string }\n",
-    "    | { read kind: \"back\", read main_id: string, read fork_id: string, read revision: string }\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/compare_forks.luau");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

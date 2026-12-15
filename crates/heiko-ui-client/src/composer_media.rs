@@ -9,25 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::common::{bind_revision, impl_bound_slice};
 
 /// Luau type declarations for the composer media view and action surface.
-pub const LUAU_TYPES: &str = concat!(
-    "export type ComposerAttachmentSummary = {\n",
-    "    read id: string,\n",
-    "    read label: string,\n",
-    "    read size_label: string,\n",
-    "    read mime_type: string,\n",
-    "    read dimensions: { read [number]: number }?,\n",
-    "    read preview_mount: string?,\n",
-    "}\n",
-    "export type ComposerMediaView = {\n",
-    "    read revision: string,\n",
-    "    read draft_key: string,\n",
-    "    read supported: boolean,\n",
-    "    read attachments: { read [number]: ComposerAttachmentSummary },\n",
-    "}\n",
-    "export type ComposerMediaAction =\n",
-    "    | { read kind: \"remove\", read id: string }\n",
-    "    | { read kind: \"preview\", read id: string }\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/composer_media.luau");
 
 /// Sanitized metadata for one attachment owned by the active composer draft.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

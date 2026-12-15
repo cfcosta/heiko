@@ -14,46 +14,7 @@ pub const ENTRY_SLOT: &str = "native/mcp-editor-entry";
 pub const MAX_EDITABLE_SERVERS: usize = 128;
 pub const MAX_ERROR_BYTES: usize = 240;
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type McpEditorScope =\n",
-    "    | { read kind: \"global\" }\n",
-    "    | { read kind: \"project\", read project: string }\n",
-    "export type McpEditorMode =\n",
-    "    | { read kind: \"add\" }\n",
-    "    | { read kind: \"edit\", read name: string }\n",
-    "export type McpEditorSavePhase =\n",
-    "    | { read kind: \"idle\" }\n",
-    "    | { read kind: \"confirming\" }\n",
-    "    | { read kind: \"saving\", read request_id: string, read submitted_version: number }\n",
-    "    | { read kind: \"rejected\", read message: string }\n",
-    "    | { read kind: \"saved\" }\n",
-    "export type McpEditorValidationState =\n",
-    "    | { read kind: \"unchecked\" }\n",
-    "    | { read kind: \"valid\" }\n",
-    "    | { read kind: \"invalid\", read message: string }\n",
-    "export type McpEditor = {\n",
-    "    read window_id: string,\n",
-    "    read scope: McpEditorScope,\n",
-    "    read revision: string,\n",
-    "    read mode: McpEditorMode?,\n",
-    "    read draft_version: number,\n",
-    "    read dirty: boolean,\n",
-    "    read offline: boolean,\n",
-    "    read validation: McpEditorValidationState,\n",
-    "    read validation_error: string?,\n",
-    "    read phase: McpEditorSavePhase,\n",
-    "    read request_token: string?,\n",
-    "    read native_editor_slot: string?,\n",
-    "    read editable_servers: { read [number]: string },\n",
-    "}\n",
-    "export type McpEditorAction =\n",
-    "    | { read kind: \"open_add\", read scope: McpEditorScope, read revision: string }\n",
-    "    | { read kind: \"open_edit\", read scope: McpEditorScope, read name: string, read revision: string }\n",
-    "    | { read kind: \"request_save\", read scope: McpEditorScope, read draft_version: number, read revision: string }\n",
-    "    | { read kind: \"confirm_save\", read scope: McpEditorScope, read request_token: string, read draft_version: number, read revision: string }\n",
-    "    | { read kind: \"retry_save\", read scope: McpEditorScope, read draft_version: number, read revision: string }\n",
-    "    | { read kind: \"cancel\", read scope: McpEditorScope, read revision: string }\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/mcp_editor.luau");
 
 #[derive(
     Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,

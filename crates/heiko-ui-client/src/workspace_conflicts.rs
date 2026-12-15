@@ -3,46 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type WorkspaceConflictResolutionState = \"unresolved\" | \"ready_to_apply\" | \"markerless_needs_choice\"\n",
-    "export type WorkspaceConflictManualChoice = \"working_copy\" | \"keep_present\" | \"delete\"\n",
-    "export type WorkspaceConflictModelRef = {\n",
-    "    read provider: string,\n",
-    "    read model: string,\n",
-    "}\n",
-    "export type WorkspaceConflictCollidingRun = {\n",
-    "    read id: string,\n",
-    "    read title: string,\n",
-    "    read revision: string,\n",
-    "}\n",
-    "export type WorkspaceConflictItem = {\n",
-    "    read repo: string,\n",
-    "    read path: string,\n",
-    "    read revision: string,\n",
-    "    read colliding_runs: { read [number]: string },\n",
-    "    read resolution_state: WorkspaceConflictResolutionState,\n",
-    "    read added: number,\n",
-    "    read removed: number,\n",
-    "    read diff_preview: string?,\n",
-    "    read can_open_editor: boolean,\n",
-    "}\n",
-    "export type WorkspaceConflicts = {\n",
-    "    read revision: string,\n",
-    "    read controls_revision: string,\n",
-    "    read project: string,\n",
-    "    read multi_repo: boolean,\n",
-    "    read resolving_with_agent: boolean,\n",
-    "    read selected_model: WorkspaceConflictModelRef,\n",
-    "    read colliding_runs: { read [number]: WorkspaceConflictCollidingRun },\n",
-    "    read conflicts: { read [number]: WorkspaceConflictItem },\n",
-    "    read local_error: string?,\n",
-    "}\n",
-    "export type WorkspaceConflictsAction =\n",
-    "    | { read kind: \"exclude_run\", read run: string }\n",
-    "    | { read kind: \"apply_manual_resolution\", read repo: string, read path: string, read choice: WorkspaceConflictManualChoice }\n",
-    "    | { read kind: \"resolve_with_agent\", read provider: string, read model: string }\n",
-    "    | { read kind: \"open_in_editor\", read repo: string, read path: string }\n",
-);
+pub const LUAU_TYPES: &str =
+    include_str!("../luau_types/workspace_conflicts.luau");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

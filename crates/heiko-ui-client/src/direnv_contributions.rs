@@ -14,55 +14,8 @@ pub const MAX_INBOX_PENDING: usize = 32;
 pub const MAX_MENU_REPOS: usize = 32;
 pub const MAX_OUTPUT_PREVIEW_BYTES: usize = 512;
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type DirenvBannerState =\n",
-    "    | { read kind: \"none\" }\n",
-    "    | { read kind: \"loading\", read run_id: string, read since_ms: number }\n",
-    "    | {\n",
-    "        read kind: \"failed\",\n",
-    "        read run_id: string,\n",
-    "        read exit_code: string,\n",
-    "        read output_preview: string,\n",
-    "    }\n",
-    "export type DirenvPendingDecision = {\n",
-    "    read project_id: string,\n",
-    "    read repo: string,\n",
-    "    read run_id: string,\n",
-    "    read content_digest: string,\n",
-    "    read revision: string,\n",
-    "    read inbox_item_id: string,\n",
-    "}\n",
-    "export type DirenvMenuRepo = {\n",
-    "    read project_id: string,\n",
-    "    read repo: string,\n",
-    "    read enabled: boolean,\n",
-    "    read revision: string,\n",
-    "}\n",
-    "export type DirenvContributions = {\n",
-    "    read revision: string,\n",
-    "    read banner: DirenvBannerState,\n",
-    "    read composer_pending: DirenvPendingDecision?,\n",
-    "    read inbox_pending: { read [number]: DirenvPendingDecision },\n",
-    "    read menu_project: string?,\n",
-    "    read direnv_installed: boolean,\n",
-    "    read menu_repos: { read [number]: DirenvMenuRepo },\n",
-    "    read has_review_slot: boolean,\n",
-    "}\n",
-    "export type DirenvContributionsAction =\n",
-    "    | {\n",
-    "        read kind: \"open_review\",\n",
-    "        read project_id: string,\n",
-    "        read repo: string,\n",
-    "        read content_digest: string,\n",
-    "    }\n",
-    "    | { read kind: \"reload\", read run_id: string }\n",
-    "    | {\n",
-    "        read kind: \"toggle_menu_repo\",\n",
-    "        read project_id: string,\n",
-    "        read repo: string,\n",
-    "        read load: boolean,\n",
-    "    }\n",
-);
+pub const LUAU_TYPES: &str =
+    include_str!("../luau_types/direnv_contributions.luau");
 
 /// Bounded run-banner state for `heiko-direnv` on the active run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

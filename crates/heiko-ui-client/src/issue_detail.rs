@@ -4,51 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::common::{bind_revision, impl_bound_slice};
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type IssueDetailLaunchState = \"idle\" | \"pending\" | \"failed\"\n",
-    "export type IssueDetailRun = {\n",
-    "    read id: string,\n",
-    "    read title: string,\n",
-    "    read kind: string,\n",
-    "}\n",
-    "export type IssueDetailDep = {\n",
-    "    read id: string,\n",
-    "    read title: string,\n",
-    "}\n",
-    "export type IssueDetailPr = {\n",
-    "    read repo: string,\n",
-    "    read number: number,\n",
-    "    read state: string,\n",
-    "}\n",
-    "export type IssueDetail = {\n",
-    "    read revision: string,\n",
-    "    read project: string,\n",
-    "    read issue: string,\n",
-    "    read found: boolean,\n",
-    "    read title: string,\n",
-    "    read description: string,\n",
-    "    read column: string,\n",
-    "    read priority: string,\n",
-    "    read show_priority_pill: boolean,\n",
-    "    read tags: { read [number]: string },\n",
-    "    read runs: { read [number]: IssueDetailRun },\n",
-    "    read waits_on: { read [number]: IssueDetailDep },\n",
-    "    read blocks: { read [number]: IssueDetailDep },\n",
-    "    read prs: { read [number]: IssueDetailPr },\n",
-    "    read launch_state: IssueDetailLaunchState,\n",
-    "    read launch_error: string?,\n",
-    "    read can_launch: boolean,\n",
-    "    read can_edit: boolean,\n",
-    "    read has_triage: boolean,\n",
-    "    read has_moves: boolean,\n",
-    "}\n",
-    "export type IssueDetailAction =\n",
-    "    | { read kind: \"back\" }\n",
-    "    | { read kind: \"start_run\", read project: string, read issue: string }\n",
-    "    | { read kind: \"open_dep\", read project: string, read issue: string }\n",
-    "    | { read kind: \"open_run\", read run: string }\n",
-    "    | { read kind: \"open_edit\", read project: string, read issue: string }\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/issue_detail.luau");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

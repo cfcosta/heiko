@@ -19,40 +19,7 @@ pub const MAX_IMPORT_BYTES: usize = 512 * 1024;
 /// Native slot name for the multiline Beads JSONL import input.
 pub const IMPORT_INPUT_SLOT: &str = "native/beads-import-input";
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type BeadsExportState =\n",
-    "    | { read kind: \"unavailable\", read reason: string }\n",
-    "    | { read kind: \"partial_graph_only\", read count: number }\n",
-    "    | {\n",
-    "        read kind: \"ready\",\n",
-    "        read jsonl: string,\n",
-    "        read issue_count: number,\n",
-    "        read truncated: boolean,\n",
-    "        read byte_len: number,\n",
-    "    }\n",
-    "export type BeadsImportPhase =\n",
-    "    | { read kind: \"idle\" }\n",
-    "    | { read kind: \"confirming\", read target_project: string, read line_count: number }\n",
-    "    | { read kind: \"submitting\" }\n",
-    "    | { read kind: \"succeeded\", read summary: string }\n",
-    "    | { read kind: \"failed\", read message: string }\n",
-    "export type BeadsPage = {\n",
-    "    read project: string,\n",
-    "    read project_label: string,\n",
-    "    read revision: string,\n",
-    "    read offline: boolean,\n",
-    "    read can_export: boolean,\n",
-    "    read can_import: boolean,\n",
-    "    read export: BeadsExportState,\n",
-    "    read import_phase: BeadsImportPhase,\n",
-    "    read import_input_slot: string,\n",
-    "}\n",
-    "export type BeadsPageAction =\n",
-    "    | { read kind: \"refresh_export\", read project: string, read revision: string }\n",
-    "    | { read kind: \"request_import\", read project: string, read revision: string }\n",
-    "    | { read kind: \"confirm_import\", read project: string, read revision: string }\n",
-    "    | { read kind: \"cancel_import\", read project: string, read revision: string }\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/beads_page.luau");
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]

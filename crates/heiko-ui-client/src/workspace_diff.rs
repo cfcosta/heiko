@@ -3,49 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type WorkspaceDiffChangeKind = \"added\" | \"modified\" | \"removed\"\n",
-    "export type WorkspaceDiffFilterRun = {\n",
-    "    read id: string,\n",
-    "    read title: string,\n",
-    "}\n",
-    "export type WorkspaceDiffFileRow = {\n",
-    "    read repo: string,\n",
-    "    read path: string,\n",
-    "    read revision: string,\n",
-    "    read kind: WorkspaceDiffChangeKind,\n",
-    "    read added: number,\n",
-    "    read removed: number,\n",
-    "    read touched_by: { read [number]: string },\n",
-    "    read selected: boolean,\n",
-    "}\n",
-    "export type WorkspaceDiffState =\n",
-    "    | { read kind: \"loading\" }\n",
-    "    | { read kind: \"loaded\", read slot: string, read revision: string }\n",
-    "    | { read kind: \"unavailable\", read reason: string?, read retry_revision: string }\n",
-    "    | { read kind: \"failed\", read message: string, read retry_revision: string }\n",
-    "export type WorkspaceDiff = {\n",
-    "    read revision: string,\n",
-    "    read filters_revision: string,\n",
-    "    read project: string,\n",
-    "    read snapshot_loaded: boolean,\n",
-    "    read repo_names: { read [number]: string },\n",
-    "    read repo_filter: string?,\n",
-    "    read runs: { read [number]: WorkspaceDiffFilterRun },\n",
-    "    read run_filter: string?,\n",
-    "    read total_file_count: number,\n",
-    "    read has_repo_errors: boolean,\n",
-    "    read has_omitted_files: boolean,\n",
-    "    read files: { read [number]: WorkspaceDiffFileRow },\n",
-    "    read selected_state: WorkspaceDiffState?,\n",
-    "}\n",
-    "export type WorkspaceDiffAction =\n",
-    "    | { read kind: \"set_repo_filter\", read repo: string? }\n",
-    "    | { read kind: \"set_run_filter\", read run: string? }\n",
-    "    | { read kind: \"clear_filters\" }\n",
-    "    | { read kind: \"select_file\", read repo: string, read path: string }\n",
-    "    | { read kind: \"retry_file_diff\", read repo: string, read path: string }\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/workspace_diff.luau");
 
 pub use crate::common::ChangeKind;
 

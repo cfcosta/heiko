@@ -11,49 +11,7 @@ pub const PRIORITIES: [&str; 5] = ["P0", "P1", "P2", "P3", "P4"];
 /// Maximum accepted byte length for an explicit move reason string.
 pub const MAX_REASON_BYTES: usize = 512;
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type IssueTriageFeedbackTone = \"info\" | \"good\" | \"bad\"\n",
-    "export type IssueTriageFeedback = {\n",
-    "    read tone: IssueTriageFeedbackTone,\n",
-    "    read message: string,\n",
-    "}\n",
-    "export type IssueTriageMove = {\n",
-    "    read to: string,\n",
-    "    read label: string,\n",
-    "    read needs_reason: boolean,\n",
-    "    read revision: string,\n",
-    "}\n",
-    "export type IssueTriageProposal = {\n",
-    "    read id: string,\n",
-    "    read project: string,\n",
-    "    read issue: string,\n",
-    "    read base_column: string,\n",
-    "    read to: string,\n",
-    "    read title: string,\n",
-    "    read line: string,\n",
-    "    read confirm_label: string,\n",
-    "    read refuse_label: string,\n",
-    "    read revision: string,\n",
-    "}\n",
-    "export type IssueTriage = {\n",
-    "    read project: string,\n",
-    "    read issue: string,\n",
-    "    read revision: string,\n",
-    "    read current_column: string,\n",
-    "    read priority: string,\n",
-    "    read can_edit_priority: boolean,\n",
-    "    read priorities: { read [number]: string },\n",
-    "    read moves: { read [number]: IssueTriageMove },\n",
-    "    read proposals: { read [number]: IssueTriageProposal },\n",
-    "    read has_reason_slot: boolean,\n",
-    "    read feedback: IssueTriageFeedback?,\n",
-    "}\n",
-    "export type IssueTriageAction =\n",
-    "    | { read kind: \"set_priority\", read project: string, read issue: string, read priority: string }\n",
-    "    | { read kind: \"move\", read project: string, read issue: string, read to: string, read reason: string? }\n",
-    "    | { read kind: \"confirm_proposal\", read project: string, read issue: string, read move_id: string, read base: string }\n",
-    "    | { read kind: \"refuse_proposal\", read project: string, read issue: string, read move_id: string, read base: string }\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/issue_triage.luau");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -13,36 +13,8 @@ use crate::{
     oauth_account::{CoreAction, CoreState, OAuthAccountRow, bind_oauth_core},
 };
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type OpenRouterPlacement = \"setup\" | \"models\"\n",
-    "export type OpenRouterSignInPhase = \"idle\" | \"waiting\" | \"connected\" | \"failed\"\n",
-    "export type OpenRouterAccountRow = {\n",
-    "    read id: string,\n",
-    "    read revision: string,\n",
-    "    read label: string,\n",
-    "    read detail: string?,\n",
-    "    read active: boolean,\n",
-    "    read signed_in: boolean,\n",
-    "}\n",
-    "export type OpenRouterAccountView = {\n",
-    "    read revision: string,\n",
-    "    read placement: OpenRouterPlacement,\n",
-    "    read attempt: number,\n",
-    "    read phase: OpenRouterSignInPhase,\n",
-    "    read summary: string,\n",
-    "    read error: string?,\n",
-    "    read accounts: { read [number]: OpenRouterAccountRow },\n",
-    "    read can_sign_in: boolean,\n",
-    "    read can_cancel: boolean,\n",
-    "    read can_sign_out: boolean,\n",
-    "    read has_signin_slot: boolean,\n",
-    "}\n",
-    "export type OpenRouterAccountAction =\n",
-    "    | { read kind: \"sign_in\" }\n",
-    "    | { read kind: \"cancel\", read attempt: number }\n",
-    "    | { read kind: \"switch\", read id: string }\n",
-    "    | { read kind: \"sign_out\" }\n",
-);
+pub const LUAU_TYPES: &str =
+    include_str!("../luau_types/openrouter_account.luau");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

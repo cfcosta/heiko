@@ -5,38 +5,7 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_REPOS: usize = 32;
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type ReviewDraftWriteState =\n",
-    "    | { read kind: \"unavailable\" }\n",
-    "    | { read kind: \"ready\" }\n",
-    "    | { read kind: \"writing\" }\n",
-    "    | { read kind: \"failed\", read message: string }\n",
-    "export type ReviewDraftRepo = {\n",
-    "    read repo: string,\n",
-    "    read name: string,\n",
-    "    read head_branch: string,\n",
-    "    read base_branch: string,\n",
-    "    read draft_revision: string,\n",
-    "    read editable: boolean,\n",
-    "    read title_slot: string,\n",
-    "    read body_slot: string,\n",
-    "    read title: string,\n",
-    "    read body: string,\n",
-    "    read state_label: string?,\n",
-    "}\n",
-    "export type ReviewDraft = {\n",
-    "    read run: string,\n",
-    "    read revision: string,\n",
-    "    read draft_revision: string,\n",
-    "    read write_state: ReviewDraftWriteState,\n",
-    "    read can_write: boolean,\n",
-    "    read write_label: string,\n",
-    "    read error: string?,\n",
-    "    read repos: { read [number]: ReviewDraftRepo },\n",
-    "}\n",
-    "export type ReviewDraftAction =\n",
-    "    | { read kind: \"write\", read run: string, read revision: string, read draft_revision: string }\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/review_draft.luau");
 
 /// Canonical native title input slot name scoped to `(run, repo)`.
 pub fn title_slot_name(run: &str, repo: &str) -> String {

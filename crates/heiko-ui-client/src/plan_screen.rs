@@ -7,45 +7,7 @@ pub const MAX_PLAN_FIELDS: usize = 32;
 pub const MAX_STEPS: usize = 6;
 pub const APPROVAL_MESSAGE: &str = "Approve the plan and proceed.";
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type PlanPluginField = {\n",
-    "    read name: string,\n",
-    "    read value: string,\n",
-    "}\n",
-    "export type PlanFieldItem = {\n",
-    "    read name: string,\n",
-    "    read value: string,\n",
-    "    read set_by: string?,\n",
-    "}\n",
-    "export type PlanStepItem = {\n",
-    "    read kind: string,\n",
-    "    read summary: string,\n",
-    "}\n",
-    "export type PlanApprovalChoice = {\n",
-    "    read id: string,\n",
-    "    read label: string,\n",
-    "    read version: string,\n",
-    "    read enabled: boolean,\n",
-    "}\n",
-    "export type PlanScreen = {\n",
-    "    read run: string,\n",
-    "    read revision: string,\n",
-    "    read plan_version: string,\n",
-    "    read found: boolean,\n",
-    "    read title: string,\n",
-    "    read status: string,\n",
-    "    read model: string,\n",
-    "    read turn: number,\n",
-    "    read plugin_fields: { read [number]: PlanPluginField },\n",
-    "    read plan_fields: { read [number]: PlanFieldItem },\n",
-    "    read steps: { read [number]: PlanStepItem },\n",
-    "    read has_plugin_steps: boolean,\n",
-    "    read approval: PlanApprovalChoice?,\n",
-    "}\n",
-    "export type PlanScreenAction =\n",
-    "    | { read kind: \"approve\", read run: string, read plan_version: string }\n",
-    "    | { read kind: \"back_to_run\", read run: string }\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/plan_screen.luau");
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

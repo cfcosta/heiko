@@ -2,30 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type HistoryRow = {\n",
-    "    read id: string,\n",
-    "    read project: string,\n",
-    "    read title: string,\n",
-    "    read subtitle: string,\n",
-    "    read meta: string,\n",
-    "    read status: string,\n",
-    "    read selected: boolean,\n",
-    "}\n",
-    "export type History = {\n",
-    "    read revision: string,\n",
-    "    read project: string?,\n",
-    "    read count: number,\n",
-    "    read start: number,\n",
-    "    read anchor_index: number?,\n",
-    "    read selected_run: string?,\n",
-    "    read rows: { read [number]: HistoryRow },\n",
-    "}\n",
-    "export type HistoryAction = {\n",
-    "    read kind: \"open\",\n",
-    "    read run: string,\n",
-    "}\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/history.luau");
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

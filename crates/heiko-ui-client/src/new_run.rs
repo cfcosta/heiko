@@ -8,36 +8,7 @@ pub const MAX_LAUNCHES: usize = 32;
 pub const MAX_RECENT_RUNS: usize = 3;
 pub const HEADLINE: &str = "What should this run do?";
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type NewRunLaunchStatus =\n",
-    "    | { read kind: \"pending\" }\n",
-    "    | { read kind: \"failed\", read reason: string }\n",
-    "export type NewRunLaunchRow = {\n",
-    "    read request: string,\n",
-    "    read project: string,\n",
-    "    read headline: string,\n",
-    "    read model: string,\n",
-    "    read status: NewRunLaunchStatus,\n",
-    "}\n",
-    "export type NewRunRecentRow = {\n",
-    "    read run: string,\n",
-    "    read title: string,\n",
-    "    read status_label: string,\n",
-    "}\n",
-    "export type NewRun = {\n",
-    "    read project: string,\n",
-    "    read revision: string,\n",
-    "    read headline: string,\n",
-    "    read has_composer_slot: boolean,\n",
-    "    read launches: { read [number]: NewRunLaunchRow },\n",
-    "    read recent_runs: { read [number]: NewRunRecentRow },\n",
-    "}\n",
-    "export type NewRunAction =\n",
-    "    | { read kind: \"retry_launch\", read request: string, read revision: string }\n",
-    "    | { read kind: \"edit_launch\", read request: string, read revision: string }\n",
-    "    | { read kind: \"dismiss_launch\", read request: string, read revision: string }\n",
-    "    | { read kind: \"open_recent_run\", read run: string, read revision: string }\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/new_run.luau");
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]

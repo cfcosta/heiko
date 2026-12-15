@@ -4,36 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_REPOS: usize = 32;
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type ReviewOpenRepoSnapshot = {\n",
-    "    read repo: string,\n",
-    "    read head_revision: string?,\n",
-    "    read base: string,\n",
-    "    read title: string,\n",
-    "    read body: string,\n",
-    "}\n",
-    "export type ReviewOpenState = \"unavailable\" | \"ready\" | \"opening\" | \"failed\" | \"opened\"\n",
-    "export type ReviewOpen = {\n",
-    "    read run: string,\n",
-    "    read revision: string,\n",
-    "    read proposal_version: string,\n",
-    "    read state: ReviewOpenState,\n",
-    "    read can_open: boolean,\n",
-    "    read can_retry: boolean,\n",
-    "    read label: string,\n",
-    "    read repos: { read [number]: ReviewOpenRepoSnapshot },\n",
-    "    read error: string?,\n",
-    "    read outcome: string?,\n",
-    "}\n",
-    "export type ReviewOpenAction =\n",
-    "    | {\n",
-    "        read kind: \"open\",\n",
-    "        read run: string,\n",
-    "        read proposal_version: string,\n",
-    "        read repos: { read [number]: ReviewOpenRepoSnapshot },\n",
-    "        read confirmed: boolean,\n",
-    "    }\n",
-);
+pub const LUAU_TYPES: &str = include_str!("../luau_types/review_open.luau");
 
 /// Full opaque revision and exact displayed draft text for one repository in a
 /// pull request set being reviewed for opening.

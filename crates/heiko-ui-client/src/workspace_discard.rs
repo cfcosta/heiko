@@ -8,39 +8,8 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const LUAU_TYPES: &str = concat!(
-    "export type WorkspaceDiscardPhase = \"idle\" | \"confirming\"\n",
-    "export type WorkspaceDiscardChangeKind = \"added\" | \"modified\" | \"removed\"\n",
-    "export type WorkspaceDiscardReviewedFile = {\n",
-    "    read repo: string,\n",
-    "    read path: string,\n",
-    "    read kind: WorkspaceDiscardChangeKind,\n",
-    "    read added: number,\n",
-    "    read removed: number,\n",
-    "}\n",
-    "export type WorkspaceDiscardRepoIdentity = {\n",
-    "    read repo: string,\n",
-    "    read megamerge_commit_id: string,\n",
-    "    read wc_commit_id: string,\n",
-    "    read user_commits_above_megamerge: number,\n",
-    "}\n",
-    "export type WorkspaceDiscard = {\n",
-    "    read project: string,\n",
-    "    read snapshot_revision: number,\n",
-    "    read revision: string,\n",
-    "    read phase: WorkspaceDiscardPhase,\n",
-    "    read can_offer: boolean,\n",
-    "    read prompt: string?,\n",
-    "    read notice: string?,\n",
-    "    read repos: { read [number]: WorkspaceDiscardRepoIdentity },\n",
-    "    read files: { read [number]: WorkspaceDiscardReviewedFile },\n",
-    "    read user_commits_above_megamerge: number,\n",
-    "    read has_confirm_slot: boolean,\n",
-    "}\n",
-    "export type WorkspaceDiscardAction =\n",
-    "    | { read kind: \"offer\", read project: string, read snapshot_revision: number }\n",
-    "    | { read kind: \"cancel\", read project: string, read snapshot_revision: number }\n",
-);
+pub const LUAU_TYPES: &str =
+    include_str!("../luau_types/workspace_discard.luau");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
