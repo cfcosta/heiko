@@ -8,12 +8,9 @@ use std::{
 use serde_json::Value;
 
 use crate::{
-    PackageId,
-    RecordId,
     RecordRef,
     binding::{Handle, Owner, Registry},
     contract::QueryScope,
-    operation::OperationId,
     resolve::PublicPin,
     route::Route,
 };
@@ -104,12 +101,8 @@ pub enum Target {
     Local(LocalEvent),
 }
 
-/// The same native ID is carried by the frozen service operation.
-pub type RequestId = OperationId;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Accepted {
-    pub request: RequestId,
     pub effect: Effect,
 }
 
@@ -117,43 +110,15 @@ pub struct Accepted {
 pub enum Refusal {
     Expired,
     Duplicate,
-    Pending,
     Revoked,
     Invalid,
     NoEffect,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-struct Pending {
-    host: String,
-    principal: String,
-    provider: PackageId,
-    service: String,
-    project: String,
-    record: RecordId,
-    command: String,
-}
-
-impl From<&Proposal> for Pending {
-    fn from(proposal: &Proposal) -> Self {
-        Self {
-            host: proposal.scope.host.clone(),
-            principal: proposal.scope.principal.clone(),
-            provider: proposal.scope.provider.clone(),
-            service: proposal.scope.service.clone(),
-            project: proposal.scope.project.clone(),
-            record: proposal.record.id.clone(),
-            command: proposal.command.clone(),
-        }
-    }
 }
 
 #[derive(Default)]
 #[cfg_attr(test, derive(Debug))]
 pub struct Dispatcher {
     identity: Arc<()>,
-    pending: BTreeMap<Pending, RequestId>,
-    by_request: BTreeMap<RequestId, Pending>,
 }
 
 impl Dispatcher {
@@ -180,74 +145,19 @@ impl Dispatcher {
         if !authorize(&effect) {
             return Err(Refusal::Revoked);
         }
-        let pending = if let Effect::Service(proposal) = &effect {
-            if proposal.scope.provider != proposal.pin.provider
-                || proposal.scope.service != proposal.pin.name
-                || proposal.scope.version != proposal.pin.version
-                || proposal.scope.project.is_empty()
-                || proposal.record.id.as_str().is_empty()
-                || proposal.record.revision.as_str().is_empty()
-                || !proposal.pin.commands.get(&proposal.command).is_some_and(
-                    |command| {
-                        command.validate_arguments(&proposal.arguments).is_ok()
-                    },
-                )
-            {
-                return Err(Refusal::Invalid);
-            }
-            let key = Pending::from(proposal.as_ref());
-            if self.pending.contains_key(&key) {
-                return Err(Refusal::Pending);
-            }
-            Some(key)
-        } else {
-            None
-        };
 
-        let request = OperationId::new();
-        if let Some(pending) = pending {
-            self.pending.insert(pending.clone(), request);
-            self.by_request.insert(request, pending);
-        }
-        Ok(Accepted { request, effect })
-    }
-
-    pub fn tracks(&self, operation: RequestId) -> bool {
-        self.by_request.contains_key(&operation)
-    }
-
-    pub fn is_pending(&self, proposal: &Proposal) -> bool {
-        self.pending.contains_key(&Pending::from(proposal))
-    }
-
-    /// A terminal reply frees only the exact request it completes.
-    pub fn finish(&mut self, request: RequestId) -> bool {
-        let Some(key) = self.by_request.remove(&request) else {
-            return false;
-        };
-        self.pending.remove(&key);
-        true
+        Ok(Accepted { effect })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroU32;
-
-    use hegel::{TestCase, generators as gs};
-
     use super::*;
     use crate::{
         ContributionId,
-        Revision,
+        PackageId,
+        RecordId,
         binding::LocalControl,
-        contract::{
-            Command,
-            CommandResult,
-            CommandTarget,
-            OfflinePolicy,
-            Scope,
-        },
         plan::NodeKey,
     };
 
@@ -268,49 +178,6 @@ mod tests {
         }
     }
 
-    fn effect(id: &str, revision: &str) -> Effect {
-        let scope = QueryScope {
-            host: "desk".to_owned(),
-            principal: "owner".to_owned(),
-            provider: PackageId::new("checklist"),
-            service: "checklist.tasks".to_owned(),
-            project: "work".to_owned(),
-            version: NonZeroU32::MIN,
-            query: "list".to_owned(),
-            arguments: BTreeMap::new(),
-        };
-        let pin = PublicPin {
-            provider: scope.provider.clone(),
-            name: scope.service.clone(),
-            version: scope.version,
-            scope: Scope::Project,
-            row: BTreeMap::new(),
-            queries: BTreeMap::new(),
-            commands: BTreeMap::from([(
-                "finish".to_owned(),
-                Command {
-                    target: CommandTarget::Row,
-                    returns: CommandResult::Row,
-                    offline: OfflinePolicy::Queue,
-                    arguments: BTreeMap::new(),
-                    handler: Default::default(),
-                    row_revision: Default::default(),
-                },
-            )]),
-            fingerprint: String::new(),
-        };
-        Effect::Service(Box::new(Proposal {
-            scope,
-            pin,
-            command: "finish".to_owned(),
-            record: RecordRef {
-                id: RecordId::new(id),
-                revision: Revision::new(revision),
-            },
-            arguments: BTreeMap::new(),
-        }))
-    }
-
     #[test]
     fn client_activation_gate_freezes_once_and_keeps_both_paths_exclusive() {
         let owner = owner();
@@ -328,7 +195,10 @@ mod tests {
                             data: Value::Null,
                         }),
                     ),
-                    (b.clone(), Target::Direct(effect("b", "r7"))),
+                    (
+                        b.clone(),
+                        Target::Direct(Effect::SelectProject("r7".to_owned())),
+                    ),
                 ],
             )
             .unwrap();
@@ -352,7 +222,7 @@ mod tests {
                 |_| panic!("ran both updates"),
             )
             .unwrap();
-        assert_eq!(direct.effect, effect("b", "r7"));
+        assert_eq!(direct.effect, Effect::SelectProject("r7".to_owned()));
         assert_eq!(
             direct_call(&mut dispatch, &registry, &b7, true),
             Err(Refusal::Duplicate)
@@ -369,6 +239,17 @@ mod tests {
             ),
             Err(Refusal::Invalid)
         );
+        let a_none = capture(&registry, &a, Source::Keyboard);
+        assert_eq!(
+            dispatch.activate(
+                &registry,
+                &owner,
+                &a_none,
+                |_| true,
+                |_| Ok(None)
+            ),
+            Err(Refusal::NoEffect)
+        );
         let retry = capture(&registry, &a, Source::Accessibility);
         let separate = dispatch
             .activate(
@@ -378,35 +259,33 @@ mod tests {
                 |_| true,
                 |event| {
                     assert_eq!(event.name, "finish");
-                    Ok(Some(effect("a", "r1")))
+                    Ok(Some(Effect::SelectProject("r1".to_owned())))
                 },
             )
             .unwrap();
+        assert_eq!(separate.effect, Effect::SelectProject("r1".to_owned()));
 
         assert!(
             registry
                 .paint(
                     mount,
                     [
-                        (b.clone(), Target::Direct(effect("b", "r8"))),
-                        (b.clone(), Target::Direct(effect("b", "r9"))),
+                        (b.clone(), Target::Direct(Effect::Back)),
+                        (b.clone(), Target::Direct(Effect::Back)),
                     ],
                 )
                 .is_err()
         );
         assert!(registry.handle(mount, &b).is_some());
         registry
-            .paint(mount, [(b.clone(), Target::Direct(effect("b", "r8")))])
+            .paint(
+                mount,
+                [(
+                    b.clone(),
+                    Target::Direct(Effect::SelectProject("r8".to_owned())),
+                )],
+            )
             .unwrap();
-        let b8 = capture(&registry, &b, Source::Accessibility);
-        assert_eq!(
-            direct_call(&mut dispatch, &registry, &b8, true),
-            Err(Refusal::Pending)
-        );
-        assert_eq!(direct.effect, effect("b", "r7"));
-        assert!(dispatch.finish(separate.request));
-        assert!(!dispatch.finish(separate.request));
-        assert!(dispatch.finish(direct.request));
 
         let revoked = capture(&registry, &b, Source::Pointer);
         assert_eq!(
@@ -418,198 +297,13 @@ mod tests {
             direct_call(&mut dispatch, &registry, &new, true)
                 .unwrap()
                 .effect,
-            effect("b", "r8")
+            Effect::SelectProject("r8".to_owned())
         );
         registry.unmount(mount);
         assert_eq!(
             direct_call(&mut dispatch, &registry, &b7, true),
             Err(Refusal::Expired)
         );
-    }
-
-    fn paint(
-        registry: &mut Registry<Target>,
-        mount: crate::binding::MountId,
-        revisions: &[u32; 3],
-    ) {
-        registry
-            .paint(
-                mount,
-                [
-                    (
-                        key("a"),
-                        Target::Direct(effect("a", &revisions[0].to_string())),
-                    ),
-                    (
-                        key("b"),
-                        Target::Direct(effect("b", &revisions[1].to_string())),
-                    ),
-                    (
-                        key("local"),
-                        Target::Local(LocalEvent {
-                            name: format!("local-{}", revisions[2]),
-                            data: Value::Null,
-                        }),
-                    ),
-                ],
-            )
-            .unwrap();
-    }
-
-    #[hegel::test(test_cases = 48)]
-    fn client_activation_gate_matches_pending_and_replayed_event_model(
-        tc: TestCase,
-    ) {
-        struct Captured {
-            event: Event,
-            mount: u32,
-            revision: u32,
-            control: usize,
-            delivered: bool,
-        }
-
-        let step = |op, slot: u16, control: u16| op + 9 * slot + 54 * control;
-        let prefix = [
-            step(0, 0, 0),
-            step(0, 1, 1),
-            step(1, 1, 0),
-            step(1, 0, 0),
-            step(1, 0, 0),
-            step(5, 1, 0),
-            step(5, 0, 0),
-            step(0, 2, 2),
-            step(3, 2, 0),
-            step(1, 2, 0),
-            step(0, 3, 2),
-            step(4, 3, 0),
-            step(1, 3, 0),
-            step(0, 4, 0),
-            step(2, 4, 0),
-            step(1, 4, 0),
-            step(0, 5, 1),
-            step(8, 5, 0),
-            step(1, 5, 0),
-            step(7, 0, 1),
-            step(1, 5, 0),
-            step(6, 0, 0),
-            step(1, 0, 0),
-        ];
-        let steps = tc
-            .draw(gs::vecs(gs::integers::<u16>().max_value(161)).max_size(75));
-        let owner = owner();
-        let wrong_owner = Owner {
-            project: None,
-            ..owner.clone()
-        };
-        let mut registry = Registry::default();
-        let mut mount = registry.mount(owner.clone()).unwrap();
-        let mut mount_epoch = 0;
-        let mut revisions = [0_u32; 3];
-        paint(&mut registry, mount, &revisions);
-        let controls = [key("a"), key("b"), key("local")];
-        let mut gate = Dispatcher::default();
-        let mut pending = [None; 2];
-        let mut completed = [None; 2];
-        let mut captures: [Option<Captured>; 6] = std::array::from_fn(|_| None);
-
-        for step in prefix.into_iter().chain(steps) {
-            let slot = usize::from(step / 9 % 6);
-            let control = usize::from(step / 54 % 3);
-            let op = step % 9;
-            match op {
-                0 => {
-                    let event = Event::capture(
-                        registry.handle(mount, &controls[control]).unwrap(),
-                        [
-                            Source::Pointer,
-                            Source::Keyboard,
-                            Source::Accessibility,
-                        ][control],
-                    );
-                    captures[slot] = Some(Captured {
-                        event,
-                        mount: mount_epoch,
-                        revision: revisions[control],
-                        control,
-                        delivered: false,
-                    });
-                }
-                5 => {
-                    let index = slot % 2;
-                    if let Some(request) = pending[index].take() {
-                        assert!(gate.finish(request));
-                        completed[index] = Some(request);
-                    }
-                    if let Some(request) = completed[index] {
-                        assert!(!gate.finish(request));
-                    }
-                }
-                6 => {
-                    registry.unmount(mount);
-                    mount = registry.mount(owner.clone()).unwrap();
-                    mount_epoch += 1;
-                    paint(&mut registry, mount, &revisions);
-                }
-                7 => {
-                    revisions[control] += 1;
-                    paint(&mut registry, mount, &revisions);
-                }
-                _ => {
-                    let Some(captured) = &mut captures[slot] else {
-                        continue;
-                    };
-                    let control = captured.control;
-                    let index = usize::from(control == 1);
-                    let is_local = control == 2;
-                    let revision = &revisions[control].to_string();
-                    let expected_effect = effect(["a", "b"][index], revision);
-                    let can_deliver = op != 8
-                        && captured.mount == mount_epoch
-                        && captured.revision == revisions[control];
-                    let fresh = can_deliver && !captured.delivered;
-                    let refusal = if !can_deliver {
-                        Some(Refusal::Expired)
-                    } else if !fresh {
-                        Some(Refusal::Duplicate)
-                    } else if is_local && op == 3 {
-                        Some(Refusal::NoEffect)
-                    } else if is_local && op == 4 {
-                        Some(Refusal::Invalid)
-                    } else if op == 2 {
-                        Some(Refusal::Revoked)
-                    } else if pending[index].is_some() {
-                        Some(Refusal::Pending)
-                    } else {
-                        None
-                    };
-                    captured.delivered |= can_deliver;
-                    let mut updates = 0;
-                    let result = gate.activate(
-                        &registry,
-                        if op == 8 { &wrong_owner } else { &owner },
-                        &captured.event.clone(),
-                        |_| op != 2,
-                        |event| {
-                            updates += 1;
-                            assert_eq!(event.name, format!("local-{revision}"));
-                            match op {
-                                3 => Ok(None),
-                                4 => Err(Refusal::Invalid),
-                                _ => Ok(Some(expected_effect.clone())),
-                            }
-                        },
-                    );
-                    assert_eq!(updates, usize::from(fresh && is_local));
-                    if let Some(refusal) = refusal {
-                        assert_eq!(result, Err(refusal));
-                    } else {
-                        let accepted = result.unwrap();
-                        assert_eq!(accepted.effect, expected_effect);
-                        pending[index] = Some(accepted.request);
-                    }
-                }
-            }
-        }
     }
 
     #[test]

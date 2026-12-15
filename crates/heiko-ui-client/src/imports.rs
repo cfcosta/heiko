@@ -49,7 +49,37 @@ fn unique_operations<'de, D: Deserializer<'de>>(
     Ok(names)
 }
 
+fn bare_identifier(name: &str) -> bool {
+    is_identifier(name)
+        && !name.contains('-')
+        && !matches!(
+            name,
+            "and"
+                | "break"
+                | "continue"
+                | "do"
+                | "else"
+                | "elseif"
+                | "end"
+                | "false"
+                | "for"
+                | "function"
+                | "if"
+                | "in"
+                | "local"
+                | "nil"
+                | "not"
+                | "or"
+                | "repeat"
+                | "return"
+                | "then"
+                | "true"
+                | "until"
+                | "while"
+        )
+}
+
 pub fn valid_alias(name: &str) -> bool {
-    crate::type_names::bare_identifier(name)
+    bare_identifier(name)
         && !matches!(name, "heiko" | "ui" | "services" | "self" | "_G")
 }

@@ -25,7 +25,6 @@ pub mod route;
 pub mod search;
 pub mod secret_entry;
 pub mod slice;
-pub mod type_names;
 pub mod workspace_filter;
 pub mod workspace_terminal;
 
