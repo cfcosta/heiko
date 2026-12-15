@@ -695,17 +695,18 @@ impl Agents {
             local_week(self.0.clock.as_ref(), now);
         let mut initialized = Vec::with_capacity(missing.len());
         for (name, kind) in missing {
-            let TriggerKind::Schedule { every, at, days } = &kind else {
+            let TriggerKind::Schedule(cadence) = &kind else {
                 continue;
             };
+            let (every, at, days) = cadence.as_policy_parts();
             if let Some(next) = eval_next_due(
                 policy.as_ref(),
                 agent,
                 "schedule",
                 &name,
-                every.clone(),
-                at.clone(),
-                days.clone(),
+                every,
+                at,
+                days,
                 now,
                 None,
                 &day_midnights,
@@ -718,17 +719,18 @@ impl Agents {
         }
         let mut advanced = Vec::with_capacity(due_now.len());
         for (name, kind, fired) in due_now {
-            let TriggerKind::Schedule { every, at, days } = &kind else {
+            let TriggerKind::Schedule(cadence) = &kind else {
                 continue;
             };
+            let (every, at, days) = cadence.as_policy_parts();
             if let Some(next) = eval_next_due(
                 policy.as_ref(),
                 agent,
                 "schedule",
                 &name,
-                every.clone(),
-                at.clone(),
-                days.clone(),
+                every,
+                at,
+                days,
                 now,
                 Some(fired),
                 &day_midnights,
@@ -874,8 +876,7 @@ impl Agents {
     ) {
         let result = match kind {
             TriggerKind::Poll {
-                tool: Some(tool),
-                args,
+                poll: crate::PollSource::Tool { name: tool, args },
                 ..
             } => {
                 let args = args.clone().unwrap_or_else(|| json!({}));
@@ -883,9 +884,10 @@ impl Agents {
                 self.0.env.call_tool(&checkout, tool, args).await
             }
             TriggerKind::Poll {
-                http: Some(spec), ..
+                poll: crate::PollSource::Http(spec),
+                ..
             } => self.0.env.fetch(agent, spec.clone()).await,
-            _ => Err("this poll names no tool and no request".to_owned()),
+            _ => unreachable!("run_poll is only called for Poll triggers"),
         };
         let items = match result {
             Ok(result) => self.poll_items(agent, trigger, &result).await,

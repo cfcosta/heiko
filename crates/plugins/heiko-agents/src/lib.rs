@@ -44,7 +44,14 @@ pub mod ui;
 pub use agents::{
     Agents,
     SAVE_SOON,
-    scheduled::{MAX_SCHEDULED, Made, Plan},
+    scheduled::{
+        MAX_SCHEDULED,
+        Made,
+        NonEmptyTrimmedString,
+        Plan,
+        PlanWhen,
+        ScheduleName,
+    },
     talk::{MAX_HOPS, MAX_MESSAGE, MAX_TEXT, message_data},
 };
 #[cfg(feature = "host")]
@@ -183,32 +190,147 @@ pub struct Trigger {
     pub live: Option<bool>,
 }
 
+/// A day of the week as schedules write it (`Mon` to `Sun`).
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+)]
+pub enum Weekday {
+    Mon,
+    Tue,
+    Wed,
+    Thu,
+    Fri,
+    Sat,
+    Sun,
+}
+
+impl Weekday {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Mon => "Mon",
+            Self::Tue => "Tue",
+            Self::Wed => "Wed",
+            Self::Thu => "Thu",
+            Self::Fri => "Fri",
+            Self::Sat => "Sat",
+            Self::Sun => "Sun",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw {
+            "Mon" => Ok(Self::Mon),
+            "Tue" => Ok(Self::Tue),
+            "Wed" => Ok(Self::Wed),
+            "Thu" => Ok(Self::Thu),
+            "Fri" => Ok(Self::Fri),
+            "Sat" => Ok(Self::Sat),
+            "Sun" => Ok(Self::Sun),
+            other => Err(format!("`{other}` is not a day: Mon to Sun")),
+        }
+    }
+}
+
+/// How a schedule trigger fires: every interval, or at a local time on
+/// chosen days of the week.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScheduleCadence {
+    /// Every interval, like `"15m"`.
+    Every(String),
+    /// At a local time (`"09:00"`) on some days of the week (`Mon` to
+    /// `Sun`); empty is every day.
+    DailyAt { at: String, days: Vec<Weekday> },
+}
+
+impl ScheduleCadence {
+    #[cfg(feature = "host")]
+    pub(crate) fn as_policy_parts(
+        &self,
+    ) -> (Option<String>, Option<String>, Vec<String>) {
+        match self {
+            Self::Every(every) => (Some(every.clone()), None, Vec::new()),
+            Self::DailyAt { at, days } => (
+                None,
+                Some(at.clone()),
+                days.iter().map(|day| day.as_str().to_owned()).collect(),
+            ),
+        }
+    }
+}
+
+/// What a poll trigger calls on each interval.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PollSource {
+    /// A tool call, with optional JSON arguments.
+    Tool {
+        name: String,
+        args: Option<serde_json::Value>,
+    },
+    /// An HTTP request spec, its secrets as markers (`{ "$secret": name }`).
+    Http(serde_json::Value),
+}
+
 /// What kind of thing wakes an agent (ADR 0037's table). Step 1 fires
 /// schedules and commands; the others are declared now so what the
 /// interface reads keeps its shape as they come.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(try_from = "TriggerKindWire", into = "TriggerKindWire")]
 pub enum TriggerKind {
     /// Every interval (`every = "15m"`), or at a local time
     /// (`at = "09:00"`) on some days of the week.
+    Schedule(ScheduleCadence),
+    /// `/<command> args` in any composer.
+    Command {
+        command: String,
+        hint: Option<String>,
+    },
+    /// A tool or an HTTP request, every interval, once per new item.
+    /// `source` names it for a person; `poll` is what the host calls.
+    Poll {
+        source: String,
+        every: String,
+        poll: PollSource,
+    },
+    /// A stream it keeps open: server-sent events or a websocket. Its
+    /// `parse` turns each frame into an event, or into nothing.
+    Stream {
+        url: String,
+        via: StreamVia,
+        /// Sent as it opens, its secrets as markers
+        /// (`{ "$secret": name }`).
+        headers: Option<serde_json::Value>,
+    },
+    /// An MCP server's resource, through `resources/subscribe`.
+    Mcp { server: String, uri: String },
+    /// Another agent's messages.
+    Message,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum TriggerKindWire {
     Schedule {
         #[serde(default)]
         every: Option<String>,
         #[serde(default)]
         at: Option<String>,
-        /// `Mon` to `Sun`; empty is every day.
         #[serde(default)]
-        days: Vec<String>,
+        days: Vec<Weekday>,
     },
-    /// `/<command> args` in any composer.
     Command {
         command: String,
         #[serde(default)]
         hint: Option<String>,
     },
-    /// A tool or an HTTP request, every interval, once per new item.
-    /// `source` names it for a person; `tool` and `args`, or `http`,
-    /// are what the host calls.
     Poll {
         source: String,
         every: String,
@@ -216,25 +338,132 @@ pub enum TriggerKind {
         tool: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         args: Option<serde_json::Value>,
-        /// The request, its secrets as markers (`{ "$secret": name }`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         http: Option<serde_json::Value>,
     },
-    /// A stream it keeps open: server-sent events or a websocket. Its
-    /// `parse` turns each frame into an event, or into nothing.
     Stream {
         url: String,
         #[serde(default)]
         via: StreamVia,
-        /// Sent as it opens, its secrets as markers
-        /// (`{ "$secret": name }`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         headers: Option<serde_json::Value>,
     },
-    /// An MCP server's resource, through `resources/subscribe`.
-    Mcp { server: String, uri: String },
-    /// Another agent's messages.
+    Mcp {
+        server: String,
+        uri: String,
+    },
     Message,
+}
+
+impl From<TriggerKind> for TriggerKindWire {
+    fn from(kind: TriggerKind) -> Self {
+        match kind {
+            TriggerKind::Schedule(ScheduleCadence::Every(every)) => {
+                Self::Schedule {
+                    every: Some(every),
+                    at: None,
+                    days: Vec::new(),
+                }
+            }
+            TriggerKind::Schedule(ScheduleCadence::DailyAt { at, days }) => {
+                Self::Schedule {
+                    every: None,
+                    at: Some(at),
+                    days,
+                }
+            }
+            TriggerKind::Command { command, hint } => {
+                Self::Command { command, hint }
+            }
+            TriggerKind::Poll {
+                source,
+                every,
+                poll,
+            } => match poll {
+                PollSource::Tool { name, args } => Self::Poll {
+                    source,
+                    every,
+                    tool: Some(name),
+                    args,
+                    http: None,
+                },
+                PollSource::Http(spec) => Self::Poll {
+                    source,
+                    every,
+                    tool: None,
+                    args: None,
+                    http: Some(spec),
+                },
+            },
+            TriggerKind::Stream { url, via, headers } => {
+                Self::Stream { url, via, headers }
+            }
+            TriggerKind::Mcp { server, uri } => Self::Mcp { server, uri },
+            TriggerKind::Message => Self::Message,
+        }
+    }
+}
+
+impl TryFrom<TriggerKindWire> for TriggerKind {
+    type Error = &'static str;
+
+    fn try_from(wire: TriggerKindWire) -> Result<Self, Self::Error> {
+        match wire {
+            TriggerKindWire::Schedule { every, at, days } => {
+                match (every, at) {
+                    (Some(every), None) if days.is_empty() => {
+                        Ok(Self::Schedule(ScheduleCadence::Every(every)))
+                    }
+                    (Some(_), None) => {
+                        Err("a schedule's `days` go with `at`, not `every`")
+                    }
+                    (None, Some(at)) => {
+                        Ok(Self::Schedule(ScheduleCadence::DailyAt {
+                            at,
+                            days,
+                        }))
+                    }
+                    (Some(_), Some(_)) => {
+                        Err("a schedule is `every` or `at`, not both")
+                    }
+                    (None, None) => Err("a schedule needs `every` or `at`"),
+                }
+            }
+            TriggerKindWire::Command { command, hint } => {
+                Ok(Self::Command { command, hint })
+            }
+            TriggerKindWire::Poll {
+                source,
+                every,
+                tool,
+                args,
+                http,
+            } => {
+                let poll = match (tool, http) {
+                    (Some(name), None) => PollSource::Tool { name, args },
+                    (None, Some(spec)) => PollSource::Http(spec),
+                    (Some(_), Some(_)) => {
+                        return Err("a poll is `tool` or `http`, not both");
+                    }
+                    (None, None) => {
+                        return Err("a poll needs `tool` or `http`");
+                    }
+                };
+                Ok(Self::Poll {
+                    source,
+                    every,
+                    poll,
+                })
+            }
+            TriggerKindWire::Stream { url, via, headers } => {
+                Ok(Self::Stream { url, via, headers })
+            }
+            TriggerKindWire::Mcp { server, uri } => {
+                Ok(Self::Mcp { server, uri })
+            }
+            TriggerKindWire::Message => Ok(Self::Message),
+        }
+    }
 }
 
 /// What a stream trigger reads.
@@ -637,5 +866,89 @@ mod tests {
             ["gemini-2.5-pro", "gemini-2.5-flash"]
         );
         assert_eq!(overview.default_model(), "gemini-2.5-flash");
+    }
+
+    #[test]
+    fn trigger_kind_wire_json_roundtrips_and_rejects_invalid_shapes() {
+        let cases = [
+            (
+                TriggerKind::Schedule(ScheduleCadence::Every("15m".into())),
+                serde_json::json!({
+                    "kind": "schedule",
+                    "every": "15m",
+                    "at": null,
+                    "days": [],
+                }),
+            ),
+            (
+                TriggerKind::Schedule(ScheduleCadence::DailyAt {
+                    at: "09:00".into(),
+                    days: vec![Weekday::Mon, Weekday::Fri],
+                }),
+                serde_json::json!({
+                    "kind": "schedule",
+                    "every": null,
+                    "at": "09:00",
+                    "days": ["Mon", "Fri"],
+                }),
+            ),
+            (
+                TriggerKind::Poll {
+                    source: "tool list".into(),
+                    every: "5m".into(),
+                    poll: PollSource::Tool {
+                        name: "list".into(),
+                        args: Some(serde_json::json!({ "limit": 10 })),
+                    },
+                },
+                serde_json::json!({
+                    "kind": "poll",
+                    "source": "tool list",
+                    "every": "5m",
+                    "tool": "list",
+                    "args": { "limit": 10 },
+                }),
+            ),
+            (
+                TriggerKind::Poll {
+                    source: "https://example.com".into(),
+                    every: "5m".into(),
+                    poll: PollSource::Http(
+                        serde_json::json!({ "url": "https://example.com" }),
+                    ),
+                },
+                serde_json::json!({
+                    "kind": "poll",
+                    "source": "https://example.com",
+                    "every": "5m",
+                    "http": { "url": "https://example.com" },
+                }),
+            ),
+        ];
+        for (kind, expected_json) in cases {
+            assert_eq!(serde_json::to_value(&kind).unwrap(), expected_json);
+            assert_eq!(
+                serde_json::from_value::<TriggerKind>(expected_json).unwrap(),
+                kind
+            );
+        }
+        for invalid in [
+            serde_json::json!({ "kind": "schedule" }),
+            serde_json::json!({ "kind": "schedule", "every": "1h", "at": "09:00" }),
+            serde_json::json!({ "kind": "schedule", "every": "1h", "days": ["Mon"] }),
+            serde_json::json!({ "kind": "poll", "source": "s", "every": "5m" }),
+            serde_json::json!({
+                "kind": "poll",
+                "source": "s",
+                "every": "5m",
+                "tool": "t",
+                "http": { "url": "https://example.com" },
+            }),
+        ] {
+            assert!(
+                serde_json::from_value::<TriggerKind>(invalid.clone()).is_err(),
+                "expected invalid wire shape to fail: {invalid}"
+            );
+        }
     }
 }

@@ -189,9 +189,10 @@ mod tests {
             TriggerKind::Poll {
                 source: "s".into(),
                 every: "10m".into(),
-                tool: Some("t".into()),
-                args: None,
-                http: None,
+                poll: crate::PollSource::Tool {
+                    name: "t".into(),
+                    args: None,
+                },
             },
             0,
         )

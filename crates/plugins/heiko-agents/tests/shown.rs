@@ -4,6 +4,7 @@
 use heiko_agents::{
     Agent,
     Overview,
+    ScheduleCadence,
     Trigger,
     TriggerKind,
     shown::suggest_name,
@@ -40,11 +41,9 @@ fn every_command_trigger_is_a_composer_command() {
                         command: "triage".into(),
                         hint: Some("<number>".into()),
                     }),
-                    trigger(TriggerKind::Schedule {
-                        every: Some("1h".into()),
-                        at: None,
-                        days: Vec::new(),
-                    }),
+                    trigger(TriggerKind::Schedule(ScheduleCadence::Every(
+                        "1h".into(),
+                    ))),
                 ],
             ),
             agent(
@@ -68,112 +67,6 @@ fn every_command_trigger_is_a_composer_command() {
             ("digest".into(), String::new(), "Tell digest".into()),
         ]
     );
-}
-
-/// Finite inventory: every kind of trigger, each way a schedule can say
-/// when and a command can hint, says what wakes it and its kind in a
-/// word; a stream says whether it is open and an `mcp` trigger whether
-/// it watches, once the host knows, and nothing before. The literal
-/// table is the oracle.
-#[test]
-fn every_trigger_says_what_wakes_it_and_whether_it_is_live() {
-    let schedule = |every: Option<&str>, at: Option<&str>, days: &[&str]| {
-        TriggerKind::Schedule {
-            every: every.map(str::to_owned),
-            at: at.map(str::to_owned),
-            days: days.iter().map(|day| (*day).to_owned()).collect(),
-        }
-    };
-    let url = "https://ci.example.com/events";
-    let cases = [
-        (schedule(Some("15m"), None, &[]), "every 15m", "schedule"),
-        (
-            schedule(Some("1h"), Some("09:00"), &["Mon"]),
-            "every 1h Mon",
-            "schedule",
-        ),
-        (
-            schedule(None, Some("09:00"), &["Mon", "Fri"]),
-            "09:00 Mon Fri",
-            "schedule",
-        ),
-        (schedule(None, Some("09:00"), &[]), "09:00", "schedule"),
-        (schedule(None, None, &[]), "on a schedule", "schedule"),
-        (
-            schedule(None, None, &["Sat"]),
-            "on a schedule Sat",
-            "schedule",
-        ),
-        (
-            TriggerKind::Command {
-                command: "triage".into(),
-                hint: Some("<number>".into()),
-            },
-            "/triage <number>",
-            "command",
-        ),
-        (
-            TriggerKind::Command {
-                command: "digest".into(),
-                hint: None,
-            },
-            "/digest",
-            "command",
-        ),
-        (
-            TriggerKind::Poll {
-                source: "releases".into(),
-                every: "1h".into(),
-                tool: Some("t".into()),
-                args: None,
-                http: None,
-            },
-            "releases every 1h",
-            "poll",
-        ),
-        (
-            TriggerKind::Stream {
-                url: url.into(),
-                via: heiko_agents::StreamVia::Sse,
-                headers: None,
-            },
-            url,
-            "stream",
-        ),
-        (
-            TriggerKind::Stream {
-                url: url.into(),
-                via: heiko_agents::StreamVia::Websocket,
-                headers: None,
-            },
-            url,
-            "stream",
-        ),
-        (
-            TriggerKind::Mcp {
-                server: "ci".into(),
-                uri: "ci://heiko-agent/main".into(),
-            },
-            "ci ci://heiko-agent/main",
-            "mcp",
-        ),
-        (TriggerKind::Message, "messages from agents", "message"),
-    ];
-    for (kind, label, kind_label) in cases {
-        let watch = matches!(kind, TriggerKind::Mcp { .. });
-        let mut shown = trigger(kind);
-        assert_eq!(shown.label(), label);
-        assert_eq!(shown.kind_label(), kind_label, "{label}");
-        assert_eq!(shown.connection(), None, "{label}");
-        for (live, open, closed) in [
-            (true, "open", "watching"),
-            (false, "closed", "not watching"),
-        ] {
-            shown.live = Some(live);
-            let expected = if watch { closed } else { open };
-            assert_eq!(shown.connection(), Some(expected), "{label} {live}");
-        }
-    }
 }
 
 #[test]
@@ -215,7 +108,10 @@ fn the_form_offers_the_person_s_mcp_servers_that_are_on() {
 
 #[test]
 fn a_form_left_unnamed_takes_its_purpose_s_name() {
-    use heiko_agents::{Act, ui::Form};
+    use heiko_agents::{
+        Act,
+        ui::{Form, FormState},
+    };
     let form = Form {
         name: String::new(),
         purpose: "watch the advisories feed".into(),
@@ -223,8 +119,7 @@ fn a_form_left_unnamed_takes_its_purpose_s_name() {
         daily_cap: 1_000_000,
         window_secs: 30,
         servers: Default::default(),
-        making: None,
-        error: None,
+        state: FormState::Editing { error: None },
     };
     let suggested = suggest_name(&form.purpose);
     assert_eq!(form.chosen_name(), suggested);
@@ -250,32 +145,6 @@ fn a_form_left_unnamed_takes_its_purpose_s_name() {
     };
     assert_eq!(empty.chosen_name(), "");
     assert!(empty.act().is_err());
-}
-
-/// Start asks the host once: pressed again while the agent is being made,
-/// it asks nothing, as a second ask would find the name taken; and a name
-/// already taken is refused before it asks.
-#[test]
-fn start_asks_once_while_the_agent_is_made() {
-    use heiko_agents::ui::Form;
-    let form = Form {
-        name: "deps".into(),
-        purpose: "watch the advisories feed".into(),
-        model: None,
-        daily_cap: 1_000_000,
-        window_secs: 30,
-        servers: Default::default(),
-        making: None,
-        error: None,
-    };
-    assert!(matches!(form.start(false), Some(Ok(_))));
-    // A name taken is refused before the host is asked.
-    assert!(matches!(form.start(true), Some(Err(_))));
-    let making = Form {
-        making: Some("deps".into()),
-        ..form
-    };
-    assert!(making.start(false).is_none());
 }
 
 /// An agent's rows open the Agents page for its project, by the

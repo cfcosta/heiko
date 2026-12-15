@@ -11,6 +11,7 @@ use super::{Agents, local_week};
 use crate::{
     NAME,
     Scheduled,
+    Weekday,
     When,
     clock,
     event::{Event, Kind},
@@ -20,28 +21,133 @@ use crate::{
 /// a loop stops here, not at its cap.
 pub const MAX_SCHEDULED: usize = 100;
 
-/// What an agent asks to schedule: a name, a note, and exactly one of
-/// `in` or `on` (once) or `every` or `at` (again and again).
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Plan {
-    pub name: String,
-    pub note: String,
+/// A validated schedule name: lower-case ASCII letters, digits, `-` and `_`,
+/// starting with a letter, at most 40 bytes.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ScheduleName(String);
+
+impl ScheduleName {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let name = raw.trim();
+        let valid = (1..=40).contains(&name.len())
+            && name.starts_with(|c: char| c.is_ascii_lowercase())
+            && name.chars().all(|c| {
+                c.is_ascii_lowercase()
+                    || c.is_ascii_digit()
+                    || c == '-'
+                    || c == '_'
+            });
+        if valid {
+            Ok(Self(name.to_owned()))
+        } else {
+            Err(format!(
+                "`{name}` cannot name a schedule: lower-case letters, digits, \
+                 `-` and `_`, starting with a letter, at most 40"
+            ))
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn into_inner(self) -> String {
+        self.0
+    }
+}
+
+/// A trimmed, non-empty string (such as a schedule's note).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct NonEmptyTrimmedString(String);
+
+impl NonEmptyTrimmedString {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            Err("Leave yourself a note: what to do then".to_owned())
+        } else {
+            Ok(Self(trimmed.to_owned()))
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn into_inner(self) -> String {
+        self.0
+    }
+}
+
+/// When a [`Plan`] asks to fire: once (`In` or `On`) or again and again
+/// (`Every` or `At`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlanWhen {
     /// Once, after this long: `"2h"`.
-    #[serde(default, rename = "in")]
-    pub after: Option<String>,
+    In(String),
     /// Once, at this local date and time: `"2026-10-13 09:00"`.
-    #[serde(default)]
-    pub on: Option<String>,
+    On(String),
     /// Every interval: `"15m"`.
+    Every(String),
+    /// At a local time each day (`"09:00"`), on `days` (empty is every day).
+    At { at: String, days: Vec<Weekday> },
+}
+
+/// What an agent asks to schedule: a validated name, a non-empty note, and
+/// exactly one of `in`, `on`, `every`, or `at`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "PlanWire")]
+pub struct Plan {
+    pub name: ScheduleName,
+    pub note: NonEmptyTrimmedString,
+    pub when: PlanWhen,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlanWire {
+    name: String,
+    note: String,
+    #[serde(default, rename = "in")]
+    after: Option<String>,
     #[serde(default)]
-    pub every: Option<String>,
-    /// At a local time each day: `"09:00"`.
+    on: Option<String>,
     #[serde(default)]
-    pub at: Option<String>,
-    /// With `at`, the days: `Mon` to `Sun`; none is every day.
+    every: Option<String>,
     #[serde(default)]
-    pub days: Vec<String>,
+    at: Option<String>,
+    #[serde(default)]
+    days: Vec<String>,
+}
+
+impl TryFrom<PlanWire> for Plan {
+    type Error = String;
+
+    fn try_from(wire: PlanWire) -> Result<Self, Self::Error> {
+        let name = ScheduleName::parse(&wire.name)?;
+        let note = NonEmptyTrimmedString::parse(&wire.note)?;
+        let when = match (wire.after, wire.on, wire.every, wire.at) {
+            (Some(after), None, None, None) => PlanWhen::In(after),
+            (None, Some(on), None, None) => PlanWhen::On(on),
+            (None, None, Some(every), None) => PlanWhen::Every(every),
+            (None, None, None, Some(at)) => {
+                let days = wire
+                    .days
+                    .iter()
+                    .map(|day| Weekday::parse(day))
+                    .collect::<Result<Vec<_>, _>>()?;
+                PlanWhen::At { at, days }
+            }
+            _ => {
+                return Err(
+                    "Say when with one of `in` or `on`, for once, or `every` \
+                     or `at`, for again and again"
+                        .to_owned(),
+                );
+            }
+        };
+        Ok(Self { name, note, when })
+    }
 }
 
 /// What [`Agents::schedule`] made.
@@ -63,7 +169,6 @@ impl Agents {
         let policy = self.policy()?;
         let now = self.0.clock.now();
         let clock = self.0.clock.as_ref();
-        let trimmed_name = plan.name.trim().to_owned();
         let declared_triggers: Vec<String> = self
             .0
             .registry
@@ -81,30 +186,42 @@ impl Agents {
             .read_kept(agent, |kept| {
                 (
                     kept.scheduled.len(),
-                    kept.scheduled.contains_key(&trimmed_name),
+                    kept.scheduled.contains_key(plan.name.as_str()),
                 )
             })
             .await;
-        let on_parsed = plan
-            .on
-            .as_deref()
-            .and_then(|on| clock::parse_local(clock, on));
+        let (after, on, every, at, days) = match plan.when {
+            PlanWhen::In(after) => (Some(after), None, None, None, Vec::new()),
+            PlanWhen::On(on) => (None, Some(on), None, None, Vec::new()),
+            PlanWhen::Every(every) => {
+                (None, None, Some(every), None, Vec::new())
+            }
+            PlanWhen::At { at, days } => (
+                None,
+                None,
+                None,
+                Some(at),
+                days.into_iter().map(|d| d.as_str().to_owned()).collect(),
+            ),
+        };
+        let on_parsed =
+            on.as_deref().and_then(|on| clock::parse_local(clock, on));
         let on_local = on_parsed.map(|at| clock::local(clock, at));
         let on_example = clock::local(clock, now.saturating_add(86_400));
         let (day_midnights, day_weekdays) = local_week(clock, now);
 
         let validated = policy
             .validate_plan(PlanInput {
-                name: plan.name,
-                note: plan.note,
-                after: plan.after,
-                on: plan.on,
+                name: plan.name.into_inner(),
+                note: plan.note.into_inner(),
+                after,
+                on,
                 on_parsed,
                 on_local,
                 on_example,
-                every: plan.every,
-                at: plan.at,
-                days: plan.days,
+                every,
+                at,
+                days,
                 now,
                 declared_triggers,
                 current_count,
@@ -290,5 +407,41 @@ impl Agents {
             fired_any
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plan_wire_rejects_invalid_name_note_when_and_days() {
+        let err = |value: serde_json::Value| {
+            serde_json::from_value::<Plan>(value)
+                .unwrap_err()
+                .to_string()
+        };
+        assert!(
+            err(json!({ "name": "Check", "note": "n", "in": "1h" }))
+                .contains("cannot name")
+        );
+        assert!(
+            err(json!({ "name": "x", "note": " ", "in": "1h" }))
+                .contains("note")
+        );
+        assert!(err(json!({ "name": "x", "note": "n" })).contains("Say when"));
+        assert!(
+            err(json!({ "name": "x", "note": "n", "in": "1h", "every": "1h" }))
+                .contains("Say when")
+        );
+        assert!(
+            err(json!({
+                "name": "x",
+                "note": "n",
+                "at": "09:00",
+                "days": ["Someday"],
+            }))
+            .contains("not a day")
+        );
     }
 }

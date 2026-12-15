@@ -510,19 +510,22 @@ async fn load(
     let (day_midnights, day_weekdays) = crate::agents::local_week(clock, now);
     for trigger in &declared.triggers {
         let checked = match &trigger.kind {
-            TriggerKind::Schedule { every, at, days } => match policy {
-                Some(policy) => policy
-                    .next_due(ScheduleEvalInput {
-                        every: every.clone(),
-                        at: at.clone(),
-                        days: days.clone(),
-                        after: now,
-                        fired_due: None,
-                        day_midnights: day_midnights.clone(),
-                        day_weekdays: day_weekdays.clone(),
-                    })
-                    .await
-                    .map(|_| ()),
+            TriggerKind::Schedule(cadence) => match policy {
+                Some(policy) => {
+                    let (every, at, days) = cadence.as_policy_parts();
+                    policy
+                        .next_due(ScheduleEvalInput {
+                            every,
+                            at,
+                            days,
+                            after: now,
+                            fired_due: None,
+                            day_midnights: day_midnights.clone(),
+                            day_weekdays: day_weekdays.clone(),
+                        })
+                        .await
+                        .map(|_| ())
+                }
                 None => {
                     Err("no active plugin fills heiko.agent-policy".to_owned())
                 }

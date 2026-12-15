@@ -1,7 +1,16 @@
 //! How every interface words an agent: its state, what wakes it, and
 //! when, said relative to now so no window needs the host's time zone.
 
-use crate::{Agent, Status, Trigger, TriggerKind, When, valid_name};
+use crate::{
+    Agent,
+    ScheduleCadence,
+    Status,
+    Trigger,
+    TriggerKind,
+    Weekday,
+    When,
+    valid_name,
+};
 
 /// Now, in seconds since the epoch.
 pub fn now() -> i64 {
@@ -102,16 +111,16 @@ impl Trigger {
     /// `/triage <number>`.
     pub fn label(&self) -> String {
         match &self.kind {
-            TriggerKind::Schedule { every, at, days } => {
-                let when = match (every, at) {
-                    (Some(every), _) => format!("every {every}"),
-                    (None, Some(at)) => at.clone(),
-                    (None, None) => "on a schedule".to_owned(),
-                };
+            TriggerKind::Schedule(ScheduleCadence::Every(every)) => {
+                format!("every {every}")
+            }
+            TriggerKind::Schedule(ScheduleCadence::DailyAt { at, days }) => {
                 if days.is_empty() {
-                    when
+                    at.clone()
                 } else {
-                    format!("{when} {}", days.join(" "))
+                    let days: Vec<&str> =
+                        days.iter().map(Weekday::as_str).collect();
+                    format!("{at} {}", days.join(" "))
                 }
             }
             TriggerKind::Command { command, hint } => match hint {

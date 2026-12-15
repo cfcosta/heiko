@@ -849,9 +849,10 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
             kind: TriggerKind::Poll {
                 source: "mcp__github__list_pull_requests".into(),
                 every: "5m".into(),
-                tool: Some("mcp__github__list_pull_requests".into()),
-                args: None,
-                http: None,
+                poll: heiko_agents::PollSource::Tool {
+                    name: "mcp__github__list_pull_requests".into(),
+                    args: None,
+                },
             },
             last: Some(now - 240),
             next: Some(now + 60),

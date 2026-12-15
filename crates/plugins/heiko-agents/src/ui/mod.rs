@@ -97,6 +97,31 @@ pub(crate) fn answer_input(agent: &str, notice: &str) -> String {
     format!("agent-answer-{agent}-{notice}")
 }
 
+/// Lifecycle state of the New agent form: either being edited (possibly
+/// displaying the last submission error) or waiting for the host to finish
+/// creating `name` and open its conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FormState {
+    Editing { error: Option<String> },
+    Submitting { name: String },
+}
+
+/// A [`Form`] witnessed to be in [`FormState::Editing`]: only an editing
+/// form can be submitted to the host.
+#[derive(Debug, Clone, Copy)]
+pub struct EditingForm<'a>(&'a Form);
+
+impl<'a> EditingForm<'a> {
+    /// What Start asks of the host, `taken` when an agent has the name
+    /// already.
+    pub fn start(self, taken: bool) -> Result<Act, String> {
+        if taken {
+            return Err("An agent has this name already.".into());
+        }
+        self.0.act()
+    }
+}
+
 /// The New agent form as the UI state holds it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Form {
@@ -110,11 +135,8 @@ pub struct Form {
     pub window_secs: u64,
     /// The person's MCP servers it starts with.
     pub servers: std::collections::BTreeSet<String>,
-    /// The agent Start asked the host to make, from then until its
-    /// conversation opens; or until the host says why it could not.
-    pub making: Option<String>,
-    /// Why the host could not make it.
-    pub error: Option<String>,
+    /// Whether the form is being edited or waiting on the host.
+    pub state: FormState,
 }
 
 impl Form {
@@ -125,6 +147,19 @@ impl Form {
             view.ui_value(key)
                 .and_then(Value::as_str)
                 .map(str::to_owned)
+        };
+        let state = match view
+            .transient_ui_value(MAKING)
+            .and_then(|pending| pending["data"]["name"].as_str())
+            .map(str::to_owned)
+        {
+            Some(name) => FormState::Submitting { name },
+            None => FormState::Editing {
+                error: view
+                    .transient_ui_value(ERROR)
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            },
         };
         Self {
             name: text(&draft_key(NAME_INPUT)).unwrap_or_default(),
@@ -145,14 +180,16 @@ impl Form {
                 .flatten()
                 .filter_map(|server| server.as_str().map(str::to_owned))
                 .collect(),
-            making: view
-                .transient_ui_value(MAKING)
-                .and_then(|pending| pending["data"]["name"].as_str())
-                .map(str::to_owned),
-            error: view
-                .transient_ui_value(ERROR)
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            state,
+        }
+    }
+
+    /// Returns a handle to submit the form when it is in
+    /// [`FormState::Editing`], or `None` while [`FormState::Submitting`].
+    pub fn editing(&self) -> Option<EditingForm<'_>> {
+        match self.state {
+            FormState::Editing { .. } => Some(EditingForm(self)),
+            FormState::Submitting { .. } => None,
         }
     }
 
@@ -183,19 +220,6 @@ impl Form {
             "" => self.suggested(),
             name => name.to_owned(),
         }
-    }
-
-    /// What Start asks of the host, `taken` when an agent has the name
-    /// already: nothing while it is making one, as its answer comes only
-    /// once it made the agent and started its first turn.
-    pub fn start(&self, taken: bool) -> Option<Result<Act, String>> {
-        if self.making.is_some() {
-            return None;
-        }
-        if taken {
-            return Some(Err("An agent has this name already.".into()));
-        }
-        Some(self.act())
     }
 
     /// The form, as what the host is asked to make.
@@ -305,9 +329,12 @@ pub(crate) fn on_action(
         }
         START => {
             let form = Form::of(view);
+            let Some(editing) = form.editing() else {
+                return;
+            };
             let taken = view.data.agent(&form.chosen_name()).is_some();
-            match form.start(taken) {
-                Some(Ok(act)) => {
+            match editing.start(taken) {
+                Ok(act) => {
                     handle.set_page_ui(ERROR, None);
                     handle.track_action(
                         act,
@@ -318,10 +345,9 @@ pub(crate) fn on_action(
                         }),
                     );
                 }
-                Some(Err(error)) => {
+                Err(error) => {
                     handle.set_page_ui(ERROR, Some(Value::String(error)))
                 }
-                None => {}
             }
         }
         SETTINGS => {

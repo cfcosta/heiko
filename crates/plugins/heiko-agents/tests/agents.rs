@@ -1421,29 +1421,22 @@ fn a_schedule_is_kept_from_a_minute_to_a_year_ahead(tc: hegel::TestCase) {
     }
 }
 
-/// What else keeps a schedule from being made says why: its name, how
-/// it says when, its days and its note.
+/// Runtime refusals that depend on agent state or calendar horizon: colliding
+/// with a declared trigger, an unparseable local date, or a duration past the
+/// year horizon. Structural shape errors (bad name, blank note, missing/extra
+/// `when`, invalid weekday) are rejected at [`heiko_agents::Plan`] parsing.
 #[test]
 fn a_schedule_it_cannot_keep_is_refused_and_says_why() {
     let f = Fixture::with(QUIET);
     let refused = |name: &str, when: Value| {
         block_on_io(f.agents.schedule("greet", plan(name, when))).unwrap_err()
     };
-    assert!(refused("Check", json!({ "in": "1h" })).contains("cannot name"));
     assert!(
         refused("hello", json!({ "in": "1h" })).contains("trigger of yours")
-    );
-    assert!(refused("x", json!({})).contains("Say when"));
-    assert!(
-        refused("x", json!({ "in": "1h", "every": "1h" })).contains("Say when")
     );
     assert!(
         refused("x", json!({ "on": "tomorrow" }))
             .contains("like \"2026-10-13 08:00\"")
-    );
-    assert!(
-        refused("x", json!({ "at": "09:00", "days": ["Someday"] }))
-            .contains("not a day")
     );
     assert!(
         refused("x", json!({ "in": "9223372036854775807s" }))
@@ -1452,14 +1445,6 @@ fn a_schedule_it_cannot_keep_is_refused_and_says_why() {
     assert!(
         refused("x", json!({ "every": "9223372036854775807s" }))
             .contains("A year ahead")
-    );
-    let empty: heiko_agents::Plan =
-        serde_json::from_value(json!({ "name": "x", "note": " ", "in": "1h" }))
-            .unwrap();
-    assert!(
-        block_on_io(f.agents.schedule("greet", empty))
-            .unwrap_err()
-            .contains("note")
     );
     assert!(f.agent().scheduled.is_empty());
 }
@@ -1733,10 +1718,9 @@ fn missing_or_failing_agent_policy_fails_closed() {
     let plan_err = block_on_io(f.agents.schedule(
         "greet",
         heiko_agents::Plan {
-            name: "ping".into(),
-            note: "check".into(),
-            after: Some("5m".into()),
-            ..Default::default()
+            name: heiko_agents::ScheduleName::parse("ping").unwrap(),
+            note: heiko_agents::NonEmptyTrimmedString::parse("check").unwrap(),
+            when: heiko_agents::PlanWhen::In("5m".into()),
         },
     ))
     .unwrap_err();
