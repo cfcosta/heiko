@@ -24,12 +24,22 @@ use crate::{
 /// - Concurrent offline edits to the same key both survive in `DotFun` and
 ///   project deterministically to the highest [`Hlc`] ("later edit wins");
 ///   the next edit subsumes all concurrent dots.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(bound(
     serialize = "K: Ord + Serialize, V: Serialize",
     deserialize = "K: Ord + Deserialize<'de>, V: Deserialize<'de>"
 ))]
 pub struct CausalLwwMap<K: Ord, V> {
+    #[n(0)]
     pub inner: Causal<DotMap<K, DotFun<(Hlc, V)>>>,
 }
 
@@ -209,12 +219,22 @@ impl<K: Ord + Clone, V: Clone + PartialEq> JoinSemilattice
 /// Used for sets like `hidden_projects`: concurrent add + remove keeps the
 /// element, while causal removals drop all observed dots with zero permanent
 /// tombstone entries.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(bound(
     serialize = "T: Ord + Serialize",
     deserialize = "T: Ord + Deserialize<'de>"
 ))]
 pub struct AwSet<T: Ord> {
+    #[n(0)]
     pub inner: Causal<DotMap<T, DotSet>>,
 }
 
@@ -322,8 +342,19 @@ impl<T: Ord + Clone> JoinSemilattice for AwSet<T> {
 ///
 /// Checking and recording a dot atomically before/with execution guarantees
 /// at-most-once execution even across retries, restarts, and re-pairings.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ExecutedIntents {
+    #[n(0)]
     pub context: DotContext,
 }
 

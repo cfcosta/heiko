@@ -463,7 +463,7 @@ end }
         let workspace = runner
             .state()
             .with_workspace(|workspace| workspace.persisted_replica());
-        let bytes = heiko_crdt::canonical::encode_wire(&workspace).unwrap();
+        let bytes = heiko_crdt::canonical::encode(&workspace).unwrap();
         assert!(
             !bytes
                 .windows(CANARY.len())

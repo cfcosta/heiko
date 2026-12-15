@@ -79,21 +79,67 @@ impl<'de> Deserialize<'de> for OperationId {
     }
 }
 
+impl<C> minicbor::Encode<C> for OperationId {
+    fn encode<W: minicbor::encode::Write>(
+        &self,
+        e: &mut minicbor::Encoder<W>,
+        _ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        e.bytes(self.0.as_bytes())?;
+        Ok(())
+    }
+}
+
+impl<'b, C> minicbor::Decode<'b, C> for OperationId {
+    fn decode(
+        d: &mut minicbor::Decoder<'b>,
+        _ctx: &mut C,
+    ) -> Result<Self, minicbor::decode::Error> {
+        let bytes = d.bytes()?;
+        let array: [u8; 16] = bytes.try_into().map_err(|_| {
+            minicbor::decode::Error::message("expected 16-byte operation UUID")
+        })?;
+        let id = Uuid::from_bytes(array);
+        if id.is_nil() {
+            return Err(minicbor::decode::Error::message(
+                "expected a nonzero operation UUID",
+            ));
+        }
+        Ok(Self(id))
+    }
+}
+
 /// Versions of the submitted form fields, assigned by the client that owns
 /// the draft. They remain exact strings across languages.
 pub type SubmittedFields = BTreeMap<String, Revision>;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
+    #[n(0)]
     pub id: OperationId,
+    #[n(1)]
     pub pin: PublicPin,
+    #[n(2)]
     pub project: String,
+    #[n(3)]
     pub method: String,
+    #[n(4)]
     pub target: RecordRef,
     #[serde(deserialize_with = "unique_names")]
+    #[cbor(n(5), with = "crate::cbor_json::map")]
     pub arguments: BTreeMap<String, Value>,
     #[serde(deserialize_with = "unique_names")]
+    #[cbor(n(6), with = "crate::cbor_unique_map")]
     pub submitted: SubmittedFields,
 }
 
@@ -102,6 +148,26 @@ pub struct Frozen {
     request: Request,
     bytes: Vec<u8>,
     hash: [u8; 32],
+}
+
+impl<C> minicbor::Encode<C> for Frozen {
+    fn encode<W: minicbor::encode::Write>(
+        &self,
+        e: &mut minicbor::Encoder<W>,
+        _ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        e.bytes(&self.bytes)?;
+        Ok(())
+    }
+}
+
+impl<'b, C> minicbor::Decode<'b, C> for Frozen {
+    fn decode(
+        d: &mut minicbor::Decoder<'b>,
+        _ctx: &mut C,
+    ) -> Result<Self, minicbor::decode::Error> {
+        Self::decode(d.bytes()?).map_err(minicbor::decode::Error::message)
+    }
 }
 
 impl Frozen {
@@ -215,33 +281,85 @@ pub(crate) fn encode_checked<T: Serialize>(
 }
 
 /// Stable resource address carried by a terminal answer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Resource {
+    #[n(0)]
     pub provider: PackageId,
+    #[n(1)]
     pub service: String,
+    #[n(2)]
     pub project: String,
+    #[n(3)]
     pub record: RecordRef,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Outcome {
+    #[n(0)]
     Accepted,
-    Applied { resource: Resource },
+    #[n(1)]
+    Applied {
+        #[n(0)]
+        resource: Resource,
+    },
+    #[n(2)]
     Invalid,
+    #[n(3)]
     Denied,
-    Conflict { current: Option<Resource> },
+    #[n(4)]
+    Conflict {
+        #[n(0)]
+        current: Option<Resource>,
+    },
+    #[n(5)]
     Unsupported,
+    #[n(6)]
     NeedsReview,
 }
 
 /// The safe, versioned projection of a stored command receipt.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Status {
+    #[n(0)]
     Pending,
-    Terminal { version: u32, outcome: Outcome },
+    #[n(1)]
+    Terminal {
+        #[n(0)]
+        version: u32,
+        #[n(1)]
+        outcome: Outcome,
+    },
+    #[n(2)]
     NeedsReview,
 }
 

@@ -18,113 +18,179 @@ use crate::{
     view::{CodeState, RunView},
 };
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum HostUpdate {
     /// What a run streamed.
-    Event(RunEvent),
+    #[n(0)]
+    Event(#[n(0)] RunEvent),
     /// How long a run's model reasoned, from its turn asking it to its
     /// first answer (`answered`) or to the turn's end, by the clock of
     /// the computer that runs it: every interface shows these seconds,
     /// however late it hears of the turn. Comes before the event that
     /// stopped the clock.
+    #[n(1)]
     Reasoned {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         secs: u64,
+        #[n(2)]
         answered: bool,
     },
     /// Past runs, as the host loaded them.
-    History(Vec<RunView>),
+    #[n(2)]
+    History(#[n(0)] Vec<RunView>),
     /// A run the host just started, forked or resumed.
-    Run(Box<RunView>),
-    Catalog(Box<Catalog>),
+    #[n(3)]
+    Run(#[n(0)] Box<RunView>),
+    #[n(4)]
+    Catalog(#[n(0)] Box<Catalog>),
     /// The host finished the exact create-project request. An absent project
     /// indicates rejection and carries no raw host error details.
+    #[n(5)]
     ProjectCreationFinished {
+        #[n(0)]
         request: String,
+        #[n(1)]
         project: Option<heiko_ui_plugin::ProjectId>,
     },
     /// Something went wrong that the person should hear about.
+    #[n(6)]
     Alert {
+        #[n(0)]
         title: String,
+        #[n(1)]
         message: String,
     },
     /// A run the provider stopped, and what to do next, in its words.
-    Stopped(heiko_ui_plugin::provider::Stopped),
-    QueryResult(Result<heiko_store::Table, String>),
+    #[n(7)]
+    Stopped(#[n(0)] heiko_ui_plugin::provider::Stopped),
+    #[n(8)]
+    QueryResult(#[n(0)] Result<heiko_store::Table, String>),
+    #[n(9)]
     PullRequest {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         pr: Box<PullRequest>,
     },
+    #[n(10)]
     PullRequestState {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         state: PrState,
     },
     /// Every pull request in `run`'s set merged (or local bookmarks
     /// shipped), ending the run cleanly (ADR 0077).
+    #[n(11)]
     PullRequestMerged {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         prs: usize,
     },
     /// Shipping `run` failed after it was asked for, leaving its pull
     /// request set as it was (ADR 0082): a merge the forge refused.
+    #[n(12)]
     ShipFailed {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         error: String,
     },
     /// `run`'s newest commit in each repository it works in, by the
     /// repository's name, after it committed (ADR 0082).
+    #[n(13)]
     RunHeads {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         heads: std::collections::BTreeMap<String, String>,
     },
     /// What landing a child run would do.
+    #[n(14)]
     LandingPreview {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         preview: Result<Landing, String>,
     },
     /// What landing a finished fork would do, worked out in the
     /// background; none when it cannot land now.
+    #[n(15)]
     Forecast {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         forecast: Option<crate::attention::Forecast>,
     },
     /// What landing a child run did.
+    #[n(16)]
     Landed {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         landing: Result<Landing, String>,
     },
     /// What landing a run that works in several repositories would do
     /// in `repo`, one of them, and the lines its work there adds and
     /// removes, worked out in the background.
+    #[n(17)]
     RepoForecast {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         repo: heiko_ui_plugin::RepoId,
+        #[n(2)]
         added: usize,
+        #[n(3)]
         removed: usize,
+        #[n(4)]
         forecast: Option<crate::attention::Forecast>,
     },
+    #[n(18)]
     Dropped {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         result: Result<(), String>,
     },
     /// A main chat's landing queue and the conflicts on its stack, as
     /// the host has them now (ADR 0024): the chats waiting to land on
     /// it, in order, and what a turn left in conflict.
+    #[n(19)]
     LandingQueue {
+        #[n(0)]
         main: RunId,
+        #[n(1)]
         queue: Vec<crate::queue::Waiting>,
+        #[n(2)]
         conflicts: Option<crate::queue::MainConflicts>,
     },
     /// A landing heiko closed in the middle of, which it finished as it
     /// started: its card goes in the parent's chat, and the child closes.
-    LandingFinished(crate::view::LandingRecord),
+    #[n(20)]
+    LandingFinished(#[n(0)] crate::view::LandingRecord),
     /// A chat landed by itself and went on (ADR 0034): its card goes in
     /// its parent's chat and in its own.
-    LandedItself(crate::view::LandingRecord),
+    #[n(21)]
+    LandedItself(#[n(0)] crate::view::LandingRecord),
     /// heiko started a run's next turn itself, with this message: resolving
     /// what a landing left in conflict (ADR 0014).
+    #[n(22)]
     HeikoTurn {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         prompt: String,
     },
     /// The work a call of `run` left going ended (a command it left
@@ -133,78 +199,118 @@ pub enum HostUpdate {
     /// told it already. `turn`: it started a turn of heiko's, as
     /// [`Self::HeikoTurn`] does, with no message of its own in the
     /// transcript.
+    #[n(23)]
     CallEnded {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         ended: heiko_ui_plugin::LaterEnd,
+        #[n(2)]
         text: Option<String>,
+        #[n(3)]
         turn: bool,
     },
     /// The code of a run and one of its forks, to compare.
+    #[n(24)]
     BranchCode {
+        #[n(0)]
         main: RunId,
+        #[n(1)]
         fork: RunId,
+        #[n(2)]
         code: CodeState,
     },
     /// The host took a message for a live run, which reads it as its
     /// next turn starts.
+    #[n(25)]
     Steered {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         text: String,
+        #[n(2)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
     },
     /// A tracked message was resumed, forwarded, or rejected.
+    #[n(26)]
     SayFinished {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         request: String,
+        #[n(2)]
         error: Option<String>,
     },
     /// The host took a message to a finished run: it shows, the run
     /// moves to the top, opens again if it was closed, and starts again
     /// on `model`.
+    #[n(27)]
     Resumed {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         prompt: String,
+        #[n(2)]
         model: ModelChoice,
         /// The images sent with it.
+        #[n(3)]
         #[serde(default)]
         pictures: Vec<crate::view::Picture>,
     },
     /// The images sent with the message `run` just read, as it was
     /// steered with it: they show under it.
+    #[n(28)]
     Pictures {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         pictures: Vec<crate::view::Picture>,
     },
     /// What the host has of a picture an interface asked for
     /// (`WorkspaceEvent::Picture`): its raw image bytes (encoded as a native
     /// CBOR byte string), or why it has none. Phones get it unnumbered, and
     /// not again once back.
+    #[n(29)]
     Picture {
+        #[n(0)]
         picture: crate::view::Picture,
-        #[serde(with = "heiko_crdt::canonical::bytes::opt_vec")]
+        #[cbor(n(1), with = "minicbor::bytes")]
         data: Option<Vec<u8>>,
+        #[n(2)]
         error: Option<String>,
     },
     /// A run asked to go on could not.
-    ResumeFailed(RunId),
+    #[n(30)]
+    ResumeFailed(#[n(0)] RunId),
     /// The host could not start the run of a New Run or Fork `request`.
+    #[n(31)]
     LaunchFailed {
+        #[n(0)]
         request: String,
+        #[n(1)]
         error: String,
     },
     /// A body a plugin's host half stored with a run: the run's view
     /// folds it, as if the run had published it.
+    #[n(32)]
     PluginRecord {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         plugin: String,
+        #[cbor(n(2), with = "heiko_ai::cbor_json")]
         body: serde_json::Value,
     },
     /// A body to fold into a run's view without storing it: what a plugin
     /// says as the run starts or goes on.
+    #[n(33)]
     PluginFold {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         plugin: String,
+        #[cbor(n(2), with = "heiko_ai::cbor_json")]
         body: serde_json::Value,
     },
     /// The folded state and structural [`crate::view::FoldEffect`]s the
@@ -212,91 +318,135 @@ pub enum HostUpdate {
     /// `run`. Applied by pluginless phones so live transcript items, card
     /// marks/anchors/cuts/drops, and `AtKey` indices stay identical to the
     /// computer without running plugin code locally.
+    #[n(34)]
     PluginFolded {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         plugin: String,
+        #[n(2)]
         state: Option<heiko_ui_plugin::PluginValue>,
+        #[n(3)]
         effects: Vec<crate::view::FoldEffect>,
     },
     /// What a plugin's host half answered its UI.
+    #[n(35)]
     PluginReply {
+        #[n(0)]
         plugin: String,
+        #[cbor(n(1), with = "heiko_ai::cbor_json")]
         reply: serde_json::Value,
         /// The phone's call whose action it answers, when a phone's
         /// click asked (ADR 0046).
+        #[n(2)]
         #[serde(default)]
         asker: Option<u64>,
+        #[n(3)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         setup_scope: Option<String>,
     },
     /// The result of a plugin action for an interface waiting for completion.
+    #[n(36)]
     PluginActionFinished {
+        #[n(0)]
         plugin: String,
+        #[n(1)]
         request: String,
+        #[n(2)]
         error: Option<String>,
     },
     /// What a phone's call to a plugin asks of its own window, after the
     /// computer carried it out (ADR 0046).
+    #[n(37)]
     Called {
+        #[n(0)]
         id: u64,
+        #[n(1)]
         plugin: String,
+        #[n(2)]
         requests: Vec<heiko_ui_plugin::Request>,
     },
     /// Plugins' views the computer built for phones, each for the key a
     /// phone asked by (ADR 0046).
+    #[n(38)]
     Views {
+        #[n(0)]
         answers:
             Vec<(heiko_ui_plugin::wire::ViewKey, heiko_ui_plugin::wire::Built)>,
     },
     /// The picture `key` a plugin's host half answered a tree's image
     /// with (ADR 0045).
+    #[n(39)]
     PluginFetched {
+        #[n(0)]
         plugin: String,
+        #[n(1)]
         key: String,
+        #[cbor(n(2), with = "heiko_ai::cbor_json")]
         reply: serde_json::Value,
     },
     /// A model wrote a run's title.
+    #[n(40)]
     Titled {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         title: String,
     },
     /// A repository was added to `project`, as the project now stands.
+    #[n(41)]
     Repo {
+        #[n(0)]
         project: Project,
         /// Boxed: it is one of the largest updates.
+        #[n(1)]
         repo: Box<Repo>,
     },
     /// A repository list operation completed on the host.
+    #[n(42)]
     RepositoryFinished {
+        #[n(0)]
         scope: crate::workspace::RepoOperation,
+        #[n(1)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
     /// Onboarding or the in-app repository picker moved on.
-    Setup(SetupUpdate),
+    #[n(43)]
+    Setup(#[n(0)] SetupUpdate),
     /// A fork's branch was kept, and its siblings dropped.
-    BranchKept(RunId),
+    #[n(44)]
+    BranchKept(#[n(0)] RunId),
     /// Everything an interface shows alike, for one that just connected:
     /// what the host's interface shows.
-    Snapshot(Box<crate::workspace::Synced>),
+    #[n(45)]
+    Snapshot(#[n(0)] Box<crate::workspace::Synced>),
     /// A change to a plugin's UI state, from any interface (ADR 0045).
-    Ui(heiko_ui_plugin::UiEvent),
+    #[n(46)]
+    Ui(#[n(0)] heiko_ui_plugin::UiEvent),
     /// Every plugin's UI state, as the host kept it.
-    UiState(heiko_ui_plugin::UiState),
+    #[n(47)]
+    UiState(#[n(0)] heiko_ui_plugin::UiState),
     /// Causal delta-state CRDT update for Class A shared state (ADR 0072).
     ///
     /// Carries either a single-mutation delta (live feed, strong eventual
     /// consistency if delivered out-of-order across a gap) or a covering full
     /// `ClassAState` reply to `PhoneUp::SyncClassA` (restoring causal closure).
-    ClassADelta(Box<crate::class_a::ClassAState>),
+    #[n(48)]
+    ClassADelta(#[n(0)] Box<crate::class_a::ClassAState>),
     /// Host answer to a phone's interactive BLAKE3 `MerkleProbe` pinned to an
     /// immutable host generation and domain root (ADR 0072 §6).
+    #[n(49)]
     MerkleReply {
+        #[n(0)]
         #[serde(default)]
         generation: u64,
+        #[n(1)]
         domain: heiko_crdt::sync::Domain,
-        #[serde(default, with = "heiko_crdt::canonical::bytes::hash")]
+        #[cbor(n(2), with = "minicbor::bytes")]
+        #[serde(default)]
         target_root: heiko_crdt::Hash,
+        #[n(3)]
         answers: Vec<(
             heiko_crdt::merkle::NibblePrefix,
             heiko_crdt::merkle::NodeSummary,
@@ -304,44 +454,68 @@ pub enum HostUpdate {
     },
     /// Host authoritative leaf entries (and/or oversize byte chunks) answering
     /// a phone's `MerkleFetch` for a pinned host generation and domain root.
+    #[n(50)]
     MerklePut {
+        #[n(0)]
         #[serde(default)]
         generation: u64,
+        #[n(1)]
         domain: heiko_crdt::sync::Domain,
-        #[serde(default, with = "heiko_crdt::canonical::bytes::hash")]
+        #[cbor(n(2), with = "minicbor::bytes")]
+        #[serde(default)]
         target_root: heiko_crdt::Hash,
-        #[serde(with = "heiko_crdt::canonical::bytes::vec_of_pairs")]
+        #[cbor(n(3), with = "heiko_crdt::canonical::cbor::vec_of_pairs")]
         entries: Vec<(Vec<u8>, Vec<u8>)>,
+        #[n(4)]
         #[serde(default)]
         chunks: Vec<heiko_crdt::sync::MerkleChunk>,
-        #[serde(default, with = "heiko_crdt::canonical::bytes::vec_of_vecs")]
+        #[cbor(n(5), with = "heiko_crdt::canonical::cbor::vec_of_vecs")]
+        #[serde(default)]
         deleted: Vec<Vec<u8>>,
     },
     /// Periodic 32-byte 5-domain BLAKE3 root commitment for drift detection,
     /// tagged with the host's monotonic Class B snapshot `generation`.
+    #[n(51)]
     RootHeartbeat {
+        #[n(0)]
         #[serde(default)]
         generation: u64,
+        #[n(1)]
         root: heiko_crdt::merkle::RootDigest,
     },
     /// Authoritative snapshot of a project's always-on workspace (ADR 0078).
-    ProjectWorkspace(Box<crate::project_workspace::ProjectWorkspaceSnapshot>),
+    #[n(52)]
+    ProjectWorkspace(
+        #[n(0)] Box<crate::project_workspace::ProjectWorkspaceSnapshot>,
+    ),
     /// A request to route changes in this project was rejected.
+    #[n(53)]
     ProjectWorkspaceRejected {
+        #[n(0)]
         project: heiko_ui_plugin::ProjectId,
+        #[n(1)]
         operation: crate::project_workspace::WorkspaceOperation,
+        #[n(2)]
         request: String,
+        #[n(3)]
         error: String,
     },
     /// On-demand unified diff for one file in a project's combined workspace
     /// diff against `main` (ADR 0078 §6).
+    #[n(54)]
     ProjectWorkspaceFileDiff {
+        #[n(0)]
         project: heiko_ui_plugin::ProjectId,
+        #[n(1)]
         repo: String,
+        #[n(2)]
         path: String,
+        #[n(3)]
         #[serde(default)]
         diff_key: (String, String),
+        #[n(4)]
         diff: Option<heiko_ui_data::diff::FileDiff>,
+        #[n(5)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
@@ -844,7 +1018,7 @@ mod tests {
     /// wire bytes (CBOR text strings appear verbatim in the byte stream).
     fn sent(update: HostUpdate) -> String {
         let bytes =
-            heiko_crdt::canonical::encode_wire(&update.for_phones()).unwrap();
+            heiko_crdt::canonical::encode(&update.for_phones()).unwrap();
         String::from_utf8_lossy(&bytes).into_owned()
     }
 
@@ -1057,7 +1231,7 @@ mod tests {
             .insert(ProjectId("proj-1".into()), snapshot);
         let snap_up = HostUpdate::Snapshot(Box::new(synced));
         let phone_snap = snap_up.clone().for_phones().expect("snapshot sent");
-        let wire = heiko_crdt::canonical::encode_wire(&phone_snap).unwrap();
+        let wire = heiko_crdt::canonical::encode(&phone_snap).unwrap();
         let back: HostUpdate = heiko_crdt::canonical::decode(&wire).unwrap();
         assert_eq!(back, snap_up);
     }

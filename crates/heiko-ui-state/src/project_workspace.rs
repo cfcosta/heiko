@@ -18,10 +18,23 @@ use crate::{models::ModelChoice, workspace::WorkspaceEvent};
 
 /// Lifecycle standing of a top-level run participating in a project workspace
 /// (ADR 0078 §2, §6).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkspaceRunStatus {
+    #[n(0)]
     InProgress,
+    #[n(1)]
     InReview,
 }
 
@@ -36,39 +49,81 @@ impl WorkspaceRunStatus {
 
 /// Compact motivated indicator shown on the Workspace sidebar entry only when
 /// conflicted or dirty (ADR 0078 §6).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkspaceSidebarIndicator {
     /// Highest priority: two or more included runs (or an un-rebased run
     /// against `main`) conflict in the workspace.
+    #[n(0)]
     Conflict,
     /// Local edits or user commits exist in the workspace (`Your changes`).
+    #[n(1)]
     Dirty,
 }
 
 /// Priority-ordered contextual surface rendered in the right column of the
 /// Workspace screen (ADR 0078 §6).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectWorkspaceSurface {
     /// Project has 0 listed repositories, so no workspace exists on disk.
+    #[n(0)]
     EmptyNoRepos,
     /// Highest priority: unresolved integration conflicts exist.
+    #[n(1)]
     Conflicts,
     /// Clean of conflicts, with local edits (`Your changes`) ready to move to a
     /// run, extract into a new run, or discard.
+    #[n(2)]
     YourChanges,
     /// Clean of conflicts and local edits: combined diff of all included runs
     /// against `main`.
+    #[n(3)]
     CombinedDiff,
 }
 
 /// Contextual primary action shown in the Workspace header strip (ADR 0078 §6).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkspacePrimaryAction {
+    #[n(0)]
     ResolveConflicts,
+    #[n(1)]
     MoveToRun,
+    #[n(2)]
     OpenTerminal,
 }
 
@@ -83,97 +138,208 @@ impl WorkspacePrimaryAction {
 }
 
 /// Summary of one active or in-review top-level run in a project's workspace.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ProjectWorkspaceRun {
+    #[n(0)]
     pub run: RunId,
+    #[n(1)]
     pub title: String,
+    #[n(2)]
     pub status: WorkspaceRunStatus,
+    #[n(3)]
     pub running: bool,
+    #[n(4)]
     pub excluded: bool,
+    #[n(5)]
     #[serde(default)]
     pub touched_repos: Vec<String>,
+    #[n(6)]
     pub conflicted: bool,
 }
 
 /// One conflicted file in a project's integrated workspace (ADR 0078 §5, §6).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ProjectWorkspaceConflict {
+    #[n(0)]
     pub repo: String,
+    #[n(1)]
     pub path: String,
+    #[n(2)]
     #[serde(default)]
     pub colliding_runs: Vec<RunId>,
+    #[n(3)]
     #[serde(default)]
     pub resolution_state: ConflictResolutionState,
+    #[n(4)]
     #[serde(default)]
     pub diff: Option<FileDiff>,
 }
 
 /// One new file on disk omitted by Jujutsu's `snapshot.max-new-file-size`
 /// limit, surfaced before Workspace routing so edits are never silently skipped.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ProjectWorkspaceOmittedFile {
+    #[n(0)]
     pub repo: String,
+    #[n(1)]
     pub path: String,
+    #[n(2)]
     pub size: u64,
+    #[n(3)]
     pub max_size: u64,
 }
 
 /// One locally modified file in `Your changes` above the integrated workspace.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ProjectWorkspaceDirtyFile {
+    #[n(0)]
     pub repo: String,
+    #[n(1)]
     pub path: String,
+    #[n(2)]
     pub kind: ChangeKind,
+    #[n(3)]
     pub added: usize,
+    #[n(4)]
     pub removed: usize,
+    #[n(5)]
     #[serde(default)]
     pub diff: Option<FileDiff>,
 }
 
 /// Lightweight per-file summary in the combined diff of included runs against
 /// `main` (ADR 0078 §6 bounded wire payload rule).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ProjectWorkspaceCombinedFile {
+    #[n(0)]
     pub repo: String,
+    #[n(1)]
     pub path: String,
+    #[n(2)]
     pub kind: ChangeKind,
+    #[n(3)]
     pub added: usize,
+    #[n(4)]
     pub removed: usize,
+    #[n(5)]
     #[serde(default)]
     pub touched_by: Vec<RunId>,
 }
 
 /// Cancellable `Move to run` patch queued while its target run executes a turn
 /// (ADR 0078 §4.2, ADR 0024).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct QueuedWorkspaceRoute {
+    #[n(0)]
     pub target_run: RunId,
+    #[n(1)]
     pub commit_title: String,
+    #[n(2)]
     pub file_count: usize,
 }
 
 /// Inline dependency prompt surfaced when `Start new run` detects that local
 /// edits depend on hunks owned by one or more included sibling runs
 /// (ADR 0078 §4.3).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct WorkspaceDependencyBlock {
+    #[n(0)]
     #[serde(default)]
     pub blocking_runs: Vec<RunId>,
+    #[n(1)]
     #[serde(default)]
     pub paths: Vec<String>,
+    #[n(2)]
     pub commit_title: String,
 }
 
 /// Standing of the project's local `main` and included runs relative to
 /// `origin` (ADR 0078 §4.1, §6).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct WorkspaceOriginSync {
+    #[n(0)]
     pub up_to_date: bool,
+    #[n(1)]
     pub behind_commits: usize,
+    #[n(2)]
     #[serde(default)]
     pub un_rebased_runs: Vec<RunId>,
+    #[n(3)]
     #[serde(default)]
     pub main_conflicted_runs: Vec<(RunId, Vec<String>)>,
+    #[n(4)]
     #[serde(default)]
     pub fetch_errors: Vec<(String, String)>,
 }
@@ -193,10 +359,23 @@ impl Default for WorkspaceOriginSync {
 /// Exact working-copy and saved-change identity of one repository in a
 /// [`ProjectWorkspaceSnapshot`], used to bind destructive confirmations (such
 /// as Discard) to the exact edits shown.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct WorkspaceRepoEditIdentity {
+    #[n(0)]
     pub megamerge_commit_id: String,
+    #[n(1)]
     pub wc_commit_id: String,
+    #[n(2)]
     #[serde(default)]
     pub user_commits_above_megamerge: usize,
 }
@@ -204,162 +383,316 @@ pub struct WorkspaceRepoEditIdentity {
 /// Reviewed scope bound to a Workspace Discard confirmation so stale
 /// confirmations are invalidated in the UI and rejected under the host
 /// operation lock if edits changed after the user clicked Discard.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct WorkspaceDiscardScope {
+    #[n(0)]
     #[serde(default)]
     pub repo_identities: BTreeMap<String, WorkspaceRepoEditIdentity>,
+    #[n(1)]
     #[serde(default)]
     pub dirty_files: Vec<(String, String, ChangeKind, usize, usize)>,
+    #[n(2)]
     #[serde(default)]
     pub user_commits_above_megamerge: usize,
 }
 
 /// On-demand combined file diff load state for the selected `(repo, path)` at
 /// the current snapshot revision.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum CombinedDiffLoadState {
+    #[n(0)]
     Loading,
-    Loaded(FileDiff),
+    #[n(1)]
+    Loaded(#[n(0)] FileDiff),
+    #[n(2)]
     Unavailable {
+        #[n(0)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    #[n(3)]
     Failed {
+        #[n(0)]
         message: String,
     },
 }
 
 /// Non-loaded terminal outcome for an on-demand combined file diff request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum CombinedDiffOutcome {
+    #[n(0)]
     Unavailable {
+        #[n(0)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
+    #[n(1)]
     Failed {
+        #[n(0)]
         message: String,
     },
 }
 
 /// Cached non-loaded combined diff outcome tagged with the exact
 /// `(trunk_commit_id, megamerge_commit_id)` revision pair it belongs to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct CachedCombinedDiffOutcome {
+    #[n(0)]
     #[serde(default)]
     pub diff_key: (String, String),
+    #[n(1)]
     pub outcome: CombinedDiffOutcome,
 }
 
 /// Which Workspace operation a host rejection answers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkspaceOperation {
+    #[n(0)]
     Move,
+    #[n(1)]
     Extract,
 }
 
 /// In-flight `Move to run` submission awaiting host acknowledgment.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct PendingWorkspaceMove {
+    #[n(0)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<String>,
+    #[n(1)]
     pub target_run: RunId,
+    #[n(2)]
     pub title: String,
+    #[n(3)]
     pub submitted_revision: u64,
 }
 
 /// User-visible lifecycle state for a `Move to run` operation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkspaceMoveFeedback {
+    #[n(0)]
     Pending {
+        #[n(0)]
         target_run: RunId,
     },
+    #[n(1)]
     Queued {
+        #[n(0)]
         target_run: RunId,
+        #[n(1)]
         file_count: usize,
     },
+    #[n(2)]
     Applied {
+        #[n(0)]
         target_run: RunId,
     },
+    #[n(3)]
     Failed {
+        #[n(0)]
         target_run: RunId,
+        #[n(1)]
         message: String,
     },
 }
 
 /// In-flight `Create run from changes` submission awaiting host
 /// acknowledgment and correlated `HostUpdate::Run`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct PendingWorkspaceExtract {
+    #[n(0)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub request: Option<String>,
+    #[n(1)]
     pub title: String,
+    #[n(2)]
     pub file_count: usize,
+    #[n(3)]
     pub submitted_revision: u64,
 }
 
 /// User-visible handoff receipt or error for `Create run from changes`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkspaceExtractOutcome {
+    #[n(0)]
     Pending,
+    #[n(1)]
     Created {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         title: String,
+        #[n(2)]
         file_count: usize,
     },
+    #[n(2)]
     Failed {
+        #[n(0)]
         message: String,
     },
 }
 
 /// Authoritative backend snapshot of a project's always-on workspace
 /// replicated inside [`crate::workspace::Synced::project_workspaces`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ProjectWorkspaceSnapshot {
+    #[n(0)]
     pub project: ProjectId,
+    #[n(1)]
     pub revision: u64,
+    #[n(2)]
     #[serde(default)]
     pub repo_names: Vec<String>,
+    #[n(3)]
     #[serde(default)]
     pub runs: Vec<ProjectWorkspaceRun>,
+    #[n(4)]
     #[serde(default)]
     pub conflicts: Vec<ProjectWorkspaceConflict>,
+    #[n(5)]
     #[serde(default)]
     pub dirty_files: Vec<ProjectWorkspaceDirtyFile>,
+    #[n(6)]
     #[serde(default)]
     pub dirty_added: usize,
+    #[n(7)]
     #[serde(default)]
     pub dirty_removed: usize,
+    #[n(8)]
     #[serde(default)]
     pub user_commits_above_megamerge: usize,
+    #[n(9)]
     #[serde(default)]
     pub combined_files: Vec<ProjectWorkspaceCombinedFile>,
     /// Per-repository `(trunk_commit_id, megamerge_commit_id)` identity used to
     /// key and invalidate on-demand combined file diffs.
+    #[n(10)]
     #[serde(default)]
     pub repo_revisions: BTreeMap<String, (String, String)>,
     /// Per-repository working-copy and saved-change identities used to bind
     /// Discard confirmations to the exact edits shown.
+    #[n(11)]
     #[serde(default)]
     pub repo_edit_identities: BTreeMap<String, WorkspaceRepoEditIdentity>,
     /// Files omitted by Jujutsu's `snapshot.max-new-file-size` limit.
+    #[n(12)]
     #[serde(default)]
     pub omitted_large_files: Vec<ProjectWorkspaceOmittedFile>,
     /// Per-repository refresh/snapshot errors isolated from healthy repos.
+    #[n(13)]
     #[serde(default)]
     pub repo_errors: Vec<(String, String)>,
+    #[n(14)]
     #[serde(default)]
     pub queued_route: Option<QueuedWorkspaceRoute>,
+    #[n(15)]
     #[serde(default)]
     pub dependency_block: Option<WorkspaceDependencyBlock>,
+    #[n(16)]
     #[serde(default)]
     pub origin_sync: WorkspaceOriginSync,
+    #[n(17)]
     #[serde(default)]
     pub resolving_with_agent: bool,
+    #[n(18)]
     #[serde(default)]
     pub last_notice: Option<String>,
 }
@@ -464,124 +797,241 @@ impl ProjectWorkspaceSnapshot {
 }
 
 /// Pure UI intents dispatched by the Workspace screen reducer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum ProjectWorkspaceIntent {
+    #[n(0)]
     ToggleExclude {
+        #[n(0)]
         run: RunId,
     },
-    SelectFile(Option<(String, String)>),
-    SetRepoFilter(Option<String>),
-    SetRunFilter(Option<RunId>),
+    #[n(1)]
+    SelectFile(#[n(0)] Option<(String, String)>),
+    #[n(2)]
+    SetRepoFilter(#[n(0)] Option<String>),
+    #[n(3)]
+    SetRunFilter(#[n(0)] Option<RunId>),
+    #[n(4)]
     ClearFilters,
+    #[n(5)]
     RetryFileDiff {
+        #[n(0)]
         repo: String,
+        #[n(1)]
         path: String,
     },
-    EditCommitTitle(String),
-    PickTargetRun(RunId),
+    #[n(6)]
+    EditCommitTitle(#[n(0)] String),
+    #[n(7)]
+    PickTargetRun(#[n(0)] RunId),
+    #[n(8)]
     ClickMoveToRun,
+    #[n(9)]
     ClickStartNewRun {
+        #[n(0)]
         model: ModelChoice,
+        #[n(1)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<String>,
     },
+    #[n(10)]
     ChooseDependencyFork {
+        #[n(0)]
         parent_run: RunId,
+        #[n(1)]
         model: ModelChoice,
     },
+    #[n(11)]
     ChooseDependencyMove {
+        #[n(0)]
         target_run: RunId,
     },
+    #[n(12)]
     DismissDependency,
+    #[n(13)]
     CancelQueuedRoute,
+    #[n(14)]
     ClickUpdateFromMain,
+    #[n(15)]
     ClickRebaseConflictedRun {
+        #[n(0)]
         run: RunId,
     },
+    #[n(16)]
     ClickDiscard,
+    #[n(17)]
     ConfirmDiscard,
+    #[n(18)]
     CancelDiscard,
+    #[n(19)]
     ClickResolveWithAgent {
+        #[n(0)]
         model: ModelChoice,
     },
+    #[n(20)]
     ApplyManualResolution {
+        #[n(0)]
         repo: String,
+        #[n(1)]
         path: String,
+        #[n(2)]
         choice: ManualConflictChoice,
     },
+    #[n(21)]
     RetryRefresh,
+    #[n(22)]
     ToggleTerminalPicker,
+    #[n(23)]
     CloseTerminalPicker,
+    #[n(24)]
     ClickOpenTerminal {
+        #[n(0)]
         repo: Option<String>,
     },
+    #[n(25)]
     ClickOpenInEditor {
+        #[n(0)]
         file: Option<(String, String)>,
     },
 }
 
 /// Projected row for one run in the Workspace screen's left rail, combining
 /// backend snapshot truth with optimistic toggle state.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ProjectWorkspaceRunRow {
+    #[n(0)]
     pub run: RunId,
+    #[n(1)]
     pub title: String,
+    #[n(2)]
     pub status: WorkspaceRunStatus,
+    #[n(3)]
     pub running: bool,
     /// Displayed excluded state (`optimistic_excluded` overriding `snapshot`
     /// until a newer snapshot revision arrives).
+    #[n(4)]
     pub effective_excluded: bool,
     /// Whether an optimistic toggle is currently awaiting backend confirmation.
+    #[n(5)]
     pub optimistic_pending: bool,
+    #[n(6)]
     pub touched_repos: Vec<String>,
+    #[n(7)]
     pub conflicted: bool,
+    #[n(8)]
     pub queued_route: Option<QueuedWorkspaceRoute>,
+    #[n(9)]
     pub needs_rebase: bool,
+    #[n(10)]
     pub main_conflict_paths: Vec<String>,
 }
 
 /// Pure derived view model rendered by the Workspace screen (ADR 0045, ADR 0078 §6).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ProjectWorkspaceViewModel {
+    #[n(0)]
     pub project: Option<ProjectId>,
     /// `true` once an authoritative [`ProjectWorkspaceSnapshot`] has arrived
     /// from the host; `false` while waiting for the first snapshot.
+    #[n(1)]
     pub snapshot_loaded: bool,
+    #[n(2)]
     pub surface: ProjectWorkspaceSurface,
+    #[n(3)]
     pub primary_action: Option<WorkspacePrimaryAction>,
+    #[n(4)]
     pub sidebar_indicator: Option<WorkspaceSidebarIndicator>,
+    #[n(5)]
     pub repo_names: Vec<String>,
+    #[n(6)]
     pub runs: Vec<ProjectWorkspaceRunRow>,
+    #[n(7)]
     pub included_run_count: usize,
+    #[n(8)]
     pub target_run: Option<RunId>,
+    #[n(9)]
     pub selected_file: Option<(String, String)>,
+    #[n(10)]
     pub selected_diff: Option<FileDiff>,
+    #[n(11)]
     pub selected_diff_state: Option<CombinedDiffLoadState>,
+    #[n(12)]
     pub conflicts: Vec<ProjectWorkspaceConflict>,
+    #[n(13)]
     pub dirty_files: Vec<ProjectWorkspaceDirtyFile>,
+    #[n(14)]
     pub dirty_repo_count: usize,
+    #[n(15)]
     pub dirty_file_count: usize,
+    #[n(16)]
     pub dirty_added: usize,
+    #[n(17)]
     pub dirty_removed: usize,
+    #[n(18)]
     pub user_commits_above_megamerge: usize,
+    #[n(19)]
     pub visible_combined_files: Vec<ProjectWorkspaceCombinedFile>,
+    #[n(20)]
     pub total_combined_file_count: usize,
+    #[n(21)]
     pub omitted_large_files: Vec<ProjectWorkspaceOmittedFile>,
+    #[n(22)]
     pub repo_errors: Vec<(String, String)>,
+    #[n(23)]
     pub repo_filter: Option<String>,
+    #[n(24)]
     pub run_filter: Option<RunId>,
+    #[n(25)]
     pub commit_title: String,
+    #[n(26)]
     pub queued_route: Option<QueuedWorkspaceRoute>,
+    #[n(27)]
     pub move_feedback: Option<WorkspaceMoveFeedback>,
+    #[n(28)]
     pub extract_outcome: Option<WorkspaceExtractOutcome>,
+    #[n(29)]
     pub dependency_block: Option<WorkspaceDependencyBlock>,
+    #[n(30)]
     pub origin_sync: WorkspaceOriginSync,
+    #[n(31)]
     pub resolving_with_agent: bool,
+    #[n(32)]
     pub last_notice: Option<String>,
+    #[n(33)]
     pub confirming_discard: bool,
+    #[n(34)]
     pub terminal_picker_open: bool,
+    #[n(35)]
     pub can_move_to_run: bool,
+    #[n(36)]
     pub can_start_new_run: bool,
+    #[n(37)]
     pub can_discard: bool,
 }
 
@@ -628,68 +1078,106 @@ mod tuple_key_map {
 
 /// Cached on-demand combined [`FileDiff`] tagged with the exact
 /// `(trunk_commit_id, megamerge_commit_id)` revision pair it was rendered from.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct CachedCombinedDiff {
+    #[n(0)]
     #[serde(default)]
     pub diff_key: (String, String),
+    #[n(1)]
     pub diff: FileDiff,
 }
 
 /// Device-local, pure serializable UI view state for one project's Workspace
 /// screen (ADR 0045, ADR 0078 §6).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ProjectWorkspaceViewState {
+    #[n(0)]
     #[serde(default)]
     pub selected_file: Option<(String, String)>,
+    #[n(1)]
     #[serde(default)]
     pub repo_filter: Option<String>,
+    #[n(2)]
     #[serde(default)]
     pub run_filter: Option<RunId>,
+    #[n(3)]
     #[serde(default)]
     pub target_run: Option<RunId>,
+    #[n(4)]
     #[serde(default)]
     pub commit_title: String,
     /// Optimistic `(toggle_snapshot_revision, excluded)` overrides per run.
+    #[n(5)]
     #[serde(default)]
     pub optimistic_excluded: BTreeMap<RunId, (u64, bool)>,
     /// On-demand expanded `FileDiff`s for `CombinedDiff` entries keyed by
     /// `(repo, path)` and validated against `snapshot.repo_revisions`.
+    #[n(6)]
     #[serde(default, with = "tuple_key_map")]
     pub loaded_combined_diffs: BTreeMap<(String, String), CachedCombinedDiff>,
     /// Reads still in flight, keyed by file and the revision requested.
+    #[n(7)]
     #[serde(default, with = "tuple_key_map")]
     pending_combined_diffs: BTreeMap<(String, String), (String, String)>,
     /// Terminal non-loaded outcomes (`Unavailable` or `Failed`) for on-demand
     /// `CombinedDiff` requests, keyed by `(repo, path)` and validated against
     /// `snapshot.repo_revisions`.
+    #[n(8)]
     #[serde(default, with = "tuple_key_map")]
     pub combined_diff_outcomes:
         BTreeMap<(String, String), CachedCombinedDiffOutcome>,
     /// Exact reviewed edit scope bound to the open inline Discard confirmation.
+    #[n(9)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirming_discard: Option<WorkspaceDiscardScope>,
     /// Local notice surfaced when an open Discard confirmation is invalidated
     /// by newer edits before the user confirms.
+    #[n(10)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_notice: Option<String>,
     /// In-flight `Move to run` submission awaiting host acknowledgment.
+    #[n(11)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_move: Option<PendingWorkspaceMove>,
     /// User-visible status of the latest `Move to run` attempt.
+    #[n(12)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub move_feedback: Option<WorkspaceMoveFeedback>,
     /// In-flight `Create run from changes` submission awaiting host reply.
+    #[n(13)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_extract: Option<PendingWorkspaceExtract>,
     /// User-visible handoff receipt or error for `Create run from changes`.
+    #[n(14)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extract_outcome: Option<WorkspaceExtractOutcome>,
     /// Tracks whether the multi-repo terminal picker strip is open.
+    #[n(15)]
     #[serde(default)]
     pub terminal_picker_open: bool,
     /// Tracks whether the view has observed dirty edits or an active queued
     /// route so `commit_title` resets cleanly once edits finish or are
     /// discarded, while surviving mid-turn collision returns.
+    #[n(16)]
     #[serde(default)]
     had_dirty_or_queued: bool,
 }
@@ -2574,8 +3062,8 @@ mod tests {
             let phone_update = update
                 .for_phones()
                 .expect("ProjectWorkspace update crosses to phones");
-            let wire = canonical::encode_wire(&phone_update)
-                .expect("encode wire CBOR");
+            let wire =
+                canonical::encode(&phone_update).expect("encode wire CBOR");
             let wire_str = String::from_utf8_lossy(&wire);
             assert!(
                 !wire_str.contains("/home/") && !wire_str.contains("/tmp/"),
@@ -3533,8 +4021,7 @@ mod tests {
         let apply = |ws: &mut HeadlessWorkspace, update: HostUpdate| {
             let update = if cross_phone {
                 let bytes =
-                    canonical::encode_wire(&update.for_phones().unwrap())
-                        .unwrap();
+                    canonical::encode(&update.for_phones().unwrap()).unwrap();
                 canonical::decode(&bytes).unwrap()
             } else {
                 update

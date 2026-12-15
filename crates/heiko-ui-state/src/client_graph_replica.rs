@@ -13,13 +13,28 @@ use heiko_ui_client::{
 };
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Replica {
+    #[n(0)]
     scope: Option<Access>,
+    #[n(1)]
     pairing: Option<String>,
+    #[n(2)]
     head: Option<Published>,
+    #[n(3)]
     complete: Option<Published>,
+    #[n(4)]
     revoked_through: Option<NonZeroU64>,
 }
 
@@ -33,27 +48,51 @@ pub enum View<'a> {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum PageState {
+    #[n(0)]
     Missing,
+    #[n(1)]
     Loading,
+    #[n(2)]
     Denied,
+    #[n(3)]
     Ready,
+    #[n(4)]
     Cached,
+    #[n(5)]
     Stale,
+    #[n(6)]
     Incomplete,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, Serialize, minicbor::Encode, minicbor::Decode,
+)]
 pub struct Page {
+    #[n(0)]
     pub project: String,
+    #[n(1)]
     pub state: PageState,
+    #[n(2)]
     pub edge_limit: usize,
+    #[n(3)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub requested: Option<RecordId>,
+    #[n(4)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub projection: Option<GraphResult>,
+    #[cbor(skip)]
     #[serde(skip)]
     authority: Option<Access>,
 }

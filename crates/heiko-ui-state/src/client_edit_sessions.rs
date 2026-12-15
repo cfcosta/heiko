@@ -47,10 +47,21 @@ pub struct Session {
     entry: Entry,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 struct Entry {
+    #[n(0)]
     base: Revision,
+    #[n(1)]
     fields: BTreeSet<String>,
 }
 

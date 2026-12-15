@@ -11,17 +11,31 @@ use crate::{registry::HostFuture, slots::Slot, vcs::Remote};
 pub const FORGE: Slot<dyn Forge> = Slot::new("heiko.forge");
 
 /// A repository the signed-in account reaches.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ForgeRepo {
     /// Its full name, such as `owner/name`.
+    #[n(0)]
     pub name: String,
+    #[n(1)]
     pub description: String,
     /// Its default branch.
+    #[n(2)]
     pub branch: String,
     /// When it was last pushed to, as the forge writes it; empty when
     /// it does not say.
+    #[n(3)]
     pub pushed_at: String,
     /// The URL it clones from, when the forge says.
+    #[n(4)]
     pub remote: Option<String>,
 }
 
@@ -47,38 +61,97 @@ pub struct Opened {
 }
 
 /// How the checks on a commit stand.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[cbor(index_only)]
 pub enum Checks {
+    #[n(0)]
     Running,
+    #[n(1)]
     Passed,
+    #[n(2)]
     Failed,
     /// The repository runs no checks.
+    #[n(3)]
     None,
 }
 
 /// Lifecycle state of a pull request on the forge (ADR 0077).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[cbor(index_only)]
 pub enum PullState {
+    #[n(0)]
     Open,
+    #[n(1)]
     Draft,
+    #[n(2)]
     Merged,
+    #[n(3)]
     Closed,
 }
 
 /// Aggregate review standing on an open pull request (ADR 0077).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[cbor(index_only)]
 pub enum ReviewDecision {
+    #[n(0)]
     None,
+    #[n(1)]
     Pending,
+    #[n(2)]
     Approved,
+    #[n(3)]
     ChangesRequested,
 }
 
 /// Strategy used when merging a pull request from heiko.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[cbor(index_only)]
 pub enum MergeMethod {
+    #[n(0)]
     Squash,
+    #[n(1)]
     Merge,
+    #[n(2)]
     Rebase,
 }
 
@@ -93,22 +166,50 @@ impl MergeMethod {
 }
 
 /// Live status of a pull request on the forge (ADR 0077).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct PullStatus {
+    #[n(0)]
     pub state: PullState,
+    #[n(1)]
     pub head_sha: String,
+    #[n(2)]
     pub mergeable: Option<bool>,
+    #[n(3)]
     pub review: ReviewDecision,
+    #[n(4)]
     pub checks: Checks,
 }
 
 /// Metadata of an external issue on the forge (`owner/repo#number`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ForgeIssue {
+    #[n(0)]
     pub number: u64,
+    #[n(1)]
     pub title: String,
+    #[n(2)]
     pub body: String,
+    #[n(3)]
     pub state: String,
+    #[n(4)]
     pub url: String,
 }
 

@@ -22,31 +22,58 @@ use serde::{Deserialize, Serialize};
 use crate::{models::ModelChoice, workspace::WorkspaceEvent};
 
 /// What a launch is waiting on.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum LaunchState {
     /// Sent; the host has not answered.
+    #[n(0)]
     Pending,
     /// The host could not start it, for this reason.
-    Failed(String),
+    #[n(1)]
+    Failed(#[n(0)] String),
 }
 
 /// One new run the person asked for, and everything they asked with.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Launch {
     /// The id the host echoes on the run it starts for this launch.
+    #[n(0)]
     pub request: String,
     /// The project the run starts in.
+    #[n(1)]
     pub project: ProjectId,
+    #[n(2)]
     pub prompt: String,
+    #[n(3)]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<ImageContent>,
+    #[n(4)]
     pub model: ModelChoice,
+    #[n(5)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue: Option<String>,
     /// Whether the request was made directly from the issue detail.
+    #[n(6)]
     #[serde(default)]
     pub from_issue_detail: bool,
+    #[n(7)]
     pub state: LaunchState,
 }
 
@@ -87,10 +114,21 @@ pub struct LaunchAsk {
 }
 
 /// The launches of one interface, oldest first.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Launches {
+    #[n(0)]
     list: Vec<Launch>,
     /// How many launches this interface issued, for unique ids.
+    #[n(1)]
     issued: u64,
 }
 

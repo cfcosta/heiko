@@ -779,7 +779,7 @@ dependencies = [
  "maybe-owned",
  "rustix 1.1.6",
  "rustix-linux-procfs",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
  "winx",
 ]
 
@@ -854,33 +854,6 @@ dependencies = [
  "serde",
  "wasm-bindgen",
  "windows-link",
-]
-
-[[package]]
-name = "ciborium"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "42e69ffd6f0917f5c029256a24d0161db17cea3997d185db0d35926308770f0e"
-dependencies = [
- "ciborium-io",
- "ciborium-ll",
- "serde",
-]
-
-[[package]]
-name = "ciborium-io"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "05afea1e0a06c9be33d539b876f1ce3692f4afea2cb41f740e7743225ed1c757"
-
-[[package]]
-name = "ciborium-ll"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57663b653d948a338bfb3eeba9bb2fd5fcfaecb9e199e87e1eda4d9e8b240fd9"
-dependencies = [
- "ciborium-io",
- "half",
 ]
 
 [[package]]
@@ -3214,6 +3187,7 @@ dependencies = [
  "heiko-store-sqlite",
  "heiko-testing",
  "jsonschema",
+ "minicbor",
  "schemars",
  "serde",
  "serde_json",
@@ -3275,6 +3249,7 @@ dependencies = [
  "httparse",
  "httpdate",
  "jiff",
+ "minicbor",
  "ring",
  "serde",
  "serde_json",
@@ -3413,9 +3388,9 @@ name = "heiko-crdt"
 version = "0.1.0"
 dependencies = [
  "blake3",
- "ciborium",
  "hegeltest",
  "hex",
+ "minicbor",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -3790,6 +3765,7 @@ dependencies = [
  "heiko-ai",
  "heiko-crdt",
  "hex",
+ "minicbor",
  "rcgen",
  "serde",
  "serde_json",
@@ -3816,6 +3792,7 @@ name = "heiko-store"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "minicbor",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -3985,6 +3962,7 @@ dependencies = [
  "heiko-ui-rune",
  "heiko-ui-state",
  "heiko-vcs",
+ "minicbor",
  "qrcode",
  "serde",
  "serde_json",
@@ -4000,6 +3978,7 @@ name = "heiko-ui-client"
 version = "0.1.0"
 dependencies = [
  "hegeltest",
+ "minicbor",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -4028,6 +4007,7 @@ version = "0.1.0"
 dependencies = [
  "hegeltest",
  "lru",
+ "minicbor",
  "pulldown-cmark",
  "serde",
  "tree-sitter-bash",
@@ -4070,6 +4050,7 @@ dependencies = [
  "heiko-testing",
  "heiko-ui-client",
  "heiko-ui-data",
+ "minicbor",
  "serde",
  "serde_json",
  "tempfile",
@@ -4119,6 +4100,7 @@ dependencies = [
  "heiko-ui-data",
  "heiko-ui-plugin",
  "lru",
+ "minicbor",
  "serde",
  "serde_json",
  "statig",
@@ -4621,7 +4603,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2285ddfe3054097ef4b2fe909ef8c3bcd1ea52a8f0d274416caebeef39f04a65"
 dependencies = [
  "io-lifetimes",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5317,6 +5299,26 @@ name = "mime"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
+
+[[package]]
+name = "minicbor"
+version = "2.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e7244eafd1e09e7c4e33043881997aa6ab6dffff3ed2cee3395a278980481d6e"
+dependencies = [
+ "minicbor-derive",
+]
+
+[[package]]
+name = "minicbor-derive"
+version = "0.19.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84f5ad8dfe10176465fe33f19ecfcf08783ba66630fdb40b2e4542547c1046f0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "minimal-lexical"
@@ -7466,7 +7468,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.4.15",
- "windows-sys 0.52.0",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

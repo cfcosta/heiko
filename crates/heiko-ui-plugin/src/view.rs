@@ -36,12 +36,25 @@ pub struct RunInfo {
 /// A page to open: a plugin's page and its parameters. A parameter
 /// left empty is the one at hand where the link is followed: `run` the
 /// run in view, `project` the project open.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(default)]
 pub struct Link {
     /// The plugin whose page it is; `None` is the plugin making the link.
+    #[n(0)]
     pub plugin: Option<String>,
+    #[n(1)]
     pub page: String,
+    #[n(2)]
     pub params: BTreeMap<String, String>,
 }
 
@@ -81,14 +94,26 @@ impl Link {
 
 /// An entry in the interface's navigation: the sidebar, the phone's
 /// lists, and search.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct NavEntry {
+    #[n(0)]
     pub label: String,
+    #[n(1)]
     pub icon: Icon,
     /// A count beside the label, or small print: `12 notes`. What of
     /// it waits on the person is an item of the inbox
     /// ([`crate::points::INBOX`]), never a mark here (ADR 0075).
+    #[n(2)]
     pub detail: Option<String>,
+    #[n(3)]
     pub to: Link,
 }
 
@@ -109,44 +134,82 @@ impl NavEntry {
 }
 
 /// A plugin's line in a run's plugin list: what it is doing.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct PluginStatus {
+    #[n(0)]
     pub name: String,
+    #[n(1)]
     pub state: String,
+    #[n(2)]
     pub tone: Tone,
 }
 
 /// What a plugin adds to a run's row in the sidebar: a line under its
 /// title, and small print at its end.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct RowNote {
     /// Under the title in the sidebar.
+    #[n(0)]
     pub line: Option<String>,
     /// Under the title in a phone's list, which has room for more.
+    #[n(1)]
     pub phone_line: Option<String>,
     /// At the row's end, after its icon.
+    #[n(2)]
     pub count: Option<String>,
+    #[n(3)]
     pub icon: Icon,
+    #[n(4)]
     pub tone: Tone,
     /// What the plugin says of the run's item in the inbox, while the
     /// run waits there (ADR 0075): a goal's.
+    #[n(5)]
     #[serde(default)]
     pub waits: Option<RowWaits>,
 }
 
 /// What a plugin says of a run's item in the inbox ([`RowNote::waits`]):
 /// the item is the run's own, and the plugin words it.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct RowWaits {
     /// The item's line: `The goal is not met, 2 of 2 continuations
     /// used`.
+    #[n(0)]
     pub line: String,
     /// What the card the run ends on says, for a run that stopped: `The
     /// goal is not met`. Empty leaves the card heiko's own words.
+    #[n(1)]
     #[serde(default)]
     pub prompt: String,
     /// The plugin's answer on that card, before heiko's own: `Continue,
     /// 2 more`. One of its actions, carried out on the run.
+    #[n(2)]
     #[serde(default)]
     pub answer: Option<crate::points::InboxAction>,
 }
@@ -154,187 +217,328 @@ pub struct RowWaits {
 /// A kind of repository the plugin makes, with a section of the sidebar
 /// for them, and of the phone's list (ADR 0045's repository kinds): an
 /// agent's.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct RepoKind {
     /// The kind, as the catalog's repositories carry it: `agent`.
+    #[n(0)]
     pub kind: String,
     /// The section's heading: `Agents`.
+    #[n(1)]
     pub title: String,
     /// The page its heading opens; the plugin's own when it names none.
+    #[n(2)]
     pub page: Link,
     /// The page its `+` opens, to make one.
+    #[n(3)]
     pub new: Option<Link>,
     /// What the section says while there are none.
+    #[n(4)]
     pub empty: String,
     /// Where the sidebar lists them.
+    #[n(5)]
     #[serde(default)]
     pub place: KindPlace,
 }
 
 /// Where the sidebar lists a kind's repositories.
 #[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
+#[cbor(index_only)]
 pub enum KindPlace {
     /// A section of their own, with a row each: the agents'.
     #[default]
+    #[n(0)]
     Section,
     /// Their chats under Plugins: the plugins repository's (ADR 0027).
+    #[n(1)]
     Plugins,
 }
 
 /// What waits on the person among the plugin's things, as the interface
 /// tells them while they are away: an agent's notes, its questions, its
 /// spent day (ADR 0037). Each new one is a notice, once.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Waiting {
+    #[n(0)]
     pub groups: Vec<WaitGroup>,
 }
 
 /// The things of one of the plugin's own, such as an agent, that wait on
 /// the person.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct WaitGroup {
     /// What they are of, by name: the agent's.
+    #[n(0)]
     pub name: String,
     /// The run a notice of theirs opens.
+    #[n(1)]
     pub run: Option<RunId>,
+    #[n(2)]
     pub items: Vec<WaitItem>,
     /// What one notice says of them all, for a group first seen with
     /// some waiting: what was left while no one was told.
+    #[n(3)]
     pub away: Option<WaitItem>,
 }
 
 /// One thing that waits on the person, by an id that stays while it
 /// waits, and the notice's words.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct WaitItem {
+    #[n(0)]
     pub id: String,
+    #[n(1)]
     pub title: String,
+    #[n(2)]
     pub body: String,
 }
 
 /// A field of a run's plan, and who set it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct PlanField {
+    #[n(0)]
     pub name: String,
+    #[n(1)]
     pub value: String,
+    #[n(2)]
     pub set_by: Option<String>,
 }
 
 /// What a plugin's UI asks of the interface. It crosses to a phone that
 /// clicked when it is for that phone's window (ADR 0046).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(tag = "request", content = "with", rename_all = "snake_case")]
 pub enum Request {
     /// The plugin's host half carries it out (`UiPlugin::act`).
-    Act(Value),
+    #[n(0)]
+    Act(#[cbor(n(0), with = "heiko_ai::cbor_json")] Value),
     /// Dispatches an action with a request ID and tracks it on the current page.
+    #[n(1)]
     TrackAction {
+        #[cbor(n(0), with = "heiko_ai::cbor_json")]
         action: Value,
+        #[n(1)]
         key: String,
+        #[cbor(n(2), with = "heiko_ai::cbor_json")]
         data: Value,
     },
 
-    Navigate(Link),
+    #[n(2)]
+    Navigate(#[n(0)] Link),
+    #[n(3)]
     Alert {
+        #[n(0)]
         title: String,
+        #[n(1)]
         message: String,
     },
     /// Saves the plugin's settings: everywhere, or `project`'s own copy.
     /// No value drops a project's copy (ADR 0029).
+    #[n(4)]
     Settings {
+        #[n(0)]
         project: Option<String>,
+        #[cbor(n(1), with = "heiko_ai::cbor_json::option")]
         value: Option<Value>,
     },
     /// Folds `body` into the run's state now, and stores it as the
     /// plugin's record with the run: a change the interface makes
     /// (pause a goal).
+    #[n(5)]
     Record {
+        #[n(0)]
         run: RunId,
+        #[cbor(n(1), with = "heiko_ai::cbor_json")]
         body: Value,
     },
     /// Sends `text` to a run going on.
+    #[n(6)]
     Steer {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         text: String,
     },
     /// Sends `text` as the next message: to `run`, or as a new run.
+    #[n(7)]
     Send {
+        #[n(0)]
         run: Option<RunId>,
+        #[n(1)]
         text: String,
     },
     /// Starts a run in the project `project` with `text` as its first
     /// message, and opens it: in its repository named `repo`, or its
     /// first.
+    #[n(8)]
     Start {
+        #[n(0)]
         project: String,
+        #[n(1)]
         repo: Option<String>,
+        #[n(2)]
         text: String,
     },
     /// Puts `text` in the composer.
-    Composer(String),
+    #[n(9)]
+    Composer(#[n(0)] String),
     /// Shows the run's details: the inspector, or a phone's sheet.
+    #[n(10)]
     RunDetails,
     /// Opens the pane of the run in view ([`crate::points::PANE`]).
+    #[n(11)]
     OpenPane,
     /// Sends what the composer holds, as Enter in it would.
+    #[n(12)]
     Submit,
     /// Draws the interface again.
+    #[n(13)]
     Refresh,
     /// Opens a run's conversation.
-    OpenRun(RunId),
+    #[n(14)]
+    OpenRun(#[n(0)] RunId),
     /// Opens a page of the web in the person's browser.
-    OpenUrl(String),
+    #[n(15)]
+    OpenUrl(#[n(0)] String),
     /// Shows a file or folder in the system's file manager.
-    Reveal(std::path::PathBuf),
+    #[n(16)]
+    Reveal(#[n(0)] std::path::PathBuf),
     /// Opens a file with the system's application for it.
-    Open(std::path::PathBuf),
+    #[n(17)]
+    Open(#[n(0)] std::path::PathBuf),
     /// Puts text on the clipboard.
-    Copy(String),
+    #[n(18)]
+    Copy(#[n(0)] String),
     /// Cancels a run going on, as its Cancel button does.
-    Cancel(RunId),
+    #[n(19)]
+    Cancel(#[n(0)] RunId),
     /// Shows `text` over the composer for a moment: what a command did
     /// when it started nothing where it was typed.
-    Note(String),
+    #[n(20)]
+    Note(#[n(0)] String),
     /// Ends the plugin's step of first-run setup ([`crate::points::SETUP`]):
     /// setup goes on to the next step, or to Ready.
+    #[n(21)]
     SetupDone,
     /// Sets `key` of the plugin's UI state, or forgets it: every
     /// interface of this heiko shows the change, and the host keeps it
     /// (ADR 0045).
+    #[n(22)]
     Ui {
+        #[n(0)]
         key: String,
+        #[cbor(n(1), with = "heiko_ai::cbor_json::option")]
         value: Option<Value>,
     },
     /// Keeps a value in this window only, including drafts with credentials.
+    #[n(23)]
     LocalUi {
+        #[n(0)]
         key: String,
+        #[cbor(n(1), with = "heiko_ai::cbor_json::option")]
         value: Option<Value>,
     },
     /// Sets window-local UI state that expires when its page is left.
+    #[n(24)]
     TransientUi {
+        #[n(0)]
         key: String,
+        #[cbor(n(1), with = "heiko_ai::cbor_json::option")]
         value: Option<Value>,
     },
     /// Sets state that follows the current page even when settings change.
+    #[n(25)]
     PageUi {
+        #[n(0)]
         key: String,
+        #[cbor(n(1), with = "heiko_ai::cbor_json::option")]
         value: Option<Value>,
     },
     /// Submits a local editor and closes it only after the matching save.
     /// The status key exposes pending state and a recoverable error to the page.
+    #[n(26)]
     SaveUi {
+        #[cbor(n(0), with = "heiko_ai::cbor_json")]
         action: Value,
+        #[n(1)]
         editor: String,
+        #[n(2)]
         drafts: Vec<String>,
+        #[n(3)]
         status: String,
     },
     /// Asks the plugin's host half to carry out `action`, whose answer
     /// is the picture `key` the interface keeps
     /// ([`crate::tree::Node::Image`]).
+    #[n(27)]
     Fetch {
+        #[n(0)]
         key: String,
+        #[cbor(n(1), with = "heiko_ai::cbor_json")]
         action: Value,
     },
 }

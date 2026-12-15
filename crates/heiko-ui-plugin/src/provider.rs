@@ -47,14 +47,28 @@ pub const DEFAULT_REASONING_EFFORTS: [ReasoningEffort; 4] = [
 
 /// Semantic capability tier of a model, independent of provider-specific
 /// family names (`luna`/`sol` vs `gemini-flash`/`gemini-pro`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[cbor(index_only)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelTier {
     /// Fast, low-cost model for auxiliary tasks (titles, suggestions, memory).
+    #[n(0)]
     Fast,
     /// General-purpose coding/chat model.
+    #[n(1)]
     Balanced,
     /// Heavier reasoning model.
+    #[n(2)]
     Deep,
 }
 
@@ -78,28 +92,45 @@ impl ModelTier {
 }
 
 /// One model the picker can offer.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ModelOption {
+    #[n(0)]
     pub id: String,
     /// What the picker shows: the model table's name for it; `None`
     /// shows the id.
+    #[n(1)]
     pub name: Option<String>,
+    #[n(2)]
     pub context: u64,
     /// Whether it accepts a reasoning effort.
+    #[n(3)]
     pub reasoning: bool,
     /// The efforts it takes, lowest first: none when it does not reason.
+    #[n(4)]
     #[serde(default)]
     pub efforts: Vec<ReasoningEffort>,
     /// Faster generation speeds advertised by this provider for the model.
+    #[n(5)]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub speeds: Vec<Speed>,
     /// Plugin id of the provider offering this model (e.g. `heiko-chatgpt`).
+    #[n(6)]
     #[serde(default)]
     pub provider: String,
     /// Human-readable plan label (e.g. `ChatGPT plan`, `Google AI`).
+    #[n(7)]
     #[serde(default)]
     pub provider_label: String,
     /// Provider-neutral capability tier, for plugins selecting auxiliary models.
+    #[n(8)]
     #[serde(default)]
     pub tier: Option<ModelTier>,
 }
@@ -148,20 +179,43 @@ impl ModelOption {
 
 /// What the interface says once the provider stopped a run, and what it
 /// offers to do.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Stopped {
+    #[n(0)]
     pub title: String,
+    #[n(1)]
     pub message: String,
     /// The button that does something about it, with its label.
+    #[n(2)]
     pub action: Option<(String, StopAction)>,
 }
 
 /// What a [`Stopped`]'s button does.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum StopAction {
     /// Opens a page in the person's browser: the plan's usage.
-    Open(String),
+    #[n(0)]
+    Open(#[n(0)] String),
     /// Opens the Models screen, where the provider's section signs in.
+    #[n(1)]
     Models,
 }
 
@@ -220,18 +274,35 @@ pub const OAUTH_PASTE: &str = "paste";
 pub const OAUTH_CANCELLED: &str = "sign-in cancelled";
 
 /// Standard OAuth sign-in state shared across browser-authenticated providers.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum OAuthSignIn {
     #[default]
+    #[n(0)]
     None,
+    #[n(1)]
     Waiting {
+        #[n(0)]
         url: String,
     },
+    #[n(2)]
     Connected {
+        #[n(0)]
         account: String,
     },
+    #[n(3)]
     Failed {
+        #[n(0)]
         error: String,
     },
 }
@@ -280,20 +351,51 @@ pub fn hydrate_connected_sign_in<S>(
 }
 
 /// A saved OAuth sign-in shown on the Models screen.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct OAuthAccount {
+    #[n(0)]
     pub id: String,
+    #[n(1)]
     pub label: String,
+    #[n(2)]
     pub signed_in: bool,
+    #[n(3)]
     pub active: bool,
 }
 
 /// Serialized payload of an [`OAUTH_CLICK`] button action.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(tag = "click", rename_all = "snake_case")]
 pub enum OAuthClick<A> {
-    Act { act: A },
-    Open { url: String },
+    #[n(0)]
+    Act {
+        #[n(0)]
+        act: A,
+    },
+    #[n(1)]
+    Open {
+        #[n(0)]
+        url: String,
+    },
+    #[n(2)]
     Continue,
 }
 

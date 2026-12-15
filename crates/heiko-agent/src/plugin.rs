@@ -340,7 +340,10 @@ impl RequestPatch {
 }
 
 /// Why the context is offered for a rewrite.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, minicbor::Encode, minicbor::Decode,
+)]
+#[cbor(index_only)]
 #[cfg_attr(
     feature = "serde",
     derive(serde::Serialize, serde::Deserialize),
@@ -348,21 +351,26 @@ impl RequestPatch {
 )]
 pub enum Trigger {
     /// A turn ended, and the run goes on.
+    #[n(0)]
     TurnEnd,
     /// The run starts on a transcript it inherited (a fork) or goes on
     /// with (a resumed run), before its first request: on another model,
     /// it may not fit.
+    #[n(1)]
     Start,
     /// The last request failed because the context was too long.
+    #[n(2)]
     Overflow,
     /// The run is idle, and the prompt cache that holds its transcript
     /// is about to lapse ([`crate::agent::Resumed::compact_idle`]): a
     /// rewrite now reads the transcript from cache, and the next request
     /// starts from the rewrite instead of resending it all uncached.
+    #[n(3)]
     Idle,
     /// The model directly edited the live context mirror (`.heiko/context.md`)
     /// during the turn, and the validated diff was synced into the working
     /// transcript.
+    #[n(4)]
     Model,
 }
 

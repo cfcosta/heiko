@@ -20,37 +20,69 @@ use crate::{
 
 pub const MAX_RUN_PAGE: usize = 50;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Cursor {
+    #[n(0)]
     project: Option<String>,
+    #[n(1)]
     revision: Revision,
+    #[n(2)]
     after: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, Serialize, minicbor::Encode, minicbor::Decode,
+)]
 pub struct NavigationSnapshot {
+    #[n(0)]
     pub revision: Revision,
+    #[n(1)]
     pub route: Route,
+    #[n(2)]
     pub project: Option<String>,
+    #[n(3)]
     pub projects: Vec<ProjectRow>,
+    #[n(4)]
     pub runs: Vec<RunRow>,
+    #[n(5)]
     pub next: Option<Cursor>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, Serialize, minicbor::Encode, minicbor::Decode,
+)]
 pub struct ProjectRow {
+    #[n(0)]
     pub id: String,
+    #[n(1)]
     pub name: String,
+    #[n(2)]
     pub repositories: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, Serialize, minicbor::Encode, minicbor::Decode,
+)]
 pub struct RunRow {
+    #[n(0)]
     pub id: String,
+    #[n(1)]
     pub title: String,
+    #[n(2)]
     pub status: Status,
+    #[n(3)]
     pub started: String,
+    #[n(4)]
     pub selected: bool,
 }
 
@@ -390,7 +422,7 @@ mod tests {
 
         let limit = NonZeroUsize::new(50).unwrap();
         for (count, pages, bytes) in
-            [(16, 1, 1282), (256, 6, 19524), (1024, 21, 77892)]
+            [(16, 1, 616), (256, 6, 9498), (1024, 21, 37914)]
         {
             let mut ws = HeadlessWorkspace::new(replica(5));
             let _ = ws.apply(

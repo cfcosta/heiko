@@ -39,8 +39,9 @@ pub(super) fn capture(
             project: project.clone(),
         });
     let view = |phase, servers| {
-        let digest = heiko_crdt::canonical::hash_value(&(&scope, &servers))
+        let bytes = serde_json::to_vec(&(&scope, &servers))
             .expect("MCP metadata is serializable");
+        let digest = heiko_crdt::canonical::blake3_hash(&bytes);
         View {
             scope: scope.clone(),
             phase,

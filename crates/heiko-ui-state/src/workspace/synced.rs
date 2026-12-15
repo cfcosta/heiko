@@ -93,23 +93,45 @@ pub struct AppliedEvent {
 
 /// The part of a [`Workspace`] the host's updates decide. Two
 /// interfaces of one heiko that have had the same updates are equal here.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Synced {
+    #[n(0)]
     pub runs: Vec<RunView>,
+    #[n(1)]
     pub catalog: Catalog,
+    #[n(2)]
     pub queued: HashMap<RunId, Vec<String>>,
+    #[n(3)]
     pub resuming: HashMap<RunId, RunStatus>,
+    #[n(4)]
     pub closed: HashSet<RunId>,
+    #[n(5)]
     pub kept_branch: Option<RunId>,
+    #[n(6)]
     pub proposed: HashSet<RunId>,
+    #[n(7)]
     pub pull_requests: HashMap<RunId, PullRequest>,
+    #[n(8)]
     pub branch_code: HashMap<(RunId, RunId), CodeState>,
+    #[n(9)]
     pub query_result: Option<Result<heiko_store::Table, String>>,
+    #[n(10)]
     pub ui_state: heiko_ui_plugin::UiState,
     /// Class A causal delta-CRDT state (ADR 0072 Phase 3).
+    #[n(11)]
     #[serde(default)]
     pub crdt: ClassAState,
     /// Per-project always-on workspace snapshots (ADR 0078).
+    #[n(12)]
     #[serde(default)]
     pub project_workspaces: BTreeMap<ProjectId, ProjectWorkspaceSnapshot>,
 }

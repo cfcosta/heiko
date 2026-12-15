@@ -47,31 +47,55 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 }
 
 /// A paired phone, as the host lists it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Device {
+    #[n(0)]
     pub id: String,
+    #[n(1)]
     pub name: String,
     /// RFC 3339, UTC.
+    #[n(2)]
     pub paired_at: String,
     /// When it last connected; RFC 3339, UTC.
+    #[n(3)]
     pub last_seen: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Serialize, Deserialize, minicbor::Encode, minicbor::Decode,
+)]
 pub(crate) struct Stored {
+    #[n(0)]
     device: Device,
     /// The phone's stable replica identity, kept across re-pairings.
+    #[n(1)]
     replica: ReplicaId,
     /// Hexadecimal SHA-256 of the device token.
+    #[n(2)]
     token_sha256: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Serialize, Deserialize, minicbor::Encode, minicbor::Decode,
+)]
 struct DevicesData {
     #[serde(default = "format_version")]
+    #[n(0)]
     version: u32,
+    #[n(1)]
     host_id: ReplicaId,
+    #[n(2)]
     devices: Vec<Stored>,
+    #[n(3)]
     executed: ExecutedIntents,
 }
 

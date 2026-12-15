@@ -76,84 +76,121 @@ use self::{
 };
 
 /// One run, as the transcript, the inspector and the run list show it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct RunView {
+    #[n(0)]
     pub id: RunId,
     /// What the run list calls it.
+    #[n(1)]
     pub title: String,
+    #[n(2)]
     pub agent: String,
+    #[n(3)]
     pub model: String,
     /// The project the run belongs to; empty when the host did not say.
+    #[n(4)]
     #[serde(default)]
     pub project: heiko_ui_plugin::ProjectId,
     /// The repositories the run works in, its home first; none when the
     /// host did not say.
+    #[n(5)]
     #[serde(default)]
     pub repos: Vec<heiko_ui_plugin::RepoId>,
     /// The id of the issue the run works on (ADR 0075), once the host
     /// said: the plugin that keeps the project's issues knows the rest
     /// ([`heiko_ui_plugin::points::ISSUES`]).
+    #[n(6)]
     #[serde(default)]
     pub issue: Option<String>,
+    #[n(7)]
     pub status: RunStatus,
+    #[n(8)]
     pub turn: u32,
+    #[n(9)]
     pub items: Vec<Item>,
     /// The `RunPlan` fields worth showing, after every plugin's `start`.
+    #[n(10)]
     pub plan: Vec<PlanField>,
+    #[n(11)]
     pub limits: Limits,
+    #[n(12)]
     pub usage: Totals,
+    #[n(13)]
     pub context: ContextWindow,
+    #[n(14)]
     pub plugins: Vec<PluginStatus>,
     /// Sub-agents and forks started from this run.
+    #[n(15)]
     pub children: Vec<ChildRun>,
     /// Where the run came from.
+    #[n(16)]
     pub origin: Origin,
     /// Echoed only on the initial host update for a requested fork or
     /// launch ([`crate::workspace::WorkspaceEvent::NewRun::request`]).
+    #[n(17)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fork_request: Option<String>,
     /// When it started, as the run list shows it.
+    #[n(18)]
     pub started: String,
     /// The last run events, newest last, for the Events tab.
+    #[n(19)]
     pub log: Vec<LogLine>,
     /// What the chat cost before its latest message: each start of a
     /// resumed run reports only its own cost.
+    #[n(20)]
     pub cost_before: f64,
     /// Each plugin's state in the run, as its fold leaves it, by plugin
     /// name (ADR 0017).
+    #[n(21)]
     #[serde(default)]
     pub plugin_states:
         std::collections::BTreeMap<String, heiko_ui_plugin::PluginValue>,
     /// What each plugin named the context rewrite it is about to make
     /// ([`heiko_ui_plugin::RunCx::rewrite`]).
+    #[n(22)]
     #[serde(default)]
     pending_rewrites: std::collections::BTreeMap<String, String>,
     /// How a chat under main ended for good, once it landed or was
     /// dropped: it takes no more messages, and its screen is read-only.
     /// `None` for a run that can go on.
+    #[n(23)]
     #[serde(default)]
     pub ending: Option<Ending>,
     /// A main chat's: the finished chats waiting to land on it, in the
     /// order they land (ADR 0024). Empty for any other run.
+    #[n(24)]
     #[serde(default)]
     pub landing_queue: Vec<crate::queue::Waiting>,
     /// A main chat's: conflicts a turn left on its stack, until it is
     /// clean. Nothing lands on it and no chat forks it meanwhile.
+    #[n(25)]
     #[serde(default)]
     pub main_conflicts: Option<crate::queue::MainConflicts>,
     /// What landing it on its parent would do, as the host last worked
     /// it out in the background: a finished fork's. Gone once it goes
     /// on.
+    #[n(26)]
     #[serde(default)]
     pub forecast: Option<crate::attention::Forecast>,
     /// A run that works in several repositories: where it stands in
     /// each as far as landing goes, in the order of [`Self::repos`].
     /// Empty for a run of one repository.
+    #[n(27)]
     #[serde(default)]
     pub landings: Vec<RepoLanding>,
     /// The run's newest commit in each repository it works in, by the
     /// repository's name, in hex, as the host last said (ADR 0082): what a
     /// pull request's validation is checked against.
+    #[n(28)]
     #[serde(
         default,
         skip_serializing_if = "std::collections::BTreeMap::is_empty"
@@ -162,6 +199,7 @@ pub struct RunView {
     /// What heiko steered the run with to tell it of a call's later end,
     /// until the run reads it: the steer it reads with these words draws
     /// nothing, as the call's row says the end ([`Self::call_ended`]).
+    #[n(29)]
     #[serde(default)]
     pub unread_ends: Vec<String>,
 }

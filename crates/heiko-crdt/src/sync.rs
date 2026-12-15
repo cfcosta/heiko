@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    canonical::{Hash, bytes as cbor_bytes},
+    canonical::Hash,
     merkle::{
         MerkleMap,
         NibblePrefix,
@@ -29,13 +29,24 @@ pub const DEFAULT_MERKLE_PUT_BUDGET: usize = 256 * 1024;
 /// Reassembled by [`VerifiedReconciler`] in any order (tolerating duplicate
 /// deliveries and final partial chunks) and verified against the leaf's
 /// BLAKE3 `value_hash` before entering the staged [`MerkleMap`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct MerkleChunk {
-    #[serde(with = "cbor_bytes::vec")]
+    #[cbor(n(0), with = "minicbor::bytes")]
     pub key: Vec<u8>,
+    #[n(1)]
     pub offset: u64,
+    #[n(2)]
     pub total_len: u64,
-    #[serde(with = "cbor_bytes::vec")]
+    #[cbor(n(3), with = "minicbor::bytes")]
     pub data: Vec<u8>,
 }
 
@@ -72,8 +83,8 @@ pub enum MerkleVerifyError {
     RootMismatch,
 }
 
-/// Wire protocol version for binary canonical-CBOR + delta-CRDT + Merkle sync.
-pub const PROTOCOL_VERSION: u32 = 4;
+/// Wire protocol version for binary CBOR + delta-CRDT + Merkle sync.
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// Which Class B host-derived [`MerkleMap`] domain a probe targets.
 #[derive(
@@ -87,10 +98,16 @@ pub const PROTOCOL_VERSION: u32 = 4;
     Hash,
     Serialize,
     Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
+#[cbor(index_only)]
 pub enum Domain {
+    #[n(0)]
     Catalog,
+    #[n(1)]
     Runs,
+    #[n(2)]
     Views,
 }
 

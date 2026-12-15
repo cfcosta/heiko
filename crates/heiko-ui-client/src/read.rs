@@ -19,96 +19,196 @@ use crate::{
 
 /// A read is shared only by consumers with the same authorization and scope.
 #[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 #[serde(deny_unknown_fields)]
 pub struct QueryScope {
+    #[n(0)]
     pub host: String,
+    #[n(1)]
     pub principal: String,
+    #[n(2)]
     pub provider: PackageId,
+    #[n(3)]
     pub service: String,
+    #[n(4)]
     pub project: String,
+    #[n(5)]
     pub version: NonZeroU32,
+    #[n(6)]
     pub query: String,
+    #[n(7)]
     pub arguments: BTreeMap<String, FieldValue>,
 }
 
 #[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 #[serde(deny_unknown_fields)]
 pub struct Cursor {
+    #[n(0)]
     pub scope: QueryScope,
+    #[n(1)]
     pub snapshot: Revision,
+    #[n(2)]
     pub token: String,
 }
 
 #[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 #[serde(deny_unknown_fields)]
 pub struct QueryKey {
+    #[n(0)]
     pub scope: QueryScope,
+    #[n(1)]
     pub cursor: Option<Cursor>,
 }
 
 #[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 #[serde(untagged)]
 pub enum FieldValue {
-    Boolean(bool),
-    String(String),
+    #[n(0)]
+    Boolean(#[n(0)] bool),
+    #[n(1)]
+    String(#[n(0)] String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct RawRecord {
+    #[n(0)]
     pub id: RecordId,
+    #[n(1)]
     pub revision: Revision,
     #[serde(flatten)]
+    #[cbor(n(2), with = "crate::cbor_json::map")]
     pub fields: BTreeMap<String, Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct RawPage {
+    #[n(0)]
     pub snapshot: Revision,
+    #[n(1)]
     pub rows: Vec<RawRecord>,
+    #[n(2)]
     pub next: Option<Cursor>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 pub struct Record {
+    #[n(0)]
     pub reference: RecordRef,
+    #[n(1)]
     pub fields: BTreeMap<String, FieldValue>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 pub struct Page {
+    #[n(0)]
     key: QueryKey,
+    #[n(1)]
     snapshot: Revision,
+    #[n(2)]
     rows: Vec<Record>,
+    #[n(3)]
     next: Option<Cursor>,
+    #[n(4)]
     limit: usize,
+    #[n(5)]
     sort_by: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 pub enum Failure {
-    Overflow { limit: usize },
+    #[n(0)]
+    Overflow {
+        #[n(0)]
+        limit: usize,
+    },
+    #[n(1)]
     RefreshRequired,
-    Invalid(ContractError),
-    ReadFailed(String),
+    #[n(2)]
+    Invalid(#[n(0)] ContractError),
+    #[n(3)]
+    ReadFailed(#[n(0)] String),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 pub enum ReadState {
+    #[n(0)]
     Loading,
-    Ready(Page),
-    Stale(Page),
+    #[n(1)]
+    Ready(#[n(0)] Page),
+    #[n(2)]
+    Stale(#[n(0)] Page),
+    #[n(3)]
     Unavailable,
+    #[n(4)]
     Denied,
-    Error(Failure),
+    #[n(5)]
+    Error(#[n(0)] Failure),
 }
 
 impl ReadState {

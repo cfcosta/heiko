@@ -250,21 +250,43 @@ pub type RecordOf<P> = <<P as UiPlugin>::State as Fold>::Record;
 /// those a plugin declares ([`Declaration::seams`]); `start` itself is
 /// always called, for the plugin's part in the run, but changes to the
 /// run's plan count only with [`Seam::Start`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[cbor(index_only)]
 pub enum Seam {
     /// `start` changing the run's plan: its instructions, context,
     /// tools or settings.
+    #[n(0)]
     Start,
     /// `tools` and `tool_source`.
+    #[n(1)]
     Tools,
+    #[n(2)]
     StartIdle,
+    #[n(3)]
     BeforeRequest,
+    #[n(4)]
     BeforeTool,
+    #[n(5)]
     AfterTool,
+    #[n(6)]
     OnEvent,
+    #[n(7)]
     Rewrite,
+    #[n(8)]
     Rewritten,
+    #[n(9)]
     BeforeStop,
+    #[n(10)]
     Finish,
 }
 
@@ -312,20 +334,29 @@ impl Seam {
     Default,
     Serialize,
     Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
+#[cbor(index_only)]
 pub enum Group {
     /// What the model sees: its effort, its context, its notes.
+    #[n(0)]
     Context,
     /// What a run may do, and when it may stop.
+    #[n(1)]
     Rules,
     /// Tools the model gets.
     #[default]
+    #[n(2)]
     Tools,
     /// Where commands run.
+    #[n(3)]
     Environment,
     /// How heiko reaches the person: its notices.
+    #[n(4)]
     App,
     /// The person's own plugins, written in Luau.
+    #[n(5)]
     Yours,
 }
 
@@ -352,9 +383,21 @@ impl Group {
 }
 
 /// A short word on a plugin's row: a count, or what needs the person.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Note {
+    #[n(0)]
     pub text: String,
+    #[n(1)]
     pub tone: heiko_ui_data::theme::Tone,
 }
 
@@ -373,51 +416,86 @@ impl Note {
 /// One of a plugin's own entries on the Plugins screen: a Luau plugin
 /// of heiko-luau-plugins. Its settings pane gets its name as the `entry`
 /// parameter.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct CatalogEntry {
+    #[n(0)]
     pub name: String,
+    #[n(1)]
     pub description: String,
+    #[n(2)]
     pub group: Group,
+    #[n(3)]
     pub seams: Vec<Seam>,
+    #[n(4)]
     pub note: Option<Note>,
     /// Optional semantic accent token declared by the entry (ADR 0068).
+    #[n(5)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accent: Option<heiko_ui_data::theme::Accent>,
 }
 
 /// A plugin's entry on the Plugins screen. The registry sets its name,
 /// reach, settings, and `ui` flag.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct PluginInfo {
+    #[n(0)]
     pub name: String,
+    #[n(1)]
     pub description: String,
     /// What it declares it reaches ([`UiPlugin::declaration`]); the
     /// registry sets it.
+    #[n(2)]
     #[serde(default)]
     pub reach: Reach,
     /// The page that explains its work, if it has one.
+    #[n(3)]
     #[serde(default)]
     pub page: Option<Link>,
+    #[n(4)]
     #[serde(default)]
     pub group: Group,
+    #[n(5)]
     #[serde(default)]
     pub note: Option<Note>,
     /// Entries of its own, listed beside it.
+    #[n(6)]
     #[serde(default)]
     pub entries: Vec<CatalogEntry>,
     /// Whether it draws a settings pane; the registry sets it.
+    #[n(7)]
     #[serde(default)]
     pub settings: bool,
     /// Whether it has its UI, which a phone draws as the computer builds
     /// it (ADR 0046); the registry sets it.
+    #[n(8)]
     #[serde(default)]
     pub ui: bool,
     /// Whether its context rewrites keep the transcript
     /// ([`UiPlugin::rewrites_keep_transcript`]); the registry sets it,
     /// for a phone that has no plugins of its own (ADR 0046).
+    #[n(9)]
     #[serde(default)]
     pub rewrites_keep_transcript: bool,
     /// Optional semantic accent token declared by the plugin (ADR 0068).
+    #[n(10)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accent: Option<heiko_ui_data::theme::Accent>,
 }

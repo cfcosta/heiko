@@ -26,48 +26,102 @@ const MAX_GRANTS: usize = 256;
 /// Reserved under `Catalog.plugin_data` to keep the catalog wire shape stable.
 pub const CATALOG_KEY: &str = "heiko.client-release";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Notice {
+    #[n(0)]
     pub format: u32,
+    #[n(1)]
     pub host: String,
+    #[n(2)]
     pub generation: NonZeroU64,
+    #[n(3)]
     pub package: PackageId,
+    #[n(4)]
     pub publisher: String,
+    #[n(5)]
     pub release: Release,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Release {
+    #[n(0)]
     Published {
+        #[n(0)]
         digest: String,
+        #[n(1)]
         bytes: u64,
+        #[n(2)]
         api: ApiVersion,
         #[serde(deserialize_with = "unique_names")]
+        #[cbor(n(3), with = "crate::cbor_unique_map")]
         services: BTreeMap<String, PublicPin>,
+        #[n(4)]
         grants: Vec<Grant>,
     },
+    #[n(1)]
     Withdrawn,
 }
 
 #[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 #[serde(deny_unknown_fields)]
 pub struct Grant {
+    #[n(0)]
     pub provider: PackageId,
+    #[n(1)]
     pub service: String,
+    #[n(2)]
     pub operation: Operation,
 }
 
 #[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 #[serde(tag = "kind", content = "name", rename_all = "snake_case")]
 pub enum Operation {
-    Query(String),
-    Command(String),
+    #[n(0)]
+    Query(#[n(0)] String),
+    #[n(1)]
+    Command(#[n(0)] String),
 }
 
 /// The notice names the grant requirements without disclosing a person's
@@ -188,11 +242,24 @@ fn identity(value: &str) -> bool {
 
 /// The latest trusted generation survives incomplete or out-of-order catalog
 /// snapshots. It stores metadata and does not activate any client code.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct NoticeHistory {
+    #[n(0)]
     host: Option<String>,
+    #[n(1)]
     latest: Option<Notice>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[n(2)]
     withdrawals: BTreeMap<PackageId, NonZeroU64>,
 }
 

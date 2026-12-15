@@ -32,10 +32,20 @@ const CACHE_VERSION: u32 = 1;
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// On-disk JSON envelope for a provider's per-account model catalogs.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct DiskModelCache {
+    #[n(0)]
     #[serde(default = "default_version")]
     pub version: u32,
+    #[n(1)]
     #[serde(default)]
     pub accounts: BTreeMap<String, CachedAccountModels>,
 }
@@ -54,10 +64,20 @@ impl Default for DiskModelCache {
 }
 
 /// One account's last successfully synced model list.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct CachedAccountModels {
+    #[n(0)]
     #[serde(default)]
     pub synced_at: u64,
+    #[n(1)]
     #[serde(default)]
     pub models: Vec<ModelOption>,
 }

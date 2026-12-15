@@ -28,69 +28,166 @@ pub const MAX_COMMAND_ARGUMENT_BYTES: usize = 16 * 1024;
 const MAX_COMMAND_ARGUMENT_TOTAL_BYTES: usize = 32 * 1024;
 
 /// Published services indexed by their local name within the provider.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(transparent)]
+#[cbor(transparent)]
 pub struct ServiceContract(
-    #[serde(deserialize_with = "unique_names")] pub BTreeMap<String, Service>,
+    #[serde(deserialize_with = "unique_names")]
+    #[cbor(n(0), with = "crate::cbor_unique_map")]
+    pub BTreeMap<String, Service>,
 );
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Service {
+    #[n(0)]
     pub version: NonZeroU32,
+    #[n(1)]
     pub scope: Scope,
     #[serde(deserialize_with = "unique_names")]
+    #[cbor(n(2), with = "crate::cbor_unique_map")]
     pub row: BTreeMap<String, FieldType>,
     #[serde(default, deserialize_with = "unique_names")]
+    #[cbor(n(3), with = "crate::cbor_unique_map")]
     pub queries: BTreeMap<String, Query>,
     #[serde(default, deserialize_with = "unique_names")]
+    #[cbor(n(4), with = "crate::cbor_unique_map")]
     pub commands: BTreeMap<String, Command>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "snake_case")]
+#[cbor(index_only)]
 pub enum Scope {
+    #[n(0)]
     Project,
+    #[n(1)]
     Host,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "snake_case")]
+#[cbor(index_only)]
 pub enum FieldType {
+    #[n(0)]
     String,
+    #[n(1)]
     Boolean,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Query {
+    #[n(0)]
     pub returns: QueryResult,
+    #[n(1)]
     pub limit: QueryLimit,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum QueryResult {
+    #[n(0)]
     Rows,
-    Paged(PageQuery),
-    Graph(GraphShape),
-    Record(RecordQuery),
+    #[n(1)]
+    Paged(#[n(0)] PageQuery),
+    #[n(2)]
+    Graph(#[n(0)] GraphShape),
+    #[n(3)]
+    Record(#[n(0)] RecordQuery),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct PageQuery {
     /// Public row field sorted ascending, with the native record ID as a tie-breaker.
+    #[n(0)]
     pub sort_by: String,
     /// When specified, the query requires one equality argument of this field's type.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[n(1)]
     pub filter_by: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct RecordQuery {
     /// The revision-bound edit that consumes this query's returned row.
+    #[n(0)]
     pub edit: String,
 }
 
@@ -148,28 +245,64 @@ impl Query {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct GraphShape {
+    #[n(0)]
     pub links: GraphLinkShape,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct GraphLinkShape {
     /// Maximum links per record. The query limit bounds records and picker IDs.
+    #[n(0)]
     pub limit: QueryLimit,
+    #[n(1)]
     pub kinds: Vec<GraphLinkKind>,
 }
 
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 #[serde(rename_all = "snake_case")]
+#[cbor(index_only)]
 pub enum GraphLinkKind {
+    #[n(0)]
     Blocks,
+    #[n(1)]
     Parent,
+    #[n(2)]
     FoundWhile,
+    #[n(3)]
     Related,
 }
 
@@ -208,33 +341,82 @@ impl From<QueryLimit> for u32 {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+impl<C> minicbor::Encode<C> for QueryLimit {
+    fn encode<W: minicbor::encode::Write>(
+        &self,
+        e: &mut minicbor::Encoder<W>,
+        _ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        e.u32(self.0)?;
+        Ok(())
+    }
+}
+
+impl<'b, C> minicbor::Decode<'b, C> for QueryLimit {
+    fn decode(
+        d: &mut minicbor::Decoder<'b>,
+        _ctx: &mut C,
+    ) -> Result<Self, minicbor::decode::Error> {
+        let value = d.u32()?;
+        Self::try_from(value).map_err(minicbor::decode::Error::message)
+    }
+}
+
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Command {
+    #[n(0)]
     pub target: CommandTarget,
+    #[n(1)]
     pub returns: CommandResult,
     #[serde(default)]
+    #[n(2)]
     pub offline: OfflinePolicy,
     #[serde(
         default,
         deserialize_with = "unique_names",
         skip_serializing_if = "BTreeMap::is_empty"
     )]
+    #[cbor(n(3), with = "crate::cbor_unique_map")]
     pub arguments: BTreeMap<String, ArgumentType>,
     #[serde(default, skip_serializing_if = "CommandHandler::is_patch")]
+    #[n(4)]
     pub handler: CommandHandler,
     #[serde(default, skip_serializing_if = "RowRevision::is_record")]
+    #[n(5)]
     pub row_revision: RowRevision,
 }
 
 #[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 #[serde(rename_all = "snake_case")]
+#[cbor(index_only)]
 pub enum CommandHandler {
     #[default]
+    #[n(0)]
     Patch,
+    #[n(1)]
     Transaction,
+    #[n(2)]
     Effect,
 }
 
@@ -245,12 +427,24 @@ impl CommandHandler {
 }
 
 #[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 #[serde(rename_all = "snake_case")]
+#[cbor(index_only)]
 pub enum RowRevision {
     #[default]
+    #[n(0)]
     Record,
+    #[n(1)]
     Project,
 }
 
@@ -409,27 +603,65 @@ fn reserved_argument(name: &str) -> bool {
     )
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "snake_case")]
+#[cbor(index_only)]
 pub enum CommandTarget {
+    #[n(0)]
     Row,
+    #[n(1)]
     Create,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "snake_case")]
+#[cbor(index_only)]
 pub enum CommandResult {
+    #[n(0)]
     Row,
+    #[n(1)]
     Repository,
 }
 
 #[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 #[serde(rename_all = "snake_case")]
+#[cbor(index_only)]
 pub enum OfflinePolicy {
     #[default]
+    #[n(0)]
     OnlineOnly,
+    #[n(1)]
     Queue,
 }
 

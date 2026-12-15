@@ -6,18 +6,71 @@ use heiko_ai::message::InputBlock;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+mod cbor_json_vec {
+    use minicbor::{Decoder, Encoder, data::Type};
+    use serde_json::Value;
+
+    pub fn encode<C, W: minicbor::encode::Write>(
+        v: &[Value],
+        e: &mut Encoder<W>,
+        ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        e.array(v.len() as u64)?;
+        for item in v {
+            heiko_ai::cbor_json::encode(item, e, ctx)?;
+        }
+        Ok(())
+    }
+
+    pub fn decode<C>(
+        d: &mut Decoder<'_>,
+        ctx: &mut C,
+    ) -> Result<Vec<Value>, minicbor::decode::Error> {
+        let len = d.array()?;
+        let mut out = Vec::with_capacity(len.unwrap_or(0) as usize);
+        match len {
+            Some(n) => {
+                for _ in 0..n {
+                    out.push(heiko_ai::cbor_json::decode(d, ctx)?);
+                }
+            }
+            None => {
+                while d.datatype()? != Type::Break {
+                    out.push(heiko_ai::cbor_json::decode(d, ctx)?);
+                }
+                d.skip()?;
+            }
+        }
+        Ok(out)
+    }
+}
+
 /// A tool call the run made, as a fold reads it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct CardInfo {
+    #[n(0)]
     pub call_id: String,
+    #[n(1)]
     pub tool: String,
     /// The arguments the model sent.
+    #[cbor(n(2), with = "heiko_ai::cbor_json")]
     pub args: Value,
     /// The argument worth reading at a glance.
+    #[n(3)]
     pub summary: String,
     /// Characters the call and its result take in the context.
+    #[n(4)]
     pub size: usize,
     /// The turn it was made in.
+    #[n(5)]
     pub turn: u32,
 }
 
@@ -28,14 +81,27 @@ pub struct CardInfo {
 /// Those nested calls never reach the transcript, so they get no card of
 /// their own: they fold into the card of the model's call they came
 /// from, however deep, as [`Self::nested`] and [`Self::nested_marks`].
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct CallData {
+    #[cbor(n(0), with = "heiko_ai::cbor_json")]
     pub args: Value,
     /// Each update's details while it ran, oldest first.
+    #[cbor(n(1), with = "cbor_json_vec")]
     pub updates: Vec<Value>,
     /// The text of the latest update.
+    #[n(2)]
     pub partial: Option<String>,
     /// Its result, once it ended.
+    #[n(3)]
     pub result: Option<CallResult>,
     /// The calls it made while it runs, in the order they started.
     /// Live only: they come from run events, which a stored run does not
@@ -43,19 +109,23 @@ pub struct CallData {
     /// one hold the same thing once the call ends. A tool whose calls
     /// should outlast it lists them in its result's details, as
     /// codemode's `calls` does, and its card draws them from there.
+    #[n(4)]
     #[serde(default)]
     pub nested: Vec<NestedCall>,
     /// What plugins decided about its nested calls, in the order they
     /// came. Kept once the call ends: plugins' records place them, live
     /// and in history alike.
+    #[n(5)]
     #[serde(default)]
     pub nested_marks: Vec<NestedMark>,
     /// What came of the work it left going, after the call returned:
     /// its tool's plugin draws the end in the call's own row.
+    #[n(6)]
     #[serde(default)]
     pub later: Option<Later>,
     /// What came of work its nested calls left going, keyed by nested
     /// call id (`<parent>/<n>`).
+    #[n(7)]
     #[serde(
         default,
         skip_serializing_if = "std::collections::BTreeMap::is_empty"
@@ -64,13 +134,23 @@ pub struct CallData {
 }
 
 /// What came of the work a call left going, after it returned.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Later {
     /// It ended and said this ([`LaterEnd::details`]).
-    Ended(Value),
+    #[n(0)]
+    Ended(#[cbor(n(0), with = "heiko_ai::cbor_json")] Value),
     /// It ended unseen: heiko started again since, and the work ended
     /// with the heiko before.
+    #[n(1)]
     Unseen,
 }
 
@@ -89,12 +169,22 @@ impl Later {
 /// keeps `details` ([`CallData::later`]) for the tool's plugin, live and
 /// in history alike ([`Later::Ended`]), and no message of the person's
 /// stands for it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct LaterEnd {
     /// The id of the call that started the work.
+    #[n(0)]
     pub call: String,
     /// What the tool's plugin reads of the end, in the shape of its
     /// result's details.
+    #[cbor(n(1), with = "heiko_ai::cbor_json")]
     pub details: Value,
 }
 
@@ -121,32 +211,59 @@ pub fn nested_details(details: Option<&Value>) -> Option<Value> {
 
 /// A call a tool made through the loop, as its card holds it while it
 /// runs.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct NestedCall {
     /// `<parent>/<n>`.
+    #[n(0)]
     pub id: String,
     /// The call that made it: the card's own call, or another nested
     /// call.
+    #[n(1)]
     pub parent: String,
+    #[n(2)]
     pub tool: String,
     /// The arguments as the loop ran it, repaired.
+    #[cbor(n(3), with = "heiko_ai::cbor_json")]
     pub args: Value,
     /// Updates it reported.
+    #[n(4)]
     pub updates: usize,
     /// The text of the latest update, cut at [`NESTED_TEXT_CHARS`].
+    #[n(5)]
     pub partial: Option<String>,
     /// Its result once it ended: its text blocks joined with nothing
     /// between them, as a calling tool reads a failure's text, cut at
     /// [`NESTED_TEXT_CHARS`]; its details when they are small
     /// ([`nested_details`]).
+    #[n(6)]
     pub result: Option<CallResult>,
 }
 
 /// What `plugin` decided about the nested call `id`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct NestedMark {
+    #[n(0)]
     pub id: String,
+    #[n(1)]
     pub plugin: String,
+    #[n(2)]
     pub mark: CardMark,
 }
 
@@ -252,48 +369,100 @@ pub fn nested_under(id: &str, call_id: &str) -> bool {
 }
 
 /// What a tool returned.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct CallResult {
+    #[n(0)]
     pub text: String,
+    #[cbor(n(1), with = "heiko_ai::cbor_json::option")]
     pub details: Option<Value>,
+    #[n(2)]
     pub error: bool,
 }
 
 /// What a plugin decided about a tool call, for its card.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum CardMark {
     /// Refused; `reason` went back to the model. `by` names who refused
     /// when that is not the plugin that marks the call: a package a
     /// host plugin runs.
+    #[n(0)]
     Blocked {
+        #[n(0)]
         reason: String,
+        #[n(1)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         by: Option<String>,
     },
     /// It ran, and waits for a person to look at it.
+    #[n(1)]
     Flagged,
 }
 
 /// What a context rewrite left of a tool call in the model's context.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[cbor(index_only)]
 pub enum Dropped {
     /// The call stays, its result is gone.
+    #[n(0)]
     Result,
     /// Neither stays.
+    #[n(1)]
     Call,
 }
 
 /// A result a plugin cut as it arrived: the lines the model saw of the
 /// whole output, and the file holding the whole of it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct OutputCut {
+    #[n(0)]
     pub kept: usize,
+    #[n(1)]
     pub lines: usize,
+    #[n(2)]
     pub archive: String,
     /// Estimated tokens of the whole output, and of what the model saw.
+    #[n(3)]
     pub tokens_before: u64,
+    #[n(4)]
     pub tokens_after: u64,
     /// What cutting it cost, in US dollars.
+    #[n(5)]
     pub cost: f64,
 }
 

@@ -312,17 +312,35 @@ pub struct TestResult {
 /// fixture held to its file, or a test file that failed outside its
 /// cases.
 #[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
+#[cbor(index_only)]
 #[serde(rename_all = "snake_case")]
 pub enum TestKind {
     #[default]
+    #[n(0)]
     Case,
+    #[n(1)]
     Property,
+    #[n(2)]
     Machine,
+    #[n(3)]
     Loop,
+    #[n(4)]
     Screen,
+    #[n(5)]
     Fixture,
+    #[n(6)]
     File,
 }
 

@@ -48,12 +48,18 @@ pub const LITE_MARKER: &str =
     Hash,
     serde::Serialize,
     serde::Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
+#[cbor(index_only)]
 #[serde(rename_all = "lowercase")]
 pub enum Speed {
     #[default]
+    #[n(0)]
     Standard,
+    #[n(1)]
     Fast,
+    #[n(2)]
     Ultrafast,
 }
 
@@ -111,15 +117,25 @@ pub struct ToolDefinition {
     Hash,
     serde::Serialize,
     serde::Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
+#[cbor(index_only)]
 #[serde(rename_all = "lowercase")]
 pub enum ReasoningEffort {
+    #[n(0)]
     None,
+    #[n(1)]
     Minimal,
+    #[n(2)]
     Low,
+    #[n(3)]
     Medium,
+    #[n(4)]
     High,
+    #[n(5)]
     Xhigh,
+    #[n(6)]
     Max,
 }
 

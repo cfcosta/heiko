@@ -20,22 +20,52 @@ use pulldown_cmark::{
 use serde::{Deserialize, Serialize};
 
 /// How a table column's cells line up.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[cbor(index_only)]
 pub enum Align {
+    #[n(0)]
     Left,
+    #[n(1)]
     Center,
+    #[n(2)]
     Right,
 }
 
 /// A run of text with one style.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Span {
+    #[n(0)]
     pub text: String,
+    #[n(1)]
     pub bold: bool,
+    #[n(2)]
     pub italic: bool,
+    #[n(3)]
     pub code: bool,
+    #[n(4)]
     pub strike: bool,
     /// Where the text links to.
+    #[n(5)]
     pub link: Option<String>,
 }
 
@@ -67,26 +97,49 @@ pub fn plain(inline: &[Span]) -> String {
     inline.iter().map(|span| span.text.as_str()).collect()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum Block {
-    Paragraph(Inline),
+    #[n(0)]
+    Paragraph(#[n(0)] Inline),
     /// Level 1 to 6.
-    Heading(u8, Inline),
+    #[n(1)]
+    Heading(#[n(0)] u8, #[n(1)] Inline),
+    #[n(2)]
     Code {
+        #[n(0)]
         lang: Option<String>,
+        #[n(1)]
         text: String,
     },
     /// Numbered from `start`, or bulleted when `None`.
+    #[n(3)]
     List {
+        #[n(0)]
         start: Option<u64>,
+        #[n(1)]
         items: Vec<Vec<Block>>,
     },
-    Quote(Vec<Block>),
+    #[n(4)]
+    Quote(#[n(0)] Vec<Block>),
+    #[n(5)]
     Table {
+        #[n(0)]
         align: Vec<Align>,
+        #[n(1)]
         head: Vec<Inline>,
+        #[n(2)]
         rows: Vec<Vec<Inline>>,
     },
+    #[n(6)]
     Rule,
 }
 

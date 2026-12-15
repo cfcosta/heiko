@@ -16,18 +16,44 @@ pub const MAX_CHARS: usize = 36;
 pub const LUAU_TITLE_POLICY: &str = "heiko-luau-plugins.title-policy";
 
 /// The approved title policies and the selection as resolved by their host.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct TitlePolicy {
+    #[n(0)]
     pub candidates: Vec<String>,
+    #[n(1)]
     pub preferred: Option<String>,
+    #[n(2)]
     pub effective: Option<String>,
 }
 
 /// An explicit action from the Plugins directory.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TitlePolicyChoice {
-    Select { package: String },
+    #[n(0)]
+    Select {
+        #[n(0)]
+        package: String,
+    },
+    #[n(1)]
     Reset,
 }
 

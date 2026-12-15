@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 base64.workspace = true
 lru.workspace = true
+minicbor.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 statig.workspace = true

@@ -16,14 +16,29 @@ use serde::{Deserialize, Serialize};
 
 /// How something reads: the color a note, a status or a badge takes.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
+#[cbor(index_only)]
 pub enum Tone {
     #[default]
+    #[n(0)]
     Info,
+    #[n(1)]
     Warn,
+    #[n(2)]
     Danger,
+    #[n(3)]
     Good,
+    #[n(4)]
     Quiet,
 }
 
@@ -50,16 +65,36 @@ impl Tone {
 /// Semantic accent token a plugin declares for its name and notes
 /// (ADR 0068). Maps onto the theme's curated palette rather than raw
 /// colors so light/dark contrast stays consistent.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[cbor(index_only)]
 #[serde(rename_all = "snake_case")]
 pub enum Accent {
+    #[n(0)]
     Orange,
+    #[n(1)]
     Teal,
+    #[n(2)]
     Yellow,
+    #[n(3)]
     Cyan,
+    #[n(4)]
     Blue,
+    #[n(5)]
     Sky,
+    #[n(6)]
     Purple,
+    #[n(7)]
     Green,
 }
 
@@ -97,20 +132,38 @@ impl Accent {
 
 /// What a tool does (ADR 0060). It gives the tool's name its color, and
 /// its plugin declares it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[cbor(index_only)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolKind {
     /// Reads what is there: a file, a listing, a change.
+    #[n(0)]
     Look,
     /// Looks for something: grep, find, a memory recall.
+    #[n(1)]
     Search,
     /// Changes something: a file, a commit, an issue, a note.
+    #[n(2)]
     Change,
     /// Runs something: a command, a script.
+    #[n(3)]
     Run,
     /// Reaches outside: the web, an MCP server, a forge.
+    #[n(4)]
     Reach,
     /// Speaks with someone: the person, or an agent.
+    #[n(5)]
     People,
 }
 

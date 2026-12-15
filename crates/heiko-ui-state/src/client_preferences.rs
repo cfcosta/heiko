@@ -15,11 +15,17 @@ pub(crate) const NAMESPACE: &str = "heiko-client-preferences";
 const LIMIT: usize = 256;
 const MAX_STRING: usize = 4096;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, Serialize, minicbor::Encode, minicbor::Decode,
+)]
 pub struct Scope {
+    #[n(0)]
     pub host: String,
+    #[n(1)]
     pub project: String,
+    #[n(2)]
     pub owner: PackageId,
+    #[n(3)]
     pub schema: String,
 }
 

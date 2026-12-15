@@ -16,189 +16,285 @@ pub mod agents {
     /// Lightweight deserialization of `heiko-agents`'s catalog `plugin_data`.
     /// Intentionally omits any secret values so private key material is never
     /// retained or projected; only secret names and `set` flags are decoded.
-    #[derive(Debug, Default, Deserialize)]
+    #[derive(
+        Debug, Default, Deserialize, minicbor::Encode, minicbor::Decode,
+    )]
     pub struct OverviewData {
+        #[n(0)]
         #[serde(default)]
         pub agents: Vec<AgentData>,
     }
 
-    #[derive(Debug, Deserialize)]
+    #[derive(Debug, Deserialize, minicbor::Encode, minicbor::Decode)]
     pub struct AgentData {
+        #[n(0)]
         pub name: String,
+        #[n(1)]
         #[serde(default)]
         pub purpose: String,
+        #[n(2)]
         #[serde(default)]
         pub status: StatusData,
+        #[n(3)]
         #[serde(default)]
         pub versions: Vec<VersionData>,
+        #[n(4)]
         #[serde(default)]
         pub triggers: Vec<TriggerData>,
+        #[n(5)]
         #[serde(default)]
         pub scheduled: Vec<ScheduledData>,
+        #[n(6)]
         #[serde(default)]
         pub used_today: u64,
+        #[n(7)]
         #[serde(default)]
         pub cap_today: u64,
+        #[n(8)]
         #[serde(default)]
         pub queued: usize,
+        #[n(9)]
         #[serde(default)]
         pub model: String,
+        #[n(10)]
         #[serde(default)]
         pub effort: String,
+        #[n(11)]
         #[serde(default)]
         pub last: Option<LastData>,
+        #[n(12)]
         #[serde(default)]
         pub chat: Option<String>,
+        #[n(13)]
         #[serde(default)]
         pub sandbox: Option<String>,
+        #[n(14)]
         #[serde(default)]
         pub notices: Vec<NoticeData>,
+        #[n(15)]
         #[serde(default)]
         pub secrets: Vec<SecretData>,
     }
 
-    #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
+    #[derive(
+        Debug,
+        Default,
+        Clone,
+        PartialEq,
+        Eq,
+        Deserialize,
+        minicbor::Encode,
+        minicbor::Decode,
+    )]
     #[serde(tag = "state", rename_all = "snake_case")]
     pub enum StatusData {
         #[default]
+        #[n(0)]
         Waiting,
+        #[n(1)]
         Working,
+        #[n(2)]
         Paused,
+        #[n(3)]
         AtCap,
+        #[n(4)]
         Broken {
+            #[n(0)]
             #[serde(default)]
             error: String,
         },
     }
 
-    #[derive(Debug, Deserialize)]
+    #[derive(Debug, Deserialize, minicbor::Encode, minicbor::Decode)]
     pub struct SecretData {
+        #[n(0)]
         pub name: String,
+        #[n(1)]
         #[serde(default)]
         pub set: bool,
     }
 
-    #[derive(Debug, Deserialize)]
+    #[derive(Debug, Deserialize, minicbor::Encode, minicbor::Decode)]
     pub struct TestResultData {
+        #[n(0)]
         #[serde(default)]
         pub passed: bool,
     }
 
-    #[derive(Debug, Deserialize)]
+    #[derive(Debug, Deserialize, minicbor::Encode, minicbor::Decode)]
     pub struct VersionData {
+        #[n(0)]
         #[serde(default)]
         pub commit: String,
+        #[n(1)]
         #[serde(default)]
         pub summary: String,
+        #[n(2)]
         #[serde(default)]
         pub tests: Vec<TestResultData>,
+        #[n(3)]
         #[serde(default)]
         pub live: bool,
+        #[n(4)]
         #[serde(default)]
         pub error: Option<String>,
     }
 
-    #[derive(Debug, Deserialize)]
+    #[derive(Debug, Deserialize, minicbor::Encode, minicbor::Decode)]
     pub struct TriggerData {
+        #[n(0)]
         #[serde(default)]
         pub name: String,
+        #[n(1)]
         pub kind: TriggerKindData,
+        #[n(2)]
         #[serde(default)]
         pub last: Option<i64>,
+        #[n(3)]
         #[serde(default)]
         pub next: Option<i64>,
+        #[n(4)]
         #[serde(default)]
         pub error: Option<String>,
+        #[n(5)]
         #[serde(default)]
         pub live: Option<bool>,
     }
 
-    #[derive(Debug, Deserialize)]
+    #[derive(Debug, Deserialize, minicbor::Encode, minicbor::Decode)]
     #[serde(tag = "kind", rename_all = "snake_case")]
     pub enum TriggerKindData {
+        #[n(0)]
         Schedule {
+            #[n(0)]
             #[serde(default)]
             every: Option<String>,
+            #[n(1)]
             #[serde(default)]
             at: Option<String>,
+            #[n(2)]
             #[serde(default)]
             days: Vec<String>,
         },
+        #[n(1)]
         Command {
+            #[n(0)]
             command: String,
+            #[n(1)]
             #[serde(default)]
             hint: Option<String>,
         },
+        #[n(2)]
         Poll {
+            #[n(0)]
             source: String,
+            #[n(1)]
             every: String,
         },
+        #[n(3)]
         Stream {
+            #[n(0)]
             url: String,
         },
+        #[n(4)]
         Mcp {
+            #[n(0)]
             server: String,
+            #[n(1)]
             uri: String,
         },
+        #[n(5)]
         Message,
     }
 
-    #[derive(Debug, Deserialize)]
+    #[derive(Debug, Deserialize, minicbor::Encode, minicbor::Decode)]
     pub struct ScheduledData {
+        #[n(0)]
         #[serde(default)]
         pub name: String,
+        #[n(1)]
         #[serde(default)]
         pub note: String,
+        #[n(2)]
         #[serde(default)]
         pub when: Option<WhenData>,
+        #[n(3)]
         #[serde(default)]
         pub next: i64,
     }
 
-    #[derive(Debug, Deserialize)]
+    #[derive(Debug, Deserialize, minicbor::Encode, minicbor::Decode)]
     #[serde(tag = "kind", rename_all = "snake_case")]
     pub enum WhenData {
+        #[n(0)]
         Once {
+            #[n(0)]
             #[serde(default)]
             at: i64,
         },
+        #[n(1)]
         Every {
+            #[n(0)]
             every: String,
         },
+        #[n(2)]
         Daily {
+            #[n(0)]
             at: String,
+            #[n(1)]
             #[serde(default)]
             days: Vec<String>,
         },
     }
 
-    #[derive(Debug, Deserialize)]
+    #[derive(Debug, Deserialize, minicbor::Encode, minicbor::Decode)]
     pub struct LastData {
+        #[n(0)]
         pub at: i64,
+        #[n(1)]
         pub line: String,
     }
 
-    #[derive(Debug, Deserialize)]
+    #[derive(Debug, Deserialize, minicbor::Encode, minicbor::Decode)]
     pub struct NoticeData {
+        #[n(0)]
         #[serde(default)]
         pub id: String,
+        #[n(1)]
         #[serde(default)]
         pub at: i64,
+        #[n(2)]
         #[serde(default)]
         pub text: String,
+        #[n(3)]
         #[serde(default)]
         pub choices: Option<Vec<String>>,
     }
 
     /// Wire shape of `heiko-agents::Settings`.
-    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    #[derive(
+        Debug,
+        Clone,
+        PartialEq,
+        Eq,
+        Serialize,
+        Deserialize,
+        minicbor::Encode,
+        minicbor::Decode,
+    )]
     #[serde(default)]
     pub struct StoredSettings {
+        #[n(0)]
         pub model: Option<String>,
+        #[n(1)]
         pub effort: Option<String>,
+        #[n(2)]
         pub daily_cap: u64,
+        #[n(3)]
         pub window_secs: u64,
+        #[n(4)]
         pub extra_today: u64,
+        #[n(5)]
         pub extra_day: Option<String>,
     }
 
@@ -223,10 +319,58 @@ pub mod codemode {
     use serde::Deserialize;
     use serde_json::Value;
 
-    #[derive(Default, Deserialize)]
+    mod cbor_json_btree {
+        use std::collections::BTreeMap;
+
+        use minicbor::{Decoder, Encoder, data::Type};
+        use serde_json::Value;
+
+        pub fn encode<C, W: minicbor::encode::Write>(
+            v: &BTreeMap<String, Value>,
+            e: &mut Encoder<W>,
+            ctx: &mut C,
+        ) -> Result<(), minicbor::encode::Error<W::Error>> {
+            e.map(v.len() as u64)?;
+            for (k, val) in v {
+                e.str(k)?;
+                heiko_ai::cbor_json::encode(val, e, ctx)?;
+            }
+            Ok(())
+        }
+
+        pub fn decode<C>(
+            d: &mut Decoder<'_>,
+            ctx: &mut C,
+        ) -> Result<BTreeMap<String, Value>, minicbor::decode::Error> {
+            let len = d.map()?;
+            let mut out = BTreeMap::new();
+            match len {
+                Some(n) => {
+                    for _ in 0..n {
+                        let k = d.str()?.to_owned();
+                        let val = heiko_ai::cbor_json::decode(d, ctx)?;
+                        out.insert(k, val);
+                    }
+                }
+                None => {
+                    while d.datatype()? != Type::Break {
+                        let k = d.str()?.to_owned();
+                        let val = heiko_ai::cbor_json::decode(d, ctx)?;
+                        out.insert(k, val);
+                    }
+                    d.skip()?;
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    #[derive(Default, Deserialize, minicbor::Encode, minicbor::Decode)]
     #[serde(default)]
     pub struct StoreWritesMirror {
+        #[cbor(n(0), with = "cbor_json_btree")]
         pub set: BTreeMap<String, Value>,
+        #[n(1)]
         pub delete: Vec<String>,
     }
 }
@@ -238,61 +382,89 @@ pub mod vcs {
 
     use crate::vcs::{ChangeInfo, FileChange};
 
-    #[derive(Deserialize)]
+    #[derive(Deserialize, minicbor::Encode, minicbor::Decode)]
     pub struct StatusDetails {
+        #[n(0)]
         pub working_copy: ChangeInfo,
+        #[n(1)]
         #[serde(default)]
         pub parents: Vec<ChangeInfo>,
+        #[n(2)]
         pub changes: Vec<FileChange>,
+        #[n(3)]
         #[serde(default)]
         pub conflicts: Vec<String>,
+        #[n(4)]
         #[serde(default)]
         pub too_large: Vec<TooLargeDetails>,
+        #[n(5)]
         pub diff: String,
+        #[n(6)]
         pub truncated: bool,
     }
 
-    #[derive(Deserialize)]
+    #[derive(Deserialize, minicbor::Encode, minicbor::Decode)]
     pub struct TooLargeDetails {
+        #[n(0)]
         pub path: String,
+        #[n(1)]
         pub size: u64,
+        #[n(2)]
         pub max_size: u64,
     }
 
-    #[derive(Deserialize)]
+    #[derive(Deserialize, minicbor::Encode, minicbor::Decode)]
     pub struct DiffAuthor {
+        #[n(0)]
         pub name: String,
     }
 
-    #[derive(Deserialize)]
+    #[derive(Deserialize, minicbor::Encode, minicbor::Decode)]
     pub struct DiffDetails {
+        #[n(0)]
         pub change: ChangeInfo,
+        #[n(1)]
         pub files: Vec<FileChange>,
+        #[n(2)]
         pub diff: String,
+        #[n(3)]
         pub truncated: bool,
+        #[n(4)]
         #[serde(default)]
         pub parents: Vec<ChangeInfo>,
+        #[n(5)]
         pub author: Option<DiffAuthor>,
     }
 
-    #[derive(Deserialize)]
+    #[derive(Deserialize, minicbor::Encode, minicbor::Decode)]
     pub struct LogDetails {
+        #[n(0)]
         pub changes: Vec<ChangeInfo>,
+        #[n(1)]
         pub more: bool,
     }
 
-    #[derive(Deserialize)]
+    #[derive(Deserialize, minicbor::Encode, minicbor::Decode)]
     pub struct CommitDetails {
+        #[n(0)]
         pub committed: ChangeInfo,
+        #[n(1)]
         pub working_copy: ChangeInfo,
+        #[n(2)]
         pub parent: Option<ChangeInfo>,
+        #[n(3)]
         pub files: Vec<FileChange>,
+        #[n(4)]
         pub diff: String,
+        #[n(5)]
         pub truncated: bool,
+        #[n(6)]
         #[serde(default)]
         pub left_files: Vec<FileChange>,
+        #[n(7)]
         #[serde(default)]
         pub left_diff: String,
+        #[n(8)]
         #[serde(default)]
         pub left_truncated: bool,
     }
@@ -333,23 +505,32 @@ pub mod vcs {
         LandingState::Ready
     }
 
-    #[derive(Debug, Deserialize)]
+    #[derive(Debug, Deserialize, minicbor::Encode, minicbor::Decode)]
     pub struct RawChange {
+        #[n(0)]
         pub change_id: String,
+        #[n(1)]
         #[serde(default)]
         pub short_id: Option<String>,
+        #[n(2)]
         #[serde(default)]
         pub first_line: Option<String>,
+        #[n(3)]
         #[serde(default)]
         pub description: Option<String>,
+        #[n(4)]
         #[serde(default)]
         pub is_tip: Option<bool>,
+        #[n(5)]
         #[serde(default)]
         pub conflict: bool,
+        #[n(6)]
         #[serde(default)]
         pub divergent: bool,
+        #[n(7)]
         #[serde(default)]
         pub empty: bool,
+        #[n(8)]
         #[serde(default)]
         pub bookmarks: Vec<String>,
     }
@@ -382,47 +563,87 @@ pub mod direnv {
 
     use serde::{Deserialize, Serialize};
 
-    #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+    #[derive(
+        Debug,
+        Clone,
+        PartialEq,
+        Eq,
+        Deserialize,
+        minicbor::Encode,
+        minicbor::Decode,
+    )]
     #[serde(tag = "kind", rename_all = "snake_case")]
     pub enum DirenvRecord {
+        #[n(0)]
         Asked {
+            #[n(0)]
             repo: String,
+            #[n(1)]
             envrc: String,
         },
+        #[n(1)]
         Loading {
+            #[n(0)]
             since: u64,
         },
+        #[n(2)]
         Loaded,
+        #[n(3)]
         Failed {
+            #[n(0)]
             status: String,
+            #[n(1)]
             output: String,
         },
+        #[n(4)]
         Denied,
+        #[n(5)]
         Off,
+        #[n(6)]
         #[serde(other)]
         Other,
     }
 
-    #[derive(Debug, Default, Deserialize)]
+    #[derive(
+        Debug, Default, Deserialize, minicbor::Encode, minicbor::Decode,
+    )]
     pub struct DirenvRunState {
+        #[n(0)]
         #[serde(default)]
         pub now: Option<DirenvRecord>,
     }
 
-    #[derive(Debug, Default, Deserialize)]
+    #[derive(
+        Debug, Default, Deserialize, minicbor::Encode, minicbor::Decode,
+    )]
     pub struct DirenvProjectData {
+        #[n(0)]
         #[serde(default)]
         pub envrc: Vec<String>,
+        #[n(1)]
         #[serde(default)]
         pub direnv: bool,
+        #[n(2)]
         #[serde(default)]
         pub digests: BTreeMap<String, String>,
+        #[n(3)]
         #[serde(default)]
         pub labels: BTreeMap<String, String>,
     }
 
-    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+    #[derive(
+        Debug,
+        Clone,
+        Default,
+        PartialEq,
+        Eq,
+        Serialize,
+        Deserialize,
+        minicbor::Encode,
+        minicbor::Decode,
+    )]
     pub struct DirenvStoredSettings {
+        #[n(0)]
         #[serde(default)]
         pub repos: BTreeMap<String, bool>,
     }
@@ -438,26 +659,60 @@ pub mod tools {
 
     use crate::{CallData, step};
 
-    #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+    #[derive(
+        Debug,
+        Clone,
+        PartialEq,
+        Eq,
+        Deserialize,
+        minicbor::Encode,
+        minicbor::Decode,
+    )]
     pub struct ToolsArtifactMetadata {
+        #[n(0)]
         pub id: String,
+        #[n(1)]
         pub digest: String,
+        #[n(2)]
         pub size_bytes: u64,
     }
 
-    #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+    #[derive(
+        Debug,
+        Clone,
+        PartialEq,
+        Eq,
+        Deserialize,
+        minicbor::Encode,
+        minicbor::Decode,
+    )]
     pub struct ToolsArtifactGrant {
+        #[n(0)]
         pub artifact: ToolsArtifactMetadata,
+        #[n(1)]
         pub owner_run_id: String,
+        #[n(2)]
         pub source: String,
+        #[n(3)]
         #[serde(default)]
         pub source_complete: Option<bool>,
     }
 
-    #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize)]
+    #[derive(
+        Debug,
+        Default,
+        Clone,
+        PartialEq,
+        Eq,
+        Deserialize,
+        minicbor::Encode,
+        minicbor::Decode,
+    )]
     pub struct ToolsPluginState {
+        #[n(0)]
         #[serde(default)]
         pub grants: BTreeMap<String, ToolsArtifactGrant>,
+        #[n(1)]
         #[serde(default)]
         pub error: Option<String>,
     }
@@ -616,19 +871,25 @@ pub mod tools {
         }
     }
 
-    #[derive(Deserialize)]
+    #[derive(Deserialize, minicbor::Encode, minicbor::Decode)]
     pub struct DirEntryFallback {
+        #[n(0)]
         pub name: String,
+        #[n(1)]
         pub kind: String,
+        #[n(2)]
         #[serde(default)]
         pub size: Option<u64>,
+        #[n(3)]
         #[serde(default)]
         pub ignored: bool,
     }
 
-    #[derive(Deserialize)]
+    #[derive(Deserialize, minicbor::Encode, minicbor::Decode)]
     pub struct DirListingFallback {
+        #[n(0)]
         pub entries: Vec<DirEntryFallback>,
+        #[n(1)]
         pub truncated: bool,
     }
 
@@ -877,21 +1138,33 @@ pub mod mcp {
     use serde::Deserialize;
     use serde_json::Value;
 
-    #[derive(Debug, Default, Clone, Deserialize)]
+    #[derive(
+        Debug, Default, Clone, Deserialize, minicbor::Encode, minicbor::Decode,
+    )]
     #[serde(default)]
     pub struct McpAuthInfo {
+        #[n(0)]
         pub signed_in: bool,
     }
 
-    #[derive(Debug, Default, Clone, Deserialize)]
+    #[derive(
+        Debug, Default, Clone, Deserialize, minicbor::Encode, minicbor::Decode,
+    )]
     #[serde(default)]
     pub struct McpServerRow {
+        #[n(0)]
         pub name: String,
+        #[n(1)]
         pub defined: Option<String>,
+        #[n(2)]
         pub enabled: bool,
+        #[n(3)]
         pub state: Option<String>,
+        #[n(4)]
         pub off: Option<String>,
+        #[cbor(n(5), with = "heiko_ai::cbor_json::option")]
         pub entry: Option<Value>,
+        #[n(6)]
         pub auth: Option<McpAuthInfo>,
     }
 

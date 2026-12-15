@@ -15,9 +15,14 @@ use crate::services::Services;
 
 /// Where a run sits (ADR 0076): a chat of its project, or a sub-agent
 /// of one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, minicbor::Encode, minicbor::Decode,
+)]
+#[cbor(index_only)]
 pub enum RunKind {
+    #[n(0)]
     Chat,
+    #[n(1)]
     SubAgent,
 }
 
@@ -35,9 +40,12 @@ pub enum RunKind {
     Default,
     Serialize,
     Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 #[serde(transparent)]
-pub struct RepoId(pub String);
+#[cbor(transparent)]
+pub struct RepoId(#[n(0)] pub String);
 
 impl std::fmt::Display for RepoId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -59,9 +67,12 @@ impl std::fmt::Display for RepoId {
     Default,
     Serialize,
     Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 #[serde(transparent)]
-pub struct ProjectId(pub String);
+#[cbor(transparent)]
+pub struct ProjectId(#[n(0)] pub String);
 
 impl ProjectId {
     pub fn as_str(&self) -> &str {
@@ -621,25 +632,39 @@ pub const HOST_RECORD: &str = "heiko-host";
 /// project it belongs to, the repositories it works in (its home
 /// first), and the plan a stored run shows as the live one did.
 #[derive(
-    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 pub struct HostRecord {
+    #[n(0)]
     pub project: ProjectId,
     /// The home first, then each repository the run was allowed into
     /// by then.
+    #[n(1)]
     pub repos: Vec<RepoId>,
     /// The reasoning effort picked, as the plan says it: `auto`, `high`.
+    #[n(2)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
     /// What the run reached models through: `ChatGPT plan`.
+    #[n(3)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub access: Option<String>,
     /// The directory of the workspace it worked in.
+    #[n(4)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace: Option<String>,
     /// The id of the issue the run works on (ADR 0075), when it was
     /// known as the run was built: a sub-agent's, which is its caller's.
     /// Any other run's comes in an [`IssueRecord`].
+    #[n(5)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue: Option<String>,
 }
@@ -647,8 +672,18 @@ pub struct HostRecord {
 /// What the host records under [`HOST_RECORD`] once a run has its issue
 /// (ADR 0075): the id the plugin that keeps the project's issues gave
 /// it, or the one it was started on.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct IssueRecord {
+    #[n(0)]
     pub issue: String,
 }
 
@@ -747,36 +782,63 @@ impl HostRecord {
 
 /// A run that started, as the host tells the plugin that keeps its
 /// project's issues ([`crate::HostHalf::run_started`], ADR 0075).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct RunStarted {
+    #[n(0)]
     pub run: RunId,
     /// The issue it was started on; none when it starts on none, and
     /// when the host asks again which issue a run works on by now.
+    #[n(1)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue: Option<String>,
     /// The run it is a fork of, when the person forked one: it works on
     /// that run's issue.
+    #[n(2)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<RunId>,
     /// What it was asked.
+    #[n(3)]
     pub text: String,
     /// Its home repository, by the name it is listed under.
+    #[n(4)]
     pub repo: String,
 }
 
 /// A run whose work landed or whose PR set changed stage, as the host
 /// tells the plugins ([`crate::HostHalf::run_landed`], ADR 0077).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct RunLanded {
+    #[n(0)]
     pub run: RunId,
     /// The repositories it touched or landed in, by name.
+    #[n(1)]
     #[serde(default)]
     pub repos: Vec<String>,
     /// Multi-repo PR standing for `shipped`, `updated`, or `merged`.
+    #[n(2)]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub prs: Vec<crate::points::IssuePr>,
     /// Optional PR lifecycle stage (`"shipped"`, `"updated"`, `"merged"`).
     /// `None` denotes a direct/stacked landing with no PR stage.
+    #[n(3)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<String>,
 }
@@ -824,10 +886,22 @@ pub enum Waking {
 }
 
 /// The host-assigned identities from creating one repository.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct CreatedRepo {
+    #[n(0)]
     pub id: RepoId,
+    #[n(1)]
     pub name: String,
+    #[n(2)]
     pub project: ProjectId,
 }
 

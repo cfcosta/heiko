@@ -42,8 +42,19 @@ pub trait DotStore: Default + Clone + PartialEq {
 }
 
 /// A set of live dots (building block for [`crate::types::AwSet`]).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DotSet(pub BTreeSet<Dot>);
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[cbor(transparent)]
+pub struct DotSet(#[n(0)] pub BTreeSet<Dot>);
 
 impl DotSet {
     pub fn insert(&mut self, dot: Dot) -> bool {
@@ -96,8 +107,18 @@ impl DotStore for DotSet {
 ///
 /// Because each `Dot` is minted once by a single replica for one payload, two
 /// replicas storing the same `Dot` always hold equal values `V`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DotFun<V>(pub BTreeMap<Dot, V>);
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[cbor(transparent)]
+pub struct DotFun<V>(#[n(0)] pub BTreeMap<Dot, V>);
 
 impl<V> Default for DotFun<V> {
     fn default() -> Self {
@@ -161,8 +182,18 @@ impl<V: Clone + PartialEq> DotStore for DotFun<V> {
 ///
 /// Invariant: empty entries are pruned automatically so structural equality
 /// (`==`) matches semantic equality and canonical hashing is unique.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DotMap<K: Ord, V>(pub BTreeMap<K, V>);
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[cbor(transparent)]
+pub struct DotMap<K: Ord, V>(#[n(0)] pub BTreeMap<K, V>);
 
 impl<K: Ord, V> Default for DotMap<K, V> {
     fn default() -> Self {
@@ -220,9 +251,21 @@ impl<K: Ord + Clone, V: DotStore> DotStore for DotMap<K, V> {
 ///
 /// Both full states and incremental deltas share the exact same type
 /// `Causal<S>` and combine via [`JoinSemilattice::join`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Causal<S> {
+    #[n(0)]
     pub store: S,
+    #[n(1)]
     pub context: DotContext,
 }
 

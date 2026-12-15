@@ -16,14 +16,31 @@ pub fn valid_server_name(name: &str) -> bool {
         })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "snake_case")]
+#[cbor(index_only)]
 pub enum ArgumentType {
+    #[n(0)]
     String,
+    #[n(1)]
     Boolean,
+    #[n(2)]
     NonemptyString,
+    #[n(3)]
     OptionalString,
+    #[n(4)]
     OptionalDecimal,
+    #[n(5)]
     ServerNames,
 }
 

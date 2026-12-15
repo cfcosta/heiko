@@ -68,13 +68,27 @@ pub struct CommandsAt<'a> {
 }
 
 /// A slash command, by name.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct CommandInfo {
+    #[n(0)]
     pub name: String,
+    #[n(1)]
     pub hint: String,
+    #[n(2)]
     pub args: String,
+    #[n(3)]
     pub icon: heiko_ui_data::assets::Icon,
     /// Whether it has a popover while it is written.
+    #[n(4)]
     pub popover: bool,
 }
 

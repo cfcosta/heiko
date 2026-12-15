@@ -9,13 +9,12 @@ use heiko_ui_state::{
     view::{CodeState, RunUpdate},
     workspace::Synced,
 };
-use serde::{Deserialize, Serialize};
-
 fn round_trip<T>(value: &T) -> T
 where
-    T: Serialize + for<'de> Deserialize<'de>,
+    T: heiko_crdt::minicbor::Encode<()>
+        + for<'b> heiko_crdt::minicbor::Decode<'b, ()>,
 {
-    let bytes = heiko_crdt::canonical::encode_wire(value).unwrap();
+    let bytes = heiko_crdt::canonical::encode(value).unwrap();
     heiko_crdt::canonical::decode(&bytes).unwrap()
 }
 

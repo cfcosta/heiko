@@ -975,7 +975,7 @@ pub fn to_phones(update: &HostUpdate) -> Option<Vec<u8>> {
 /// Owned counterpart to [`to_phones`], avoiding an extra clone when the caller
 /// already holds an owned [`HostUpdate`] (such as `snapshot`).
 pub fn to_phones_owned(update: HostUpdate) -> Option<Vec<u8>> {
-    canonical::encode_wire(&update.for_phones()?)
+    canonical::encode(&update.for_phones()?)
         .inspect_err(|error| {
             eprintln!("heiko-ui: cannot send an update: {error}")
         })

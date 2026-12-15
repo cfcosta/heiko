@@ -42,32 +42,69 @@ use crate::{
 
 /// One atomic plain-text edit expressed in Unicode scalar (`char`) indices
 /// against the document state induced by its event's causal `parents`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum TextOpKind {
     /// Insert non-empty UTF-8 `content` at `char` index `pos`.
-    Insert { pos: u32, content: String },
+    #[n(0)]
+    Insert {
+        #[n(0)]
+        pos: u32,
+        #[n(1)]
+        content: String,
+    },
     /// Delete `len` (> 0) Unicode `char`s starting at `char` index `pos`.
-    Delete { pos: u32, len: u32 },
+    #[n(1)]
+    Delete {
+        #[n(0)]
+        pos: u32,
+        #[n(1)]
+        len: u32,
+    },
 }
 
 /// One node in an Eg-walker causal event graph.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct TextEvent {
+    #[n(0)]
     pub id: Dot,
     /// Sorted, deduplicated causal frontier when this event was authored.
+    #[n(1)]
     pub parents: Vec<Dot>,
+    #[n(2)]
     pub op: TextOpKind,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, minicbor::Decode)]
 struct EgTextWire {
+    #[n(0)]
     events: BTreeMap<Dot, TextEvent>,
+    #[n(1)]
     context: DotContext,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, minicbor::Encode)]
 struct EgTextWireRef<'a> {
+    #[n(0)]
     events: &'a BTreeMap<Dot, TextEvent>,
+    #[n(1)]
     context: &'a DotContext,
 }
 
@@ -125,6 +162,36 @@ impl<'de> Deserialize<'de> for EgText {
         deserializer: D,
     ) -> Result<Self, D::Error> {
         let wire = EgTextWire::deserialize(deserializer)?;
+        let text = replay_events(&wire.events, None);
+        Ok(Self {
+            events: wire.events,
+            context: wire.context,
+            text,
+            critical_cache: None,
+        })
+    }
+}
+
+impl<C> minicbor::Encode<C> for EgText {
+    fn encode<W: minicbor::encode::Write>(
+        &self,
+        e: &mut minicbor::Encoder<W>,
+        ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        EgTextWireRef {
+            events: &self.events,
+            context: &self.context,
+        }
+        .encode(e, ctx)
+    }
+}
+
+impl<'b, C> minicbor::Decode<'b, C> for EgText {
+    fn decode(
+        d: &mut minicbor::Decoder<'b>,
+        ctx: &mut C,
+    ) -> Result<Self, minicbor::decode::Error> {
+        let wire = EgTextWire::decode(d, ctx)?;
         let text = replay_events(&wire.events, None);
         Ok(Self {
             events: wire.events,
@@ -1356,14 +1423,26 @@ fn integrate_char(
 // ---------------------------------------------------------------------------
 
 /// Active collaborative draft document for one creation `epoch`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ActiveDraft {
     /// Creation timestamp identifying this draft's collaborative epoch.
+    #[n(0)]
     pub epoch: Hlc,
     /// Highest [`Hlc`] of any edit inside this epoch, used to resolve
     /// concurrent edits against explicit clears (`cleared_at`).
+    #[n(1)]
     pub last_edit: Hlc,
     /// Collaborative Eg-walker text for this epoch.
+    #[n(2)]
     pub text: EgText,
 }
 
@@ -1392,9 +1471,21 @@ impl ActiveDraft {
 ///   vs `cleared_at`) determines whether the draft is visible or cleared, and
 ///   typing after a clear starts a fresh `epoch` that garbage-collects the old
 ///   event graph.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct DraftSlot {
+    #[n(0)]
     pub cleared_at: Option<Hlc>,
+    #[n(1)]
     pub active: Option<ActiveDraft>,
 }
 

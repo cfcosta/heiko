@@ -46,19 +46,29 @@ macro_rules! luau_type {
 macro_rules! tagged {
     (
         $(#[$attribute:meta])* $name:ident, $tag:literal {
-            $($variant:ident = $value:literal $({
-                $($field:ident: $ty:ident $(<$($arg:ident),+>)?),* $(,)?
+            $($vidx:literal => $variant:ident = $value:literal $({
+                $($fidx:literal => $field:ident: $ty:ident $(<$($arg:ident),+>)?),* $(,)?
             })?),* $(,)?
         }
     ) => {
-        #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+        #[derive(
+            Debug,
+            Clone,
+            PartialEq,
+            Eq,
+            Serialize,
+            Deserialize,
+            minicbor::Encode,
+            minicbor::Decode,
+        )]
         $(#[$attribute])*
         #[serde(tag = $tag, deny_unknown_fields)]
         pub enum $name {
             $(
+                #[n($vidx)]
                 #[serde(rename = $value)]
                 $variant $({
-                    $( $field: $ty $(<$($arg),+>)?, )*
+                    $( #[n($fidx)] $field: $ty $(<$($arg),+>)?, )*
                 })?,
             )*
         }
@@ -77,10 +87,21 @@ macro_rules! tagged {
 }
 
 macro_rules! choice {
-    ($name:ident { $($variant:ident = $value:literal),+ $(,)? }) => {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    ($name:ident { $($idx:literal => $variant:ident = $value:literal),+ $(,)? }) => {
+        #[derive(
+            Debug,
+            Clone,
+            Copy,
+            PartialEq,
+            Eq,
+            Serialize,
+            Deserialize,
+            minicbor::Encode,
+            minicbor::Decode,
+        )]
         pub enum $name {
             $(
+                #[n($idx)]
                 #[serde(rename = $value)]
                 $variant,
             )+
@@ -99,12 +120,21 @@ macro_rules! choice {
 
 macro_rules! record {
     ($name:ident {
-        $($field:ident: $ty:ident $(<$($arg:ident),+>)?),+ $(,)?
+        $($idx:literal => $field:ident: $ty:ident $(<$($arg:ident),+>)?),+ $(,)?
     }) => {
-        #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+        #[derive(
+            Debug,
+            Clone,
+            PartialEq,
+            Eq,
+            Serialize,
+            Deserialize,
+            minicbor::Encode,
+            minicbor::Decode,
+        )]
         #[serde(deny_unknown_fields)]
         pub struct $name {
-            $(pub $field: $ty $(<$($arg),+>)?,)+
+            $(#[n($idx)] pub $field: $ty $(<$($arg),+>)?,)+
         }
 
         impl $name {
@@ -120,61 +150,61 @@ macro_rules! record {
 }
 
 record!(PageAddress {
-    package: PackageId,
-    page: ContributionId,
-    params: BTreeMap<String, String>,
+    0 => package: PackageId,
+    1 => page: ContributionId,
+    2 => params: BTreeMap<String, String>,
 });
 
 tagged!(Route, "route" {
-    Inbox = "inbox" { done: bool, item: Option<String> },
-    Run = "run" { run: String },
-    NewRun = "new_run",
-    Runs = "runs",
-    More = "more",
-    Compare = "compare" { main: String, fork: String },
-    History = "history",
-    Plugins = "plugins",
-    Setup = "setup" { step: SetupStep },
-    Pair = "pair" { step: PairStep },
-    PullRequest = "pull_request" { run: String },
-    Models = "models",
-    Repositories = "repositories",
-    Active = "active",
-    Workspace = "workspace",
-    Issues = "issues" { view: IssuesView, column: Option<String>, filters: BTreeSet<String> },
-    Issue = "issue" { issue: String },
-    Plugin = "plugin" { address: PageAddress },
+    0 => Inbox = "inbox" { 0 => done: bool, 1 => item: Option<String> },
+    1 => Run = "run" { 0 => run: String },
+    2 => NewRun = "new_run",
+    3 => Runs = "runs",
+    4 => More = "more",
+    5 => Compare = "compare" { 0 => main: String, 1 => fork: String },
+    6 => History = "history",
+    7 => Plugins = "plugins",
+    8 => Setup = "setup" { 0 => step: SetupStep },
+    9 => Pair = "pair" { 0 => step: PairStep },
+    10 => PullRequest = "pull_request" { 0 => run: String },
+    11 => Models = "models",
+    12 => Repositories = "repositories",
+    13 => Active = "active",
+    14 => Workspace = "workspace",
+    15 => Issues = "issues" { 0 => view: IssuesView, 1 => column: Option<String>, 2 => filters: BTreeSet<String> },
+    16 => Issue = "issue" { 0 => issue: String },
+    17 => Plugin = "plugin" { 0 => address: PageAddress },
 });
 
 tagged!(SetupStep, "kind" {
-    Welcome = "welcome",
-    Repos = "repos",
-    Plugin = "plugin" { package: PackageId, step: String },
-    Ready = "ready",
+    0 => Welcome = "welcome",
+    1 => Repos = "repos",
+    2 => Plugin = "plugin" { 0 => package: PackageId, 1 => step: String },
+    3 => Ready = "ready",
 });
 
 choice!(PairStep {
-    Welcome = "welcome",
-    Scan = "scan",
-    Address = "address",
-    Paired = "paired",
-    Unreachable = "unreachable",
+    0 => Welcome = "welcome",
+    1 => Scan = "scan",
+    2 => Address = "address",
+    3 => Paired = "paired",
+    4 => Unreachable = "unreachable",
 });
 
 tagged!(
     #[derive(Copy)]
     IssuesView, "kind" {
-        Board = "board",
-        List = "list",
-        Page = "page" { index: usize },
+        0 => Board = "board",
+        1 => List = "list",
+        2 => Page = "page" { 0 => index: usize },
     }
 );
 
 choice!(Tab {
-    Inbox = "inbox",
-    Issues = "issues",
-    Runs = "runs",
-    More = "more",
+    0 => Inbox = "inbox",
+    1 => Issues = "issues",
+    2 => Runs = "runs",
+    3 => More = "more",
 });
 
 pub const LUAU_TYPES: &[&str] = &[

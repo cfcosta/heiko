@@ -20,15 +20,30 @@ pub const MAX_CHILDREN: usize = 200;
 
 /// How a piece reads, by name on the wire.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
+#[cbor(index_only)]
 #[serde(rename_all = "lowercase")]
 pub enum Tone {
     #[default]
+    #[n(0)]
     Neutral,
+    #[n(1)]
     Good,
+    #[n(2)]
     Warn,
+    #[n(3)]
     Bad,
+    #[n(4)]
     Info,
 }
 
@@ -47,29 +62,55 @@ impl From<Tone> for theme::Tone {
 /// What a button is for, as its look says (`.btn`): the one thing to
 /// do, anything else, or a word in a bar or a row.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
+#[cbor(index_only)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
+    #[n(0)]
     Primary,
     #[default]
+    #[n(1)]
     Plain,
+    #[n(2)]
     Ghost,
 }
 
 /// How big a [`Node::Button`] is, by name on the wire.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
+#[cbor(index_only)]
 #[serde(rename_all = "lowercase")]
 pub enum ButtonSize {
     /// In a row or a card's foot (`.btn.sm`): 24 px.
+    #[n(0)]
     Small,
     /// In a bar or on a page (`.btn`): 28 px, the primary one 30 px.
     #[default]
+    #[n(1)]
     Medium,
     /// On an end card or an ask (`.btn.md`): 30 px, and 44 px on a
     /// phone, where a finger hits it.
+    #[n(2)]
     Large,
 }
 
@@ -80,94 +121,185 @@ fn is_default<T: Default + PartialEq>(value: &T) -> bool {
 
 /// The state a [`Node::Status`] shows as its icon, by name on the wire.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
+#[cbor(index_only)]
 #[serde(rename_all = "lowercase")]
 pub enum State {
     /// At work: an outline, its left half filled.
+    #[n(0)]
     Working,
     /// Done: a quiet check.
+    #[n(1)]
     Done,
     /// Met its goal, connected, clear: a check in the running color.
+    #[n(2)]
     Met,
     /// Stopped, failed or refused: a cross.
+    #[n(3)]
     Stopped,
     /// Asks the person: a question mark.
+    #[n(4)]
     Ask,
     /// Ready to land: an arrow down onto a line.
+    #[n(5)]
     Ready,
     /// A call a rule flagged: a flag.
+    #[n(6)]
     Flagged,
     /// Held for the person, or paused: two bars.
+    #[n(7)]
     Held,
     /// Has a goal: an outline around a small square.
+    #[n(8)]
     Goal,
     /// Nothing to say yet: the quiet check.
     #[default]
+    #[n(9)]
     Idle,
 }
 
 /// How a [`Node::Step`] stands, by name on the wire.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
+#[cbor(index_only)]
 #[serde(rename_all = "lowercase")]
 pub enum StepState {
     #[default]
+    #[n(0)]
     Done,
+    #[n(1)]
     Running,
+    #[n(2)]
     Failed,
     /// It waits on the person.
+    #[n(3)]
     Waits,
     /// Cancelled, or stopped before it ended.
+    #[n(4)]
     Stopped,
 }
 
 /// How much room a [`Node::Gap`] leaves, by name on the wire.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
+#[cbor(index_only)]
 #[serde(rename_all = "lowercase")]
 pub enum GapSize {
+    #[n(0)]
     Small,
     #[default]
+    #[n(1)]
     Medium,
+    #[n(2)]
     Large,
 }
 
 /// How a row of [`Node::Bars`] is drawn, by name on the wire.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
+#[cbor(index_only)]
 #[serde(rename_all = "lowercase")]
 pub enum BarsLook {
     /// A measure that only informs (`.bars.calm`): 8 px, lit in violet.
     #[default]
+    #[n(0)]
     Calm,
     /// A measure that warns (`.bars`): 12 px, lit in pink.
+    #[n(1)]
     Hot,
 }
 
 /// A label under a bar of [`Node::Bars`]: the bar's index, from 0, and
 /// what it says.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct BarLabel {
+    #[n(0)]
     pub at: u32,
+    #[n(1)]
     pub text: String,
 }
 
 /// One of the choices of [`Node::Segments`]: what it says, and the
 /// value a click on it sends.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Segment {
+    #[n(0)]
     pub label: String,
+    #[cbor(n(1), with = "heiko_ai::cbor_json")]
     pub value: Value,
 }
 
 /// A line of [`Node::Rows`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct KeyValue {
+    #[n(0)]
     pub key: String,
+    #[n(1)]
     pub value: String,
 }
 
@@ -177,31 +309,51 @@ fn default_bars() -> u32 {
 
 /// One piece of a view tree. Each is drawn by the piece of the boards
 /// of ADR 0075 its doc names.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(tag = "piece", rename_all = "snake_case")]
 pub enum Node {
+    #[n(0)]
     Text {
+        #[n(0)]
         text: String,
     },
     /// Text with `code` and `**bold**`.
+    #[n(1)]
     Rich {
+        #[n(0)]
         text: String,
     },
+    #[n(2)]
     Mono {
+        #[n(0)]
         text: String,
     },
     /// A number that is data (`.num`): a count with its noun, a time,
     /// an id.
+    #[n(3)]
     Num {
+        #[n(0)]
         text: String,
     },
     /// What is said to the person, as the chat's prose is (`.say`):
     /// large, with `code` in the tool color.
+    #[n(4)]
     Say {
+        #[n(0)]
         text: String,
     },
     /// A small quiet label over a group (`.sub`).
+    #[n(5)]
     Heading {
+        #[n(0)]
         text: String,
     },
     /// A page's head. First in a page's tree, it is the top bar's
@@ -209,125 +361,177 @@ pub enum Node {
     /// right (numbers, a [`Node::Status`] with its total) and `actions`
     /// after it. Anywhere else it is a section's title (`.h2`) with its
     /// meta and actions at the right.
+    #[n(6)]
     Header {
+        #[n(0)]
         title: String,
+        #[n(1)]
         #[serde(default, deserialize_with = "nodes")]
         meta: Vec<Node>,
+        #[n(2)]
         #[serde(default, deserialize_with = "nodes")]
         actions: Vec<Node>,
     },
     /// Markdown, as a model's reply draws: paragraphs, lists, code,
     /// tables, links that open in the browser.
+    #[n(7)]
     Markdown {
+        #[n(0)]
         text: String,
     },
     /// One of the interface's icons, by its file's name: `sub-agent`.
+    #[n(8)]
     Icon {
+        #[n(0)]
         name: String,
+        #[n(1)]
         #[serde(default)]
         tone: Tone,
     },
     /// A count (`.badge`); `hot` is one that needs the person.
+    #[n(9)]
     Badge {
+        #[n(0)]
         text: String,
+        #[n(1)]
         #[serde(default)]
         hot: bool,
     },
     /// A word in an outline (`.pill`): a kind, a column; `mono` for a
     /// code, such as a priority.
+    #[n(10)]
     Pill {
+        #[n(0)]
         text: String,
+        #[n(1)]
         #[serde(default)]
         mono: bool,
     },
     /// A state, as its icon (`.ic.st-*`), with `count` beside it when
     /// given (`.st`): how many things are in it. `label` names it for
     /// who cannot see it. A state is never a word.
+    #[n(11)]
     Status {
+        #[n(0)]
         state: State,
+        #[n(1)]
         #[serde(default)]
         count: Option<u32>,
+        #[n(2)]
         #[serde(default)]
         label: Option<String>,
     },
     /// Properties (`.prop`): a name and its value on each line.
+    #[n(12)]
     Rows {
+        #[n(0)]
         #[serde(default)]
         rows: Vec<KeyValue>,
     },
     /// A header row over rows of pieces (`.tbl`).
     /// `widths` are the columns' shares of the width; 1 each when not
     /// given.
+    #[n(13)]
     Table {
+        #[n(0)]
         #[serde(default)]
         head: Vec<String>,
+        #[n(1)]
         #[serde(default, deserialize_with = "table_rows")]
         rows: Vec<Vec<Node>>,
+        #[n(2)]
         #[serde(default, deserialize_with = "finite_sizes")]
         widths: Vec<f32>,
     },
     /// A title on a page that has no bar of its own (`.title`), with
     /// what it is about under it (`.desc`).
+    #[n(14)]
     Title {
+        #[n(0)]
         text: String,
+        #[n(1)]
         #[serde(default)]
         subtitle: Option<String>,
     },
+    #[n(15)]
     List {
+        #[n(0)]
         #[serde(default, deserialize_with = "nodes")]
         items: Vec<Node>,
     },
     /// Code in a well (`.json`). `first_line`, when given, numbers its
     /// lines from it.
+    #[n(16)]
     Code {
+        #[n(0)]
         #[serde(default)]
         lang: Option<String>,
+        #[n(1)]
         text: String,
+        #[n(2)]
         #[serde(default)]
         first_line: Option<u32>,
     },
     /// A line in a tone: a passed test in green, a line that matters
     /// less dimmed (neutral). `mono` sets it in the code face; a bad
     /// one in mono is what went wrong, as a tool wrote it (`.err`).
+    #[n(17)]
     Toned {
+        #[n(0)]
         text: String,
+        #[n(1)]
         tone: Tone,
+        #[n(2)]
         #[serde(default)]
         mono: bool,
     },
     /// Pieces one under the other.
+    #[n(18)]
     Stack {
+        #[n(0)]
         #[serde(default, deserialize_with = "nodes")]
         children: Vec<Node>,
     },
     /// Pieces side by side, wrapping.
+    #[n(19)]
     Row {
+        #[n(0)]
         #[serde(default, deserialize_with = "nodes")]
         children: Vec<Node>,
     },
     /// Pieces on one line that never wraps: the last takes what is left
     /// of the width, and what does not fit of it is cut.
+    #[n(20)]
     Line {
+        #[n(0)]
         #[serde(default, deserialize_with = "nodes")]
         children: Vec<Node>,
     },
     /// Pieces one under the other that scroll past `height` rems.
+    #[n(21)]
     Scroll {
+        #[n(0)]
         #[serde(default, deserialize_with = "finite_size")]
         height: Option<f32>,
+        #[n(1)]
         #[serde(default, deserialize_with = "nodes")]
         children: Vec<Node>,
     },
     /// A line across.
+    #[n(22)]
     Rule,
     /// Room between two pieces one under the other.
+    #[n(23)]
     Gap {
+        #[n(0)]
         #[serde(default)]
         size: GapSize,
     },
     /// Pieces in a box of their own (`.card`). One that holds only
     /// [`Node::Change`] rows is a list of them, with no room around.
+    #[n(24)]
     Card {
+        #[n(0)]
         #[serde(default, deserialize_with = "nodes")]
         children: Vec<Node>,
     },
@@ -335,10 +539,14 @@ pub enum Node {
     /// that asks it: `text` in the body face, then its `answers` side
     /// by side (one under the other on a phone, each the whole width),
     /// then the rest of its pieces.
+    #[n(25)]
     Ask {
+        #[n(0)]
         text: String,
+        #[n(1)]
         #[serde(default, deserialize_with = "nodes")]
         answers: Vec<Node>,
+        #[n(2)]
         #[serde(default, deserialize_with = "nodes")]
         children: Vec<Node>,
     },
@@ -347,20 +555,29 @@ pub enum Node {
     /// title (in the code face when `mono`), and `trailing` at its end.
     /// A click opens `to`, or carries out `action`, the plugin's own,
     /// with `args`.
+    #[n(26)]
     Change {
+        #[n(0)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
+        #[n(1)]
         title: String,
+        #[n(2)]
         #[serde(default, skip_serializing_if = "is_default")]
         mono: bool,
+        #[n(3)]
         #[serde(default, skip_serializing_if = "is_default")]
         named: bool,
+        #[n(4)]
         #[serde(default, deserialize_with = "nodes")]
         trailing: Vec<Node>,
+        #[n(5)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<Link>,
+        #[n(6)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         action: Option<String>,
+        #[cbor(n(7), with = "heiko_ai::cbor_json")]
         #[serde(default, skip_serializing_if = "Value::is_null")]
         args: Value,
     },
@@ -370,79 +587,116 @@ pub enum Node {
     /// bars with `labels` under them, its `state` with `count` (a rule
     /// that is clear is [`State::Met`] with no count), and the
     /// `actions` on it.
+    #[n(27)]
     RuleRow {
+        #[n(0)]
         name: String,
+        #[n(1)]
         text: String,
+        #[n(2)]
         #[serde(default)]
         checks: String,
+        #[n(3)]
         #[serde(default)]
         example: Option<String>,
+        #[n(4)]
         #[serde(default = "default_bars")]
         total: u32,
+        #[n(5)]
         #[serde(default)]
         marks: Vec<u32>,
+        #[n(6)]
         #[serde(default)]
         labels: Vec<BarLabel>,
+        #[n(7)]
         #[serde(default = "met")]
         state: State,
+        #[n(8)]
         #[serde(default)]
         count: Option<u32>,
+        #[n(9)]
         #[serde(default, deserialize_with = "nodes")]
         actions: Vec<Node>,
     },
     /// A server (`.srv`): its `state`'s icon, its name and command, the
     /// `actions` on it at the right, and under them `children`: its
     /// tools, its entry, its error.
+    #[n(28)]
     Server {
+        #[n(0)]
         state: State,
+        #[n(1)]
         name: String,
+        #[n(2)]
         #[serde(default)]
         command: String,
+        #[n(3)]
         #[serde(default, deserialize_with = "nodes")]
         actions: Vec<Node>,
+        #[n(4)]
         #[serde(default, deserialize_with = "nodes")]
         children: Vec<Node>,
     },
     /// A tool's name in an outline (`.tool`).
+    #[n(29)]
     Tool {
+        #[n(0)]
         name: String,
     },
     /// A note of memory (`.note`): its title, its kind in a `pill`, how
     /// many notes link it and how old it is as two numbers, and its
     /// first line. A click opens `to`, or carries out `action`, the
     /// plugin's own, with `args`.
+    #[n(30)]
     Note {
+        #[n(0)]
         title: String,
+        #[n(1)]
         #[serde(default)]
         pill: Option<String>,
+        #[n(2)]
         #[serde(default)]
         links: Option<String>,
+        #[n(3)]
         #[serde(default)]
         age: Option<String>,
+        #[n(4)]
         #[serde(default)]
         text: String,
+        #[n(5)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<Link>,
+        #[n(6)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         action: Option<String>,
+        #[cbor(n(7), with = "heiko_ai::cbor_json")]
         #[serde(default, skip_serializing_if = "Value::is_null")]
         args: Value,
     },
     /// A setting (`.set`): what it decides, and its control at the
     /// right: [`Node::Segments`], a [`Node::Switch`], an input.
+    #[n(31)]
     Setting {
+        #[n(0)]
         label: String,
+        #[n(1)]
         #[serde(default, deserialize_with = "nodes")]
         children: Vec<Node>,
     },
     /// A switch showing `on`, with its label and small print before it.
     /// A click carries out `action`, the plugin's own.
+    #[n(32)]
     Switch {
+        #[n(0)]
         label: String,
+        #[n(1)]
         #[serde(default)]
         detail: Option<String>,
+        #[n(2)]
         on: bool,
+        #[n(3)]
         action: String,
+        #[cbor(n(4), with = "heiko_ai::cbor_json")]
         #[serde(default)]
         args: Value,
     },
@@ -451,43 +705,59 @@ pub enum Node {
     /// the person clicks, `open` says. A `small` one is a line inside a
     /// card: its title in quiet print, over a hairline once open, with
     /// the pieces of `lead` before the title.
+    #[n(33)]
     Section {
+        #[n(0)]
         id: String,
+        #[n(1)]
         title: String,
+        #[n(2)]
         #[serde(default)]
         open: bool,
+        #[n(3)]
         #[serde(default)]
         small: bool,
+        #[n(4)]
         #[serde(default, deserialize_with = "nodes")]
         lead: Vec<Node>,
+        #[n(5)]
         #[serde(default, deserialize_with = "nodes")]
         children: Vec<Node>,
     },
     /// A text input whose draft is the interface's state, under the
     /// plugin's `id`. Enter carries out `submit`, when given, with
     /// `{ "text": draft }`, and clears the draft.
+    #[n(34)]
     Input {
+        #[n(0)]
         id: String,
+        #[n(1)]
         #[serde(default)]
         placeholder: Option<String>,
+        #[n(2)]
         #[serde(default)]
         multiline: bool,
+        #[n(3)]
         #[serde(default)]
         submit: Option<String>,
         /// Whether Enter keeps the draft: a value to keep, not a message
         /// to send.
+        #[n(4)]
         #[serde(default)]
         keep: bool,
         /// A secret: drawn as dots, and its draft stays in the window that
         /// edits it, never in the state the interfaces share; only Enter
         /// gives it to the plugin.
+        #[n(5)]
         #[serde(default)]
         secret: bool,
         /// Keep the visible draft in this window, outside shared UI state.
+        #[n(6)]
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         local: bool,
         /// Raised to give it the keys: each new number moves them here
         /// once, so drawing again never takes them back.
+        #[n(7)]
         #[serde(default)]
         focus: Option<u64>,
     },
@@ -495,12 +765,17 @@ pub enum Node {
     /// [`Node::Input`] is, 320 px wide. Its draft is kept under `id`;
     /// Enter carries out `submit`, when given, with `{ "text": draft }`
     /// and keeps the draft.
+    #[n(35)]
     Search {
+        #[n(0)]
         id: String,
+        #[n(1)]
         #[serde(default)]
         placeholder: Option<String>,
+        #[n(2)]
         #[serde(default)]
         submit: Option<String>,
+        #[n(3)]
         #[serde(default)]
         focus: Option<u64>,
     },
@@ -509,25 +784,36 @@ pub enum Node {
     /// `{ "key": k, "field": false }`; in a field inside it, `through`
     /// keys still come to it with `"field": true`. A click outside its
     /// fields gives it the keys, and a new `focus` number does too.
+    #[n(36)]
     Keys {
+        #[n(0)]
         id: String,
+        #[n(1)]
         #[serde(default)]
         keys: Vec<String>,
+        #[n(2)]
         #[serde(default)]
         through: Vec<String>,
+        #[n(3)]
         action: String,
+        #[n(4)]
         #[serde(default)]
         focus: Option<u64>,
+        #[n(5)]
         #[serde(default, deserialize_with = "nodes")]
         children: Vec<Node>,
     },
     /// A panel over the page, for a choice or a form that stops the rest
     /// until it is done. The tree holds it only while it is open; a
     /// click outside it carries out `dismiss`, the plugin's own action.
+    #[n(37)]
     Modal {
+        #[n(0)]
         title: String,
+        #[n(1)]
         #[serde(default, deserialize_with = "nodes")]
         children: Vec<Node>,
+        #[n(2)]
         #[serde(default)]
         dismiss: Option<String>,
     },
@@ -536,17 +822,25 @@ pub enum Node {
     /// that asks its host half for it, answered with `{ "data": base64 }`
     /// or `{ "error": why }`; `mime` is its type. It fits `height` rems,
     /// keeping its shape.
+    #[n(38)]
     Image {
+        #[n(0)]
         key: String,
+        #[n(1)]
         mime: String,
+        #[cbor(n(2), with = "heiko_ai::cbor_json")]
         fetch: Value,
+        #[n(3)]
         #[serde(default, deserialize_with = "finite_size")]
         height: Option<f32>,
     },
     /// `text` as a QR code `size` pixels wide, for a phone's camera: a
     /// pairing code.
+    #[n(39)]
     Qr {
+        #[n(0)]
         text: String,
+        #[n(1)]
         #[serde(deserialize_with = "finite")]
         size: f32,
     },
@@ -555,22 +849,31 @@ pub enum Node {
     /// plugin's own action that asks its host half for it, answered with
     /// `{ "tree": node }` or `{ "error": why }`. Its actions are the
     /// plugin's, as the rest of the tree's.
+    #[n(40)]
     Fetched {
+        #[n(0)]
         key: String,
+        #[cbor(n(1), with = "heiko_ai::cbor_json")]
         fetch: Value,
     },
     /// A unified diff, each line after its number in its version of the
     /// file, colored as `path`'s language when known.
+    #[n(41)]
     Diff {
+        #[n(0)]
         text: String,
+        #[n(1)]
         #[serde(default)]
         path: Option<String>,
     },
     /// One line of code, the `spans` of it marked (`.hit mark`): a line
     /// a search found, and where. A span is the first and last byte it
     /// covers, counted from 1.
+    #[n(42)]
     Marked {
+        #[n(0)]
         text: String,
+        #[n(1)]
         #[serde(default)]
         spans: Vec<(u32, u32)>,
     },
@@ -578,50 +881,72 @@ pub enum Node {
     /// it wrote (or a replay of them); `live` while it is still writing.
     /// The interface keeps its screen under the plugin's `id`, with its
     /// scrollback and selection.
+    #[n(43)]
     Terminal {
+        #[n(0)]
         id: String,
+        #[n(1)]
         #[serde(default)]
         text: String,
+        #[n(2)]
         #[serde(default = "default_cols")]
         cols: u16,
+        #[n(3)]
         #[serde(default = "default_rows")]
         rows: u16,
+        #[n(4)]
         #[serde(default)]
         live: bool,
         /// Whether it folds to a few rows, with a button that shows them
         /// all; the interface keeps which.
+        #[n(5)]
         #[serde(default)]
         fold: bool,
     },
     /// The time since `since`, counting while `until` is not given, in
     /// milliseconds since 1970: the state says when, the interface counts.
+    #[n(44)]
     Ticker {
+        #[n(0)]
         id: String,
+        #[n(1)]
         since: i64,
+        #[n(2)]
         #[serde(default)]
         until: Option<i64>,
     },
     /// The time left until `at`, in milliseconds since 1970: `in 5m`,
     /// then `now`. The state says when, the interface counts down.
+    #[n(45)]
     Due {
+        #[n(0)]
         id: String,
+        #[n(1)]
         at: i64,
     },
     /// How long ago `at` was, in milliseconds since 1970: `now`, then
     /// `4m ago`. The state says when, the interface counts.
+    #[n(46)]
     Ago {
+        #[n(0)]
         id: String,
+        #[n(1)]
         at: i64,
     },
     /// Room that pushes what follows in a row to its end.
+    #[n(47)]
     Spacer,
     /// A small map: nodes at fractions of a box `height` rems tall,
     /// joined by `edges` of node ids.
+    #[n(48)]
     Graph {
+        #[n(0)]
         #[serde(default = "default_graph_height", deserialize_with = "finite")]
         height: f32,
+        #[n(1)]
         #[serde(default)]
         nodes: Vec<GraphNode>,
+        #[n(2)]
         #[serde(default)]
         edges: Vec<(String, String)>,
     },
@@ -630,8 +955,11 @@ pub enum Node {
     /// the two columns': what the move stands for is the plugin's to do.
     /// Too narrow for its columns, as on a phone, it shows one at a
     /// time, as tabs.
+    #[n(49)]
     Board {
+        #[n(0)]
         action: String,
+        #[n(1)]
         #[serde(default)]
         columns: Vec<BoardColumn>,
     },
@@ -639,10 +967,14 @@ pub enum Node {
     /// interface's state, under the plugin's `id`; until the person
     /// picks, the first. Pieces `before` them share their row, the
     /// tabs then at its right: the search of a list its tabs filter.
+    #[n(50)]
     Tabs {
+        #[n(0)]
         id: String,
+        #[n(1)]
         #[serde(default)]
         tabs: Vec<Tab>,
+        #[n(2)]
         #[serde(
             default,
             deserialize_with = "nodes",
@@ -651,23 +983,33 @@ pub enum Node {
         before: Vec<Node>,
     },
     /// What shows where there is nothing yet.
+    #[n(51)]
     Empty {
+        #[n(0)]
         text: String,
     },
     /// A button (`.btn`) that asks the plugin to carry out `action`
     /// with `args`. With no label and an icon, a small square around
     /// the icon (`.ib`). A `wide` one takes the whole width.
+    #[n(52)]
     Button {
+        #[n(0)]
         label: String,
+        #[n(1)]
         action: String,
+        #[cbor(n(2), with = "heiko_ai::cbor_json")]
         #[serde(default)]
         args: Value,
+        #[n(3)]
         #[serde(default)]
         kind: Kind,
+        #[n(4)]
         #[serde(default)]
         icon: Option<String>,
+        #[n(5)]
         #[serde(default, skip_serializing_if = "is_default")]
         size: ButtonSize,
+        #[n(6)]
         #[serde(default, skip_serializing_if = "is_default")]
         wide: bool,
     },
@@ -675,32 +1017,46 @@ pub enum Node {
     /// the one whose value is `picked` on the raised fill. A click
     /// carries out `action`, the plugin's own, with `args` and the
     /// choice's `value`.
+    #[n(53)]
     Segments {
+        #[n(0)]
         #[serde(default)]
         choices: Vec<Segment>,
+        #[cbor(n(1), with = "heiko_ai::cbor_json")]
         #[serde(default)]
         picked: Value,
+        #[n(2)]
         action: String,
+        #[cbor(n(3), with = "heiko_ai::cbor_json")]
         #[serde(default)]
         args: Value,
     },
     /// Text that opens a page.
+    #[n(54)]
     Link {
+        #[n(0)]
         label: String,
+        #[n(1)]
         to: Link,
     },
     /// Pieces bound to a key of the plugin's settings, drawn on a
     /// settings page only; kept as they came, for the page that binds
     /// them.
+    #[n(55)]
     Toggle {
+        #[cbor(n(0), with = "heiko_ai::cbor_json::map")]
         #[serde(flatten)]
         rest: Map<String, Value>,
     },
+    #[n(56)]
     Choice {
+        #[cbor(n(0), with = "heiko_ai::cbor_json::map")]
         #[serde(flatten)]
         rest: Map<String, Value>,
     },
+    #[n(57)]
     Field {
+        #[cbor(n(0), with = "heiko_ai::cbor_json::map")]
         #[serde(flatten)]
         rest: Map<String, Value>,
     },
@@ -708,43 +1064,60 @@ pub enum Node {
     /// `lit` of them lit, those at the indexes in `marks` (from 0) in
     /// the text's color, as thresholds on the row. `labels` are small
     /// print under it (`.cols`), each from the bar at its index.
+    #[n(58)]
     Bars {
+        #[n(0)]
         #[serde(default)]
         lit: u32,
+        #[n(1)]
         #[serde(default = "default_bars")]
         total: u32,
+        #[n(2)]
         #[serde(default, skip_serializing_if = "is_default")]
         look: BarsLook,
+        #[n(3)]
         #[serde(default)]
         marks: Vec<u32>,
+        #[n(4)]
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         labels: Vec<BarLabel>,
     },
     /// A call made inside another (ADR 0060), as a row of the feed
     /// (`.ev`): its icon, its tool in the tool color, what it is
     /// about, and what came back.
+    #[n(59)]
     Step {
+        #[n(0)]
         tool: String,
+        #[n(1)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         kind: Option<theme::ToolKind>,
+        #[n(2)]
         #[serde(default)]
         subject: String,
+        #[n(3)]
         #[serde(default)]
         receipt: String,
+        #[n(4)]
         #[serde(default)]
         state: StepState,
         /// One of the interface's line icons by name (`goal`), for a
         /// step that is done: in place of its kind's.
+        #[n(5)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         icon: Option<String>,
     },
     /// A measured number set large (`.pv-top b`), in the code face.
+    #[n(60)]
     Figure {
+        #[n(0)]
         text: String,
     },
     /// A piece that did not read, and why.
+    #[n(61)]
     #[serde(skip_deserializing)]
     Invalid {
+        #[n(0)]
         why: String,
     },
 }
@@ -763,32 +1136,65 @@ pub struct Head {
 }
 
 /// A column of [`Node::Board`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct BoardColumn {
+    #[n(0)]
     pub id: String,
+    #[n(1)]
     pub title: String,
+    #[n(2)]
     #[serde(default)]
     pub cards: Vec<BoardCard>,
 }
 
 /// A card of a [`BoardColumn`]: its id, and what it shows.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct BoardCard {
+    #[n(0)]
     pub id: String,
+    #[n(1)]
     #[serde(default, deserialize_with = "nodes")]
     pub children: Vec<Node>,
 }
 
 /// One tab of [`Node::Tabs`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Tab {
+    #[n(0)]
     pub label: String,
     /// A count after its label (`.badge`), when given; `hot` is one
     /// that needs the person.
+    #[n(1)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub badge: Option<String>,
+    #[n(2)]
     #[serde(default, skip_serializing_if = "is_default")]
     pub hot: bool,
+    #[n(3)]
     #[serde(default, deserialize_with = "nodes")]
     pub children: Vec<Node>,
 }
@@ -809,20 +1215,35 @@ fn default_graph_height() -> f32 {
 
 /// A node of [`Node::Graph`]: where it is, from 0 to 1 across and down,
 /// how it reads, and the page it opens.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct GraphNode {
+    #[n(0)]
     pub id: String,
+    #[n(1)]
     #[serde(default)]
     pub label: Option<String>,
+    #[n(2)]
     #[serde(deserialize_with = "finite")]
     pub x: f32,
+    #[n(3)]
     #[serde(deserialize_with = "finite")]
     pub y: f32,
+    #[n(4)]
     #[serde(default)]
     pub tone: Tone,
     /// The one the map is about: drawn larger, in the accent.
+    #[n(5)]
     #[serde(default)]
     pub focus: bool,
+    #[n(6)]
     #[serde(default)]
     pub to: Option<Link>,
 }

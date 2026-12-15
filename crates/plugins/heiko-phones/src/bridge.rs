@@ -1006,15 +1006,8 @@ mod tests {
                 phone.recv().await.unwrap(),
                 Some(Down::Snapshot { .. })
             ));
-            let forged = Payload::encode_wire(&serde_json::json!({
-                "command": {
-                    "package": "layout",
-                    "frozen": [7],
-                    "principal": "someone-else",
-                    "host": "different-host"
-                }
-            }))
-            .unwrap();
+            let forged =
+                Payload::encode(&("forged", "command", "layout")).unwrap();
             let command = wire::Up::Client {
                 id: Some(1),
                 body: forged.clone(),
@@ -1054,15 +1047,8 @@ mod tests {
 
             let lookup = wire::Up::Client {
                 id: None,
-                body: Payload::encode_wire(&serde_json::json!({
-                    "lookup": {
-                        "package": "layout",
-                        "project": "sample",
-                        "operation": "01234567-89ab-cdef-0123-456789abcdef",
-                        "correlation": 12
-                    }
-                }))
-                .unwrap(),
+                body: Payload::encode(&("lookup", "layout", "sample", 12u64))
+                    .unwrap(),
             };
             let mut resumed =
                 client::resume(&pairing, replica, None).await.unwrap();

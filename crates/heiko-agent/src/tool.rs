@@ -35,17 +35,22 @@ pub use crate::error::ToolError;
 use crate::{event::RunEvent, plugin::PluginCtx, runner::Toolbox};
 
 /// What a tool returns.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(
+    Debug, Clone, PartialEq, Default, minicbor::Encode, minicbor::Decode,
+)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ToolOutput {
     /// What the model sees.
+    #[n(0)]
     pub content: Vec<InputBlock>,
     /// Tool-specific details for callers and hooks; the model never sees
     /// them.
+    #[cbor(n(1), with = "heiko_ai::cbor_json::option")]
     pub details: Option<Value>,
     /// What a calling tool gets instead of the text, shaped by
     /// [`AgentTool::output_schema`]; the model never sees it, and the
     /// transcript does not keep it.
+    #[cbor(n(2), with = "heiko_ai::cbor_json::option")]
     pub structured: Option<Value>,
 }
 
@@ -113,6 +118,26 @@ pub enum ExecutionMode {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct RunId(pub Arc<str>);
+
+impl<C> minicbor::Encode<C> for RunId {
+    fn encode<W: minicbor::encode::Write>(
+        &self,
+        e: &mut minicbor::Encoder<W>,
+        _ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        e.str(&self.0)?;
+        Ok(())
+    }
+}
+
+impl<'b, C> minicbor::Decode<'b, C> for RunId {
+    fn decode(
+        d: &mut minicbor::Decoder<'b>,
+        _ctx: &mut C,
+    ) -> Result<Self, minicbor::decode::Error> {
+        Ok(Self(Arc::from(d.str()?)))
+    }
+}
 
 impl fmt::Display for RunId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

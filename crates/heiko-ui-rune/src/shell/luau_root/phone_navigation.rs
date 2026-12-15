@@ -1,6 +1,6 @@
 //! Projects the compact window shell without giving a layout host authority.
 
-use heiko_crdt::canonical::{hash_value, hex_encode};
+use heiko_crdt::canonical::hex_encode;
 use heiko_ui_client::{
     phone_navigation::{Action, Cancel, View},
     route::Tab,
@@ -58,10 +58,9 @@ pub(super) fn capture(state: &RuneShellState) -> View {
         details: run.is_some(),
         cancellation,
     };
-    view.revision = hex_encode(
-        &hash_value(&(route, active, run, &view))
-            .expect("owned phone navigation"),
-    );
+    let bytes = serde_json::to_vec(&(route, active, run, &view))
+        .expect("owned phone navigation");
+    view.revision = hex_encode(&heiko_crdt::canonical::blake3_hash(&bytes));
     view
 }
 

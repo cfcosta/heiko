@@ -18,11 +18,23 @@ use crate::view::{Ending, RunStatus};
 
 /// What landing a finished fork on its parent would do, as the host
 /// last worked it out, in the background.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Forecast {
     /// The changes it would land.
+    #[n(0)]
     pub changes: usize,
     /// The files that would conflict.
+    #[n(1)]
     pub conflicts: Vec<String>,
 }
 

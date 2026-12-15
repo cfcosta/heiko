@@ -2384,8 +2384,7 @@ mod tests {
         synced.runs.push(initial_run);
 
         let snap_body =
-            Payload::encode_wire(&HostUpdate::Snapshot(Box::new(synced)))
-                .unwrap();
+            Payload::encode(&HostUpdate::Snapshot(Box::new(synced))).unwrap();
         let step_snap = machine.handle(MachineEvent::SessionDown {
             from: session,
             cursor: Some(FeedCursor { feed, seq: 1 }),
@@ -2418,7 +2417,7 @@ mod tests {
         ];
         for (idx, update) in deltas.into_iter().enumerate() {
             let seq = 2 + idx as u64;
-            let body = Payload::encode_wire(&update).unwrap();
+            let body = Payload::encode(&update).unwrap();
             let step = machine.handle(MachineEvent::SessionDown {
                 from: session,
                 cursor: Some(FeedCursor { feed, seq }),

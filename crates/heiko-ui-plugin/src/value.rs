@@ -188,6 +188,25 @@ impl<'de> Deserialize<'de> for PluginValue {
     }
 }
 
+impl<C> minicbor::Encode<C> for PluginValue {
+    fn encode<W: minicbor::encode::Write>(
+        &self,
+        e: &mut minicbor::Encoder<W>,
+        ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        heiko_ai::cbor_json::encode(self.json(), e, ctx)
+    }
+}
+
+impl<'b, C> minicbor::Decode<'b, C> for PluginValue {
+    fn decode(
+        d: &mut minicbor::Decoder<'b>,
+        ctx: &mut C,
+    ) -> Result<Self, minicbor::decode::Error> {
+        heiko_ai::cbor_json::decode(d, ctx).map(Self::from_json)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

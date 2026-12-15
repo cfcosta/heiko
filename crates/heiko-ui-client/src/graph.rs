@@ -14,42 +14,95 @@ use crate::{
     read::{FieldValue, QueryKey},
 };
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Link {
+    #[n(0)]
     pub kind: GraphLinkKind,
+    #[n(1)]
     pub id: RecordId,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct GraphRecord {
+    #[n(0)]
     #[serde(deserialize_with = "unique_names")]
     pub fields: BTreeMap<String, FieldValue>,
+    #[n(1)]
     pub links: Vec<Link>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Incomplete {
+    #[n(0)]
     Bounds,
+    #[n(1)]
     LinkClosure,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum GraphResult {
+    #[n(0)]
     Complete {
+        #[n(0)]
         project: String,
+        #[n(1)]
         snapshot: Revision,
+        #[n(2)]
         epic: Option<RecordId>,
+        #[n(3)]
         picker: Vec<RecordId>,
+        #[n(4)]
         #[serde(deserialize_with = "unique_names")]
         records: BTreeMap<String, GraphRecord>,
     },
+    #[n(1)]
     Incomplete {
+        #[n(0)]
         project: String,
+        #[n(1)]
         snapshot: Revision,
+        #[n(2)]
         reason: Incomplete,
     },
 }

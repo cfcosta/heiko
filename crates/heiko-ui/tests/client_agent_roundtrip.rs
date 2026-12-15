@@ -372,7 +372,7 @@ fn client_agent_roundtrip_recovers_the_exact_trusted_submission_after_a_host_reo
             let legacy = heiko_ui_state::class_a::PersistedClassA::new(id);
             fs::write(
                 fixture.disk.path().join("crdt.cbor"),
-                heiko_crdt::canonical::encode_wire(&legacy).unwrap(),
+                heiko_crdt::canonical::encode(&legacy).unwrap(),
             )
             .unwrap();
             id

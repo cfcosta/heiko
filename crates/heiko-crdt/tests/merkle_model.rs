@@ -24,7 +24,6 @@ use heiko_crdt::{
     pack_merkle_puts,
     sync::reconcile_merkle_reply,
 };
-use serde_json::{Value, json};
 
 fn merkle_from_entries(
     entries: impl IntoIterator<Item = (Vec<u8>, Vec<u8>)>,
@@ -58,7 +57,9 @@ fn summarize_probes(
         .collect()
 }
 
-fn cbor_roundtrip<T: serde::Serialize + serde::de::DeserializeOwned>(
+fn cbor_roundtrip<
+    T: minicbor::Encode<()> + for<'b> minicbor::Decode<'b, ()>,
+>(
     value: &T,
 ) -> T {
     let bytes = canonical::encode(value).unwrap();
@@ -203,11 +204,14 @@ fn merkle_map_reconcile_converges_with_bounded_bandwidth(tc: TestCase) {
 // ---------------------------------------------------------------------------
 
 #[derive(
-    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+    Debug, Clone, Default, PartialEq, Eq, minicbor::Encode, minicbor::Decode,
 )]
 struct SharedCrdt {
-    ui: CausalLwwMap<String, Value>,
+    #[n(0)]
+    ui: CausalLwwMap<String, u64>,
+    #[n(1)]
     hidden_projects: AwSet<String>,
+    #[n(2)]
     closed: CausalLwwMap<String, bool>,
 }
 
@@ -226,10 +230,13 @@ impl SharedCrdt {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 struct PendingIntents {
+    #[n(0)]
     replica: ReplicaId,
+    #[n(1)]
     next_counter: u64,
+    #[n(2)]
     pending: BTreeMap<Dot, String>,
 }
 
@@ -265,15 +272,23 @@ impl PendingIntents {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 struct PersistedPhone {
+    #[n(0)]
     replica_id: ReplicaId,
+    #[n(1)]
     clock: HlcClock,
+    #[n(2)]
     crdt: SharedCrdt,
+    #[n(3)]
     intents: PendingIntents,
+    #[n(4)]
     executed_ack: DotContext,
+    #[n(5)]
     catalog: Vec<(Vec<u8>, Vec<u8>)>,
+    #[n(6)]
     runs: Vec<(Vec<u8>, Vec<u8>)>,
+    #[n(7)]
     views: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
@@ -470,7 +485,7 @@ impl OfflineCrdtSyncMachine {
         let who = tc.draw(gs::integers::<usize>().max_value(2)); // 0=host, 1..=2=phones
         let key = format!("k{}", tc.draw(gs::integers::<u8>().max_value(3)));
         let kind = tc.draw(gs::integers::<u8>().max_value(3));
-        let val = json!({ "seq": self.seq });
+        let val = self.seq;
         let bool_val = tc.draw(gs::booleans());
 
         let (crdt, replica, stamp) = if who == 0 {
@@ -508,7 +523,7 @@ impl OfflineCrdtSyncMachine {
         let key =
             format!("item-{}", tc.draw(gs::integers::<u8>().max_value(8)))
                 .into_bytes();
-        let val = canonical::encode(&json!({ "v": self.seq })).unwrap();
+        let val = canonical::encode(&("v", self.seq)).unwrap();
         let remove = tc.draw(gs::integers::<u8>().max_value(4)) == 0;
         let map = match tc.draw(gs::integers::<u8>().max_value(2)) {
             0 => &mut self.host_catalog,
@@ -1342,7 +1357,7 @@ fn pack_merkle_puts_caps_frame_bytes_and_reassembles_out_of_order(
         .collect();
 
     let measure = |entries: &[(Vec<u8>, Vec<u8>)], chunks: &[MerkleChunk]| {
-        canonical::encode_wire(&(entries, chunks))
+        canonical::encode(&(entries, chunks))
             .expect("wire frame encodes")
             .len()
     };

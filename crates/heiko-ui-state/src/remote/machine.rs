@@ -141,7 +141,7 @@ pub fn reconnect_failure_message(error: &ClientError) -> String {
 
 /// Encodes `up` as a wire [`Payload`] for the paired computer.
 pub fn to_computer(up: &PhoneUp) -> Option<Payload> {
-    Payload::encode_wire(up)
+    Payload::encode(up)
         .inspect_err(|error| {
             eprintln!("heiko: cannot send to the computer: {error}")
         })

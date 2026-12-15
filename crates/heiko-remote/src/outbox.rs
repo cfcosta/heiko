@@ -48,16 +48,30 @@ fn format_version() -> u32 {
 
 /// The phone's stable identity and requests the computer has not said it
 /// took.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Outbox {
     #[serde(default = "format_version")]
+    #[n(0)]
     version: u32,
     /// This phone's stable identity, kept across restarts and re-pairings.
+    #[n(1)]
     replica: ReplicaId,
     /// The computer (`host_id`) the pending requests belong to, if any.
+    #[n(2)]
     target_host: Option<ReplicaId>,
     /// The last request's number (`0` before any request was made).
+    #[n(3)]
     last: u64,
+    #[n(4)]
     pending: VecDeque<(u64, Payload)>,
 }
 
@@ -232,7 +246,7 @@ mod tests {
     use super::*;
 
     fn p(s: &str) -> Payload {
-        Payload::encode_wire(s).unwrap()
+        Payload::encode(s).unwrap()
     }
 
     #[test]

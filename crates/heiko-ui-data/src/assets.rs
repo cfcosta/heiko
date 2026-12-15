@@ -247,3 +247,24 @@ impl<'de> serde::Deserialize<'de> for Icon {
         Ok(Self::named(&name).unwrap_or(Self::Plug))
     }
 }
+
+impl<C> minicbor::Encode<C> for Icon {
+    fn encode<W: minicbor::encode::Write>(
+        &self,
+        e: &mut minicbor::Encoder<W>,
+        _ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        e.str(self.name())?;
+        Ok(())
+    }
+}
+
+impl<'b, C> minicbor::Decode<'b, C> for Icon {
+    fn decode(
+        d: &mut minicbor::Decoder<'b>,
+        _ctx: &mut C,
+    ) -> Result<Self, minicbor::decode::Error> {
+        let name = d.str()?;
+        Ok(Self::named(name).unwrap_or(Self::Plug))
+    }
+}

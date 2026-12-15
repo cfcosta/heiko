@@ -10,35 +10,74 @@ const fn default_true() -> bool {
 }
 
 /// A commit a pull request carries, with its line counts.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct PrCommit {
+    #[n(0)]
     pub title: String,
+    #[n(1)]
     pub added: u32,
+    #[n(2)]
     pub removed: u32,
 }
 
 #[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 pub enum Checks {
+    #[n(0)]
     Running,
+    #[n(1)]
     Passed,
+    #[n(2)]
     Failed,
     /// The repository runs no checks.
     #[default]
+    #[n(3)]
     None,
 }
 
 /// Aggregate code-review standing on an open pull request (ADR 0077).
 #[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum Review {
     #[default]
+    #[n(0)]
     None,
+    #[n(1)]
     Pending,
+    #[n(2)]
     Approved,
+    #[n(3)]
     ChangesRequested,
 }
 
@@ -64,34 +103,62 @@ impl Checks {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum PrState {
     /// The user is still editing it.
     #[default]
+    #[n(0)]
     Draft,
+    #[n(1)]
     Creating,
+    #[n(2)]
     Opened {
+        #[n(0)]
         number: u64,
+        #[n(1)]
         url: String,
+        #[n(2)]
         checks: Checks,
+        #[n(3)]
         #[serde(default)]
         review: Review,
+        #[n(4)]
         #[serde(default = "default_true")]
         mergeable: bool,
     },
+    #[n(3)]
     Merging {
+        #[n(0)]
         number: u64,
+        #[n(1)]
         url: String,
     },
+    #[n(4)]
     Merged {
+        #[n(0)]
         number: u64,
+        #[n(1)]
         url: String,
     },
+    #[n(5)]
     Closed {
+        #[n(0)]
         number: u64,
+        #[n(1)]
         url: String,
     },
-    Failed(String),
+    #[n(6)]
+    Failed(#[n(0)] String),
 }
 
 impl PrState {
@@ -124,102 +191,193 @@ impl PrState {
 /// (ADR 0082): what it carries, where its branch is, and what its tests and
 /// checks ran on. Validation reads as current only while the revision it
 /// ran on is still the one it vouches for.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Revisions {
     /// The run's commit this entry carries, in hex: the run's head when the
     /// draft was written, then the last of the run's commits pushed.
+    #[n(0)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision: Option<String>,
     /// The branch's head on the forge, once pushed.
+    #[n(1)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pushed: Option<String>,
     /// The run's commit the tests in the description passed on.
+    #[n(2)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tests_on: Option<String>,
     /// The branch head the forge last reported checks for.
+    #[n(3)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks_on: Option<String>,
 }
 
 /// An additional repository's pull request in a multi-repo run (ADR 0077).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct RepoPullRequest {
     /// `owner/name`.
+    #[n(0)]
     pub repo: String,
     /// Short repository name in the project (`heiko-plugins`).
+    #[n(1)]
     #[serde(default)]
     pub repo_name: String,
+    #[n(2)]
     pub head: String,
+    #[n(3)]
     pub base: String,
+    #[n(4)]
     pub mergeable: bool,
+    #[n(5)]
     pub summary: String,
+    #[n(6)]
     pub tests: Option<String>,
+    #[n(7)]
     pub title: String,
+    #[n(8)]
     pub body: String,
+    #[n(9)]
     pub commits: Vec<PrCommit>,
+    #[n(10)]
     #[serde(default)]
     pub draft: bool,
+    #[n(11)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push_error: Option<String>,
+    #[n(12)]
     pub state: PrState,
+    #[n(13)]
     #[serde(default)]
     pub revisions: Revisions,
 }
 
 /// A local bookmark (`ship/<issue-or-slug>`) kept for a touched repository
 /// that has no GitHub remote (ADR 0077).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct LocalBookmark {
+    #[n(0)]
     pub repo: String,
+    #[n(1)]
     pub bookmark: String,
     /// Last commit SHA this run wrote to `bookmark`, used for CAS updates.
+    #[n(2)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
 }
 
 /// Per-repository title/description overrides sent when shipping a
 /// multi-repo pull request set.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct PrDraftEdit {
+    #[n(0)]
     pub repo: String,
+    #[n(1)]
     pub title: String,
+    #[n(2)]
     pub body: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct PullRequest {
     /// `owner/name` (empty when shipping local-only bookmarks with 0 forge PRs).
+    #[n(0)]
     pub repo: String,
     /// Short repository name in the project (`heiko-agent`).
+    #[n(1)]
     #[serde(default)]
     pub repo_name: String,
     /// The branch heiko pushes.
+    #[n(2)]
     pub head: String,
+    #[n(3)]
     pub base: String,
     /// Whether the head merges into the base cleanly.
+    #[n(4)]
     pub mergeable: bool,
     /// What the run it comes from did: `3 files over 6 turns`.
+    #[n(5)]
     pub summary: String,
     /// The tests the run passed, in words: `14 tests passed, 4 new`.
+    #[n(6)]
     pub tests: Option<String>,
+    #[n(7)]
     pub title: String,
     /// The description, written from the run.
+    #[n(8)]
     pub body: String,
+    #[n(9)]
     pub commits: Vec<PrCommit>,
+    #[n(10)]
     pub draft: bool,
     /// Push the run's later turns to the same branch.
+    #[n(11)]
     pub keep_pushing: bool,
     /// Last follow-up push error on the primary repository, if any.
+    #[n(12)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push_error: Option<String>,
+    #[n(13)]
     pub state: PrState,
     /// What the primary repository's entry is bound to (ADR 0082).
+    #[n(14)]
     #[serde(default)]
     pub revisions: Revisions,
     /// Additional GitHub repositories touched by this run (ADR 0077).
+    #[n(15)]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub siblings: Vec<RepoPullRequest>,
     /// Local-only repositories touched by this run (`ship/<slug>`).
+    #[n(16)]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub local_bookmarks: Vec<LocalBookmark>,
 }

@@ -71,77 +71,171 @@ pub(crate) mod serde_bstr {
 }
 
 /// The service body carries no host or pairing identity.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
 pub enum ClientRequest {
+    #[n(0)]
     Command {
+        #[n(0)]
         package: PackageId,
         #[serde(with = "serde_bstr")]
+        #[cbor(n(1), with = "minicbor::bytes")]
         frozen: Vec<u8>,
     },
+    #[n(1)]
     Lookup {
+        #[n(0)]
         correlation: u64,
+        #[n(1)]
         package: PackageId,
+        #[n(2)]
         project: String,
+        #[n(3)]
         operation: OperationId,
     },
+    #[n(2)]
     Read {
+        #[n(0)]
         correlation: u64,
+        #[n(1)]
         package: PackageId,
+        #[n(2)]
         query: ClientQuery,
     },
+    #[n(3)]
     Consume {
+        #[n(0)]
         correlation: u64,
+        #[n(1)]
         package: PackageId,
+        #[n(2)]
         project: String,
+        #[n(3)]
         operation: OperationId,
+        #[n(4)]
         status: Status,
     },
+    #[n(4)]
     ReleaseChunk {
+        #[n(0)]
         correlation: u64,
+        #[n(1)]
         request: ChunkRequest,
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct ClientConsumedReply {
+    #[n(0)]
     pub operation: OperationId,
+    #[n(1)]
     pub project: String,
+    #[n(2)]
     pub consumed: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct ClientStatusReply {
+    #[n(0)]
     pub operation: OperationId,
+    #[n(1)]
     pub project: String,
+    #[n(2)]
     pub answer: ClientStatus,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ClientStatus {
-    Report { status: Status },
+    #[n(0)]
+    Report {
+        #[n(0)]
+        status: Status,
+    },
+    #[n(1)]
     Unavailable,
 }
 
 /// A pinned query specification. The transport supplies the caller's identity.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct ClientQuery {
+    #[n(0)]
     pub project: String,
+    #[n(1)]
     pub pin: PublicPin,
+    #[n(2)]
     pub method: String,
+    #[n(3)]
     pub arguments: BTreeMap<String, FieldValue>,
+    #[n(4)]
     pub limit: u32,
+    #[n(5)]
     pub cursor: Option<ClientCursor>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct ClientCursor {
+    #[n(0)]
     pub schema: String,
+    #[n(1)]
     pub cursor: Cursor,
 }
 
@@ -182,20 +276,52 @@ impl ClientQuery {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct ClientReadReply {
+    #[n(0)]
     pub answer: ClientReadStatus,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ClientReadStatus {
-    Ready { page: RawPage },
+    #[n(0)]
+    Ready {
+        #[n(0)]
+        page: RawPage,
+    },
+    #[n(1)]
     Unavailable,
+    #[n(2)]
     Denied,
+    #[n(3)]
     Invalid,
-    Overflow { limit: u32 },
+    #[n(4)]
+    Overflow {
+        #[n(0)]
+        limit: u32,
+    },
+    #[n(5)]
     RefreshRequired,
+    #[n(6)]
     Failed,
 }

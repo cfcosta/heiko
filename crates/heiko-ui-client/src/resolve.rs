@@ -19,10 +19,13 @@ use crate::{
     imports::{ServiceImport, valid_alias},
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 pub struct PublishedService {
+    #[n(0)]
     pub provider: PackageId,
+    #[n(1)]
     pub name: String,
+    #[n(2)]
     pub schema: Service,
 }
 
@@ -43,19 +46,36 @@ pub fn exported_services(
 }
 
 /// The exact public operations pinned for this alias. This conveys no grant.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct PublicPin {
+    #[n(0)]
     pub provider: PackageId,
+    #[n(1)]
     pub name: String,
+    #[n(2)]
     pub version: NonZeroU32,
+    #[n(3)]
     pub scope: Scope,
     #[serde(deserialize_with = "unique_names")]
+    #[cbor(n(4), with = "crate::cbor_unique_map")]
     pub row: BTreeMap<String, FieldType>,
     #[serde(deserialize_with = "unique_names")]
+    #[cbor(n(5), with = "crate::cbor_unique_map")]
     pub queries: BTreeMap<String, Query>,
     #[serde(deserialize_with = "unique_names")]
+    #[cbor(n(6), with = "crate::cbor_unique_map")]
     pub commands: BTreeMap<String, Command>,
+    #[n(7)]
     pub fingerprint: String,
 }
 
@@ -83,11 +103,15 @@ impl PublicPin {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, Serialize, minicbor::Encode, minicbor::Decode,
+)]
 pub struct ResolvedService {
     #[serde(flatten)]
+    #[n(0)]
     pub public: PublicPin,
     #[serde(skip)]
+    #[n(1)]
     published: Service,
 }
 
@@ -98,35 +122,65 @@ impl Deref for ResolvedService {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "snake_case")]
+#[cbor(index_only)]
 pub enum Unavailable {
+    #[n(0)]
     Missing,
+    #[n(1)]
     Incompatible,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, Serialize, minicbor::Encode, minicbor::Decode,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum Resolution {
-    Available(Box<ResolvedService>),
-    OptionalUnavailable(Unavailable),
+    #[n(0)]
+    Available(#[n(0)] Box<ResolvedService>),
+    #[n(1)]
+    OptionalUnavailable(#[n(0)] Unavailable),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 pub enum Failure {
+    #[n(0)]
     InvalidAlias,
-    InvalidExportAlias { service: String },
+    #[n(1)]
+    InvalidExportAlias {
+        #[n(0)]
+        service: String,
+    },
+    #[n(2)]
     InvalidService,
+    #[n(3)]
     AliasCollision,
+    #[n(4)]
     Ambiguous,
+    #[n(5)]
     Missing,
+    #[n(6)]
     Incompatible,
+    #[n(7)]
     ChangedSchema,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 pub struct ResolveError {
+    #[n(0)]
     pub alias: String,
+    #[n(1)]
     pub failure: Failure,
 }
 

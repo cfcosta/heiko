@@ -16,8 +16,8 @@ use heiko_remote::{
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 
-pub(crate) fn p<T: serde::Serialize + ?Sized>(v: &T) -> Payload {
-    Payload::encode_wire(v).unwrap()
+pub(crate) fn p<T: minicbor::Encode<()> + ?Sized>(v: &T) -> Payload {
+    Payload::encode(v).unwrap()
 }
 
 pub(crate) fn loopback(port: u16) -> Address {

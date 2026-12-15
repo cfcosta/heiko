@@ -53,9 +53,19 @@ const RUN_ITEM_TAG: u8 = b'i';
 /// Canonical leaf payload for a run's metadata (everything on [`RunView`]
 /// except `items`, which are stored as individual [`run_item_key`] leaves so
 /// a single-item change transfers only that item).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 struct RunMetaLeaf {
+    #[n(0)]
     run: RunView,
+    #[n(1)]
     item_count: usize,
 }
 
@@ -545,7 +555,7 @@ fn answer_map_fetch_bounded(
             chunks: chks.to_vec(),
             deleted: Vec::new(),
         };
-        canonical::encode_wire(&frame)
+        canonical::encode(&frame)
             .expect("HostUpdate::MerklePut encodes to CBOR")
             .len()
     });
@@ -1141,7 +1151,7 @@ impl ClassBMerkleIndex {
     }
 }
 
-fn insert_cbor<T: Serialize + ?Sized>(
+fn insert_cbor<T: minicbor::Encode<()> + ?Sized>(
     map: &mut MerkleMap,
     key: &[u8],
     value: &T,
@@ -1151,7 +1161,7 @@ fn insert_cbor<T: Serialize + ?Sized>(
     map.insert(key.to_vec(), bytes);
 }
 
-fn decode_or_default<T: for<'de> Deserialize<'de> + Default>(
+fn decode_or_default<T: for<'b> minicbor::Decode<'b, ()> + Default>(
     map: &MerkleMap,
     key: &[u8],
 ) -> Result<T, CanonicalError> {
@@ -1173,15 +1183,28 @@ fn replica_format_version() -> u32 {
     REPLICA_FORMAT_VERSION
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct PersistedReplica {
+    #[n(0)]
     #[serde(default = "replica_format_version")]
     pub version: u32,
     /// This phone's monotonic [`HlcClock`] (Class A CRDT state lives once in
     /// `synced.crdt`, avoiding duplicate serialization).
+    #[n(1)]
     pub hlc: HlcClock,
+    #[n(2)]
     pub synced: Synced,
+    #[n(3)]
     pub views: BTreeMap<ViewKey, Built>,
+    #[n(4)]
     #[serde(
         default,
         skip_serializing_if = "crate::client_graph_replica::Replica::is_empty"
@@ -1887,8 +1910,7 @@ mod tests {
                         chunks: b.chunks.clone(),
                         deleted: Vec::new(),
                     };
-                    reply_bytes +=
-                        canonical::encode_wire(&frame).unwrap().len();
+                    reply_bytes += canonical::encode(&frame).unwrap().len();
                     rec.apply_put(&b.entries, &b.chunks, &deleted).unwrap();
                 }
             }
@@ -1945,8 +1967,7 @@ mod tests {
                         chunks: b.chunks.clone(),
                         deleted: Vec::new(),
                     };
-                    let encoded_len =
-                        canonical::encode_wire(&frame).unwrap().len();
+                    let encoded_len = canonical::encode(&frame).unwrap().len();
                     assert!(
                         encoded_len <= tight_budget,
                         "frame {encoded_len} exceeded tight budget {tight_budget}"

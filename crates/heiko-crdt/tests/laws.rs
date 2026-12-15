@@ -49,8 +49,6 @@ use heiko_crdt::{
     WallNanos,
     canonical,
 };
-use serde::{Serialize, de::DeserializeOwned};
-use serde_json::{Value, json};
 
 // ---------------------------------------------------------------------------
 // Generic Formal CRDT Law Verifiers (reusable for every future CRDT type!)
@@ -71,7 +69,7 @@ fn leq<T: Clone + PartialEq + JoinSemilattice>(a: &T, b: &T) -> bool {
 /// CBOR & BLAKE3 hash congruence on arbitrary triple `(a, b, c)`.
 fn assert_join_semilattice_laws<T>(a: &T, b: &T, c: &T)
 where
-    T: Clone + PartialEq + Debug + Serialize + JoinSemilattice,
+    T: Clone + PartialEq + Debug + minicbor::Encode<()> + JoinSemilattice,
 {
     // 1. Idempotence: a ⊔ a == a (for all three elements)
     assert_eq!(join_of(a, a), *a, "idempotence failed on a");
@@ -126,7 +124,12 @@ where
 /// Verifies bounded join-semilattice laws (adds bottom identity `⊥`).
 fn assert_bounded_semilattice_laws<T>(a: &T, b: &T, c: &T)
 where
-    T: Default + Clone + PartialEq + Debug + Serialize + JoinSemilattice,
+    T: Default
+        + Clone
+        + PartialEq
+        + Debug
+        + minicbor::Encode<()>
+        + JoinSemilattice,
 {
     assert_join_semilattice_laws(a, b, c);
     let bot = T::default();
@@ -166,7 +169,7 @@ fn assert_dot_context_well_formed(ctx: &DotContext) {
 /// minimum-delta soundness/bottom laws on any `Causal<S>` CRDT.
 fn assert_causal_delta_laws<S>(a: &Causal<S>, b: &Causal<S>, c: &Causal<S>)
 where
-    S: DotStore + Debug + Serialize,
+    S: DotStore + Debug + minicbor::Encode<()>,
 {
     assert_bounded_semilattice_laws(a, b, c);
 
@@ -235,7 +238,12 @@ where
 /// pre-coalesced into delta-groups ALWAYS yields the identical state & hash.
 fn assert_delta_bag_invariance<T>(deltas: &[T], tc: &TestCase)
 where
-    T: Default + Clone + PartialEq + Debug + Serialize + JoinSemilattice,
+    T: Default
+        + Clone
+        + PartialEq
+        + Debug
+        + minicbor::Encode<()>
+        + JoinSemilattice,
 {
     if deltas.is_empty() {
         return;
@@ -315,7 +323,11 @@ fn maybe_sync<T: Clone + JoinSemilattice>(
     }
 }
 
-fn cbor_roundtrip<T: Serialize + DeserializeOwned>(value: &T) -> T {
+fn cbor_roundtrip<
+    T: minicbor::Encode<()> + for<'b> minicbor::Decode<'b, ()>,
+>(
+    value: &T,
+) -> T {
     let bytes = canonical::encode(value).unwrap();
     canonical::decode(&bytes).unwrap()
 }
@@ -471,7 +483,7 @@ fn gen_aw_set_history(tc: &TestCase) -> ([AwSet<String>; 3], Vec<AwSetDelta>) {
 
 /// Exact shape of Heiko's `UiState`: nested `plugin -> key -> LwwValue`.
 type NestedUiCrdt =
-    Causal<DotMap<String, DotMap<String, DotFun<(Hlc, Value)>>>>;
+    Causal<DotMap<String, DotMap<String, DotFun<(Hlc, usize)>>>>;
 
 fn gen_nested_ui_triple(tc: &TestCase) -> [NestedUiCrdt; 3] {
     let rs = replicas();
@@ -496,7 +508,7 @@ fn gen_nested_ui_triple(tc: &TestCase) -> [NestedUiCrdt; 3] {
                 let stamp = clocks[i]
                     .tick(tc.draw(gs::integers::<u64>().max_value(1_000)));
                 let mut fun = DotFun::default();
-                fun.insert(dot, (stamp, json!({ "s": s })));
+                fun.insert(dot, (stamp, s));
                 states[i]
                     .store
                     .0
@@ -540,25 +552,21 @@ fn canonical_cbor_is_deterministic_and_roundtrips(tc: TestCase) {
     for (k, v) in &pairs {
         normalized.insert(k.clone(), *v);
     }
-    let mut map_a = serde_json::Map::new();
-    let mut map_b = serde_json::Map::new();
+    let mut map_a = BTreeMap::new();
+    let mut map_b = BTreeMap::new();
     for (k, v) in &normalized {
-        map_a.insert(k.clone(), json!(v));
+        map_a.insert(k.clone(), *v);
     }
     for (k, v) in normalized.iter().rev() {
-        map_b.insert(k.clone(), json!(v));
+        map_b.insert(k.clone(), *v);
     }
 
-    let bytes_a = canonical::encode(&Value::Object(map_a)).unwrap();
-    let bytes_b = canonical::encode(&Value::Object(map_b)).unwrap();
+    let bytes_a = canonical::encode(&map_a).unwrap();
+    let bytes_b = canonical::encode(&map_b).unwrap();
     assert_eq!(bytes_a, bytes_b, "canonical CBOR must ignore map key order");
 
-    let decoded: Value = canonical::decode(&bytes_a).unwrap();
+    let decoded: BTreeMap<String, i64> = canonical::decode(&bytes_a).unwrap();
     assert_eq!(canonical::encode(&decoded).unwrap(), bytes_a);
-    assert_eq!(
-        canonical::encode(&(-0.0f64)).unwrap(),
-        canonical::encode(&0.0f64).unwrap()
-    );
 }
 
 /// `HlcClock` is strictly monotonic across arbitrary backwards and forwards
@@ -813,15 +821,17 @@ fn executed_intents_formal_laws_and_exactly_once(tc: TestCase) {
 // Fault Probes: prove broken CRDT implementations FAIL our law verifier!
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-struct LeftBiased(u32);
+#[derive(Debug, Clone, PartialEq, Eq, minicbor::Encode)]
+#[cbor(transparent)]
+struct LeftBiased(#[n(0)] u32);
 
 impl JoinSemilattice for LeftBiased {
     fn join(&mut self, _other: Self) {}
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-struct NonIdempotentSum(u32);
+#[derive(Debug, Clone, PartialEq, Eq, minicbor::Encode)]
+#[cbor(transparent)]
+struct NonIdempotentSum(#[n(0)] u32);
 
 impl JoinSemilattice for NonIdempotentSum {
     fn join(&mut self, other: Self) {
@@ -830,8 +840,9 @@ impl JoinSemilattice for NonIdempotentSum {
 }
 
 /// Commutative & idempotent, yet NON-associative: `(a + b) / 2`.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-struct NonAssociativeAvg(u32);
+#[derive(Debug, Clone, PartialEq, Eq, minicbor::Encode)]
+#[cbor(transparent)]
+struct NonAssociativeAvg(#[n(0)] u32);
 
 impl JoinSemilattice for NonAssociativeAvg {
     fn join(&mut self, other: Self) {
@@ -1295,18 +1306,14 @@ fn cbor_binary_types_encode_as_byte_strings() {
     };
 
     let replica = ReplicaId::from_bytes([7; 16]);
-    let replica_val: ciborium::Value =
-        canonical::decode(&canonical::encode(&replica).unwrap()).unwrap();
-    assert!(
-        matches!(replica_val, ciborium::Value::Bytes(ref b) if b.len() == 16)
-    );
+    let replica_bytes = canonical::encode(&replica).unwrap();
+    let mut d = minicbor::Decoder::new(&replica_bytes);
+    assert_eq!(d.bytes().unwrap(), &[7; 16]);
 
     let prefix = NibblePrefix(vec![1, 2, 15]);
-    let prefix_val: ciborium::Value =
-        canonical::decode(&canonical::encode(&prefix).unwrap()).unwrap();
-    assert!(
-        matches!(prefix_val, ciborium::Value::Bytes(ref b) if b == &[1, 2, 15])
-    );
+    let prefix_bytes = canonical::encode(&prefix).unwrap();
+    let mut d = minicbor::Decoder::new(&prefix_bytes);
+    assert_eq!(d.bytes().unwrap(), &[1, 2, 15]);
 
     let root = RootDigest {
         crdt_state: [1; 32],
@@ -1315,14 +1322,11 @@ fn cbor_binary_types_encode_as_byte_strings() {
         runs: [4; 32],
         views: [5; 32],
     };
-    let root_val: ciborium::Value =
-        canonical::decode(&canonical::encode(&root).unwrap()).unwrap();
-    let ciborium::Value::Map(entries) = root_val else {
-        panic!("expected CBOR map for RootDigest");
-    };
-    assert_eq!(entries.len(), 5);
-    for (_, v) in entries {
-        assert!(matches!(v, ciborium::Value::Bytes(ref b) if b.len() == 32));
+    let root_bytes = canonical::encode(&root).unwrap();
+    let mut d = minicbor::Decoder::new(&root_bytes);
+    assert_eq!(d.array().unwrap(), Some(5));
+    for expected in [[1; 32], [2; 32], [3; 32], [4; 32], [5; 32]] {
+        assert_eq!(d.bytes().unwrap(), &expected);
     }
 
     let leaf = NodeSummary::Leaf {
@@ -1331,20 +1335,18 @@ fn cbor_binary_types_encode_as_byte_strings() {
         value_hash: [8; 32],
         node_hash: [7; 32],
     };
-    let leaf_bytes = canonical::encode_wire(&leaf).unwrap();
+    let leaf_bytes = canonical::encode(&leaf).unwrap();
     assert_eq!(canonical::decode::<NodeSummary>(&leaf_bytes).unwrap(), leaf);
 
     let buf = ByteBuf::new(vec![0xde, 0xad, 0xbe, 0xef]);
-    let buf_val: ciborium::Value =
-        canonical::decode(&canonical::encode_wire(&buf).unwrap()).unwrap();
-    assert!(
-        matches!(buf_val, ciborium::Value::Bytes(ref b) if b == &[0xde, 0xad, 0xbe, 0xef])
-    );
+    let buf_bytes = canonical::encode(&buf).unwrap();
+    let mut d = minicbor::Decoder::new(&buf_bytes);
+    assert_eq!(d.bytes().unwrap(), &[0xde, 0xad, 0xbe, 0xef]);
 
     // Large byte buffers (> ciborium's 4 KiB scratch buffer) must round-trip
     // cleanly via `deserialize_byte_buf`.
     let large = ByteBuf::new((0..=255u8).cycle().take(65_536).collect());
-    let encoded_large = canonical::encode_wire(&large).unwrap();
+    let encoded_large = canonical::encode(&large).unwrap();
     assert_eq!(canonical::decode::<ByteBuf>(&encoded_large).unwrap(), large);
 }
 
@@ -1369,11 +1371,11 @@ fn merkle_rejects_malformed_nibble_prefix_and_branch_without_panicking() {
 
     // Wire-encoded NibblePrefix with nibble 16 or length 65 fails decode.
     let bad_nibble =
-        canonical::encode_wire(&canonical::bytes::ByteBuf::new(vec![0, 16]))
+        canonical::encode(&canonical::bytes::ByteBuf::new(vec![0, 16]))
             .unwrap();
     assert!(canonical::decode::<NibblePrefix>(&bad_nibble).is_err());
     let too_long =
-        canonical::encode_wire(&canonical::bytes::ByteBuf::new(vec![0; 65]))
+        canonical::encode(&canonical::bytes::ByteBuf::new(vec![0; 65]))
             .unwrap();
     assert!(canonical::decode::<NibblePrefix>(&too_long).is_err());
 
@@ -1488,11 +1490,12 @@ fn dot_context_deserialization_canonicalizes_malformed_intervals() {
     let r = replicas()[0];
     let mut raw_map = std::collections::BTreeMap::new();
     raw_map.insert(r, vec![(0, 5), (10, 8), (5, 7), (2, 4), (3, 6)]);
-    #[derive(serde::Serialize)]
+    #[derive(minicbor::Encode)]
     struct Raw {
+        #[n(0)]
         intervals: std::collections::BTreeMap<ReplicaId, Vec<(u64, u64)>>,
     }
-    let bytes = canonical::encode_wire(&Raw { intervals: raw_map }).unwrap();
+    let bytes = canonical::encode(&Raw { intervals: raw_map }).unwrap();
     let ctx: DotContext = canonical::decode(&bytes).unwrap();
     assert_dot_context_well_formed(&ctx);
     assert_eq!(ctx.intervals.get(&r), Some(&vec![(2, 7)]));

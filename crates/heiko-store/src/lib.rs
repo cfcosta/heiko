@@ -178,12 +178,23 @@ pub struct AgentCost {
 
 /// What a query returned, as text.
 #[derive(
-    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 pub struct Table {
+    #[n(0)]
     pub columns: Vec<String>,
+    #[n(1)]
     pub rows: Vec<Vec<String>>,
     /// There were more rows than the limit.
+    #[n(2)]
     pub truncated: bool,
 }
 

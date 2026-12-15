@@ -36,61 +36,108 @@ pub fn spawned(data: &CallData) -> Option<RunId> {
 
 /// One change, as the tools describe it in `details`.
 #[derive(
-    Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 pub struct ChangeInfo {
     /// The full change id, in jj's `k`-`z` letters.
+    #[n(0)]
     pub change_id: String,
     /// The full commit id, in hex.
+    #[n(1)]
     pub commit_id: String,
+    #[n(2)]
     pub description: String,
     /// The change touches no files.
+    #[n(3)]
     pub empty: bool,
+    #[n(4)]
     pub conflict: bool,
+    #[n(5)]
     pub immutable: bool,
     /// The change is this workspace's working copy (`@`).
+    #[n(6)]
     pub working_copy: bool,
     /// More than one visible commit has this change id, so the change id
     /// names none of them: pass a commit id.
+    #[n(7)]
     pub divergent: bool,
     /// The local bookmarks on this commit, such as `main`, sorted.
+    #[n(8)]
     pub bookmarks: Vec<String>,
 }
 
 /// What landing a child did, or would do.
 #[derive(
-    Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 pub struct Landing {
     /// The child's changes as they are on the parent's stack after the
     /// landing, newest first. Empty when the child had nothing the
     /// parent lacks.
+    #[n(0)]
     pub changes: Vec<ChangeInfo>,
     /// Unresolved paths in the parent's new newest commit, whether jj's
     /// native materialization contains markers or not.
+    #[n(1)]
     pub conflicts: Vec<String>,
     /// The parent's newest commit after the landing, in hex.
+    #[n(2)]
     pub head: String,
 }
 
 /// The record a landing leaves in its parent:
 /// enough to draw its card again when the parent comes back from
 /// history.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct LandingRecord {
+    #[n(0)]
     pub from: String,
+    #[n(1)]
     pub title: String,
+    #[n(2)]
     pub landing: Landing,
     /// heiko closed in the middle of the landing, and finished it at its
     /// next start.
+    #[n(3)]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub recovered: bool,
     /// The chat landed what it had and went on (ADR 0034): it did not
     /// close.
+    #[n(4)]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub kept: bool,
     /// The repository it landed in, by id, when that is not the home
     /// of the chat that landed but one it was allowed into (ADR 0075).
+    #[n(5)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
 }
@@ -98,29 +145,60 @@ pub struct LandingRecord {
 pub use heiko_ui_data::diff::ChangeKind;
 
 /// One changed path.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct FileChange {
+    #[n(0)]
     pub path: String,
+    #[n(1)]
     pub kind: ChangeKind,
 }
 
 /// One file's change between two commits ([`Repository::diff`]).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, Serialize, minicbor::Encode, minicbor::Decode,
+)]
 pub struct FileDiff {
+    #[n(0)]
     pub path: String,
+    #[n(1)]
     pub kind: ChangeKind,
+    #[n(2)]
     pub added: usize,
+    #[n(3)]
     pub removed: usize,
     /// The file's unified diff, as `git diff` writes it.
+    #[n(4)]
     pub text: String,
 }
 
 /// One change on a run's stack, or on trunk.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct StackChange {
+    #[n(0)]
     pub commit_id: String,
+    #[n(1)]
     pub change_id: String,
+    #[n(2)]
     pub description: String,
+    #[n(3)]
     pub conflict: bool,
 }
 
@@ -132,147 +210,313 @@ pub fn megamerge_workspace_name(project: &ProjectId) -> String {
 
 /// Resolution readiness of a conflicted path in the Workspace working copy.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
+#[cbor(index_only)]
 #[serde(rename_all = "snake_case")]
 pub enum ConflictResolutionState {
     /// Working copy still has conflict markers or an unresolved tree value.
     #[default]
+    #[n(0)]
     Unresolved,
     /// Working copy has clean resolved bytes on disk ready to fold into `M`.
+    #[n(1)]
     ReadyToApply,
     /// Conflict is markerless (e.g. modify/delete, binary, symlink, or mode)
     /// and requires choosing an explicit resolution side.
+    #[n(2)]
     MarkerlessNeedsChoice,
 }
 
 /// Explicit choice when applying a manual Workspace conflict resolution.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[cbor(index_only)]
 #[serde(rename_all = "snake_case")]
 pub enum ManualConflictChoice {
     /// Fold the resolved bytes currently saved in the Workspace working copy.
+    #[n(0)]
     WorkingCopy,
     /// Keep the present file version (for markerless conflicts).
+    #[n(1)]
     KeepPresent,
     /// Remove the file in the resolved integration tree.
+    #[n(2)]
     Delete,
 }
 
 /// Exact `(m_commit_id, wc_commit_id)` commits pinned at preflight or queue
 /// time so later disk edits never silently join a confirmed route.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct PinnedPatch {
+    #[n(0)]
     pub m_commit_id: String,
+    #[n(1)]
     pub wc_commit_id: String,
 }
 
 /// A new file on disk omitted from a Jujutsu snapshot because it exceeded
 /// `snapshot.max-new-file-size`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct OmittedLargeFile {
+    #[n(0)]
     pub path: String,
+    #[n(1)]
     pub size: u64,
+    #[n(2)]
     pub max_size: u64,
 }
 
 /// One conflicted path in `M` with the active runs whose changes collide on it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct MegamergeConflict {
+    #[n(0)]
     pub path: String,
+    #[n(1)]
     pub colliding_runs: Vec<RunId>,
+    #[n(2)]
     #[serde(default)]
     pub resolution_state: ConflictResolutionState,
 }
 
 /// One changed path in `trunk..M` with the active runs that modified it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct AttributedFileChange {
+    #[n(0)]
     pub change: FileChange,
+    #[n(1)]
     pub touched_by: Vec<RunId>,
 }
 
 /// Snapshot of a repository's megamerge commit `M` and user working range `M..=@`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct MegamergeStatus {
+    #[n(0)]
     pub megamerge_commit_id: String,
+    #[n(1)]
     pub megamerge_change_id: String,
+    #[n(2)]
     pub wc_commit_id: String,
+    #[n(3)]
     pub trunk_commit_id: String,
+    #[n(4)]
     pub included_parents: Vec<(RunId, String)>,
+    #[n(5)]
     pub conflicts: Vec<MegamergeConflict>,
+    #[n(6)]
     pub dirty_changes: Vec<FileChange>,
+    #[n(7)]
     pub user_commits_above_m: usize,
+    #[n(8)]
     pub combined_changes: Vec<AttributedFileChange>,
+    #[n(9)]
     #[serde(default)]
     pub un_rebased_runs: Vec<RunId>,
+    #[n(10)]
     #[serde(default)]
     pub behind_commits: usize,
+    #[n(11)]
     #[serde(default)]
     pub too_large: Vec<OmittedLargeFile>,
     /// Tracked paths living inside directories normally skipped by the
     /// filesystem watcher (`build`, `dist`, `target`, etc.).
+    #[n(12)]
     #[serde(default)]
     pub tracked_ignored_paths: Vec<String>,
 }
 
 /// Non-mutating preflight check for routing `M..=@` onto `target_run`
 /// (used to verify multi-repository atomicity before mutating any repo).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum MoveToRunPreflight {
+    #[n(0)]
     Clean {
+        #[n(0)]
         paths: Vec<String>,
+        #[n(1)]
         status: MegamergeStatus,
     },
+    #[n(1)]
     Empty {
+        #[n(0)]
         status: MegamergeStatus,
     },
+    #[n(2)]
     Conflicted {
+        #[n(0)]
         paths: Vec<String>,
+        #[n(1)]
         blocking_runs: Vec<RunId>,
     },
 }
 
 /// Outcome of routing `M..=@` onto `target_run` by minting a new commit.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum MoveToRunOutcome {
+    #[n(0)]
     Moved {
+        #[n(0)]
         commit_id: String,
+        #[n(1)]
         change_id: String,
+        #[n(2)]
         paths: Vec<String>,
+        #[n(3)]
         status: MegamergeStatus,
     },
+    #[n(1)]
     Empty {
+        #[n(0)]
         status: MegamergeStatus,
     },
+    #[n(2)]
     Conflicted {
+        #[n(0)]
         paths: Vec<String>,
+        #[n(1)]
         blocking_runs: Vec<RunId>,
     },
 }
 
 /// Outcome of extracting `M..=@` into a brand-new `Root` run off `trunk`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum ExtractToRunOutcome {
+    #[n(0)]
     Extracted {
+        #[n(0)]
         commit_id: String,
+        #[n(1)]
         change_id: String,
+        #[n(2)]
         paths: Vec<String>,
+        #[n(3)]
         status: MegamergeStatus,
     },
+    #[n(1)]
     Empty {
+        #[n(0)]
         status: MegamergeStatus,
     },
+    #[n(2)]
     DependsOnRuns {
+        #[n(0)]
         paths: Vec<String>,
+        #[n(1)]
         runs: Vec<RunId>,
     },
 }
 
 /// Outcome of rebasing idle runs onto `trunk` and refreshing `M`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct UpdateFromMainOutcome {
+    #[n(0)]
     pub rebased_runs: Vec<RunId>,
+    #[n(1)]
     pub conflicted_runs: Vec<(RunId, Vec<String>)>,
+    #[n(2)]
     pub status: MegamergeStatus,
 }
 
@@ -387,25 +631,42 @@ pub const WORKSPACE_PLUGIN: &str = "heiko.vcs";
 /// A turn, and the commit that holds the files it left. Stored as the
 /// plugin's record after each turn, and for each change a landing
 /// brought.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Link {
+    #[n(0)]
     pub turn: u32,
+    #[n(1)]
     pub workspace: String,
+    #[n(2)]
     pub commit_id: String,
+    #[n(3)]
     pub change_id: String,
     /// The turn changed files.
+    #[n(4)]
     pub changed: bool,
     /// The child run whose landing put this change on the run's stack
     /// (ADR 0009); none for the run's own turns. A landing stores one
     /// link per change it brought, all with the run's latest turn.
+    #[n(5)]
     pub from: Option<String>,
     /// The commit is a snapshot of `@` at the end of the turn, found by
     /// its commit id: `@` moves on under the same change id (ADR 0014).
     /// Otherwise it is a change, found by its change id.
+    #[n(6)]
     #[serde(default)]
     pub snapshot: bool,
     /// The repository the commit is in, by id, when it is not the run's
     /// home: one the run was allowed into (ADR 0075).
+    #[n(7)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo: Option<String>,
 }
@@ -653,32 +914,60 @@ pub trait RunWorkspace: Send + Sync {
 }
 
 /// Result of listing tracked repository files at a revision.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct RepoFileList {
     /// Resolved change ID of the revision that was read.
+    #[n(0)]
     pub rev: String,
     /// Sorted repository-relative paths matching the requested prefix.
+    #[n(1)]
     pub files: Vec<String>,
     /// Whether more paths existed beyond the requested limit.
+    #[n(2)]
     pub truncated: bool,
 }
 
 /// Result of reading a line slice of a tracked repository file at a revision.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct RepoFileSlice {
     /// Resolved change ID of the revision that was read.
+    #[n(0)]
     pub rev: String,
     /// Repository-relative path that was read.
+    #[n(1)]
     pub path: String,
     /// UTF-8 text of the requested slice.
+    #[n(2)]
     pub content: String,
     /// 1-based inclusive start line returned (0 if the file is empty).
+    #[n(3)]
     pub start_line: usize,
     /// 1-based inclusive end line returned (0 if the file is empty).
+    #[n(4)]
     pub end_line: usize,
     /// Total line count of the file.
+    #[n(5)]
     pub total_lines: usize,
     /// Whether the slice was truncated by the byte cap or line range.
+    #[n(6)]
     pub truncated: bool,
 }
 

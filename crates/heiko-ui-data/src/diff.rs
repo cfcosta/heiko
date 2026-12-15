@@ -3,25 +3,64 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct DiffLine {
+    #[n(0)]
     pub kind: DiffKind,
+    #[n(1)]
     pub text: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[cbor(index_only)]
 pub enum DiffKind {
+    #[n(0)]
     Context,
+    #[n(1)]
     Added,
+    #[n(2)]
     Removed,
 }
 
 /// How a path changed between two trees.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[cbor(index_only)]
 #[serde(rename_all = "lowercase")]
 pub enum ChangeKind {
+    #[n(0)]
     Added,
+    #[n(1)]
     Modified,
+    #[n(2)]
     Removed,
 }
 
@@ -36,23 +75,41 @@ impl ChangeKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct FileDiff {
+    #[n(0)]
     pub path: String,
+    #[n(1)]
     pub kind: ChangeKind,
+    #[n(2)]
     pub hunks: Vec<Hunk>,
+    #[n(3)]
     pub added: usize,
+    #[n(4)]
     pub removed: usize,
     /// Git said the file is binary, so it has no hunks.
+    #[n(5)]
     pub binary: bool,
     /// File mode before the change (e.g. `"100644"`), when present in headers.
+    #[n(6)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub old_mode: Option<String>,
     /// File mode after the change (e.g. `"100755"`), when present in headers.
+    #[n(7)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_mode: Option<String>,
     /// Whether hunk lines or line text were trimmed to stay within wire byte
     /// or line caps.
+    #[n(8)]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub truncated: bool,
 }
@@ -219,20 +276,44 @@ fn parse_git_path_token(input: &str) -> Option<(String, &str)> {
     None
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Hunk {
     /// `@@ -38,7 +38,12 @@`.
+    #[n(0)]
     pub header: String,
+    #[n(1)]
     pub lines: Vec<HunkLine>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct HunkLine {
+    #[n(0)]
     pub kind: DiffKind,
     /// The line's number before the change; none for an added line.
+    #[n(1)]
     pub old: Option<u32>,
     /// The line's number after the change; none for a removed line.
+    #[n(2)]
     pub new: Option<u32>,
+    #[n(3)]
     pub text: String,
 }
 

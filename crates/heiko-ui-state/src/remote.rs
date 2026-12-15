@@ -228,7 +228,7 @@ mod tests {
         );
 
         let mut outbox = phone_outbox(11);
-        outbox.push(heiko_remote::Payload::encode_wire(&"one").unwrap());
+        outbox.push(heiko_remote::Payload::encode(&"one").unwrap());
         writer.save(SaveId(1), outbox.clone());
         started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
         assert!(
@@ -238,9 +238,9 @@ mod tests {
         assert!(Outbox::load_existing(dir.path()).is_none());
 
         // Queue two saves behind the running one, then let all writes run.
-        outbox.push(heiko_remote::Payload::encode_wire(&"two").unwrap());
+        outbox.push(heiko_remote::Payload::encode(&"two").unwrap());
         writer.save(SaveId(2), outbox.clone());
-        outbox.push(heiko_remote::Payload::encode_wire(&"three").unwrap());
+        outbox.push(heiko_remote::Payload::encode(&"three").unwrap());
         writer.save(SaveId(3), outbox.clone());
         gate_tx
             .send(Err(std::io::Error::other("disk full")))
@@ -704,7 +704,7 @@ mod tests {
         let session = From::Session(machine.session_gen());
 
         // Seq 10: valid numbered update.
-        let valid_n = heiko_remote::Payload::encode_wire(
+        let valid_n = heiko_remote::Payload::encode(
             &crate::update::HostUpdate::Snapshot(Box::default()),
         )
         .unwrap();
@@ -761,13 +761,12 @@ mod tests {
 
         // Seq 12: valid numbered update arriving right after must be ignored
         // and must NOT advance the cursor to 12.
-        let valid_n2 = heiko_remote::Payload::encode_wire(
-            &crate::update::HostUpdate::Titled {
+        let valid_n2 =
+            heiko_remote::Payload::encode(&crate::update::HostUpdate::Titled {
                 run: heiko_agent::tool::RunId("r1".into()),
                 title: "after gap".into(),
-            },
-        )
-        .unwrap();
+            })
+            .unwrap();
         let step_n2 = machine.handle(MachineEvent::SessionDown {
             from: session,
             cursor: Some(heiko_remote::FeedCursor { feed, seq: 12 }),
@@ -805,7 +804,7 @@ mod tests {
         let mut machine = connected_machine(1);
         let session = From::Session(machine.session_gen());
 
-        let good_body = heiko_remote::Payload::encode_wire(
+        let good_body = heiko_remote::Payload::encode(
             &crate::update::HostUpdate::Snapshot(Box::default()),
         )
         .unwrap();
@@ -852,7 +851,7 @@ mod tests {
             let seq = (idx as u64) + 1;
             let cursor = heiko_remote::FeedCursor { feed, seq };
             let body = if is_valid {
-                heiko_remote::Payload::encode_wire(
+                heiko_remote::Payload::encode(
                     &crate::update::HostUpdate::Titled {
                         run: heiko_agent::tool::RunId(
                             format!("r-{seq}").into(),
@@ -923,7 +922,7 @@ mod tests {
                 "expected persists_replica=true for {update:?}"
             );
             let seq = (i as u64) + 1;
-            let body = heiko_remote::Payload::encode_wire(&update).unwrap();
+            let body = heiko_remote::Payload::encode(&update).unwrap();
             let step = machine.handle(MachineEvent::SessionDown {
                 from: session,
                 cursor: Some(heiko_remote::FeedCursor { feed, seq }),
@@ -1033,8 +1032,7 @@ mod tests {
             match tc.draw(gs::integers::<u8>().max_value(3)) {
                 0 | 1 => {
                     let body =
-                        heiko_remote::Payload::encode_wire(&(step as u64))
-                            .unwrap();
+                        heiko_remote::Payload::encode(&(step as u64)).unwrap();
                     let up = outbox.push(body);
                     let heiko_remote::Up::Up { id, .. } = &up else {
                         panic!("expected Up::Up");
@@ -1160,11 +1158,9 @@ mod tests {
                         replica,
                         ts,
                     );
-                    let body = heiko_remote::Payload::encode_wire(&(
-                        p as u64,
-                        step as u64,
-                    ))
-                    .unwrap();
+                    let body =
+                        heiko_remote::Payload::encode(&(p as u64, step as u64))
+                            .unwrap();
                     let heiko_remote::Up::Up { id, body } =
                         phones[p].outbox.push(body)
                     else {
@@ -1587,8 +1583,8 @@ mod outbox_view_tests {
     fn requests_for_another_computer_are_dropped_with_an_alert() {
         let mut outbox = Outbox::with_replica(replica(9));
         outbox.bind_host(replica(5));
-        outbox.push(heiko_remote::Payload::encode_wire(&"x").unwrap());
-        outbox.push(heiko_remote::Payload::encode_wire(&"y").unwrap());
+        outbox.push(heiko_remote::Payload::encode(&"x").unwrap());
+        outbox.push(heiko_remote::Payload::encode(&"y").unwrap());
         let (machine, step) = RemoteMachine::boot(
             "phone".into(),
             Some(default_credentials()),

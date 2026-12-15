@@ -41,19 +41,43 @@ const WAIT: Duration = Duration::from_secs(2);
 const QUIET: Duration = Duration::from_millis(30);
 const STATE_FILE: &str = "host_state.cbor";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 struct Edit {
+    #[n(0)]
     id: u64,
+    #[n(1)]
     value: String,
 }
 
 /// Simulated durable host application state persisted atomically beside
 /// `phones.cbor`, tracking both the committed edits and side-effect execution
 /// counts per edit id.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 struct DurableHostState {
+    #[n(0)]
     edits: BTreeMap<u64, String>,
+    #[n(1)]
     applied_dots: BTreeSet<Dot>,
+    #[n(2)]
     side_effects: BTreeMap<u64, usize>,
 }
 

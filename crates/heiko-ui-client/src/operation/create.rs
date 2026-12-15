@@ -16,15 +16,29 @@ use crate::{
     resolve::PublicPin,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
+    #[n(0)]
     pub id: OperationId,
+    #[n(1)]
     pub pin: PublicPin,
+    #[n(2)]
     pub method: String,
     #[serde(deserialize_with = "unique_names")]
+    #[cbor(n(3), with = "crate::cbor_json::map")]
     pub arguments: BTreeMap<String, Value>,
     #[serde(deserialize_with = "unique_names")]
+    #[cbor(n(4), with = "crate::cbor_unique_map")]
     pub submitted: SubmittedFields,
 }
 
@@ -34,6 +48,26 @@ pub struct Frozen {
     request: Request,
     bytes: Vec<u8>,
     hash: [u8; 32],
+}
+
+impl<C> minicbor::Encode<C> for Frozen {
+    fn encode<W: minicbor::encode::Write>(
+        &self,
+        e: &mut minicbor::Encoder<W>,
+        _ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        e.bytes(&self.bytes)?;
+        Ok(())
+    }
+}
+
+impl<'b, C> minicbor::Decode<'b, C> for Frozen {
+    fn decode(
+        d: &mut minicbor::Decoder<'b>,
+        _ctx: &mut C,
+    ) -> Result<Self, minicbor::decode::Error> {
+        Self::decode(d.bytes()?).map_err(minicbor::decode::Error::message)
+    }
 }
 
 impl Frozen {
@@ -159,27 +193,77 @@ impl From<RepositoryRef> for String {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+impl<C> minicbor::Encode<C> for RepositoryRef {
+    fn encode<W: minicbor::encode::Write>(
+        &self,
+        e: &mut minicbor::Encoder<W>,
+        _ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        e.str(&self.0)?;
+        Ok(())
+    }
+}
+
+impl<'b, C> minicbor::Decode<'b, C> for RepositoryRef {
+    fn decode(
+        d: &mut minicbor::Decoder<'b>,
+        _ctx: &mut C,
+    ) -> Result<Self, minicbor::decode::Error> {
+        let value = d.str()?.to_owned();
+        Self::try_from(value).map_err(minicbor::decode::Error::message)
+    }
+}
+
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Outcome {
-    Created { repository: RepositoryRef },
+    #[n(0)]
+    Created {
+        #[n(0)]
+        repository: RepositoryRef,
+    },
+    #[n(1)]
     Rejected,
+    #[n(2)]
     NeedsReview,
 }
 
 /// The exact operation and its terminal native result.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Receipt {
+    #[n(0)]
     pub id: OperationId,
+    #[n(1)]
     pub outcome: Outcome,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 pub enum Status {
+    #[n(0)]
     Unknown,
+    #[n(1)]
     Pending,
-    Finished(Receipt),
+    #[n(2)]
+    Finished(#[n(0)] Receipt),
 }
 
 #[cfg(test)]

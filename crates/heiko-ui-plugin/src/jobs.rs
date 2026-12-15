@@ -32,23 +32,39 @@ pub const REFRESH: Duration = Duration::from_millis(500);
 pub const GRACE: Duration = Duration::from_secs(3);
 
 /// A job going on, as the catalog lists it.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct JobInfo {
+    #[n(0)]
     pub plugin: String,
     /// The plugin's name for it, one job of a name at a time.
+    #[n(1)]
     pub name: String,
     /// What it does, for the person: `Importing notes`.
+    #[n(2)]
     pub label: String,
     /// How far it is, from 0 to 1.
+    #[n(3)]
     pub fraction: f32,
     /// What it is doing now, in one line.
+    #[n(4)]
     pub line: String,
     /// The page that shows its work, when the job names one
     /// ([`JobCx::page`]): clicking the job in the status bar opens it.
     /// `None` opens the plugin's own page, if it has one.
+    #[n(5)]
     #[serde(default)]
     pub page: Option<Link>,
     /// It was cancelled and has until [`GRACE`] to stop.
+    #[n(6)]
     #[serde(default)]
     pub stopping: bool,
 }

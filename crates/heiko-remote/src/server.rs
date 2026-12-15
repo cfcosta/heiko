@@ -726,7 +726,7 @@ where
     .await;
 }
 
-fn try_to_frame(frame: &impl serde::Serialize) -> Option<Bytes> {
+fn try_to_frame(frame: &impl minicbor::Encode<()>) -> Option<Bytes> {
     match wire::encode(frame) {
         Ok(bytes) => Some(Bytes::from(bytes)),
         Err(error) => {
@@ -996,7 +996,7 @@ mod tests {
         // Broadcast more than `CONN_QUEUE` messages; stalled peer must be
         // evicted once its bounded queue fills.
         for i in 0..(CONN_QUEUE + 8) {
-            state.broadcast(Payload::encode_wire(&i).unwrap());
+            state.broadcast(Payload::encode(&i).unwrap());
         }
         assert!(
             !state.core.has_conn(conn_id),
@@ -1042,7 +1042,7 @@ mod tests {
 
         let missed_count = CONN_QUEUE + 64;
         for i in 0..missed_count {
-            state.broadcast(Payload::encode_wire(&i).unwrap());
+            state.broadcast(Payload::encode(&i).unwrap());
         }
 
         let (resume_tx, mut resume_rx) = mpsc::channel(CONN_QUEUE);

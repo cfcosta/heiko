@@ -13,19 +13,37 @@ use serde::{Deserialize, Serialize};
 
 /// The reasoning effort a run asks for.
 #[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum Effort {
     /// The model's default, or what a reasoning plugin picks.
+    #[n(0)]
     Auto,
+    #[n(1)]
     None,
+    #[n(2)]
     Minimal,
+    #[n(3)]
     Low,
     #[default]
+    #[n(4)]
     Medium,
+    #[n(5)]
     High,
+    #[n(6)]
     Xhigh,
+    #[n(7)]
     Max,
 }
 
@@ -95,11 +113,24 @@ where
 }
 
 /// A model, reasoning effort, and generation speed.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ModelChoice {
+    #[n(0)]
     pub model: String,
+    #[n(1)]
     #[serde(default, deserialize_with = "deserialize_effort_compat")]
     pub effort: Effort,
+    #[n(2)]
     #[serde(default, skip_serializing_if = "Speed::is_standard")]
     pub speed: Speed,
 }
@@ -149,18 +180,120 @@ impl Default for ModelChoice {
 /// One model the picker can offer: the provider's (ADR 0045).
 pub use heiko_ui_plugin::provider::ModelOption;
 
+mod cbor_json_btree {
+    use std::collections::BTreeMap;
+
+    use minicbor::{Decoder, Encoder, data::Type};
+    use serde_json::Value;
+
+    pub fn encode<C, W: minicbor::encode::Write>(
+        map: &BTreeMap<String, Value>,
+        e: &mut Encoder<W>,
+        ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        e.map(map.len() as u64)?;
+        for (k, v) in map {
+            e.str(k)?;
+            heiko_ai::cbor_json::encode(v, e, ctx)?;
+        }
+        Ok(())
+    }
+
+    pub fn decode<C>(
+        d: &mut Decoder<'_>,
+        ctx: &mut C,
+    ) -> Result<BTreeMap<String, Value>, minicbor::decode::Error> {
+        let mut out = BTreeMap::new();
+        match d.map()? {
+            Some(n) => {
+                for _ in 0..n {
+                    let k = d.str()?.to_owned();
+                    let v = heiko_ai::cbor_json::decode(d, ctx)?;
+                    out.insert(k, v);
+                }
+            }
+            None => {
+                while d.datatype()? != Type::Break {
+                    let k = d.str()?.to_owned();
+                    let v = heiko_ai::cbor_json::decode(d, ctx)?;
+                    out.insert(k, v);
+                }
+                d.skip()?;
+            }
+        }
+        Ok(out)
+    }
+
+    pub mod nested {
+        use super::*;
+
+        pub fn encode<C, W: minicbor::encode::Write>(
+            map: &BTreeMap<String, BTreeMap<String, Value>>,
+            e: &mut Encoder<W>,
+            ctx: &mut C,
+        ) -> Result<(), minicbor::encode::Error<W::Error>> {
+            e.map(map.len() as u64)?;
+            for (k, v) in map {
+                e.str(k)?;
+                super::encode(v, e, ctx)?;
+            }
+            Ok(())
+        }
+
+        pub fn decode<C>(
+            d: &mut Decoder<'_>,
+            ctx: &mut C,
+        ) -> Result<
+            BTreeMap<String, BTreeMap<String, Value>>,
+            minicbor::decode::Error,
+        > {
+            let mut out = BTreeMap::new();
+            match d.map()? {
+                Some(n) => {
+                    for _ in 0..n {
+                        let k = d.str()?.to_owned();
+                        let v = super::decode(d, ctx)?;
+                        out.insert(k, v);
+                    }
+                }
+                None => {
+                    while d.datatype()? != Type::Break {
+                        let k = d.str()?.to_owned();
+                        let v = super::decode(d, ctx)?;
+                        out.insert(k, v);
+                    }
+                    d.skip()?;
+                }
+            }
+            Ok(out)
+        }
+    }
+}
+
 /// What the user decided about models. Saved by the host.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(default)]
 pub struct ModelSettings {
     /// Each agent's model when a run does not pick one, by agent name.
+    #[n(0)]
     pub defaults: Vec<(String, ModelChoice)>,
     /// Models the picker leaves out.
+    #[n(1)]
     pub hidden: Vec<String>,
     /// Each plugin's settings, as it saves them, by plugin (ADR 0017).
+    #[cbor(n(2), with = "cbor_json_btree")]
     pub plugins: std::collections::BTreeMap<String, serde_json::Value>,
     /// The repositories' own copies, by repository, then plugin: they
     /// win in that repository's runs (ADR 0029).
+    #[cbor(n(3), with = "cbor_json_btree::nested")]
     pub project_plugins: std::collections::BTreeMap<
         String,
         std::collections::BTreeMap<String, serde_json::Value>,
@@ -208,36 +341,75 @@ impl ModelSettings {
 }
 
 /// Status of one registered model provider subscription.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ProviderAccess {
     /// Plugin id of the provider (e.g. `heiko-chatgpt`, `heiko-google`).
+    #[n(0)]
     pub id: String,
     /// Human-readable plan label (e.g. `ChatGPT plan`, `Google AI`).
+    #[n(1)]
     pub label: String,
     /// Whether this provider currently has an active sign-in.
+    #[n(2)]
     pub signed_in: bool,
 }
 
 /// How the host reaches models, for the picker's footer: what fills
 /// `heiko.provider` says (ADR 0045).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct AccessInfo {
     /// What runs use: `ChatGPT plan`, `ChatGPT plan + Google AI`, or `signed out`.
+    #[n(0)]
     pub label: String,
     /// Runs have at least one model provider to run on.
+    #[n(1)]
     pub signed_in: bool,
     /// Per-provider status for multi-subscription setups.
+    #[n(2)]
     #[serde(default)]
     pub providers: Vec<ProviderAccess>,
 }
 
 /// Everything about models the interface shows.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Models {
+    #[n(0)]
     pub options: Vec<ModelOption>,
+    #[n(1)]
     pub settings: ModelSettings,
+    #[n(2)]
     pub access: AccessInfo,
     /// The agents a default can be set for, with what they do.
+    #[n(3)]
     pub agents: Vec<(String, String)>,
 }
 

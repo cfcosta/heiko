@@ -1927,9 +1927,9 @@ fn bounded_workspace_diff_truncates_giant_line_and_stays_under_wire_cap() {
         .expect("giant.json dirty");
     let diff = dirty.diff.as_ref().expect("bounded preview diff");
     assert!(diff.truncated, "giant single line must be marked truncated");
-    let cbor = heiko_crdt::canonical::encode_wire(
-        &HostUpdate::ProjectWorkspace(Box::new(snap.clone())),
-    )
+    let cbor = heiko_crdt::canonical::encode(&HostUpdate::ProjectWorkspace(
+        Box::new(snap.clone()),
+    ))
     .unwrap();
     assert!(
         cbor.len() < 128 * 1024,

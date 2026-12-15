@@ -15,11 +15,15 @@ use crate::class_a::{ClassAState, is_draft_key};
 pub(crate) const NAMESPACE: &str = "heiko-client-field-upgrades";
 const MAX_STRING: usize = 4096;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, minicbor::Encode, minicbor::Decode)]
 pub struct Scope {
+    #[n(0)]
     pub host: String,
+    #[n(1)]
     pub project: String,
+    #[n(2)]
     pub owner: PackageId,
+    #[n(3)]
     pub field: String,
 }
 
@@ -48,10 +52,15 @@ pub struct View {
     pub recovery: Option<Recovery>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Serialize, Deserialize, minicbor::Encode, minicbor::Decode,
+)]
 struct Imported {
+    #[cbor(n(0), with = "minicbor::bytes")]
     version: Hash,
+    #[cbor(n(1), with = "minicbor::bytes")]
     text_hash: Hash,
+    #[n(2)]
     value: TypedValue,
 }
 
@@ -269,7 +278,7 @@ mod tests {
     use std::path::Path;
 
     use heiko_crdt::{
-        canonical::{decode, encode_wire},
+        canonical::{decode, encode},
         dot::ReplicaId,
         store::JoinSemilattice,
     };
@@ -346,7 +355,7 @@ mod tests {
 
     fn persist(path: &Path, state: &PersistedClassA) {
         let temp = path.with_extension("pending");
-        std::fs::write(&temp, encode_wire(state).unwrap()).unwrap();
+        std::fs::write(&temp, encode(state).unwrap()).unwrap();
         std::fs::rename(&temp, path).unwrap();
     }
 
@@ -381,7 +390,7 @@ mod tests {
             })
             .unwrap()
             .unwrap();
-        let bytes = encode_wire(&disk).unwrap();
+        let bytes = encode(&disk).unwrap();
         std::fs::write(
             path.with_extension("pending"),
             &bytes[..bytes.len() / 2],

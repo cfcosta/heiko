@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 lru.workspace = true
+minicbor.workspace = true
 pulldown-cmark.workspace = true
 serde.workspace = true
 tree-sitter-highlight.workspace = true

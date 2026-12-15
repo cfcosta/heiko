@@ -122,18 +122,38 @@ fn strings(names: &[&str]) -> impl Iterator<Item = String> {
 /// takes only the fillers it names. The rest (tools, the store, the
 /// network, secrets and paths read) is a statement, shown the same way
 /// as a Luau plugin's.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Reach {
+    #[n(0)]
     pub seams: Vec<Seam>,
+    #[n(1)]
     pub fills: Vec<String>,
+    #[n(2)]
     pub provides: Vec<String>,
+    #[n(3)]
     pub services: Vec<String>,
+    #[n(4)]
     pub tools: Vec<String>,
+    #[n(5)]
     pub store: StoreReach,
+    #[n(6)]
     pub network: Vec<String>,
+    #[n(7)]
     pub secrets: Vec<String>,
+    #[n(8)]
     pub reads: Vec<String>,
     /// Only the computer may ask its host half ([`Declaration::computer_only`]).
+    #[n(9)]
     #[serde(default)]
     pub computer_only: bool,
 }
@@ -146,13 +166,25 @@ impl Reach {
 
 /// How much of the store a plugin reads.
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
+#[cbor(index_only)]
 pub enum StoreReach {
     /// Its own records only.
     #[default]
+    #[n(0)]
     Own,
     /// Every run's, read-only.
+    #[n(1)]
     Read,
 }
 

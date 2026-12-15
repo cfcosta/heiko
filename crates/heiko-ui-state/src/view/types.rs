@@ -13,45 +13,115 @@ use serde_json::Value;
 
 use super::RunView;
 
+mod cbor_cow_str {
+    use std::borrow::Cow;
+
+    use minicbor::{Decoder, Encoder};
+
+    pub fn encode<C, W: minicbor::encode::Write>(
+        value: &Cow<'_, str>,
+        e: &mut Encoder<W>,
+        _ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        e.str(value)?;
+        Ok(())
+    }
+
+    pub fn decode<C>(
+        d: &mut Decoder<'_>,
+        _ctx: &mut C,
+    ) -> Result<Cow<'static, str>, minicbor::decode::Error> {
+        Ok(Cow::Owned(d.str()?.to_owned()))
+    }
+}
+
 /// How a chat ended for good: what [`RunView::ending`] holds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum Ending {
     /// Its changes landed on `on`, its parent: `changes` of them.
-    Landed { on: RunId, changes: usize },
+    #[n(0)]
+    Landed {
+        #[n(0)]
+        on: RunId,
+        #[n(1)]
+        changes: usize,
+    },
     /// Its pull requests merged (or local bookmarks shipped) cleanly (ADR 0077).
-    Merged { prs: usize },
+    #[n(1)]
+    Merged {
+        #[n(0)]
+        prs: usize,
+    },
     /// It was dropped: its own changes were abandoned.
+    #[n(2)]
     Dropped,
 }
 
 /// Where a run that works in several repositories stands in one of
 /// them, as far as landing goes (ADR 0075): what
 /// [`RunView::landings`] holds, one for each.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct RepoLanding {
+    #[n(0)]
     pub repo: heiko_ui_plugin::RepoId,
     /// The lines its work there adds and removes, as last worked out.
+    #[n(1)]
     #[serde(default)]
     pub added: usize,
+    #[n(2)]
     #[serde(default)]
     pub removed: usize,
     /// What landing it there would do, as last worked out; none when it
     /// has nothing to land there, or nobody looked yet.
+    #[n(3)]
     #[serde(default)]
     pub forecast: Option<crate::attention::Forecast>,
     /// It landed there: how many changes.
+    #[n(4)]
     #[serde(default)]
     pub landed: Option<usize>,
     /// Why its last landing there did not happen.
+    #[n(5)]
     #[serde(default)]
     pub failed: Option<String>,
 }
 
 /// One run event, as the Events tab lists it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct LogLine {
+    #[n(0)]
     pub turn: u32,
+    #[cbor(n(1), with = "cbor_cow_str")]
     pub kind: std::borrow::Cow<'static, str>,
+    #[n(2)]
     pub text: String,
 }
 
@@ -59,16 +129,32 @@ pub struct LogLine {
 pub(super) const LOG_LIMIT: usize = 200;
 
 /// Where a run came from.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum Origin {
     #[default]
+    #[n(0)]
     Root,
     /// Forked from `from` at the checkpoint after `turn`.
+    #[n(1)]
     Fork {
+        #[n(0)]
         from: RunId,
+        #[n(1)]
         turn: u32,
     },
+    #[n(2)]
     SubAgent {
+        #[n(0)]
         parent: RunId,
     },
 }
@@ -83,15 +169,27 @@ impl Origin {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum RunStatus {
     /// Plugins are preparing the run; the session is not open yet.
+    #[n(0)]
     Planning,
+    #[n(1)]
     Running,
-    Finished(StopReason),
+    #[n(2)]
+    Finished(#[n(0)] StopReason),
     /// heiko closed while it ran: it stopped mid-turn, its files as the
     /// cut-off turn left them. Not live; it waits to be resumed. The
     /// sidebar reads it as "Interrupted · heiko closed".
+    #[n(3)]
     Interrupted,
 }
 
@@ -105,10 +203,22 @@ impl RunStatus {
 /// the 256-bit BLAKE3 digest of its raw bytes (ADR 0072), which the host
 /// and phone blob caches keep it under. An interface fetches the bytes
 /// once (`WorkspaceEvent::Picture`) and caches them content-addressed on disk.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Picture {
+    #[n(0)]
     pub key: String,
     /// `image/png`, ...
+    #[n(1)]
     pub mime: String,
 }
 
@@ -157,70 +267,112 @@ pub fn pictures(content: &UserContent) -> Vec<Picture> {
 }
 
 /// One entry of the transcript, in the order it happened.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum Item {
-    User(String),
+    #[n(0)]
+    User(#[n(0)] String),
     /// The images the person sent with the message before it, by
     /// reference: the bytes stay on the host ([`Picture`]).
-    Pictures(Vec<Picture>),
+    #[n(1)]
+    Pictures(#[n(0)] Vec<Picture>),
     /// Assistant text; deltas append to the last one.
-    Text(String),
+    #[n(2)]
+    Text(#[n(0)] String),
     /// What the model reasoned, and how long it took once it ended: the
     /// seconds from asking the model to its first answer. A model that
     /// keeps its reasoning to itself leaves only the time.
+    #[n(3)]
     Thinking {
+        #[n(0)]
         text: String,
+        #[n(1)]
         secs: Option<u64>,
     },
     /// Boxed: a card is the largest item by far.
-    Tool(Box<ToolCard>),
-    Plugin(PluginNote),
+    #[n(4)]
+    Tool(#[n(0)] Box<ToolCard>),
+    #[n(5)]
+    Plugin(#[n(0)] PluginNote),
     /// A plugin's anchor: the plugin draws what goes here, at the
     /// transcript's point (ADR 0017).
+    #[n(6)]
     Anchor {
+        #[n(0)]
         plugin: String,
+        #[n(1)]
         key: String,
         /// Who says what stands here, when the plugin draws for
         /// another: a Luau package's name.
+        #[n(2)]
         #[serde(default)]
         by: Option<String>,
     },
     /// A child run's changes landed on this run (ADR 0009).
-    Landed(LandedCard),
+    #[n(7)]
+    Landed(#[n(0)] LandedCard),
     /// A fork of this run finished and waits to land or be dropped.
+    #[n(8)]
     ForkReady {
+        #[n(0)]
         fork: RunId,
     },
     /// A message heiko sent to start a turn itself: resolving what a
     /// landing left in conflict (ADR 0014).
-    Heiko(String),
+    #[n(9)]
+    Heiko(#[n(0)] String),
     /// A plugin rewrote the context: the tokens before and after, when
     /// the run saw it, and what the plugin named it, to draw it. `idle`:
     /// it compacted the chat while it was idle, before its prompt cache
     /// lapsed.
+    #[n(10)]
     Rewrite {
+        #[n(0)]
         plugin: String,
+        #[n(1)]
         tokens: Option<(u64, u64)>,
+        #[n(2)]
         key: Option<String>,
+        #[n(3)]
         idle: bool,
+        #[n(4)]
         #[serde(default)]
         model_edited: bool,
     },
+    #[n(11)]
     Retry {
+        #[n(0)]
         attempt: u32,
+        #[n(1)]
         delay: Duration,
+        #[n(2)]
         error: String,
     },
     /// A turn ended here: the point a fork can start from.
+    #[n(12)]
     TurnEnd {
+        #[n(0)]
         turn: u32,
     },
     /// The run ended.
+    #[n(13)]
     Stop {
+        #[n(0)]
         stop: StopReason,
+        #[n(1)]
         turns: u32,
+        #[n(2)]
         tokens: u64,
+        #[n(3)]
         cost: f64,
+        #[n(4)]
         plugin_cost: f64,
     },
 }
@@ -244,19 +396,33 @@ pub const HEIKO_MESSAGE_RECORD: &str = "heiko-message";
 pub use heiko_ui_plugin::vcs::LandingRecord;
 
 /// A child run that landed on this run: what it brought.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct LandedCard {
+    #[n(0)]
     pub from: RunId,
     /// The child's title, as the run list called it.
+    #[n(1)]
     pub title: String,
     /// Its changes on this run's stack, newest first.
+    #[n(2)]
     pub changes: Vec<heiko_ui_plugin::vcs::ChangeInfo>,
     /// Paths left with conflict markers for this run's next turn.
+    #[n(3)]
     pub conflicts: Vec<String>,
     /// heiko finished the landing at start, after closing in its middle.
+    #[n(4)]
     #[serde(default)]
     pub recovered: bool,
     /// The chat went on after it landed (ADR 0034).
+    #[n(5)]
     #[serde(default)]
     pub kept: bool,
 }
@@ -274,44 +440,99 @@ impl LandedCard {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+mod cbor_arc {
+    use std::sync::Arc;
+
+    use minicbor::{Decode, Decoder, Encode, Encoder};
+
+    pub fn encode<T: Encode<C>, C, W: minicbor::encode::Write>(
+        value: &Arc<T>,
+        e: &mut Encoder<W>,
+        ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        T::encode(value.as_ref(), e, ctx)
+    }
+
+    pub fn decode<'b, T: Decode<'b, C>, C>(
+        d: &mut Decoder<'b>,
+        ctx: &mut C,
+    ) -> Result<Arc<T>, minicbor::decode::Error> {
+        T::decode(d, ctx).map(Arc::new)
+    }
+}
+
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ToolCard {
+    #[n(0)]
     pub call_id: String,
+    #[n(1)]
     pub tool: String,
     /// The argument worth reading at a glance: a path, a command, a
     /// pattern.
+    #[n(2)]
     pub summary: String,
+    #[n(3)]
     pub state: ToolState,
     /// What the call sent and returned, for the tool's plugin to draw.
     /// Shared: cloning a card, and handing it to plugins, is cheap.
+    #[cbor(n(4), with = "cbor_arc")]
     pub data: std::sync::Arc<CallData>,
     /// What a context rewrite left of the call, when it dropped some.
+    #[n(5)]
     pub dropped: Option<Dropped>,
     /// What a plugin cut from the call's result, when it did.
     /// Boxed: most cards have none, and it is the card's largest part.
+    #[n(6)]
     pub cut: Option<Box<OutputCut>>,
     /// Characters the call's arguments and result take in the context.
+    #[n(7)]
     pub size: usize,
     /// Plugins' anchors on the card, as `(plugin, key)`, in the order
     /// they came: what a plugin draws at the card's points.
+    #[n(8)]
     #[serde(default)]
     pub anchors: Vec<(String, String)>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum ToolState {
+    #[n(0)]
     Running,
+    #[n(1)]
     Done {
+        #[n(0)]
         summary: Option<String>,
     },
-    Failed(String),
+    #[n(2)]
+    Failed(#[n(0)] String),
     /// A plugin refused the call. The reason went back to the model.
+    #[n(3)]
     Blocked {
+        #[n(0)]
         plugin: String,
+        #[n(1)]
         reason: String,
     },
     /// The call ran, but a plugin wants a person to look at it.
+    #[n(4)]
     Flagged {
+        #[n(0)]
         plugin: String,
     },
 }
@@ -381,55 +602,116 @@ impl ToolCard {
 
 /// A plugin speaking in the transcript. Lighter than a tool card, and
 /// always named.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct PluginNote {
+    #[n(0)]
     pub plugin: String,
+    #[n(1)]
     pub text: String,
     /// Cost, latency or confidence, in small print.
+    #[n(2)]
     pub detail: Option<String>,
+    #[n(3)]
     pub tone: Tone,
 }
 
 use heiko_ui_data::{diff::DiffLine, theme::Tone};
 use heiko_ui_plugin::{CallData, Dropped, OutputCut, PlanField, PluginStatus};
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Limits {
+    #[n(0)]
     pub max_turns: Option<u32>,
+    #[n(1)]
     pub max_tokens: Option<u64>,
+    #[n(2)]
     pub timeout: Option<Duration>,
+    #[n(3)]
     pub elapsed: Duration,
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Totals {
+    #[n(0)]
     pub tokens: u64,
+    #[n(1)]
     pub cost: f64,
     /// Charged by plugins; part of `cost`.
+    #[n(2)]
     pub plugin_cost: f64,
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ContextWindow {
+    #[n(0)]
     pub used: u64,
+    #[n(1)]
     pub window: Option<u64>,
     /// The size before the last rewrite, while it is worth showing.
+    #[n(2)]
     pub before: Option<u64>,
 }
 
 /// What fills the context, estimated at four characters a token and
 /// scaled to the model's own count ([`ContextWindow::used`]).
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 pub struct ContextParts {
     /// What the transcript does not account for: the instructions, the
     /// tool definitions, and the reasoning the model carries between
     /// turns.
+    #[n(0)]
     pub fixed: u64,
     /// What the person and the model wrote, tool calls included.
+    #[n(1)]
     pub conversation: u64,
     /// What the tools returned.
+    #[n(2)]
     pub results: u64,
 }
 
@@ -485,13 +767,26 @@ impl ContextParts {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ChildRun {
+    #[n(0)]
     pub id: RunId,
+    #[n(1)]
     pub title: String,
+    #[n(2)]
     pub kind: ChildKind,
+    #[n(3)]
     pub status: RunStatus,
     /// The parent's tool call that started a live sub-agent.
+    #[n(4)]
     #[serde(default)]
     pub call: Option<String>,
 }
@@ -511,17 +806,42 @@ impl ChildRun {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum ChildKind {
+    #[n(0)]
     SubAgent,
+    #[n(1)]
     Fork,
 }
 
 /// How a file changed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum FileKind {
+    #[n(0)]
     Added,
+    #[n(1)]
     Modified,
+    #[n(2)]
     Removed,
 }
 
@@ -537,55 +857,118 @@ impl FileKind {
 }
 
 /// A changed file, with its line counts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct FileStat {
+    #[n(0)]
     pub path: String,
+    #[n(1)]
     pub kind: FileKind,
+    #[n(2)]
     pub added: usize,
+    #[n(3)]
     pub removed: usize,
 }
 
 /// A changed file and its diff.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct FileChange {
+    #[n(0)]
     pub stat: FileStat,
+    #[n(1)]
     pub lines: Vec<DiffLine>,
     /// Each line's number in its own version of the file; none when
     /// whoever sent it did not say.
+    #[n(2)]
     #[serde(default)]
     pub numbers: Vec<u32>,
 }
 
 /// The code of a run and one of its forks, side by side.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct BranchCode {
     /// What the run changed after the fork point.
+    #[n(0)]
     pub main: Vec<FileStat>,
     /// What the fork changed after the fork point.
+    #[n(1)]
     pub fork: Vec<FileStat>,
     /// How the fork's code differs from the run's now, file by file.
+    #[n(2)]
     pub between: Vec<FileChange>,
 }
 
 /// Where the code of a comparison is.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum CodeState {
+    #[n(0)]
     Loading,
-    Ready(BranchCode),
+    #[n(1)]
+    Ready(#[n(0)] BranchCode),
     /// The host cannot say: no checkout, or the diff failed.
-    Unavailable(String),
+    #[n(2)]
+    Unavailable(#[n(0)] String),
 }
 
 /// Anything that changes a [`RunView`]: a run event, or what the host
 /// knows that no event carries yet.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum RunUpdate {
-    Event(RunEvent),
+    #[n(0)]
+    Event(#[n(0)] RunEvent),
     /// The user's message. Run events never carry it.
-    User(String),
-    Plan(Vec<PlanField>),
-    Plugins(Vec<PluginStatus>),
-    Limits(Limits),
+    #[n(1)]
+    User(#[n(0)] String),
+    #[n(2)]
+    Plan(#[n(0)] Vec<PlanField>),
+    #[n(3)]
+    Plugins(#[n(0)] Vec<PluginStatus>),
+    #[n(4)]
+    Limits(#[n(0)] Limits),
 }
 
 impl From<RunEvent> for RunUpdate {
@@ -596,21 +979,39 @@ impl From<RunEvent> for RunUpdate {
 
 /// One entry of a stored run, in order: a message, or a record a
 /// plugin kept.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum Stored {
-    Message(Message),
+    #[n(0)]
+    Message(#[n(0)] Message),
+    #[n(1)]
     Record {
+        #[n(0)]
         plugin: String,
+        #[cbor(n(1), with = "heiko_ai::cbor_json")]
         body: Value,
     },
     /// A context rewrite, in place: the details the plugin gave it, the
     /// context's tokens before and after, when stored, and whether it
     /// compacted an idle chat.
+    #[n(2)]
     Rewrite {
+        #[n(0)]
         plugin: String,
+        #[cbor(n(1), with = "heiko_ai::cbor_json")]
         body: Value,
+        #[n(2)]
         tokens: Option<(u64, u64)>,
+        #[n(3)]
         idle: bool,
+        #[n(4)]
         model_edited: bool,
     },
 }

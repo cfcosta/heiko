@@ -9,36 +9,56 @@ use serde::{Deserialize, Serialize};
 use crate::workspace::WorkspaceEvent;
 
 /// What a phone sends up, inside the wire's frames.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum PhoneUp {
     /// Something the person did on the phone, for the host.
-    Event(WorkspaceEvent),
+    #[n(0)]
+    Event(#[n(0)] WorkspaceEvent),
     /// Interactive BLAKE3 Merkle probe over one Class B domain pinned to an
     /// advertised host generation and root (ADR 0072 §6).
+    #[n(1)]
     MerkleProbe {
+        #[n(0)]
         #[serde(default)]
         generation: u64,
+        #[n(1)]
         domain: Domain,
-        #[serde(default, with = "heiko_crdt::canonical::bytes::hash")]
+        #[cbor(n(2), with = "minicbor::bytes")]
+        #[serde(default)]
         target_root: Hash,
+        #[n(3)]
         prefixes: Vec<NibblePrefix>,
     },
     /// Fetch specific canonical leaf entries identified by Merkle diffing
     /// against an advertised host generation and root.
+    #[n(2)]
     MerkleFetch {
+        #[n(0)]
         #[serde(default)]
         generation: u64,
+        #[n(1)]
         domain: Domain,
-        #[serde(default, with = "heiko_crdt::canonical::bytes::hash")]
+        #[cbor(n(2), with = "minicbor::bytes")]
+        #[serde(default)]
         target_root: Hash,
-        #[serde(with = "heiko_crdt::canonical::bytes::vec_of_vecs")]
+        #[cbor(n(3), with = "heiko_crdt::canonical::cbor::vec_of_vecs")]
         keys: Vec<Vec<u8>>,
     },
     /// Bidirectional Class A CRDT reconciliation triggered by a `RootHeartbeat`
     /// `crdt_state` digest mismatch (idempotent join-semilattice exchange).
-    SyncClassA(Box<crate::class_a::ClassAState>),
+    #[n(3)]
+    SyncClassA(#[n(0)] Box<crate::class_a::ClassAState>),
     /// The phone's name, as the computer lists it.
-    Name(String),
+    #[n(4)]
+    Name(#[n(0)] String),
 }
 
 impl PhoneUp {

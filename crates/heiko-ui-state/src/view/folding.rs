@@ -11,30 +11,55 @@ use super::{CardMark, Dropped, Item, OutputCut, RunView, ToolState};
 /// [`crate::update::HostUpdate::PluginFolded`] so a pluginless phone keeps
 /// identical transcript items, card marks/anchors/cuts/drops, and `AtKey`
 /// indices on live updates without running plugin code locally.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum FoldEffect {
+    #[n(0)]
     Transcript {
+        #[n(0)]
         key: String,
+        #[n(1)]
         #[serde(default)]
         by: Option<String>,
     },
+    #[n(1)]
     Attach {
+        #[n(0)]
         call_id: String,
+        #[n(1)]
         key: String,
     },
+    #[n(2)]
     Mark {
+        #[n(0)]
         call_id: String,
+        #[n(1)]
         mark: CardMark,
     },
+    #[n(3)]
     Dropped {
+        #[n(0)]
         call_id: String,
+        #[n(1)]
         dropped: Dropped,
     },
+    #[n(4)]
     Cut {
+        #[n(0)]
         call_id: String,
+        #[n(1)]
         cut: OutputCut,
     },
+    #[n(5)]
     Rewrite {
+        #[n(0)]
         key: String,
     },
 }

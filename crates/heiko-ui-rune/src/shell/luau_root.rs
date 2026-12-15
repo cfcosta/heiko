@@ -126,12 +126,10 @@ fn frame_has_key(node: &heiko_ui_client::plan::Node, key: &str) -> bool {
 }
 
 fn canonical_digest(value: impl serde::Serialize) -> String {
-    heiko_crdt::canonical::hex_encode(
-        &heiko_crdt::canonical::hash_value(
-            &serde_json::to_value(value).expect("client snapshot value"),
-        )
-        .expect("client snapshot digest"),
-    )
+    let bytes = serde_json::to_vec(&value).expect("client snapshot json");
+    heiko_crdt::canonical::hex_encode(&heiko_crdt::canonical::blake3_hash(
+        &bytes,
+    ))
 }
 
 fn display_capped(text: &str, limit: usize) -> String {

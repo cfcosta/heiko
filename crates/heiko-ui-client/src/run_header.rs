@@ -9,10 +9,20 @@ pub const QUERY: &str = "selected";
 pub const VERSION: std::num::NonZeroU32 = std::num::NonZeroU32::MIN;
 
 macro_rules! statuses {
-    ($($name:ident => $text:literal),+ $(,)?) => {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    ($($idx:literal => $name:ident => $text:literal),+ $(,)?) => {
+        #[derive(
+            Debug,
+            Clone,
+            Copy,
+            PartialEq,
+            Eq,
+            Serialize,
+            Deserialize,
+            minicbor::Encode,
+            minicbor::Decode,
+        )]
         pub enum Status {
-            $(#[serde(rename = $text)] $name),+
+            $(#[n($idx)] #[serde(rename = $text)] $name),+
         }
 
         impl Status {
@@ -54,10 +64,10 @@ macro_rules! statuses {
 }
 
 statuses!(
-    Planning => "planning",
-    Running => "running",
-    Finished => "finished",
-    Interrupted => "interrupted",
+    0 => Planning => "planning",
+    1 => Running => "running",
+    2 => Finished => "finished",
+    3 => Interrupted => "interrupted",
 );
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

@@ -126,6 +126,169 @@ impl From<ApiVersion> for u32 {
     }
 }
 
+impl<C> minicbor::Encode<C> for ApiVersion {
+    fn encode<W: minicbor::encode::Write>(
+        &self,
+        e: &mut minicbor::Encoder<W>,
+        _ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        e.u32(u32::from(*self))?;
+        Ok(())
+    }
+}
+
+impl<'b, C> minicbor::Decode<'b, C> for ApiVersion {
+    fn decode(
+        d: &mut minicbor::Decoder<'b>,
+        _ctx: &mut C,
+    ) -> Result<Self, minicbor::decode::Error> {
+        let value = d.u32()?;
+        Self::try_from(value).map_err(minicbor::decode::Error::message)
+    }
+}
+
+pub(crate) mod cbor_unique_map {
+    use std::collections::BTreeMap;
+
+    use minicbor::{Decode, Decoder, Encode, Encoder};
+
+    pub fn encode<T, C, W>(
+        map: &BTreeMap<String, T>,
+        e: &mut Encoder<W>,
+        ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>>
+    where
+        T: Encode<C>,
+        W: minicbor::encode::Write,
+    {
+        e.map(map.len() as u64)?;
+        for (key, value) in map {
+            e.str(key)?;
+            value.encode(e, ctx)?;
+        }
+        Ok(())
+    }
+
+    pub fn decode<'b, T, C>(
+        d: &mut Decoder<'b>,
+        ctx: &mut C,
+    ) -> Result<BTreeMap<String, T>, minicbor::decode::Error>
+    where
+        T: Decode<'b, C>,
+    {
+        let mut entries = BTreeMap::new();
+        match d.map()? {
+            Some(len) => {
+                for _ in 0..len {
+                    let key = d.str()?.to_owned();
+                    let value = T::decode(d, ctx)?;
+                    if entries.insert(key, value).is_some() {
+                        return Err(minicbor::decode::Error::message(
+                            "duplicate map key",
+                        ));
+                    }
+                }
+            }
+            None => {
+                while d.datatype()? != minicbor::data::Type::Break {
+                    let key = d.str()?.to_owned();
+                    let value = T::decode(d, ctx)?;
+                    if entries.insert(key, value).is_some() {
+                        return Err(minicbor::decode::Error::message(
+                            "duplicate map key",
+                        ));
+                    }
+                }
+                d.skip()?;
+            }
+        }
+        Ok(entries)
+    }
+}
+
+pub(crate) mod cbor_json {
+    use std::collections::BTreeMap;
+
+    use minicbor::{Decoder, Encoder};
+    use serde_json::Value;
+
+    pub fn encode<C, W>(
+        value: &Value,
+        e: &mut Encoder<W>,
+        _ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>>
+    where
+        W: minicbor::encode::Write,
+    {
+        let bytes = serde_json::to_vec(value)
+            .map_err(|err| minicbor::encode::Error::message(err.to_string()))?;
+        e.bytes(&bytes)?;
+        Ok(())
+    }
+
+    pub fn decode<'b, C>(
+        d: &mut Decoder<'b>,
+        _ctx: &mut C,
+    ) -> Result<Value, minicbor::decode::Error> {
+        let bytes = d.bytes()?;
+        serde_json::from_slice(bytes)
+            .map_err(|err| minicbor::decode::Error::message(err.to_string()))
+    }
+
+    pub mod map {
+        use super::*;
+
+        pub fn encode<C, W>(
+            map: &BTreeMap<String, Value>,
+            e: &mut Encoder<W>,
+            ctx: &mut C,
+        ) -> Result<(), minicbor::encode::Error<W::Error>>
+        where
+            W: minicbor::encode::Write,
+        {
+            e.map(map.len() as u64)?;
+            for (key, value) in map {
+                e.str(key)?;
+                super::encode(value, e, ctx)?;
+            }
+            Ok(())
+        }
+
+        pub fn decode<'b, C>(
+            d: &mut Decoder<'b>,
+            ctx: &mut C,
+        ) -> Result<BTreeMap<String, Value>, minicbor::decode::Error> {
+            let mut entries = BTreeMap::new();
+            match d.map()? {
+                Some(len) => {
+                    for _ in 0..len {
+                        let key = d.str()?.to_owned();
+                        let value = super::decode(d, ctx)?;
+                        if entries.insert(key, value).is_some() {
+                            return Err(minicbor::decode::Error::message(
+                                "duplicate map key",
+                            ));
+                        }
+                    }
+                }
+                None => {
+                    while d.datatype()? != minicbor::data::Type::Break {
+                        let key = d.str()?.to_owned();
+                        let value = super::decode(d, ctx)?;
+                        if entries.insert(key, value).is_some() {
+                            return Err(minicbor::decode::Error::message(
+                                "duplicate map key",
+                            ));
+                        }
+                    }
+                    d.skip()?;
+                }
+            }
+            Ok(entries)
+        }
+    }
+}
+
 macro_rules! string_identifier {
     ($name:ident) => {
         #[derive(
@@ -138,9 +301,12 @@ macro_rules! string_identifier {
             Hash,
             Serialize,
             Deserialize,
+            minicbor::Encode,
+            minicbor::Decode,
         )]
         #[serde(transparent)]
-        pub struct $name(String);
+        #[cbor(transparent)]
+        pub struct $name(#[n(0)] String);
 
         impl $name {
             pub fn new(value: impl Into<String>) -> Self {
@@ -160,18 +326,32 @@ string_identifier!(RecordId);
 string_identifier!(Revision);
 
 /// A contribution's name within a package and the API it requires.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct ClientContribution {
+    #[n(0)]
     pub api: ApiVersion,
+    #[n(1)]
     pub package: PackageId,
+    #[n(2)]
     pub contribution: ContributionId,
 }
 
 /// A client action bound to the exact snapshot revision that offered it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 pub struct RevisionBinding<A> {
+    #[n(0)]
     pub action: A,
+    #[n(1)]
     pub revision: String,
 }
 
@@ -185,11 +365,23 @@ impl<A> RevisionBinding<A> {
 }
 
 /// A client action bound to both a run identifier and snapshot revision.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct RunBinding<A> {
+    #[n(0)]
     pub run: String,
+    #[n(1)]
     pub revision: String,
+    #[n(2)]
     pub action: A,
 }
 
@@ -208,10 +400,13 @@ impl<A> RunBinding<A> {
 }
 
 /// A client action bound to a form instance identifier and snapshot revision.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 pub struct InstanceBinding<A> {
+    #[n(0)]
     pub instance: String,
+    #[n(1)]
     pub revision: String,
+    #[n(2)]
     pub action: A,
 }
 
@@ -230,17 +425,30 @@ impl<A> InstanceBinding<A> {
 }
 
 /// The exact reference for a row, including the revision the client saw.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct RecordRef {
+    #[n(0)]
     pub id: RecordId,
+    #[n(1)]
     pub revision: Revision,
 }
 
 /// A malformed client value, with the path of the first invalid field.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 pub struct ContractError {
+    #[n(0)]
     pub path: String,
+    #[n(1)]
     pub message: String,
 }
 

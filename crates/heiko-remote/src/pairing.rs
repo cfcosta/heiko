@@ -301,6 +301,52 @@ impl<'de> serde::Deserialize<'de> for Fingerprint {
     }
 }
 
+impl<C> minicbor::Encode<C> for Address {
+    fn encode<W: minicbor::encode::Write>(
+        &self,
+        e: &mut minicbor::Encoder<W>,
+        _ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        e.str(&self.to_string())?;
+        Ok(())
+    }
+}
+
+impl<'b, C> minicbor::Decode<'b, C> for Address {
+    fn decode(
+        d: &mut minicbor::Decoder<'b>,
+        _ctx: &mut C,
+    ) -> Result<Self, minicbor::decode::Error> {
+        d.str()?
+            .parse()
+            .map_err(|err| minicbor::decode::Error::message(format!("{err}")))
+    }
+}
+
+impl<C> minicbor::Encode<C> for Fingerprint {
+    fn encode<W: minicbor::encode::Write>(
+        &self,
+        e: &mut minicbor::Encoder<W>,
+        _ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        e.bytes(&self.0)?;
+        Ok(())
+    }
+}
+
+impl<'b, C> minicbor::Decode<'b, C> for Fingerprint {
+    fn decode(
+        d: &mut minicbor::Decoder<'b>,
+        _ctx: &mut C,
+    ) -> Result<Self, minicbor::decode::Error> {
+        let bytes = d.bytes()?;
+        let arr: [u8; 32] = bytes.try_into().map_err(|_| {
+            minicbor::decode::Error::message("expected 32-byte Fingerprint")
+        })?;
+        Ok(Self(arr))
+    }
+}
+
 /// Two hex digits as a byte; nothing else, not even a sign, as
 /// `u8::from_str_radix` would take.
 fn hex_byte(pair: &[u8]) -> Option<u8> {

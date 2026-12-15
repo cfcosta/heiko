@@ -10,7 +10,7 @@ use heiko_crdt::{
     dot::{DotContext, ReplicaId},
     sync::PROTOCOL_VERSION,
 };
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 /// The protocol's version. A host refuses a phone that speaks another.
@@ -47,30 +47,60 @@ pub type Payload = ByteBuf;
 /// Pairing `seq` with the run's random `feed` id guarantees a resuming phone
 /// never mistakes a restarted host's sequence numbers for its previous run,
 /// even if the host's wall clock jumped backwards across the restart.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct FeedCursor {
+    #[n(0)]
     pub feed: ReplicaId,
+    #[n(1)]
     pub seq: u64,
 }
 
 /// A phone's first frame.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum Hello {
     /// Trade a one-time pairing secret for a device token.
+    #[n(0)]
     Pair {
+        #[n(0)]
         version: u32,
         /// The phone's stable replica identity, kept across re-pairings.
+        #[n(1)]
         replica: ReplicaId,
+        #[n(2)]
         secret: String,
+        #[n(3)]
         name: String,
     },
     /// Connect with a device token; `last` is the last message the phone
     /// applied, to be sent what it missed.
+    #[n(1)]
     Resume {
+        #[n(0)]
         version: u32,
         /// The phone's stable replica identity.
+        #[n(1)]
         replica: ReplicaId,
+        #[n(2)]
         token: String,
+        #[n(3)]
         last: Option<FeedCursor>,
     },
 }
@@ -86,83 +116,142 @@ impl Hello {
 }
 
 /// The host's answer to a [`Hello`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum Answer {
+    #[n(0)]
     Welcome {
+        #[n(0)]
         version: u32,
         /// The computer's stable replica identity, persisted across restarts
         /// and certificate rotations.
+        #[n(1)]
         host_id: ReplicaId,
         /// The computer's name.
+        #[n(2)]
         host: String,
         /// The phone's device id (rotated on each pairing).
+        #[n(3)]
         device: String,
         /// The device token, only in answer to a pairing.
+        #[n(4)]
         token: Option<String>,
         /// The current host boot's feed id, paired with `seq` to resume.
+        #[n(5)]
         feed: ReplicaId,
         /// Whether the messages the phone missed follow, rather than a
         /// snapshot.
+        #[n(6)]
         resumed: bool,
         /// Intent dots of this phone's replica already executed by the host
         /// (persisted across host restarts and device revocations).
+        #[n(7)]
         executed: DotContext,
     },
+    #[n(1)]
     Refused {
+        #[n(0)]
         reason: Refusal,
     },
 }
 
 /// Why a host turned a phone away.
 #[derive(
-    Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error,
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+    thiserror::Error,
 )]
 pub enum Refusal {
     #[error("heiko on the computer speaks protocol version {speaks}")]
-    Version { speaks: u32 },
+    #[n(0)]
+    Version {
+        #[n(0)]
+        speaks: u32,
+    },
     #[error("the pairing code is wrong, used or expired")]
+    #[n(1)]
     BadSecret,
     #[error("this phone is not paired, or was revoked")]
+    #[n(2)]
     UnknownToken,
 }
 
 /// Host to phone.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum Down {
     /// Everything the phone needs, as of message `seq`.
+    #[n(0)]
     Snapshot {
+        #[n(0)]
         seq: u64,
+        #[n(1)]
         bodies: Vec<Payload>,
     },
+    #[n(1)]
     Message {
+        #[n(0)]
         seq: u64,
+        #[n(1)]
         body: Payload,
     },
     /// The host took request `up` of this phone ([`crate::outbox`]). Not
     /// numbered: it is for this phone alone.
+    #[n(2)]
     Ack {
+        #[n(0)]
         up: u64,
     },
     /// A message for the phones connected now, not numbered and not
     /// kept for one that comes back: an answer to a request, such as an
     /// image's bytes, that a phone asks again when it needs it.
+    #[n(3)]
     Transient {
+        #[n(0)]
         body: Payload,
     },
     /// A private, unnumbered answer on a negotiated client service connection.
+    #[n(4)]
     ClientReply {
+        #[n(0)]
         correlation: u64,
+        #[n(1)]
         body: Payload,
     },
     /// One ordered slice of a large [`Down`] frame (such as a cold snapshot
     /// exceeding [`MAX_CHUNK_PAYLOAD`]) split to stay within
     /// [`MAX_WS_MESSAGE`]. Reassembled transparently by the client before
     /// delivery.
+    #[n(5)]
     Chunk {
+        #[n(0)]
         transfer_id: u64,
+        #[n(1)]
         index: u32,
+        #[n(2)]
         total: u32,
-        #[serde(with = "heiko_crdt::canonical::bytes::vec")]
+        #[cbor(n(3), with = "minicbor::bytes")]
         data: Vec<u8>,
     },
 }
@@ -370,20 +459,37 @@ impl ChunkReassembler {
 /// `phones.cbor`), or an ephemeral read-only RPC (`AskViews`, `DropViews`,
 /// `Picture`, `PluginFetch`, `MerkleProbe`, `MerkleFetch`) that bypasses
 /// `Outbox` and `phones.cbor` `fsync`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum Up {
+    #[n(0)]
     Up {
+        #[n(0)]
         id: u64,
+        #[n(1)]
         body: Payload,
     },
+    #[n(1)]
     Ephemeral {
+        #[n(0)]
         body: Payload,
     },
     /// Traffic for a negotiated client service connection. Service commands
     /// carry a durable delivery number. Reads and legacy page interactions
     /// are scoped to their live connection.
+    #[n(2)]
     Client {
+        #[n(0)]
         id: Option<u64>,
+        #[n(1)]
         body: Payload,
     },
 }
@@ -414,13 +520,17 @@ impl Up {
     }
 }
 
-/// Encodes a wire frame directly into binary CBOR (no intermediate DOM).
-pub fn encode<T: Serialize>(frame: &T) -> Result<Vec<u8>, CanonicalError> {
-    canonical::encode_wire(frame)
+/// Encodes a wire frame directly into binary CBOR.
+pub fn encode<T: minicbor::Encode<()> + ?Sized>(
+    frame: &T,
+) -> Result<Vec<u8>, CanonicalError> {
+    canonical::encode(frame)
 }
 
 /// Decodes a binary CBOR wire frame, rejecting trailing bytes.
-pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, CanonicalError> {
+pub fn decode<T: for<'b> minicbor::Decode<'b, ()>>(
+    bytes: &[u8],
+) -> Result<T, CanonicalError> {
     canonical::decode(bytes)
 }
 
@@ -472,7 +582,7 @@ mod tests {
 
         let down = Down::Message {
             seq: 9,
-            body: Payload::encode_wire(&("a", 1u64)).unwrap(),
+            body: Payload::encode(&("a", 1u64)).unwrap(),
         };
         assert_eq!(down.seq(), Some(9));
         assert_eq!(decode::<Down>(&encode(&down).unwrap()).unwrap(), down);
@@ -480,7 +590,7 @@ mod tests {
 
         let up = Up::Up {
             id: 4,
-            body: Payload::encode_wire("go").unwrap(),
+            body: Payload::encode("go").unwrap(),
         };
         assert_eq!(decode::<Up>(&encode(&up).unwrap()).unwrap(), up);
     }

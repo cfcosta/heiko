@@ -17,14 +17,29 @@ const MAX_SEGMENT_BYTES: usize = 256;
 /// Values resolved from the current authenticated workspace and the provider's
 /// schema. Components request a field by name in this context.
 #[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 pub struct Scope {
+    #[n(0)]
     pub host: String,
+    #[n(1)]
     pub workflow: String,
+    #[n(2)]
     pub project: String,
+    #[n(3)]
     pub entity: RecordId,
+    #[n(4)]
     pub schema: String,
+    #[n(5)]
     pub edit_session: Option<String>,
 }
 

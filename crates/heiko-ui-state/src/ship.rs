@@ -26,32 +26,54 @@ use crate::{
 pub const STEPS: [&str; 4] = ["Review", "Open", "Checks", "Merge"];
 
 /// Where a run's work stands on its way to `main`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum Stage {
     /// The run is going: nothing to ship yet.
+    #[n(0)]
     Working,
     /// Finished, with no pull request written.
+    #[n(1)]
     Review,
     /// The host is writing the pull request.
+    #[n(2)]
     Writing,
     /// A pull request is written and matches the run.
+    #[n(3)]
     Draft,
     /// The run moved on after its draft was written.
+    #[n(4)]
     Outdated,
     /// The host is pushing the branches and opening the pull requests.
+    #[n(5)]
     Opening,
     /// Open on the forge, with something left before it can merge.
+    #[n(6)]
     InReview,
     /// Open, green on the revision it carries, and the run has nothing
     /// newer: it can merge.
+    #[n(7)]
     Ready,
     /// The host is merging the set.
+    #[n(8)]
     Merging,
     /// Every pull request in the set merged.
+    #[n(9)]
     Merged,
     /// Closed on the forge without merging.
+    #[n(10)]
     Closed,
     /// Writing or opening failed.
+    #[n(11)]
     Failed,
 }
 
@@ -91,13 +113,26 @@ impl Stage {
 }
 
 /// A step the person asks the host for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum ShipIntent {
     /// Write (or write again) the pull request from the run.
+    #[n(0)]
     Write,
     /// Push the branches and open the pull request set.
+    #[n(1)]
     Open,
     /// Merge the set on the forge.
+    #[n(2)]
     Merge,
 }
 
@@ -115,21 +150,47 @@ impl ShipIntent {
 }
 
 /// A request sent to the host and not answered yet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum Pending {
+    #[n(0)]
     Writing,
+    #[n(1)]
     Opening,
+    #[n(2)]
     Merging,
 }
 
 /// This device's side of one run's shipping.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ShipFlow {
+    #[n(0)]
     pub pending: Option<Pending>,
     /// Why the last request failed, until the next one.
+    #[n(1)]
     pub error: Option<String>,
     /// The person's edits of the draft's titles and descriptions, by
     /// repository, until it opens (issue #104): opening sends these.
+    #[n(2)]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edits: Vec<PrDraftEdit>,
 }
@@ -146,8 +207,19 @@ fn drafted<'a>(pr: &'a PullRequest, repo: &str) -> Option<(&'a str, &'a str)> {
 }
 
 /// Every run's [`ShipFlow`] that holds something.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ShipFlows {
+    #[n(0)]
     entries: BTreeMap<RunId, ShipFlow>,
 }
 
@@ -348,11 +420,23 @@ impl ShipFlows {
 }
 
 /// What vouches for the work.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum ValidationKind {
     /// The tests the run passed, as its pull request says.
+    #[n(0)]
     Tests,
     /// The forge's checks on the pushed branch.
+    #[n(1)]
     Checks,
 }
 
@@ -366,13 +450,28 @@ impl ValidationKind {
 }
 
 /// Whether validation still speaks for the revision it vouches for.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum Freshness {
     /// It ran on the revision there now.
+    #[n(0)]
     Current,
     /// It ran on another revision: `now` is there instead.
-    Stale { now: String },
+    #[n(1)]
+    Stale {
+        #[n(0)]
+        now: String,
+    },
     /// Either revision is not known yet.
+    #[n(2)]
     Unknown,
 }
 
@@ -389,16 +488,31 @@ impl Freshness {
 }
 
 /// One piece of validation, bound to the revision it ran on.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Validation {
     /// The repository's name in the project.
+    #[n(0)]
     pub repo: String,
+    #[n(1)]
     pub kind: ValidationKind,
+    #[n(2)]
     pub outcome: Checks,
     /// What it said, in words: `14 tests passed, 4 new`.
+    #[n(3)]
     pub summary: Option<String>,
     /// The revision it ran on.
+    #[n(4)]
     pub on: Option<String>,
+    #[n(5)]
     pub freshness: Freshness,
 }
 
@@ -416,18 +530,33 @@ pub fn short(revision: &str) -> &str {
 }
 
 /// Everything the Review & ship screen shows of one run.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ReviewShip {
+    #[n(0)]
     pub stage: Stage,
+    #[n(1)]
     pub validations: Vec<Validation>,
     /// What keeps the stage from its next step, in words.
+    #[n(2)]
     pub blockers: Vec<String>,
     /// What the person can ask for now, the main one first.
+    #[n(3)]
     pub actions: Vec<ShipIntent>,
     /// Why the last request failed.
+    #[n(4)]
     pub error: Option<String>,
     /// The repositories where the run has commits its pull request does
     /// not carry.
+    #[n(5)]
     pub behind: Vec<String>,
 }
 

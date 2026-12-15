@@ -16,7 +16,6 @@ use crate::canonical::{
     DOMAIN_ROOT,
     Hash,
     ZERO_HASH,
-    bytes as cbor_bytes,
     hash_domain,
 };
 
@@ -29,13 +28,13 @@ use crate::canonical::{
 #[derive(
     Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize,
 )]
-pub struct NibblePrefix(#[serde(with = "cbor_bytes::vec")] pub Vec<u8>);
+pub struct NibblePrefix(pub Vec<u8>);
 
 impl<'de> Deserialize<'de> for NibblePrefix {
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Self, D::Error> {
-        let bytes = cbor_bytes::vec::deserialize(deserializer)?;
+        let bytes = Vec::<u8>::deserialize(deserializer)?;
         if bytes.len() > 64 {
             return Err(serde::de::Error::custom(
                 "nibble prefix exceeds 64 nibbles",
@@ -47,6 +46,37 @@ impl<'de> Deserialize<'de> for NibblePrefix {
             ));
         }
         Ok(Self(bytes))
+    }
+}
+
+impl<C> minicbor::Encode<C> for NibblePrefix {
+    fn encode<W: minicbor::encode::Write>(
+        &self,
+        e: &mut minicbor::Encoder<W>,
+        _ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        e.bytes(&self.0)?;
+        Ok(())
+    }
+}
+
+impl<'b, C> minicbor::Decode<'b, C> for NibblePrefix {
+    fn decode(
+        d: &mut minicbor::Decoder<'b>,
+        _ctx: &mut C,
+    ) -> Result<Self, minicbor::decode::Error> {
+        let bytes = d.bytes()?;
+        if bytes.len() > 64 {
+            return Err(minicbor::decode::Error::message(
+                "nibble prefix exceeds 64 nibbles",
+            ));
+        }
+        if bytes.iter().any(|&n| n >= 16) {
+            return Err(minicbor::decode::Error::message(
+                "nibble prefix contains value >= 16",
+            ));
+        }
+        Ok(Self(bytes.to_vec()))
     }
 }
 
@@ -136,24 +166,36 @@ pub fn hash_branch_node(depth: usize, children: &[(u8, Hash)]) -> Hash {
 }
 
 /// Summary of a [`MerkleMap`] node at a queried [`NibblePrefix`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum NodeSummary {
+    #[n(0)]
     Empty,
+    #[n(1)]
     Leaf {
-        #[serde(with = "cbor_bytes::hash")]
+        #[cbor(n(0), with = "minicbor::bytes")]
         path: Hash,
-        #[serde(with = "cbor_bytes::vec")]
+        #[cbor(n(1), with = "minicbor::bytes")]
         key: Vec<u8>,
-        #[serde(with = "cbor_bytes::hash")]
+        #[cbor(n(2), with = "minicbor::bytes")]
         value_hash: Hash,
-        #[serde(with = "cbor_bytes::hash")]
+        #[cbor(n(3), with = "minicbor::bytes")]
         node_hash: Hash,
     },
+    #[n(2)]
     Branch {
-        #[serde(with = "cbor_bytes::hash")]
+        #[cbor(n(0), with = "minicbor::bytes")]
         node_hash: Hash,
         /// Non-empty `(nibble, child_hash)` pairs sorted by nibble `0..16`.
-        #[serde(with = "cbor_bytes::nibble_hashes")]
+        #[cbor(n(1), with = "crate::canonical::cbor::nibble_hashes")]
         children: Vec<(u8, Hash)>,
     },
 }
@@ -600,18 +642,27 @@ impl MerkleMap {
 /// Top-level 5-domain commitment summarizing an entire Heiko replica's state
 /// (ADR 0072).
 #[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 pub struct RootDigest {
-    #[serde(with = "cbor_bytes::hash")]
+    #[cbor(n(0), with = "minicbor::bytes")]
     pub crdt_state: Hash,
-    #[serde(with = "cbor_bytes::hash")]
+    #[cbor(n(1), with = "minicbor::bytes")]
     pub intents_ack: Hash,
-    #[serde(with = "cbor_bytes::hash")]
+    #[cbor(n(2), with = "minicbor::bytes")]
     pub catalog: Hash,
-    #[serde(with = "cbor_bytes::hash")]
+    #[cbor(n(3), with = "minicbor::bytes")]
     pub runs: Hash,
-    #[serde(with = "cbor_bytes::hash")]
+    #[cbor(n(4), with = "minicbor::bytes")]
     pub views: Hash,
 }
 

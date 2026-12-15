@@ -17,6 +17,7 @@ serde = ["serde/rc"]
 async-trait.workspace = true
 futures-util.workspace = true
 jsonschema.workspace = true
+minicbor.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

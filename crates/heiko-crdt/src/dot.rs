@@ -98,6 +98,30 @@ impl<'de> Deserialize<'de> for ReplicaId {
     }
 }
 
+impl<C> minicbor::Encode<C> for ReplicaId {
+    fn encode<W: minicbor::encode::Write>(
+        &self,
+        e: &mut minicbor::Encoder<W>,
+        _ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        e.bytes(&self.0)?;
+        Ok(())
+    }
+}
+
+impl<'b, C> minicbor::Decode<'b, C> for ReplicaId {
+    fn decode(
+        d: &mut minicbor::Decoder<'b>,
+        _ctx: &mut C,
+    ) -> Result<Self, minicbor::decode::Error> {
+        let bytes = d.bytes()?;
+        let arr: [u8; 16] = bytes.try_into().map_err(|_| {
+            minicbor::decode::Error::message("expected 16-byte ReplicaId")
+        })?;
+        Ok(Self(arr))
+    }
+}
+
 impl ReplicaId {
     /// Generates a fresh random RFC 4122 v4 replica id.
     pub fn random() -> Self {
@@ -137,9 +161,13 @@ impl fmt::Display for ReplicaId {
     Hash,
     Serialize,
     Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 pub struct Dot {
+    #[n(0)]
     pub replica: ReplicaId,
+    #[n(1)]
     pub counter: u64,
 }
 
@@ -161,22 +189,26 @@ impl Dot {
 /// - Always canonical: two contexts representing the same set of dots are
 ///   structurally equal (`==`) and produce identical canonical CBOR & BLAKE3
 ///   hashes.
-#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    minicbor::Encode,
+)]
 pub struct DotContext {
+    #[n(0)]
     pub intervals: BTreeMap<ReplicaId, Vec<(u64, u64)>>,
 }
 
-impl<'de> Deserialize<'de> for DotContext {
-    fn deserialize<D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        struct Raw {
-            intervals: BTreeMap<ReplicaId, Vec<(u64, u64)>>,
-        }
-        let raw = Raw::deserialize(deserializer)?;
+impl DotContext {
+    fn from_raw_intervals(raw: BTreeMap<ReplicaId, Vec<(u64, u64)>>) -> Self {
         let mut intervals = BTreeMap::new();
-        for (replica, ranges) in raw.intervals {
+        for (replica, ranges) in raw {
             let mut canonical = Vec::new();
             for (start, end) in ranges {
                 if start == 0 || start > end {
@@ -188,7 +220,35 @@ impl<'de> Deserialize<'de> for DotContext {
                 intervals.insert(replica, canonical);
             }
         }
-        Ok(Self { intervals })
+        Self { intervals }
+    }
+}
+
+impl<'de> Deserialize<'de> for DotContext {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Raw {
+            intervals: BTreeMap<ReplicaId, Vec<(u64, u64)>>,
+        }
+        let raw = Raw::deserialize(deserializer)?;
+        Ok(Self::from_raw_intervals(raw.intervals))
+    }
+}
+
+impl<'b, C> minicbor::Decode<'b, C> for DotContext {
+    fn decode(
+        d: &mut minicbor::Decoder<'b>,
+        ctx: &mut C,
+    ) -> Result<Self, minicbor::decode::Error> {
+        #[derive(minicbor::Decode)]
+        struct Raw {
+            #[n(0)]
+            intervals: BTreeMap<ReplicaId, Vec<(u64, u64)>>,
+        }
+        let raw = Raw::decode(d, ctx)?;
+        Ok(Self::from_raw_intervals(raw.intervals))
     }
 }
 
@@ -481,9 +541,12 @@ fn subtract_intervals(a: &[(u64, u64)], b: &[(u64, u64)]) -> Vec<(u64, u64)> {
     Hash,
     Serialize,
     Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 #[serde(transparent)]
-pub struct WallNanos(u64);
+#[cbor(transparent)]
+pub struct WallNanos(#[n(0)] u64);
 
 impl WallNanos {
     pub const ZERO: Self = Self(0);
@@ -532,10 +595,15 @@ impl WallNanos {
     Hash,
     Serialize,
     Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
 pub struct Hlc {
+    #[n(0)]
     pub millis: u64,
+    #[n(1)]
     pub logical: u32,
+    #[n(2)]
     pub replica: ReplicaId,
 }
 
@@ -573,8 +641,19 @@ impl Hlc {
 /// and `receive` produces a `(physical, logical)` pair strictly greater than
 /// both its previous stamp and any remote stamp received (within the
 /// representable range, saturating monotonically at `(u64::MAX, u32::MAX)`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct HlcClock {
+    #[n(0)]
     last: Hlc,
 }
 

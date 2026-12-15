@@ -96,18 +96,33 @@ fn credentials_format_version() -> u32 {
 
 /// What a phone keeps to connect again (revocable authentication state,
 /// persisted separately from the phone's stable [`ReplicaId`] and outbox).
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Credentials {
     #[serde(default = "credentials_format_version")]
+    #[n(0)]
     pub version: u32,
     /// The computer's stable replica identity.
+    #[n(1)]
     pub host_id: ReplicaId,
     /// The computer's name.
+    #[n(2)]
     pub host: String,
+    #[n(3)]
     pub address: Address,
+    #[n(4)]
     pub fingerprint: Fingerprint,
     /// This phone's device id (rotated on each pairing).
+    #[n(5)]
     pub device: String,
+    #[n(6)]
     pub token: String,
 }
 

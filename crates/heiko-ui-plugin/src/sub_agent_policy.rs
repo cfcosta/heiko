@@ -25,38 +25,61 @@ pub const DEFAULT_REPORT_END: &str = "This message is from heiko, not the \
     spawn any remaining independent work.";
 
 /// Declarative sub-agent orchestration policy filled by `heiko.sub-agent-policy`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(default)]
 pub struct SubAgentConfig {
     /// Maximum sub-agents one caller may run concurrently (`>= 1`).
+    #[n(0)]
     pub max_running: usize,
     /// Refusal message returned when a chat or sub-agent calls `spawn`.
+    #[n(1)]
     pub only_main_spawns: String,
     /// Closing instruction appended to sub-agent landing reports on main.
+    #[n(2)]
     pub report_end: String,
     /// `spawn` tool description template (`{commit_first}`, `{max_running}`).
+    #[n(3)]
     pub spawn_description_template: String,
     /// `spawn.title` parameter description.
+    #[n(4)]
     pub title_description: String,
     /// `spawn.task` parameter description.
+    #[n(5)]
     pub task_description: String,
     /// `spawn.fresh` parameter description.
+    #[n(6)]
     pub fresh_description: String,
     /// `spawn.land` parameter description template (`{kept}`).
+    #[n(7)]
     pub land_description_template: String,
     /// `spawn.model` parameter description.
+    #[n(8)]
     pub model_description: String,
     /// `spawn.effort` parameter description.
+    #[n(9)]
     pub effort_description: String,
     /// Header added before quoted unread messages in a sub-agent report.
+    #[n(10)]
     pub unread_note_header: String,
     /// Header for unread messages forwarded directly to main (`{title}`, `{run}`).
+    #[n(11)]
     pub forwarded_header_template: String,
     /// Report section template for a finished/kept sub-agent
     /// (`{title}`, `{run}`, `{meter}`, `{answer}`, `{note}`, `{unread}`).
+    #[n(12)]
     pub finished_template: String,
     /// Report section template for a failed/retained sub-agent
     /// (`{title}`, `{run}`, `{failed}`, `{meter}`, `{unread}`).
+    #[n(13)]
     pub failed_template: String,
 }
 

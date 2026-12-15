@@ -110,15 +110,59 @@ impl SetupStep {
     }
 }
 
+pub(crate) mod cbor_opt_uuid {
+    use minicbor::{Decoder, Encoder, data::Type};
+
+    pub fn encode<C, W: minicbor::encode::Write>(
+        value: &Option<uuid::Uuid>,
+        e: &mut Encoder<W>,
+        ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        match value {
+            Some(id) => heiko_crdt::canonical::cbor::uuid::encode(id, e, ctx),
+            None => {
+                e.null()?;
+                Ok(())
+            }
+        }
+    }
+
+    pub fn decode<C>(
+        d: &mut Decoder<'_>,
+        ctx: &mut C,
+    ) -> Result<Option<uuid::Uuid>, minicbor::decode::Error> {
+        if d.datatype()? == Type::Null {
+            d.null()?;
+            Ok(None)
+        } else {
+            heiko_crdt::canonical::cbor::uuid::decode(d, ctx).map(Some)
+        }
+    }
+}
+
 /// A repository on the forge the user can pick.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct RepoChoice {
     /// Its full name on the forge: `owner/name`.
+    #[n(0)]
     pub name: String,
+    #[n(1)]
     pub description: String,
+    #[n(2)]
     pub branch: String,
+    #[n(3)]
     pub selected: bool,
     /// False when a selected repository no longer appears in the current list.
+    #[n(4)]
     #[serde(
         default = "repository_available",
         skip_serializing_if = "is_available"
@@ -126,12 +170,15 @@ pub struct RepoChoice {
     pub available: bool,
     /// When it was last pushed to, as the forge writes it
     /// (`2026-10-04T21:13:07Z`): the list shows the newest first.
+    #[n(5)]
     #[serde(default)]
     pub pushed_at: String,
     /// The URL heiko clones it from, as the forge gives it.
+    #[n(6)]
     #[serde(default)]
     pub remote: Option<String>,
     /// Stable identity sent when the clone URL is withheld from a phone.
+    #[n(7)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_fingerprint: Option<String>,
 }
@@ -148,11 +195,10 @@ impl RepoChoice {
 
     pub(crate) fn conceal_remote(&mut self) {
         if let Some(remote) = self.remote.take() {
-            self.remote_fingerprint = heiko_crdt::canonical::hash_value(
-                &serde_json::Value::String(remote),
-            )
-            .ok()
-            .map(|digest| heiko_crdt::canonical::hex_encode(&digest));
+            self.remote_fingerprint =
+                heiko_crdt::canonical::hash_value(&remote)
+                    .ok()
+                    .map(|digest| heiko_crdt::canonical::hex_encode(&digest));
         }
     }
 }
@@ -168,45 +214,96 @@ fn is_available(value: &bool) -> bool {
 /// How many repositories the picker shows before "Show more".
 pub const SHOWN_REPOS: usize = 20;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum CloneState {
     /// How far the clone is, from 0 to 1, and what it is doing.
+    #[n(0)]
     Cloning {
+        #[n(0)]
         share: f32,
+        #[n(1)]
         detail: String,
     },
+    #[n(1)]
     Ready,
-    Failed(String),
+    #[n(2)]
+    Failed(#[n(0)] String),
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct RepoClone {
+    #[n(0)]
     pub name: String,
+    #[n(1)]
     pub state: CloneState,
     /// heiko's id for the repository, once its clone is listed.
+    #[n(2)]
     #[serde(default)]
     pub id: Option<heiko_ui_plugin::RepoId>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum ReposState {
     #[default]
+    #[n(0)]
     Idle,
+    #[n(1)]
     Loading,
+    #[n(2)]
     Ready,
-    Failed(String),
+    #[n(3)]
+    Failed(#[n(0)] String),
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Setup {
+    #[n(0)]
     pub repos: Vec<RepoChoice>,
     /// Whether the forge's repository list is loading, loaded, or failed.
+    #[n(1)]
     #[serde(default)]
     pub repos_state: ReposState,
+    #[n(2)]
     pub clones: Vec<RepoClone>,
     /// Where clones go, as the user reads it: `~/.local/share/heiko/repos/`.
+    #[n(3)]
     pub storage: String,
     /// Where tokens are kept, as the user reads it.
+    #[n(4)]
     pub config: String,
 }
 
@@ -235,25 +332,44 @@ impl Default for Setup {
 }
 
 /// What the host learned while the user set up.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum SetupUpdate {
     /// The host started fetching the forge's repositories.
+    #[n(0)]
     ReposLoading,
     /// The repositories on the forge the user can pick from.
-    Repos(Vec<RepoChoice>),
+    #[n(1)]
+    Repos(#[n(0)] Vec<RepoChoice>),
     /// Fetching the forge's repositories failed.
-    ReposFailed(String),
-    Clone(RepoClone),
+    #[n(2)]
+    ReposFailed(#[n(0)] String),
+    #[n(3)]
+    Clone(#[n(0)] RepoClone),
     /// A clone requested for a project that already exists.
+    #[n(4)]
     CloneForProject {
+        #[n(0)]
         project: heiko_ui_plugin::ProjectId,
+        #[n(1)]
         clone: RepoClone,
+        #[cbor(n(2), with = "cbor_opt_uuid")]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         request: Option<uuid::Uuid>,
     },
     /// Result of adding a folder on the host computer.
+    #[n(5)]
     LocalRepoAdded {
+        #[n(0)]
         request: String,
+        #[n(1)]
         result: Result<String, String>,
     },
 }

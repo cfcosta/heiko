@@ -10,12 +10,23 @@ use serde_json::{Map, Value};
 /// Milliseconds since the Unix epoch.
 pub type Timestamp = u64;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(tag = "role", rename_all = "camelCase")]
 pub enum Message {
-    User(UserMessage),
-    Assistant(AssistantMessage),
-    ToolResult(ToolResultMessage),
+    #[n(0)]
+    User(#[n(0)] UserMessage),
+    #[n(1)]
+    Assistant(#[n(0)] AssistantMessage),
+    #[n(2)]
+    ToolResult(#[n(0)] ToolResultMessage),
 }
 
 impl Message {
@@ -29,18 +40,38 @@ impl Message {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct UserMessage {
+    #[n(0)]
     pub content: UserContent,
+    #[n(1)]
     pub timestamp: Timestamp,
 }
 
 /// A user message's content: a plain string or a list of blocks.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(untagged)]
 pub enum UserContent {
-    Text(String),
-    Blocks(Vec<InputBlock>),
+    #[n(0)]
+    Text(#[n(0)] String),
+    #[n(1)]
+    Blocks(#[n(0)] Vec<InputBlock>),
 }
 
 impl UserContent {
@@ -54,11 +85,21 @@ impl UserContent {
 }
 
 /// A block a user message or a tool result can hold.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum InputBlock {
-    Text(TextContent),
-    Image(ImageContent),
+    #[n(0)]
+    Text(#[n(0)] TextContent),
+    #[n(1)]
+    Image(#[n(0)] ImageContent),
 }
 
 impl InputBlock {
@@ -89,67 +130,136 @@ pub fn text_of(blocks: &[InputBlock]) -> String {
 }
 
 /// A block an assistant message can hold.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum AssistantBlock {
-    Text(TextContent),
-    Thinking(ThinkingContent),
-    ToolCall(ToolCall),
+    #[n(0)]
+    Text(#[n(0)] TextContent),
+    #[n(1)]
+    Thinking(#[n(0)] ThinkingContent),
+    #[n(2)]
+    ToolCall(#[n(0)] ToolCall),
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "camelCase")]
 pub struct TextContent {
+    #[n(0)]
     pub text: String,
     /// Responses message metadata, replayed on full resends.
+    #[n(1)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_signature: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "camelCase")]
 pub struct ThinkingContent {
+    #[n(0)]
     pub thinking: String,
     /// The serialized reasoning item, including `encrypted_content`.
+    #[n(1)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking_signature: Option<String>,
+    #[n(2)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redacted: Option<bool>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageContent {
     /// Base64-encoded image bytes.
+    #[n(0)]
     pub data: String,
+    #[n(1)]
     pub mime_type: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ToolCall {
     /// `call_id|item_id`, as pi writes it for the Responses API.
+    #[n(0)]
     pub id: String,
+    #[n(1)]
     pub name: String,
+    #[cbor(n(2), with = "crate::cbor_json::map")]
     pub arguments: Map<String, Value>,
     /// Present when the provider's final arguments payload was missing,
     /// truncated, malformed JSON, or not a JSON object. Preserved through
     /// tool dispatch so invalid calls fail with a specific diagnostic instead
     /// of invoking tools with a synthetic `{}` fallback.
+    #[n(3)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arguments_error: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "camelCase")]
 pub struct AssistantMessage {
+    #[n(0)]
     pub content: Vec<AssistantBlock>,
+    #[n(1)]
     pub model: String,
+    #[n(2)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_id: Option<String>,
+    #[n(3)]
     pub usage: Usage,
+    #[n(4)]
     pub stop_reason: StopReason,
+    #[n(5)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error_message: Option<String>,
+    #[n(6)]
     pub timestamp: Timestamp,
 }
 
@@ -175,14 +285,26 @@ impl AssistantMessage {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolResultMessage {
+    #[n(0)]
     pub tool_call_id: String,
+    #[n(1)]
     pub tool_name: String,
+    #[n(2)]
     pub content: Vec<InputBlock>,
     /// Tool-specific details. `Some(Value::Null)` is an explicit `null`,
     /// which pi keeps apart from an absent field.
+    #[cbor(n(3), with = "crate::cbor_json::option")]
     #[serde(
         default,
         deserialize_with = "present",
@@ -191,33 +313,69 @@ pub struct ToolResultMessage {
     pub details: Option<Value>,
     /// Optional 1-line resource meter appended when serializing to the model,
     /// kept separate from `content` so UI cards display pure tool output.
+    #[n(4)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meter: Option<String>,
+    #[n(5)]
     pub is_error: bool,
+    #[n(6)]
     pub timestamp: Timestamp,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[cbor(index_only)]
 #[serde(rename_all = "camelCase")]
 pub enum StopReason {
+    #[n(0)]
     Stop,
+    #[n(1)]
     Length,
+    #[n(2)]
     ToolUse,
+    #[n(3)]
     Error,
+    #[n(4)]
     Aborted,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "camelCase")]
 pub struct Usage {
+    #[n(0)]
     pub input: u64,
+    #[n(1)]
     pub output: u64,
+    #[n(2)]
     pub cache_read: u64,
+    #[n(3)]
     pub cache_write: u64,
     /// Reasoning tokens, a subset of `output`, when the server reports them.
+    #[n(4)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<u64>,
+    #[n(5)]
     pub total_tokens: u64,
+    #[n(6)]
     pub cost: UsageCost,
 }
 
@@ -239,13 +397,27 @@ impl std::ops::AddAssign<&Usage> for Usage {
 }
 
 /// Cost in US dollars, split the way pi splits it.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageCost {
+    #[n(0)]
     pub input: f64,
+    #[n(1)]
     pub output: f64,
+    #[n(2)]
     pub cache_read: f64,
+    #[n(3)]
     pub cache_write: f64,
+    #[n(4)]
     pub total: f64,
 }
 

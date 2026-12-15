@@ -23,6 +23,7 @@ pub use merkle::{
     SummaryVerifyError,
     ValueHashMismatch,
 };
+pub use minicbor;
 pub use store::{Causal, DotFun, DotMap, DotSet, DotStore, JoinSemilattice};
 pub use sync::{
     DEFAULT_MERKLE_PUT_BUDGET,

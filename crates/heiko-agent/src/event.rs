@@ -19,24 +19,150 @@ use crate::{
     tool::{RunId, ToolOutput},
 };
 
+/// `minicbor` codecs for `Arc<T>`, `Arc<str>`, and `Option<Arc<str>>`.
+pub mod cbor_arc {
+    use std::sync::Arc;
+
+    use minicbor::{Decode, Decoder, Encode, Encoder};
+
+    pub fn encode<T, C, W: minicbor::encode::Write>(
+        v: &Arc<T>,
+        e: &mut Encoder<W>,
+        ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>>
+    where
+        T: Encode<C>,
+    {
+        (**v).encode(e, ctx)
+    }
+
+    pub fn decode<'b, T, C>(
+        d: &mut Decoder<'b>,
+        ctx: &mut C,
+    ) -> Result<Arc<T>, minicbor::decode::Error>
+    where
+        T: Decode<'b, C>,
+    {
+        T::decode(d, ctx).map(Arc::new)
+    }
+
+    pub mod str {
+        use std::sync::Arc;
+
+        use minicbor::{Decoder, Encoder};
+
+        pub fn encode<C, W: minicbor::encode::Write>(
+            v: &Arc<str>,
+            e: &mut Encoder<W>,
+            _ctx: &mut C,
+        ) -> Result<(), minicbor::encode::Error<W::Error>> {
+            e.str(v)?;
+            Ok(())
+        }
+
+        pub fn decode<C>(
+            d: &mut Decoder<'_>,
+            _ctx: &mut C,
+        ) -> Result<Arc<str>, minicbor::decode::Error> {
+            Ok(Arc::from(d.str()?))
+        }
+    }
+
+    pub mod opt_str {
+        use std::sync::Arc;
+
+        use minicbor::{Decoder, Encoder, data::Type};
+
+        pub fn encode<C, W: minicbor::encode::Write>(
+            v: &Option<Arc<str>>,
+            e: &mut Encoder<W>,
+            _ctx: &mut C,
+        ) -> Result<(), minicbor::encode::Error<W::Error>> {
+            match v {
+                Some(s) => e.str(s)?,
+                None => e.null()?,
+            };
+            Ok(())
+        }
+
+        pub fn decode<C>(
+            d: &mut Decoder<'_>,
+            _ctx: &mut C,
+        ) -> Result<Option<Arc<str>>, minicbor::decode::Error> {
+            if d.datatype()? == Type::Null {
+                d.null()?;
+                Ok(None)
+            } else {
+                Ok(Some(Arc::from(d.str()?)))
+            }
+        }
+    }
+}
+
+/// `minicbor` codec for `std::time::Duration`, encoded as a 2-element CBOR
+/// array `[secs: u64, nanos: u32]`.
+pub mod cbor_duration {
+    use std::time::Duration;
+
+    use minicbor::{Decoder, Encoder};
+
+    pub fn encode<C, W: minicbor::encode::Write>(
+        v: &Duration,
+        e: &mut Encoder<W>,
+        _ctx: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        e.array(2)?.u64(v.as_secs())?.u32(v.subsec_nanos())?;
+        Ok(())
+    }
+
+    pub fn decode<C>(
+        d: &mut Decoder<'_>,
+        _ctx: &mut C,
+    ) -> Result<Duration, minicbor::decode::Error> {
+        if d.array()? != Some(2) {
+            return Err(minicbor::decode::Error::message(
+                "expected 2-element duration array",
+            ));
+        }
+        let secs = d.u64()?;
+        let nanos = d.u32()?;
+        if nanos >= 1_000_000_000 {
+            return Err(minicbor::decode::Error::message(
+                "duration subsec_nanos out of range",
+            ));
+        }
+        Ok(Duration::new(secs, nanos))
+    }
+}
+
 /// Why a run ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum StopReason {
     /// The model finished.
+    #[n(0)]
     Stop,
     /// A limit was reached.
-    Limit(LimitKind),
+    #[n(1)]
+    Limit(#[n(0)] LimitKind),
+    #[n(2)]
     Cancelled,
     /// The model's last response failed, or the loop could not continue.
-    Error(String),
+    #[n(3)]
+    Error(#[n(0)] String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, minicbor::Encode, minicbor::Decode,
+)]
+#[cbor(index_only)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum LimitKind {
+    #[n(0)]
     Turns,
+    #[n(1)]
     Tokens,
+    #[n(2)]
     Time,
 }
 
@@ -68,87 +194,143 @@ impl StopReason {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, minicbor::Encode, minicbor::Decode)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum RunEvent {
+    #[n(0)]
     RunStart {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         parent: Option<RunId>,
+        #[cbor(n(2), with = "cbor_arc::str")]
         agent: Arc<str>,
         /// The parent's tool call that started the run: a sub-agent's.
+        #[cbor(n(3), with = "cbor_arc::opt_str")]
         call: Option<Arc<str>>,
     },
+    #[n(1)]
     TurnStart {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         turn: u32,
     },
+    #[n(2)]
     TextDelta {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         parent: Option<RunId>,
+        #[n(2)]
         delta: String,
     },
+    #[n(3)]
     ThinkingDelta {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         delta: String,
     },
+    #[n(4)]
     ToolCallDelta {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         call_id: String,
+        #[n(2)]
         json_fragment: String,
     },
     /// A tool call starts. A nested call (`ToolCtx::call`) has the id
     /// of the call that made it as `parent`, and an id of its own of
     /// the form `<parent>/<n>`.
+    #[n(5)]
     ToolStart {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         call_id: String,
+        #[cbor(n(2), with = "cbor_arc::str")]
         tool: Arc<str>,
+        #[cbor(n(3), with = "heiko_ai::cbor_json")]
         args: Value,
+        #[n(4)]
         parent: Option<String>,
     },
+    #[n(6)]
     ToolUpdate {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         call_id: String,
+        #[cbor(n(2), with = "cbor_arc")]
         partial: Arc<ToolOutput>,
+        #[n(3)]
         parent: Option<String>,
     },
+    #[n(7)]
     ToolEnd {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         call_id: String,
+        #[cbor(n(2), with = "cbor_arc")]
         output: Arc<ToolOutput>,
+        #[n(3)]
         is_error: bool,
+        #[n(4)]
         parent: Option<String>,
     },
+    #[n(8)]
     TurnEnd {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         turn: u32,
+        #[n(2)]
         usage: Usage,
     },
     /// A plugin rewrote the context; the next request goes in full.
+    #[n(9)]
     ContextRewritten {
+        #[n(0)]
         run: RunId,
+        #[cbor(n(1), with = "cbor_arc::str")]
         plugin: Arc<str>,
+        #[n(2)]
         tokens_before: u64,
+        #[n(3)]
         tokens_after: u64,
         /// Why it was offered.
+        #[n(4)]
         trigger: Trigger,
     },
     /// A response failed in a way worth retrying; attempt `attempt`
     /// starts after `delay`. Comes inside the turn it retries.
+    #[n(10)]
     Retry {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         turn: u32,
+        #[n(2)]
         attempt: u32,
+        #[cbor(n(3), with = "cbor_duration")]
         delay: Duration,
+        #[n(4)]
         error: String,
     },
     /// The run read a steering message (`Run::steer`): it goes to the
     /// model as the user's, and the next turn starts. Comes after the
     /// turn's `TurnEnd`.
+    #[n(11)]
     Steered {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         text: String,
         /// The interface's request for this message, when it supplied one.
+        #[n(2)]
         #[cfg_attr(
             feature = "serde",
             serde(default, skip_serializing_if = "Option::is_none")
@@ -158,39 +340,60 @@ pub enum RunEvent {
     /// A plugin kept the run from stopping: `message` goes to the model
     /// as the user's, and another turn starts. Comes after the turn's
     /// `TurnEnd`.
+    #[n(12)]
     Continued {
+        #[n(0)]
         run: RunId,
+        #[cbor(n(1), with = "cbor_arc::str")]
         plugin: Arc<str>,
+        #[n(2)]
         message: String,
     },
     /// What a plugin decided, for interfaces to show and review: a
     /// blocked call, a flagged one, a held stop. `body` is the plugin's
     /// own JSON. Comes before the event it explains, such as the
     /// `ToolEnd` of a call it blocked.
+    #[n(13)]
     PluginReport {
+        #[n(0)]
         run: RunId,
+        #[cbor(n(1), with = "cbor_arc::str")]
         plugin: Arc<str>,
+        #[cbor(n(2), with = "heiko_ai::cbor_json")]
         body: Value,
     },
     /// A plugin charged usage to the run (`PluginCtx::charge`): a side
     /// request of its own, such as a decider check. It is already part of
     /// the run's totals; this says whose it is. Comes before the event
     /// that follows the charge.
+    #[n(14)]
     PluginCharged {
+        #[n(0)]
         run: RunId,
+        #[cbor(n(1), with = "cbor_arc::str")]
         plugin: Arc<str>,
+        #[n(2)]
         usage: Usage,
     },
     /// A plugin failed at a seam where failing does not end the run.
+    #[n(15)]
     PluginError {
+        #[n(0)]
         run: RunId,
+        #[cbor(n(1), with = "cbor_arc::str")]
         plugin: Arc<str>,
+        #[n(2)]
         message: String,
     },
+    #[n(16)]
     RunEnd {
+        #[n(0)]
         run: RunId,
+        #[n(1)]
         parent: Option<RunId>,
+        #[n(2)]
         stop: StopReason,
+        #[n(3)]
         cost: f64,
     },
 }

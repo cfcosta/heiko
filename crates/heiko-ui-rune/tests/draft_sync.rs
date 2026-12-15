@@ -696,8 +696,11 @@ fn editor_resize(runtime: &mut Runtime<RuneShellState>, width: f32) {
     settle_rt(runtime);
 }
 
-fn assert_secret_absent(value: &impl serde::Serialize, secret: &str) {
-    let bytes = heiko_crdt::canonical::encode_wire(value).unwrap();
+fn assert_secret_absent(
+    value: &impl heiko_crdt::minicbor::Encode<()>,
+    secret: &str,
+) {
+    let bytes = heiko_crdt::canonical::encode(value).unwrap();
     assert!(
         !bytes
             .windows(secret.len())

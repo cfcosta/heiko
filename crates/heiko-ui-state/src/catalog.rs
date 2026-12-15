@@ -7,13 +7,25 @@
 use heiko_ui_plugin::{PluginValue, ProjectId, RepoId};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Catalog {
     /// The agent the plugin screen describes.
+    #[n(0)]
     pub agent: String,
     /// Where the agent is defined, for the header.
+    #[n(1)]
     pub agent_source: Option<String>,
     /// In registration order.
+    #[n(2)]
     pub plugins: Vec<PluginInfo>,
     /// The projects, in the switcher's order (ADR 0075). Each holds
     /// repositories, and has its own issues, notes and rules. A project
@@ -21,51 +33,66 @@ pub struct Catalog {
     /// hidden one or one with no repository left, whose runs History
     /// still names: only [`Catalog::listed_projects`] are the person's
     /// to switch between.
+    #[n(3)]
     #[serde(default)]
     pub projects: Vec<Project>,
     /// The repositories runs work in, each in exactly one project.
     /// heiko's own are among them, but only [`Catalog::listed`] are the
     /// person's.
+    #[n(4)]
     pub repos: Vec<Repo>,
     /// The projects the sidebar had open when the user last left it.
+    #[n(5)]
     pub open_projects: Vec<ProjectId>,
     /// Conversations the user closed: History lists them, the sidebar
     /// does not.
+    #[n(6)]
     pub closed_runs: Vec<heiko_agent::tool::RunId>,
+    #[n(7)]
     pub store: StoreInfo,
     /// Whether the host can open pull requests from runs: the forge is
     /// signed in.
+    #[n(8)]
     pub pull_requests: bool,
     /// What the forge is called, for labels: `GitHub`. `None` when no
     /// plugin fills the forge's slot.
+    #[n(9)]
     #[serde(default)]
     pub forge: Option<String>,
     /// The person's name, as the host knows it: their account on the
     /// forge, else their user on the host's machine. Empty when the
     /// host knows neither. Their mark is its initial
     /// ([`Catalog::person_initial`]).
+    #[n(10)]
     #[serde(default)]
     pub person: String,
     /// Each slot some plugin can fill, with those plugins in the slot's
     /// order (ADR 0045): the first fills it until the person picks
     /// another, which the UI state keeps (`heiko_ui_plugin::slots::PICKS`).
+    #[n(11)]
     #[serde(default)]
     pub slots: Vec<SlotInfo>,
     /// Where runs work.
+    #[n(12)]
     pub checkout: CheckoutStatus,
     /// What the latest update of a repository found, for the status bar:
     /// `heiko-agent is up to date`.
+    #[n(13)]
     pub update: Option<String>,
     /// The models the picker offers, and the user's choices about them.
+    #[n(14)]
     pub models: crate::models::Models,
     /// Each plugin's data across projects, by plugin (`UiPlugin::data`).
+    #[n(15)]
     #[serde(default)]
     pub plugin_data: std::collections::BTreeMap<String, PluginValue>,
     /// Each plugin's settings, as JSON, by plugin.
+    #[n(16)]
     #[serde(default)]
     pub plugin_settings: std::collections::BTreeMap<String, PluginValue>,
     /// The projects' own copies of plugins' settings, by project id,
     /// then plugin (ADR 0029).
+    #[n(17)]
     #[serde(default)]
     pub project_plugin_settings: std::collections::BTreeMap<
         String,
@@ -73,6 +100,7 @@ pub struct Catalog {
     >,
     /// The jobs the host keeps for plugins, going on now (ADR 0044): by
     /// plugin, then name, each with its progress.
+    #[n(18)]
     #[serde(default)]
     pub jobs: Vec<heiko_ui_plugin::JobInfo>,
 }
@@ -330,22 +358,36 @@ impl Catalog {
 
 /// A project (ADR 0075): what the switcher selects, the scope of every
 /// plugin's data and pages, and what a run belongs to.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Project {
     /// Its own id, which a new name keeps: what a page, a store and the
     /// phone key on.
+    #[n(0)]
     pub id: ProjectId,
     /// What the switcher calls it.
+    #[n(1)]
     pub name: String,
     /// Its repositories, the home first. Each repository is in exactly
     /// one project.
+    #[n(2)]
     pub repos: Vec<RepoId>,
     /// Each plugin's data for the project, by plugin
     /// (`UiPlugin::project_data`).
+    #[n(3)]
     #[serde(default)]
     pub plugins: std::collections::BTreeMap<String, PluginValue>,
     /// Removed from the switcher: its runs leave the sidebar and search,
     /// and History still lists them.
+    #[n(4)]
     #[serde(default)]
     pub hidden: bool,
 }
@@ -384,49 +426,80 @@ pub fn letters_of(name: &str) -> String {
 }
 
 /// A slot, and the plugins that can fill it, in its order.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct SlotInfo {
+    #[n(0)]
     pub name: String,
+    #[n(1)]
     pub candidates: Vec<String>,
 }
 
 /// A repository runs work in: its path and trunk are its own;
 /// everything else is its project's.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct Repo {
     /// Its own id, which a move or a new name keeps.
+    #[n(0)]
     #[serde(default)]
     pub id: RepoId,
     /// The project it belongs to: exactly one.
+    #[n(1)]
     #[serde(default)]
     pub project: ProjectId,
     /// What the sidebar calls it; unique in the catalog.
+    #[n(2)]
     pub name: String,
     /// Where its clone is.
+    #[n(3)]
     pub path: String,
     /// Where it came from on the forge, as its full name
     /// (`owner/name`), when it did.
+    #[n(4)]
     #[serde(default)]
     pub forge: Option<String>,
     /// Removed from its project: its runs leave the sidebar, and History
     /// still lists them.
+    #[n(5)]
     #[serde(default)]
     pub hidden: bool,
     /// Trunk's branch, which `origin/<trunk>` names on the forge.
+    #[n(6)]
     #[serde(default)]
     pub trunk: Option<String>,
     /// Number of open pull requests tracked across runs in this repository
     /// (ADR 0077).
+    #[n(7)]
     #[serde(default)]
     pub open_prs: u32,
     /// The kind of heiko's own repository it is, as a plugin names it,
     /// like the plugins repository (ADR 0027) or an agent's (ADR 0037):
     /// runs work in it, but the sidebar's Repositories, search and
     /// pickers do not list it.
+    #[n(8)]
     #[serde(default)]
     pub kind: Option<String>,
     /// The model and effort its conversations go to unless the person
     /// picks others, when a plugin sets them: an agent's own (ADR 0037).
+    #[n(9)]
     #[serde(default)]
     pub model: Option<crate::models::ModelChoice>,
 }
@@ -462,26 +535,52 @@ impl Repo {
 }
 
 /// Where the host's runs work, for the status bar.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum CheckoutStatus {
     /// No host, or one that says nothing.
     #[default]
+    #[n(0)]
     Unknown,
     /// The clone named this is being imported.
-    Importing(String),
+    #[n(1)]
+    Importing(#[n(0)] String),
     /// The repository named this is taking in new commits from the forge.
-    Updating(String),
+    #[n(2)]
+    Updating(#[n(0)] String),
     /// The clone named this could not be imported; runs cannot
     /// start in it.
-    Failed(String),
+    #[n(3)]
+    Failed(#[n(0)] String),
 }
 
 pub use heiko_ui_plugin::{PluginInfo, Seam};
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Default,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct StoreInfo {
+    #[n(0)]
     pub path: String,
+    #[n(1)]
     pub size: String,
     /// A query the history screen offers to run.
+    #[n(2)]
     pub sample_query: String,
 }

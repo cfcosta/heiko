@@ -17,23 +17,51 @@ const MAX_BYTES: usize = 256 * 1024;
 
 /// Issued by the trusted host/device selection. An access revision changes
 /// if the published provider, project grant or pairing authority changes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Access {
+    #[n(0)]
     pub host: String,
+    #[n(1)]
     pub project: String,
+    #[n(2)]
     pub pin: PublicPin,
+    #[n(3)]
     pub method: String,
+    #[n(4)]
     pub revision: NonZeroU64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Published {
+    #[n(0)]
     format: u32,
+    #[n(1)]
     access: Access,
+    #[n(2)]
     generation: NonZeroU64,
+    #[n(3)]
     requested: Option<RecordId>,
+    #[n(4)]
     graph: GraphResult,
 }
 

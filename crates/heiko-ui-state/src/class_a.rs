@@ -100,15 +100,217 @@ pub fn plugin_record_key(_plugin: &str, body: &Value) -> Option<String> {
 ///   provides strong eventual consistency (temporarily observing the later
 ///   write without its predecessor) until `RootHeartbeat` -> `SyncClassA`
 ///   delivers a covering state and restores causal closure.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+mod cbor_lww_json {
+    use std::collections::BTreeMap;
+
+    use heiko_crdt::{
+        dot::{Dot, DotContext, Hlc},
+        store::{Causal, DotFun, DotMap},
+        types::CausalLwwMap,
+    };
+    use minicbor::{
+        Decode,
+        Decoder,
+        Encode,
+        Encoder,
+        data::Type,
+        decode as mc_decode,
+        encode as mc_encode,
+    };
+    use serde_json::Value;
+
+    fn encode_with<K, V, C, W, F>(
+        map: &CausalLwwMap<K, V>,
+        e: &mut Encoder<W>,
+        ctx: &mut C,
+        mut encode_val: F,
+    ) -> Result<(), mc_encode::Error<W::Error>>
+    where
+        K: Ord + Encode<C>,
+        W: mc_encode::Write,
+        F: FnMut(
+            &V,
+            &mut Encoder<W>,
+            &mut C,
+        ) -> Result<(), mc_encode::Error<W::Error>>,
+    {
+        e.array(1)?;
+        e.array(2)?;
+        e.map(map.inner.store.0.len() as u64)?;
+        for (k, dot_fun) in &map.inner.store.0 {
+            k.encode(e, ctx)?;
+            e.map(dot_fun.0.len() as u64)?;
+            for (dot, (hlc, val)) in &dot_fun.0 {
+                dot.encode(e, ctx)?;
+                e.array(2)?;
+                hlc.encode(e, ctx)?;
+                encode_val(val, e, ctx)?;
+            }
+        }
+        map.inner.context.encode(e, ctx)?;
+        Ok(())
+    }
+
+    fn decode_with<'b, K, V, C, F>(
+        d: &mut Decoder<'b>,
+        ctx: &mut C,
+        mut decode_val: F,
+    ) -> Result<CausalLwwMap<K, V>, mc_decode::Error>
+    where
+        K: Ord + Decode<'b, C>,
+        F: FnMut(&mut Decoder<'b>, &mut C) -> Result<V, mc_decode::Error>,
+    {
+        if d.array()? != Some(1) {
+            return Err(mc_decode::Error::message(
+                "expected 1-element CausalLwwMap array",
+            ));
+        }
+        if d.array()? != Some(2) {
+            return Err(mc_decode::Error::message(
+                "expected 2-element Causal array",
+            ));
+        }
+        let mut store = BTreeMap::new();
+        let decode_fun =
+            |d: &mut Decoder<'b>,
+             ctx: &mut C,
+             decode_val: &mut F|
+             -> Result<DotFun<(Hlc, V)>, mc_decode::Error> {
+                let mut fun = BTreeMap::new();
+                let decode_entry = |d: &mut Decoder<'b>,
+                                    ctx: &mut C,
+                                    decode_val: &mut F|
+                 -> Result<
+                    (Dot, (Hlc, V)),
+                    mc_decode::Error,
+                > {
+                    let dot = Dot::decode(d, ctx)?;
+                    if d.array()? != Some(2) {
+                        return Err(mc_decode::Error::message(
+                            "expected 2-element (Hlc, V) tuple",
+                        ));
+                    }
+                    let hlc = Hlc::decode(d, ctx)?;
+                    let val = decode_val(d, ctx)?;
+                    Ok((dot, (hlc, val)))
+                };
+                match d.map()? {
+                    Some(n) => {
+                        for _ in 0..n {
+                            let (dot, pair) = decode_entry(d, ctx, decode_val)?;
+                            fun.insert(dot, pair);
+                        }
+                    }
+                    None => {
+                        while d.datatype()? != Type::Break {
+                            let (dot, pair) = decode_entry(d, ctx, decode_val)?;
+                            fun.insert(dot, pair);
+                        }
+                        d.skip()?;
+                    }
+                }
+                Ok(DotFun(fun))
+            };
+        match d.map()? {
+            Some(n) => {
+                for _ in 0..n {
+                    let k = K::decode(d, ctx)?;
+                    let fun = decode_fun(d, ctx, &mut decode_val)?;
+                    store.insert(k, fun);
+                }
+            }
+            None => {
+                while d.datatype()? != Type::Break {
+                    let k = K::decode(d, ctx)?;
+                    let fun = decode_fun(d, ctx, &mut decode_val)?;
+                    store.insert(k, fun);
+                }
+                d.skip()?;
+            }
+        }
+        let context = DotContext::decode(d, ctx)?;
+        Ok(CausalLwwMap {
+            inner: Causal {
+                store: DotMap(store),
+                context,
+            },
+        })
+    }
+
+    pub fn encode<K, C, W>(
+        map: &CausalLwwMap<K, Value>,
+        e: &mut Encoder<W>,
+        ctx: &mut C,
+    ) -> Result<(), mc_encode::Error<W::Error>>
+    where
+        K: Ord + Encode<C>,
+        W: mc_encode::Write,
+    {
+        encode_with(map, e, ctx, heiko_ai::cbor_json::encode)
+    }
+
+    pub fn decode<'b, K, C>(
+        d: &mut Decoder<'b>,
+        ctx: &mut C,
+    ) -> Result<CausalLwwMap<K, Value>, mc_decode::Error>
+    where
+        K: Ord + Decode<'b, C>,
+    {
+        decode_with(d, ctx, heiko_ai::cbor_json::decode)
+    }
+
+    pub mod option {
+        use super::*;
+
+        pub fn encode<K, C, W>(
+            map: &CausalLwwMap<K, Option<Value>>,
+            e: &mut Encoder<W>,
+            ctx: &mut C,
+        ) -> Result<(), mc_encode::Error<W::Error>>
+        where
+            K: Ord + Encode<C>,
+            W: mc_encode::Write,
+        {
+            encode_with(map, e, ctx, heiko_ai::cbor_json::option::encode)
+        }
+
+        pub fn decode<'b, K, C>(
+            d: &mut Decoder<'b>,
+            ctx: &mut C,
+        ) -> Result<CausalLwwMap<K, Option<Value>>, mc_decode::Error>
+        where
+            K: Ord + Decode<'b, C>,
+        {
+            decode_with(d, ctx, heiko_ai::cbor_json::option::decode)
+        }
+    }
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ClassAState {
+    #[cbor(n(0), with = "cbor_lww_json::option")]
     pub ui: CausalLwwMap<(String, String), Option<Value>>,
+    #[n(1)]
     #[serde(default)]
     pub drafts: BTreeMap<(String, String), DraftSlot>,
+    #[n(2)]
     pub closed: CausalLwwMap<String, bool>,
+    #[n(3)]
     pub model_defaults: CausalLwwMap<String, ModelChoice>,
+    #[n(4)]
     pub model_hidden: CausalLwwMap<String, bool>,
+    #[n(5)]
     pub hidden_projects: AwSet<String>,
+    #[cbor(n(6), with = "cbor_lww_json")]
     pub plugin_records: CausalLwwMap<(String, String, String), Value>,
 }
 
@@ -435,11 +637,22 @@ fn format_version() -> u32 {
 
 /// On-disk persistence container for the host's Class A CRDT state and
 /// monotonic [`HlcClock`], written as canonical binary CBOR (`crdt.cbor`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct PersistedClassA {
+    #[n(0)]
     #[serde(default = "format_version")]
     pub version: u32,
+    #[n(1)]
     pub state: ClassAState,
+    #[n(2)]
     pub hlc: HlcClock,
 }
 
@@ -648,7 +861,7 @@ mod tests {
         // Lossless canonical CBOR and direct wire CBOR round-trips.
         let cbor = canonical::encode(&ab_c).unwrap();
         assert_eq!(canonical::decode::<ClassAState>(&cbor).unwrap(), ab_c);
-        let wire = canonical::encode_wire(&ab_c).unwrap();
+        let wire = canonical::encode(&ab_c).unwrap();
         assert_eq!(canonical::decode::<ClassAState>(&wire).unwrap(), ab_c);
     }
 

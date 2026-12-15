@@ -10,38 +10,91 @@ use crate::{PackageId, bundle::MAX_BUNDLE_BYTES};
 /// Leaves room for metadata and CBOR framing within the private reply limit.
 pub const MAX_CHUNK_BYTES: u32 = 64 * 1024;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct ChunkRequest {
+    #[n(0)]
     pub generation: NonZeroU64,
+    #[n(1)]
     pub package: PackageId,
+    #[n(2)]
     pub digest: String,
+    #[n(3)]
     pub offset: u64,
+    #[n(4)]
     pub length: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct Chunk {
+    #[n(0)]
     pub total: u64,
+    #[n(1)]
     pub offset: u64,
     #[serde(with = "crate::remote::serde_bstr")]
+    #[cbor(n(2), with = "minicbor::bytes")]
     pub bytes: Vec<u8>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(deny_unknown_fields)]
 pub struct ChunkReply {
+    #[n(0)]
     pub request: ChunkRequest,
+    #[n(1)]
     pub answer: ChunkAnswer,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ChunkAnswer {
-    Ready { chunk: Chunk },
+    #[n(0)]
+    Ready {
+        #[n(0)]
+        chunk: Chunk,
+    },
+    #[n(1)]
     Invalid,
+    #[n(2)]
     Unavailable,
+    #[n(3)]
     Denied,
 }
 

@@ -66,29 +66,54 @@ pub struct AtSetup {
 impl PointCx for AtSetup {}
 
 /// A repository picked in first-run setup, as setup knows it so far.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct SetupRepo {
     /// Its name where it was picked: `owner/name` on GitHub.
+    #[n(0)]
     pub name: String,
     /// heiko's id for it, once heiko lists it: its clone is made.
+    #[n(1)]
     pub id: Option<RepoId>,
     /// Where it comes from: GitHub's URL for a clone from there.
+    #[n(2)]
     pub remote: Option<String>,
     /// The person's folder for a repository worked on in place (ADR
     /// 0043); `None` for a clone heiko keeps.
+    #[n(3)]
     pub folder: Option<std::path::PathBuf>,
+    #[n(4)]
     pub clone: SetupClone,
 }
 
 /// How a picked repository's clone stands.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub enum SetupClone {
     /// Picked, not cloning yet.
+    #[n(0)]
     Picked,
     /// How far it is, from 0 to 1.
-    Cloning(f32),
+    #[n(1)]
+    Cloning(#[n(0)] f32),
+    #[n(2)]
     Ready,
-    Failed(String),
+    #[n(3)]
+    Failed(#[n(0)] String),
 }
 
 /// Where a plugin's step sits in first-run setup ([`SETUP`]): first,
@@ -317,14 +342,25 @@ pub struct AtCard {
 }
 
 /// What a plugin shows in a run's pane ([`PANE`]).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct PaneView {
     /// What the pane's bar, and the button that opens it, call it.
+    #[n(0)]
     pub title: String,
     /// Grows each time the plugin has something new to show: the
     /// interface opens the pane when it grew since the run was last
     /// drawn.
+    #[n(1)]
     pub fresh: u64,
+    #[n(2)]
     pub body: Node,
 }
 
@@ -346,11 +382,21 @@ impl PointCx for AtCard {
 }
 
 /// A suggestion for the composer of a new run ([`COMPOSER_HINT`]).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ComposerHint {
     /// What the empty composer says: `Retry the flaky sync test`.
+    #[n(0)]
     pub placeholder: String,
     /// What Tab puts in it, to send as it is or change first.
+    #[n(1)]
     pub prompt: String,
 }
 
@@ -359,12 +405,23 @@ pub struct ComposerHint {
 /// `placeholder`, and what they send goes to the plugin's `action`,
 /// with `args` and the words as `text`, in place of a message to the
 /// run.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ComposerAnswer {
     /// What the empty composer says: `Or answer in your own words`.
+    #[n(0)]
     pub placeholder: String,
     /// The plugin's action the words go to.
+    #[n(1)]
     pub action: String,
+    #[cbor(n(2), with = "heiko_ai::cbor_json")]
     #[serde(default)]
     pub args: serde_json::Value,
 }
@@ -372,39 +429,58 @@ pub struct ComposerAnswer {
 /// What a plugin puts in a project's inbox ([`INBOX`], ADR 0075): a
 /// thing that waits on the person, answered where it is listed. The
 /// plugin lists it while it waits, and stops once it is answered.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct InboxItem {
     /// The plugin's own name for it, the same while it waits: `held-41`.
+    #[n(0)]
     pub id: String,
     /// What it is drawn with, before its title.
+    #[n(1)]
     #[serde(default)]
     pub mark: InboxMark,
     /// Whose it is: `Constitution`.
+    #[n(2)]
     #[serde(default)]
     pub title: String,
     /// One line under the title: `Rule R6 holds a final answer`.
+    #[n(3)]
     #[serde(default)]
     pub line: String,
     /// When it started to wait, in seconds since the epoch.
+    #[n(4)]
     #[serde(default)]
     pub at: Option<i64>,
     /// The run it holds, when it holds one: then it is that run's one
     /// item, in place of what the run would wait for otherwise.
+    #[n(5)]
     #[serde(default)]
     pub run: Option<RunId>,
     /// The id of the issue it is about: what Enter opens, with no run.
+    #[n(6)]
     #[serde(default)]
     pub issue: Option<String>,
     /// What it is about, drawn beside the list over its answers.
+    #[n(7)]
     #[serde(default = "nothing")]
     pub detail: Node,
     /// What the card of answers says: `This final answer is held`.
+    #[n(8)]
     #[serde(default)]
     pub prompt: String,
     /// The person's answers, in order.
+    #[n(9)]
     #[serde(default)]
     pub actions: Vec<InboxAction>,
     /// The way to the rest of it, in the detail's bar: `All rules`.
+    #[n(10)]
     #[serde(default)]
     pub open: Option<InboxOpen>,
 }
@@ -415,11 +491,23 @@ fn nothing() -> Node {
 
 /// What an [`InboxItem`] is drawn with: one of the interface's icons,
 /// or the icon of a state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum InboxMark {
-    Icon(heiko_ui_data::assets::Icon),
-    Status(crate::tree::State),
+    #[n(0)]
+    Icon(#[n(0)] heiko_ui_data::assets::Icon),
+    #[n(1)]
+    Status(#[n(0)] crate::tree::State),
 }
 
 impl Default for InboxMark {
@@ -430,31 +518,57 @@ impl Default for InboxMark {
 
 /// One of the person's answers to an [`InboxItem`]: a button that
 /// carries out one of the plugin's actions.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct InboxAction {
     /// `Send it back`.
+    #[n(0)]
     #[serde(default)]
     pub label: String,
     /// The plugin's action, as a button of its page of the project
     /// carries it out.
+    #[n(1)]
     #[serde(default)]
     pub action: String,
+    #[cbor(n(2), with = "heiko_ai::cbor_json")]
     #[serde(default)]
     pub args: serde_json::Value,
     /// The answer the card leads with.
+    #[n(3)]
     #[serde(default)]
     pub primary: bool,
     /// What Done says of the item once this answered it: `You sent it
     /// back`. Empty says the label.
+    #[n(4)]
     #[serde(default)]
     pub said: String,
 }
 
 /// The way from an [`InboxItem`] to the page it is part of.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct InboxOpen {
     /// `All rules`.
+    #[n(0)]
     pub label: String,
+    #[n(1)]
     #[serde(default)]
     pub link: crate::Link,
 }
@@ -462,34 +576,51 @@ pub struct InboxOpen {
 /// The project's issues ([`ISSUES`], ADR 0075), as the plugin that keeps
 /// them gives them: core knows an issue as an id on a run, and reads the
 /// rest here.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct IssueBook {
     /// The board's columns, in order.
+    #[n(0)]
     #[serde(default)]
     pub columns: Vec<IssueColumn>,
     /// Every issue, in the order its column lists them.
+    #[n(1)]
     #[serde(default)]
     pub issues: Vec<IssueHead>,
     /// The moves that wait for the person.
+    #[n(2)]
     #[serde(default)]
     pub moves: Vec<ProposedMove>,
     /// What the person can narrow the issues by.
+    #[n(3)]
     #[serde(default)]
     pub filters: Vec<IssueFilter>,
     /// The plugin's other views of them: `Graph`.
+    #[n(4)]
     #[serde(default)]
     pub views: Vec<IssueView>,
     /// The plugin's action that makes an issue with no run ("Save for
     /// later"), called with `{ text }`.
+    #[n(5)]
     #[serde(default)]
     pub save: Option<String>,
     /// The plugin's action that links or removes an external GitHub
     /// issue (`owner/repo#number`) on an issue, called with
     /// `{ issue, ref?, repo?, number?, remove? }` (ADR 0077).
+    #[n(6)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_github: Option<String>,
     /// The plugin's action that edits an issue with no run (ADR 0079),
     /// called with `{ issue, title?, description?, priority? }`.
+    #[n(7)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edit: Option<String>,
 }
@@ -523,172 +654,316 @@ impl IssueBook {
 }
 
 /// A column of the board ([`IssueBook::columns`]).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct IssueColumn {
+    #[n(0)]
     pub id: String,
     /// `In progress`.
+    #[n(1)]
     #[serde(default)]
     pub title: String,
 }
 
 /// An issue as its card, its row and its page's head show it.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct IssueHead {
     /// What the plugin calls it, and what a run records: `is-7a20`.
+    #[n(0)]
     pub id: String,
+    #[n(1)]
     #[serde(default)]
     pub title: String,
+    #[n(2)]
     #[serde(default)]
     pub description: String,
     /// The id of the column it is in.
+    #[n(3)]
     #[serde(default)]
     pub column: String,
     /// `P2`.
+    #[n(4)]
     #[serde(default)]
     pub priority: String,
     /// Who made it.
+    #[n(5)]
     #[serde(default)]
     pub maker: IssueMaker,
     /// The run it was made in, when an agent made it.
+    #[n(6)]
     #[serde(default)]
     pub made_in: Option<RunId>,
     /// When it was made, in seconds since the epoch.
+    #[n(7)]
     #[serde(default)]
     pub created: Option<i64>,
     /// The runs that work on it, oldest first.
+    #[n(8)]
     #[serde(default)]
     pub runs: Vec<RunId>,
     /// The issues it waits on.
+    #[n(9)]
     #[serde(default)]
     pub waits_on: Vec<IssueRef>,
     /// The issues that wait on it.
+    #[n(10)]
     #[serde(default)]
     pub blocks: Vec<IssueRef>,
     /// The ids of the filters it passes.
+    #[n(11)]
     #[serde(default)]
     pub tags: Vec<String>,
     /// The id of the filter that shows it: it is hidden unless that
     /// filter is on.
+    #[n(12)]
     #[serde(default)]
     pub shown_by: Option<String>,
     /// Multi-repo pull requests opened for this issue (ADR 0077).
+    #[n(13)]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub prs: Vec<IssuePr>,
     /// Optional external GitHub Issues linked to this issue (ADR 0077).
+    #[n(14)]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub github_issues: Vec<GithubIssueLink>,
     /// The moves the person may make by hand, with no run (ADR 0079):
     /// `Block`, `Close`, `Reopen`, in the order the page offers them.
+    #[n(15)]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub triage: Vec<MoveAnswer>,
 }
 
 /// A pull request tracked on an [`IssueHead`] (ADR 0077).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct IssuePr {
     /// Repository full name (`owner/name`) or short project repo name.
+    #[n(0)]
     pub repo: String,
+    #[n(1)]
     pub number: u64,
+    #[n(2)]
     #[serde(default)]
     pub url: String,
     /// `open`, `draft`, `merged`, `closed`.
+    #[n(3)]
     #[serde(default)]
     pub state: String,
     /// `none`, `running`, `passed`, `failed`.
+    #[n(4)]
     #[serde(default)]
     pub checks: String,
     /// `none`, `pending`, `approved`, `changes_requested`.
+    #[n(5)]
     #[serde(default)]
     pub review: String,
 }
 
 /// An external GitHub Issue linked to an [`IssueHead`] (ADR 0077).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct GithubIssueLink {
     /// Repository full name (`owner/name`).
+    #[n(0)]
     pub repo: String,
+    #[n(1)]
     pub number: u64,
+    #[n(2)]
     #[serde(default)]
     pub title: String,
+    #[n(3)]
     #[serde(default)]
     pub url: String,
 }
 
 /// Who made an issue.
 #[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
 )]
+#[cbor(index_only)]
 #[serde(rename_all = "snake_case")]
 pub enum IssueMaker {
     #[default]
+    #[n(0)]
     Person,
+    #[n(1)]
     Agent,
 }
 
 /// Another issue, as one names it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct IssueRef {
+    #[n(0)]
     pub id: String,
+    #[n(1)]
     #[serde(default)]
     pub title: String,
 }
 
 /// What the person can narrow the issues by ([`IssueBook::filters`]).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct IssueFilter {
+    #[n(0)]
     pub id: String,
+    #[n(1)]
     #[serde(default)]
     pub label: String,
 }
 
 /// Another view the plugin has of the issues ([`IssueBook::views`]).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct IssueView {
     /// `Graph`.
+    #[n(0)]
     pub label: String,
     /// The page that draws it.
+    #[n(1)]
     #[serde(default)]
     pub link: crate::Link,
 }
 
 /// A move of an issue to another column that a run proposed, and that
 /// waits for the person: a run never moves a card by itself (ADR 0075).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ProposedMove {
+    #[n(0)]
     pub id: String,
     /// The id of the issue that moves.
+    #[n(1)]
     pub issue: String,
     /// The run that proposed it.
+    #[n(2)]
     #[serde(default)]
     pub run: Option<RunId>,
     /// The id of the column it moves to.
+    #[n(3)]
     #[serde(default)]
     pub to: String,
     /// `Landed in heiko-agent`.
+    #[n(4)]
     #[serde(default)]
     pub title: String,
     /// `Landed. Move is-7a20 to Done?`
+    #[n(5)]
     #[serde(default)]
     pub line: String,
     /// What moves it.
+    #[n(6)]
     #[serde(default)]
     pub confirm: MoveAnswer,
     /// What leaves it where it is.
+    #[n(7)]
     #[serde(default)]
     pub refuse: MoveAnswer,
 }
 
 /// One of the person's two answers to a [`ProposedMove`]: a button that
 /// carries out one of the plugin's actions.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct MoveAnswer {
     /// `Move to Done`.
+    #[n(0)]
     #[serde(default)]
     pub label: String,
     /// The plugin's action, as a button of its page of the project
     /// carries it out.
+    #[n(1)]
     #[serde(default)]
     pub action: String,
+    #[cbor(n(2), with = "heiko_ai::cbor_json")]
     #[serde(default)]
     pub args: serde_json::Value,
 }

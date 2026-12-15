@@ -148,7 +148,7 @@ webpki-roots = "1.0.9"
 # heiko-crdt: BLAKE3 Merkle trees (with hazmat subtree CVs) and RFC 8949
 # deterministic binary CBOR for wire and persisted phone replica state.
 blake3 = "1.8.8"
-ciborium = "0.2.2"
+minicbor = { version = "2", features = ["alloc", "derive", "std"] }
 # heiko-remote: the host's self-signed certificate, its fingerprint, and
 # the random pairing secrets and device tokens.
 rcgen = { version = "0.14", default-features = false, features = [
