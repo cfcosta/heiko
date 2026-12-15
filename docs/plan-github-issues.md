@@ -175,6 +175,7 @@ headless sway.
   `pull_request.rs` and `PrDraftInput.closes` take the issue's ref from
   the run, not from `github_issues`. The Ship screen shows the line, and
   why it is not `Closes` yet (`ship`).
+
 - With `Part of`, a merged set proposes Done; confirming it closes the
   issue on GitHub as completed.
 - Shipping and merging are off while GitHub cannot be reached, and say

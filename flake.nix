@@ -259,9 +259,7 @@
                       "src/lib.rs"
                       "src/main.rs"
                     ]
-                    ++ [
-                      (fileset.difference phoneBinaries (filesOutsideTargetRoots (phone + "/src/bin")))
-                    ]
+                    ++ [ (fileset.difference phoneBinaries (filesOutsideTargetRoots (phone + "/src/bin"))) ]
                     ++
                       map
                         (
@@ -277,9 +275,7 @@
                         ]
                   );
                   phoneOnly = fileset.difference phone phoneDiscovery;
-                  developmentFiles = map (import ./nix/cargo-development-files.nix {
-                    inherit (pkgs) lib;
-                  }) crateDirs;
+                  developmentFiles = map (import ./nix/cargo-development-files.nix { inherit (pkgs) lib; }) crateDirs;
                 in
                 fileset.toSource {
                   root = ./.;

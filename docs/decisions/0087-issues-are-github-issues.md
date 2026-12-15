@@ -67,20 +67,20 @@ A tool given `#12` takes it in the run's repository.
 
 ### What GitHub holds, and what heiko holds
 
-| heiko                                 | Kept as                                                                                                                                                                                  |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| title, description, comments, labels  | the issue's own                                                                                                                                                                          |
-| criteria ("done when")                | a task list under a `Done when` heading in the body; ticking a box on GitHub checks the criterion                                                                                        |
-| `blocks`                              | GitHub's issue dependencies (`blocked_by`)                                                                                                                                               |
-| `parent`, an epic                     | GitHub's sub-issues                                                                                                                                                                      |
-| `found_while`, `related`              | a line in heiko's block at the foot of the body (`<!-- heiko … -->`), which GitHub also shows as a mention                                                                               |
-| priority                              | a label, `P0` to `P4`                                                                                                                                                                    |
-| type                                  | a label: `bug`, `feature`, `task`, `epic`, `chore`                                                                                                                                       |
-| maker                                 | heiko's block says `agent` and the run it was made in; GitHub's author is always the person, whose token makes it                                                                        |
-| Done, and why                         | closed (`completed`, or `not_planned` for a duplicate or a won't-do), with the reason as a comment                                                                                       |
-| Ready, In progress, In review, Blocked | **heiko's alone**, kept by heiko-issues for each id                                                                                                                                      |
-| what it waits on outside heiko        | heiko's alone                                                                                                                                                                            |
-| runs, proposed moves, `starting/`     | heiko's alone                                                                                                                                                                            |
+| heiko                                  | Kept as                                                                                                           |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| title, description, comments, labels   | the issue's own                                                                                                   |
+| criteria ("done when")                 | a task list under a `Done when` heading in the body; ticking a box on GitHub checks the criterion                 |
+| `blocks`                               | GitHub's issue dependencies (`blocked_by`)                                                                        |
+| `parent`, an epic                      | GitHub's sub-issues                                                                                               |
+| `found_while`, `related`               | a line in heiko's block at the foot of the body (`<!-- heiko … -->`), which GitHub also shows as a mention        |
+| priority                               | a label, `P0` to `P4`                                                                                             |
+| type                                   | a label: `bug`, `feature`, `task`, `epic`, `chore`                                                                |
+| maker                                  | heiko's block says `agent` and the run it was made in; GitHub's author is always the person, whose token makes it |
+| Done, and why                          | closed (`completed`, or `not_planned` for a duplicate or a won't-do), with the reason as a comment                |
+| Ready, In progress, In review, Blocked | **heiko's alone**, kept by heiko-issues for each id                                                               |
+| what it waits on outside heiko         | heiko's alone                                                                                                     |
+| runs, proposed moves, `starting/`      | heiko's alone                                                                                                     |
 
 GitHub sees an open issue or a closed one. Which open column an issue
 is in is heiko's: no label, no project board. The columns move as 0075,

@@ -46,9 +46,7 @@
       "maker": "person",
       "priority": "P2",
       "runs": [],
-      "tags": [
-        "done"
-      ],
+      "tags": ["done"],
       "title": "Retry budget per request",
       "triage": [
         {
@@ -85,10 +83,7 @@
       "maker": "agent",
       "priority": "P3",
       "runs": [],
-      "tags": [
-        "bugs",
-        "done"
-      ],
+      "tags": ["bugs", "done"],
       "title": "Log malformed headers once per run",
       "triage": [
         {
@@ -119,13 +114,8 @@
       "made_in": "retry",
       "maker": "agent",
       "priority": "P2",
-      "runs": [
-        "retry",
-        "fork"
-      ],
-      "tags": [
-        "done"
-      ],
+      "runs": ["retry", "fork"],
+      "tags": ["done"],
       "title": "Honor Retry-After on 429 and 503",
       "triage": [
         {
@@ -164,12 +154,8 @@
       "made_in": "jitter",
       "maker": "agent",
       "priority": "P2",
-      "runs": [
-        "jitter"
-      ],
-      "tags": [
-        "done"
-      ],
+      "runs": ["jitter"],
+      "tags": ["done"],
       "title": "Spread out connection rotations with jitter",
       "triage": [
         {
@@ -209,9 +195,7 @@
       "maker": "agent",
       "priority": "P1",
       "runs": [],
-      "tags": [
-        "done"
-      ],
+      "tags": ["done"],
       "title": "Document the header's log line",
       "triage": [
         {
@@ -248,12 +232,8 @@
       "made_in": "vendor",
       "maker": "agent",
       "priority": "P2",
-      "runs": [
-        "vendor"
-      ],
-      "tags": [
-        "done"
-      ],
+      "runs": ["vendor"],
+      "tags": ["done"],
       "title": "Ask the vendor for a higher rate limit",
       "triage": [
         {
@@ -284,13 +264,9 @@
       "made_in": "old",
       "maker": "agent",
       "priority": "P2",
-      "runs": [
-        "old"
-      ],
+      "runs": ["old"],
       "shown_by": "done",
-      "tags": [
-        "done"
-      ],
+      "tags": ["done"],
       "title": "Bump the pinned toolchain",
       "triage": [
         {

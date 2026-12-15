@@ -58,10 +58,7 @@
     "setup": false,
     "models": false
   },
-  "actions": [
-    "again",
-    "dismiss"
-  ],
+  "actions": ["again", "dismiss"],
   "events": [],
   "fills": [],
   "forge": null,
@@ -74,9 +71,7 @@
       "label": "Suggesting the next run"
     }
   ],
-  "pages": [
-    "suggested"
-  ],
+  "pages": ["suggested"],
   "project_nav": {
     "label": "Suggestions",
     "page": "suggested",

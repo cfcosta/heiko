@@ -1780,12 +1780,7 @@
       {
         "key": "family",
         "multi": false,
-        "options": [
-          "sol",
-          "luna",
-          "astra",
-          "terra"
-        ],
+        "options": ["sol", "luna", "astra", "terra"],
         "piece": "choice"
       },
       {
@@ -1798,12 +1793,7 @@
       {
         "key": "reasoning",
         "multi": false,
-        "options": [
-          "auto",
-          "low",
-          "medium",
-          "high"
-        ],
+        "options": ["auto", "low", "medium", "high"],
         "piece": "choice"
       },
       {

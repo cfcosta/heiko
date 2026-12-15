@@ -13,7 +13,7 @@ Rune phone state also build on the desktop for host-side tests.
 
 | Item               | What it is                                                                                |
 | ------------------ | ----------------------------------------------------------------------------------------- |
-| Android startup    | Opens the phone's Rune shell and starts the pairing or reconnect flow                       |
+| Android startup    | Opens the phone's Rune shell and starts the pairing or reconnect flow                     |
 | `qr::Frame`        | A camera frame's luminance: a byte per pixel, `stride` bytes per row                      |
 | `qr::pairing_code` | Reads a heiko pairing code from a frame, or `None`                                        |
 | `android/`         | The Gradle project: the manifest, `HeikoViewfinder` (CameraX) and `HeikoScanner`, in Java |

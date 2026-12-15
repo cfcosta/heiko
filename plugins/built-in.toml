@@ -25,7 +25,4 @@ libraries = ["heiko-std"]
 
 # Built-in plugins shipped disabled by default on a fresh install:
 # still listed on the Plugins screen and toggleable at any time.
-default_disabled = [
-  "heiko-schedule",
-  "heiko-suggestions",
-]
+default_disabled = ["heiko-schedule", "heiko-suggestions"]

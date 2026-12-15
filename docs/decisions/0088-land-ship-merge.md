@@ -24,7 +24,7 @@ ADR 0087 then made a project's issues GitHub issues. Two of 0077's rules
 no longer hold:
 
 - A pull request that says `Closes #12` closes heiko's issue, because
-  heiko's issue is GitHub's. 0077 has merging only *propose* Done while
+  heiko's issue is GitHub's. 0077 has merging only _propose_ Done while
   criteria or children remain open; GitHub would close it anyway.
 - A teammate can merge a run's pull request on github.com. heiko learns
   of merges only by polling the runs it shipped

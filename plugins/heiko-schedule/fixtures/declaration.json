@@ -38,10 +38,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "name",
-          "note"
-        ],
+        "required": ["name", "note"],
         "type": "object"
       },
       "step": true,
@@ -69,9 +66,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "name"
-        ],
+        "required": ["name"],
         "type": "object"
       },
       "step": true,
@@ -101,14 +96,7 @@
     "setup": false,
     "models": false
   },
-  "actions": [
-    "cancel",
-    "close_form",
-    "compose",
-    "create",
-    "reschedule",
-    "reschedule_open"
-  ],
+  "actions": ["cancel", "close_form", "compose", "create", "reschedule", "reschedule_open"],
   "events": [],
   "fills": [],
   "forge": null,
@@ -126,8 +114,5 @@
   "picker_auto": null,
   "continues": null,
   "listed_commands": false,
-  "drafts": [
-    "heiko-schedule-note",
-    "heiko-schedule-when"
-  ]
+  "drafts": ["heiko-schedule-note", "heiko-schedule-when"]
 }

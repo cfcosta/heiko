@@ -714,7 +714,7 @@ nvim /tmp/garden/src/client.luau
 ```
 
 With a package source open, start the language server for that package.
-[Neovim documents this configuration in its LSP reference.](https://neovim.io/doc/user/lsp/#vim.lsp.start())
+[Neovim documents this configuration in its LSP reference.](<https://neovim.io/doc/user/lsp/#vim.lsp.start()>)
 
 ```lua
 local root = assert(vim.fs.root(0, "heiko.toml"))

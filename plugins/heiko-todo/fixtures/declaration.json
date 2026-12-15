@@ -32,17 +32,11 @@
           },
           "status": {
             "description": "Optional status to filter results by.",
-            "enum": [
-              "pending",
-              "in_progress",
-              "done"
-            ],
+            "enum": ["pending", "in_progress", "done"],
             "type": "string"
           }
         },
-        "required": [
-          "query"
-        ],
+        "required": ["query"],
         "type": "object"
       },
       "step": true,
@@ -60,29 +54,20 @@
               "additionalProperties": false,
               "properties": {
                 "status": {
-                  "enum": [
-                    "pending",
-                    "in_progress",
-                    "done"
-                  ],
+                  "enum": ["pending", "in_progress", "done"],
                   "type": "string"
                 },
                 "text": {
                   "type": "string"
                 }
               },
-              "required": [
-                "text",
-                "status"
-              ],
+              "required": ["text", "status"],
               "type": "object"
             },
             "type": "array"
           }
         },
-        "required": [
-          "steps"
-        ],
+        "required": ["steps"],
         "type": "object"
       },
       "step": true,

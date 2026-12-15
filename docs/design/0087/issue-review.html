@@ -1,112 +1,481 @@
 <!doctype html>
 <html lang="en">
-<head>
-<meta charset="utf-8">
-<title>heiko, an issue in review with its pull requests</title>
-<link rel="stylesheet" href="../0075/heiko.css">
-<link rel="stylesheet" href="./gh.css">
-<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
-<style>
-body{margin:0;background:#080a10}
-</style>
-</head>
-<body>
-<div class="app">
-<svg class="sprite" aria-hidden="true">
-<symbol id="i-working" viewBox="0 0 14 14"><rect x="1.25" y="1.25" width="11.5" height="11.5" rx="3.2" fill="none" stroke="currentColor" stroke-width="1.5"></rect><rect x="3.7" y="3.7" width="3.3" height="6.6" rx="0.9" fill="currentColor"></rect></symbol>
-<symbol id="i-done" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"></rect><path class="ck" d="M4.2 7.2l1.9 1.9 3.7-4" fill="none" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></symbol>
-<symbol id="i-stopped" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"></rect><path class="ck" d="M4.7 4.7l4.6 4.6M9.3 4.7l-4.6 4.6" fill="none" stroke-width="1.6" stroke-linecap="round"></path></symbol>
-<symbol id="i-ask" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"></rect><path class="ck" d="M5.2 5.4a1.9 1.9 0 1 1 2.7 1.7c-.6.3-.9.7-.9 1.3" fill="none" stroke-width="1.5" stroke-linecap="round"></path></symbol>
-<symbol id="i-land" viewBox="0 0 14 14"><rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"></rect><path class="ck" d="M7 3.4v4.6M4.9 6.2L7 8.3l2.1-2.1M4.2 10.4h5.6" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"></path></symbol>
-<symbol id="i-plus" viewBox="0 0 14 14"><path d="M7 2.5v9M2.5 7h9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></path></symbol>
-<symbol id="i-branch" viewBox="0 0 14 14"><circle cx="4" cy="3" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"></circle><circle cx="4" cy="11" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"></circle><circle cx="10.2" cy="5" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"></circle><path d="M4 4.6v4.8M10.2 6.6c0 2-2.4 2-6.2 2.6" fill="none" stroke="currentColor" stroke-width="1.3"></path></symbol>
-<symbol id="i-pr" viewBox="0 0 14 14"><circle cx="3.6" cy="3" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"></circle><circle cx="3.6" cy="11" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"></circle><circle cx="10.4" cy="11" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"></circle><path d="M3.6 4.6v4.8M10.4 9.4V5.2c0-1-.6-1.6-1.6-1.6H6.4M7.6 2.2L6.2 3.6l1.4 1.4" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path></symbol>
-<symbol id="i-cmt" viewBox="0 0 14 14"><path d="M2.2 3.2c0-.6.4-1 1-1h7.6c.6 0 1 .4 1 1v5.2c0 .6-.4 1-1 1H6.2L3.6 11.6V9.4h-.4c-.6 0-1-.4-1-1z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"></path></symbol>
-<symbol id="i-check" viewBox="0 0 14 14"><path d="M2.8 7.4l2.8 2.8 5.6-6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path></symbol>
-<symbol id="i-x" viewBox="0 0 14 14"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"></path></symbol>
-<symbol id="i-dot" viewBox="0 0 14 14"><circle cx="7" cy="7" r="3" fill="currentColor"></circle></symbol>
-<symbol id="i-out" viewBox="0 0 14 14"><path d="M5.5 3H3v8h8V8.5M8 2.5h3.5V6M11.2 2.8L6.5 7.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"></path></symbol>
-<symbol id="i-spark" viewBox="0 0 14 14"><path d="M7 1.8v3M7 9.2v3M1.8 7h3M9.2 7h3M3.5 3.5l2 2M8.5 8.5l2 2M10.5 3.5l-2 2M5.5 8.5l-2 2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"></path></symbol>
-<symbol id="i-chev" viewBox="0 0 14 14"><path d="M3.5 5.5l3.5 3.5 3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"></path></symbol>
-<symbol id="i-pencil" viewBox="0 0 14 14"><path d="M2.5 11.5l.6-2.6 6.2-6.2 2 2-6.2 6.2zM8.3 3.7l2 2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"></path></symbol>
-<symbol id="i-term" viewBox="0 0 14 14"><path d="M2.5 4l3 3-3 3M7.5 10.5h4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"></path></symbol>
-<symbol id="i-lock" viewBox="0 0 14 14"><rect x="2.8" y="6.2" width="8.4" height="5.8" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.3"></rect><path d="M4.8 6.2V4.6a2.2 2.2 0 0 1 4.4 0v1.6" fill="none" stroke="currentColor" stroke-width="1.3"></path></symbol>
-</svg>
-<aside class="side">
-<a href="#" class="brand" aria-label="heiko, home"><span class="mark" aria-hidden="true"><i></i><i></i></span>heiko</a>
-<div class="ws"><span class="sq cur" aria-hidden="true">H</span><span class="ws-name">heiko</span><span class="ws-rest"><button type="button" class="sq dim" aria-label="docbert">D</button><button type="button" class="sq dim" aria-label="homelab">Ho</button></span></div>
-<button type="button" class="row"><svg class="ic" aria-hidden="true"><use href="#i-plus"></use></svg>New run<span class="meta"><kbd>ctrl n</kbd></span></button>
-<a href="#" class="row">Inbox<span class="badge hot">7</span></a>
-<a href="#" class="row">Active work<span class="badge">5</span></a>
-<h2 class="sec">Runs</h2>
-<a href="#" class="row"><svg class="ic st-working" role="img" aria-label="Working"><use href="#i-working"></use></svg>retry-after</a><div class="tree"><a href="#" class="row"><svg class="ic st-working" role="img" aria-label="Working"><use href="#i-working"></use></svg>backoff, fork</a></div><a href="#" class="row"><svg class="ic st-ready" role="img" aria-label="In review"><use href="#i-land"></use></svg>rotation-jitter</a><a href="#" class="row"><svg class="ic st-ask" role="img" aria-label="Asks you"><use href="#i-ask"></use></svg>plugin-docs</a><a href="#" class="row"><svg class="ic st-stopped" role="img" aria-label="Stopped"><use href="#i-stopped"></use></svg>mutants-triage</a><a href="#" class="row"><svg class="ic st-stopped" role="img" aria-label="Stopped"><use href="#i-stopped"></use></svg>lane-audit</a>
-<h2 class="sec">Project</h2>
-<a href="#" class="row">Overview</a><a href="#" class="row on" aria-current="page">Issues<span class="badge">4</span></a><a href="#" class="row">Pull requests<span class="badge">3</span></a><a href="#" class="row">Suggestions<span class="badge">2</span></a><a href="#" class="row">Constitution</a><a href="#" class="row">Memory<span class="badge">8</span></a><a href="#" class="row">MCP servers</a>
-<div class="side-foot"><a href="#" class="row">Plugins</a><a href="#" class="row">Models and accounts</a></div>
-</aside>
-<main class="main">
-<header class="bar">
-<span class="crumb">heiko &nbsp;/&nbsp; Issues &nbsp;/&nbsp; <b>heiko-agent#208</b></span>
-<span class="grow">
-<button type="button" class="btn ghost">Compare</button>
-<button type="button" class="btn ghost">Back to Ready</button>
-<a href="#" class="btn ghost">Open on GitHub<svg class="ic" aria-hidden="true"><use href="#i-out"></use></svg></a>
-</span>
-</header>
-<div class="split">
-<div class="thread" style="flex: 999 1 520px; min-width: 0">
-<div class="col">
-<div style="display:flex;flex-direction:column;gap:12px;margin-bottom:6px">
-<span class="name">heiko-agent#208</span>
-<h1 class="title">Spread out connection rotations with jitter</h1>
-</div>
-<div class="prset" aria-label="Pull requests of this issue">
-<div class="pr"><svg class="ic" aria-hidden="true"><use href="#i-pr"></use></svg><span style="min-width:0"><b>heiko-agent#215</b> <span class="sub3">Closes #208</span></span><span class="meta2"><svg class="ic ok" role="img" aria-label="Passed"><use href="#i-check"></use></svg>12 of 12</span><span class="meta2"><svg class="ic ok" role="img" aria-label="Approved"><use href="#i-check"></use></svg>mara</span><button type="button" class="btn sm">Merge</button></div>
-<div class="pr"><svg class="ic" aria-hidden="true"><use href="#i-pr"></use></svg><span style="min-width:0"><b>heiko-plugins#47</b> <span class="sub3">Part of heiko-agent#208</span></span><span class="meta2"><svg class="ic run2" role="img" aria-label="Running"><use href="#i-dot"></use></svg>3 of 7</span><span class="meta2"><span style="color:var(--text-3)">No review</span></span><button type="button" class="btn sm">Merge</button></div>
-<div class="ft"><span class="grow"><button type="button" class="btn primary" disabled style="opacity:.55">Merge both</button></span></div>
-</div>
-<div class="runtabs" role="tablist" style="margin-top:6px">
-<button type="button" class="tabx" role="tab" aria-selected="false"><svg class="ic" aria-hidden="true"><use href="#i-cmt"></use></svg>On GitHub<span class="n">5</span></button>
-<button type="button" class="tabx on" role="tab" aria-selected="true"><svg class="ic st-ready" role="img" aria-label="In review"><use href="#i-land"></use></svg>rotation-jitter</button>
-</div>
-<div class="feed">
-<div class="evs">
-<div class="ev"><span class="i"><svg class="ic" aria-hidden="true"><use href="#i-pr"></use></svg></span><span class="w"><b>pull_request</b><span class="s path">heiko-agent#215, heiko-plugins#47</span></span><span class="r"><span>2 opened</span></span></div>
-<div class="ev"><span class="i"><svg class="ic" aria-hidden="true"><use href="#i-check"></use></svg></span><span class="w"><b>issue_check</b><span class="s path">#208 · all three</span></span><span class="r"><span>3/3</span></span></div>
-</div>
-<p class="say in">Both pull requests are open and linked to each other. <code>#215</code> closes the issue on GitHub when it merges; the plugins one only says it is part of it.</p>
-</div>
-<form class="composer" style="margin-top:auto">
-<label for="c208" class="sr">Reply to go on with this run</label>
-<textarea id="c208" name="t" rows="1" placeholder="Reply to go on with this run"></textarea>
-<div class="tools">
-<span class="with">with <button type="button" class="word">gpt-6.2-sol</button> <button type="button" class="word">auto</button></span>
-<span class="hints"><button type="button" class="ib" aria-label="Attach a file">@</button><button type="button" class="ib" aria-label="Run a command">/</button></span>
-<button type="submit" class="btn primary">Send <kbd>↵</kbd></button>
-</div>
-</form>
-</div>
-</div>
-<aside class="props" aria-label="Issue properties">
-<dl style="margin:0">
-<div class="prop"><dt>On GitHub</dt><dd><a href="#" class="gh">heiko-agent#208<svg class="ic" aria-hidden="true"><use href="#i-out"></use></svg></a></dd></div>
-<div class="prop"><dt>Column</dt><dd><button type="button" class="pill">In review</button></dd></div>
-<div class="prop"><dt>Priority</dt><dd><span class="pill" style="font-family:var(--mono)">P2</span></dd></div>
-<div class="prop"><dt>Opened by</dt><dd><span class="av me" role="img" aria-label="You">C</span>You</dd></div>
-</dl>
-<div style="display:flex;flex-direction:column;gap:8px"><h2 style="display:flex;gap:8px">Done when<span class="num">3/3</span></h2>
-<ul class="chks" style="font-size:13px">
-<li class="on"><span class="box" aria-hidden="true"></span>Rotations spread over 30 s</li>
-<li class="on"><span class="box" aria-hidden="true"></span>No two lanes rotate at once</li>
-<li class="on"><span class="box" aria-hidden="true"></span>The plugin host sees the new events</li>
-</ul></div>
-<div><h2>Repositories</h2>
-<a href="#" class="prow"><svg class="ic" aria-hidden="true"><use href="#i-branch"></use></svg>heiko-agent<span class="num"><span class="plus">+64</span><span class="minus">−12</span></span></a>
-<a href="#" class="prow"><svg class="ic" aria-hidden="true"><use href="#i-branch"></use></svg>heiko-plugins<span class="num"><span class="plus">+9</span><span class="minus">−2</span></span></a></div>
-<a href="#" class="pfoot">Details<svg class="ic" style="transform: rotate(-90deg)" aria-hidden="true"><use href="#i-chev"></use></svg></a>
-</aside>
-</div>
-</main>
-</div>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <title>heiko, an issue in review with its pull requests</title>
+    <link rel="stylesheet" href="../0075/heiko.css" />
+    <link rel="stylesheet" href="./gh.css" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      body {
+        margin: 0;
+        background: #080a10;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app">
+      <svg class="sprite" aria-hidden="true">
+        <symbol id="i-working" viewBox="0 0 14 14">
+          <rect
+            x="1.25"
+            y="1.25"
+            width="11.5"
+            height="11.5"
+            rx="3.2"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+          ></rect>
+          <rect x="3.7" y="3.7" width="3.3" height="6.6" rx="0.9" fill="currentColor"></rect>
+        </symbol>
+        <symbol id="i-done" viewBox="0 0 14 14">
+          <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"></rect>
+          <path
+            class="ck"
+            d="M4.2 7.2l1.9 1.9 3.7-4"
+            fill="none"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          ></path>
+        </symbol>
+        <symbol id="i-stopped" viewBox="0 0 14 14">
+          <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"></rect>
+          <path
+            class="ck"
+            d="M4.7 4.7l4.6 4.6M9.3 4.7l-4.6 4.6"
+            fill="none"
+            stroke-width="1.6"
+            stroke-linecap="round"
+          ></path>
+        </symbol>
+        <symbol id="i-ask" viewBox="0 0 14 14">
+          <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"></rect>
+          <path
+            class="ck"
+            d="M5.2 5.4a1.9 1.9 0 1 1 2.7 1.7c-.6.3-.9.7-.9 1.3"
+            fill="none"
+            stroke-width="1.5"
+            stroke-linecap="round"
+          ></path>
+        </symbol>
+        <symbol id="i-land" viewBox="0 0 14 14">
+          <rect x="0.5" y="0.5" width="13" height="13" rx="3.6" fill="currentColor"></rect>
+          <path
+            class="ck"
+            d="M7 3.4v4.6M4.9 6.2L7 8.3l2.1-2.1M4.2 10.4h5.6"
+            fill="none"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          ></path>
+        </symbol>
+        <symbol id="i-plus" viewBox="0 0 14 14">
+          <path
+            d="M7 2.5v9M2.5 7h9"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+          ></path>
+        </symbol>
+        <symbol id="i-branch" viewBox="0 0 14 14">
+          <circle
+            cx="4"
+            cy="3"
+            r="1.6"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+          ></circle>
+          <circle
+            cx="4"
+            cy="11"
+            r="1.6"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+          ></circle>
+          <circle
+            cx="10.2"
+            cy="5"
+            r="1.6"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+          ></circle>
+          <path
+            d="M4 4.6v4.8M10.2 6.6c0 2-2.4 2-6.2 2.6"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+          ></path>
+        </symbol>
+        <symbol id="i-pr" viewBox="0 0 14 14">
+          <circle
+            cx="3.6"
+            cy="3"
+            r="1.6"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+          ></circle>
+          <circle
+            cx="3.6"
+            cy="11"
+            r="1.6"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+          ></circle>
+          <circle
+            cx="10.4"
+            cy="11"
+            r="1.6"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+          ></circle>
+          <path
+            d="M3.6 4.6v4.8M10.4 9.4V5.2c0-1-.6-1.6-1.6-1.6H6.4M7.6 2.2L6.2 3.6l1.4 1.4"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          ></path>
+        </symbol>
+        <symbol id="i-cmt" viewBox="0 0 14 14">
+          <path
+            d="M2.2 3.2c0-.6.4-1 1-1h7.6c.6 0 1 .4 1 1v5.2c0 .6-.4 1-1 1H6.2L3.6 11.6V9.4h-.4c-.6 0-1-.4-1-1z"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linejoin="round"
+          ></path>
+        </symbol>
+        <symbol id="i-check" viewBox="0 0 14 14">
+          <path
+            d="M2.8 7.4l2.8 2.8 5.6-6"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          ></path>
+        </symbol>
+        <symbol id="i-x" viewBox="0 0 14 14">
+          <path
+            d="M3.5 3.5l7 7M10.5 3.5l-7 7"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+          ></path>
+        </symbol>
+        <symbol id="i-dot" viewBox="0 0 14 14">
+          <circle cx="7" cy="7" r="3" fill="currentColor"></circle>
+        </symbol>
+        <symbol id="i-out" viewBox="0 0 14 14">
+          <path
+            d="M5.5 3H3v8h8V8.5M8 2.5h3.5V6M11.2 2.8L6.5 7.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          ></path>
+        </symbol>
+        <symbol id="i-spark" viewBox="0 0 14 14">
+          <path
+            d="M7 1.8v3M7 9.2v3M1.8 7h3M9.2 7h3M3.5 3.5l2 2M8.5 8.5l2 2M10.5 3.5l-2 2M5.5 8.5l-2 2"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linecap="round"
+          ></path>
+        </symbol>
+        <symbol id="i-chev" viewBox="0 0 14 14">
+          <path
+            d="M3.5 5.5l3.5 3.5 3.5-3.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          ></path>
+        </symbol>
+        <symbol id="i-pencil" viewBox="0 0 14 14">
+          <path
+            d="M2.5 11.5l.6-2.6 6.2-6.2 2 2-6.2 6.2zM8.3 3.7l2 2"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linejoin="round"
+          ></path>
+        </symbol>
+        <symbol id="i-term" viewBox="0 0 14 14">
+          <path
+            d="M2.5 4l3 3-3 3M7.5 10.5h4"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          ></path>
+        </symbol>
+        <symbol id="i-lock" viewBox="0 0 14 14">
+          <rect
+            x="2.8"
+            y="6.2"
+            width="8.4"
+            height="5.8"
+            rx="1.4"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+          ></rect>
+          <path
+            d="M4.8 6.2V4.6a2.2 2.2 0 0 1 4.4 0v1.6"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.3"
+          ></path>
+        </symbol>
+      </svg>
+      <aside class="side">
+        <a href="#" class="brand" aria-label="heiko, home"
+          ><span class="mark" aria-hidden="true"><i></i><i></i></span>heiko</a
+        >
+        <div class="ws">
+          <span class="sq cur" aria-hidden="true">H</span><span class="ws-name">heiko</span
+          ><span class="ws-rest"
+            ><button type="button" class="sq dim" aria-label="docbert">D</button
+            ><button type="button" class="sq dim" aria-label="homelab">Ho</button></span
+          >
+        </div>
+        <button type="button" class="row">
+          <svg class="ic" aria-hidden="true"><use href="#i-plus"></use></svg>New run<span
+            class="meta"
+            ><kbd>ctrl n</kbd></span
+          >
+        </button>
+        <a href="#" class="row">Inbox<span class="badge hot">7</span></a>
+        <a href="#" class="row">Active work<span class="badge">5</span></a>
+        <h2 class="sec">Runs</h2>
+        <a href="#" class="row"
+          ><svg class="ic st-working" role="img" aria-label="Working">
+            <use href="#i-working"></use></svg
+          >retry-after</a
+        >
+        <div class="tree">
+          <a href="#" class="row"
+            ><svg class="ic st-working" role="img" aria-label="Working">
+              <use href="#i-working"></use></svg
+            >backoff, fork</a
+          >
+        </div>
+        <a href="#" class="row"
+          ><svg class="ic st-ready" role="img" aria-label="In review">
+            <use href="#i-land"></use></svg
+          >rotation-jitter</a
+        ><a href="#" class="row"
+          ><svg class="ic st-ask" role="img" aria-label="Asks you"><use href="#i-ask"></use></svg
+          >plugin-docs</a
+        ><a href="#" class="row"
+          ><svg class="ic st-stopped" role="img" aria-label="Stopped">
+            <use href="#i-stopped"></use></svg
+          >mutants-triage</a
+        ><a href="#" class="row"
+          ><svg class="ic st-stopped" role="img" aria-label="Stopped">
+            <use href="#i-stopped"></use></svg
+          >lane-audit</a
+        >
+        <h2 class="sec">Project</h2>
+        <a href="#" class="row">Overview</a
+        ><a href="#" class="row on" aria-current="page">Issues<span class="badge">4</span></a
+        ><a href="#" class="row">Pull requests<span class="badge">3</span></a
+        ><a href="#" class="row">Suggestions<span class="badge">2</span></a
+        ><a href="#" class="row">Constitution</a
+        ><a href="#" class="row">Memory<span class="badge">8</span></a
+        ><a href="#" class="row">MCP servers</a>
+        <div class="side-foot">
+          <a href="#" class="row">Plugins</a><a href="#" class="row">Models and accounts</a>
+        </div>
+      </aside>
+      <main class="main">
+        <header class="bar">
+          <span class="crumb">heiko &nbsp;/&nbsp; Issues &nbsp;/&nbsp; <b>heiko-agent#208</b></span>
+          <span class="grow">
+            <button type="button" class="btn ghost">Compare</button>
+            <button type="button" class="btn ghost">Back to Ready</button>
+            <a href="#" class="btn ghost"
+              >Open on GitHub<svg class="ic" aria-hidden="true"><use href="#i-out"></use></svg
+            ></a>
+          </span>
+        </header>
+        <div class="split">
+          <div class="thread" style="flex: 999 1 520px; min-width: 0">
+            <div class="col">
+              <div style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 6px">
+                <span class="name">heiko-agent#208</span>
+                <h1 class="title">Spread out connection rotations with jitter</h1>
+              </div>
+              <div class="prset" aria-label="Pull requests of this issue">
+                <div class="pr">
+                  <svg class="ic" aria-hidden="true"><use href="#i-pr"></use></svg
+                  ><span style="min-width: 0"
+                    ><b>heiko-agent#215</b> <span class="sub3">Closes #208</span></span
+                  ><span class="meta2"
+                    ><svg class="ic ok" role="img" aria-label="Passed">
+                      <use href="#i-check"></use></svg
+                    >12 of 12</span
+                  ><span class="meta2"
+                    ><svg class="ic ok" role="img" aria-label="Approved">
+                      <use href="#i-check"></use></svg
+                    >mara</span
+                  ><button type="button" class="btn sm">Merge</button>
+                </div>
+                <div class="pr">
+                  <svg class="ic" aria-hidden="true"><use href="#i-pr"></use></svg
+                  ><span style="min-width: 0"
+                    ><b>heiko-plugins#47</b> <span class="sub3">Part of heiko-agent#208</span></span
+                  ><span class="meta2"
+                    ><svg class="ic run2" role="img" aria-label="Running">
+                      <use href="#i-dot"></use></svg
+                    >3 of 7</span
+                  ><span class="meta2"><span style="color: var(--text-3)">No review</span></span
+                  ><button type="button" class="btn sm">Merge</button>
+                </div>
+                <div class="ft">
+                  <span class="grow"
+                    ><button type="button" class="btn primary" disabled style="opacity: 0.55">
+                      Merge both
+                    </button></span
+                  >
+                </div>
+              </div>
+              <div class="runtabs" role="tablist" style="margin-top: 6px">
+                <button type="button" class="tabx" role="tab" aria-selected="false">
+                  <svg class="ic" aria-hidden="true"><use href="#i-cmt"></use></svg>On GitHub<span
+                    class="n"
+                    >5</span
+                  >
+                </button>
+                <button type="button" class="tabx on" role="tab" aria-selected="true">
+                  <svg class="ic st-ready" role="img" aria-label="In review">
+                    <use href="#i-land"></use></svg
+                  >rotation-jitter
+                </button>
+              </div>
+              <div class="feed">
+                <div class="evs">
+                  <div class="ev">
+                    <span class="i"
+                      ><svg class="ic" aria-hidden="true"><use href="#i-pr"></use></svg></span
+                    ><span class="w"
+                      ><b>pull_request</b
+                      ><span class="s path">heiko-agent#215, heiko-plugins#47</span></span
+                    ><span class="r"><span>2 opened</span></span>
+                  </div>
+                  <div class="ev">
+                    <span class="i"
+                      ><svg class="ic" aria-hidden="true"><use href="#i-check"></use></svg></span
+                    ><span class="w"
+                      ><b>issue_check</b><span class="s path">#208 · all three</span></span
+                    ><span class="r"><span>3/3</span></span>
+                  </div>
+                </div>
+                <p class="say in">
+                  Both pull requests are open and linked to each other. <code>#215</code> closes the
+                  issue on GitHub when it merges; the plugins one only says it is part of it.
+                </p>
+              </div>
+              <form class="composer" style="margin-top: auto">
+                <label for="c208" class="sr">Reply to go on with this run</label>
+                <textarea
+                  id="c208"
+                  name="t"
+                  rows="1"
+                  placeholder="Reply to go on with this run"
+                ></textarea>
+                <div class="tools">
+                  <span class="with"
+                    >with <button type="button" class="word">gpt-6.2-sol</button>
+                    <button type="button" class="word">auto</button></span
+                  >
+                  <span class="hints"
+                    ><button type="button" class="ib" aria-label="Attach a file">@</button
+                    ><button type="button" class="ib" aria-label="Run a command">/</button></span
+                  >
+                  <button type="submit" class="btn primary">Send <kbd>↵</kbd></button>
+                </div>
+              </form>
+            </div>
+          </div>
+          <aside class="props" aria-label="Issue properties">
+            <dl style="margin: 0">
+              <div class="prop">
+                <dt>On GitHub</dt>
+                <dd>
+                  <a href="#" class="gh"
+                    >heiko-agent#208<svg class="ic" aria-hidden="true">
+                      <use href="#i-out"></use></svg
+                  ></a>
+                </dd>
+              </div>
+              <div class="prop">
+                <dt>Column</dt>
+                <dd><button type="button" class="pill">In review</button></dd>
+              </div>
+              <div class="prop">
+                <dt>Priority</dt>
+                <dd><span class="pill" style="font-family: var(--mono)">P2</span></dd>
+              </div>
+              <div class="prop">
+                <dt>Opened by</dt>
+                <dd><span class="av me" role="img" aria-label="You">C</span>You</dd>
+              </div>
+            </dl>
+            <div style="display: flex; flex-direction: column; gap: 8px">
+              <h2 style="display: flex; gap: 8px">Done when<span class="num">3/3</span></h2>
+              <ul class="chks" style="font-size: 13px">
+                <li class="on">
+                  <span class="box" aria-hidden="true"></span>Rotations spread over 30 s
+                </li>
+                <li class="on">
+                  <span class="box" aria-hidden="true"></span>No two lanes rotate at once
+                </li>
+                <li class="on">
+                  <span class="box" aria-hidden="true"></span>The plugin host sees the new events
+                </li>
+              </ul>
+            </div>
+            <div>
+              <h2>Repositories</h2>
+              <a href="#" class="prow"
+                ><svg class="ic" aria-hidden="true"><use href="#i-branch"></use></svg
+                >heiko-agent<span class="num"
+                  ><span class="plus">+64</span><span class="minus">−12</span></span
+                ></a
+              >
+              <a href="#" class="prow"
+                ><svg class="ic" aria-hidden="true"><use href="#i-branch"></use></svg
+                >heiko-plugins<span class="num"
+                  ><span class="plus">+9</span><span class="minus">−2</span></span
+                ></a
+              >
+            </div>
+            <a href="#" class="pfoot"
+              >Details<svg class="ic" style="transform: rotate(-90deg)" aria-hidden="true">
+                <use href="#i-chev"></use></svg
+            ></a>
+          </aside>
+        </div>
+      </main>
+    </div>
+  </body>
 </html>

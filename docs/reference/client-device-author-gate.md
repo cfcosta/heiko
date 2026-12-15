@@ -4,12 +4,12 @@ This document records the shipped binary digests, automated sync and security re
 
 ## Shipped binaries (`7833d9cead43`)
 
-| Artifact | Path / Identifier | SHA-256 |
-| --- | --- | --- |
-| Desktop `heiko` | `/nix/store/bkf75pj823p3r4i6drh8jx3hw3955phw-heiko/bin/heiko` (`heiko 0.1.0`) | `9acbaba998b0858ba2d3fcbf6d3cecbab3979d6583a0f0fa4e031dbff462e1dc` |
-| Author CLI `heiko-plugin` | `/nix/store/bkf75pj823p3r4i6drh8jx3hw3955phw-heiko/bin/heiko-plugin` | `ae414aec969f94b271987f4a688a90670132eda6454935ee1f51f3dbf64defc2` |
-| Android APK | `/nix/store/jwwkrix32rg23wbrwqc4aqmby9mqy42l-heiko-phone-apk-0.1.0/heiko-phone-debug.apk` | `3dfe2a40ab8e0c07c554374efd00149187683f8998b4139a941af0f90e43c18a` |
-| Bundled Luau root archive | `assets/client/default.sha256` inside APK | `613a5f5b6d004af79f8f6a936d8d06ef61a4a0a8f13cd991c1cf2c907b3e4765` |
+| Artifact                  | Path / Identifier                                                                         | SHA-256                                                            |
+| ------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Desktop `heiko`           | `/nix/store/bkf75pj823p3r4i6drh8jx3hw3955phw-heiko/bin/heiko` (`heiko 0.1.0`)             | `9acbaba998b0858ba2d3fcbf6d3cecbab3979d6583a0f0fa4e031dbff462e1dc` |
+| Author CLI `heiko-plugin` | `/nix/store/bkf75pj823p3r4i6drh8jx3hw3955phw-heiko/bin/heiko-plugin`                      | `ae414aec969f94b271987f4a688a90670132eda6454935ee1f51f3dbf64defc2` |
+| Android APK               | `/nix/store/jwwkrix32rg23wbrwqc4aqmby9mqy42l-heiko-phone-apk-0.1.0/heiko-phone-debug.apk` | `3dfe2a40ab8e0c07c554374efd00149187683f8998b4139a941af0f90e43c18a` |
+| Bundled Luau root archive | `assets/client/default.sha256` inside APK                                                 | `613a5f5b6d004af79f8f6a936d8d06ef61a4a0a8f13cd991c1cf2c907b3e4765` |
 
 ## Automated sync and security regression
 
@@ -52,11 +52,11 @@ Device properties (`10.177.0.2:5555`):
 
 Cold-start samples on `7833d9cead43` (`am start -n dev.cfcosta.heiko/.HeikoActivity`, default bundled Luau root, no intent flags):
 
-| Sample | Cold start | Total PSS | Startup log marker |
-| --- | --- | --- | --- |
-| 1 | `505 ms` | `174.5 MB` | `phone client startup mode=luau sha256=613a5f5b6d004af79f8f6a936d8d06ef61a4a0a8f13cd991c1cf2c907b3e4765` |
-| 2 | `501 ms` | `173.0 MB` | `phone client startup mode=luau sha256=613a5f5b6d004af79f8f6a936d8d06ef61a4a0a8f13cd991c1cf2c907b3e4765` |
-| 3 | `494 ms` | `172.8 MB` | `phone client startup mode=luau sha256=613a5f5b6d004af79f8f6a936d8d06ef61a4a0a8f13cd991c1cf2c907b3e4765` |
+| Sample | Cold start | Total PSS  | Startup log marker                                                                                       |
+| ------ | ---------- | ---------- | -------------------------------------------------------------------------------------------------------- |
+| 1      | `505 ms`   | `174.5 MB` | `phone client startup mode=luau sha256=613a5f5b6d004af79f8f6a936d8d06ef61a4a0a8f13cd991c1cf2c907b3e4765` |
+| 2      | `501 ms`   | `173.0 MB` | `phone client startup mode=luau sha256=613a5f5b6d004af79f8f6a936d8d06ef61a4a0a8f13cd991c1cf2c907b3e4765` |
+| 3      | `494 ms`   | `172.8 MB` | `phone client startup mode=luau sha256=613a5f5b6d004af79f8f6a936d8d06ef61a4a0a8f13cd991c1cf2c907b3e4765` |
 
 ## Interactive paired device checklist
 
