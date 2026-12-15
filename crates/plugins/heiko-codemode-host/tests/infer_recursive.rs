@@ -939,3 +939,151 @@ return { rev = listed.rev, files = listed.files, content = file.content }
         model.assert_exhausted();
     });
 }
+
+/// Answers each `tools.infer` leaf call from its prompt, and leaves the outer
+/// run to a script.
+struct AnsweringLlm {
+    outer: ScriptedModel,
+    answer: fn(&str) -> String,
+    prompts: Arc<Mutex<Vec<String>>>,
+}
+
+struct AnsweringSession {
+    settings: Settings,
+    answer: fn(&str) -> String,
+    prompts: Arc<Mutex<Vec<String>>>,
+}
+
+impl LlmSession for AnsweringSession {
+    fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    fn set_reasoning(&mut self, effort: Option<ReasoningEffort>) {
+        self.settings.reasoning = effort;
+    }
+
+    fn respond(&mut self, input: &[Message], now: Timestamp) -> EventStream {
+        let Some(Message::User(user)) = input.first() else {
+            panic!("a leaf call starts with its prompt: {input:?}");
+        };
+        let prompt = user.content.text();
+        let text = (self.answer)(&prompt);
+        self.prompts.lock().unwrap().push(prompt);
+        Box::pin(futures_util::stream::iter([
+            AssistantEvent::Start {
+                model: self.settings.model.clone(),
+                response_id: None,
+                timestamp: now,
+            },
+            AssistantEvent::TextStart { index: 0 },
+            AssistantEvent::TextEnd {
+                index: 0,
+                content: TextContent {
+                    text,
+                    text_signature: None,
+                },
+            },
+            AssistantEvent::Done {
+                reason: DoneReason::Stop,
+                usage: usage(1, 0.0),
+                response_id: None,
+            },
+        ]))
+    }
+}
+
+impl Llm for AnsweringLlm {
+    fn open(
+        &self,
+        settings: Settings,
+    ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
+        if !settings.tools.is_empty() {
+            return self.outer.open(settings);
+        }
+        let session = AnsweringSession {
+            settings,
+            answer: self.answer,
+            prompts: self.prompts.clone(),
+        };
+        Box::pin(async move { Ok(Box::new(session) as Box<dyn LlmSession>) })
+    }
+}
+
+/// The recipe as the model reads it in the shipped skill.
+fn dag_recipe() -> String {
+    let skill = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+        "../../../plugins/heiko-skills/skills/recursive-decomposition/SKILL.md",
+    );
+    let text = std::fs::read_to_string(skill).unwrap();
+    let (_, section) = text.split_once("## 3. ").unwrap();
+    let (_, code) = section.split_once("```luau\n").unwrap();
+    code.split_once("```").unwrap().0.to_owned()
+}
+
+/// A node that keeps failing used to be retried without end, and every node
+/// was reported as solved.
+#[test]
+fn the_dag_recipe_stops_and_names_what_it_could_not_solve() {
+    const SOLVE: &str = "Solve in isolation";
+    fn answer(prompt: &str) -> String {
+        if prompt.contains("Return JSON DAG") {
+            return json!({
+                "nodes": [
+                    { "id": "a", "question": "good a", "deps": [] },
+                    { "id": "b", "question": "good b", "deps": ["a"] },
+                    { "id": "bad", "question": "wrong", "deps": [] },
+                    { "id": "c", "question": "good c", "deps": ["bad"] },
+                    { "id": "x", "question": "good x", "deps": ["y"] },
+                    { "id": "y", "question": "good y", "deps": ["x"] },
+                ],
+                "final": "b",
+            })
+            .to_string();
+        }
+        if prompt.contains(SOLVE) {
+            return "42".to_owned();
+        }
+        json!({ "correct": !prompt.contains("wrong"), "reason": "checked" })
+            .to_string()
+    }
+
+    block_on(async {
+        let recipe = dag_recipe();
+        let outer = ScriptedModel::new()
+            .turn(outer_call("store(\"problem\", \"the problem\")\nreturn 1"))
+            .turn(outer_call(&recipe))
+            .turn(|turn| turn.text("done"));
+        let prompts = Arc::new(Mutex::new(Vec::new()));
+        let llm = AnsweringLlm {
+            outer: outer.clone(),
+            answer,
+            prompts: prompts.clone(),
+        };
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let agent = Agent::new(llm).plugin(Codemode::new(None));
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(30),
+            agent.run("go", &store),
+        )
+        .await
+        .expect("the recipe ends")
+        .unwrap();
+
+        let res = results(&store, &outcome.run.0).await;
+        assert!(!res[1].is_error, "{:?}", res[1].content);
+        let body: Value = serde_json::from_str(&result_text(&res[1])).unwrap();
+        assert_eq!(body["answers"], json!({ "a": "42", "b": "42" }));
+        assert_eq!(body["unsolved"], json!(["bad", "c", "x", "y"]));
+
+        let prompts = prompts.lock().unwrap();
+        let tried: Vec<_> = prompts
+            .iter()
+            .filter(|p| p.contains(SOLVE) && p.contains("\"wrong\""))
+            .collect();
+        assert_eq!(tried.len(), 3);
+        assert!(!tried[0].contains("rejected"), "{}", tried[0]);
+        assert!(tried[1].contains("rejected"), "{}", tried[1]);
+        outer.assert_exhausted();
+    });
+}

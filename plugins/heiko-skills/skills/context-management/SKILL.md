@@ -5,7 +5,9 @@ description: "Load on long, multi-phase, or high-context runs before editing `.h
 
 # Context Management (3-Zone Layout)
 
-Your live working transcript is mirrored at `.heiko/context.md`. You can inspect, prune, or condense it with standard file tools. System instructions stay outside the mirror and remain immutable. Every edit is validated on turn end; malformed delimiters or unpaired tool calls roll back automatically.
+Your live working transcript is mirrored at `.heiko/context.md`. You can inspect, prune, or condense it with standard file tools. System instructions stay outside the mirror and remain immutable. Every edit is validated on turn end; malformed delimiters or unpaired tool calls roll back automatically, and the last tool result of that turn then says `[context edit rejected: ...]`. Read the file again before you retry.
+
+You may make up turn kinds that suit the work, such as `[[CTX_TURN search]]`: they are kept as notes under that name.
 
 Organize the transcript into three zones so you stay sharp without thrashing the prompt cache.
 
@@ -37,7 +39,7 @@ Zone C holds recent exploration turns, tool calls, and raw tool outputs.
 
 Oversized inputs, large tool outputs, and any turns you drop or condense from `.heiko/context.md` are archived into immutable artifact handles (`art:<id>`).
 
-- Condense confidently: raw pre-edit turns are snapshotted automatically when artifact storage is active, so nothing is lost.
+- Condense confidently: raw pre-edit turns are snapshotted automatically when artifact storage is active, and a `[Context edited: ...]` notice in the transcript carries the `art:<id>` handle that holds them. Keep the handles you may need when you prune those notices.
 - When you need exact lines from an externalized or archived payload, read a bounded slice on demand via `artifacts.read_range("art:<id>", offset, limit)` or `artifact_read` instead of pasting large blobs back into the transcript.
 
 ## Crew Context Mirrors (`.heiko/crew/<id>/context.md`)

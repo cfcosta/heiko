@@ -68,39 +68,70 @@ return { total = #merged, failed_slices = failed }
 
 ## 3. Compositional DAG + Memoization (Multi-Hop)
 
-Plan dependency nodes first, dispatch ready layers in one `batch`, memoize verified answers in `store("answers", answers)`, and assemble by lookup.
+Plan dependency nodes first, dispatch every ready node in one `batch`, and have a second call check each answer before another node uses it. Give each node three tries, then report it as unsolved: a node that keeps failing must not be retried forever, and the nodes that depend on it (or on each other) can never become ready.
 
 ```luau
 local plan = json.decode(tools.infer({
     task = "Return JSON DAG { nodes = [{ id, question, deps }], final = string }. Copy questions verbatim; do not solve.",
     context = load("problem"),
 }).value)
-local answers = {}
+local verdict = {
+    type = "object",
+    properties = { correct = { type = "boolean" }, reason = { type = "string" } },
+    required = { "correct", "reason" },
+    additionalProperties = false,
+}
+local answers, tries, rejected = {}, {}, {}
 while true do
-    local ready = {}
+    local ready, solve = {}, {}
     for _, n in ipairs(plan.nodes) do
-        if answers[n.id] == nil then
-            local ok = true
-            for _, d in ipairs(n.deps) do if answers[d] == nil then ok = false; break end end
-            if ok then table.insert(ready, n) end
+        local ok, parents = answers[n.id] == nil and (tries[n.id] or 0) < 3, {}
+        for _, d in ipairs(n.deps) do
+            parents[d] = answers[d]
+            if answers[d] == nil then ok = false end
+        end
+        if ok then
+            tries[n.id] = (tries[n.id] or 0) + 1
+            table.insert(ready, { id = n.id, question = n.question, parents = parents })
+            table.insert(solve, {
+                task = "Solve in isolation using the exact parent values. Return only the final value.",
+                context = { question = n.question, parents = parents, rejected = rejected[n.id] },
+            })
         end
     end
     if #ready == 0 then break end
-    local batch = {}
-    for _, n in ipairs(ready) do
-        local parents = {}
-        for _, d in ipairs(n.deps) do parents[d] = answers[d] end
-        table.insert(batch, {
-            task = "Solve in isolation using exact verified parent values. Return only the final value.",
-            context = { question = n.question, parents = parents },
-        })
+    local drafts, check = {}, {}
+    for i, r in ipairs(tools.infer({ batch = solve }).results) do
+        if r.ok then
+            local n = ready[i]
+            table.insert(drafts, { id = n.id, value = r.value })
+            table.insert(check, {
+                task = "Solve the question independently, then say whether the proposed answer is correct.",
+                context = { question = n.question, parents = n.parents, proposed = r.value },
+                schema = verdict,
+            })
+        end
     end
-    local out = tools.infer({ batch = batch })
-    for i, r in ipairs(out.results) do if r.ok then answers[ready[i].id] = r.value end end
+    if #check > 0 then
+        for i, r in ipairs(tools.infer({ batch = check }).results) do
+            local draft = drafts[i]
+            if r.ok and r.value.correct then
+                answers[draft.id] = draft.value
+            elseif r.ok then
+                rejected[draft.id] = { answer = draft.value, reason = r.value.reason }
+            end
+        end
+    end
+end
+local unsolved = {}
+for _, n in ipairs(plan.nodes) do
+    if answers[n.id] == nil then table.insert(unsolved, n.id) end
 end
 store("answers", answers)
-return { solved = #plan.nodes, answers = answers }
+return { answers = answers, unsolved = unsolved }
 ```
+
+Assemble the final answer by lookup in `answers`. If `unsolved` is not empty, say so instead of filling the gap.
 
 ## 4. Nested Sub-RLM (`depth = 1..3`), `final_artifact`, and `.heiko/lib/`
 
@@ -108,6 +139,7 @@ return { solved = #plan.nodes, answers = answers }
   ```luau
   local res = tools.infer({ task = "Find conflicting pairs across the artifact.", context = { handle = "art:..." }, depth = 1 })
   ```
+- **Large answers from a worker:** When the worker calls `final_artifact`, the result carries `res.artifact.handle`. Read it with `artifacts.read_range(...)`; `res.value` is only the worker's closing line.
 - **Symbolic output:** Assemble large outputs in Luau instead of regenerating prose:
   ```luau
   local art = artifacts.write(table.concat(load("merged") or {}, "\n") .. "\n", "report")
