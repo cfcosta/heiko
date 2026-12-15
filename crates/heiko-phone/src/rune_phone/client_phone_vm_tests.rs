@@ -194,13 +194,14 @@ fn client_phone_vm_boots_and_recovers_offline_in_a_registry_free_process() {
         let mut phone =
             PhoneRuneState::new_with_client_bundle("phone", &bytes, &digest);
         phone.shell.start_phone_client_root(bad, expected);
-        let mut runner =
-            RuneScreenRunner::new(phone.shell.clone(), PHONE_VIEWPORT);
+        let runner = RuneScreenRunner::new(phone.shell.clone(), PHONE_VIEWPORT);
         assert!(!visible(&runner, "luau-window-root"));
         assert!(!visible(&runner, MARKER));
+        assert!(visible(&runner, "recovery-shell"));
+        assert!(visible(&runner, "packaged-root-recovery"));
         assert!(visible(&runner, "The Luau interface could not start."));
-        runner.click("phone-client-pair").unwrap();
-        assert!(visible(&runner, "Pair with your computer"));
+        assert!(visible(&runner, "recovery-error-reason"));
+        assert!(visible(&runner, "recovery-retry-client"));
     }
     assert_eq!(scans.load(Ordering::SeqCst), 0);
 }

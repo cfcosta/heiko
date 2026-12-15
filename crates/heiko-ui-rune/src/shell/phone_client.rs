@@ -16,16 +16,14 @@ impl RuneShellState {
     /// recovery available independently of its layout.
     pub fn start_phone_client_root(&mut self, bytes: &[u8], digest: &str) {
         self.window_root = ActiveRoot::Bundled;
-        self.phone_client_recovery_reason =
-            super::packaged_root::activate_verified(
-                self,
-                Verified::verify_outer_only(bytes, digest),
-            )
-            .err();
+        let _ = super::packaged_root::activate_verified(
+            self,
+            Verified::verify_outer_only(bytes, digest),
+        );
     }
 
     pub fn phone_client_recovery_reason(&self) -> Option<&str> {
-        self.phone_client_recovery_reason.as_deref()
+        self.packaged_root_recovery_reason.as_deref()
     }
 
     pub fn phone_client_root_ready(&self) -> bool {

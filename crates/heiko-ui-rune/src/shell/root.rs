@@ -347,6 +347,7 @@ impl RuneShellState {
             self.retire_release_project_pages();
         }
         self.packaged_root_recovery = false;
+        self.packaged_root_recovery_reason = None;
     }
 
     pub fn root_archive_digest(&self) -> Option<&str> {
@@ -377,7 +378,7 @@ impl RuneShellState {
         }
     }
 
-    /// Returns to the trusted native root and expires installed callbacks.
+    /// Returns to the minimal crash-recovery banner and expires installed callbacks.
     pub fn recover_client_release(&mut self, failed: bool) {
         self.retire_release_project_pages();
         if let Some(owner) = self.release_children_owner() {
@@ -387,6 +388,18 @@ impl RuneShellState {
         self.revoke_secret_entry();
         self.window_root = ActiveRoot::Bundled;
         self.packaged_root_recovery = failed;
+        if !failed {
+            self.packaged_root_recovery_reason = None;
+        }
+    }
+
+    /// Returns to the crash-recovery banner and records the failure reason.
+    pub fn recover_client_release_with_reason(
+        &mut self,
+        reason: impl Into<String>,
+    ) {
+        self.recover_client_release(true);
+        self.packaged_root_recovery_reason = Some(reason.into());
     }
 
     /// Adopts the packaged client only after its first valid local frame.
@@ -433,6 +446,8 @@ impl RuneShellState {
             client,
             installation,
         };
+        self.packaged_root_recovery = false;
+        self.packaged_root_recovery_reason = None;
         self.sync_agent_form();
         Ok(())
     }
@@ -453,6 +468,8 @@ impl RuneShellState {
             client,
             installation,
         };
+        self.packaged_root_recovery = false;
+        self.packaged_root_recovery_reason = None;
         Ok(())
     }
 
@@ -465,6 +482,10 @@ impl RuneShellState {
         self.retire_release_project_pages();
         self.unmount_packaged_default_children();
         self.revoke_secret_entry();
+        if matches!(root, ActiveRoot::Installed { .. }) {
+            self.packaged_root_recovery = false;
+            self.packaged_root_recovery_reason = None;
+        }
         self.window_root = root;
         Ok(())
     }
@@ -482,10 +503,15 @@ impl RuneShellState {
         }
     }
 
-    /// Whether the window fell back to the native root after a packaged Luau
+    /// Whether the window fell back to the crash-recovery banner after a Luau
     /// root failure.
     pub const fn packaged_root_recovery(&self) -> bool {
         self.packaged_root_recovery
+    }
+
+    /// Error message explaining why the Luau client root failed to load.
+    pub fn packaged_root_recovery_reason(&self) -> Option<&str> {
+        self.packaged_root_recovery_reason.as_deref()
     }
 }
 
@@ -598,5 +624,78 @@ return ui.root {{
         assert_eq!(desktop.root(), Choice::Bundled);
         assert!(control(&desktop, "view-two-desktop").is_none());
         assert!(control(&phone, "view-two-phone").is_some());
+    }
+
+    fn key_present(runner: &RuneScreenRunner, key: &str) -> bool {
+        runner
+            .elements()
+            .into_iter()
+            .any(|el| !el.exiting && el.key.as_deref() == Some(key))
+    }
+
+    fn text_of_key(runner: &RuneScreenRunner, key: &str) -> Option<String> {
+        runner
+            .elements()
+            .into_iter()
+            .find(|el| !el.exiting && el.key.as_deref() == Some(key))
+            .and_then(|el| el.text)
+    }
+
+    #[test]
+    fn bundled_root_renders_minimal_crash_recovery_banner_with_error_and_actions()
+     {
+        let mut catalog = Catalog::default();
+        let source = r#"
+local ui = require("heiko").ui
+return ui.root {
+    id = "root",
+    render = function(_, nav)
+        return ui.button("recovered-luau-root", nav.back())
+    end,
+}
+"#;
+        catalog
+            .register_luau(
+                id("ok"),
+                1,
+                [("client".into(), source.into())].into(),
+                "client".into(),
+            )
+            .unwrap();
+
+        let mut state = RuneShellState::sample();
+        state
+            .recover_client_release_with_reason("simulated Luau startup crash");
+        let mut runner = RuneScreenRunner::new(state, (1280.0, 800.0));
+
+        assert_eq!(runner.root(), Choice::Bundled);
+        assert!(runner.state().packaged_root_recovery());
+        assert_eq!(
+            runner.state().packaged_root_recovery_reason(),
+            Some("simulated Luau startup crash")
+        );
+        assert!(key_present(&runner, "recovery-shell"));
+        assert!(key_present(&runner, "packaged-root-recovery"));
+        assert_eq!(
+            text_of_key(&runner, "recovery-error-reason").as_deref(),
+            Some("simulated Luau startup crash")
+        );
+        assert!(key_present(&runner, "recovery-retry-client"));
+
+        // Clicking "Reload client" retries packaged_root::activate without
+        // panicking or emitting workspace side effects.
+        runner.click("recovery-retry-client").unwrap();
+        assert!(runner.state_mut().take_workspace_events().is_empty());
+
+        // Mounting a valid Luau root clears recovery state and replaces the banner.
+        runner
+            .choose_root(&catalog, &Choice::Installed(id("ok")))
+            .unwrap();
+        assert_eq!(runner.root(), Choice::Installed(id("ok")));
+        assert!(!runner.state().packaged_root_recovery());
+        assert_eq!(runner.state().packaged_root_recovery_reason(), None);
+        assert!(!key_present(&runner, "recovery-shell"));
+        assert!(!key_present(&runner, "packaged-root-recovery"));
+        assert!(control(&runner, "recovered-luau-root").is_some());
     }
 }

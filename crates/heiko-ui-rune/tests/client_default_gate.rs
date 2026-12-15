@@ -49,8 +49,7 @@ use tempfile::TempDir;
 const DEFAULT_ROOT_PACKAGE: &str = "heiko-default-root";
 const DEFAULT_ROOT_CONTRIBUTION: &str = "window";
 const RECOVERY_BANNER_KEY: &str = "packaged-root-recovery";
-const RECOVERY_BANNER_TEXT: &str =
-    "The Luau interface could not start. The native interface is active.";
+const RECOVERY_BANNER_TEXT: &str = "The Luau interface could not start.";
 
 fn default_root_id() -> ClientContribution {
     ClientContribution {

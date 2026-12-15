@@ -95,7 +95,8 @@ pub fn read_archive(path: &Path) -> Result<Verified, String> {
 }
 
 /// Installs a verified default root archive (or marks native recovery active
-/// if verification or installation fails) and returns its digest on success.
+/// with the failure reason if verification or installation fails) and returns
+/// its digest on success.
 pub(super) fn activate_verified(
     state: &mut crate::RuneShellState,
     archive: Result<Verified, String>,
@@ -104,7 +105,16 @@ pub(super) fn activate_verified(
         state.install_default_luau_root(&archive)?;
         Ok(archive.digest().to_owned())
     });
-    state.packaged_root_recovery = result.is_err();
+    match &result {
+        Ok(_) => {
+            state.packaged_root_recovery = false;
+            state.packaged_root_recovery_reason = None;
+        }
+        Err(reason) => {
+            state.packaged_root_recovery = true;
+            state.packaged_root_recovery_reason = Some(reason.clone());
+        }
+    }
     result
 }
 

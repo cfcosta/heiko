@@ -298,9 +298,9 @@ end }
     runner.choose_root(&roots, &Choice::Bundled).unwrap();
     let elements = runner.elements();
     assert!(
-        elements
-            .iter()
-            .any(|el| !el.exiting && el.key.as_deref() == Some("setup-root"))
+        elements.iter().any(
+            |el| !el.exiting && el.key.as_deref() == Some("recovery-shell")
+        )
     );
     assert!(
         elements

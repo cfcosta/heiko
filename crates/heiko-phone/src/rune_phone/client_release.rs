@@ -642,7 +642,7 @@ impl Activation {
     ) -> bool {
         eprintln!("heiko-phone: could not activate client release: {error}");
         if self.active.is_none() {
-            shell.recover_client_release(true);
+            shell.recover_client_release_with_reason(error.to_string());
             return true;
         }
         false

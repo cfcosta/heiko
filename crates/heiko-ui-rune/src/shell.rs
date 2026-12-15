@@ -3,7 +3,7 @@
 
 use heiko_ui_kit_rune::{
     assets::{Icon, icon},
-    pieces::{self, SquareLook},
+    pieces::{self, BtnKind, BtnSize, SquareLook},
     theme::{IconSize, Theme, Type, radius, size, sp, text_style},
 };
 use heiko_ui_state::route::Route;
@@ -68,53 +68,93 @@ pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
     })
 }
 
-/// Minimal native recovery shell when `Choice::Bundled` is selected or when
-/// a packaged Luau root fails to load (#415/#416).
+/// Minimal crash-recovery banner rendered when `ActiveRoot::Bundled` is active
+/// (either because a Luau client root failed to load or recovery mode was chosen).
 fn recovery_shell(s: &RuneShellState, frame: ContentFrame<'_>) -> El {
     let t = frame.theme;
-    let is_setup = s.with_workspace(|ws| matches!(ws.route(), Route::Setup(_)));
-    let root_key = if is_setup {
-        "setup-root"
+    let btn_size = if frame.layout.is_phone() {
+        BtnSize::Touch
     } else {
-        "recovery-shell"
+        BtnSize::Medium
     };
-    let mut body = col()
-        .key(root_key)
+
+    let mut card = col()
+        .w_full()
+        .max_w(520.0)
+        .min_w(0.0)
+        .padding(sp(4.0))
+        .gap(sp(2.5))
+        .radius(radius::CARD)
+        .fill(t.card)
+        .border(size::LINE, t.border);
+
+    if s.packaged_root_recovery {
+        card = card.child(
+            text("The Luau interface could not start.")
+                .key("packaged-root-recovery")
+                .font(text_style(Type::SECTION))
+                .color(t.bright)
+                .wrap(),
+        );
+        if let Some(reason) = &s.packaged_root_recovery_reason {
+            card = card.child(
+                text(reason.clone())
+                    .key("recovery-error-reason")
+                    .font(text_style(Type::BODY))
+                    .color(t.red)
+                    .wrap_anywhere(),
+            );
+        }
+    } else {
+        card = card
+            .child(
+                text("Recovery mode")
+                    .key("recovery-status")
+                    .font(text_style(Type::SECTION))
+                    .color(t.bright)
+                    .wrap(),
+            )
+            .child(
+                text("No Luau client root is loaded.")
+                    .font(text_style(Type::BODY))
+                    .color(t.text_soft)
+                    .wrap(),
+            );
+    }
+
+    let mut actions = row().w_full().min_w(0.0).gap(sp(2.0)).flex_wrap().child(
+        pieces::btn("Reload client", BtnKind::Primary, btn_size, t)
+            .key("recovery-retry-client")
+            .on_press(|state: &mut RuneShellState| {
+                let _ = packaged_root::activate(state);
+            }),
+    );
+
+    if s.has_desktop_layout_override() {
+        actions = actions.child(
+            pieces::btn(
+                "Reset client override",
+                BtnKind::Secondary,
+                btn_size,
+                t,
+            )
+            .key("recovery-reset-override")
+            .on_press(|state: &mut RuneShellState| {
+                state.reset_desktop_layout_override();
+                let _ = packaged_root::activate(state);
+            }),
+        );
+    }
+
+    col()
+        .key("recovery-shell")
         .w_full()
         .h_full()
         .min_w(0.0)
         .min_h(0.0)
         .fill(t.bg)
         .padding(sp(4.0))
-        .gap(sp(3.0))
-        .child(
-            text(active_route_title(s))
-                .font(text_style(Type::BODY))
-                .color(t.text),
-        );
-    let route = s.with_workspace(|ws| ws.route().clone());
-    if let Route::Pair(step) = route {
-        body = body.child(crate::pairing_controls::pairing_body(
-            s,
-            step,
-            frame.layout,
-            t,
-            false,
-        ));
-    } else if let Route::Plugin {
-        plugin,
-        page,
-        params,
-    } = route
-    {
-        body = body.child(crate::plugin_page::render_plugin_page(
-            s, &plugin, &page, &params, &frame,
-        ));
-    }
-    if let Some(pending) = crate::pending_changes::section(s, t) {
-        body = body.child(pending);
-    }
-    body
+        .child(card.child(actions))
 }
 
 /// Native Rune dispatch offers the focused control the key before this hook.

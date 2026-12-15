@@ -74,7 +74,6 @@ pub(super) fn draw(
                 step,
                 frame.layout,
                 frame.theme,
-                true,
             )),
     )
 }

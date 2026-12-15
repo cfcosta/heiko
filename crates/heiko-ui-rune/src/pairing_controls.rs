@@ -30,25 +30,6 @@ fn btn_size(layout: ShellLayout) -> BtnSize {
     }
 }
 
-fn action_bar(layout: ShellLayout, primary: El, secondary: El) -> El {
-    if layout.is_phone() {
-        col()
-            .w_full()
-            .min_w(0.0)
-            .gap(sp(2.0))
-            .child(primary.w_full())
-            .child(secondary.w_full())
-    } else {
-        row()
-            .w_full()
-            .min_w(0.0)
-            .center_y()
-            .gap(sp(2.0))
-            .child(primary)
-            .child(secondary)
-    }
-}
-
 fn field_box(label: &str, input: El, t: &Theme) -> El {
     col()
         .w_full()
@@ -133,31 +114,7 @@ pub(crate) fn pairing_body(
     step: PairStep,
     layout: ShellLayout,
     t: &Theme,
-    scripted: bool,
 ) -> El {
-    let (heading, subtitle) = match step {
-        PairStep::Welcome => (
-            "Pair with your computer",
-            "Scan the QR code from heiko on your computer or enter its address to connect.",
-        ),
-        PairStep::Scan => (
-            "Scan pairing code",
-            "Point your camera at the QR code shown on your computer.",
-        ),
-        PairStep::Address => (
-            "Enter computer address",
-            "Type your computer's address and pairing code to connect.",
-        ),
-        PairStep::Paired => (
-            "Paired",
-            "Connected to your computer. Your runs and inbox will stay in sync.",
-        ),
-        PairStep::Unreachable => (
-            "Computer unreachable",
-            "Check that heiko is running on your computer and try again.",
-        ),
-    };
-
     let (computer, tries, unsent, progress) = s.with_workspace(|ws| {
         (
             ws.pairing.computer.clone(),
@@ -176,118 +133,42 @@ pub(crate) fn pairing_body(
         .radius(radius::CARD)
         .fill(t.card)
         .border(size::LINE, t.border);
-    if !scripted {
-        card = card.child(
-            col()
-                .w_full()
-                .min_w(0.0)
-                .gap(sp(1.5))
-                .child(
-                    text(heading)
-                        .font(text_style(Type::SECTION))
-                        .color(t.bright)
-                        .wrap(),
-                )
-                .child(
-                    text(subtitle)
+
+    match step {
+        PairStep::Welcome => {}
+
+        PairStep::Scan => match progress {
+            Progress::Scanning => {
+                card = card.child(
+                    text("Opening camera…")
                         .font(text_style(Type::BODY))
                         .color(t.text_soft)
                         .wrap(),
-                ),
-        );
-    }
-
-    match step {
-        PairStep::Welcome => {
-            if !scripted {
-                let scan = pieces::btn("Scan QR code", BtnKind::Primary, sz, t)
-                    .key("pair-scan-btn")
-                    .on_press(start_scan);
-                let address =
-                    pieces::btn("Enter address", BtnKind::Secondary, sz, t)
-                        .key("pair-address-btn")
-                        .on_press(enter_address);
-                card = card.child(action_bar(layout, scan, address));
+                );
             }
-        }
-
-        PairStep::Scan => {
-            if !scripted {
+            Progress::Connecting { address } => {
                 card = card.child(
-                col()
-                    .w_full()
-                    .min_w(0.0)
-                    .padding(sp(3.0))
-                    .gap(sp(1.5))
-                    .radius(radius::CONTROL)
-                    .fill(t.bg)
-                    .border(size::LINE, t.border)
-                    .child(
-                        text("How to find the code")
-                            .font(text_style(Type::LABEL))
-                            .color(t.bright)
-                            .wrap(),
-                    )
-                    .child(
-                        text("Open Phones in heiko on your computer to display the pairing QR code, then hold your camera over it.")
-                            .font(text_style(Type::BODY))
-                            .color(t.text_soft)
-                            .wrap(),
-                    ),
-            );
+                    text(format!("Connecting to {address}…"))
+                        .font(text_style(Type::BODY))
+                        .color(t.text_soft)
+                        .wrap(),
+                );
             }
-            match progress {
-                Progress::Scanning => {
-                    card = card.child(
-                        text("Opening camera…")
-                            .font(text_style(Type::BODY))
-                            .color(t.text_soft)
-                            .wrap(),
-                    );
-                }
-                Progress::Connecting { address } => {
-                    card = card.child(
-                        text(format!("Connecting to {address}…"))
-                            .font(text_style(Type::BODY))
-                            .color(t.text_soft)
-                            .wrap(),
-                    );
-                }
-                Progress::Pairing { address, .. } => {
-                    card = card.child(
-                        text(format!("Pairing with {address}…"))
-                            .font(text_style(Type::BODY))
-                            .color(t.text_soft)
-                            .wrap(),
-                    );
-                }
-                Progress::Failed(msg) => {
-                    card = card.child(
-                        text(msg)
-                            .font(text_style(Type::BODY))
-                            .color(t.red)
-                            .wrap(),
-                    );
-                }
-                Progress::Idle | Progress::Compare { .. } => {}
+            Progress::Pairing { address, .. } => {
+                card = card.child(
+                    text(format!("Pairing with {address}…"))
+                        .font(text_style(Type::BODY))
+                        .color(t.text_soft)
+                        .wrap(),
+                );
             }
-            if !scripted {
-                let address = pieces::btn(
-                    "Enter address instead",
-                    BtnKind::Primary,
-                    sz,
-                    t,
-                )
-                .key("pair-address-btn")
-                .on_press(enter_address);
-                let back = pieces::btn("Back", BtnKind::Secondary, sz, t)
-                    .key("pair-back-btn")
-                    .on_press(|state: &mut RuneShellState| {
-                        state.navigate_workspace(Route::Pair(PairStep::Welcome))
-                    });
-                card = card.child(action_bar(layout, address, back));
+            Progress::Failed(msg) => {
+                card = card.child(
+                    text(msg).font(text_style(Type::BODY)).color(t.red).wrap(),
+                );
             }
-        }
+            Progress::Idle | Progress::Compare { .. } => {}
+        },
 
         PairStep::Address => match progress {
             Progress::Compare {
@@ -361,15 +242,7 @@ pub(crate) fn pairing_body(
                                 )
                             });
                         });
-                if scripted {
-                    card = card.child(trust_btn);
-                } else {
-                    let cancel =
-                        pieces::btn("Cancel", BtnKind::Secondary, sz, t)
-                            .key("pair-cancel-btn")
-                            .on_press(cancel_pairing);
-                    card = card.child(action_bar(layout, trust_btn, cancel));
-                }
+                card = card.child(trust_btn);
             }
             Progress::Connecting { address } => {
                 card = card.child(
@@ -379,20 +252,6 @@ pub(crate) fn pairing_body(
                         .color(t.text_soft)
                         .wrap(),
                 );
-                if !scripted {
-                    let cancel =
-                        pieces::btn("Cancel", BtnKind::Secondary, sz, t)
-                            .key("pair-cancel-btn")
-                            .on_press(cancel_pairing);
-                    let back = pieces::btn("Back", BtnKind::Secondary, sz, t)
-                        .key("pair-back-btn")
-                        .on_press(|state: &mut RuneShellState| {
-                            state.navigate_workspace(Route::Pair(
-                                PairStep::Welcome,
-                            ));
-                        });
-                    card = card.child(action_bar(layout, cancel, back));
-                }
             }
             Progress::Pairing { address, .. } => {
                 card = card.child(
@@ -402,20 +261,6 @@ pub(crate) fn pairing_body(
                         .color(t.text_soft)
                         .wrap(),
                 );
-                if !scripted {
-                    let cancel =
-                        pieces::btn("Cancel", BtnKind::Secondary, sz, t)
-                            .key("pair-cancel-btn")
-                            .on_press(cancel_pairing);
-                    let back = pieces::btn("Back", BtnKind::Secondary, sz, t)
-                        .key("pair-back-btn")
-                        .on_press(|state: &mut RuneShellState| {
-                            state.navigate_workspace(Route::Pair(
-                                PairStep::Welcome,
-                            ));
-                        });
-                    card = card.child(action_bar(layout, cancel, back));
-                }
             }
             Progress::Idle | Progress::Scanning | Progress::Failed(_) => {
                 let address_input =
@@ -485,18 +330,7 @@ pub(crate) fn pairing_body(
                             }
                         });
                     });
-                if scripted {
-                    card = card.child(connect);
-                } else {
-                    let back = pieces::btn("Back", BtnKind::Secondary, sz, t)
-                        .key("pair-back-btn")
-                        .on_press(|state: &mut RuneShellState| {
-                            state.navigate_workspace(Route::Pair(
-                                PairStep::Welcome,
-                            ));
-                        });
-                    card = card.child(action_bar(layout, connect, back));
-                }
+                card = card.child(connect);
             }
         },
 
@@ -529,14 +363,6 @@ pub(crate) fn pairing_body(
                 ));
             }
 
-            let done_btn = pieces::btn("Done", BtnKind::Primary, sz, t)
-                .key("pair-done-btn")
-                .on_press(|state: &mut RuneShellState| {
-                    state.navigate_workspace(Route::Inbox {
-                        done: false,
-                        item: None,
-                    });
-                });
             let revision = s.pair_revision;
             let unpair_btn = pieces::btn("Unpair", BtnKind::Danger, sz, t)
                 .key(format!("pair-unpair-btn:{revision}"))
@@ -559,12 +385,7 @@ pub(crate) fn pairing_body(
                         ((), events)
                     });
                 });
-            card = card.child(summary);
-            card = card.child(if scripted {
-                unpair_btn
-            } else {
-                action_bar(layout, done_btn, unpair_btn)
-            });
+            card = card.child(summary).child(unpair_btn);
         }
 
         PairStep::Unreachable => {
@@ -651,19 +472,7 @@ pub(crate) fn pairing_body(
                         ((), vec![WorkspaceEvent::Pair(PairRequest::Retry)])
                     });
                 });
-            let address_btn =
-                pieces::btn("Enter address", BtnKind::Secondary, sz, t)
-                    .key("pair-address-btn")
-                    .on_press(|state: &mut RuneShellState| {
-                        state
-                            .navigate_workspace(Route::Pair(PairStep::Address));
-                    });
-            card = card.child(guidance);
-            card = card.child(if scripted {
-                retry_btn
-            } else {
-                action_bar(layout, retry_btn, address_btn)
-            });
+            card = card.child(guidance).child(retry_btn);
         }
     }
 

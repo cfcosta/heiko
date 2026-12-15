@@ -765,7 +765,7 @@ fn collect_and_validate(
         let decision = native("native-setup-bootstrap");
         let actual = if runner.root() == Choice::Bundled
             && runner.elements().iter().any(|el| {
-                !el.exiting && el.key.as_deref() == Some("setup-root")
+                !el.exiting && el.key.as_deref() == Some("recovery-shell")
             }) {
             Owner::NativePrimitive {
                 primitive: "native-setup-bootstrap".to_owned(),

@@ -816,6 +816,18 @@ impl RuneShellState {
         true
     }
 
+    pub(super) fn has_desktop_layout_override(&self) -> bool {
+        self.desktop_layouts.as_ref().is_some_and(|layouts| {
+            layouts.chosen != Choice::default() || layouts.error.is_some()
+        })
+    }
+
+    pub(super) fn reset_desktop_layout_override(&mut self) {
+        if self.desktop_layouts.is_some() {
+            self.apply_desktop_layout(Choice::default(), true, true);
+        }
+    }
+
     fn select_desktop_layout(
         &mut self,
         role: Role,
