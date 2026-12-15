@@ -378,10 +378,7 @@ impl Setup {
     /// Onboarding defaults using explicit `XDG_DATA_HOME` / `XDG_CONFIG_HOME`
     /// overrides when absolute, falling back to `~/.local/share` and
     /// `~/.config`.
-    pub fn from_xdg(
-        data_home: Option<&str>,
-        config_home: Option<&str>,
-    ) -> Self {
+    fn from_xdg(data_home: Option<&str>, config_home: Option<&str>) -> Self {
         Self {
             repos: Vec::new(),
             repos_state: ReposState::Idle,

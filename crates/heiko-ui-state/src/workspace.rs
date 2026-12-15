@@ -24,10 +24,6 @@ pub use synced::{AppliedEvent, AppliedUpdate, Replica, ReplicaRole, Synced};
 /// Maximum number of cached branch-comparison diffs held in memory.
 pub const MAX_BRANCH_CODE: usize = 16;
 
-/// What the composer says while its message starts a run.
-pub const NEW_RUN_PLACEHOLDER: &str =
-    "Describe a change, paste an issue, or @ a file";
-
 /// Whether `event` is a pure streaming token delta (`TextDelta`,
 /// `ThinkingDelta`, or `ToolCallDelta`) that does not alter run lifecycle,
 /// composer placeholder, reply counts, or remote plugin views.

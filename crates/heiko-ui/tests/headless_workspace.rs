@@ -1,10 +1,7 @@
 //! Toolkit-free workspace state (`heiko_ui_state::workspace::headless`):
-//! differential and stateful specifications for [`TextFieldState`],
-//! [`WorkspaceFields`], and [`HeadlessWorkspace`] navigation, onboarding,
+//! stateful specifications for [`HeadlessWorkspace`] navigation, onboarding,
 //! project switching, per-run unread tracking, and two-replica collaborative
 //! composer draft convergence.
-
-use std::ops::Range;
 
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{
@@ -23,13 +20,7 @@ use heiko_ui_state::{
     workspace::{
         AddTo,
         WorkspaceEvent,
-        headless::{
-            BACK_STACK_DEPTH,
-            HeadlessWorkspace,
-            PluginSetupStep,
-            TextFieldState,
-            WorkspaceFields,
-        },
+        headless::{BACK_STACK_DEPTH, HeadlessWorkspace, PluginSetupStep},
     },
 };
 
@@ -42,411 +33,7 @@ fn utf8_fragment() -> impl hegel::PrintableGenerator<String> {
 }
 
 // ============================================================================
-// (a) TextFieldState differential model vs Vec<char> + cursor/anchor indices
-// ============================================================================
-
-#[derive(Debug, Clone)]
-struct ReferenceCharField {
-    chars: Vec<char>,
-    cursor: usize,
-    anchor: usize,
-    multiline: bool,
-    keep_on_submit: bool,
-}
-
-impl ReferenceCharField {
-    fn new(multiline: bool, keep_on_submit: bool) -> Self {
-        Self {
-            chars: Vec::new(),
-            cursor: 0,
-            anchor: 0,
-            multiline,
-            keep_on_submit,
-        }
-    }
-
-    fn text(&self) -> String {
-        self.chars.iter().collect()
-    }
-
-    fn byte_offset(&self, char_index: usize) -> usize {
-        self.chars[..char_index]
-            .iter()
-            .map(|ch| ch.len_utf8())
-            .sum()
-    }
-
-    fn selection_chars(&self) -> Range<usize> {
-        self.anchor.min(self.cursor)..self.anchor.max(self.cursor)
-    }
-
-    fn insert(&mut self, typed: &str) {
-        let filtered: Vec<char> = typed
-            .chars()
-            .filter(|&ch| self.multiline || (ch != '\n' && ch != '\r'))
-            .collect();
-        let range = self.selection_chars();
-        let next_caret = range.start + filtered.len();
-        self.chars.splice(range, filtered);
-        self.cursor = next_caret;
-        self.anchor = next_caret;
-    }
-
-    fn backspace(&mut self) {
-        if self.cursor != self.anchor {
-            let range = self.selection_chars();
-            self.chars.drain(range.clone());
-            self.cursor = range.start;
-            self.anchor = range.start;
-        } else if self.cursor > 0 {
-            self.cursor -= 1;
-            self.anchor = self.cursor;
-            self.chars.remove(self.cursor);
-        }
-    }
-
-    fn delete_forward(&mut self) {
-        if self.cursor != self.anchor {
-            let range = self.selection_chars();
-            self.chars.drain(range.clone());
-            self.cursor = range.start;
-            self.anchor = range.start;
-        } else if self.cursor < self.chars.len() {
-            self.chars.remove(self.cursor);
-        }
-    }
-
-    fn select_all(&mut self) {
-        self.anchor = 0;
-        self.cursor = self.chars.len();
-    }
-
-    fn move_horizontal(&mut self, delta: isize, extend: bool) {
-        let back = delta < 0;
-        for _ in 0..delta.unsigned_abs() {
-            if !extend && self.cursor != self.anchor {
-                let sel = self.selection_chars();
-                let collapsed = if back { sel.start } else { sel.end };
-                self.cursor = collapsed;
-                self.anchor = collapsed;
-                continue;
-            }
-            let next = if back {
-                self.cursor.saturating_sub(1)
-            } else {
-                (self.cursor + 1).min(self.chars.len())
-            };
-            self.cursor = next;
-            if !extend {
-                self.anchor = next;
-            }
-        }
-    }
-
-    fn lines(&self) -> Vec<(usize, usize)> {
-        let mut out = Vec::new();
-        let mut line_start = 0;
-        for (idx, &ch) in self.chars.iter().enumerate() {
-            if ch == '\n' {
-                out.push((line_start, idx - line_start));
-                line_start = idx + 1;
-            }
-        }
-        out.push((line_start, self.chars.len() - line_start));
-        out
-    }
-
-    fn move_vertical(&mut self, rows: isize, extend: bool) -> bool {
-        if !self.multiline {
-            return false;
-        }
-        let lines = self.lines();
-        let current_row = lines
-            .iter()
-            .position(|&(start, len)| {
-                self.cursor >= start && self.cursor <= start + len
-            })
-            .expect("cursor always falls within a line");
-        let col = self.cursor - lines[current_row].0;
-        let Some(target_row) = current_row.checked_add_signed(rows) else {
-            return false;
-        };
-        let Some(&(target_start, target_len)) = lines.get(target_row) else {
-            return false;
-        };
-        let next = target_start + col.min(target_len);
-        self.cursor = next;
-        if !extend {
-            self.anchor = next;
-        }
-        true
-    }
-
-    fn set_text(&mut self, text: &str) {
-        self.chars = text.chars().collect();
-        self.cursor = self.chars.len();
-        self.anchor = self.cursor;
-    }
-
-    fn replace_text_keeping_selection(&mut self, text: &str) {
-        let next: Vec<char> = text.chars().collect();
-        if next == self.chars {
-            return;
-        }
-        let prefix = self
-            .chars
-            .iter()
-            .zip(&next)
-            .take_while(|(a, b)| a == b)
-            .count();
-        let suffix = self.chars[prefix..]
-            .iter()
-            .rev()
-            .zip(next[prefix..].iter().rev())
-            .take_while(|(a, b)| a == b)
-            .count();
-        let old_end = self.chars.len() - suffix;
-        let new_end = next.len() - suffix;
-        let map = |idx: usize| {
-            if idx <= prefix {
-                idx
-            } else if idx >= old_end {
-                idx - old_end + new_end
-            } else {
-                new_end
-            }
-        };
-        self.cursor = map(self.cursor);
-        self.anchor = map(self.anchor);
-        self.chars = next;
-    }
-
-    fn submit(&mut self) -> Option<String> {
-        let trimmed = self.text().trim().to_owned();
-        if trimmed.is_empty() {
-            return None;
-        }
-        if !self.keep_on_submit {
-            self.chars.clear();
-            self.cursor = 0;
-            self.anchor = 0;
-        }
-        Some(trimmed)
-    }
-}
-
-struct TextFieldModel {
-    sut: TextFieldState,
-    reference: ReferenceCharField,
-}
-
-impl TextFieldModel {
-    fn new(multiline: bool, keep_on_submit: bool) -> Self {
-        let mut sut = TextFieldState::new("placeholder");
-        if multiline {
-            sut = sut.multiline();
-        }
-        if keep_on_submit {
-            sut = sut.keep_on_submit();
-        }
-        Self {
-            sut,
-            reference: ReferenceCharField::new(multiline, keep_on_submit),
-        }
-    }
-}
-
-#[hegel::state_machine]
-impl TextFieldModel {
-    #[rule(weight = 5)]
-    fn insert(&mut self, tc: TestCase) {
-        let fragment = tc.draw(utf8_fragment());
-        self.sut.insert(&fragment);
-        self.reference.insert(&fragment);
-    }
-
-    #[rule(weight = 3)]
-    fn backspace(&mut self, _tc: TestCase) {
-        self.sut.backspace();
-        self.reference.backspace();
-    }
-
-    #[rule(weight = 3)]
-    fn delete_forward(&mut self, _tc: TestCase) {
-        self.sut.delete_forward();
-        self.reference.delete_forward();
-    }
-
-    #[rule(weight = 2)]
-    fn select_all(&mut self, _tc: TestCase) {
-        self.sut.select_all();
-        self.reference.select_all();
-    }
-
-    #[rule(weight = 4)]
-    fn move_horizontal(&mut self, tc: TestCase) {
-        let delta = tc.draw(gs::integers::<isize>().min_value(-6).max_value(6));
-        let extend = tc.draw(gs::booleans());
-        self.sut.move_horizontal(delta, extend);
-        self.reference.move_horizontal(delta, extend);
-    }
-
-    #[rule(weight = 3)]
-    fn move_vertical(&mut self, tc: TestCase) {
-        let rows = tc.draw(gs::integers::<isize>().min_value(-3).max_value(3));
-        let extend = tc.draw(gs::booleans());
-        let sut_moved = self.sut.move_vertical(rows, extend);
-        let ref_moved = self.reference.move_vertical(rows, extend);
-        assert_eq!(sut_moved, ref_moved);
-    }
-
-    #[rule(weight = 2)]
-    fn set_text(&mut self, tc: TestCase) {
-        let mut next = tc.draw(utf8_fragment());
-        if !self.sut.is_multiline() {
-            next.retain(|ch| ch != '\n' && ch != '\r');
-        }
-        self.sut.set_text(next.clone());
-        self.reference.set_text(&next);
-    }
-
-    #[rule(weight = 2)]
-    fn replace_keeping_selection(&mut self, tc: TestCase) {
-        let mut next = tc.draw(utf8_fragment());
-        if !self.sut.is_multiline() {
-            next.retain(|ch| ch != '\n' && ch != '\r');
-        }
-        self.sut.replace_text_keeping_selection(next.clone());
-        self.reference.replace_text_keeping_selection(&next);
-    }
-
-    #[rule(weight = 2)]
-    fn submit(&mut self, _tc: TestCase) {
-        let sut_out = self.sut.submit();
-        let ref_out = self.reference.submit();
-        assert_eq!(sut_out, ref_out);
-    }
-
-    #[invariant(always_run)]
-    fn matches_reference_and_respects_char_boundaries(&self, _tc: TestCase) {
-        let text = self.sut.text();
-        let cursor = self.sut.cursor();
-        let anchor = self.sut.anchor();
-        let selection = self.sut.selection();
-
-        assert!(cursor <= text.len(), "cursor {cursor} > len {}", text.len());
-        assert!(anchor <= text.len(), "anchor {anchor} > len {}", text.len());
-        assert!(
-            text.is_char_boundary(cursor),
-            "cursor {cursor} not on char boundary in {text:?}"
-        );
-        assert!(
-            text.is_char_boundary(anchor),
-            "anchor {anchor} not on char boundary in {text:?}"
-        );
-        assert!(selection.start <= selection.end);
-        assert!(text.is_char_boundary(selection.start));
-        assert!(text.is_char_boundary(selection.end));
-
-        if !self.sut.is_multiline() {
-            assert!(
-                !text.contains(['\n', '\r']),
-                "single-line field retained newline: {text:?}"
-            );
-        }
-
-        assert_eq!(text, self.reference.text());
-        assert_eq!(cursor, self.reference.byte_offset(self.reference.cursor));
-        assert_eq!(anchor, self.reference.byte_offset(self.reference.anchor));
-        let ref_sel = self.reference.selection_chars();
-        let expected_range = self.reference.byte_offset(ref_sel.start)
-            ..self.reference.byte_offset(ref_sel.end);
-        assert_eq!(selection, expected_range);
-    }
-}
-
-#[hegel::test(test_cases = 200)]
-fn text_field_state_matches_char_reference_model(tc: TestCase) {
-    let multiline = tc.draw(gs::booleans());
-    let keep_on_submit = tc.draw(gs::booleans());
-    hegel::stateful::machine(TextFieldModel::new(multiline, keep_on_submit))
-        .steps(40)
-        .run(tc);
-}
-
-#[test]
-fn multiline_move_vertical_clamps_utf8_columns_and_extends_selection() {
-    let mut field = TextFieldState::new("prompt").multiline();
-    // Row 0: 4 chars ("aé日🚀", 1 + 2 + 3 + 4 = 10 bytes)
-    // Row 1: 1 char  ("é", 2 bytes)
-    // Row 2: 5 chars ("日本語ab", 3 + 3 + 3 + 1 + 1 = 11 bytes)
-    field.insert("aé日🚀\né\n日本語ab");
-
-    // Caret starts at end of row 2 (col 5). Cannot move further down.
-    assert!(!field.move_vertical(1, false));
-
-    // Move up 1 row to row 1 ("é", length 1 char) -> clamps to col 1 (end of "é").
-    assert!(field.move_vertical(-1, false));
-    assert_eq!(&field.text()[..field.cursor()], "aé日🚀\né");
-    assert!(field.selection().is_empty());
-
-    // Move up 1 row to row 0 at col 1 -> lands right after 'a' (byte 1).
-    assert!(field.move_vertical(-1, false));
-    assert_eq!(field.cursor(), 1);
-    assert!(!field.move_vertical(-1, false));
-
-    // Step right 2 chars to col 3 (after '日', byte 1 + 2 + 3 = 6), then extend
-    // selection 2 rows down to row 2 col 3 (after "日本語").
-    field.move_horizontal(2, false);
-    assert_eq!(field.cursor(), 6);
-    assert!(field.move_vertical(2, true));
-    assert_eq!(field.anchor(), 6);
-    assert_eq!(&field.text()[field.selection()], "🚀\né\n日本語");
-}
-
-#[test]
-fn single_line_field_strips_newlines_and_ignores_vertical_moves() {
-    let mut single = TextFieldState::new("filter").secret();
-    assert!(single.is_secret());
-    assert!(!single.is_multiline());
-    single.insert("alpha\nbeta\r\ngamma");
-    assert_eq!(single.text(), "alphabetagamma");
-    assert!(!single.move_vertical(-1, false));
-    assert!(!single.move_vertical(1, true));
-    assert_eq!(single.cursor(), "alphabetagamma".len());
-}
-
-#[test]
-fn workspace_fields_match_workspace_defaults_and_submit_rules() {
-    let mut fields = WorkspaceFields::default();
-    assert!(fields.composer.is_multiline());
-    assert!(!fields.composer.keeps_text_on_submit());
-    assert!(!fields.history_filter.keeps_text_on_submit());
-    assert!(!fields.model_search.keeps_text_on_submit());
-    assert!(fields.query.keeps_text_on_submit());
-    assert!(fields.search.keeps_text_on_submit());
-    assert!(fields.pair_address.keeps_text_on_submit());
-    assert!(fields.phone_name.keeps_text_on_submit());
-    assert!(fields.repo_filter.keeps_text_on_submit());
-    assert!(fields.first_task.is_multiline());
-    assert!(fields.first_task.keeps_text_on_submit());
-    assert!(fields.pr_title.keeps_text_on_submit());
-    assert!(fields.reviewers.keeps_text_on_submit());
-    assert!(fields.github_issue_ref.keeps_text_on_submit());
-    assert!(fields.project_name.keeps_text_on_submit());
-
-    fields.composer.insert("   ship it   ");
-    assert_eq!(fields.composer.submit().as_deref(), Some("ship it"));
-    assert_eq!(fields.composer.text(), "");
-    assert_eq!(fields.composer.submit(), None);
-
-    fields.project_name.insert("  heiko-core  ");
-    assert_eq!(fields.project_name.submit().as_deref(), Some("heiko-core"));
-    assert_eq!(fields.project_name.text(), "  heiko-core  ");
-}
-
-// ============================================================================
-// (b) HeadlessWorkspace navigation, back-stack cap, switcher, unread & setup
+// (a) HeadlessWorkspace navigation, back-stack cap, switcher, unread & setup
 // ============================================================================
 
 fn test_run(id: &str, project: &str, repo: &str, replies: usize) -> RunView {
@@ -1178,18 +765,27 @@ impl DraftConvergenceModel {
     ) {
         let op = tc.draw(gs::integers::<u8>().max_value(4));
         let fragment = tc.draw(utf8_fragment());
-        let move_by =
-            tc.draw(gs::integers::<isize>().min_value(-5).max_value(5));
-        let extend = tc.draw(gs::booleans());
-        let event = ws.edit_composer(now, |field| match op {
-            0 => field.insert(&fragment),
-            1 => field.backspace(),
-            2 => field.delete_forward(),
-            3 => {
-                field.move_horizontal(move_by, extend);
-                field.insert(&fragment);
-            }
-            _ => field.set_text(fragment),
+        let split_at = tc.draw(gs::integers::<usize>().max_value(16));
+        let event = ws.edit_composer(now, |field| {
+            let current = field.text();
+            let next = match op {
+                0 => format!("{current}{fragment}"),
+                1 => format!("{fragment}{current}"),
+                2 => {
+                    let mut chars: Vec<char> = current.chars().collect();
+                    chars.pop();
+                    chars.into_iter().collect()
+                }
+                3 => {
+                    let chars: Vec<char> = current.chars().collect();
+                    let at = split_at.min(chars.len());
+                    let head: String = chars[..at].iter().collect();
+                    let tail: String = chars[at..].iter().collect();
+                    format!("{head}{fragment}{tail}")
+                }
+                _ => fragment,
+            };
+            field.set_text(next);
         });
         if let Some(delta) = extract_delta(event) {
             outbox.push(delta);
@@ -1316,8 +912,6 @@ impl DraftConvergenceModel {
     fn drafts_stay_well_formed_echo_free_and_convergent(&self, _tc: TestCase) {
         for ws in [&self.a, &self.b] {
             let text = ws.fields.composer.text();
-            assert!(text.is_char_boundary(ws.fields.composer.cursor()));
-            assert!(text.is_char_boundary(ws.fields.composer.anchor()));
             if let Some(key) = ws.composer_draft_key() {
                 let crdt_text = ws
                     .synced
@@ -1378,8 +972,9 @@ fn concurrent_composer_edits_merge_via_egwalker_and_never_echo() {
     phone.navigate(Route::NewRun);
 
     // Desktop seeds the shared draft epoch with "hello".
-    let seed = extract_delta(desktop.edit_composer(100, |f| f.insert("hello")))
-        .expect("initial edit emits delta");
+    let seed =
+        extract_delta(desktop.edit_composer(100, |f| f.set_text("hello")))
+            .expect("initial edit emits delta");
     assert!(
         phone
             .apply(&HostUpdate::ClassADelta(Box::new(seed)), 105)
@@ -1392,13 +987,13 @@ fn concurrent_composer_edits_merge_via_egwalker_and_never_echo() {
     // Concurrent edits on the shared epoch: desktop prepends "well, ",
     // phone appends " world!".
     let d_desktop = extract_delta(desktop.edit_composer(200, |f| {
-        f.move_horizontal(-10, false);
-        f.insert("well, ");
+        let next = format!("well, {}", f.text());
+        f.set_text(next);
     }))
     .unwrap();
     let d_phone = extract_delta(phone.edit_composer(210, |f| {
-        f.move_horizontal(10, false);
-        f.insert(" world!");
+        let next = format!("{} world!", f.text());
+        f.set_text(next);
     }))
     .unwrap();
 

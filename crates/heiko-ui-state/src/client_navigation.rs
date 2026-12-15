@@ -200,13 +200,6 @@ pub(crate) struct Cache {
     view: Option<View>,
     work: NavigationWork,
     selected: Option<SelectedPosition>,
-    selected_work: SelectedRunWork,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SelectedRunWork {
-    pub builds: usize,
-    pub source_visits: usize,
 }
 
 struct SelectedPosition {
@@ -358,9 +351,6 @@ impl HeadlessWorkspace {
                 })
         }) {
             let index = runs.iter().position(|run| &run.id == id);
-            cache.selected_work.builds += 1;
-            cache.selected_work.source_visits +=
-                index.map_or(runs.len(), |index| index + 1);
             cache.selected = Some(SelectedPosition {
                 version: self.synced.version,
                 id: id.clone(),
@@ -372,14 +362,6 @@ impl HeadlessWorkspace {
             .as_ref()?
             .index
             .and_then(|index| runs.get(index))
-    }
-
-    /// Native projection work counters for the selected run.
-    pub fn selected_run_work(&self) -> SelectedRunWork {
-        self.navigation
-            .lock()
-            .expect("navigation cache")
-            .selected_work
     }
 
     /// Work counters for profiling the native projection. These values never

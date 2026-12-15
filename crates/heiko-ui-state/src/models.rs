@@ -319,23 +319,14 @@ impl ModelSettings {
         }
     }
 
-    pub fn is_hidden(&self, id: &str) -> bool {
-        self.hidden.iter().any(|hidden| hidden == id)
-    }
-
     /// Leaves `id` out of the picker, or shows it again.
     pub fn set_hidden(&mut self, id: &str, hidden: bool) {
-        if self.is_hidden(id) != hidden {
-            self.toggle_hidden(id);
-        }
-    }
-
-    pub fn toggle_hidden(&mut self, id: &str) {
-        match self.hidden.iter().position(|hidden| hidden == id) {
-            Some(at) => {
-                self.hidden.remove(at);
+        if hidden {
+            if !self.hidden.iter().any(|existing| existing == id) {
+                self.hidden.push(id.to_owned());
             }
-            None => self.hidden.push(id.to_owned()),
+        } else {
+            self.hidden.retain(|existing| existing != id);
         }
     }
 }
@@ -443,15 +434,12 @@ impl Models {
         self.options.iter().find(|option| option.id == id)
     }
 
-    pub fn supports_speed(&self, model: &str, speed: Speed) -> bool {
-        speed.is_standard()
-            || self
-                .find(model)
-                .is_some_and(|option| option.speeds.contains(&speed))
-    }
-
     fn fit_speed(&self, mut choice: ModelChoice) -> ModelChoice {
-        if !self.supports_speed(&choice.model, choice.speed) {
+        let supported = choice.speed.is_standard()
+            || self
+                .find(&choice.model)
+                .is_some_and(|option| option.speeds.contains(&choice.speed));
+        if !supported {
             choice.speed = Speed::Standard;
         }
         choice
@@ -549,7 +537,13 @@ impl Models {
         let filter = filter.trim().to_lowercase();
         self.options
             .iter()
-            .filter(|option| !self.settings.is_hidden(&option.id))
+            .filter(|option| {
+                !self
+                    .settings
+                    .hidden
+                    .iter()
+                    .any(|hidden| hidden == &option.id)
+            })
             .filter(|option| {
                 filter.is_empty()
                     || option.id.to_lowercase().contains(&filter)
@@ -580,7 +574,7 @@ mod tests {
             .collect();
         let mut settings = ModelSettings::default();
         for id in tc.draw(gs::subsequences(ids.clone())) {
-            settings.toggle_hidden(&id);
+            settings.set_hidden(&id, true);
         }
         if tc.draw(gs::booleans()) {
             settings.plugins.insert(
@@ -788,7 +782,7 @@ mod tests {
         };
         assert_eq!(ids(&models, ""), ["pro", "mid", "cheap"]);
         assert_eq!(ids(&models, "PR"), ["pro"]);
-        models.settings.toggle_hidden("pro");
+        models.settings.set_hidden("pro", true);
         assert_eq!(ids(&models, ""), ["mid", "cheap"]);
     }
 

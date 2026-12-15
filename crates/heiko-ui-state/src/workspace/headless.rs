@@ -6,12 +6,9 @@
 //! and does for navigation, onboarding, the project switcher and the
 //! collaborative composer draft. It never emits: every verb returns the
 //! [`WorkspaceEvent`]s the host should carry out. Text fields are
-//! [`TextFieldState`]s, which hold their text and selection as data.
+//! [`TextFieldState`]s, which hold their text as data.
 
-use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    ops::Range,
-};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use heiko_agent::{event::RunEvent, tool::RunId};
 use heiko_crdt::{
@@ -33,7 +30,6 @@ use super::{
     AddTo,
     AppliedEvent,
     ClassAStamp,
-    NEW_RUN_PLACEHOLDER,
     RunFlows,
     SetupGoal,
     WorkspaceEvent,
@@ -84,334 +80,37 @@ impl<'a> SelectedRun<'a> {
 /// How many screens the way back remembers; older ones are forgotten.
 pub const BACK_STACK_DEPTH: usize = 64;
 
-/// A text field as data: its UTF-8 text, and a selection from `anchor`
-/// to `cursor`, both byte offsets on character boundaries.
-///
-/// A single-line field strips line breaks from inserted text and treats
-/// [`Self::move_vertical`] as a no-op returning `false`; a multiline
-/// field keeps line breaks and moves vertically between `\n`-delimited
-/// rows, clamping its character column to the target row's length.
-/// Submitting hands over the trimmed non-empty text and clears the field
-/// unless [`Self::keep_on_submit`] is set.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A text field as data: its UTF-8 text.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct TextFieldState {
     text: String,
-    cursor: usize,
-    anchor: usize,
-    placeholder: &'static str,
-    multiline: bool,
-    keep_on_submit: bool,
-    secret: bool,
 }
 
 impl TextFieldState {
-    /// An empty single-line field that clears on submit.
-    pub fn new(placeholder: &'static str) -> Self {
-        Self {
-            text: String::new(),
-            cursor: 0,
-            anchor: 0,
-            placeholder,
-            multiline: false,
-            keep_on_submit: false,
-            secret: false,
-        }
-    }
-
-    /// A field that takes new lines, for prompts.
-    pub fn multiline(mut self) -> Self {
-        self.multiline = true;
-        self
-    }
-
-    /// A field that keeps its text on submit, as a form's fields do.
-    pub fn keep_on_submit(mut self) -> Self {
-        self.keep_on_submit = true;
-        self
-    }
-
-    /// A field for a secret, which a view draws as dots.
-    pub fn secret(mut self) -> Self {
-        self.secret = true;
-        self
-    }
-
     pub fn text(&self) -> &str {
         &self.text
     }
 
-    pub fn placeholder(&self) -> &'static str {
-        self.placeholder
-    }
-
-    pub fn is_multiline(&self) -> bool {
-        self.multiline
-    }
-
-    pub fn keeps_text_on_submit(&self) -> bool {
-        self.keep_on_submit
-    }
-
-    pub fn is_secret(&self) -> bool {
-        self.secret
-    }
-
-    /// Where the caret is, as a UTF-8 byte offset.
-    pub fn cursor(&self) -> usize {
-        self.cursor
-    }
-
-    /// Where the fixed end of the selection is, as a UTF-8 byte offset.
-    pub fn anchor(&self) -> usize {
-        self.anchor
-    }
-
-    /// The selected bytes, start before end; empty when nothing is
-    /// selected, at the caret.
-    pub fn selection(&self) -> Range<usize> {
-        self.anchor.min(self.cursor)..self.anchor.max(self.cursor)
-    }
-
-    /// Types or pastes `typed` over the selection, the caret after it;
-    /// a single-line field strips line breaks (`\n` and `\r`).
-    pub fn insert(&mut self, typed: &str) {
-        if self.multiline || !typed.contains(['\n', '\r']) {
-            self.replace_selection(typed);
-        } else {
-            let stripped: String = typed
-                .chars()
-                .filter(|&ch| ch != '\n' && ch != '\r')
-                .collect();
-            self.replace_selection(&stripped);
-        }
-    }
-
-    /// Deletes the selection, else the character before the caret.
-    pub fn backspace(&mut self) {
-        if self.cursor == self.anchor {
-            self.cursor = self.previous_boundary(self.cursor);
-        }
-        self.replace_selection("");
-    }
-
-    /// Deletes the selection, else the character after the caret.
-    pub fn delete_forward(&mut self) {
-        if self.cursor == self.anchor {
-            self.cursor = self.next_boundary(self.cursor);
-        }
-        self.replace_selection("");
-    }
-
-    pub fn select_all(&mut self) {
-        self.anchor = 0;
-        self.cursor = self.text.len();
-    }
-
-    /// Moves the caret `delta` characters, left when negative; with
-    /// `extend`, the selection's anchor stays. Without it, a step over
-    /// a non-empty selection collapses it to that side first.
-    pub fn move_horizontal(&mut self, delta: isize, extend: bool) {
-        let back = delta < 0;
-        for _ in 0..delta.unsigned_abs() {
-            if !extend && self.cursor != self.anchor {
-                let selection = self.selection();
-                let to = if back { selection.start } else { selection.end };
-                self.collapse_to(to);
-                continue;
-            }
-            let to = if back {
-                self.previous_boundary(self.cursor)
-            } else {
-                self.next_boundary(self.cursor)
-            };
-            self.cursor = to;
-            if !extend {
-                self.anchor = to;
-            }
-        }
-    }
-
-    /// Moves the caret `rows` lines down, up when negative, keeping its
-    /// column in characters, clamped to the target line's length.
-    /// Returns `false` without moving when there is no target line or
-    /// the field is single-line, matching [`crate::input::TextInput`].
-    pub fn move_vertical(&mut self, rows: isize, extend: bool) -> bool {
-        if !self.multiline {
-            return false;
-        }
-        let before = &self.text[..self.cursor];
-        let row = before.matches('\n').count();
-        let row_start = before.rfind('\n').map_or(0, |at| at + 1);
-        let column = self.text[row_start..self.cursor].chars().count();
-        let Some(target) = row.checked_add_signed(rows) else {
-            return false;
-        };
-        let mut start = 0;
-        let Some(line) =
-            self.text.split('\n').enumerate().find_map(|(n, line)| {
-                let found = (n == target).then_some((start, line));
-                start += line.len() + 1;
-                found
-            })
-        else {
-            return false;
-        };
-        let (line_start, line) = line;
-        let to = line_start
-            + line
-                .char_indices()
-                .nth(column)
-                .map_or(line.len(), |(at, _)| at);
-        self.cursor = to;
-        if !extend {
-            self.anchor = to;
-        }
-        true
-    }
-
-    /// Replaces the text, placing the caret at its end.
     pub fn set_text(&mut self, text: impl Into<String>) {
         self.text = text.into();
-        self.collapse_to(self.text.len());
-    }
-
-    /// Replaces the text as a remote edit does: the selection moves with
-    /// the text around it, through the shortest common-prefix and
-    /// common-suffix change.
-    pub fn replace_text_keeping_selection(&mut self, text: impl Into<String>) {
-        let next = text.into();
-        if next == self.text {
-            return;
-        }
-        let (old_start, old_end, new_end) = changed_span(&self.text, &next);
-        let map = |offset: usize| {
-            if offset <= old_start {
-                offset
-            } else if offset >= old_end {
-                offset - old_end + new_end
-            } else {
-                new_end
-            }
-        };
-        self.cursor = map(self.cursor);
-        self.anchor = map(self.anchor);
-        self.text = next;
     }
 
     pub fn clear(&mut self) {
-        self.set_text(String::new());
-    }
-
-    /// Enter: the trimmed text, which the field keeps only if
-    /// [`Self::keep_on_submit`] is set; `None`, leaving the field
-    /// untouched, when the text is blank.
-    pub fn submit(&mut self) -> Option<String> {
-        let text = self.text.trim().to_owned();
-        if text.is_empty() {
-            return None;
-        }
-        if !self.keep_on_submit {
-            self.clear();
-        }
-        Some(text)
-    }
-
-    fn replace_selection(&mut self, with: &str) {
-        let selection = self.selection();
-        self.text.replace_range(selection.clone(), with);
-        self.collapse_to(selection.start + with.len());
-    }
-
-    fn collapse_to(&mut self, offset: usize) {
-        self.cursor = offset;
-        self.anchor = offset;
-    }
-
-    fn previous_boundary(&self, offset: usize) -> usize {
-        self.text[..offset]
-            .char_indices()
-            .next_back()
-            .map_or(0, |(at, _)| at)
-    }
-
-    fn next_boundary(&self, offset: usize) -> usize {
-        self.text[offset..]
-            .chars()
-            .next()
-            .map_or(offset, |next| offset + next.len_utf8())
+        self.text.clear();
     }
 }
 
-/// The bytes of `old` that changed into `new`: where the change starts,
-/// where it ends in `old`, and where it ends in `new`.
-fn changed_span(old: &str, new: &str) -> (usize, usize, usize) {
-    let prefix: usize = old
-        .chars()
-        .zip(new.chars())
-        .take_while(|(was, is)| was == is)
-        .map(|(was, _)| was.len_utf8())
-        .sum();
-    let suffix: usize = old[prefix..]
-        .chars()
-        .rev()
-        .zip(new[prefix..].chars().rev())
-        .take_while(|(was, is)| was == is)
-        .map(|(was, _)| was.len_utf8())
-        .sum();
-    (prefix, old.len() - suffix, new.len() - suffix)
-}
-
-/// Every text field the workspace draws, with the placeholders and
-/// behaviour [`super::Workspace::new`] gives them.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Every text field the workspace holds as data.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct WorkspaceFields {
     pub composer: TextFieldState,
-    pub history_filter: TextFieldState,
-    /// History's query box.
-    pub query: TextFieldState,
-    /// The search palette.
-    pub search: TextFieldState,
-    pub model_search: TextFieldState,
     /// A computer's typed address.
     pub pair_address: TextFieldState,
-    /// This phone's name, as the computer lists it.
-    pub phone_name: TextFieldState,
     pub repo_filter: TextFieldState,
     /// The first run's task, at onboarding's end.
     pub first_task: TextFieldState,
-    pub pr_title: TextFieldState,
-    pub reviewers: TextFieldState,
-    pub github_issue_ref: TextFieldState,
     /// The name of the project being made.
     pub project_name: TextFieldState,
-}
-
-impl Default for WorkspaceFields {
-    fn default() -> Self {
-        let field = TextFieldState::new;
-        Self {
-            composer: field(NEW_RUN_PLACEHOLDER).multiline(),
-            history_filter: field(
-                "Filter by run, project, repository, model or stop",
-            ),
-            query: field("select … from runs").keep_on_submit(),
-            search: field("Search runs, projects, actions").keep_on_submit(),
-            model_search: field("Search models"),
-            pair_address: field("100.84.12.7:7443").keep_on_submit(),
-            phone_name: field("Phone").keep_on_submit(),
-            repo_filter: field("Filter your repositories").keep_on_submit(),
-            first_task: field(
-                "Describe the task, for example: the retry loop ignores \
-                 retry-after on 429s. Honor it and add tests.",
-            )
-            .multiline()
-            .keep_on_submit(),
-            pr_title: field("Title").keep_on_submit(),
-            reviewers: field("@reviewer").keep_on_submit(),
-            github_issue_ref: field("owner/repo#42").keep_on_submit(),
-            project_name: field("Project name").keep_on_submit(),
-        }
-    }
 }
 
 /// A plugin's step of first-run setup, as onboarding's transitions need
@@ -1120,12 +819,8 @@ impl HeadlessWorkspace {
 
     /// The replies of `run` the person has not seen: the run's pill.
     pub fn unread(&self, run: &RunView) -> usize {
-        replies(run).saturating_sub(self.seen_replies(&run.id))
-    }
-
-    /// The replies of `run` recorded as seen on this device.
-    pub fn seen_replies(&self, run: &RunId) -> usize {
-        self.seen_replies.get(run).copied().unwrap_or(0)
+        let seen = self.seen_replies.get(&run.id).copied().unwrap_or(0);
+        replies(run).saturating_sub(seen)
     }
 
     /// The active project id for project-scoped surfaces (New Run drafts,
@@ -1250,7 +945,6 @@ impl HeadlessWorkspace {
             session.live_stream_mutated = true;
         }
         let known_runs = self.synced.runs.len();
-        let sample_query = self.synced.catalog.store.sample_query.clone();
         let out = self.synced.updating(update).apply_update(
             &mut self.flows,
             &mut self.hlc,
@@ -1265,7 +959,10 @@ impl HeadlessWorkspace {
                 clone,
                 request,
             }) => {
-                let expected = self.project_clone_request(&clone.name);
+                let expected = self
+                    .project_clone_requests
+                    .as_ref()
+                    .and_then(|requests| requests.get(&clone.name).copied());
                 let request_matches = if self.scoped_project_clones() {
                     expected.is_some() && expected == *request
                 } else {
@@ -1305,13 +1002,6 @@ impl HeadlessWorkspace {
             HostUpdate::Setup(setup) => self.setup.update(setup.clone()),
             HostUpdate::Catalog(_) => {
                 self.observe_shared_client_graph();
-                // The query box starts from the store's sample, until
-                // typed in.
-                let typed = self.fields.query.text();
-                if typed.trim().is_empty() || typed == sample_query {
-                    let sample = self.synced.catalog.store.sample_query.clone();
-                    self.fields.query.set_text(sample);
-                }
                 self.restore_projects();
             }
             HostUpdate::History(_) => {
@@ -1524,7 +1214,7 @@ impl HeadlessWorkspace {
     }
 
     /// The exact project the first task was queued for.
-    pub fn first_run_project(&self) -> Option<ProjectId> {
+    fn first_run_project(&self) -> Option<ProjectId> {
         let first = self.first_run.as_ref()?;
         let catalog = &self.synced.catalog;
         let clone_project = |name: &str| {
@@ -2115,15 +1805,6 @@ impl HeadlessWorkspace {
         self.advance_setup(SetupStep::Welcome, plugin_steps, false, signed_in)
     }
 
-    /// The step bar's stages around `plugin_steps`.
-    pub fn setup_stages(&self, plugin_steps: &[PluginSetupStep]) -> Vec<Stage> {
-        Stage::all(
-            plugin_steps
-                .iter()
-                .map(|plugin| (plugin.step, plugin.title.clone(), plugin.at)),
-        )
-    }
-
     /// Whether the repositories' step has something to pick:
     /// repositories listed, a forge signed in to list them, or the
     /// person asked for it.
@@ -2140,7 +1821,7 @@ impl HeadlessWorkspace {
     /// once a provider signed in (`skip_remaining_models`, `signed_in`,
     /// or the catalog says so) the other model steps are skipped too. A
     /// step that is gone goes on from after the repositories.
-    pub fn advance_setup(
+    fn advance_setup(
         &mut self,
         from: SetupStep,
         plugin_steps: &[PluginSetupStep],
@@ -2155,12 +1836,15 @@ impl HeadlessWorkspace {
         };
         let is_disabled =
             |step| found(step).is_some_and(|plugin| plugin.disabled);
-        let sequence: Vec<SetupStep> = self
-            .setup_stages(plugin_steps)
-            .into_iter()
-            .flat_map(|stage| stage.steps)
-            .filter(|step| *step != SetupStep::Ready)
-            .collect();
+        let sequence: Vec<SetupStep> = Stage::all(
+            plugin_steps
+                .iter()
+                .map(|plugin| (plugin.step, plugin.title.clone(), plugin.at)),
+        )
+        .into_iter()
+        .flat_map(|stage| stage.steps)
+        .filter(|step| *step != SetupStep::Ready)
+        .collect();
         let after_repos = sequence
             .iter()
             .position(|step| *step == SetupStep::Repos)
@@ -2381,10 +2065,6 @@ impl HeadlessWorkspace {
 
     pub fn scoped_project_clones(&self) -> bool {
         self.project_clone_requests.is_some()
-    }
-
-    pub fn project_clone_request(&self, name: &str) -> Option<uuid::Uuid> {
-        self.project_clone_requests.as_ref()?.get(name).copied()
     }
 
     /// The project the repositories being added go into, once named:
@@ -2716,11 +2396,7 @@ impl HeadlessWorkspace {
         self.composer_draft_shown = target.clone();
         if self.fields.composer.text() != target {
             self.keep_composing();
-            if route_changed {
-                self.fields.composer.set_text(target);
-            } else {
-                self.fields.composer.replace_text_keeping_selection(target);
-            }
+            self.fields.composer.set_text(target);
         }
     }
 

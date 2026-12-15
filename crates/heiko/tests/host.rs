@@ -1773,7 +1773,7 @@ fn models_follow_the_sign_in_and_settings_persist() {
     assert_eq!(models.default_for("coder").model, "gpt-6-luna");
     let mut settings = models.settings.clone();
     settings.set_default("coder", ModelChoice::new("gpt-6-astra", Effort::Low));
-    settings.toggle_hidden("gpt-5.6-terra");
+    settings.set_hidden("gpt-5.6-terra", true);
     host.block_on(host.save_settings(settings.clone())).unwrap();
     drop(host);
 

@@ -530,35 +530,11 @@ impl PullRequest {
         }
         any_open
     }
-
-    /// The description's first paragraph, for the phone.
-    pub fn short_body(&self) -> String {
-        let first = self.body.split("\n\n").next().unwrap_or_default();
-        first.split_whitespace().collect::<Vec<_>>().join(" ")
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn short_body_is_the_first_paragraph_on_one_line() {
-        let pr = PullRequest {
-            repo: "a/b".into(),
-            head: "heiko/x".into(),
-            base: "main".into(),
-            mergeable: true,
-            title: "t".into(),
-            body: "one\ntwo\n\nthree".into(),
-            draft: true,
-            keep_pushing: true,
-            state: PrState::Draft,
-            ..PullRequest::default()
-        };
-        assert_eq!(pr.short_body(), "one two");
-        assert!(!pr.is_open());
-    }
 
     #[test]
     fn multi_repo_attention_and_merge_readiness() {
