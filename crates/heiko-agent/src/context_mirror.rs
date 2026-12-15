@@ -95,7 +95,7 @@ pub enum MirrorError {
     #[error("malformed turn header on line {line}: {detail}")]
     MalformedHeader { line: usize, detail: String },
     #[error(
-        "invalid role `{role}` on turn {index} (expected user, assistant, toolResult, or notes)"
+        "role `{role}` on turn {index} is reserved: system instructions cannot be edited here"
     )]
     InvalidRole { index: usize, role: String },
     #[error("duplicate turn index {index}")]
@@ -450,8 +450,12 @@ pub fn render_archived_turns(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ParsedHeader {
-    index: usize,
+    /// The turn it edits. Only a note may leave it out.
+    index: Option<usize>,
     role: String,
+    /// What the model called a turn kind of its own (`search` in
+    /// `[[CTX_TURN search]]`), kept as the note's first line.
+    label: Option<String>,
     call_id: Option<String>,
     tool_name: Option<String>,
     is_error: bool,
@@ -463,6 +467,12 @@ struct ParsedTurn {
     raw_body: String,
 }
 
+/// Parses a `[[CTX_TURN ...]]` header.
+///
+/// Models make up turn kinds of their own when they condense their context
+/// (`role=search`, or a bare `[[CTX_TURN search]]`). Those read as notes that
+/// keep the name, so one invented header never costs the whole edit. The roles
+/// the transcript does have are read strictly.
 fn parse_turn_header(
     line: &str,
     line_no: usize,
@@ -474,35 +484,27 @@ fn parse_turn_header(
             line: line_no,
             detail: "expected `[[CTX_TURN <index> role=<role>]]`".to_owned(),
         })?;
-    let mut tokens = inner.split_whitespace();
-    let index_str =
-        tokens.next().ok_or_else(|| MirrorError::MalformedHeader {
-            line: line_no,
-            detail: "missing turn index".to_owned(),
-        })?;
-    let index: usize =
-        index_str
-            .parse()
-            .map_err(|_| MirrorError::MalformedHeader {
-                line: line_no,
-                detail: format!("invalid turn index `{index_str}`"),
-            })?;
+    let malformed = |detail: String| MirrorError::MalformedHeader {
+        line: line_no,
+        detail,
+    };
+    let mut tokens = inner.split_whitespace().peekable();
+    let index = tokens.peek().and_then(|token| token.parse::<usize>().ok());
+    if index.is_some() {
+        tokens.next();
+    }
+    let mut unknown: Vec<&str> = Vec::new();
     let mut role: Option<String> = None;
     let mut call_id: Option<String> = None;
     let mut tool_name: Option<String> = None;
     let mut is_error = false;
     for token in tokens {
         let Some((k, v)) = token.split_once('=') else {
-            return Err(MirrorError::MalformedHeader {
-                line: line_no,
-                detail: format!("expected key=value attribute, got `{token}`"),
-            });
+            unknown.push(token);
+            continue;
         };
         if v.is_empty() {
-            return Err(MirrorError::MalformedHeader {
-                line: line_no,
-                detail: format!("empty value for attribute `{k}`"),
-            });
+            return Err(malformed(format!("empty value for attribute `{k}`")));
         }
         match k {
             "role" => role = Some(v.to_owned()),
@@ -513,37 +515,59 @@ fn parse_turn_header(
                     "true" => true,
                     "false" => false,
                     _ => {
-                        return Err(MirrorError::MalformedHeader {
-                            line: line_no,
-                            detail: format!(
-                                "invalid boolean `{v}` for `error`"
-                            ),
-                        });
+                        return Err(malformed(format!(
+                            "invalid boolean `{v}` for `error`"
+                        )));
                     }
                 };
             }
-            _ => {
-                return Err(MirrorError::MalformedHeader {
-                    line: line_no,
-                    detail: format!("unknown attribute `{k}`"),
-                });
-            }
+            _ => unknown.push(token),
         }
     }
-    let role = role.ok_or_else(|| MirrorError::MalformedHeader {
-        line: line_no,
-        detail: "missing `role=<role>` attribute".to_owned(),
-    })?;
-    if !matches!(role.as_str(), "user" | "assistant" | "toolResult" | "notes") {
-        return Err(MirrorError::InvalidRole { index, role });
-    }
+    let role = match role.as_deref() {
+        Some(known @ ("user" | "assistant" | "toolResult")) => {
+            if let Some(token) = unknown.first() {
+                return Err(malformed(format!(
+                    "unexpected `{token}` on a `{known}` turn"
+                )));
+            }
+            if index.is_none() {
+                return Err(malformed(format!(
+                    "missing turn index on a `{known}` turn"
+                )));
+            }
+            known.to_owned()
+        }
+        Some(reserved @ ("system" | "developer")) => {
+            return Err(MirrorError::InvalidRole {
+                index: index.unwrap_or_default(),
+                role: reserved.to_owned(),
+            });
+        }
+        Some("notes") | None => "notes".to_owned(),
+        Some(invented) => {
+            unknown.insert(0, invented);
+            "notes".to_owned()
+        }
+    };
+    let label = (!unknown.is_empty()).then(|| unknown.join(" "));
     Ok(ParsedHeader {
         index,
         role,
+        label,
         call_id,
         tool_name,
         is_error,
     })
+}
+
+fn parsed_turn(header: ParsedHeader, lines: &[&str]) -> ParsedTurn {
+    let body = lines.join("\n");
+    let raw_body = match &header.label {
+        Some(label) => format!("[{label}]\n{body}"),
+        None => body,
+    };
+    ParsedTurn { header, raw_body }
 }
 
 fn parse_turns(markdown: &str) -> Result<Vec<ParsedTurn>, MirrorError> {
@@ -568,10 +592,7 @@ fn parse_turns(markdown: &str) -> Result<Vec<ParsedTurn>, MirrorError> {
         let header_candidate = line.strip_suffix('\r').unwrap_or(line);
         if header_candidate.starts_with(TURN_PREFIX) {
             if let Some(header) = current_header.take() {
-                turns.push(ParsedTurn {
-                    header,
-                    raw_body: current_lines.join("\n"),
-                });
+                turns.push(parsed_turn(header, &current_lines));
                 current_lines.clear();
             }
             current_header =
@@ -586,10 +607,7 @@ fn parse_turns(markdown: &str) -> Result<Vec<ParsedTurn>, MirrorError> {
     }
 
     if let Some(header) = current_header {
-        turns.push(ParsedTurn {
-            header,
-            raw_body: current_lines.join("\n"),
-        });
+        turns.push(parsed_turn(header, &current_lines));
     }
 
     if turns.is_empty() {
@@ -597,11 +615,9 @@ fn parse_turns(markdown: &str) -> Result<Vec<ParsedTurn>, MirrorError> {
     }
 
     let mut seen_indices = HashSet::new();
-    for turn in &turns {
-        if !seen_indices.insert(turn.header.index) {
-            return Err(MirrorError::DuplicateTurnIndex {
-                index: turn.header.index,
-            });
+    for index in turns.iter().filter_map(|turn| turn.header.index) {
+        if !seen_indices.insert(index) {
+            return Err(MirrorError::DuplicateTurnIndex { index });
         }
     }
 
@@ -782,8 +798,12 @@ fn reconstruct_message(
     turn: &ParsedTurn,
     base: &[Message],
 ) -> Result<(Message, bool), MirrorError> {
-    let original = base
-        .get(turn.header.index)
+    // Only a note can lack an index, and no note error names one.
+    let turn_index = turn.header.index.unwrap_or_default();
+    let original = turn
+        .header
+        .index
+        .and_then(|index| base.get(index))
         .filter(|m| turn_role(m) == turn.header.role);
 
     // Fast path: unchanged turn preserves every metadata field verbatim
@@ -867,7 +887,7 @@ fn reconstruct_message(
                 .unwrap_or_default();
             let content = parse_assistant_blocks(
                 &turn.raw_body,
-                turn.header.index,
+                turn_index,
                 &orig_calls,
             )?;
             let has_calls = content
@@ -909,9 +929,7 @@ fn reconstruct_message(
                 .call_id
                 .clone()
                 .or_else(|| orig_tr.map(|tr| tr.tool_call_id.clone()))
-                .ok_or(MirrorError::MissingToolCallMetadata {
-                    turn_index: turn.header.index,
-                })?;
+                .ok_or(MirrorError::MissingToolCallMetadata { turn_index })?;
             let tool_name = turn
                 .header
                 .tool_name
@@ -963,7 +981,7 @@ fn reconstruct_message(
             ))
         }
         other => Err(MirrorError::InvalidRole {
-            index: turn.header.index,
+            index: turn_index,
             role: other.to_owned(),
         }),
     }
@@ -1043,14 +1061,16 @@ pub fn apply_mirror_edit(
     let mut turns_added = 0usize;
 
     for turn in &parsed_turns {
-        let matched_base = base_transcript
-            .get(turn.header.index)
-            .is_some_and(|m| turn_role(m) == turn.header.role);
+        let matched_base = turn.header.index.filter(|&index| {
+            base_transcript
+                .get(index)
+                .is_some_and(|m| turn_role(m) == turn.header.role)
+        });
         let (msg, modified) = reconstruct_message(turn, base_transcript)?;
-        if matched_base {
-            kept_indices.insert(turn.header.index);
+        if let Some(index) = matched_base {
+            kept_indices.insert(index);
             if modified {
-                modified_indices.insert(turn.header.index);
+                modified_indices.insert(index);
                 turns_modified += 1;
             }
         } else {
@@ -1610,20 +1630,20 @@ mod tests {
         for turn in &parsed {
             if tc.draw(gs::booleans()) {
                 kept_count += 1;
-                let msg = &transcript[turn.header.index];
+                let msg = &transcript[turn.header.index.unwrap()];
                 match msg {
                     Message::User(_) => {
                         let _ = writeln!(
                             kept_markdown,
                             "{TURN_PREFIX}{} role=user]]",
-                            turn.header.index
+                            turn.header.index.unwrap()
                         );
                     }
                     Message::Assistant(_) => {
                         let _ = writeln!(
                             kept_markdown,
                             "{TURN_PREFIX}{} role=assistant]]",
-                            turn.header.index
+                            turn.header.index.unwrap()
                         );
                     }
                     Message::ToolResult(tr) => {
@@ -1632,7 +1652,9 @@ mod tests {
                         let _ = writeln!(
                             kept_markdown,
                             "{TURN_PREFIX}{} role=toolResult call_id={} tool={}{err_flag}]]",
-                            turn.header.index, tr.tool_call_id, tr.tool_name
+                            turn.header.index.unwrap(),
+                            tr.tool_call_id,
+                            tr.tool_name
                         );
                     }
                 }
@@ -1818,5 +1840,88 @@ mod tests {
                 .all(|&i| matches!(transcript[i], Message::ToolResult(_)))
         );
         assert!(removed.len() > 1);
+    }
+
+    #[test]
+    fn turn_kinds_the_model_invents_are_kept_as_notes() {
+        let base = vec![user("task", 1), assistant_text("long search", 2)];
+        for (header, label) in [
+            ("[[CTX_TURN 1 role=search]]", "[search]\n"),
+            ("[[CTX_TURN search]]", "[search]\n"),
+            ("[[CTX_TURN 1 role=notes topic=auth]]", "[topic=auth]\n"),
+            ("[[CTX_TURN 1]]", ""),
+            ("[[CTX_TURN role=notes]]", ""),
+        ] {
+            let edited = format!(
+                "[[CTX_TURN 0 role=user]]\ntask\n{header}\nno results\n"
+            );
+            let sync = apply_mirror_edit(&base, &edited, &[])
+                .unwrap_or_else(|error| panic!("{header}: {error}"))
+                .expect("rewrite expected");
+            assert_eq!(
+                render_transcript(&sync.rewrite.messages),
+                format!(
+                    "[[CTX_TURN 0 role=user]]\ntask\n\
+                     [[CTX_TURN 1 role=notes]]\n{label}no results\n"
+                ),
+                "{header}"
+            );
+            assert_eq!(sync.archived_indices, vec![1], "{header}");
+        }
+    }
+
+    #[test]
+    fn known_roles_are_still_read_strictly() {
+        let base = vec![user("task", 1)];
+        for header in [
+            "[[CTX_TURN role=user]]",
+            "[[CTX_TURN -1 role=user]]",
+            "[[CTX_TURN 0 role=user topic=auth]]",
+            "[[CTX_TURN 0 role=user",
+        ] {
+            let result =
+                apply_mirror_edit(&base, &format!("{header}\ntask\n"), &[]);
+            assert!(
+                matches!(result, Err(MirrorError::MalformedHeader { .. })),
+                "{header}: {result:?}"
+            );
+        }
+    }
+
+    #[hegel::test(test_cases = 200)]
+    fn an_invented_kind_never_costs_the_edit(tc: TestCase) {
+        let transcript = arbitrary_transcript(&tc);
+        let kind: String = tc.draw(
+            gs::text()
+                .alphabet("abcdefghijklmnopqrstuvwxyz")
+                .min_size(1),
+        );
+        if matches!(
+            kind.as_str(),
+            "user" | "assistant" | "notes" | "system" | "developer"
+        ) {
+            return;
+        }
+        let body = arbitrary_text(&tc);
+        let header = if tc.draw(gs::booleans()) {
+            format!("[[CTX_TURN {kind}]]")
+        } else {
+            format!("[[CTX_TURN 999 role={kind}]]")
+        };
+        let edited = format!(
+            "{}{header}\n{}\n",
+            render_transcript(&transcript),
+            escape_text(&body)
+        );
+        let sync = apply_mirror_edit(&transcript, &edited, &[])
+            .expect("valid edit")
+            .expect("rewrite expected");
+        let (note, before) = sync.rewrite.messages.split_last().unwrap();
+        assert_eq!(before, transcript);
+        assert_eq!(
+            notes_body(note),
+            Some(format!("[{kind}]\n{body}").as_str())
+        );
+        assert!(sync.archived_indices.is_empty());
     }
 }

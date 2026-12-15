@@ -190,7 +190,7 @@ fn malformed_mirror_edit_rolls_back_cleanly_and_emits_diagnostic() {
         };
         let meter = result.meter.as_deref().unwrap_or_default();
         assert!(meter.contains("context edit rejected"), "{meter}");
-        assert!(meter.contains("invalid role `system`"), "{meter}");
+        assert!(meter.contains("role `system`"), "{meter}");
         match &requests[1].transcript[0] {
             Message::User(u) => {
                 assert_eq!(u.content.text(), "original user request")
