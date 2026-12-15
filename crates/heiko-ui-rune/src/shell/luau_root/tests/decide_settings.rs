@@ -1,14 +1,13 @@
 use std::collections::BTreeMap;
 
 use heiko_ui_client::decide_settings::{
-    Action,
     KEY_PAGE,
     KeyStatus,
     PLUGIN_NAME,
     Placement,
 };
 use heiko_ui_plugin::PluginValue;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{harness::*, *};
 
@@ -284,8 +283,9 @@ fn client_decide_settings_rejects_scope_change_stale_success_invalid_and_unreada
             .find(|control| {
                 matches!(
                     &rendered.frame.targets[*control],
-                    Effect::DecideSettings(binding)
-                        if matches!(binding.action, Action::RequestEntry {})
+                    Effect::Dispatch(value)
+                        if value.get("kind").and_then(Value::as_str)
+                            == Some("decide_request_entry")
                 )
             })
             .expect("request_entry control");

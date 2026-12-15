@@ -48,14 +48,14 @@ use super::{
 };
 use crate::RuneShellState;
 
-mod agent_keys;
+pub(crate) mod agent_keys;
 mod agent_panel;
 mod agent_settings;
 pub(crate) mod agent_wakes;
 pub(crate) mod agents_notices;
 mod agents_overview;
 mod beads_page;
-mod chatgpt_account;
+pub(crate) mod chatgpt_account;
 mod codemode_card;
 mod compare_forks;
 pub(crate) mod composer_context;
@@ -63,10 +63,10 @@ pub(crate) mod composer_media;
 pub(crate) mod composer_model;
 mod composer_slash;
 mod composer_submit;
-mod decide_settings;
+pub(crate) mod decide_settings;
 pub(crate) mod direnv_contributions;
 mod direnv_settings;
-mod google_account;
+pub(crate) mod google_account;
 mod inbox_list;
 mod inbox_preview;
 mod inspector;
@@ -77,7 +77,7 @@ mod mcp_actions;
 mod mcp_contributions;
 pub(crate) mod mcp_editor;
 mod oauth_adapter;
-mod openrouter_account;
+pub(crate) mod openrouter_account;
 pub(crate) mod outputs_destination;
 mod outputs_read;
 mod phones_management;
@@ -411,6 +411,7 @@ pub(super) fn prepare(
     installation: u64,
 ) -> Result<Prepared, String> {
     let mut live = Live::new(root, installation);
+    live.attach_account_trackers(state);
     let (input, _) = Input::capture(
         state,
         state.window_size,
@@ -476,6 +477,7 @@ pub(super) fn prepare_release_from_collection(
         .map_err(|error| error.safe_summary())?;
     let identity = root.identity().clone();
     let mut live = Live::new(root, installation);
+    live.attach_account_trackers(state);
     live.native_diff = native;
     live.mounts = mounts;
     live.install(&input, frame)?;
@@ -788,12 +790,6 @@ impl Input {
         let empty_tests = BTreeSet::new();
         let default_extract = workspace_extract::Tracker::default();
         let default_confirm = compare_forks::PendingDropConfirm::default();
-        let default_openrouter =
-            Arc::new(Mutex::new(openrouter_account::Tracker::default()));
-        let default_google =
-            Arc::new(Mutex::new(google_account::Tracker::default()));
-        let default_chatgpt =
-            Arc::new(Mutex::new(chatgpt_account::Tracker::default()));
         let ctx = ctx.unwrap_or(CaptureContext {
             transcript_follow_tail: true,
             transcript_selected: None,
@@ -803,11 +799,11 @@ impl Input {
             history_selected: None,
             workspace_extract: &default_extract,
             compare_drop_confirm: &default_confirm,
-            openrouter_signin: &default_openrouter,
-            google_signin: &default_google,
-            chatgpt_signin: &default_chatgpt,
-            decide_key_entry: None,
-            agent_keys_entry: None,
+            openrouter_signin: &state.openrouter_signin,
+            google_signin: &state.google_signin,
+            chatgpt_signin: &state.chatgpt_signin,
+            decide_key_entry: Some(&state.decide_key_entry),
+            agent_keys_entry: Some(&state.agent_keys_entry),
             outputs_read_state: None,
             expanded_plugin_tests: &empty_tests,
         });
@@ -1594,6 +1590,14 @@ impl Live {
             inspector_panel: None,
             model_accounts: BTreeMap::new(),
         }
+    }
+
+    fn attach_account_trackers(&mut self, state: &RuneShellState) {
+        self.openrouter_signin = Arc::clone(&state.openrouter_signin);
+        self.google_signin = Arc::clone(&state.google_signin);
+        self.chatgpt_signin = Arc::clone(&state.chatgpt_signin);
+        self.decide_key_entry = Arc::clone(&state.decide_key_entry);
+        self.agent_keys_entry = Arc::clone(&state.agent_keys_entry);
     }
 
     fn into_prepared(self) -> Prepared {
@@ -4047,6 +4051,7 @@ impl Live {
             Effect::Dispatch(value) => {
                 if self.activate_direct(&owner, &event, &effect) {
                     ui_dispatch::apply(state, tx, value.clone());
+                    self.sync_account_trackers(state);
                 }
                 return;
             }

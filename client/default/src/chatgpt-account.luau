@@ -3,6 +3,10 @@
 local heiko = require("heiko")
 local ui = heiko.ui
 
+local function dispatch(payload: any): heiko.Action
+	return payload :: any
+end
+
 local function setup_heading(phase: heiko.ChatGptSignInPhase): string
 	if phase == "waiting" then
 		return "Finish in your browser"
@@ -40,46 +44,51 @@ local function models_status_label(view: heiko.ChatGptAccount): string
 	return "Not signed in"
 end
 
-local function account_row(account: heiko.ChatGptAccountRow, bind: (heiko.ChatGptAccountAction) -> heiko.Action): heiko.Piece
-	local items: {heiko.Piece} = {
-		ui.style(ui.text(account.label), {text = "body"}),
-		ui.style(ui.text(account_state_label(account.state)), {text = "caption"}),
+local function account_row(account: heiko.ChatGptAccountRow): heiko.Piece
+	local items: { heiko.Piece } = {
+		ui.style(ui.text(account.label), { text = "body" }),
+		ui.style(ui.text(account_state_label(account.state)), { text = "caption" }),
 	}
 	if account.active then
-		table.insert(items, ui.style(ui.text("Active"), {text = "caption"}))
+		table.insert(items, ui.style(ui.text("Active"), { text = "caption" }))
 	else
 		table.insert(
 			items,
 			ui.style(
-				ui.button("Switch", bind({kind = "switch", id = account.id}), "chatgpt-switch-" .. account.id),
-				{accessible_name = "Switch to " .. account.label}
+				ui.button(
+					"Switch",
+					dispatch({ kind = "chatgpt_switch", id = account.id }),
+					"chatgpt-switch-" .. account.id
+				),
+				{ accessible_name = "Switch to " .. account.label }
 			)
 		)
 	end
-	return ui.style(ui.row(items), {spacing = "small"})
+	return ui.style(ui.row(items), { spacing = "small" })
 end
 
-local function render(view: heiko.ChatGptAccount, _window: heiko.Window, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
-	local bind = nav.chatgpt_account
-	local pieces: {heiko.Piece} = {}
+local function render(view_arg: heiko.ChatGptAccount, window: heiko.Window, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+	local state: any = if window then (window :: any).state else nil
+	local view: heiko.ChatGptAccount = if state and state.chatgpt_account then state.chatgpt_account else view_arg
+	local pieces: { heiko.Piece } = {}
 
 	if view.placement == "setup" then
-		table.insert(pieces, ui.style(ui.text(setup_heading(view.phase)), {text = "heading"}))
+		table.insert(pieces, ui.style(ui.text(setup_heading(view.phase)), { text = "heading" }))
 		table.insert(pieces, ui.text(view.summary))
 
 		local active = view.active_account
-		if active and active ~= "" then
+		if type(active) == "string" and #active > 0 then
 			if view.phase == "connected" then
-				table.insert(pieces, ui.style(ui.text("Plan use allowed · " .. active), {text = "caption"}))
+				table.insert(pieces, ui.style(ui.text("Plan use allowed · " .. active), { text = "caption" }))
 			elseif view.phase == "plan_disabled" then
-				table.insert(pieces, ui.style(ui.text("Plan use off · " .. active), {text = "caption"}))
+				table.insert(pieces, ui.style(ui.text("Plan use off · " .. active), { text = "caption" }))
 			elseif view.phase == "not_eligible" then
-				table.insert(pieces, ui.style(ui.text("Not eligible · " .. active), {text = "caption"}))
+				table.insert(pieces, ui.style(ui.text("Not eligible · " .. active), { text = "caption" }))
 			end
 		end
 
 		if view.phase == "idle" or view.phase == "failed" then
-			table.insert(pieces, ui.style(ui.text("Needs ChatGPT Plus or Pro."), {text = "caption"}))
+			table.insert(pieces, ui.style(ui.text("Needs ChatGPT Plus or Pro."), { text = "caption" }))
 			table.insert(
 				pieces,
 				ui.style(
@@ -89,7 +98,7 @@ local function render(view: heiko.ChatGptAccount, _window: heiko.Window, nav: he
 						ui.text("3. Keep the name “heiko”"),
 						ui.text("4. Allow plan use"),
 					}),
-					{spacing = "small"}
+					{ spacing = "small" }
 				)
 			)
 		elseif view.phase == "not_eligible" then
@@ -101,12 +110,12 @@ local function render(view: heiko.ChatGptAccount, _window: heiko.Window, nav: he
 						ui.text("A workspace admin turned app access off"),
 						ui.text("Plan use isn't offered in your region yet"),
 					}),
-					{spacing = "small"}
+					{ spacing = "small" }
 				)
 			)
 			local detail = view.ineligible_detail
-			if detail and detail ~= "" then
-				table.insert(pieces, ui.style(ui.text(detail), {text = "caption"}))
+			if type(detail) == "string" and #detail > 0 then
+				table.insert(pieces, ui.style(ui.text(detail), { text = "caption" }))
 			end
 		end
 	else
@@ -114,29 +123,36 @@ local function render(view: heiko.ChatGptAccount, _window: heiko.Window, nav: he
 			pieces,
 			ui.style(
 				ui.row({
-					ui.style(ui.text("ChatGPT"), {text = "heading"}),
-					ui.style(ui.text(models_status_label(view)), {text = "caption"}),
+					ui.style(ui.text("ChatGPT"), { text = "heading" }),
+					ui.style(ui.text(models_status_label(view)), { text = "caption" }),
 				}),
-				{spacing = "small"}
+				{ spacing = "small" }
 			)
 		)
-		table.insert(pieces, ui.style(ui.text(view.summary), {text = "caption"}))
+		table.insert(pieces, ui.style(ui.text(view.summary), { text = "caption" }))
 	end
 
 	local err = view.error
-	if err and err ~= "" then
-		table.insert(pieces, ui.style(ui.text(err), {text = "caption", tone = "bad"}))
+	if type(err) == "string" and #err > 0 then
+		table.insert(pieces, ui.style(ui.text(err), { text = "caption", tone = "bad" }))
 	end
 
-	local actions: {heiko.Piece} = {}
+	local actions: { heiko.Piece } = {}
 	if view.placement == "setup" then
 		if view.can_continue then
-			table.insert(actions, ui.button("Continue", bind({kind = "continue"}), "chatgpt-continue"))
+			table.insert(
+				actions,
+				ui.button("Continue", dispatch({ kind = "chatgpt_continue" }), "chatgpt-continue")
+			)
 		end
 		if view.can_enable_plan_use then
 			table.insert(
 				actions,
-				ui.button("Enable ChatGPT plan use", bind({kind = "sign_in", consent = true}), "chatgpt-enable-plan-use")
+				ui.button(
+					"Enable ChatGPT plan use",
+					dispatch({ kind = "chatgpt_sign_in", consent = true }),
+					"chatgpt-enable-plan-use"
+				)
 			)
 		end
 		if view.can_sign_in then
@@ -146,26 +162,48 @@ local function render(view: heiko.ChatGptAccount, _window: heiko.Window, nav: he
 				else "Continue with ChatGPT →"
 			table.insert(
 				actions,
-				ui.button(label, bind({kind = "sign_in", consent = false}), "chatgpt-sign-in")
+				ui.button(
+					label,
+					dispatch({ kind = "chatgpt_sign_in", consent = false }),
+					"chatgpt-sign-in"
+				)
 			)
 		end
 		if view.can_cancel then
-			table.insert(actions, ui.button("Cancel", bind({kind = "cancel", attempt = view.attempt}), "chatgpt-cancel"))
+			table.insert(
+				actions,
+				ui.button(
+					"Cancel",
+					dispatch({ kind = "chatgpt_cancel", attempt = view.attempt }),
+					"chatgpt-cancel"
+				)
+			)
 		end
 	else
 		if view.can_sign_in then
 			local label = if #view.accounts == 0 then "Continue with ChatGPT" else "Add account"
 			table.insert(
 				actions,
-				ui.button(label, bind({kind = "sign_in", consent = false}), "chatgpt-sign-in")
+				ui.button(
+					label,
+					dispatch({ kind = "chatgpt_sign_in", consent = false }),
+					"chatgpt-sign-in"
+				)
 			)
 		end
 		if view.can_cancel then
-			table.insert(actions, ui.button("Cancel", bind({kind = "cancel", attempt = view.attempt}), "chatgpt-cancel"))
+			table.insert(
+				actions,
+				ui.button(
+					"Cancel",
+					dispatch({ kind = "chatgpt_cancel", attempt = view.attempt }),
+					"chatgpt-cancel"
+				)
+			)
 		end
 	end
 	if #actions > 0 then
-		table.insert(pieces, ui.style(ui.row(actions), {spacing = "normal"}))
+		table.insert(pieces, ui.style(ui.row(actions), { spacing = "normal" }))
 	end
 
 	if view.has_signin_slot then
@@ -176,36 +214,47 @@ local function render(view: heiko.ChatGptAccount, _window: heiko.Window, nav: he
 	end
 
 	if view.placement == "models" and #view.accounts > 0 then
-		local rows: {heiko.Piece} = {}
+		local rows: { heiko.Piece } = {}
 		for _, account in view.accounts do
-			table.insert(rows, account_row(account, bind))
+			table.insert(rows, account_row(account))
 		end
-		table.insert(pieces, ui.style(ui.stack(rows), {spacing = "small"}))
+		table.insert(pieces, ui.style(ui.stack(rows), { spacing = "small" }))
 	end
 
 	if view.placement == "models" then
-		local footer: {heiko.Piece} = {}
+		local footer: { heiko.Piece } = {}
 		if view.can_enable_plan_use then
 			table.insert(
 				footer,
-				ui.button("Enable ChatGPT plan use", bind({kind = "sign_in", consent = true}), "chatgpt-enable-plan-use")
+				ui.button(
+					"Enable ChatGPT plan use",
+					dispatch({ kind = "chatgpt_sign_in", consent = true }),
+					"chatgpt-enable-plan-use"
+				)
 			)
 		end
 		if view.can_reauth then
 			table.insert(
 				footer,
-				ui.button("Sign in again", bind({kind = "sign_in", consent = false}), "chatgpt-reauth")
+				ui.button(
+					"Sign in again",
+					dispatch({ kind = "chatgpt_sign_in", consent = false }),
+					"chatgpt-reauth"
+				)
 			)
 		end
 		if view.can_sign_out then
-			table.insert(footer, ui.button("Sign out", bind({kind = "sign_out"}), "chatgpt-sign-out"))
+			table.insert(
+				footer,
+				ui.button("Sign out", dispatch({ kind = "chatgpt_sign_out" }), "chatgpt-sign-out")
+			)
 		end
 		if #footer > 0 then
-			table.insert(pieces, ui.style(ui.row(footer), {spacing = "normal"}))
+			table.insert(pieces, ui.style(ui.row(footer), { spacing = "normal" }))
 		end
 	end
 
-	return ui.style(ui.stack(pieces), {spacing = "normal"})
+	return ui.style(ui.stack(pieces), { spacing = "normal" })
 end
 
-return table.freeze({render = render})
+return table.freeze({ render = render })

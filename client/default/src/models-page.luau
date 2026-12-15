@@ -9,15 +9,22 @@ local chatgpt_account = require("chatgpt-account")
 local decide_settings = require("decide-settings")
 local KEY = "models-page"
 
-local function model_row(model: heiko.ModelsPageRow, nav: heiko.Navigation): heiko.Piece
+local function dispatch(payload: any): heiko.Action
+	return payload :: any
+end
+
+local function model_row(model: heiko.ModelsPageRow): heiko.Piece
 	local name = model.label
 	-- The name can be shared by distinct models. Identify the choice where it is activated.
 	if model.model ~= model.label then
 		name ..= " · " .. model.model
 	end
-	local choose = ui.style(ui.button(name, nav.models_page({ kind = "select", row = model.id }), "select"), { selected = model.active })
+	local choose = ui.style(
+		ui.button(name, dispatch({ kind = "models_select", row = model.id }), "select"),
+		{ selected = model.active }
+	)
 	local detail = model.provider
-	if model.context ~= "" then
+	if type(model.context) == "string" and #model.context > 0 then
 		detail = if detail == "" then model.context .. " context" else detail .. " · " .. model.context .. " context"
 	end
 	if model.active then
@@ -26,13 +33,15 @@ local function model_row(model: heiko.ModelsPageRow, nav: heiko.Navigation): hei
 	return kit.stack({ choose, kit.caption(detail) }, "none")
 end
 
-local function render(models: heiko.ModelsPage, window: heiko.Window, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+local function render(models_arg: heiko.ModelsPage, window: heiko.Window, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+	local state: any = (window :: any).state
+	local models: heiko.ModelsPage = if state and state.models_page then state.models_page else models_arg
 	local heading = kit.page_header({
 		title = "Models and accounts",
 		actions = {
-			kit.button("Refresh models", nav.models_page({ kind = "refresh" }), "refresh", "secondary"),
+			kit.button("Refresh models", dispatch({ kind = "models_refresh" }), "refresh", "secondary"),
 		},
-		error = models.error,
+		error = if type(models.error) == "string" and #models.error > 0 then models.error else nil,
 		compact = window.viewport.width < 520,
 	})
 	local body = kit.virtual_list({
@@ -43,24 +52,36 @@ local function render(models: heiko.ModelsPage, window: heiko.Window, nav: heiko
 		start = models.start,
 		rows = models.rows,
 		anchor_index = models.anchor_index,
+		locate = function(anchor: string): number?
+			for index, row in models.rows do
+				if row.id == anchor then
+					return models.start + index - 1
+				end
+			end
+			return nil
+		end,
 		viewport = window.virtual_lists[KEY],
 		empty = ui.text("No models are available."),
 		render_row = function(model: heiko.ModelsPageRow)
-			return { id = model.id, content = model_row(model, nav) }
+			return { id = model.id, content = model_row(model) }
 		end,
 	})
 	local account_pieces: { heiko.Piece } = {}
-	if window.chatgpt_account and window.chatgpt_account.placement == "models" then
-		table.insert(account_pieces, kit.card({ chatgpt_account.render(window.chatgpt_account, window, nav, children) }))
+	local chatgpt = if state and state.chatgpt_account then state.chatgpt_account else window.chatgpt_account
+	if chatgpt and chatgpt.placement == "models" then
+		table.insert(account_pieces, kit.card({ chatgpt_account.render(chatgpt, window, nav, children) }))
 	end
-	if window.openrouter_account and window.openrouter_account.placement == "models" then
-		table.insert(account_pieces, kit.card({ openrouter_account.render(window.openrouter_account, nav, children) }))
+	local openrouter = if state and state.openrouter_account then state.openrouter_account else window.openrouter_account
+	if openrouter and openrouter.placement == "models" then
+		table.insert(account_pieces, kit.card({ openrouter_account.render(openrouter, nav, children) }))
 	end
-	if window.google_account and window.google_account.placement == "models" then
-		table.insert(account_pieces, kit.card({ google_account.render(window.google_account, window, nav, children) }))
+	local google = if state and state.google_account then state.google_account else window.google_account
+	if google and google.placement == "models" then
+		table.insert(account_pieces, kit.card({ google_account.render(google, window, nav, children) }))
 	end
-	if window.decide_settings and window.decide_settings.placement == "models" then
-		table.insert(account_pieces, kit.card({ decide_settings.render_card(window.decide_settings, nav, children) }))
+	local decide = if state and state.decide_settings then state.decide_settings else window.decide_settings
+	if decide and decide.placement == "models" then
+		table.insert(account_pieces, kit.card({ decide_settings.render_card(decide, nav, children) }))
 	end
 	if models.has_accounts then
 		local native_accounts = children["native/model-accounts"]

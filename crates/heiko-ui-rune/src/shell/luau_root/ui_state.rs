@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::RuneShellState;
 
+mod models;
 pub(super) mod review;
 mod workspace;
 
@@ -45,5 +46,6 @@ pub(super) fn capture(
     );
     workspace::insert(&mut map, state, compact);
     review::insert(&mut map, state);
+    models::populate(&mut map, state, navigation);
     map
 }

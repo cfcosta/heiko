@@ -42,7 +42,7 @@ pub(super) const STEP: &str = "sign-in";
 pub(super) const SIGNIN_SLOT: &str = "native/chatgpt-signin";
 pub(super) const PASTE_INPUT_ID: &str = "chatgpt-callback";
 
-const CONFIG: OAuthProviderConfig = OAuthProviderConfig {
+pub(super) const CONFIG: OAuthProviderConfig = OAuthProviderConfig {
     plugin: PLUGIN,
     step: STEP,
     slot_dom_key: "chatgpt-signin-slot",
@@ -87,12 +87,14 @@ const NOT_ELIGIBLE_LINKS: &[OAuthExternalLink] = &[OAuthExternalLink {
 /// Native-only attempt anchor that drops late callbacks after cancel, retry,
 /// active-account switches, or provider/placement switches.
 #[derive(Debug, Default)]
-pub(super) struct Tracker {
+pub(crate) struct Tracker {
     pub(super) inner: Arc<Mutex<OAuthTracker<Placement>>>,
 }
 
 impl Tracker {
-    fn lock(&self) -> std::sync::MutexGuard<'_, OAuthTracker<Placement>> {
+    pub(super) fn lock(
+        &self,
+    ) -> std::sync::MutexGuard<'_, OAuthTracker<Placement>> {
         self.inner.lock().expect("chatgpt tracker")
     }
 
@@ -165,10 +167,10 @@ pub(super) fn placement(route: &Route) -> Option<Placement> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Index {
     pub(super) view: View,
-    account_ids: BTreeMap<String, String>,
+    pub(super) account_ids: BTreeMap<String, String>,
     pub(super) active_account_key: Option<String>,
     waiting_url: Option<String>,
-    waiting_digest: Option<String>,
+    pub(super) waiting_digest: Option<String>,
 }
 
 impl Index {

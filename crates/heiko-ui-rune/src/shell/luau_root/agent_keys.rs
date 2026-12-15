@@ -87,7 +87,7 @@ struct ResolvedAgent {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct EntryScope {
+pub(super) struct EntryScope {
     route: Route,
     agent: String,
     project_id: String,
@@ -110,7 +110,7 @@ impl EntryScope {
         })
     }
 
-    fn matches(&self, state: &RuneShellState) -> bool {
+    pub(super) fn matches(&self, state: &RuneShellState) -> bool {
         can_manage_keys(state).is_ok()
             && state.with_workspace(|workspace| {
                 Self::capture(state, workspace).as_ref() == Some(self)
@@ -119,7 +119,7 @@ impl EntryScope {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum KeyEntryMode {
+pub(super) enum KeyEntryMode {
     Set { fixed_name: Option<String> },
     ConfirmRemove { name: String },
 }
@@ -145,7 +145,7 @@ struct SessionMode {
 /// Per-root trusted agent-keys entry state. Never serialized into Luau props,
 /// plans, snapshots, synced CRDT fields, or disconnected outbox operations.
 #[derive(Default)]
-pub(super) struct KeyEntryState {
+pub(crate) struct KeyEntryState {
     inner: SecretEntryState<EntryScope, SessionMode>,
     /// Tracks `(agent, secret_name) -> status_revision` while a mutation is
     /// awaiting host refresh. Cleared automatically when `status_revision`
@@ -198,7 +198,7 @@ impl KeyEntryState {
         self.inner.clear(state);
     }
 
-    fn open(
+    pub(super) fn open(
         &mut self,
         state: &mut RuneShellState,
         scope: EntryScope,
@@ -219,8 +219,8 @@ impl KeyEntryState {
 }
 
 pub(super) struct Index {
-    view: View,
-    scope: EntryScope,
+    pub(super) view: View,
+    pub(super) scope: EntryScope,
 }
 
 impl Index {

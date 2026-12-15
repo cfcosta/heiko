@@ -124,6 +124,24 @@ impl Index {
         }
     }
 
+    pub(super) fn full_view(&self, error: Option<&str>) -> View {
+        View {
+            revision: self.revision.clone(),
+            count: self.rows.len(),
+            start: 0,
+            anchor_index: None,
+            rows: self.rows.clone(),
+            has_accounts: self.accounts,
+            error: error.map(str::to_owned),
+        }
+    }
+
+    pub(super) fn select_row(&self, state: &mut RuneShellState, row: &str) {
+        if let Some((provider, model)) = self.choices.get(row) {
+            state.request_default_model(model, Some(provider));
+        }
+    }
+
     pub(super) fn admits(&self, binding: &Binding) -> bool {
         match &binding.action {
             Action::Select { row } => self.rows.iter().any(|entry| {

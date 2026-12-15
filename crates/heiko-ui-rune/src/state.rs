@@ -850,6 +850,16 @@ pub struct RuneShellState {
     /// Draft-keyed composer media store backing `Point::Composer` attachments.
     pub(crate) draft_media:
         crate::shell::luau_root::composer_media::DraftMediaStore,
+    pub(crate) openrouter_signin:
+        Arc<Mutex<crate::shell::luau_root::openrouter_account::Tracker>>,
+    pub(crate) google_signin:
+        Arc<Mutex<crate::shell::luau_root::google_account::Tracker>>,
+    pub(crate) chatgpt_signin:
+        Arc<Mutex<crate::shell::luau_root::chatgpt_account::Tracker>>,
+    pub(crate) decide_key_entry:
+        Arc<Mutex<crate::shell::luau_root::decide_settings::KeyEntryState>>,
+    pub(crate) agent_keys_entry:
+        Arc<Mutex<crate::shell::luau_root::agent_keys::KeyEntryState>>,
     pub search_input: TextEdit,
     pub(crate) search_revision: u64,
     observation: ShellObservation,
@@ -975,6 +985,21 @@ impl RuneShellState {
             composer_images: Vec::new(),
             draft_media:
                 crate::shell::luau_root::composer_media::DraftMediaStore::default(),
+            openrouter_signin: Arc::new(Mutex::new(
+                crate::shell::luau_root::openrouter_account::Tracker::default(),
+            )),
+            google_signin: Arc::new(Mutex::new(
+                crate::shell::luau_root::google_account::Tracker::default(),
+            )),
+            chatgpt_signin: Arc::new(Mutex::new(
+                crate::shell::luau_root::chatgpt_account::Tracker::default(),
+            )),
+            decide_key_entry: Arc::new(Mutex::new(
+                crate::shell::luau_root::decide_settings::KeyEntryState::default(),
+            )),
+            agent_keys_entry: Arc::new(Mutex::new(
+                crate::shell::luau_root::agent_keys::KeyEntryState::default(),
+            )),
             search_input: TextEdit::default(),
             search_revision: 0,
             observation: ShellObservation::default(),

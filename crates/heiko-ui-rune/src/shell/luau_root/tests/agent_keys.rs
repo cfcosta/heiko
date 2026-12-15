@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 
 use heiko_crdt::ReplicaId;
 use heiko_ui_client::agent_keys::{
-    Action,
     KEYS_SECTION,
     OVERVIEW_PAGE,
     PLUGIN_NAME,
@@ -11,7 +10,7 @@ use heiko_ui_client::agent_keys::{
 };
 use heiko_ui_plugin::PluginValue;
 use heiko_ui_state::{catalog::Project, pairing::ClientScope, view::RunView};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::{harness::*, *};
 
@@ -378,12 +377,13 @@ fn client_agent_keys_rejects_agent_or_host_switch_expired_binding_and_remote_res
             .find(|control| {
                 matches!(
                     &rendered.frame.targets[*control],
-                    Effect::AgentKeys(binding)
-                        if matches!(
-                            &binding.action,
-                            Action::RequestRemove { agent, name }
-                                if agent == "triage-bot" && name == "github"
-                        )
+                    Effect::Dispatch(value)
+                        if value.get("kind").and_then(Value::as_str)
+                            == Some("agent_keys_request_remove")
+                            && value.get("agent").and_then(Value::as_str)
+                                == Some("triage-bot")
+                            && value.get("name").and_then(Value::as_str)
+                                == Some("github")
                 )
             })
             .expect("request_remove control");

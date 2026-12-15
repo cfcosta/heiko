@@ -5,6 +5,10 @@ local ui = heiko.ui
 
 local SECRET_ENTRY_SLOT = "native/agent-keys-entry"
 
+local function dispatch(payload: any): heiko.Action
+	return payload :: any
+end
+
 local function status_badge(secret: heiko.AgentSecretRow): heiko.Piece
 	if secret.pending then
 		return ui.badge("Pending", false)
@@ -18,8 +22,7 @@ end
 local function render_secret_row(
 	secret: heiko.AgentSecretRow,
 	can_manage: boolean,
-	compact: boolean,
-	nav: heiko.Navigation
+	compact: boolean
 ): heiko.Piece
 	local lead = ui.style(
 		ui.row({
@@ -36,8 +39,8 @@ local function render_secret_row(
 			actions,
 			ui.button(
 				set_label,
-				nav.agent_keys({
-					kind = "begin_set",
+				dispatch({
+					kind = "agent_keys_begin_set",
 					agent = secret.agent,
 					name = secret.name,
 				}),
@@ -49,8 +52,8 @@ local function render_secret_row(
 				actions,
 				ui.button(
 					"Remove",
-					nav.agent_keys({
-						kind = "request_remove",
+					dispatch({
+						kind = "agent_keys_request_remove",
 						agent = secret.agent,
 						name = secret.name,
 					}),
@@ -84,15 +87,15 @@ end
 local function render_body(
 	view: heiko.AgentKeys,
 	compact: boolean,
-	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
 	local items: { heiko.Piece } = {}
 
-	if view.offline_reason and view.offline_reason ~= "" then
+	local offline = view.offline_reason
+	if type(offline) == "string" and #offline > 0 then
 		table.insert(
 			items,
-			ui.style(ui.text(view.offline_reason), { text = "caption", tone = "warn" })
+			ui.style(ui.text(offline), { text = "caption", tone = "warn" })
 		)
 	end
 
@@ -103,7 +106,7 @@ local function render_body(
 		)
 	else
 		for _, secret in view.secrets do
-			table.insert(items, render_secret_row(secret, view.can_manage, compact, nav))
+			table.insert(items, render_secret_row(secret, view.can_manage, compact))
 		end
 	end
 
@@ -114,7 +117,7 @@ local function render_body(
 				ui.row({
 					ui.button(
 						"Add key",
-						nav.agent_keys({ kind = "begin_set", agent = view.agent }),
+						dispatch({ kind = "agent_keys_begin_set", agent = view.agent }),
 						"agent-keys-add"
 					),
 				}),
@@ -134,11 +137,13 @@ local function render_body(
 end
 
 local function render_preview(
-	view: heiko.AgentKeys,
+	view_arg: heiko.AgentKeys,
 	window: heiko.Window,
-	nav: heiko.Navigation,
+	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
+	local state: any = if window then (window :: any).state else nil
+	local view: heiko.AgentKeys = if state and state.agent_keys then state.agent_keys else view_arg
 	local compact = window.viewport.width < 720
 	local head_items: { heiko.Piece } = {
 		ui.style(ui.text("Keys"), { text = "heading" }),
@@ -146,12 +151,12 @@ local function render_preview(
 	if #view.secrets > 0 then
 		table.insert(head_items, ui.badge(tostring(#view.secrets), false))
 	end
-	if view.project_id ~= "" then
+	if type(view.project_id) == "string" and #view.project_id > 0 then
 		table.insert(
 			head_items,
 			ui.button(
 				"Manage keys",
-				nav.agent_keys({ kind = "open_full", project_id = view.project_id }),
+				dispatch({ kind = "agent_keys_open_full", project_id = view.project_id }),
 				"agent-keys-open-full"
 			)
 		)
@@ -159,24 +164,26 @@ local function render_preview(
 	return ui.style(
 		ui.stack({
 			ui.style(ui.row(head_items), { spacing = "small" }),
-			render_body(view, compact, nav, children),
+			render_body(view, compact, children),
 		}),
 		{ spacing = "normal" }
 	)
 end
 
 local function render(
-	view: heiko.AgentKeys,
+	view_arg: heiko.AgentKeys,
 	window: heiko.Window,
 	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
+	local state: any = if window then (window :: any).state else nil
+	local view: heiko.AgentKeys = if state and state.agent_keys then state.agent_keys else view_arg
 	if view.placement == "inspector_preview" then
 		return render_preview(view, window, nav, children)
 	end
 	local compact = window.viewport.width < 720
 	local head_items: { heiko.Piece } = {
-		ui.button("Back", nav.agent_keys({ kind = "back" }), "agent-keys-back"),
+		ui.button("Back", dispatch({ kind = "agent_keys_back" }), "agent-keys-back"),
 		ui.style(ui.text(view.agent .. " / Keys"), { text = "heading" }),
 	}
 	if #view.secrets > 0 then
@@ -185,7 +192,7 @@ local function render(
 	local header = if compact
 		then ui.style(ui.stack(head_items), { spacing = "small" })
 		else ui.style(ui.row(head_items), { spacing = "normal" })
-	return ui.with_header(header, render_body(view, compact, nav, children))
+	return ui.with_header(header, render_body(view, compact, children))
 end
 
 return table.freeze({

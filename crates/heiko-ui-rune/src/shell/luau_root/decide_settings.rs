@@ -61,7 +61,7 @@ const INVALID_KEY_ERROR: &str =
     "Enter a valid TypeSafe key without spaces or control characters.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct EntryScope {
+pub(super) struct EntryScope {
     route: Route,
     project: Option<String>,
     peer: Option<ClientScope>,
@@ -106,7 +106,7 @@ impl EntryScope {
 /// Per-root trusted key-entry state. Never serialized into Luau props, plans,
 /// snapshots, or synced CRDT fields.
 #[derive(Default)]
-pub(super) struct KeyEntryState {
+pub(crate) struct KeyEntryState {
     inner: SecretEntryState<EntryScope, ()>,
 }
 
@@ -119,7 +119,11 @@ impl KeyEntryState {
         self.inner.clear(state);
     }
 
-    fn open(&mut self, state: &mut RuneShellState, scope: EntryScope) -> bool {
+    pub(super) fn open(
+        &mut self,
+        state: &mut RuneShellState,
+        scope: EntryScope,
+    ) -> bool {
         self.inner
             .open(state, scope, (), &[KEY_INPUT_PREFIX])
             .is_some()
@@ -132,8 +136,8 @@ struct ParsedData {
 }
 
 pub(super) struct Index {
-    view: View,
-    scope: EntryScope,
+    pub(super) view: View,
+    pub(super) scope: EntryScope,
 }
 
 impl Index {

@@ -3,6 +3,10 @@
 local heiko = require("heiko")
 local ui = heiko.ui
 
+local function dispatch(payload: any): heiko.Action
+	return payload :: any
+end
+
 local function status_badge(status: heiko.DecideKeyStatus): heiko.Piece
 	if status == "configured" then
 		return ui.badge("Key saved", false)
@@ -13,8 +17,8 @@ local function status_badge(status: heiko.DecideKeyStatus): heiko.Piece
 	return ui.badge("Status unavailable", true)
 end
 
-local function render_card(decide: heiko.DecideSettings, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
-	local items: {heiko.Piece} = {
+local function render_card(decide: heiko.DecideSettings, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+	local items: { heiko.Piece } = {
 		ui.style(ui.row({
 			status_badge(decide.status),
 			ui.style(ui.text("TypeSafe"), { text = "heading" }),
@@ -22,27 +26,28 @@ local function render_card(decide: heiko.DecideSettings, nav: heiko.Navigation, 
 		ui.style(ui.text(decide.summary), { text = "caption" }),
 	}
 
-	if decide.stats_line then
-		table.insert(items, ui.style(ui.text(decide.stats_line), { text = "caption" }))
+	local stats_line = decide.stats_line
+	if type(stats_line) == "string" and #stats_line > 0 then
+		table.insert(items, ui.style(ui.text(stats_line), { text = "caption" }))
 	end
 
-	local actions: {heiko.Piece} = {}
+	local actions: { heiko.Piece } = {}
 	if decide.placement == "models" then
 		table.insert(
 			actions,
-			ui.button("Open key page", nav.decide_settings({ kind = "open_key_page" }), "decide-open-key-page")
+			ui.button("Open key page", dispatch({ kind = "decide_open_key_page" }), "decide-open-key-page")
 		)
 	end
 	if decide.can_forget then
 		table.insert(
 			actions,
-			ui.button("Remove", nav.decide_settings({ kind = "forget" }), "decide-forget-key")
+			ui.button("Remove", dispatch({ kind = "decide_forget" }), "decide-forget-key")
 		)
 	end
 	if decide.status == "unconfigured" and decide.can_enter_key and not decide.has_key_slot then
 		table.insert(
 			actions,
-			ui.button("Add TypeSafe key", nav.decide_settings({ kind = "request_entry" }), "decide-request-key")
+			ui.button("Add TypeSafe key", dispatch({ kind = "decide_request_entry" }), "decide-request-key")
 		)
 	end
 	if #actions > 0 then
