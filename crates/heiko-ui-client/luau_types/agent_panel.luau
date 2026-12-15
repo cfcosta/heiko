@@ -40,8 +40,6 @@ export type AgentPanel = {
     read latest_events: { AgentEventCard },
     read sandbox_warning: string?,
     read broken_error: string?,
-    read has_wakes_slot: boolean,
-    read has_keys_slot: boolean,
 }
 export type AgentPanelAction =
     | { read kind: "pause", read agent: string }

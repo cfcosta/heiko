@@ -3,9 +3,6 @@
 local heiko = require("heiko")
 local ui = heiko.ui
 
-local WAKES_SLOT = "native/agent-wakes-preview"
-local KEYS_SLOT = "native/agent-keys-preview"
-
 local function status_tone(status: heiko.AgentPanelStatus): "neutral" | "good" | "warn" | "bad" | "info"
 	if status == "working" then
 		return "info"
@@ -275,20 +272,10 @@ local function render_inspector(
 
 	if slots ~= nil and slots.wakes ~= nil then
 		table.insert(sections, slots.wakes)
-	elseif view.has_wakes_slot then
-		local wakes_child = children[WAKES_SLOT]
-		if wakes_child ~= nil then
-			table.insert(sections, wakes_child)
-		end
 	end
 
 	if slots ~= nil and slots.keys ~= nil then
 		table.insert(sections, slots.keys)
-	elseif view.has_keys_slot then
-		local keys_child = children[KEYS_SLOT]
-		if keys_child ~= nil then
-			table.insert(sections, keys_child)
-		end
 	end
 
 	if #view.versions > 0 then
@@ -347,8 +334,6 @@ local function render(
 end
 
 return table.freeze({
-	WAKES_SLOT = WAKES_SLOT,
-	KEYS_SLOT = KEYS_SLOT,
 	render_banner = render_banner,
 	render_inspector = render_inspector,
 	render_event_card = render_event_card,

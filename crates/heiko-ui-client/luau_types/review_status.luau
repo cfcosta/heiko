@@ -49,7 +49,6 @@ export type ReviewStatus = {
     read repos: { read [number]: ReviewStatusRepo },
     read validations: { read [number]: ReviewStatusValidation },
     read commits: { read [number]: ReviewStatusCommit },
-    read has_native_controls: boolean,
     read diff_slot: string?,
 }
 export type ReviewStatusAction =

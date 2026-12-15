@@ -70,19 +70,18 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				true,
 				"multi-repo discard prompt shown"
 			)
-			app:assert_visible("ws-btn-confirm-discard")
-			app:assert_hittable("ws-btn-confirm-discard")
+			assert(find_button(app, "Confirm discard", min_x) ~= nil, "confirm discard button visible")
 
-			-- Cancel -> zero events, confirm slot dismissed.
+			-- Cancel -> zero events, confirm prompt dismissed.
 			click_button(app, "Cancel discard", min_x)
 			ui.quiet(app)
-			t.equal(ui.find_by_id(app, "ws-btn-confirm-discard"), nil, "confirm button removed after cancel")
+			t.equal(find_button(app, "Confirm discard", min_x), nil, "confirm button removed after cancel")
 
-			-- Reopen and explicitly confirm via trusted native slot.
+			-- Reopen and explicitly confirm.
 			click_button(app, "Discard", min_x)
 			ui.quiet(app)
-			app:assert_hittable("ws-btn-confirm-discard")
-			app:click("ws-btn-confirm-discard")
+			assert(find_button(app, "Confirm discard", min_x) ~= nil, "confirm discard button visible on reopen")
+			click_button(app, "Confirm discard", min_x)
 
 			local events = app:take_events()
 			t.equal(#events, 1, "confirm emits exactly one DiscardWorkspaceEdits event")
@@ -96,7 +95,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				{ "api", "src/retry.rs", "modified", 8, 2 },
 				{ "web", "src/app.ts", "added", 12, 0 },
 			})
-			t.equal(ui.find_by_id(app, "ws-btn-confirm-discard"), nil, "confirm button clears after dispatch")
+			t.equal(find_button(app, "Confirm discard", min_x), nil, "confirm button clears after dispatch")
 			app:assert_layout_clean()
 		end
 	)
@@ -112,7 +111,7 @@ t.screen(
 
 		-- Open prompt, then add a file -> prompt clears, revalidation notice appears, zero events.
 		click_button(app, "Discard", min_x)
-		app:assert_visible("ws-btn-confirm-discard")
+		assert(find_button(app, "Confirm discard", min_x) ~= nil, "confirm discard button visible")
 		local expanded_files = {
 			{ repo = "api", path = "src/retry.rs", kind = "modified", added = 8, removed = 2 },
 			{ repo = "web", path = "src/app.ts", kind = "added", added = 12, removed = 0 },
@@ -120,7 +119,7 @@ t.screen(
 		}
 		app:host_update(multi_repo_update(31, "wc-api-1", expanded_files))
 		ui.quiet(app)
-		t.equal(ui.find_by_id(app, "ws-btn-confirm-discard"), nil, "added file invalidates open discard prompt")
+		t.equal(find_button(app, "Confirm discard", min_x), nil, "added file invalidates open discard prompt")
 		t.equal(
 			has_text(app, "Your changes updated — review the latest changes before discarding.", min_x),
 			true,
@@ -129,10 +128,10 @@ t.screen(
 
 		-- Reopen on rev 31, then mutate api wc_commit_id with same files -> prompt clears, notice shown.
 		click_button(app, "Discard", min_x)
-		app:assert_visible("ws-btn-confirm-discard")
+		assert(find_button(app, "Confirm discard", min_x) ~= nil, "confirm discard button visible on rev 31")
 		app:host_update(multi_repo_update(32, "wc-api-2", expanded_files))
 		ui.quiet(app)
-		t.equal(ui.find_by_id(app, "ws-btn-confirm-discard"), nil, "mutated repo revision invalidates open prompt")
+		t.equal(find_button(app, "Confirm discard", min_x), nil, "mutated repo revision invalidates open prompt")
 		t.equal(
 			has_text(app, "Your changes updated — review the latest changes before discarding.", min_x),
 			true,
@@ -141,8 +140,8 @@ t.screen(
 
 		-- Reopen on rev 32 and confirm -> emits one event bound to rev 32's scope.
 		click_button(app, "Discard", min_x)
-		app:assert_hittable("ws-btn-confirm-discard")
-		app:click("ws-btn-confirm-discard")
+		assert(find_button(app, "Confirm discard", min_x) ~= nil, "confirm discard button visible on rev 32")
+		click_button(app, "Confirm discard", min_x)
 		local events = app:take_events()
 		t.equal(#events, 1, "revalidated confirm emits one event")
 		local ev = events[1].DiscardWorkspaceEdits

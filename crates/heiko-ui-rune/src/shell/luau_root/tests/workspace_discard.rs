@@ -164,7 +164,7 @@ fn client_workspace_discard_offer_cancel_reopen_confirm_multi_repo_and_compact()
     );
     assert!(button_by_label(&runner, "Confirm discard").is_some());
 
-    runner.click("ws-btn-confirm-discard").unwrap();
+    click_label(&mut runner, "Confirm discard");
     let events = runner.state_mut().take_workspace_events();
     assert_eq!(events.len(), 1);
     match &events[0] {
@@ -266,7 +266,7 @@ fn client_workspace_discard_revalidates_on_added_file_or_changed_revision_and_bl
     // Reopen on rev 3 and double-tap confirmation -> emits exactly one DiscardWorkspaceEdits.
     click_label(&mut runner, "Discard");
     assert!(button_by_label(&runner, "Confirm discard").is_some());
-    runner.click("ws-btn-confirm-discard").unwrap();
+    click_label(&mut runner, "Confirm discard");
     // Second tap / repeat ConfirmDiscard before reopening must be a no-op.
     runner
         .state_mut()

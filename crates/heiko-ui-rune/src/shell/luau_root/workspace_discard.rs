@@ -10,16 +10,11 @@ use heiko_ui_client::workspace_discard::{
     ReviewedFile,
     View,
 };
-use heiko_ui_kit_rune::{
-    pieces::{self, BtnKind, BtnSize},
-    theme::Theme,
-};
 use heiko_ui_state::project_workspace::{
     ProjectWorkspaceIntent,
     ProjectWorkspaceSurface,
     WorkspaceDiscardScope,
 };
-use rune::El;
 
 use super::{
     canonical_digest as digest,
@@ -32,9 +27,7 @@ use super::{
         map_change_kind,
     },
 };
-use crate::{RuneShellState, state::ShellLayout};
-
-pub(super) const CONFIRM_SLOT: &str = "native/workspace-discard-confirm";
+use crate::RuneShellState;
 
 #[derive(PartialEq)]
 pub(super) struct WorkspaceDiscard {
@@ -111,8 +104,7 @@ impl WorkspaceDiscard {
             .as_ref()
             .map(|scope| scope.user_commits_above_megamerge)
             .unwrap_or(vm.user_commits_above_megamerge);
-        let has_confirm_slot = phase == DiscardPhase::Confirming;
-        let expected_scope = if has_confirm_slot {
+        let expected_scope = if phase == DiscardPhase::Confirming {
             discard_scope.clone()
         } else {
             None
@@ -128,7 +120,6 @@ impl WorkspaceDiscard {
             &repos,
             &files,
             user_commits_above_megamerge,
-            has_confirm_slot,
             &discard_scope,
         ));
 
@@ -144,42 +135,9 @@ impl WorkspaceDiscard {
                 repos,
                 files,
                 user_commits_above_megamerge,
-                has_confirm_slot,
             },
             expected_scope,
         })
-    }
-
-    pub(super) fn draw_confirm_slot(
-        &self,
-        layout: ShellLayout,
-        theme: &Theme,
-    ) -> Option<El> {
-        if !self.view.has_confirm_slot {
-            return None;
-        }
-        let expected_scope = self.expected_scope.clone()?;
-        let expected_project = self.view.project.clone();
-        let expected_revision = self.view.snapshot_revision;
-        let btn_sz = if layout.is_phone() {
-            BtnSize::Touch
-        } else {
-            BtnSize::Base
-        };
-        Some(
-            pieces::btn("Discard", BtnKind::Danger, btn_sz, theme)
-                .key("ws-btn-confirm-discard")
-                .label("Confirm discard")
-                .focusable(true)
-                .on_press(move |state: &mut RuneShellState| {
-                    confirm_if_current(
-                        state,
-                        &expected_project,
-                        expected_revision,
-                        &expected_scope,
-                    );
-                }),
-        )
     }
 
     pub(super) fn admits(&self, binding: &Binding) -> bool {
@@ -198,6 +156,16 @@ impl WorkspaceDiscard {
                 state.dispatch_project_workspace(
                     ProjectWorkspaceIntent::ClickDiscard,
                 );
+            }
+            Action::Confirm { .. } => {
+                if let Some(expected_scope) = &self.expected_scope {
+                    confirm_if_current(
+                        state,
+                        &self.view.project,
+                        self.view.snapshot_revision,
+                        expected_scope,
+                    );
+                }
             }
             Action::Cancel { .. } => {
                 state.dispatch_project_workspace(

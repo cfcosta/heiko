@@ -50,15 +50,20 @@ local function render(
 	local body_items: { heiko.Piece } = { cards_section }
 
 	if view.pending_confirm ~= nil then
-		local confirm_buttons: { heiko.Piece } = {}
-		local confirm_slot = if view.has_confirm_slot then children["native/compare-forks-confirm"] else nil
-		if confirm_slot then
-			table.insert(confirm_buttons, confirm_slot)
-		end
-		table.insert(confirm_buttons, ui.button("Cancel drop", nav.compare_forks({ kind = "cancel_drop", main_id = view.main_id, fork_id = view.fork_id, revision = view.revision }), "compare-cancel-drop"))
+		local confirm_btn = kit.button(
+			"Confirm drop fork",
+			nav.compare_forks({ kind = "confirm_drop_fork", main_id = view.main_id, fork_id = view.fork_id, revision = view.revision }),
+			"compare-confirm-drop-fork",
+			"danger"
+		)
+		local cancel_btn = kit.button(
+			"Cancel drop",
+			nav.compare_forks({ kind = "cancel_drop", main_id = view.main_id, fork_id = view.fork_id, revision = view.revision }),
+			"compare-cancel-drop"
+		)
 		table.insert(body_items, kit.stack({
 			ui.style(ui.text("Drop fork branch? Main branch will remain untouched."), { tone = "bad" }),
-			if compact then kit.stack(confirm_buttons, "small") else kit.row(confirm_buttons, "small"),
+			if compact then kit.stack({ confirm_btn, cancel_btn }, "small") else kit.action_row({ confirm_btn, cancel_btn }),
 		}, "small"))
 	else
 		local decision_buttons: { heiko.Piece } = {

@@ -19,21 +19,14 @@ use heiko_ui_client::compare_forks::{
     MAX_BETWEEN_FILES,
     View,
 };
-use heiko_ui_kit_rune::{
-    pieces::{self, BtnKind, BtnSize},
-    theme::Theme,
-};
 use heiko_ui_state::{
     route::Route,
     view::{CodeState, FileKind, FileStat, RunStatus, RunView},
     workspace::{WorkspaceEvent, replies},
 };
-use rune::El;
 
 use super::{canonical_digest as digest, display_capped as display};
-use crate::state::{RuneShellState, ShellLayout};
-
-pub(super) const CONFIRM_SLOT: &str = "native/compare-forks-confirm";
+use crate::state::RuneShellState;
 
 pub(super) type PendingDropConfirm = Arc<Mutex<Option<(RunId, RunId)>>>;
 
@@ -222,7 +215,6 @@ impl CompareForks {
                 None
             }
         };
-        let has_confirm_slot = pending_drop.is_some();
 
         let (main_diff, fork_diff, diff_state) = match code_state {
             Some(CodeState::Ready(code)) => {
@@ -285,7 +277,6 @@ impl CompareForks {
             &fork_card,
             &diff_state,
             &pending_drop,
-            has_confirm_slot,
             can_back,
         ));
 
@@ -297,7 +288,6 @@ impl CompareForks {
             fork_card,
             diff_state,
             pending_confirm: pending_drop,
-            has_confirm_slot,
             can_back,
         };
 
@@ -309,39 +299,6 @@ impl CompareForks {
         })
     }
 
-    pub(super) fn draw_confirm_slot(
-        &self,
-        layout: ShellLayout,
-        theme: &Theme,
-        pending_confirm: &PendingDropConfirm,
-    ) -> Option<El> {
-        if !self.view.has_confirm_slot || !self.both_active {
-            return None;
-        }
-        let expected_main = self.main_id.clone();
-        let expected_fork = self.fork_id.clone();
-        let pending_confirm = Arc::clone(pending_confirm);
-        let btn_sz = if layout.is_phone() {
-            BtnSize::Touch
-        } else {
-            BtnSize::Base
-        };
-        Some(
-            pieces::btn("Confirm drop fork", BtnKind::Danger, btn_sz, theme)
-                .key("compare-confirm-drop-fork")
-                .label("Confirm drop fork")
-                .focusable(true)
-                .on_press(move |state: &mut RuneShellState| {
-                    confirm_drop_if_current(
-                        state,
-                        &expected_main,
-                        &expected_fork,
-                        &pending_confirm,
-                    );
-                }),
-        )
-    }
-
     pub(super) fn admits(&self, binding: &Binding) -> bool {
         if !self.view.admits(binding) {
             return false;
@@ -351,6 +308,7 @@ impl CompareForks {
             Action::KeepMain { .. }
             | Action::KeepFork { .. }
             | Action::RequestDropFork { .. }
+            | Action::ConfirmDropFork { .. }
             | Action::CancelDrop { .. } => self.both_active,
         }
     }
@@ -388,6 +346,14 @@ impl CompareForks {
                     *pending_confirm.lock().unwrap() =
                         Some((live.main_id, live.fork_id));
                 }
+            }
+            Action::ConfirmDropFork { .. } => {
+                confirm_drop_if_current(
+                    state,
+                    &live.main_id,
+                    &live.fork_id,
+                    pending_confirm,
+                );
             }
             Action::CancelDrop { .. } => {
                 *pending_confirm.lock().unwrap() = None;

@@ -1,10 +1,9 @@
 //! Bounded read model and actions for the scoped Workspace discard prompt
 //! (#353).
 //!
-//! Irreversible discard confirmation stays in the trusted native slot
-//! `native/workspace-discard-confirm` bound to the live `WorkspaceDiscardScope`
-//! so a Luau client can never synthesize a confirm action or bypass trusted
-//! confirmation.
+//! Irreversible discard confirmation requires `DiscardPhase::Confirming` and
+//! exact `(project, snapshot_revision, revision)` matching before the host
+//! re-validates the live `WorkspaceDiscardScope`.
 
 use serde::{Deserialize, Serialize};
 
@@ -58,13 +57,16 @@ pub struct View {
     pub repos: Vec<RepoIdentity>,
     pub files: Vec<ReviewedFile>,
     pub user_commits_above_megamerge: usize,
-    pub has_confirm_slot: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
     Offer {
+        project: String,
+        snapshot_revision: u64,
+    },
+    Confirm {
         project: String,
         snapshot_revision: u64,
     },
@@ -89,7 +91,11 @@ impl View {
                     && project == &self.project
                     && *snapshot_revision == self.snapshot_revision
             }
-            Action::Cancel {
+            Action::Confirm {
+                project,
+                snapshot_revision,
+            }
+            | Action::Cancel {
                 project,
                 snapshot_revision,
             } => {
@@ -152,7 +158,6 @@ mod tests {
                 },
             ],
             user_commits_above_megamerge: 1,
-            has_confirm_slot: false,
         }
     }
 
@@ -198,7 +203,6 @@ mod tests {
         let mut confirming = idle.clone();
         confirming.phase = DiscardPhase::Confirming;
         confirming.can_offer = false;
-        confirming.has_confirm_slot = true;
         confirming.prompt = Some(
             "Discard 2 files across 2 repositories and 1 saved change?".into(),
         );
@@ -213,6 +217,14 @@ mod tests {
                 })
                 .is_none()
         );
+        let confirm = assert_bind_admits_and_rejects_stale(
+            &confirming,
+            Action::Confirm {
+                project: "work".into(),
+                snapshot_revision: 7,
+            },
+            "rev-2",
+        );
         let cancel = assert_bind_admits_and_rejects_stale(
             &confirming,
             Action::Cancel {
@@ -222,17 +234,25 @@ mod tests {
             "rev-2",
         );
 
-        // Stale revision rejects prior Cancel binding.
+        // Stale revision rejects prior Confirm and Cancel bindings.
         let mut drifted = confirming;
         drifted.snapshot_revision = 8;
         drifted.revision = "rev-3".into();
+        assert!(!drifted.admits(&confirm));
         assert!(!drifted.admits(&cancel));
     }
 
     #[test]
-    fn workspace_discard_rejects_synthetic_confirm_actions() {
+    fn workspace_discard_rejects_confirm_in_idle_and_unknown_actions() {
+        let idle = idle_view();
+        assert!(
+            idle.bind(Action::Confirm {
+                project: "work".into(),
+                snapshot_revision: 7,
+            })
+            .is_none()
+        );
         for raw in [
-            r#"{"kind":"confirm","project":"work","snapshot_revision":7}"#,
             r#"{"kind":"confirm_discard","project":"work","snapshot_revision":7}"#,
             r#"{"kind":"offer","project":"work","snapshot_revision":7,"confirmed":true}"#,
         ] {

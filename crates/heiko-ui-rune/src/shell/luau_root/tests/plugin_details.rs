@@ -213,7 +213,7 @@ fn client_plugin_details_opens_equal_label_package_expands_failing_test_and_appr
         ));
 
         runner.state_mut().take_workspace_events();
-        runner.click("plugin-details-allow").unwrap();
+        click(&mut runner, "Allow");
         let events = runner.state_mut().take_workspace_events();
         assert_eq!(
             events.len(),
@@ -399,7 +399,6 @@ fn client_plugin_details_rejects_swapped_candidate_unverified_states_and_private
         Some("ghost-plugin")
     );
     assert!(missing_detail.package.is_none());
-    assert!(!missing_detail.has_approval_slot);
     assert!(!has_text_substr(&runner, "· verified"));
 
     // Private paths & plugin source MUST NOT appear in diagnostics or rendered view.

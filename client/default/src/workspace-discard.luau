@@ -35,13 +35,19 @@ local function render(
 			)
 		end
 
-		local confirm_actions: { heiko.Piece } = {}
-		local confirm_slot = if discard.has_confirm_slot then children["native/workspace-discard-confirm"] else nil
-		if confirm_slot then
-			table.insert(confirm_actions, confirm_slot)
-		end
-		table.insert(
-			confirm_actions,
+		local confirm_actions: { heiko.Piece } = {
+			ui.style(
+				ui.button(
+					"Discard",
+					nav.workspace_discard({
+						kind = "confirm",
+						project = discard.project,
+						snapshot_revision = discard.snapshot_revision,
+					}),
+					"ws-btn-confirm-discard"
+				),
+				{ variant = "danger", accessible_name = "Confirm discard" }
+			),
 			ui.style(
 				ui.button(
 					"Cancel",
@@ -53,9 +59,9 @@ local function render(
 					"ws-btn-cancel-discard"
 				),
 				{ accessible_name = "Cancel discard" }
-			)
-		)
-		table.insert(scope_items, kit.row(confirm_actions, "small"))
+			),
+		}
+		table.insert(scope_items, kit.action_row(confirm_actions))
 		table.insert(sections, kit.stack(scope_items, "small"))
 	else
 		if discard.can_offer then

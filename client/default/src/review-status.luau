@@ -227,14 +227,6 @@ local function render(
 		end
 	end
 
-	-- Native mutation controls adapter slot (remaining Open action).
-	if view.has_native_controls then
-		local controls = children["native/review-ship-controls"]
-		if controls then
-			table.insert(footer_items, controls)
-		end
-	end
-
 	-- Validation rows bound to revision freshness.
 	if #view.validations > 0 then
 		local val_items: { heiko.Piece } = {

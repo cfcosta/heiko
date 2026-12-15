@@ -210,8 +210,6 @@ fn client_agent_panel_banner_inspector_events_versions_and_actions_desktop_and_p
         assert!(captured.view.can_pause);
         assert!(!captured.view.can_resume);
         assert!(!captured.view.can_allow_more);
-        assert!(captured.view.has_wakes_slot);
-        assert!(captured.view.has_keys_slot);
 
         // Version order preserved: Live, Failed, Earlier.
         assert_eq!(captured.view.versions.len(), 3);

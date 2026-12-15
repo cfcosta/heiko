@@ -3,9 +3,6 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Trusted native slot that pins `Allow` to the exact `(plugin, digest, grown)`.
-pub const APPROVAL_SLOT: &str = "native/plugin-details-approval";
-
 /// Trusted native slot that hosts `declaration.settings` for a plugin entry.
 pub const SETTINGS_SLOT: &str = "native/plugin-details-settings";
 
@@ -84,7 +81,6 @@ pub struct DetailView {
     #[serde(default)]
     pub tests: Vec<TestRow>,
     pub has_settings_slot: bool,
-    pub has_approval_slot: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missing_entry: Option<String>,
 }
@@ -116,6 +112,7 @@ pub enum Action {
     SetEnabled { id: String, enabled: bool },
     ForkBuiltIn { id: String },
     RevertBuiltIn { id: String },
+    Approve { id: String },
     WritePlugin {},
 }
 
@@ -162,6 +159,17 @@ impl View {
             Action::RevertBuiltIn { id } => {
                 let package = self.find_package(id)?;
                 if !package.overrides_built_in {
+                    return None;
+                }
+                package.revision.clone()
+            }
+            Action::Approve { id } => {
+                let detail = self.detail.as_ref()?;
+                let package = detail.package.as_ref()?;
+                if package.id != *id
+                    || package.standing != StandingKind::Waiting
+                    || !package.has_approval
+                {
                     return None;
                 }
                 package.revision.clone()
@@ -252,7 +260,6 @@ mod tests {
                     expanded: false,
                 }],
                 has_settings_slot: false,
-                has_approval_slot: false,
                 missing_entry: None,
             }),
         };

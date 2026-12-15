@@ -109,7 +109,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		start(app, phone)
 		ui.click_button(app, "Discard", min_x)
 		ui.click_button(app, "Cancel discard", min_x)
-		t.equal(present(app, "ws-btn-confirm-discard"), false)
+		t.equal(ui.find_button(app, "Confirm discard", min_x), nil)
 		local function replace(revision, path)
 			app:host_update({ ProjectWorkspace = {
 				project = project, revision = revision, repo_names = { project },
@@ -118,18 +118,18 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		end
 		replace(20, "old.rs")
 		ui.click_button(app, "Discard", min_x)
-		app:assert_visible("ws-btn-confirm-discard")
+		assert(ui.find_button(app, "Confirm discard", min_x) ~= nil, "Confirm discard visible")
 		replace(21, "new.rs")
-		t.equal(present(app, "ws-btn-confirm-discard"), false)
+		t.equal(ui.find_button(app, "Confirm discard", min_x), nil)
 		ui.click_button(app, "Discard", min_x)
 		t.equal(#app:take_events(), 0)
-		click(app, "ws-btn-confirm-discard")
+		ui.click_button(app, "Confirm discard", min_x)
 		local events = app:take_events()
 		t.equal(#events, 1)
 		local discard = events[1].DiscardWorkspaceEdits
 		t.equal(discard.project, project)
 		t.equal(discard.expected.dirty_files, { { project, "new.rs", "added", 1, 0 } })
-		t.equal(present(app, "ws-btn-confirm-discard"), false)
+		t.equal(ui.find_button(app, "Confirm discard", min_x), nil)
 	end)
 end
 
@@ -156,7 +156,7 @@ t.screen_machine("workspace workflow guards pending moves across failures and re
 			local min_x = min_x_for(m.phone)
 			ui.click_button(m.app, "Discard", min_x)
 			ui.click_button(m.app, "Cancel discard", min_x)
-			t.equal(present(m.app, "ws-btn-confirm-discard"), false)
+			t.equal(ui.find_button(m.app, "Confirm discard", min_x), nil)
 		end,
 	},
 }, { cases = 12 })

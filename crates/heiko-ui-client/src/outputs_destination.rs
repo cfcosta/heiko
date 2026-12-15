@@ -1,18 +1,15 @@
 //! Bounded read model and actions for the Outputs save destination and
 //! phone offline behavior (issue #308).
 //!
-//! Host-side file save confirmation stays in the trusted native slot
-//! [`CONFIRM_SLOT`] (`native/outputs-save-confirm`) bound to the exact
-//! `(operation_id, host_id, row_key, version, destination_label)` so a Luau
-//! client can never synthesize a confirm action, bypass host destination
-//! clarity, or queue saves offline.
+//! Host-side file save confirmation requires an active `pending_confirm` bound
+//! to the exact `(operation_id, host_id, row_key, version, destination_label)`
+//! and `Connection::Connected` before the host re-validates live state.
 
 use serde::{Deserialize, Serialize};
 
 use crate::common::{bind_revision, define_str_enum, impl_bound_slice};
 pub use crate::outputs_read::{output_key, safe_saved_label};
 
-pub const CONFIRM_SLOT: &str = "native/outputs-save-confirm";
 pub const MAX_ROWS: usize = 128;
 
 pub const LUAU_TYPES: &str =
@@ -93,7 +90,6 @@ pub struct View {
     pub rows: Vec<SaveRowState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_confirm: Option<PendingSaveConfirm>,
-    pub has_confirm_slot: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,6 +101,13 @@ pub enum Action {
         path: String,
         version: u32,
         host_id: String,
+        revision: String,
+    },
+    ConfirmSave {
+        operation_id: String,
+        host_id: String,
+        key: String,
+        version: u32,
         revision: String,
     },
     CancelConfirm {
@@ -126,6 +129,7 @@ impl Action {
     pub fn revision(&self) -> &str {
         match self {
             Self::RequestSave { revision, .. }
+            | Self::ConfirmSave { revision, .. }
             | Self::CancelConfirm { revision, .. }
             | Self::RetrySave { revision, .. } => revision.as_str(),
         }
@@ -193,6 +197,21 @@ impl View {
                             )
                     })
             }
+            Action::ConfirmSave {
+                operation_id,
+                host_id,
+                key,
+                version,
+                ..
+            } => {
+                self.connection == Connection::Connected
+                    && self.pending_confirm.as_ref().is_some_and(|confirm| {
+                        confirm.operation_id == *operation_id
+                            && confirm.host_id == *host_id
+                            && confirm.row_key == *key
+                            && confirm.version == *version
+                    })
+            }
             Action::CancelConfirm { key, version, .. } => {
                 self.pending_confirm.as_ref().is_some_and(|confirm| {
                     confirm.row_key == *key && confirm.version == *version
@@ -230,7 +249,6 @@ mod tests {
                 can_save: true,
             }],
             pending_confirm: None,
-            has_confirm_slot: false,
         }
     }
 
@@ -296,10 +314,9 @@ mod tests {
             );
         }
 
-        // Pending confirm blocks duplicate RequestSave and allows exact CancelConfirm.
+        // Pending confirm blocks duplicate RequestSave and allows exact ConfirmSave/CancelConfirm.
         let mut confirming = view.clone();
         confirming.revision = "rev-dest-2".into();
-        confirming.has_confirm_slot = true;
         confirming.pending_confirm = Some(PendingSaveConfirm {
             operation_id: "op-1".into(),
             host_id: "host-desk-1".into(),
@@ -321,6 +338,17 @@ mod tests {
                     revision: "rev-dest-2".into(),
                 })
                 .is_none()
+        );
+        assert_bind_admits_and_rejects_stale(
+            &confirming,
+            Action::ConfirmSave {
+                operation_id: "op-1".into(),
+                host_id: "host-desk-1".into(),
+                key: output_key("run-a", "reports/summary.md"),
+                version: 2,
+                revision: "rev-dest-2".into(),
+            },
+            "rev-dest-2",
         );
         assert_bind_admits_and_rejects_stale(
             &confirming,
@@ -403,10 +431,21 @@ mod tests {
     }
 
     #[test]
-    fn outputs_destination_rejects_synthetic_confirm_actions() {
+    fn outputs_destination_rejects_confirm_without_pending_and_unknown_actions()
+    {
+        let view = connected_view();
+        assert!(
+            view.bind(Action::ConfirmSave {
+                operation_id: "op-1".into(),
+                host_id: "host-desk-1".into(),
+                key: output_key("run-a", "reports/summary.md"),
+                version: 2,
+                revision: "rev-dest-1".into(),
+            })
+            .is_none()
+        );
         for raw in [
             r#"{"kind":"confirm","key":"run-a:reports/summary.md","version":2,"revision":"rev-1"}"#,
-            r#"{"kind":"confirm_save","operation_id":"op-1","key":"run-a:reports/summary.md","version":2,"revision":"rev-1"}"#,
             r#"{"kind":"request_save","key":"run-a:reports/summary.md","run":"run-a","path":"reports/summary.md","version":2,"host_id":"host-1","revision":"rev-1","confirmed":true}"#,
         ] {
             assert_rejects_unknown_action_field::<Action>(raw);

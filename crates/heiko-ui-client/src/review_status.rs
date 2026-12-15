@@ -115,7 +115,6 @@ pub struct View {
     pub repos: Vec<RepoStatus>,
     pub validations: Vec<ValidationItem>,
     pub commits: Vec<CommitItem>,
-    pub has_native_controls: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diff_slot: Option<String>,
 }
@@ -235,7 +234,6 @@ mod tests {
                 added: 42,
                 removed: 8,
             }],
-            has_native_controls: true,
             diff_slot: None,
         }
     }

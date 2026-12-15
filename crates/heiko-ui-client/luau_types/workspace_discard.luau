@@ -24,8 +24,8 @@ export type WorkspaceDiscard = {
     read repos: { read [number]: WorkspaceDiscardRepoIdentity },
     read files: { read [number]: WorkspaceDiscardReviewedFile },
     read user_commits_above_megamerge: number,
-    read has_confirm_slot: boolean,
 }
 export type WorkspaceDiscardAction =
     | { read kind: "offer", read project: string, read snapshot_revision: number }
+    | { read kind: "confirm", read project: string, read snapshot_revision: number }
     | { read kind: "cancel", read project: string, read snapshot_revision: number }

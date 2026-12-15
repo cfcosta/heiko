@@ -31,7 +31,6 @@ export type PluginDetailView = {
     read reaches: { string },
     read tests: { PluginTestRow },
     read has_settings_slot: boolean,
-    read has_approval_slot: boolean,
     read missing_entry: string?,
 }
 export type PluginDetails = {
@@ -47,6 +46,7 @@ export type PluginDetails = {
     read detail: PluginDetailView?,
 }
 export type PluginDetailsAction =
+    | { read kind: "approve", read id: string }
     | { read kind: "open_package", read id: string }
     | { read kind: "back_to_overview" }
     | { read kind: "toggle_test", read id: string }

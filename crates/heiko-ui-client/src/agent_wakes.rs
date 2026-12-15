@@ -14,9 +14,6 @@ pub const MAX_SCHEDULED: usize = 64;
 /// Default maximum wake rows shown in the compact inspector preview.
 pub const DEFAULT_PREVIEW_LIMIT: usize = 6;
 
-/// Reserved native child slot in `agent-panel.luau` for the inspector preview.
-pub const WAKES_SLOT: &str = "native/agent-wakes-preview";
-
 pub const LUAU_TYPES: &str = include_str!("../luau_types/agent_wakes.luau");
 
 /// Where the wake schedule list is being rendered.

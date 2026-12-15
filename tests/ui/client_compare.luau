@@ -38,30 +38,29 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(fork_events[1].run, "backoff", mode .. ": Keep fork targets exact fork_id")
 			t.equal(fork_events[1].run ~= "retry-after", true, mode .. ": fork_id is never swapped with main_id")
 
-			-- 3. Drop fork opens trusted confirm slot with zero events; Cancel dismisses it cleanly.
+			-- 3. Drop fork opens confirm prompt with zero events; Cancel dismisses it cleanly.
 			click_button(app, "Drop fork", min_x)
 			ui.quiet(app)
-			app:assert_visible("compare-confirm-drop-fork")
-			app:assert_hittable("compare-confirm-drop-fork")
+			assert(find_button(app, "Confirm drop fork", min_x) ~= nil, mode .. ": Confirm drop fork visible")
 
 			click_button(app, "Cancel drop", min_x)
 			ui.quiet(app)
 			t.equal(
-				ui.find_by_id(app, "compare-confirm-drop-fork"),
+				find_button(app, "Confirm drop fork", min_x),
 				nil,
-				mode .. ": Cancel drop removes trusted confirm button"
+				mode .. ": Cancel drop removes confirm button"
 			)
 
-			-- 4. Reopen Drop fork and confirm via trusted native slot -> emits DropChild for fork_id only.
+			-- 4. Reopen Drop fork and confirm -> emits DropChild for fork_id only.
 			click_button(app, "Drop fork", min_x)
 			ui.quiet(app)
-			app:assert_hittable("compare-confirm-drop-fork")
-			app:click("compare-confirm-drop-fork")
+			assert(find_button(app, "Confirm drop fork", min_x) ~= nil, mode .. ": Confirm drop fork visible on reopen")
+			click_button(app, "Confirm drop fork", min_x)
 			local drop_events = ui.events(app, "DropChild")
 			t.equal(#drop_events, 1, mode .. ": confirm emits exactly one DropChild")
 			t.equal(drop_events[1].run, "backoff", mode .. ": DropChild targets exact fork_id")
 			t.equal(
-				ui.find_by_id(app, "compare-confirm-drop-fork"),
+				find_button(app, "Confirm drop fork", min_x),
 				nil,
 				mode .. ": confirm button clears after dispatch"
 			)
@@ -82,7 +81,7 @@ t.screen("client_compare invalidates open drop confirmation when fork is dropped
 
 	click_button(app, "Drop fork", min_x)
 	ui.quiet(app)
-	app:assert_visible("compare-confirm-drop-fork")
+	assert(find_button(app, "Confirm drop fork", min_x) ~= nil, "Confirm drop fork visible")
 
 	app:host_update({
 		Dropped = {
@@ -92,9 +91,9 @@ t.screen("client_compare invalidates open drop confirmation when fork is dropped
 	})
 	t.equal(#ui.events(app, "DropChild"), 0, "dropped fork emits no stale DropChild")
 	t.equal(
-		ui.find_by_id(app, "compare-confirm-drop-fork"),
+		find_button(app, "Confirm drop fork", min_x),
 		nil,
-		"dropped fork clears open confirmation slot without emitting stale DropChild"
+		"dropped fork clears open confirmation without emitting stale DropChild"
 	)
 	assert(find_button(app, "Back", min_x) ~= nil, "Back stays available after fork drops")
 	app:assert_layout_clean()

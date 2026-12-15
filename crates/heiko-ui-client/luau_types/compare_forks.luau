@@ -32,10 +32,10 @@ export type CompareForks = {
     read fork_card: CompareBranchCard,
     read diff_state: CompareDiffState,
     read pending_confirm: CompareConfirmDrop?,
-    read has_confirm_slot: boolean,
     read can_back: boolean,
 }
 export type CompareForksAction =
+    | { read kind: "confirm_drop_fork", read main_id: string, read fork_id: string, read revision: string }
     | { read kind: "keep_main", read main_id: string, read fork_id: string, read revision: string }
     | { read kind: "keep_fork", read main_id: string, read fork_id: string, read revision: string }
     | { read kind: "request_drop_fork", read main_id: string, read fork_id: string, read revision: string }

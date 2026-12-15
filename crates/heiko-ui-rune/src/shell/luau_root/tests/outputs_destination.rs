@@ -134,16 +134,6 @@ fn paired_computer(name: &str) -> Computer {
     }
 }
 
-fn button_by_key(
-    runner: &RuneScreenRunner,
-    key: &str,
-) -> Option<rune::ElementInfo> {
-    runner
-        .elements()
-        .into_iter()
-        .find(|el| !el.exiting && el.key.as_deref() == Some(key))
-}
-
 fn save_plugin_events(
     events: &[WorkspaceEvent],
 ) -> Vec<(&str, &serde_json::Value, Option<&str>)> {
@@ -232,7 +222,6 @@ fn client_outputs_destination_connected_confirm_save_and_offline_reconnected_acr
             initial.view.destination_label,
             "~/Downloads on cfcosta-desk"
         );
-        assert!(!initial.view.has_confirm_slot);
 
         // RequestSave opens confirmation with exact operation_id and emits 0 host events.
         let save_handle =
@@ -246,7 +235,13 @@ fn client_outputs_destination_connected_confirm_save_and_offline_reconnected_acr
         runner.invalidate();
         runner.settle();
         assert!(runner.overflow_boxes().is_empty(), "width={width}");
-        assert!(button_by_key(&runner, "outputs-btn-confirm-save").is_some());
+        assert!(
+            button_by_label(
+                &runner,
+                "Confirm save to ~/Downloads on cfcosta-desk"
+            )
+            .is_some()
+        );
 
         // Cancel clears pending confirmation with 0 events.
         let cancel_handle = control_handle(&live, "outputs-cancel-confirm");
@@ -259,9 +254,15 @@ fn client_outputs_destination_connected_confirm_save_and_offline_reconnected_acr
         );
         runner.invalidate();
         runner.settle();
-        assert!(button_by_key(&runner, "outputs-btn-confirm-save").is_none());
+        assert!(
+            button_by_label(
+                &runner,
+                "Confirm save to ~/Downloads on cfcosta-desk"
+            )
+            .is_none()
+        );
 
-        // RequestSave again -> confirm via trusted native slot -> emits exactly ONE PluginAct.
+        // RequestSave again -> confirm -> emits exactly ONE PluginAct.
         let save_handle =
             control_handle(&live, "outputs-save-run-alpha:reports/summary.md");
         live.lock().unwrap().press(runner.state_mut(), save_handle);
@@ -277,10 +278,13 @@ fn client_outputs_destination_connected_confirm_save_and_offline_reconnected_acr
         assert_eq!(pending.version, 2);
         assert_eq!(pending.destination_label, "~/Downloads on cfcosta-desk");
 
-        runner.click("outputs-btn-confirm-save").unwrap();
+        let confirm_handle = control_handle(&live, "outputs-btn-confirm-save");
+        live.lock()
+            .unwrap()
+            .press(runner.state_mut(), confirm_handle);
         let events = runner.state_mut().take_workspace_events();
         let saves = save_plugin_events(&events);
-        assert_eq!(saves.len(), 1, "native confirm emits exactly one save");
+        assert_eq!(saves.len(), 1, "confirm emits exactly one save");
         let (_, action, request) = saves[0];
         assert_eq!(request, Some(pending.operation_id.as_str()));
         assert_eq!(action["action"], "save");
@@ -294,7 +298,13 @@ fn client_outputs_destination_connected_confirm_save_and_offline_reconnected_acr
         runner.invalidate();
         runner.settle();
         assert!(has_text(&runner, "Saving to ~/Downloads on cfcosta-desk…"));
-        assert!(button_by_key(&runner, "outputs-btn-confirm-save").is_none());
+        assert!(
+            button_by_label(
+                &runner,
+                "Confirm save to ~/Downloads on cfcosta-desk"
+            )
+            .is_none()
+        );
         assert!(
             save_plugin_events(&runner.state_mut().take_workspace_events())
                 .is_empty()
@@ -390,7 +400,8 @@ fn client_outputs_destination_rejects_stale_version_result_host_change_revoked_g
         .pending_confirm
         .unwrap()
         .operation_id;
-    runner.click("outputs-btn-confirm-save").unwrap();
+    let confirm_v1 = control_handle(&live, "outputs-btn-confirm-save");
+    live.lock().unwrap().press(runner.state_mut(), confirm_v1);
     assert_eq!(
         save_plugin_events(&runner.state_mut().take_workspace_events()).len(),
         1
@@ -439,7 +450,8 @@ fn client_outputs_destination_rejects_stale_version_result_host_change_revoked_g
         .pending_confirm
         .unwrap()
         .operation_id;
-    runner.click("outputs-btn-confirm-save").unwrap();
+    let confirm_v2 = control_handle(&live, "outputs-btn-confirm-save");
+    live.lock().unwrap().press(runner.state_mut(), confirm_v2);
     assert_eq!(
         save_plugin_events(&runner.state_mut().take_workspace_events()).len(),
         1
@@ -459,13 +471,13 @@ fn client_outputs_destination_rejects_stale_version_result_host_change_revoked_g
     ));
     assert!(has_text(&runner, "Retry save on cfcosta-desk"));
 
-    // 4. Open pending confirm, then switch paired host -> clicking stale confirm slot emits 0 events.
+    // 4. Open pending confirm, then switch paired host -> clicking stale confirm emits 0 events.
     let retry_handle =
         control_handle(&live, "outputs-retry-run-alpha:reports/summary.md");
     live.lock().unwrap().press(runner.state_mut(), retry_handle);
     runner.invalidate();
     runner.settle();
-    assert!(button_by_key(&runner, "outputs-btn-confirm-save").is_some());
+    let stale_confirm = control_handle(&live, "outputs-btn-confirm-save");
 
     let new_peer = ClientScope {
         host: ReplicaId::from_bytes([99; 16]),
@@ -477,8 +489,10 @@ fn client_outputs_destination_rejects_stale_version_result_host_change_revoked_g
         ws.apply_pairing(PairingUpdate::Paired(paired_computer("other-mac")));
         ((), Vec::new())
     });
-    // Click stale native button after host change -> invalidated / refused with 0 saves.
-    let _ = runner.click("outputs-btn-confirm-save");
+    // Press stale confirm handle after host change -> invalidated / refused with 0 saves.
+    live.lock()
+        .unwrap()
+        .press(runner.state_mut(), stale_confirm);
     assert!(
         save_plugin_events(&runner.state_mut().take_workspace_events())
             .is_empty(),

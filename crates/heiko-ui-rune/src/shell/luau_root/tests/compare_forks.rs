@@ -49,9 +49,19 @@ return ui.root {
             ui.text("Main: " .. view.main_card.title),
         }
         if view.pending_confirm ~= nil then
-            if view.has_confirm_slot and children["native/compare-forks-confirm"] then
-                table.insert(items, children["native/compare-forks-confirm"])
-            end
+            table.insert(
+                items,
+                ui.button(
+                    "Confirm drop fork",
+                    nav.compare_forks({
+                        kind = "confirm_drop_fork",
+                        main_id = view.main_id,
+                        fork_id = view.fork_id,
+                        revision = view.revision,
+                    }),
+                    "compare-confirm-drop-fork"
+                )
+            )
             table.insert(
                 items,
                 ui.button(
@@ -338,7 +348,7 @@ fn client_compare_forks_identical_text_decisions_confirm_drop_and_back_across_wi
     );
     assert!(button_by_label(&runner, "Confirm drop fork").is_some());
 
-    runner.click("compare-confirm-drop-fork").unwrap();
+    click_label(&mut runner, "Confirm drop fork");
     let events = runner.state_mut().take_workspace_events();
     assert_eq!(events.len(), 1);
     match &events[0] {
@@ -402,7 +412,7 @@ fn client_compare_forks_reordered_cards_preserve_exact_run_ids() {
 
     click_label(&mut runner, "Drop fork");
     assert!(runner.state_mut().take_workspace_events().is_empty());
-    runner.click("compare-confirm-drop-fork").unwrap();
+    click_label(&mut runner, "Confirm drop fork");
     let drop_ev = runner.state_mut().take_workspace_events();
     assert!(matches!(
         drop_ev.as_slice(),

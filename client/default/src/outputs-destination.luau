@@ -204,11 +204,28 @@ local function render(
 		}
 
 		local confirm_actions: { heiko.Piece } = {}
-		local confirm_slot = if view.has_confirm_slot
-			then children["native/outputs-save-confirm"]
-			else nil
-		if confirm_slot ~= nil then
-			table.insert(confirm_actions, confirm_slot)
+		if view.connection == "connected" then
+			table.insert(
+				confirm_actions,
+				ui.style(
+					ui.button(
+						"Save on " .. confirm.host_label,
+						nav.outputs_destination({
+							kind = "confirm_save",
+							operation_id = confirm.operation_id,
+							host_id = confirm.host_id,
+							key = confirm.row_key,
+							version = confirm.version,
+							revision = view.revision,
+						}),
+						"outputs-btn-confirm-save"
+					),
+					{
+						variant = "primary",
+						accessible_name = "Confirm save to " .. confirm.destination_label,
+					}
+				)
+			)
 		end
 		table.insert(
 			confirm_actions,

@@ -20,12 +20,7 @@ use heiko_ui_client::{
     },
     outputs_read::{OutputRow, SavedStatus, SortOrder},
 };
-use heiko_ui_kit_rune::{
-    pieces::{self, BtnKind, BtnSize},
-    theme::Theme,
-};
 use heiko_ui_state::workspace::headless::HeadlessWorkspace;
-use rune::El;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -45,10 +40,7 @@ use super::{
         plugin_scope_denied,
     },
 };
-use crate::{RuneShellState, state::ShellLayout};
-
-pub(super) const CONFIRM_SLOT: &str =
-    heiko_ui_client::outputs_destination::CONFIRM_SLOT;
+use crate::RuneShellState;
 
 const PLUGIN: &str = "heiko-outputs";
 const UI_NAMESPACE: &str = "heiko-outputs-destination";
@@ -490,7 +482,6 @@ impl OutputsDestination {
                 (None, None)
             };
 
-        let has_confirm_slot = pending_confirm.is_some();
         let revision = digest((
             &project,
             &host_id,
@@ -499,7 +490,6 @@ impl OutputsDestination {
             connection,
             &rows,
             &pending_confirm,
-            has_confirm_slot,
         ));
 
         Some(Self {
@@ -512,40 +502,9 @@ impl OutputsDestination {
                 connection,
                 rows,
                 pending_confirm,
-                has_confirm_slot,
             },
             expected_confirm,
         })
-    }
-
-    pub(super) fn draw_confirm_slot(
-        &self,
-        layout: ShellLayout,
-        theme: &Theme,
-    ) -> Option<El> {
-        if !self.view.has_confirm_slot
-            || self.view.connection != Connection::Connected
-        {
-            return None;
-        }
-        let expected = self.expected_confirm.clone()?;
-        let btn_sz = if layout.is_phone() {
-            BtnSize::Touch
-        } else {
-            BtnSize::Base
-        };
-        let label = format!("Save on {}", expected.host_label);
-        let accessible =
-            format!("Confirm save to {}", expected.destination_label);
-        Some(
-            pieces::btn(label, BtnKind::Primary, btn_sz, theme)
-                .key("outputs-btn-confirm-save")
-                .label(accessible)
-                .focusable(true)
-                .on_press(move |state: &mut RuneShellState| {
-                    confirm_save_if_current(state, &expected);
-                }),
-        )
     }
 
     pub(super) fn admits(&self, binding: &Binding) -> bool {
@@ -589,6 +548,11 @@ impl OutputsDestination {
                     destination_label: live.view.destination_label.clone(),
                 });
                 write_tracker(state, &tracker);
+            }
+            Action::ConfirmSave { .. } => {
+                if let Some(expected) = &self.expected_confirm {
+                    confirm_save_if_current(state, expected);
+                }
             }
             Action::CancelConfirm { .. } => {
                 let mut tracker = read_tracker(state);

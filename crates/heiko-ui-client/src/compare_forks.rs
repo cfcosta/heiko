@@ -3,8 +3,8 @@
 //! Every decision carries both `main_id` and `fork_id` in exact order plus the
 //! exact `revision` digest so neither run ID can ever be swapped, even when
 //! both cards display identical titles, models, or summaries. Destructive fork
-//! removal (`DropChild`) confirms only through the trusted native slot
-//! `native/compare-forks-confirm`; Luau cannot synthesize a confirm action.
+//! removal (`DropChild`) requires an active `pending_confirm` bound to the
+//! exact live `(main_id, fork_id, revision)` pair.
 
 use serde::{Deserialize, Serialize};
 
@@ -79,7 +79,6 @@ pub struct View {
     pub diff_state: DiffState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_confirm: Option<ConfirmDrop>,
-    pub has_confirm_slot: bool,
     pub can_back: bool,
 }
 
@@ -97,6 +96,11 @@ pub enum Action {
         revision: String,
     },
     RequestDropFork {
+        main_id: String,
+        fork_id: String,
+        revision: String,
+    },
+    ConfirmDropFork {
         main_id: String,
         fork_id: String,
         revision: String,
@@ -159,7 +163,12 @@ impl View {
                 self.pending_confirm.is_none()
                     && self.matches_pair(main_id, fork_id, revision)
             }
-            Action::CancelDrop {
+            Action::ConfirmDropFork {
+                main_id,
+                fork_id,
+                revision,
+            }
+            | Action::CancelDrop {
                 main_id,
                 fork_id,
                 revision,
@@ -217,7 +226,6 @@ mod tests {
                 }],
             },
             pending_confirm: None,
-            has_confirm_slot: false,
             can_back: true,
         }
     }
@@ -315,7 +323,6 @@ mod tests {
             main_id: "run-main".into(),
             fork_id: "run-fork".into(),
         });
-        view.has_confirm_slot = true;
         view.revision = "rev-2".into();
 
         assert!(!view.admits(&request_drop));
@@ -327,6 +334,14 @@ mod tests {
             })
             .is_none()
         );
+        let confirm = view
+            .bind(Action::ConfirmDropFork {
+                main_id: "run-main".into(),
+                fork_id: "run-fork".into(),
+                revision: "rev-2".into(),
+            })
+            .expect("confirm_drop_fork binds while confirming");
+        assert!(view.admits(&confirm));
         let cancel = view
             .bind(Action::CancelDrop {
                 main_id: "run-main".into(),
@@ -350,7 +365,16 @@ mod tests {
     }
 
     #[test]
-    fn compare_forks_rejects_synthetic_drop_confirm_payloads() {
+    fn compare_forks_rejects_confirm_without_pending_or_unknown_payloads() {
+        let view = identical_text_view();
+        assert!(
+            view.bind(Action::ConfirmDropFork {
+                main_id: "run-main".into(),
+                fork_id: "run-fork".into(),
+                revision: "rev-1".into(),
+            })
+            .is_none()
+        );
         for raw in [
             r#"{"kind":"confirm_drop","main_id":"run-main","fork_id":"run-fork","revision":"rev-1"}"#,
             r#"{"kind":"drop_fork","main_id":"run-main","fork_id":"run-fork","revision":"rev-1"}"#,
@@ -359,7 +383,7 @@ mod tests {
         ] {
             assert!(
                 serde_json::from_str::<Action>(raw).is_err(),
-                "synthetic confirm payload must fail deserialization: {raw}"
+                "unknown confirm payload must fail deserialization: {raw}"
             );
         }
     }

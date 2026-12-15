@@ -15,17 +15,13 @@ use heiko_ui_client::plugin_details::{
     TestRow,
     View,
 };
-use heiko_ui_kit_rune::{
-    pieces::{self, BtnKind, BtnSize},
-    theme::{Type, sp, text_style},
-};
 use heiko_ui_plugin::{ENTRY, tree::Node};
 use heiko_ui_state::{
     plugins::{Origin, registry},
     route::Route,
     workspace::headless::HeadlessWorkspace,
 };
-use rune::{El, col, row, text};
+use rune::{El, col};
 use serde_json::{Value, json};
 
 use super::{
@@ -37,8 +33,6 @@ use super::{
 };
 use crate::{RuneShellState, plugin_page::plugin_page_width, plugins};
 
-pub(super) const APPROVAL_SLOT: &str =
-    heiko_ui_client::plugin_details::APPROVAL_SLOT;
 pub(super) const SETTINGS_SLOT: &str =
     heiko_ui_client::plugin_details::SETTINGS_SLOT;
 pub(super) const FETCH_PREFIX: &str = "heiko-plugin-details-settings/";
@@ -326,7 +320,6 @@ impl PluginDetails {
                     reaches,
                     tests,
                     has_settings_slot: false,
-                    has_approval_slot: approval.is_some(),
                     missing_entry: None,
                 })
             } else {
@@ -337,7 +330,6 @@ impl PluginDetails {
                     reaches: Vec::new(),
                     tests: Vec::new(),
                     has_settings_slot: false,
-                    has_approval_slot: false,
                     missing_entry: Some(capped(entry_name, 128)),
                 })
             }
@@ -394,10 +386,6 @@ impl PluginDetails {
         self.settings.is_some()
     }
 
-    pub(super) fn has_approval_slot(&self) -> bool {
-        self.approval.is_some()
-    }
-
     #[cfg(test)]
     pub(super) fn approval_target(&self) -> Option<&ApprovalTarget> {
         self.approval.as_ref()
@@ -422,51 +410,6 @@ impl PluginDetails {
         self.settings
             .as_ref()
             .is_some_and(|child| mounted.matches(&self.scope, child.provider))
-    }
-
-    pub(super) fn draw_approval(&self, frame: &ContentFrame<'_>) -> Option<El> {
-        let approval = self.approval.as_ref()?;
-        let expected = approval.clone();
-        let reaches_text = if approval.grown.is_empty() {
-            "This build is waiting for your approval.".to_owned()
-        } else {
-            let safe_grown = approval
-                .grown
-                .iter()
-                .map(|item| sanitize_reach_text(item))
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!("Its new version wants {safe_grown}.")
-        };
-
-        let mut card = col()
-            .key("plugin-details-approval-card")
-            .w_full()
-            .min_w(0.0)
-            .gap(sp(1.5))
-            .child(
-                text(&reaches_text)
-                    .font(text_style(Type::BODY))
-                    .color(frame.theme.text),
-            );
-
-        if approval.keeps_earlier {
-            card = card.child(
-                text("Runs keep the version before.")
-                    .font(text_style(Type::CAPTION))
-                    .color(frame.theme.muted),
-            );
-        }
-
-        let allow_btn =
-            pieces::btn("Allow", BtnKind::Primary, BtnSize::Small, frame.theme)
-                .key("plugin-details-allow")
-                .on_press(move |state: &mut RuneShellState| {
-                    approve_if_current(state, &expected);
-                });
-
-        card = card.child(row().child(allow_btn));
-        Some(card)
     }
 
     pub(super) fn draw_settings(
@@ -568,6 +511,18 @@ impl PluginDetails {
                     MANAGER,
                     json!({ "act": act, "plugin": target.name }),
                 );
+            }
+            Action::Approve { id } => {
+                if let Some(expected) = &self.approval
+                    && self
+                        .view
+                        .detail
+                        .as_ref()
+                        .and_then(|detail| detail.package.as_ref())
+                        .is_some_and(|package| package.id == *id)
+                {
+                    approve_if_current(state, expected);
+                }
             }
             Action::WritePlugin {} => {
                 state.put_plugin_composer_text("/plugin ".to_owned());

@@ -2,9 +2,9 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 local plugin_chats = require("plugin-chats")
 
-local APPROVAL_SLOT = "native/plugin-details-approval"
 local SETTINGS_SLOT = "native/plugin-details-settings"
 
 local function standing_tone(standing: heiko.PluginStandingKind): "neutral" | "good" | "warn" | "bad" | "info"
@@ -347,16 +347,32 @@ local function render_detail(
 	end
 
 	if pkg.standing == "waiting" then
-		local approval_slot = children[APPROVAL_SLOT]
-		if detail.has_approval_slot and approval_slot then
-			table.insert(body_items, ui.style(ui.stack({ approval_slot }), { surface = "card", spacing = "small" }))
+		if pkg.has_approval then
+			local reaches_text = if #pkg.grown == 0
+				then "This build is waiting for your approval."
+				else "Its new version wants " .. table.concat(pkg.grown, ", ") .. "."
+			local approval_items: { heiko.Piece } = {
+				kit.body(reaches_text),
+			}
+			if pkg.keeps_earlier then
+				table.insert(approval_items, kit.caption("Runs keep the version before."))
+			end
+			table.insert(
+				approval_items,
+				kit.action_row({
+					kit.button(
+						"Allow",
+						nav.plugin_details({ kind = "approve", id = pkg.id }),
+						"plugin-details-allow",
+						"primary"
+					),
+				})
+			)
+			table.insert(body_items, kit.card(approval_items, "small"))
 		else
 			table.insert(
 				body_items,
-				ui.style(
-					ui.text("Refresh the plugin details to review this build."),
-					{ text = "caption", tone = "warn" }
-				)
+				kit.caption("Refresh the plugin details to review this build.", "warn")
 			)
 		end
 	end

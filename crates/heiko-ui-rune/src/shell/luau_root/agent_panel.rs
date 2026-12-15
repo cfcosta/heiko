@@ -236,8 +236,6 @@ impl AgentPanel {
         let can_resume = paused;
         let can_allow_more = at_cap;
         let can_open_details = true;
-        let has_wakes_slot = true;
-        let has_keys_slot = true;
 
         let revision = digest((
             run_str,
@@ -278,8 +276,6 @@ impl AgentPanel {
                 latest_events,
                 sandbox_warning,
                 broken_error,
-                has_wakes_slot,
-                has_keys_slot,
             },
         })
     }

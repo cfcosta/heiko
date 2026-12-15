@@ -32,9 +32,16 @@ export type OutputsDestination = {
     read connection: OutputsSaveConnection,
     read rows: { read [number]: OutputsSaveRowState },
     read pending_confirm: OutputsPendingSaveConfirm?,
-    read has_confirm_slot: boolean,
 }
 export type OutputsDestinationAction =
+    | {
+        read kind: "confirm_save",
+        read operation_id: string,
+        read host_id: string,
+        read key: string,
+        read version: number,
+        read revision: string,
+    }
     | {
         read kind: "request_save",
         read key: string,

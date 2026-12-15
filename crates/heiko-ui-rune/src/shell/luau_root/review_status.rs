@@ -21,22 +21,13 @@ use heiko_ui_client::review_status::{
 use heiko_ui_state::{
     pull_request::{Checks, PrCommit, PrState, PullRequest, Review, Revisions},
     route::Route,
-    ship::{
-        Freshness as ShipFreshness,
-        STEPS,
-        ShipIntent,
-        Stage,
-        ValidationKind,
-        short,
-    },
+    ship::{Freshness as ShipFreshness, STEPS, Stage, ValidationKind, short},
     view::RunView,
     workspace::headless::HeadlessWorkspace,
 };
 
 use super::{canonical_digest as digest, display_capped as display};
-use crate::state::{DesktopAction, RuneShellState, ShellLayout};
-
-pub(super) const CONTROLS_SLOT: &str = "native/review-ship-controls";
+use crate::state::{DesktopAction, RuneShellState};
 
 #[derive(PartialEq)]
 pub(super) struct ReviewStatus {
@@ -303,14 +294,6 @@ impl ReviewStatus {
             .map(|r| display(r, 120))
             .collect();
         let error = format_ship_error(ship.error.as_deref());
-        let has_native_controls = ship.actions.iter().any(|intent| {
-            !matches!(
-                intent,
-                heiko_ui_state::ship::ShipIntent::Write
-                    | heiko_ui_state::ship::ShipIntent::Open
-                    | heiko_ui_state::ship::ShipIntent::Merge
-            )
-        });
         let diff_slot =
             has_native_diff.then(|| super::native_diff::SLOT.to_owned());
         let stage = ship.stage.label().to_owned();
@@ -333,7 +316,6 @@ impl ReviewStatus {
             &repos,
             &validations,
             &commits,
-            has_native_controls,
             &diff_slot,
         ));
 
@@ -354,7 +336,6 @@ impl ReviewStatus {
             repos,
             validations,
             commits,
-            has_native_controls,
             diff_slot,
         };
 
@@ -363,18 +344,6 @@ impl ReviewStatus {
             view,
             safe_urls,
         })
-    }
-
-    pub(super) fn draw_controls(
-        &self,
-        state: &RuneShellState,
-        layout: ShellLayout,
-        theme: &heiko_ui_kit_rune::theme::Theme,
-    ) -> Option<rune::El> {
-        if !self.view.has_native_controls {
-            return None;
-        }
-        pull_request_mutation_controls(state, &self.run_id, layout, theme)
     }
 
     pub(super) fn admits(&self, binding: &Binding) -> bool {
@@ -403,98 +372,4 @@ impl ReviewStatus {
             }
         }
     }
-}
-
-fn button_size(layout: ShellLayout) -> heiko_ui_kit_rune::pieces::BtnSize {
-    if layout.is_phone() {
-        heiko_ui_kit_rune::pieces::BtnSize::Touch
-    } else {
-        heiko_ui_kit_rune::pieces::BtnSize::Medium
-    }
-}
-
-fn action_bar(layout: ShellLayout, buttons: Vec<rune::El>) -> rune::El {
-    use heiko_ui_kit_rune::theme::sp;
-    use rune::{col, row};
-
-    if layout.is_phone() {
-        let mut stack = col().w_full().min_w(0.0).gap(sp(2.0));
-        for btn in buttons {
-            stack = stack.child(btn.w_full());
-        }
-        stack
-    } else {
-        let mut bar = row().w_full().min_w(0.0).gap(sp(2.0)).center_y();
-        for btn in buttons {
-            bar = bar.child(btn);
-        }
-        bar
-    }
-}
-
-fn ship_button(
-    run_id: &RunId,
-    intent: ShipIntent,
-    stage: Stage,
-    primary: bool,
-    sz: heiko_ui_kit_rune::pieces::BtnSize,
-    t: &heiko_ui_kit_rune::theme::Theme,
-) -> rune::El {
-    use heiko_ui_kit_rune::pieces::{self, BtnKind};
-
-    let key = match intent {
-        ShipIntent::Write => "ship-write",
-        ShipIntent::Open => "ship-open",
-        ShipIntent::Merge => "ship-merge",
-    };
-    let kind = if primary {
-        BtnKind::Primary
-    } else {
-        BtnKind::Secondary
-    };
-    let run = run_id.clone();
-    pieces::btn(intent.label(stage), kind, sz, t)
-        .key(key)
-        .focusable(true)
-        .on_press(move |state: &mut RuneShellState| {
-            state.update_workspace(|ws| ((), ws.ship(&run, intent)));
-        })
-}
-
-fn pull_request_mutation_controls(
-    s: &RuneShellState,
-    run_id: &RunId,
-    layout: ShellLayout,
-    t: &heiko_ui_kit_rune::theme::Theme,
-) -> Option<rune::El> {
-    use heiko_ui_kit_rune::theme::sp;
-    use rune::col;
-
-    let view = s.with_workspace(|ws| ws.review_ship(run_id));
-    let sz = button_size(layout);
-    let buttons: Vec<rune::El> = view
-        .actions
-        .iter()
-        .copied()
-        .filter(|intent| {
-            !matches!(intent, ShipIntent::Write | ShipIntent::Merge)
-        })
-        .enumerate()
-        .map(|(n, intent)| {
-            ship_button(run_id, intent, view.stage, n == 0, sz, t)
-        })
-        .collect();
-
-    if buttons.is_empty() {
-        return None;
-    }
-
-    Some(
-        col()
-            .key("review-ship-controls")
-            .w_full()
-            .min_w(0.0)
-            .gap(sp(3.0))
-            .child(action_bar(layout, buttons)),
-    )
 }

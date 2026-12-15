@@ -6,12 +6,6 @@ use serde::{Deserialize, Serialize};
 pub use crate::agents_overview::StatusKind;
 use crate::common::{bind_revision, impl_bound_slice};
 
-/// Reserved native child slot for the agent wake schedules preview (#363).
-pub const WAKES_SLOT: &str = "native/agent-wakes-preview";
-
-/// Reserved native child slot for the agent keys preview (#364).
-pub const KEYS_SLOT: &str = "native/agent-keys-preview";
-
 /// Number of bars drawn for an agent's daily allowance meter.
 pub const ALLOWANCE_BARS: u32 = 25;
 
@@ -100,8 +94,6 @@ pub struct View {
     pub sandbox_warning: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub broken_error: Option<String>,
-    pub has_wakes_slot: bool,
-    pub has_keys_slot: bool,
 }
 
 /// Actions offered by the agent run banner and inspector summary.
@@ -211,8 +203,6 @@ mod tests {
             }],
             sandbox_warning: None,
             broken_error: None,
-            has_wakes_slot: true,
-            has_keys_slot: true,
         }
     }
 
