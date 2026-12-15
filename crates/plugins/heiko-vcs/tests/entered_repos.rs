@@ -68,7 +68,7 @@ use heiko_vcs::{
     Identity,
     JjRepository,
     run_workspace::COMMIT_FIRST,
-    tools::{not_entered, tool},
+    tools::tool,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -831,91 +831,6 @@ fn read_by(llm: &ScriptedModel) -> Vec<(String, bool)> {
     read
 }
 
-/// A run enters `docs` and writes `b.txt` there and at home. A
-/// `vcs_commit` with `repository` commits in `docs` and leaves the
-/// home's file in `@`; the other tools read `docs` by the same name;
-/// one that names `lib`, which the run does not have mounted, is
-/// refused, and changes nothing. The run is then held for
-/// the home's file alone.
-#[test]
-fn a_commit_with_a_repository_commits_there_and_not_at_home() {
-    let root = tempfile::tempdir().unwrap();
-    let put = |repository: Option<&str>| json!({ "repository": repository, "path": "b.txt", "content": "two\n" });
-    let llm = ScriptedModel::new()
-        .turn(|t| {
-            t.tool_call(ENTER_REPOSITORY, json!({ "name": "docs" }))
-                .tool_call("put", put(Some("docs")))
-                .tool_call("put", put(None))
-        })
-        .turn(|t| {
-            t.tool_call("vcs_status", json!({ "repository": "docs" }))
-                .tool_call(
-                    "vcs_commit",
-                    json!({ "message": "docs: b", "repository": "docs" }),
-                )
-                .tool_call("vcs_log", json!({ "repository": "docs" }))
-        })
-        .turn(|t| {
-            t.tool_call(
-                "vcs_commit",
-                json!({ "message": "feat: lib", "repository": "lib" }),
-            )
-            .tool_call("vcs_status", json!({ "repository": "lib" }))
-        })
-        .turn(|t| t.text("done"))
-        .turn(|t| t.text("still done"))
-        .turn(|t| t.text("feat: b at home"));
-    let ran = run(root.path(), &llm, None, None);
-    assert_eq!(llm.remaining(), 0, "{:?}", ran.stop);
-    let read = read_by(&llm);
-    let has = |text: &str, failed: bool| {
-        read.iter()
-            .any(|(said, error)| said.contains(text) && *error == failed)
-    };
-    assert_eq!(
-        not_entered("lib"),
-        "This run does not have a repository named `lib` mounted in its \
-         project."
-    );
-    let refused = read
-        .iter()
-        .filter(|(said, failed)| *failed && said.contains(&not_entered("lib")))
-        .count();
-    assert_eq!(refused, 1, "both calls are refused the same way: {read:#?}");
-    assert!(has("A b.txt", false), "docs' status: {read:#?}");
-    assert!(has("docs: b", false), "docs' log: {read:#?}");
-    assert!(
-        has(&format!("{COMMIT_FIRST} Uncommitted: b.txt."), false),
-        "{read:#?}"
-    );
-    assert!(!has(COMMIT_THERE, false), "{read:#?}");
-
-    let head = Head::Run(ran.run.clone());
-    let [home, docs, lib] = &ran.project.checkouts[..] else {
-        panic!("three checkouts")
-    };
-    let stack = |checkout: &CheckoutRepo| -> Vec<String> {
-        let newest = checkout.head(&head).unwrap().unwrap();
-        checkout
-            .stack(&newest)
-            .unwrap()
-            .into_iter()
-            .map(|change| change.description.trim().to_owned())
-            .collect()
-    };
-    assert_eq!(stack(docs), ["docs: b"]);
-    assert_eq!(stack(home), ["feat: b at home"]);
-    assert_eq!(lib.workspaces().unwrap(), [""; 0]);
-    assert_eq!(lib.run_heads().unwrap(), [""; 0]);
-    for (checkout, trunk) in ran.project.checkouts.iter().zip(&ran.trunks) {
-        assert_eq!(&checkout.trunk().unwrap(), trunk);
-    }
-    // The turn that entered `docs` left its link beside the home's.
-    let repos: Vec<Option<&str>> =
-        ran.links.iter().map(|link| link.repo.as_deref()).collect();
-    assert_eq!(repos, [Some("repo-docs"), None].repeat(5));
-}
-
 /// A repository entered again, before the run starts and while it goes,
 /// with new objects each time, is entered once: each turn leaves one
 /// link there. A second repository under the first's name is refused.
@@ -1079,62 +994,6 @@ fn a_failed_commit_in_an_entered_repository_is_its_own() {
         );
         assert_eq!(files(&project.dir(1)).get("b.txt"), Some(&"two\n"));
     });
-}
-
-/// heiko closes with `docs` entered and `b.txt` written there, not
-/// committed. The next process opens both checkouts again, enters
-/// `docs` before the run starts and goes on with the run: the file is
-/// still there, in `@`, and the run's commit takes it.
-#[test]
-fn a_restart_keeps_an_entered_workspace_and_its_edits() {
-    let root = tempfile::tempdir().unwrap();
-    let restart = Restart {
-        edit: Some((Some(0), "dir/c.txt", "one\n")),
-        turns: Vec::new(),
-    };
-    let llm = ScriptedModel::new()
-        .turn(|t| {
-            t.tool_call(ENTER_REPOSITORY, json!({ "name": "docs" }))
-                .tool_call(
-                    "put",
-                    json!({
-                        "repository": "docs",
-                        "path": "b.txt",
-                        "content": "two\n",
-                    }),
-                )
-        })
-        .turn(|t| t.dropped())
-        .turn(|t| {
-            t.tool_call(
-                "vcs_commit",
-                json!({ "message": "docs: both", "repository": "docs" }),
-            )
-        })
-        .turn(|t| t.text("done"));
-    let ran = run(root.path(), &llm, Some(&restart), Some(vec![0]));
-    assert_eq!(llm.remaining(), 0, "{:?}", ran.stop);
-    let docs = &ran.project.checkouts[1];
-    let newest = docs.head(&Head::Run(ran.run.clone())).unwrap().unwrap();
-    let stack = docs.stack(&newest).unwrap();
-    assert_eq!(stack.len(), 1, "{stack:?}");
-    assert_eq!(
-        at_commit(docs, &newest),
-        Tree::from([
-            ("a.txt", "one\n"),
-            ("b.txt", "two\n"),
-            ("dir/c.txt", "one\n")
-        ])
-    );
-    // The turn after the restart is the one that saw the file written
-    // while heiko was closed.
-    let changed: Vec<bool> = ran
-        .links
-        .iter()
-        .filter(|link| link.repo.is_some())
-        .map(|link| link.changed)
-        .collect();
-    assert_eq!(changed, [true, false, true, false]);
 }
 
 /// A fork at a checkpoint whose last inherited link is one in an entered

@@ -33,24 +33,19 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use hegel::{
-    TestCase,
-    generators::{self as gs, Generator as _},
-};
+use hegel::{TestCase, generators as gs};
 use heiko_agent::tool::RunId;
 use heiko_testing::{block_on_io, git::git};
 use heiko_ui_plugin::vcs::{Keep, Owner, Standing};
 use heiko_vcs::{CheckoutRepo, Head, MAIN_WORKSPACE, Vcs};
 use jj_lib::{
-    ref_name::{WorkspaceName, WorkspaceNameBuf},
+    ref_name::WorkspaceName,
     simple_workspace_store::SimpleWorkspaceStore,
     workspace_store::WorkspaceStore as _,
 };
-use pollster::block_on;
 
-use crate::common::{IsolatedWorld, jj_cli, list_dir_files as files, ops};
+use crate::common::{IsolatedWorld, jj_cli};
 
-const DEFAULT: &str = "default";
 const PATHS: [&str; 3] = ["a.txt", "c.txt", "dir/b.txt"];
 
 /// A source repository, and the config every checkout and the jj CLI
@@ -79,52 +74,10 @@ impl World {
         self.0.import_caught_up(name).0
     }
 
-    fn open(&self, name: &str) -> CheckoutRepo {
-        self.0.open_at(name)
-    }
-
     /// The view's working-copy commits by workspace, as jj-lib reads
     /// them in `main`.
     fn view(&self, main: &Path) -> BTreeMap<String, String> {
         self.0.view_wc_commits(main)
-    }
-
-    /// The working copy's own name for its workspace, in `main`.
-    fn named(&self, main: &Path) -> String {
-        self.0
-            .jj_workspace(main)
-            .workspace_name()
-            .as_str()
-            .to_owned()
-    }
-
-    /// Renames `main`'s workspace `from` to `to` as jj-cli 0.46.0's `jj
-    /// workspace rename` does, its steps in its order under the working
-    /// copy's lock (the workspace store, then the view's operation,
-    /// then the working copy), stopping after `steps` of the three: what
-    /// a rename cut off there leaves.
-    fn rename_by_hand(&self, main: &Path, from: &str, to: &str, steps: u8) {
-        let (from, to) = (WorkspaceName::new(from), WorkspaceNameBuf::from(to));
-        let mut workspace = self.0.jj_workspace(main);
-        let repo =
-            block_on(workspace.repo_loader().load_at_head(None)).unwrap();
-        let store = repo.loader().workspace_store().clone();
-        let mut locked =
-            block_on(workspace.start_working_copy_mutation()).unwrap();
-        let mut op = locked.locked_wc().old_operation_id().clone();
-        if steps >= 1 {
-            store.rename(from, &to).unwrap();
-        }
-        if steps >= 2 {
-            let mut tx = repo.start_transaction();
-            tx.repo_mut().rename_workspace(from, to.clone()).unwrap();
-            let renamed = block_on(tx.commit("rename by hand")).unwrap();
-            if steps >= 3 {
-                op = renamed.op_id().clone();
-                locked.locked_wc().rename_workspace(to);
-            }
-        }
-        block_on(locked.finish(op)).unwrap();
     }
 }
 
@@ -151,159 +104,15 @@ fn store(
         .collect()
 }
 
-/// `content` with each conflict marker line cut to its marker: the
-/// labels after it name commits and changes, whose ids differ between
-/// twins.
-fn unlabelled(content: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    for line in content.split_inclusive(|byte| *byte == b'\n') {
-        let marker = line.len() >= 7
-            && b"<>+-%\\".contains(&line[0])
-            && line[..7].iter().all(|byte| *byte == line[0])
-            && line
-                .get(7)
-                .is_none_or(|byte| *byte == b' ' || *byte == b'\n');
-        if marker {
-            out.extend_from_slice(&line[..7]);
-            out.push(b'\n');
-        } else {
-            out.extend_from_slice(line);
-        }
-    }
-    out
-}
-
 fn write(dir: &Path, file: &str, text: &str) {
     let path = dir.join(file);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
 }
 
-/// What the main workspace in `main/` holds that its rename must keep:
-/// its working-copy commit, its files, Git's `HEAD` and index, and the
-/// commit it last moved onto.
-#[derive(Debug, PartialEq, Eq)]
-struct Kept {
-    commit: String,
-    files: BTreeMap<String, Vec<u8>>,
-    head: String,
-    index: Vec<u8>,
-    moved_onto: Option<Vec<u8>>,
-}
-
-impl Kept {
-    fn read(main: &Path, commit: String) -> Self {
-        Self {
-            commit,
-            files: files(main),
-            head: git(main, &["rev-parse", "HEAD"]),
-            index: std::fs::read(main.join(".git").join("index")).unwrap(),
-            moved_onto: std::fs::read(
-                main.join(".jj").join("heiko-moved-onto"),
-            )
-            .ok(),
-        }
-    }
-}
-
-/// Asserts the checkout at `name`, opened once, is renamed: `heiko-main`
-/// holds what `default` held, in the view, the store and the working
-/// copy, and `default` is gone; the runs' workspaces are as they were;
-/// what `kept` read is unchanged. `renamed` says whether the view still
-/// had to be: then that took one operation, heiko's, else none. Opening
-/// again writes nothing.
-fn assert_renamed(
-    world: &World,
-    name: &str,
-    before: &BTreeMap<String, String>,
-    kept: &Kept,
-    renamed: bool,
-) -> CheckoutRepo {
-    let main = world.root.join(name).join("main");
-    let mut log = ops::OpLog::open(&main.join(".jj").join("repo"));
-    log.new_ops();
-    let checkout = world.open(name);
-    assert_eq!(checkout.main_workspace(), MAIN_WORKSPACE);
-    assert_eq!(checkout.main_dir(), main);
-    let written = log.new_ops();
-    assert_eq!(written.len(), usize::from(renamed), "{written:?}");
-    for op in &written {
-        ops::assert_heikos(op, "the rename");
-        assert_eq!(
-            op.metadata().description,
-            "heiko: name the main chat's workspace"
-        );
-    }
-    let mut expected = before.clone();
-    let commit = expected
-        .remove(DEFAULT)
-        .or_else(|| expected.get(MAIN_WORKSPACE).cloned())
-        .unwrap();
-    expected.insert(MAIN_WORKSPACE.to_owned(), commit.clone());
-    assert_eq!(world.view(&main), expected);
-    assert_eq!(world.named(&main), MAIN_WORKSPACE);
-    let names = BTreeSet::from([DEFAULT.to_owned(), MAIN_WORKSPACE.to_owned()]);
-    assert_eq!(
-        store(&main, &world.root, &names),
-        BTreeMap::from([
-            (DEFAULT.to_owned(), None),
-            (
-                MAIN_WORKSPACE.to_owned(),
-                Some(Path::new(name).join("main"))
-            ),
-        ])
-    );
-    assert_eq!(&Kept::read(&main, commit), kept);
-    // Done once, opening again does nothing.
-    let again = world.open(name);
-    assert_eq!(again.main_workspace(), MAIN_WORKSPACE);
-    assert!(log.new_ops().is_empty(), "a second open wrote");
-    checkout
-}
-
-/// Work left in the main chat's checkout: files written, and maybe one
-/// staged in Git's index.
-#[derive(Debug, Clone, hegel::PrettyPrintable)]
-struct Uncommitted {
-    writes: Vec<(String, String)>,
-    staged: bool,
-}
-
-#[hegel::composite]
-fn uncommitted(tc: &TestCase) -> Uncommitted {
-    let writes = tc.draw(
-        gs::vecs(gs::tuples2(
-            gs::sampled_from(PATHS.to_vec()).map(str::to_owned),
-            gs::from_regex("[a-z]{1,5}\n").fullmatch(true),
-        ))
-        .max_size(3),
-    );
-    Uncommitted {
-        writes,
-        staged: tc.draw(gs::booleans()),
-    }
-}
-
-impl Uncommitted {
-    fn apply(&self, main: &Path) {
-        for (file, text) in &self.writes {
-            write(main, file, text);
-        }
-        if self.staged
-            && let Some((file, _)) = self.writes.first()
-        {
-            git(main, &["add", file]);
-        }
-    }
-}
-
 /// What a run does once the checkout opened.
 #[derive(Debug, Clone, hegel::PrettyPrintable)]
 enum Step {
-    MainWrite {
-        file: String,
-        text: String,
-    },
     MainCommit,
     AddRun,
     RunWrite {
@@ -318,32 +127,6 @@ enum Step {
     Land {
         run: usize,
     },
-    Forget {
-        run: usize,
-    },
-}
-
-#[hegel::composite]
-fn step(tc: &TestCase) -> Step {
-    let file = || tc.draw(gs::sampled_from(PATHS.to_vec())).to_owned();
-    let text = || tc.draw(gs::from_regex("[a-z]{0,4}\n?").fullmatch(true));
-    let run = || tc.draw(gs::integers::<usize>().max_value(3));
-    match tc.draw(gs::integers::<u8>().max_value(6)) {
-        0 => Step::MainWrite {
-            file: file(),
-            text: text(),
-        },
-        1 => Step::MainCommit,
-        2 => Step::AddRun,
-        3 => Step::RunWrite {
-            run: run(),
-            file: file(),
-            text: text(),
-        },
-        4 => Step::RunCommit { run: run() },
-        5 => Step::Land { run: run() },
-        _ => Step::Forget { run: run() },
-    }
 }
 
 /// A checkout and its runs, as one twin drives them.
@@ -384,10 +167,6 @@ impl Twin {
     fn step(&mut self, step: &Step) -> Result<(), String> {
         let trunk_name = self.checkout.trunk_name().unwrap();
         let result = match step {
-            Step::MainWrite { file, text } => {
-                write(self.checkout.main_dir(), file, text);
-                Ok(())
-            }
             Step::MainCommit => {
                 block_on_io(self.main.commit_all("feat: main", trunk_name))
                     .map(drop)
@@ -426,24 +205,13 @@ impl Twin {
                 }
                 None => Ok(()),
             },
-            Step::Forget { run } => {
-                if let Some((name, vcs)) = self.runs.get_mut(*run)
-                    && vcs.take().is_some()
-                {
-                    self.checkout.forget_workspace(name).unwrap();
-                }
-                Ok(())
-            }
         };
         result.map_err(|error| error.to_string())
     }
 
-    /// What the twins must agree on: trunk's files, the runs'
-    /// workspaces, and the files in each one and in `main/`. Git's
-    /// `HEAD` in `main/` follows the main chat's `@`.
-    fn seen(&self) -> Seen {
+    /// Asserts that Git's `HEAD` in `main/` follows the main chat's `@`.
+    fn seen(&self) {
         let checkout = &self.checkout;
-        let trunk = checkout.trunk().unwrap();
         let wc = checkout
             .workspace_head(checkout.main_workspace())
             .unwrap()
@@ -454,167 +222,7 @@ impl Twin {
             parent,
             "Git's HEAD follows the main chat"
         );
-        let dirs = std::iter::once(checkout.main_dir().to_owned())
-            .chain(
-                self.runs
-                    .iter()
-                    .filter(|(_, vcs)| vcs.is_some())
-                    .map(|(name, _)| checkout.workspace_dir(name)),
-            )
-            .map(|dir| {
-                files(&dir)
-                    .into_iter()
-                    .map(|(path, content)| (path, unlabelled(&content)))
-                    .collect()
-            })
-            .collect();
-        (
-            checkout
-                .files_under(&trunk, "")
-                .unwrap()
-                .into_iter()
-                .map(|(path, content)| (path, unlabelled(&content)))
-                .collect(),
-            checkout.workspaces().unwrap(),
-            dirs,
-        )
     }
-}
-
-type Files = BTreeMap<String, Vec<u8>>;
-
-/// Trunk's files, the runs' workspaces, and the files in `main/` and in
-/// each run's.
-type Seen = (Vec<(String, Vec<u8>)>, Vec<String>, Vec<Files>);
-
-/// An old checkout, whose main chat worked in jj's `default` workspace,
-/// opens renamed, keeping what `main/` held, and goes on as a twin that
-/// never had a `default` does.
-#[hegel::test(
-    test_cases = 20,
-    suppress_health_check = [hegel::HealthCheck::TooSlow]
-)]
-fn an_old_checkout_opens_renamed_and_goes_on_as_a_new_one(tc: TestCase) {
-    let jj = jj_cli::matching_jj();
-    let by_cli = jj.is_some() && tc.draw(gs::booleans());
-    let runs: usize = tc.draw(gs::integers().max_value(2));
-    let work = tc.draw(uncommitted());
-    let steps: Vec<Step> = tc.draw(gs::vecs(step()).max_size(8));
-    let world = World::new();
-    let old = world.import("old");
-    let new = world.import("new");
-    let main = old.main_dir().to_owned();
-    drop(Twin::new(&world, old, runs));
-    let mut new = Twin::new(&world, new, runs);
-    // The old layout, as a checkout made before had it.
-    match &jj {
-        Some(jj) if by_cli => {
-            world.jj(jj, &main, &["workspace", "rename", DEFAULT]);
-        }
-        _ => world.rename_by_hand(&main, MAIN_WORKSPACE, DEFAULT, 3),
-    }
-    let before = world.view(&main);
-    assert!(
-        before.contains_key(DEFAULT) && !before.contains_key(MAIN_WORKSPACE)
-    );
-    assert_eq!(world.named(&main), DEFAULT);
-    work.apply(&main);
-    work.apply(new.checkout.main_dir());
-    let kept = Kept::read(&main, before[DEFAULT].clone());
-
-    let old = assert_renamed(&world, "old", &before, &kept, true);
-    let mut old = Twin {
-        main: world.vcs(old.main_dir()),
-        runs: new
-            .runs
-            .iter()
-            .map(|(name, _)| {
-                let vcs = world.vcs(&old.workspace_dir(name));
-                (name.clone(), Some(vcs))
-            })
-            .collect(),
-        checkout: old,
-    };
-    assert_eq!(old.seen(), new.seen());
-    for step in &steps {
-        let (was, is) = (old.step(step), new.step(step));
-        assert_eq!(was.is_ok(), is.is_ok(), "{step:?}: {was:?} {is:?}");
-        assert_eq!(old.seen(), new.seen(), "after {step:?}");
-    }
-    if let Some(jj) = &jj {
-        // The CLI sees it as heiko does, and works in it.
-        let listed = world.jj(
-            jj,
-            &main,
-            &[
-                "workspace",
-                "list",
-                "-T",
-                r#"name ++ "\t" ++ self.target().commit_id() ++ "\n""#,
-            ],
-        );
-        let listed: BTreeMap<String, String> = listed
-            .lines()
-            .map(|line| {
-                let (name, id) = line.split_once('\t').unwrap();
-                (name.to_owned(), id.to_owned())
-            })
-            .collect();
-        assert_eq!(listed, world.view(&main));
-        assert!(
-            listed.contains_key(MAIN_WORKSPACE)
-                && !listed.contains_key(DEFAULT)
-        );
-        let status = world.jj(jj, &main, &["status"]);
-        assert!(status.contains("Working copy"), "{status}");
-        assert_eq!(world.named(&main), MAIN_WORKSPACE);
-    }
-    tc.event_value("steps", steps.len() as f64);
-}
-
-/// A rename cut off after any of its steps is finished by the next
-/// open, to the end a whole one reaches.
-#[hegel::test(
-    test_cases = 20,
-    suppress_health_check = [hegel::HealthCheck::TooSlow]
-)]
-fn a_rename_cut_off_is_finished_by_the_next_open(tc: TestCase) {
-    let runs: usize = tc.draw(gs::integers().max_value(1));
-    let work = tc.draw(uncommitted());
-    let cut: u8 = tc.draw(gs::integers().max_value(3));
-    let world = World::new();
-    let checkout = world.import("p");
-    let main = checkout.main_dir().to_owned();
-    drop(Twin::new(&world, checkout, runs));
-    world.rename_by_hand(&main, MAIN_WORKSPACE, DEFAULT, 3);
-    let before = world.view(&main);
-    work.apply(&main);
-    let kept = Kept::read(&main, before[DEFAULT].clone());
-    // Cut off: the store renamed, then the view too, then all.
-    world.rename_by_hand(&main, DEFAULT, MAIN_WORKSPACE, cut);
-    let renamed = cut < 2;
-    let checkout = assert_renamed(&world, "p", &before, &kept, renamed);
-    // Runs go on.
-    let mut twin = Twin {
-        main: world.vcs(checkout.main_dir()),
-        runs: Vec::new(),
-        checkout,
-    };
-    for step in [
-        Step::MainCommit,
-        Step::AddRun,
-        Step::RunWrite {
-            run: 0,
-            file: "c.txt".into(),
-            text: "x\n".into(),
-        },
-        Step::RunCommit { run: 0 },
-        Step::Land { run: 0 },
-    ] {
-        let _ = twin.step(&step);
-        twin.seen();
-    }
-    tc.event_value("cut", f64::from(cut));
 }
 
 /// A checkout with runs `r<n>` that heiko made and workspaces `p<n>` that

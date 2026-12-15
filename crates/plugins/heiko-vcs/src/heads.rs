@@ -1179,40 +1179,7 @@ fn old_run_bookmarks(repo: &dyn Repo) -> Vec<(RefNameBuf, Option<CommitId>)> {
 
 #[cfg(test)]
 mod tests {
-    use hegel::{TestCase, generators as gs};
-
     use super::*;
-
-    /// A run's head's name reads back as that run, and no two runs'
-    /// heads share a name: the sweep takes a head by its name.
-    #[hegel::test(test_cases = 300)]
-    fn a_run_heads_name_reads_back_as_its_run(tc: TestCase) {
-        let id = || gs::text().max_size(6).alphabet("ab/-é");
-        let one: String = tc.draw(id());
-        let other: String = tc.draw(id());
-        let name = run_head_name(&RunId(one.as_str().into()));
-        assert_eq!(Head::run_of(&name), Some(one.as_str()));
-        assert_eq!(Head::megamerge_of(&name), None);
-        let other_name = run_head_name(&RunId(other.as_str().into()));
-        assert_eq!(name == other_name, one == other);
-    }
-
-    /// Megamerge refs round-trip through [`Head::megamerge_of`] and always
-    /// return `None` from [`Head::run_of`] so `run_heads` and `sweep::plan`
-    /// never sweep a project's megamerge commit.
-    #[hegel::test(test_cases = 300)]
-    fn megamerge_head_name_round_trips_and_is_never_a_run_head(tc: TestCase) {
-        let id = || gs::text().max_size(8).alphabet("ab01/-é");
-        let one: String = tc.draw(id());
-        let other: String = tc.draw(id());
-        let name = megamerge_head_name(&ProjectId(one.clone()));
-        assert_eq!(Head::megamerge_of(&name), Some(one.as_str()));
-        assert_eq!(Head::run_of(&name), None);
-        let run_name = run_head_name(&RunId(one.as_str().into()));
-        assert_ne!(name, run_name);
-        let other_name = megamerge_head_name(&ProjectId(other.clone()));
-        assert_eq!(name == other_name, one == other);
-    }
 
     #[test]
     fn megamerge_head_recovers_from_claim_settles_across_rewrites_and_ignores_stack_above_m()

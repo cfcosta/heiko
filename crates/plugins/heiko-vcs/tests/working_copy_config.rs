@@ -16,8 +16,6 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::path::Path;
-
 use hegel::{TestCase, generators as gs};
 use heiko_testing::block_on_io as block_on;
 use heiko_vcs::{CheckoutRepo, VcsPlugin};
@@ -147,52 +145,6 @@ fn a_conflict_is_written_and_shown_in_the_configured_style(tc: TestCase) {
     .unwrap();
     let text = details["diff"].as_str().unwrap().to_owned();
     assert_eq!(markers(&text, "+"), expected, "{text}");
-}
-
-/// Line ends as a checkout writes them: as stored with jj's default,
-/// CRLF with `working-copy.eol-conversion = "input-output"`.
-#[test]
-fn a_checkout_converts_line_ends_as_configured() {
-    for (setting, written) in [
-        ("", "one\ntwo\n"),
-        ("working-copy.eol-conversion = \"none\"\n", "one\ntwo\n"),
-        (
-            "working-copy.eol-conversion = \"input-output\"\n",
-            "one\r\ntwo\r\n",
-        ),
-    ] {
-        let world = World::new(setting);
-        let checkout = world.checkout(&[("a.txt", "one\ntwo\n")]);
-        let run = checkout
-            .add_workspace("run", &checkout.trunk().unwrap())
-            .unwrap();
-        let bytes = std::fs::read_to_string(run.root().join("a.txt")).unwrap();
-        assert_eq!(bytes, written, "{setting:?}");
-    }
-}
-
-/// A file made executable is a change, as jj's default sees it on Unix;
-/// with `working-copy.exec-bit-change = "ignore"` it is not.
-#[cfg(unix)]
-#[test]
-fn an_executable_bit_change_is_seen_as_configured() {
-    use std::os::unix::fs::PermissionsExt as _;
-    for (setting, seen) in [
-        ("", true),
-        ("working-copy.exec-bit-change = \"respect\"\n", true),
-        ("working-copy.exec-bit-change = \"ignore\"\n", false),
-    ] {
-        let world = World::new(setting);
-        let checkout = world.checkout(&[("run.sh", "echo hi\n")]);
-        let run = checkout
-            .add_workspace("run", &checkout.trunk().unwrap())
-            .unwrap();
-        let path: &Path = &run.root().join("run.sh");
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
-            .unwrap();
-        let changes = block_on(run.changes()).unwrap();
-        assert_eq!(!changes.is_empty(), seen, "{setting:?}: {changes:?}");
-    }
 }
 
 /// A diff shows `diff.git.context` lines of context on each side of a

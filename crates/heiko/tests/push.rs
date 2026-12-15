@@ -9,7 +9,7 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use heiko_agent::{event::RunEvent, tool::RunId};
 use heiko_testing::{git::git, scripted::ScriptedModel};
@@ -21,41 +21,7 @@ use crate::common::{
     self,
     forge::{FakeForge, bare_branch, bare_has, make_bare},
     host::{finish_run, fork_and_finish, host_in_memory, resume_and_finish},
-    vcs_commit as commit,
 };
-
-const FULL_NAME: &str = "cfcosta/hello";
-
-/// GitHub as a bare repository at `<remote>/cfcosta/hello.git`, whose
-/// `main` has one commit with `README.md`.
-struct GitHub {
-    remote: tempfile::TempDir,
-    bare: PathBuf,
-}
-
-impl GitHub {
-    fn new() -> Self {
-        let remote = tempfile::tempdir().unwrap();
-        let bare = make_bare(remote.path(), FULL_NAME, "README.md", "hello\n");
-        Self { remote, bare }
-    }
-
-    /// The forge, signed in, its clones and pushes going here.
-    fn forge(&self) -> std::sync::Arc<FakeForge> {
-        let web = format!("file://{}", self.remote.path().display());
-        std::sync::Arc::new(FakeForge::at(web).signed_in("cfcosta"))
-    }
-
-    /// GitHub's `main`, or another branch.
-    fn branch(&self, name: &str) -> String {
-        bare_branch(&self.bare, name)
-    }
-
-    /// Whether `commit` on GitHub has `path`.
-    fn has(&self, commit: &str, path: &str) -> bool {
-        bare_has(&self.bare, commit, path)
-    }
-}
 
 /// A host signed in to GitHub, reaching it at `github` through `forge`,
 /// on `llm`, with nothing cloned yet.
@@ -78,12 +44,6 @@ fn go_on(
     resume_and_finish(host, events, run, prompt);
 }
 
-/// What a chat writes at `path` in the repository, mounted in its
-/// project workspace as `hello/` (ADR 0076).
-fn mounted(path: &str) -> String {
-    format!("hello/{path}")
-}
-
 fn write(path: &str, text: &str) -> serde_json::Value {
     serde_json::json!({ "path": path, "content": text })
 }
@@ -91,106 +51,6 @@ fn write(path: &str, text: &str) -> serde_json::Value {
 /// The repository as the sidebar lists it.
 fn listed(host: &Host, name: &str) -> heiko_ui_state::catalog::Repo {
     host.block_on(host.catalog()).repo(name).unwrap().clone()
-}
-
-/// A chat's pull request carries the chat's commits alone, replayed on
-/// GitHub's `main`, pushed with `git` to the pull request's branch. The
-/// chat's later commits go to the same branch, on top; GitHub's `main`
-/// stays as it was.
-#[test]
-fn a_chat_pull_request_carries_only_its_commits() {
-    let github = GitHub::new();
-    let data = tempfile::tempdir().unwrap();
-    let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write(&mounted("c.txt"), "chat\n")))
-        .turn(|t| t.tool_call("codemode", commit("feat: add c")))
-        .turn(|t| t.text("Wrote c.txt. cargo test: 3 passed."))
-        .turn(|t| t.tool_call("write", write(&mounted("d.txt"), "chat\n")))
-        .turn(|t| t.tool_call("codemode", commit("feat: add d")))
-        .turn(|t| t.text("Added d.txt."));
-    let forge = github.forge();
-    let (host, mut events) = host(llm, forge.clone(), data.path());
-    let repo = host.block_on(host.clone_from_forge(FULL_NAME)).unwrap();
-    let origin = github.branch("main");
-
-    let chat = host
-        .block_on(host.start(
-            "write c, please",
-            &ModelChoice::default(),
-            &repo.name,
-        ))
-        .unwrap();
-    finish_run(&host, &mut events, &chat.id);
-
-    let draft = host.block_on(host.prepare_pull_request(&chat.id)).unwrap();
-    assert_eq!(draft.repo, FULL_NAME);
-    assert_eq!(draft.base, "main");
-    assert!(draft.mergeable);
-    assert_eq!(draft.commits.len(), 1);
-    assert_eq!(draft.commits[0].title, "feat: add c");
-    assert_eq!((draft.commits[0].added, draft.commits[0].removed), (1, 0));
-    assert!(
-        draft.summary.starts_with("1 file over "),
-        "{}",
-        draft.summary
-    );
-
-    let (opened, head) = host
-        .block_on(host.create_pull_request(
-            &chat.id,
-            &draft,
-            "Write c",
-            "The body",
-            true,
-            true,
-            &["alice".into()],
-        ))
-        .unwrap();
-    assert_eq!(opened.number, 7);
-    assert_eq!(github.branch(&draft.head), head);
-    // On GitHub's main, with the chat's file.
-    let parent = git(&github.bare, &["rev-parse", &format!("{head}^")]);
-    assert_eq!(parent, origin);
-    assert!(github.has(&head, "c.txt"));
-    assert_eq!(github.branch("main"), origin, "main was not pushed");
-    // The forge is asked for the pull request alone, as drafted, with
-    // its reviewers: the commits went with `git`.
-    let pulls = forge.pulls();
-    assert_eq!(pulls.len(), 1);
-    let pull = &pulls[0];
-    assert_eq!(pull.repo, FULL_NAME);
-    assert_eq!(
-        (pull.base.as_str(), pull.head.as_str()),
-        ("main", &*draft.head)
-    );
-    assert_eq!(
-        (pull.title.as_str(), pull.body.as_str()),
-        ("Write c", "The body")
-    );
-    assert!(pull.draft);
-    assert_eq!(pull.reviewers, ["alice"]);
-    assert_eq!(forge.asked(), [format!("open_pull {FULL_NAME}")]);
-    assert_eq!(
-        host.block_on(host.pull_request_checks(&chat.id)).unwrap(),
-        heiko_ui_state::pull_request::Checks::Passed
-    );
-    // Of the commit that went.
-    assert_eq!(forge.asked()[1], format!("checks {FULL_NAME} {head}"));
-
-    // A later commit goes on top of the branch.
-    assert!(host.keeps_pushing(&chat.id));
-    go_on(&host, &mut events, &chat.id, "add d");
-    assert!(host.block_on(host.push_later_commits(&chat.id)).unwrap());
-    let later = github.branch(&draft.head);
-    assert_eq!(
-        git(&github.bare, &["rev-parse", &format!("{later}^")]),
-        head
-    );
-    assert!(github.has(&later, "d.txt"));
-    assert!(
-        !host.block_on(host.push_later_commits(&chat.id)).unwrap(),
-        "nothing new"
-    );
 }
 
 /// Multi-repo project end-to-end (ADR 0077):

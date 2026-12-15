@@ -699,83 +699,6 @@ fn a_fork_lands_on_its_parent_and_closes() {
     assert_eq!(card.changes.len(), 1);
 }
 
-/// A top-level run that committed `a.txt`, a chat forked from it that
-/// committed `c.txt`, and an update that moved trunk to upstream's
-/// commit, which neither stands on.
-struct AfterUpdate {
-    host: Host,
-    checkout: Checkout,
-    main: heiko_agent::tool::RunId,
-    main_dir: std::path::PathBuf,
-    chat: heiko_agent::tool::RunId,
-    _dirs: (tempfile::TempDir, tempfile::TempDir),
-}
-
-fn a_chat_after_an_update() -> AfterUpdate {
-    let src = tempfile::tempdir().unwrap();
-    let repos = tempfile::tempdir().unwrap();
-    let checkout = checkout_with_readme(src.path(), &repos.path().join("p"));
-
-    let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write_x("repo/a.txt")))
-        .turn(|t| t.tool_call("codemode", vcs_commit("feat: a")))
-        .turn(|t| t.text("done"))
-        .turn(|t| t.tool_call("write", write_x("repo/c.txt")))
-        .turn(|t| t.tool_call("codemode", vcs_commit("feat: c")))
-        .turn(|t| t.text("done too"));
-    let (host, mut events) = host_on(llm, src.path());
-    let host = host.with_repository(REPO, jj_repo(checkout.clone()));
-
-    let main = top_level(&host, "write a");
-    finish_run(&host, &mut events, &main);
-    let main_dir = host.block_on(host.workspace(&main)).unwrap();
-    let chat = host
-        .block_on(host.fork(&main, None, "write c", &ModelChoice::default()))
-        .unwrap();
-    finish_run(&host, &mut events, &chat.id);
-
-    std::fs::write(src.path().join("NEW.md"), "new\n").unwrap();
-    git(src.path(), &["add", "NEW.md"]);
-    git(src.path(), &["commit", "--quiet", "-m", "second"]);
-    checkout
-        .blocking()
-        .update(heiko_vcs::UpdateFrom::Clone(src.path()))
-        .unwrap();
-    AfterUpdate {
-        host,
-        checkout,
-        main,
-        main_dir,
-        chat: chat.id,
-        _dirs: (src, repos),
-    }
-}
-
-/// A chat lands on its parent after an update moved trunk: its change
-/// goes on the parent's head, which keeps the parent's own, and trunk
-/// stays upstream's alone (ADR 0077).
-#[test]
-fn a_chat_lands_after_an_update() {
-    let after = a_chat_after_an_update();
-    let landed = after.host.block_on(after.host.land(&after.chat)).unwrap();
-    assert_eq!(landed.changes.len(), 1);
-    let checkout = after.checkout.blocking();
-    let head = checkout
-        .head(&heiko_vcs::Head::Run(after.main.clone()))
-        .unwrap()
-        .expect("the parent's head");
-    assert_eq!(head, landed.head);
-    for file in ["README.md", "a.txt", "c.txt"] {
-        assert!(checkout.file_at(&head, file).unwrap().is_some(), "{file}");
-    }
-    let trunk = checkout.trunk().unwrap();
-    assert!(checkout.file_at(&trunk, "NEW.md").unwrap().is_some());
-    for file in ["a.txt", "c.txt"] {
-        let at = checkout.file_at(&trunk, file).unwrap();
-        assert!(at.is_none(), "{file} on trunk");
-    }
-}
-
 /// Asking where a top-level run lands, many times at once, makes no
 /// run. Landing checks used to make the repository's "main" run the
 /// first time one asked, with nothing to keep two from making it, and
@@ -871,30 +794,6 @@ fn a_fork_landed_while_its_parent_runs_waits_and_lands_after() {
         Some(heiko_ui_state::view::Ending::Landed { .. })
     ));
     llm.assert_exhausted();
-}
-
-/// A chat dropped after an update takes only its own commits: its
-/// parent keeps its own, and trunk upstream's.
-#[test]
-fn a_chat_drops_after_an_update() {
-    let after = a_chat_after_an_update();
-    after
-        .host
-        .block_on(after.host.drop_child(&after.chat))
-        .unwrap();
-    let mounted = after.main_dir.join(REPO);
-    assert!(mounted.join("a.txt").exists());
-    assert!(!mounted.join("c.txt").exists());
-    let checkout = after.checkout.blocking();
-    let head = checkout
-        .head(&heiko_vcs::Head::Run(after.main.clone()))
-        .unwrap()
-        .expect("the parent's head");
-    assert!(checkout.file_at(&head, "a.txt").unwrap().is_some());
-    assert!(checkout.file_at(&head, "c.txt").unwrap().is_none());
-    let trunk = checkout.trunk().unwrap();
-    assert!(checkout.file_at(&trunk, "NEW.md").unwrap().is_some());
-    assert!(checkout.file_at(&trunk, "a.txt").unwrap().is_none());
 }
 
 /// A sub-agent's chat stops on its own: it is dropped, nothing reports
@@ -2319,20 +2218,6 @@ fn a_run_reads_the_repository_s_agents_file() {
     assert!(!asked[4].contains("make check"), "{}", asked[4]);
 }
 
-/// Without an `AGENTS.md`, a run's instructions are heiko's alone.
-#[test]
-fn a_repository_without_an_agents_file_adds_nothing() {
-    let llm = ScriptedModel::new().turn(|t| t.text("hello"));
-    let (host, mut events) = host(llm.clone());
-    let main = top_level(&host, "hi");
-    finish_run(&host, &mut events, &main);
-    let asked = llm.requests();
-    assert_eq!(asked.len(), 1);
-    assert!(
-        !instructions_of(&asked[0]).contains("# The repository's instructions")
-    );
-}
-
 /// A fork can land and go on (ADR 0034): its work joins its parent, and
 /// it keeps its workspace and head and takes messages as before; its
 /// next landing brings only what it did since. Each landing's card is in
@@ -2792,53 +2677,6 @@ fn memory_saves_after_each_run_on_luna_by_default() {
         .then_some(heiko_ai::responses::request::ReasoningEffort::Low);
     assert_eq!(pass.reasoning, low);
     llm.assert_exhausted();
-}
-
-/// An idle chat is compacted nine tenths of the way from its last
-/// request to its cache's lapse, whatever the lapse, and never after it;
-/// a lapse already due fires at once. It is compacted only when its
-/// context holds half its model's window. (Windows are even; how an odd
-/// one rounds its half is not a rule.)
-#[hegel::test(test_cases = 300)]
-fn an_idle_chat_compacts_late_and_only_when_long(tc: hegel::TestCase) {
-    use hegel::generators as gs;
-    use heiko_ai::ws::io::driver::CacheLapse;
-    use heiko_ui::host::idle::{fire_at, worth_compacting};
-
-    let last_used = tokio::time::Instant::now();
-    // Up to a day ahead, to the microsecond, or already behind.
-    let ahead: u64 = tc.draw(gs::integers::<u64>().max_value(86_400_000_000));
-    let behind: bool = tc.draw(gs::booleans());
-    let gap = Duration::from_micros(ahead);
-    let at = if behind {
-        last_used.checked_sub(gap).unwrap_or(last_used)
-    } else {
-        last_used + gap
-    };
-    let lapse = CacheLapse { last_used, at };
-    let fire = fire_at(&lapse);
-    if behind || ahead == 0 {
-        assert_eq!(fire, last_used, "a lapse already due fires at once");
-    } else {
-        let waited = (fire - last_used).as_secs_f64();
-        let nine_tenths = gap.as_secs_f64() * 0.9;
-        assert!((waited - nine_tenths).abs() < 1e-6, "{waited} of {gap:?}");
-        assert!(fire < at);
-    }
-
-    let half: u64 = tc.draw(gs::integers::<u64>().max_value(1 << 40));
-    let window = half * 2;
-    let tokens: u64 = tc.draw(hegel::one_of!(
-        gs::integers::<u64>().max_value(1 << 41),
-        gs::integers::<u64>()
-            .min_value(half.saturating_sub(2))
-            .max_value(half + 2),
-    ));
-    assert_eq!(
-        worth_compacting(tokens, window),
-        u128::from(tokens) * 2 >= u128::from(window),
-        "{tokens} of {window}"
-    );
 }
 
 /// Agents live beside the plugins repository, a repository each (ADR

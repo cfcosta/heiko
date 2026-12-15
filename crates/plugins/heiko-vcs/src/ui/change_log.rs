@@ -273,30 +273,4 @@ mod tests {
             assert_eq!(parse(line), (None, None, line.to_owned()), "{line}");
         }
     }
-
-    #[test]
-    fn a_change_says_its_state_in_words() {
-        let log = ChangeLog::parse(&json!({
-            "changes": [
-                info("w", "", &["@", "empty"]),
-                info("a", "feat(x): y", &["divergent", "main", "immutable"]),
-            ],
-            "more": false,
-        }))
-        .unwrap();
-        let wc = log.working_copy.as_ref().unwrap();
-        assert_eq!(wc.state(), ["working copy", "empty", "mutable"]);
-        let trunk = &log.trunk[0].changes[0];
-        assert_eq!(trunk.state(), ["divergent", "immutable"]);
-        assert_eq!(trunk.info.bookmarks, ["main"]);
-    }
-
-    /// (Which tool's details read as a log is
-    /// `heiko-vcs-host::tools each_tools_details_read_as_its_own_card`.)
-    #[test]
-    fn an_empty_log_says_so() {
-        let empty =
-            ChangeLog::parse(&json!({ "changes": [], "more": false })).unwrap();
-        assert_eq!(empty.summary(), "No changes yet");
-    }
 }

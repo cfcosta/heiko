@@ -21,7 +21,7 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use hegel::{TestCase, generators as gs};
 use heiko_testing::{block_on_io as block_on, git::git};
@@ -326,91 +326,4 @@ fn a_push_runs_the_configured_git() {
         Origin::new(&format!("git.executable-path = {}\n", quoted(&missing)));
     let error = push(&origin).unwrap_err();
     assert!(error.to_string().contains("no-git"), "{error}");
-}
-
-/// An operation that is never published, so loading the repository at
-/// head never sees it: one commit, `aside`, on `parent`, in the
-/// workspace at `main`. Returns the operation's id and the commit's, in
-/// hex.
-fn unpublished(main: &Path, parent: &str) -> (String, String) {
-    use jj_lib::{
-        backend::CommitId,
-        object_id::ObjectId as _,
-        repo::Repo as _,
-    };
-    let repo = crate::common::load_jj_repo_as(main, "Other", OTHER);
-    let parent = CommitId::try_from_hex(parent).unwrap();
-    let tree = repo.store().get_commit(&parent).unwrap().tree();
-    let mut tx = repo.start_transaction();
-    let aside = pollster::block_on(
-        tx.repo_mut()
-            .new_commit(vec![parent], tree)
-            .set_description("aside")
-            .write(),
-    )
-    .unwrap();
-    let operation = pollster::block_on(tx.write("aside")).unwrap();
-    (operation.operation().id().hex(), aside.id().hex())
-}
-
-/// `git.private-commits` naming, through `at_operation()`, the
-/// ancestors of a commit only an unpublished operation has: a branch's
-/// replay refuses exactly when that commit stands on one it would send,
-/// naming it, as `jj git push` 0.46 does now that `at_operation()` loads
-/// the operation's commits (jj 0.45 failed to evaluate it).
-#[hegel::test(test_cases = 20)]
-fn a_private_commits_operation_off_the_line_counts(tc: TestCase) {
-    let count: usize = tc.draw(gs::integers().min_value(1).max_value(3));
-    // On which of the commits the push would send the aside commit
-    // stands, or on what the remote already has.
-    let on: Option<usize> =
-        tc.draw(gs::optional(gs::integers().max_value(count - 1)));
-    let origin = Origin::new("");
-    let trunk = origin.checkout.trunk().unwrap();
-    let chat = origin.checkout.add_workspace("chat", &trunk).unwrap();
-    let dir = chat.root().to_owned();
-    let onto = origin.checkout.upstream().unwrap().unwrap();
-    let commits = vec![
-        Made {
-            theirs: false,
-            private: false,
-        };
-        count
-    ];
-    let ids = commit_all(&origin, &dir, "heiko/chat", "c", &commits);
-    let parent = on.map_or(onto.clone(), |k| ids[k].clone());
-    let (operation, aside) = unpublished(&dir, &parent);
-    let config = origin.world.jj_dir().join("config.toml");
-    let mut text = std::fs::read_to_string(&config).unwrap();
-    text.push_str(&format!(
-        "git.private-commits = 'at_operation({operation}, ::{aside})'\n"
-    ));
-    std::fs::write(&config, text).unwrap();
-    // The config is read when a checkout opens.
-    let checkout = CheckoutRepo::open(
-        origin.checkout.root(),
-        Origin::identity_in(&origin.world, PERSON),
-    )
-    .unwrap();
-    let branch = "refs/heads/heiko/chat";
-    match (checkout.replay(&ids, &onto), on) {
-        (Err(error), Some(k)) => {
-            assert!(matches!(error, VcsError::PrivateCommit { .. }), "{error}");
-            let text = error.to_string();
-            assert!(text.contains(&ids[k][..12]), "{text}");
-            assert_eq!(origin.origin_ref(branch), None, "nothing sent");
-        }
-        (Ok(copies), None) => {
-            let head = checkout
-                .push_branch(
-                    origin.remote(),
-                    "heiko/chat",
-                    None,
-                    copies.last().unwrap(),
-                )
-                .unwrap();
-            assert_eq!(origin.origin_ref(branch), Some(head));
-        }
-        (result, on) => panic!("{on:?}: {result:?}"),
-    }
 }

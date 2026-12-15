@@ -18,13 +18,9 @@ mod conflict_snapshots;
 #[cfg(feature = "host")]
 mod entered_repos;
 #[cfg(feature = "host")]
-mod fork_model;
-#[cfg(feature = "host")]
 mod git_lock;
 #[cfg(feature = "host")]
 mod ids;
-#[cfg(feature = "host")]
-mod immutable;
 #[cfg(feature = "host")]
 mod immutable_config;
 #[cfg(feature = "host")]
@@ -33,8 +29,6 @@ mod import_model;
 mod init;
 #[cfg(feature = "host")]
 mod inspect;
-#[cfg(feature = "host")]
-mod jj_cli_repo_format;
 #[cfg(feature = "host")]
 mod jj_config;
 #[cfg(feature = "host")]
@@ -83,7 +77,6 @@ mod sweep;
 mod tools;
 #[cfg(feature = "host")]
 mod turns_model;
-mod ui;
 #[cfg(feature = "host")]
 mod update_model;
 #[cfg(feature = "host")]

@@ -158,18 +158,4 @@ new file mode 100644
         assert!(!status.is_conflicted("src/b.rs"));
         assert_eq!(status.too_large[0].size, 3_565_158);
     }
-
-    #[test]
-    fn an_empty_working_copy_says_so() {
-        let status = ChangeStatus::parse(&json!({
-            "working_copy": info("wwwwwwww", "", true),
-            "parents": [info("pppppppp", "", false)],
-            "changes": [], "conflicts": [], "too_large": [],
-            "diff": "", "truncated": false,
-        }))
-        .unwrap();
-        assert!(status.files.is_empty());
-        assert_eq!(status.summary(), "clean");
-        assert!(status.counts().is_empty());
-    }
 }

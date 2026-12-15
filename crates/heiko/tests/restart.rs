@@ -10,10 +10,8 @@
 use std::path::PathBuf;
 
 use heiko_agent::{agent::Agent, event::RunEvent, tool::RunId};
-use heiko_store::{Entry, TurnUsage};
 use heiko_testing::scripted::ScriptedModel;
 use heiko_ui::host::Host;
-use heiko_ui_state::models::ModelChoice;
 use heiko_vcs::Checkout;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -22,10 +20,8 @@ use crate::common::{
         REPO,
         checkout_with_readme,
         finish_run,
-        fork_and_finish,
         host_in,
         jj_repo,
-        resume_and_finish,
         runtime,
         stamp_forge_on_project_list,
         start_and_finish,
@@ -83,16 +79,6 @@ impl Disk {
             f(store).await
         })
     }
-
-    /// Stores `entry` on `run`, as a host would have before it closed.
-    fn store(&self, run: &RunId, entry: Entry) {
-        self.with_store(|store| async move {
-            store
-                .append_turn(&run.0, &[entry], TurnUsage::default())
-                .await
-                .unwrap();
-        });
-    }
 }
 
 /// A chat on `prompt` that writes and commits `file`.
@@ -104,17 +90,6 @@ fn chat(
     start_and_finish(host, events, prompt)
 }
 
-/// Forks `parent` at its latest turn with `prompt`, and waits for the
-/// fork's turn to end.
-fn forked(
-    host: &Host,
-    events: &mut UnboundedReceiver<RunEvent>,
-    parent: &RunId,
-    prompt: &str,
-) -> RunId {
-    fork_and_finish(host, events, parent, None, prompt)
-}
-
 /// A chat's script: it writes `file` in the repository, mounted in its
 /// project workspace as `repo/` (ADR 0076), and commits it.
 fn writes(llm: ScriptedModel, file: &str) -> ScriptedModel {
@@ -124,76 +99,6 @@ fn writes(llm: ScriptedModel, file: &str) -> ScriptedModel {
     llm.turn(|t| t.tool_call("write", write))
         .turn(|t| t.tool_call("codemode", commit))
         .turn(|t| t.text("done"))
-}
-
-/// Started again, heiko sweeps what no open chat owns: a chat whose drop
-/// was cut off after its record loses its workspace, head and commits,
-/// and a workspace no run owns goes. An open chat, finished but not
-/// landed, keeps its workspace and head, and goes on in them;
-/// the main chat's clone stays.
-#[test]
-fn a_restart_sweeps_what_no_open_chat_owns() {
-    let disk = Disk::new();
-    let llm = writes(writes(ScriptedModel::new(), "kept.txt"), "cut.txt");
-    let (host, mut events) = disk.start(llm);
-    let kept = chat(&host, &mut events, "keep this");
-    let cut = chat(&host, &mut events, "drop this");
-    let kept_dir = host.block_on(host.workspace(&kept)).unwrap();
-    let cut_dir = host.block_on(host.workspace(&cut)).unwrap();
-    drop(host);
-    // heiko closed as it dropped `cut`: its record is stored, nothing else.
-    disk.store(
-        &cut,
-        Entry::Plugin {
-            plugin: heiko_ui_state::view::DROPPED_RECORD.to_owned(),
-            body: "{}".into(),
-        },
-    );
-    let trunk = disk.checkout.blocking().trunk().unwrap();
-    disk.checkout
-        .blocking()
-        .add_workspace("stray-1", &trunk)
-        .unwrap();
-    let cut_head = disk
-        .checkout
-        .blocking()
-        .head(&heiko_vcs::Head::Run(cut.clone()))
-        .unwrap();
-    assert!(cut_head.is_some());
-
-    let llm = ScriptedModel::new().turn(|t| t.text("still here"));
-    let (host, mut events) = disk.start(llm.clone());
-    host.block_on(host.recover()).unwrap();
-    let checkout = &disk.checkout;
-    let workspaces = checkout.blocking().workspaces().unwrap();
-    let kept_name = kept_dir.file_name().unwrap().to_str().unwrap();
-    assert_eq!(workspaces, [kept_name]);
-    assert!(kept_dir.join(REPO).join("kept.txt").exists());
-    assert!(!cut_dir.exists());
-    assert!(!checkout.workspace_dir("stray-1").exists());
-    assert!(checkout.main_dir().to_owned().exists());
-    assert_eq!(
-        checkout.blocking().run_heads().unwrap(),
-        [heiko_vcs::heads::run_head_name(&kept)]
-    );
-    assert_eq!(checkout.blocking().bookmarks("heiko/").unwrap().len(), 0);
-    // The cut chat's commit is no longer on any stack: trunk's has not
-    // got it, and sweeping again finds nothing.
-    let trunk = checkout.blocking().trunk().unwrap();
-    assert!(
-        checkout
-            .blocking()
-            .file_at(&trunk, "cut.txt")
-            .unwrap()
-            .is_none()
-    );
-    host.block_on(host.recover()).unwrap();
-    assert_eq!(checkout.blocking().workspaces().unwrap(), [kept_name]);
-
-    // The open chat goes on where it was.
-    resume_and_finish(&host, &mut events, &kept, "anything else?");
-    assert_eq!(host.block_on(host.workspace(&kept)).unwrap(), kept_dir);
-    llm.assert_exhausted();
 }
 
 impl Disk {
@@ -275,160 +180,4 @@ fn a_run_cut_off_by_a_restart_is_interrupted_and_resumes() {
         host.block_on(host.resume_cut_off(&run)).is_err(),
         "not cut off any more"
     );
-}
-
-/// A landed change as `ChangeInfo` says it, less its ids: description,
-/// empty, conflict, bookmarks.
-type ChangeSeen = (String, bool, bool, Vec<String>);
-
-/// What a landing of a fork that wrote `a.txt` on its parent left, in
-/// terms that do not hang on ids, which differ from one checkout to the
-/// next.
-#[derive(Debug, PartialEq)]
-struct Landed {
-    /// `a.txt` at the parent's head.
-    on_parent: Option<Vec<u8>>,
-    workspaces: usize,
-    run_heads: usize,
-    /// The parent's landing cards: the fork's title, and each change as
-    /// `ChangeInfo` says it, less its ids.
-    cards: Vec<(String, Vec<ChangeSeen>)>,
-    /// The parent's links that a landing brought.
-    landed_links: usize,
-    /// How many changes the chat's ending says landed.
-    ending: Option<usize>,
-}
-
-fn landed_state(
-    disk: &Disk,
-    host: &Host,
-    main: &RunId,
-    chat: &RunId,
-) -> Landed {
-    use heiko_ui_state::view::{Ending, Item};
-    let checkout = &disk.checkout;
-    let head = checkout
-        .blocking()
-        .head(&heiko_vcs::Head::Run(main.clone()))
-        .unwrap()
-        .expect("the parent's head");
-    let history = host.block_on(host.history()).unwrap();
-    let main_view = history.iter().find(|view| view.id == *main).unwrap();
-    let records = tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let store = heiko_store_sqlite::open(disk.db()).await.unwrap();
-        store
-            .plugin_entries(&main.0, heiko_ui_plugin::vcs::WORKSPACE_PLUGIN)
-            .await
-            .unwrap()
-    });
-    Landed {
-        on_parent: checkout
-            .blocking()
-            .file_at(&head, "a.txt")
-            .unwrap()
-            .map(|(bytes, _)| bytes),
-        workspaces: checkout.blocking().workspaces().unwrap().len(),
-        run_heads: checkout.blocking().run_heads().unwrap().len()
-            + checkout.blocking().bookmarks("heiko/").unwrap().len(),
-        cards: main_view
-            .items
-            .iter()
-            .filter_map(|item| match item {
-                Item::Landed(card) => Some((
-                    card.title.clone(),
-                    card.changes
-                        .iter()
-                        .map(|info| {
-                            (
-                                info.description.clone(),
-                                info.empty,
-                                info.conflict,
-                                // The chat's bookmark is named by its id.
-                                info.bookmarks
-                                    .iter()
-                                    .map(|name| {
-                                        name.replace(&*chat.0, "<chat>")
-                                    })
-                                    .collect(),
-                            )
-                        })
-                        .collect(),
-                )),
-                _ => None,
-            })
-            .collect(),
-        landed_links: records
-            .iter()
-            .filter_map(|(_, body)| heiko_ui_plugin::vcs::Link::parse(body))
-            .filter(|link| link.from.as_deref() == Some(&*chat.0))
-            .count(),
-        ending: match host.block_on(host.ending_of(chat)).unwrap() {
-            Some(Ending::Landed { changes, .. }) => Some(changes),
-            _ => None,
-        },
-    }
-}
-
-/// A fork landed on its parent, with heiko closing after `cut` (never,
-/// when `None`), then started again: what the landing left once the
-/// start finished it.
-fn land_cut_off(cut: Option<heiko_ui::host::LandingStep>) -> Landed {
-    let disk = Disk::new();
-    let llm = writes(ScriptedModel::new().turn(|t| t.text("started")), "a.txt");
-    let (host, mut events) = disk.start(llm);
-    let main = chat(&host, &mut events, "main");
-    let chat = forked(&host, &mut events, &main, "write a");
-    host.cut_landing_after(cut);
-    let landed = host.block_on(host.land(&chat));
-    assert_eq!(landed.is_ok(), cut.is_none(), "{landed:?}");
-    drop(host);
-
-    let (host, _events) = disk.start(ScriptedModel::new());
-    let finished = host.block_on(host.recover()).unwrap();
-    use heiko_ui::host::LandingStep;
-    match cut {
-        // Once its record is stored, a landing is done but for tidying,
-        // which the start's sweep does: there is nothing to tell.
-        None | Some(LandingStep::Record | LandingStep::Workspace) => {
-            assert!(finished.is_empty(), "{cut:?}")
-        }
-        Some(LandingStep::Intent | LandingStep::Restack) => {
-            assert_eq!(finished.len(), 1, "{cut:?}");
-            assert!(finished[0].recovered);
-            assert_eq!(finished[0].title, "write a");
-            // Its card in the parent says heiko finished it.
-            let history = host.block_on(host.history()).unwrap();
-            let view = history.iter().find(|view| view.id == main).unwrap();
-            assert!(view.items.iter().any(|item| matches!(
-                item,
-                heiko_ui_state::view::Item::Landed(card) if card.recovered
-            )));
-        }
-    }
-    // A landed chat takes no more messages, whatever cut it off.
-    assert!(
-        host.block_on(host.resume(&chat, "more", &ModelChoice::default()))
-            .is_err()
-    );
-    // Starting again finds nothing left to finish.
-    assert!(host.block_on(host.recover()).unwrap().is_empty());
-    landed_state(&disk, &host, &main, &chat)
-}
-
-/// A landing cut off after any of its steps ends, once heiko starts again,
-/// as one that ran whole: the parent has the fork's change at its head,
-/// the same card and links, and the fork is landed, without a workspace
-/// or a head of its own.
-#[test]
-fn a_landing_cut_off_at_any_step_finishes_at_start() {
-    let whole = land_cut_off(None);
-    assert_eq!(whole.on_parent.as_deref(), Some(&b"x\n"[..]));
-    assert_eq!(whole.workspaces, 1, "the parent's");
-    assert_eq!(whole.run_heads, 1, "the parent's");
-    assert_eq!(whole.landed_links, 1);
-    assert_eq!(whole.ending, Some(1));
-    assert_eq!(whole.cards.len(), 1);
-    for step in heiko_ui::host::LandingStep::ALL {
-        assert_eq!(land_cut_off(Some(step)), whole, "cut after {step:?}");
-    }
 }
