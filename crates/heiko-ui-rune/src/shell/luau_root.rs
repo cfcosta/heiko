@@ -102,10 +102,10 @@ fn frame_has_key(node: &heiko_ui_client::plan::Node, key: &str) -> bool {
 }
 
 fn canonical_digest(value: impl serde::Serialize) -> String {
-    let bytes = serde_json::to_vec(&value).expect("client snapshot json");
-    heiko_crdt::canonical::hex_encode(&heiko_crdt::canonical::blake3_hash(
-        &bytes,
-    ))
+    heiko_crdt::canonical::hex_encode(
+        &heiko_crdt::canonical::hash_serde(&value)
+            .expect("client snapshot digest"),
+    )
 }
 
 fn display_capped(text: &str, limit: usize) -> String {
@@ -363,7 +363,7 @@ pub(super) fn prepare_release_from_collection(
     let (root, frame) =
         heiko_ui_client_luau::bundle::stage_root_from_collection(
             collection,
-            &input.props(),
+            &input.window_props(),
             &input.mounts(native.as_ref(), &mut mounts),
         )
         .map_err(|error| error.safe_summary())?;
@@ -460,16 +460,6 @@ impl NativeMounts {
     }
 }
 
-fn insert_prop<T: serde::Serialize>(
-    props: &mut serde_json::Value,
-    key: &'static str,
-    value: Option<&T>,
-) {
-    if let Some(value) = value {
-        props[key] = serde_json::to_value(value).expect(key);
-    }
-}
-
 #[derive(PartialEq)]
 struct Input {
     navigation: NavigationSnapshot,
@@ -560,17 +550,140 @@ macro_rules! mount_if {
     };
 }
 
-macro_rules! insert_props {
-    ($props:expr, $self:expr;
+macro_rules! impl_typed_window_props {
+    (
         view: [$($vf:ident),* $(,)?],
         direct: [$($df:ident),* $(,)?],
         field: [$($mf:ident => $sub:ident),* $(,)?],
     ) => {
-        $(insert_prop($props, stringify!($vf), $self.$vf.as_ref().map(|v| &v.view));)*
-        $(insert_prop($props, stringify!($df), $self.$df.as_ref());)*
-        $(insert_prop($props, stringify!($mf), $self.$mf.as_ref().map(|v| &v.$sub));)*
+        impl serde::Serialize for TypedWindowProps<'_> {
+            fn serialize<S: serde::Serializer>(
+                &self,
+                serializer: S,
+            ) -> Result<S::Ok, S::Error> {
+                use serde::ser::SerializeMap;
+
+                #[derive(serde::Serialize)]
+                struct ViewportProp {
+                    width: f32,
+                    height: f32,
+                }
+
+                #[derive(serde::Serialize)]
+                struct NativeDiffProp {
+                    slot: &'static str,
+                }
+
+                let (width, height) = self.input.viewport;
+                let mut map = serializer.serialize_map(None)?;
+                map.serialize_entry("navigation", &self.input.navigation)?;
+                map.serialize_entry("project_pages", &[(); 0])?;
+                map.serialize_entry(
+                    "project_picker",
+                    &self.input.project_picker,
+                )?;
+                map.serialize_entry("slots", &[(); 0])?;
+                map.serialize_entry(
+                    "viewport",
+                    &ViewportProp { width, height },
+                )?;
+                let state_map = self
+                    .ui_state_override
+                    .as_ref()
+                    .unwrap_or(&self.input.ui_state);
+                map.serialize_entry("state", state_map)?;
+
+                if let Some(search) = self.search_override.as_ref().or_else(
+                    || self.input.search.as_ref().map(|v| &v.view),
+                ) {
+                    map.serialize_entry("search", search)?;
+                }
+                $(
+                    if let Some(entry) = &self.input.$vf {
+                        map.serialize_entry(stringify!($vf), &entry.view)?;
+                    }
+                )*
+                $(
+                    if let Some(entry) = &self.input.$df {
+                        map.serialize_entry(stringify!($df), entry)?;
+                    }
+                )*
+                $(
+                    if let Some(entry) = &self.input.$mf {
+                        map.serialize_entry(stringify!($mf), &entry.$sub)?;
+                    }
+                )*
+                if self.input.native_diff.is_some() {
+                    map.serialize_entry(
+                        "native_diff",
+                        &NativeDiffProp {
+                            slot: native_diff::SLOT,
+                        },
+                    )?;
+                }
+                if let Some(fields) = &self.input.fields {
+                    let names: Vec<_> = fields.names().collect();
+                    map.serialize_entry("text_fields", &names)?;
+                }
+                map.end()
+            }
+        }
+
+        impl heiko_ui_client_luau::root::WindowView for TypedWindowProps<'_> {
+            fn typed_prop(&self, name: &str) -> Option<&dyn std::any::Any> {
+                match name {
+                    "project_picker" => Some(&self.input.project_picker),
+                    "search" => self
+                        .search_override
+                        .as_ref()
+                        .or_else(|| self.input.search.as_ref().map(|v| &v.view))
+                        .map(|v| v as &dyn std::any::Any),
+                    $(
+                        stringify!($vf) => self
+                            .input
+                            .$vf
+                            .as_ref()
+                            .map(|v| &v.view as &dyn std::any::Any),
+                    )*
+                    $(
+                        stringify!($df) => self
+                            .input
+                            .$df
+                            .as_ref()
+                            .map(|v| v as &dyn std::any::Any),
+                    )*
+                    $(
+                        stringify!($mf) => self
+                            .input
+                            .$mf
+                            .as_ref()
+                            .map(|v| &v.$sub as &dyn std::any::Any),
+                    )*
+                    _ => None,
+                }
+            }
+        }
     };
 }
+
+struct TypedWindowProps<'a> {
+    input: &'a Input,
+    search_override: Option<heiko_ui_client::search::View>,
+    ui_state_override: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
+impl_typed_window_props!(
+    view: [
+        direnv_contributions, direnv_settings, mcp_editor, mcp_actions,
+        agents_overview, agents_notices, agent_panel, agent_wakes,
+        agent_settings, plugin_details, mcp_contributions,
+    ],
+    direct: [
+        issues_graph, run_header, workspace_repositories, workspace_terminal,
+        mcp_summary, agent_form,
+    ],
+    field: [],
+);
 
 impl Input {
     fn capture(
@@ -1001,39 +1114,18 @@ impl Input {
         mounts
     }
 
+    fn window_props(&self) -> TypedWindowProps<'_> {
+        TypedWindowProps {
+            input: self,
+            search_override: None,
+            ui_state_override: None,
+        }
+    }
+
+    #[cfg(test)]
     fn props(&self) -> serde_json::Value {
-        let (width, height) = self.viewport;
-        let mut props = serde_json::json!({
-            "navigation": self.navigation,
-            "project_pages": [],
-            "project_picker": self.project_picker,
-            "slots": [],
-            "viewport": { "width": width, "height": height },
-            "state": self.ui_state,
-        });
-        insert_props!(&mut props, self;
-            view: [
-                direnv_contributions, direnv_settings, mcp_editor, mcp_actions,
-                agents_overview, agents_notices, agent_panel, agent_wakes,
-                agent_settings, plugin_details, mcp_contributions,
-                search,
-            ],
-            direct: [
-                issues_graph, run_header,
-                workspace_repositories, workspace_terminal, mcp_summary,
-                agent_form,
-            ],
-            field: [],
-        );
-        if self.native_diff.is_some() {
-            props["native_diff"] =
-                serde_json::json!({ "slot": native_diff::SLOT });
-        }
-        if let Some(fields) = &self.fields {
-            props["text_fields"] =
-                serde_json::json!(fields.names().collect::<Vec<_>>());
-        }
-        props
+        serde_json::to_value(self.window_props())
+            .expect("typed window props serialize")
     }
 }
 
@@ -1490,7 +1582,7 @@ impl Live {
             .native_diff
             .as_ref()
             .and_then(|view| native_diff::Mounted::select(view, previous));
-        let mut props = input.props();
+        let mut props = input.window_props();
         let previous_search =
             self.input.as_ref().and_then(|input| input.search.as_ref());
         if input.search.as_ref().zip(previous_search).is_none_or(
@@ -1498,19 +1590,28 @@ impl Live {
         ) {
             self.search_selected = None;
         }
-        if let Some(selected) = &self.search_selected {
-            props["search"]["selected"] =
-                serde_json::Value::String(selected.clone());
+        if let Some(selected) = &self.search_selected
+            && let Some(search) = &input.search
+        {
+            let mut view = search.view.clone();
+            view.selected = Some(selected.clone());
+            props.search_override = Some(view);
         }
         if input.ui_state.contains_key("phone_navigation") {
             let drawer_open = self.overlays.contains(PHONE_DRAWER);
-            if let Some(phone) = props["state"].get_mut("phone_navigation") {
+            let ui_state = props
+                .ui_state_override
+                .get_or_insert_with(|| input.ui_state.clone());
+            if let Some(phone) = ui_state.get_mut("phone_navigation") {
                 phone["drawer_open"] = serde_json::Value::Bool(drawer_open);
             }
         }
         if let Some((proj, run_id)) = &self.history_selected {
+            let ui_state = props
+                .ui_state_override
+                .get_or_insert_with(|| input.ui_state.clone());
             ui_state::nav::apply_history_selection(
-                &mut props["state"],
+                ui_state,
                 proj.as_deref(),
                 run_id,
             );

@@ -513,15 +513,18 @@ pub(crate) fn list<T: serde::de::DeserializeOwned>(
     match value {
         Value::Nil => Ok(Vec::new()),
         Value::Table(table) if table.is_empty() => Ok(Vec::new()),
-        value => {
-            let data = output(lua, value)?;
-            if data.as_array().is_none_or(|values| values.len() > max) {
+        Value::Table(table) => {
+            let values: Vec<T> = decode_output(lua, Value::Table(table))?;
+            if values.len() > max {
                 return Err(Error::runtime(format!(
                     "expected an array with at most {max} entries"
                 )));
             }
-            serde_json::from_value(data).map_err(Error::external)
+            Ok(values)
         }
+        _ => Err(Error::runtime(format!(
+            "expected an array with at most {max} entries"
+        ))),
     }
 }
 
@@ -614,6 +617,13 @@ impl Budget {
 }
 
 pub(crate) fn output(lua: &Lua, value: Value) -> mlua::Result<Data> {
+    decode_output(lua, value)
+}
+
+pub(crate) fn decode_output<T: serde::de::DeserializeOwned>(
+    lua: &Lua,
+    value: Value,
+) -> mlua::Result<T> {
     Budget::default().lua_value(&value, 1)?;
     lua.from_value(value)
 }

@@ -91,9 +91,9 @@ pub fn stage_root_with_children(
     stage_root_from_collection(collection, view, children)
 }
 
-pub fn stage_root_from_collection(
+pub fn stage_root_from_collection<V: root::WindowView>(
     collection: Collection,
-    view: &Value,
+    view: &V,
     children: &BTreeMap<String, MountId>,
 ) -> Result<(root::Root, root::Frame), Failure> {
     let root = root::Root::from_collection(collection, None)?;

@@ -31,10 +31,31 @@ use crate::{
     Cancellation,
     Failure,
     Program,
-    component::{output, snapshot},
+    component::{decode_output, output, snapshot},
     composer::{Lower, replace_table_field},
     contributions::Collection,
 };
+
+/// Typed window props passed from Rust to the Luau root renderer without
+/// round-tripping through a `serde_json::Value` DOM.
+pub trait WindowView: serde::Serialize {
+    /// Returns a reference to the typed view struct for prop `name`, if
+    /// present (e.g. `"issues_board"` -> `&issues_board::View`).
+    fn typed_prop(&self, _name: &str) -> Option<&dyn std::any::Any> {
+        None
+    }
+
+    /// Fallback JSON lookup used only by `serde_json::Value` test fixtures.
+    fn json_prop(&self, _name: &str) -> Option<&Data> {
+        None
+    }
+}
+
+impl WindowView for Data {
+    fn json_prop(&self, name: &str) -> Option<&Data> {
+        self.get(name).filter(|value| !value.is_null())
+    }
+}
 
 /// A declarative shortcut names a current control. Native code resolves the
 /// chord and the live handle before it can dispatch.
@@ -225,22 +246,22 @@ impl Root {
         )
     }
 
-    pub fn render(&self, view: &Data) -> Result<Frame, Failure> {
+    pub fn render<V: WindowView>(&self, view: &V) -> Result<Frame, Failure> {
         self.render_with_children(view, &BTreeMap::new())
     }
 
     /// Positions already authenticated instances, retaining native ownership.
-    pub fn render_with_children(
+    pub fn render_with_children<V: WindowView>(
         &self,
-        view: &Data,
+        view: &V,
         children: &BTreeMap<String, MountId>,
     ) -> Result<Frame, Failure> {
         self.render_window(view, children, &BTreeMap::new(), None)
     }
 
-    pub fn render_window(
+    pub fn render_window<V: WindowView>(
         &self,
-        view: &Data,
+        view: &V,
         children: &BTreeMap<String, MountId>,
         viewports: &BTreeMap<NodeKey, VirtualViewport>,
         secret: Option<&secret_entry::Offer>,
@@ -581,9 +602,7 @@ fn parse_overlay(lua: &Lua, table: &Table) -> mlua::Result<OverlaySpec> {
             fields.raw_set(key, value)?;
         }
     }
-    let spec: OverlaySpec =
-        serde_json::from_value(output(lua, Value::Table(fields))?)
-            .map_err(Error::external)?;
+    let spec: OverlaySpec = decode_output(lua, Value::Table(fields))?;
     for value in [&spec.id.0, &spec.anchor.0, &spec.label]
         .into_iter()
         .chain(spec.alternate_anchor.as_ref().map(|key| &key.0))
@@ -717,9 +736,9 @@ fn lower_graph(
     Ok(Value::Table(copy))
 }
 
-fn snapshot_window_props(
+fn snapshot_window_props<V: WindowView>(
     lua: &Lua,
-    view: &Data,
+    view: &V,
     viewports: &BTreeMap<NodeKey, VirtualViewport>,
     secret: Option<&secret_entry::Offer>,
 ) -> mlua::Result<Value> {
@@ -733,52 +752,27 @@ fn snapshot_window_props(
         Ok(())
     }
 
-    let Data::Object(map) = view else {
-        return snapshot(lua, view);
-    };
-
-    struct WindowProps<'a> {
-        view: &'a serde_json::Map<String, Data>,
-        virtual_lists: &'a BTreeMap<NodeKey, VirtualViewport>,
-        secret_entry: Option<&'a secret_entry::View>,
-    }
-
-    impl serde::Serialize for WindowProps<'_> {
-        fn serialize<S: serde::Serializer>(
-            &self,
-            serializer: S,
-        ) -> Result<S::Ok, S::Error> {
-            use serde::ser::SerializeMap;
-            let mut map = serializer.serialize_map(None)?;
-            for (key, value) in self.view {
-                if key != "virtual_lists" && key != "secret_entry" {
-                    map.serialize_entry(key, value)?;
-                }
-            }
-            map.serialize_entry("virtual_lists", self.virtual_lists)?;
-            if let Some(secret_entry) = self.secret_entry {
-                map.serialize_entry("secret_entry", secret_entry)?;
-            }
-            map.end()
+    let value = lua.to_value(view)?;
+    if let Value::Table(ref table) = value {
+        table.raw_set("virtual_lists", lua.to_value(viewports)?)?;
+        if let Some(secret) = secret {
+            table.raw_set("secret_entry", lua.to_value(&secret.view)?)?;
+        } else {
+            table.raw_set("secret_entry", Value::Nil)?;
         }
     }
-
-    let props = WindowProps {
-        view: map,
-        virtual_lists: viewports,
-        secret_entry: secret.map(|offer| &offer.view),
-    };
-    let value = lua.to_value(&props)?;
     freeze(&value)?;
     Ok(value)
 }
 
-fn parse_view_prop<T: serde::de::DeserializeOwned>(
-    view: &Data,
+fn parse_view_prop<T: serde::de::DeserializeOwned + Clone + 'static>(
+    view: &impl WindowView,
     key: &str,
 ) -> mlua::Result<Option<T>> {
-    view.get(key)
-        .filter(|value| !value.is_null())
+    if let Some(typed) = view.typed_prop(key) {
+        return Ok(typed.downcast_ref::<T>().cloned());
+    }
+    view.json_prop(key)
         .map(T::deserialize)
         .transpose()
         .map_err(Error::external)
@@ -817,8 +811,7 @@ where
     nav.raw_set(
         nav_name,
         lua.create_function(move |lua, value: Value| {
-            let action: A = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
+            let action: A = decode_output(lua, value)?;
             let (key, effect) = bind(&parsed, action)
                 .ok_or_else(|| Error::runtime(unavailable))?;
             nav_effect(lua, &current, key, effect)
@@ -830,8 +823,11 @@ fn bind_slice<S: heiko_ui_client::slice::ClientSlice>(
     lua: &Lua,
     nav: &Table,
     frame: &Arc<()>,
-    view: &Data,
-) -> mlua::Result<()> {
+    view: &impl WindowView,
+) -> mlua::Result<()>
+where
+    S::View: Clone,
+{
     bind_view_action::<S::View, S::Action>(
         lua,
         nav,
@@ -907,7 +903,7 @@ fn nav_fallback_metatable(lua: &Lua) -> mlua::Result<Table> {
 fn navigation(
     lua: &Lua,
     frame: &Arc<()>,
-    view: &Data,
+    view: &impl WindowView,
     secret: Option<secret_entry::Offer>,
     search: Option<search::View>,
 ) -> mlua::Result<Table> {
@@ -946,8 +942,7 @@ fn navigation(
     nav.raw_set(
         "tab",
         lua.create_function(move |lua, raw: Value| {
-            let tab: Tab = serde_json::from_value(output(lua, raw)?)
-                .map_err(Error::external)?;
+            let tab: Tab = decode_output(lua, raw)?;
             nav_effect(
                 lua,
                 &current,
@@ -960,8 +955,7 @@ fn navigation(
     nav.raw_set(
         "go",
         lua.create_function(move |lua, value: Value| {
-            let route = serde_json::from_value(output(lua, value)?)
-                .map_err(Error::external)?;
+            let route = decode_output(lua, value)?;
             nav_effect(
                 lua,
                 &current,

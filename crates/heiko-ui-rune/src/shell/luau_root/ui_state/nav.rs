@@ -121,7 +121,7 @@ fn strip_nulls(value: Value) -> Value {
 
 /// Applies live `history_selected` state from `Live` onto `props["state"]["history"]`.
 pub(crate) fn apply_history_selection(
-    ui_state: &mut Value,
+    ui_state: &mut serde_json::Map<String, Value>,
     selected_project: Option<&str>,
     selected_run: &str,
 ) {
