@@ -339,16 +339,70 @@ impl Root {
                             )
                             .map(Some);
                         }
-                        if piece == "input" && scope.is_some() {
+                        if piece == "input" {
+                            let submit_value: Value = node.raw_get("submit")?;
+                            if scope.is_none()
+                                && matches!(submit_value, Value::Nil)
+                            {
+                                return Ok(None);
+                            }
                             let key: String = node.raw_get("key")?;
                             let key = scoped_key(scope, key);
-                            return replace_table_field(
-                                lua,
-                                node,
-                                "key",
-                                lua.to_value(&key)?,
-                            )
-                            .map(|value| Some(Value::Table(value)));
+                            let label: String = node.raw_get("label")?;
+                            let field: String = node.raw_get("field")?;
+                            let secret: bool = node
+                                .raw_get::<Option<bool>>("secret")?
+                                .unwrap_or(false);
+                            let placeholder: Option<String> =
+                                node.raw_get("placeholder")?;
+                            let submit = match submit_value {
+                                Value::Nil => None,
+                                Value::UserData(raw) => {
+                                    let action = raw.borrow::<Navigation>()?;
+                                    if !Arc::ptr_eq(&action.frame, &frame) {
+                                        return Err(Error::runtime(
+                                            "navigation control uses an expired frame",
+                                        ));
+                                    }
+                                    Some(register_effect(
+                                        action.effect.clone(),
+                                        LocalControl {
+                                            entity: scope.map(|(_, id)| {
+                                                RecordId::new(id.to_owned())
+                                            }),
+                                            key: key.clone(),
+                                        },
+                                    )?)
+                                }
+                                Value::Table(table) => {
+                                    let payload =
+                                        output(lua, Value::Table(table))?;
+                                    Some(register_effect(
+                                        Effect::Dispatch(payload),
+                                        LocalControl {
+                                            entity: scope.map(|(_, id)| {
+                                                RecordId::new(id.to_owned())
+                                            }),
+                                            key: key.clone(),
+                                        },
+                                    )?)
+                                }
+                                _ => {
+                                    return Err(Error::runtime(
+                                        "input submit needs a native action binding or dispatch table",
+                                    ));
+                                }
+                            };
+                            return lua
+                                .to_value(&Node::Input {
+                                    key,
+                                    label,
+                                    field,
+                                    secret,
+                                    placeholder,
+                                    submit,
+                                })
+                                .map(Some);
                         }
                         if piece != "button" {
                             return Ok(None);
@@ -643,7 +697,11 @@ fn collect_controls(
                 collect(rail, revision, found);
                 collect(content, revision, found);
             }
-            Node::Button { binding, .. } => found.push((*binding, revision)),
+            Node::Button { binding, .. }
+            | Node::Input {
+                submit: Some(binding),
+                ..
+            } => found.push((*binding, revision)),
             Node::Graph { nodes, .. } => found.extend(
                 nodes
                     .iter()
@@ -1904,5 +1962,121 @@ end }
         );
 
         assert!(root.render(&json!({ "bad_binding": true })).is_err());
+    }
+
+    #[test]
+    fn luau_builders_produce_prose_code_rule_switch_and_input_options() {
+        use heiko_ui_client::plan::ButtonVariant;
+
+        let script = r###"
+local ui = require("heiko").ui
+return ui.root { id = "window", render = function(window, nav)
+    if window.bad_submit then
+        return ui.input("k", "Secret", "secret", { submit = 99 })
+    end
+    return ui.stack({
+        ui.prose("## Hello\n\nWorld", "intro"),
+        ui.code("let x = 1;", "rust", "snippet"),
+        ui.code("plain"),
+        ui.rule("divider"),
+        ui.rule(),
+        ui.style(
+            ui.button("Auto-land", { kind = "toggle_auto_land" }, "auto-land"),
+            { variant = "switch", selected = true }
+        ),
+        ui.input("api-key", "API key", "api_key", {
+            secret = true,
+            placeholder = "sk-...",
+            submit = { kind = "save_key" },
+        }),
+        ui.input("plain-name", "Name", "name"),
+    })
+end }
+"###;
+        let root = Root::load(
+            Program::v1(
+                PackageId::new("plan-ir-builders"),
+                BTreeMap::from([("main".into(), script.into())]),
+            ),
+            "main".into(),
+        )
+        .unwrap();
+
+        let frame = root.render(&json!({})).unwrap();
+        let Node::Stack { children, .. } = frame.plan.root() else {
+            panic!("expected stack root");
+        };
+        assert_eq!(children.len(), 8);
+        assert_eq!(
+            children[0],
+            Node::Prose {
+                key: Some(NodeKey("intro".into())),
+                markdown: "## Hello\n\nWorld".into(),
+            }
+        );
+        assert_eq!(
+            children[1],
+            Node::Code {
+                key: Some(NodeKey("snippet".into())),
+                lang: Some("rust".into()),
+                text: "let x = 1;".into(),
+            }
+        );
+        assert_eq!(
+            children[2],
+            Node::Code {
+                key: None,
+                lang: None,
+                text: "plain".into(),
+            }
+        );
+        assert_eq!(
+            children[3],
+            Node::Rule {
+                key: Some(NodeKey("divider".into())),
+            }
+        );
+        assert_eq!(children[4], Node::Rule { key: None });
+        assert!(matches!(
+            &children[5],
+            Node::Styled { style, content }
+                if style.variant == Some(ButtonVariant::Switch)
+                    && style.selected == Some(true)
+                    && matches!(content.as_ref(), Node::Button { key, .. } if key.0 == "auto-land")
+        ));
+        assert!(matches!(
+            &children[6],
+            Node::Input {
+                key,
+                label,
+                field,
+                secret: true,
+                placeholder: Some(placeholder),
+                submit: Some(_),
+            } if key.0 == "api-key"
+                && label == "API key"
+                && field == "api_key"
+                && placeholder == "sk-..."
+        ));
+        assert_eq!(
+            children[7],
+            Node::Input {
+                key: NodeKey("plain-name".into()),
+                label: "Name".into(),
+                field: "name".into(),
+                secret: false,
+                placeholder: None,
+                submit: None,
+            }
+        );
+        assert_eq!(
+            frame.targets.get(&LocalControl {
+                entity: None,
+                key: NodeKey("api-key".into()),
+            }),
+            Some(&Effect::Dispatch(json!({ "kind": "save_key" })))
+        );
+
+        assert!(root.render(&json!({ "bad_submit": true })).is_err());
     }
 }

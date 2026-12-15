@@ -51,6 +51,22 @@ pub enum Node {
         key: Option<NodeKey>,
         text: String,
     },
+    Prose {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<NodeKey>,
+        markdown: String,
+    },
+    Code {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<NodeKey>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lang: Option<String>,
+        text: String,
+    },
+    Rule {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<NodeKey>,
+    },
     Badge {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         key: Option<NodeKey>,
@@ -92,6 +108,12 @@ pub enum Node {
         key: NodeKey,
         label: String,
         field: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        secret: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        placeholder: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        submit: Option<BindingRef>,
     },
     Graph {
         key: NodeKey,
@@ -129,6 +151,9 @@ impl Node {
                 None
             }
             Self::Text { key, .. }
+            | Self::Prose { key, .. }
+            | Self::Code { key, .. }
+            | Self::Rule { key, .. }
             | Self::Badge { key, .. }
             | Self::Row { key, .. }
             | Self::Stack { key, .. } => key.as_ref(),
@@ -462,6 +487,16 @@ impl Budget {
             Node::Text { text, .. } | Node::Badge { text, .. } => {
                 self.charge(text, &format!("{path}.text"))?;
             }
+            Node::Prose { markdown, .. } => {
+                self.charge(markdown, &format!("{path}.markdown"))?;
+            }
+            Node::Code { lang, text, .. } => {
+                if let Some(lang) = lang {
+                    self.charge(lang, &format!("{path}.lang"))?;
+                }
+                self.charge(text, &format!("{path}.text"))?;
+            }
+            Node::Rule { .. } => {}
             Node::Button { label, .. } => {
                 let path = format!("{path}.label");
                 if accessible_name.is_none() && label.trim().is_empty() {
@@ -472,7 +507,12 @@ impl Budget {
                 }
                 self.charge(label, &path)?;
             }
-            Node::Input { label, field, .. } => {
+            Node::Input {
+                label,
+                field,
+                placeholder,
+                ..
+            } => {
                 if field.is_empty()
                     || field.len() > 256
                     || field.chars().any(char::is_control)
@@ -490,6 +530,9 @@ impl Budget {
                 }
                 self.charge(label, &format!("{path}.label"))?;
                 self.charge(field, &format!("{path}.field"))?;
+                if let Some(placeholder) = placeholder {
+                    self.charge(placeholder, &format!("{path}.placeholder"))?;
+                }
             }
             Node::Row { children, .. } | Node::Stack { children, .. } => {
                 if children.len() > self.limits.children {
@@ -769,6 +812,10 @@ impl Budget {
     }
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 fn error(path: &str, message: &str) -> ContractError {
     ContractError {
         path: path.to_owned(),
@@ -915,5 +962,149 @@ mod tests {
                 && nodes <= limits.nodes
                 && bytes <= limits.bytes,
         );
+    }
+
+    #[test]
+    fn prose_code_rule_switch_and_input_roundtrip_and_validate() {
+        let tree = stack(vec![
+            Node::Prose {
+                key: Some(NodeKey("body".into())),
+                markdown: "# Heading\n\nSome **bold** prose.".into(),
+            },
+            Node::Code {
+                key: Some(NodeKey("snippet".into())),
+                lang: Some("rust".into()),
+                text: "fn main() {}".into(),
+            },
+            Node::Code {
+                key: None,
+                lang: None,
+                text: "plain".into(),
+            },
+            Node::Rule {
+                key: Some(NodeKey("sep".into())),
+            },
+            Node::Styled {
+                style: Style {
+                    variant: Some(ButtonVariant::Switch),
+                    selected: Some(true),
+                    ..Style::default()
+                },
+                content: Box::new(button("toggle", 1)),
+            },
+            Node::Input {
+                key: NodeKey("token".into()),
+                label: "API Token".into(),
+                field: "api_token".into(),
+                secret: true,
+                placeholder: Some("sk-...".into()),
+                submit: Some(BindingRef(2)),
+            },
+            Node::Input {
+                key: NodeKey("plain".into()),
+                label: "Name".into(),
+                field: "name".into(),
+                secret: false,
+                placeholder: None,
+                submit: None,
+            },
+        ]);
+
+        let json = serde_json::to_value(&tree).unwrap();
+        let decoded = Node::decode(json.clone()).unwrap();
+        assert_eq!(decoded, tree);
+        assert!(Plan::new(decoded, Limits::default()).is_ok());
+
+        // Legacy Input JSON without optional fields still decodes cleanly.
+        let legacy_input = serde_json::json!({
+            "piece": "input",
+            "key": "legacy",
+            "label": "Title",
+            "field": "title",
+        });
+        assert_eq!(
+            Node::decode(legacy_input).unwrap(),
+            Node::Input {
+                key: NodeKey("legacy".into()),
+                label: "Title".into(),
+                field: "title".into(),
+                secret: false,
+                placeholder: None,
+                submit: None,
+            }
+        );
+
+        // Optional false/None fields are omitted on serialization.
+        let plain_input_json = &json["children"][6];
+        assert!(plain_input_json.get("secret").is_none());
+        assert!(plain_input_json.get("placeholder").is_none());
+        assert!(plain_input_json.get("submit").is_none());
+
+        // Switch variant wire name is "switch".
+        assert_eq!(
+            json["children"][4]["style"]["variant"],
+            serde_json::json!("switch")
+        );
+
+        // Byte budgets charge prose markdown, code lang/text, and input placeholder.
+        let prose_too_large = Plan::new(
+            Node::Prose {
+                key: None,
+                markdown: "123456".into(),
+            },
+            Limits {
+                bytes: 5,
+                ..Limits::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(prose_too_large.path, "plan.markdown");
+
+        let code_lang_too_large = Plan::new(
+            Node::Code {
+                key: None,
+                lang: Some("typescript".into()),
+                text: "x".into(),
+            },
+            Limits {
+                bytes: 5,
+                ..Limits::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(code_lang_too_large.path, "plan.lang");
+
+        let placeholder_too_large = Plan::new(
+            Node::Input {
+                key: NodeKey("k".into()),
+                label: "L".into(),
+                field: "f".into(),
+                secret: false,
+                placeholder: Some("123456".into()),
+                submit: None,
+            },
+            Limits {
+                bytes: 6,
+                ..Limits::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(placeholder_too_large.path, "plan.placeholder");
+
+        // Duplicate sibling keys on Prose/Code/Rule are rejected.
+        let dup_rule = Plan::new(
+            stack(vec![
+                Node::Rule {
+                    key: Some(NodeKey("r".into())),
+                },
+                Node::Prose {
+                    key: Some(NodeKey("r".into())),
+                    markdown: "hi".into(),
+                },
+            ]),
+            Limits::default(),
+        )
+        .unwrap_err();
+        assert_eq!(dup_rule.path, "plan.children[1].key");
     }
 }

@@ -85,6 +85,7 @@ pub enum ButtonVariant {
     Segment,
     Pill,
     Check,
+    Switch,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

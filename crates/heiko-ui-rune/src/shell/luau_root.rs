@@ -59,6 +59,9 @@ fn frame_has_key(node: &heiko_ui_client::plan::Node, key: &str) -> bool {
     match node {
         Node::Styled { content, .. } => frame_has_key(content, key),
         Node::Text { key: node_key, .. }
+        | Node::Prose { key: node_key, .. }
+        | Node::Code { key: node_key, .. }
+        | Node::Rule { key: node_key, .. }
         | Node::Badge { key: node_key, .. } => {
             node_key.as_ref().is_some_and(|k| k.0 == key)
         }

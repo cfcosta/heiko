@@ -40,6 +40,7 @@ use heiko_ui_plugin::tree::{GraphNode, Tone};
 use rune::{Cursor, El, Tx, col, el, row, spacer};
 
 use crate::{
+    prose::{draw_code_block, draw_markdown_prose},
     render::draw_badge_with_ink,
     style::{sp, text_styled, text_wrapped, to_rune_color, tone_color},
     widgets::draw_graph_layout,
@@ -267,6 +268,15 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 }
                 view
             }
+            Node::Prose { markdown, .. } => {
+                draw_markdown_prose(markdown, palette)
+            }
+            Node::Code { lang, text, .. } => {
+                draw_code_block(lang.as_deref(), text, None, palette)
+            }
+            Node::Rule { .. } => {
+                rune::rule(size::LINE, to_rune_color(palette.hairline)).w_full()
+            }
             Node::Badge { text, hot, .. } => draw_badge_with_ink(
                 text,
                 *hot,
@@ -443,10 +453,32 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             }
             Node::VirtualList { key, list } => self
                 .virtual_list(key, list, chrome, controls, input, shortcuts)?,
-            Node::Input { key, label, .. } => {
-                input(key, label).ok_or_else(|| {
+            Node::Input {
+                key,
+                label,
+                secret: _,
+                placeholder,
+                submit,
+                ..
+            } => {
+                let mut field_el = input(key, label).ok_or_else(|| {
                     "client text field has no native binding".to_owned()
-                })?
+                })?;
+                if let Some(placeholder) = placeholder {
+                    field_el = field_el.placeholder(
+                        placeholder.clone(),
+                        to_rune_color(palette.dim),
+                    );
+                }
+                if let Some(binding) = submit {
+                    let (_, handle) =
+                        self.control(*binding, key, None, controls)?;
+                    let press = Rc::clone(&self.on_press);
+                    field_el = field_el.on_submit(move |state: &mut S, tx| {
+                        press(state, handle, tx);
+                    });
+                }
+                field_el
             }
             Node::Mount { token, .. } => {
                 (self.child)(*token).ok_or_else(|| {
@@ -560,6 +592,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 let is_segment = variant == Some(ButtonVariant::Segment);
                 let is_pill = variant == Some(ButtonVariant::Pill);
                 let is_check = variant == Some(ButtonVariant::Check);
+                let is_switch = variant == Some(ButtonVariant::Switch);
                 let quiet = to_rune_color(if disabled {
                     palette.muted
                 } else if is_primary || selected {
@@ -659,6 +692,49 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                         .min_w(0.0)
                         .child(check_box)
                         .child(label_text)
+                } else if is_switch {
+                    let track = row()
+                        .size(size::SWITCH_W, size::SWITCH_H)
+                        .center_y()
+                        .px(sp(0.5))
+                        .radius(radius::CONTROL)
+                        .fill(to_rune_color(if selected {
+                            palette.accent
+                        } else {
+                            palette.raised
+                        }))
+                        .border(
+                            size::LINE,
+                            to_rune_color(if selected {
+                                palette.accent
+                            } else {
+                                palette.border_strong
+                            }),
+                        )
+                        .child(
+                            el().size(size::SWITCH_THUMB, size::SWITCH_THUMB)
+                                .radius(radius::KEY)
+                                .fill(to_rune_color(if selected {
+                                    palette.bright
+                                } else {
+                                    palette.dim
+                                })),
+                        );
+                    let track = if selected {
+                        track.justify_end()
+                    } else {
+                        track.justify_start()
+                    };
+                    if label.is_empty() {
+                        track
+                    } else {
+                        row()
+                            .center_y()
+                            .gap(sp(2.0))
+                            .min_w(0.0)
+                            .child(track)
+                            .child(label_text)
+                    }
                 } else if chrome == Chrome::Footer
                     && self.compact
                     && leading_icon.is_some()
@@ -718,7 +794,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
 
                 let mut button = el()
                     .key(id)
-                    .role("button")
+                    .role(if is_switch { "switch" } else { "button" })
                     .label(
                         style.accessible_name.as_ref().unwrap_or(label).clone(),
                     )
@@ -807,7 +883,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                             palette.card
                         }))
                         .border(size::LINE, to_rune_color(palette.border));
-                } else if is_check {
+                } else if is_check || is_switch {
                     button = button
                         .px(sp(1.5))
                         .center_y()
@@ -1790,5 +1866,135 @@ mod tests {
         assert!(
             matches!(result, Err(error) if error.contains("no matching binding"))
         );
+    }
+
+    #[test]
+    fn client_draw_renders_prose_code_rule_switch_and_input_options() {
+        let mut registry = Registry::default();
+        let mount = registry.mount(owner("primitives")).unwrap();
+        let sw_on = LocalControl {
+            entity: None,
+            key: NodeKey("sw-on".into()),
+        };
+        let sw_off = LocalControl {
+            entity: None,
+            key: NodeKey("sw-off".into()),
+        };
+        let submit_ctrl = LocalControl {
+            entity: None,
+            key: NodeKey("token".into()),
+        };
+        registry
+            .paint(
+                mount,
+                [
+                    (
+                        sw_on.clone(),
+                        Target {
+                            id: "sw-on",
+                            revision: "r1",
+                        },
+                    ),
+                    (
+                        sw_off.clone(),
+                        Target {
+                            id: "sw-off",
+                            revision: "r1",
+                        },
+                    ),
+                    (
+                        submit_ctrl.clone(),
+                        Target {
+                            id: "token",
+                            revision: "r1",
+                        },
+                    ),
+                ],
+            )
+            .unwrap();
+        let bindings = BTreeMap::from([
+            (BindingRef(1), sw_on),
+            (BindingRef(2), sw_off),
+            (BindingRef(3), submit_ctrl),
+        ]);
+        let plan = Plan::new(
+            Node::Stack {
+                key: None,
+                children: vec![
+                    Node::Prose {
+                        key: Some(NodeKey("prose".into())),
+                        markdown: "# Title\n\nBody with `code`.".into(),
+                    },
+                    Node::Code {
+                        key: Some(NodeKey("code".into())),
+                        lang: Some("rust".into()),
+                        text: "fn hi() {}".into(),
+                    },
+                    Node::Rule {
+                        key: Some(NodeKey("rule".into())),
+                    },
+                    Node::Styled {
+                        style: Style {
+                            variant: Some(ButtonVariant::Switch),
+                            selected: Some(true),
+                            ..Style::default()
+                        },
+                        content: Box::new(Node::Button {
+                            key: NodeKey("sw-on".into()),
+                            label: "Enabled".into(),
+                            binding: BindingRef(1),
+                        }),
+                    },
+                    Node::Styled {
+                        style: Style {
+                            variant: Some(ButtonVariant::Switch),
+                            selected: Some(false),
+                            ..Style::default()
+                        },
+                        content: Box::new(Node::Button {
+                            key: NodeKey("sw-off".into()),
+                            label: "Disabled".into(),
+                            binding: BindingRef(2),
+                        }),
+                    },
+                    Node::Input {
+                        key: NodeKey("token".into()),
+                        label: "Token".into(),
+                        field: "token".into(),
+                        secret: true,
+                        placeholder: Some("Enter token".into()),
+                        submit: Some(BindingRef(3)),
+                    },
+                ],
+            },
+            Limits::default(),
+        )
+        .unwrap();
+
+        let draw = test_draw::<(), _>(
+            &registry,
+            mount,
+            &bindings,
+            Rc::new(|_, _, _| {}),
+            600.0,
+        );
+        let edit = rune::TextEdit::new("").secure();
+        let frame = draw
+            .render_with_shortcuts(
+                &plan,
+                &|key, label| {
+                    Some(
+                        rune::text_input(
+                            &edit,
+                            rune::TextStyle::new(14.0, 400.0),
+                        )
+                        .key(key.0.clone())
+                        .label(label),
+                    )
+                },
+                &|_| None,
+            )
+            .unwrap();
+        assert_eq!(frame.controls.len(), 3);
     }
 }

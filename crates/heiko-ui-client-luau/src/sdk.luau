@@ -90,8 +90,32 @@ function heiko.ui.style(content, style)
 	return { piece = "styled", content = content, style = style }
 end
 
-function heiko.ui.input(key, label, field)
-	return { piece = "input", key = key, label = label, field = field }
+function heiko.ui.prose(markdown, key)
+	return { piece = "prose", markdown = tostring(markdown), key = key }
+end
+
+function heiko.ui.code(text, lang, key)
+	return { piece = "code", text = tostring(text), lang = lang, key = key }
+end
+
+function heiko.ui.rule(key)
+	return { piece = "rule", key = key }
+end
+
+function heiko.ui.input(key, label, field, opts)
+	local out = { piece = "input", key = key, label = label, field = field }
+	if type(opts) == "table" then
+		if opts.secret ~= nil then
+			out.secret = opts.secret
+		end
+		if opts.placeholder ~= nil then
+			out.placeholder = opts.placeholder
+		end
+		if opts.submit ~= nil then
+			out.submit = opts.submit
+		end
+	end
+	return out
 end
 
 function heiko.ui.graph(spec)
