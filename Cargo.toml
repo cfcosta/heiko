@@ -247,7 +247,17 @@ opt-level = 3
 [profile.ci-tests]
 inherits = "dev"
 debug = 0
+debug-assertions = false
 opt-level = 0
+
+[profile.ci-tests.package.heiko-luau]
+opt-level = 1
+
+[profile.ci-tests.package.heiko-luau-plugins-host]
+opt-level = 1
+
+[profile.ci-tests.package.heiko-built-in-tests]
+opt-level = 1
 
 [profile.ci-tests.package.mlua]
 opt-level = 2
