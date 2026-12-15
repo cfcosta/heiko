@@ -512,7 +512,7 @@ impl Mounted {
         self: &Arc<Self>,
         compact: bool,
         width: f32,
-        permits: Option<Rc<dyn Fn(&RuneShellState) -> bool>>,
+        permits: Option<crate::composer::ComposerAuthority>,
     ) -> El {
         let mut live = self.live.lock().expect("mounted project page");
         let Some(frame) = &live.frame else {

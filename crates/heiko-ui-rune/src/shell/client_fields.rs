@@ -481,9 +481,7 @@ impl LocalEditors {
     }
 
     pub(super) fn commit(&mut self, field: &Control) -> Option<Change> {
-        let Some(editor) = self.editors.get_mut(&field.identity) else {
-            return None;
-        };
+        let editor = self.editors.get_mut(&field.identity)?;
         if editor.handle != field.handle
             || editor.committed == editor.native.text
         {

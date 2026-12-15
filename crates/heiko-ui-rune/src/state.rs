@@ -53,10 +53,6 @@ impl ShellLayout {
         }
     }
 
-    pub const fn has_sidebar(self) -> bool {
-        !matches!(self, Self::Phone)
-    }
-
     pub const fn allows_inspector(self) -> bool {
         matches!(self, Self::Desktop)
     }
@@ -629,9 +625,7 @@ pub enum ShellAction {
     GoBack,
     Resize(f32),
     TogglePhoneDrawer,
-    ClosePhoneDrawer,
     ToggleInspector,
-    CloseInspectorDrawer,
     OpenSearch,
     CloseSearch,
     ToggleSearch,
@@ -642,7 +636,6 @@ pub enum ShellAction {
     SaveForLater,
     AttachComposerImage(ComposerImage),
     RemoveComposerImage(usize),
-    ClearComposerImages,
     ApplySlashCommand(String),
     StopActiveRun,
     ForkActiveRun,
@@ -2187,17 +2180,12 @@ impl RuneShellState {
                     Some((Route::Workspace, Some(project.clone()), id));
             } else if let WorkspaceEvent::StartRunFromWorkspace {
                 project,
-                request,
+                request: Some(id),
                 ..
             } = event
             {
-                if let Some(id) = request {
-                    self.pending_open_fork = Some((
-                        Route::Workspace,
-                        Some(project.clone()),
-                        id.clone(),
-                    ));
-                }
+                self.pending_open_fork =
+                    Some((Route::Workspace, Some(project.clone()), id.clone()));
             }
         }
     }
@@ -2294,13 +2282,6 @@ impl RuneShellState {
                         .record(|| ShellEvent::PhoneDrawerChanged { open });
                 }
             }
-            ShellAction::ClosePhoneDrawer => {
-                if self.overlay.close_phone_drawer() {
-                    self.observation.record(|| {
-                        ShellEvent::PhoneDrawerChanged { open: false }
-                    });
-                }
-            }
             ShellAction::ToggleInspector => {
                 if self.layout.allows_inspector() {
                     self.inspector_open = !self.inspector_open;
@@ -2311,13 +2292,6 @@ impl RuneShellState {
                     let open = self.overlay.toggle_inspector();
                     self.observation
                         .record(|| ShellEvent::InspectorChanged { open });
-                }
-            }
-            ShellAction::CloseInspectorDrawer => {
-                if self.overlay.close_inspector() {
-                    self.observation.record(|| ShellEvent::InspectorChanged {
-                        open: false,
-                    });
                 }
             }
             ShellAction::OpenSearch => {
@@ -2539,11 +2513,6 @@ impl RuneShellState {
                     }
                 };
                 if removed {
-                    self.keep_composing_on_fork_source();
-                }
-            }
-            ShellAction::ClearComposerImages => {
-                if self.clear_active_composer_images() {
                     self.keep_composing_on_fork_source();
                 }
             }
@@ -2821,11 +2790,6 @@ impl RuneShellState {
     /// Inbox (waiting runs plus project-scoped plugin inbox items).
     pub fn attention_count(&self) -> usize {
         self.waiting_inbox_items().len() + self.plugin_inbox_items().len()
-    }
-
-    /// Number of resolved items currently shown on the active project's Done tab.
-    pub fn done_inbox_count(&self) -> usize {
-        self.done_inbox_entries().len()
     }
 
     /// The run targeted by the active route, when present in the workspace.

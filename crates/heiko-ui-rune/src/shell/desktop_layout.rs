@@ -55,6 +55,14 @@ struct Choice {
     composer: Option<Identity>,
 }
 
+impl Choice {
+    fn selected(&self) -> impl Iterator<Item = &Identity> {
+        [self.root.as_ref(), self.composer.as_ref()]
+            .into_iter()
+            .flatten()
+    }
+}
+
 struct StagedLayout {
     children: Children,
     root: Option<StagedRelease>,
@@ -155,10 +163,7 @@ impl DesktopLayouts {
         host: &str,
         choice: &Choice,
     ) -> (Vec<Notice>, Option<String>) {
-        let selected = [choice.root.as_ref(), choice.composer.as_ref()]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>();
+        let selected = choice.selected().collect::<Vec<_>>();
         match cache.installed_notices_for(host, &selected) {
             Ok(notices) => (notices, None),
             Err(error) => (
@@ -385,9 +390,8 @@ impl RuneShellState {
         self.reconcile_local_project_pages(true);
         self.refresh_desktop_release_project_pages();
         if first_inventory
-            && [choice.root.as_ref(), choice.composer.as_ref()]
-                .into_iter()
-                .flatten()
+            && choice
+                .selected()
                 .any(|identity| identity.publisher == LOCAL_PUBLISHER)
         {
             self.apply_desktop_layout(choice, false, false);
@@ -555,16 +559,9 @@ impl RuneShellState {
         revert_root: bool,
     ) -> Result<StagedLayout, String> {
         let mut children = self.public_children.clone();
-        for previous in [
-            layouts.chosen.root.as_ref(),
-            layouts.chosen.composer.as_ref(),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if ![choice.root.as_ref(), choice.composer.as_ref()]
-                .into_iter()
-                .flatten()
+        for previous in layouts.chosen.selected() {
+            if !choice
+                .selected()
                 .any(|next| next.package == previous.package)
             {
                 children.unmount_package(&previous.package);
@@ -731,20 +728,8 @@ impl RuneShellState {
                     layouts.known_roles(&identity).unwrap_or_else(|| {
                         let (notice, archive) =
                             layouts.archive(self, &identity).map_err(|_| ())?;
-                        let Release::Published {
-                            digest, services, ..
-                        } = &notice.release
-                        else {
-                            return Err(());
-                        };
-                        let result = load_contributions(
-                            &archive,
-                            &ArchiveApproval {
-                                package: &notice.package,
-                                digest,
-                                pins: services,
-                            },
-                            &Cancellation::default(),
+                        let result = super::root::load_release_collection(
+                            &archive, &notice,
                         )
                         .map_err(|_| ())?;
                         Ok(Roles::from_collection(&result))

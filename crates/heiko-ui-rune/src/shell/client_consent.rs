@@ -470,7 +470,7 @@ fn phone_release_options(
     if let Some(error) = options.error {
         panel = panel.child(text(error));
     }
-    panel.into()
+    panel
 }
 
 #[cfg(test)]

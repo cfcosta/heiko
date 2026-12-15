@@ -498,7 +498,7 @@ impl Mounted {
                 }
             }
         }
-        view.into()
+        view
     }
 
     fn open_editor(

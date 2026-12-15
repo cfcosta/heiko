@@ -670,28 +670,12 @@ impl Children {
             return Ok(());
         }
         let isolated = if mounted {
-            let Release::Published {
-                digest, services, ..
-            } = &notice.release
-            else {
-                return Err(
-                    "The installed composer has been withdrawn".to_owned()
-                );
-            };
             #[cfg(test)]
             self.preparations
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             // A failed choice must leave already mounted Lua state untouched.
-            let collection = load_contributions(
-                archive,
-                &Approval {
-                    package: &notice.package,
-                    digest,
-                    pins: services,
-                },
-                &Cancellation::default(),
-            )
-            .map_err(|error| error.safe_summary())?;
+            let collection =
+                super::root::load_release_collection(archive, notice)?;
             Some(
                 Wrapper::from_collection(
                     collection,
@@ -703,16 +687,27 @@ impl Children {
             None
         };
         state.draw_composer_wrapper(
-            isolated.as_ref().unwrap_or(wrapper),
-            mount,
-            0,
-            state.layout,
-            Mode::Run,
-            state.screen_width(),
+            ComposerWrap {
+                wrapper: isolated.as_ref().unwrap_or(wrapper),
+                mount,
+                window: 0,
+                layout: state.layout,
+                mode: Mode::Run,
+                width: state.screen_width(),
+            },
             || Some(el()),
         )?;
         self.set_composer_override(Some(identity))
     }
+}
+
+struct ComposerWrap<'a> {
+    wrapper: &'a Wrapper,
+    mount: MountId,
+    window: u64,
+    layout: ShellLayout,
+    mode: Mode,
+    width: f32,
 }
 
 impl RuneShellState {
@@ -847,12 +842,14 @@ impl RuneShellState {
                     })
                     .unwrap_or(Mode::Run);
                 self.draw_composer_wrapper(
-                    wrapper,
-                    slot.mount,
-                    installation,
-                    frame.layout,
-                    mode,
-                    frame.viewport.0,
+                    ComposerWrap {
+                        wrapper,
+                        mount: slot.mount,
+                        window: installation,
+                        layout: frame.layout,
+                        mode,
+                        width: frame.viewport.0,
+                    },
                     || {
                         crate::composer::draw_scoped_composer(
                             self,
@@ -869,12 +866,7 @@ impl RuneShellState {
 
     fn draw_composer_wrapper(
         &self,
-        wrapper: &Wrapper,
-        mount: MountId,
-        window: u64,
-        layout: ShellLayout,
-        mode: Mode,
-        width: f32,
+        wrap: ComposerWrap<'_>,
         native: impl Fn() -> Option<El>,
     ) -> Result<El, String> {
         let project = self.with_workspace(|workspace| {
@@ -883,7 +875,7 @@ impl RuneShellState {
         let id = native_composer();
         let base = Base {
             owner: Owner {
-                window,
+                window: wrap.window,
                 surface: "composer".to_owned(),
                 package: id.package,
                 contribution: id.contribution,
@@ -904,20 +896,21 @@ impl RuneShellState {
         );
         let context = Some(
             super::luau_root::composer_context::ComposerContext::capture(
-                self, mode,
+                self, wrap.mode,
             )
             .view,
         );
-        let compact = layout.is_phone();
+        let compact = wrap.layout.is_phone();
         let props = FieldProps {
             compact,
-            mode,
+            mode: wrap.mode,
             media,
             model,
             slash: None,
             context,
         };
-        let wrapped = wrapper
+        let wrapped = wrap
+            .wrapper
             .compose(props, &base, &[], &Cancellation::default())
             .map_err(|error| error.safe_summary())?;
         let bindings = Bindings::<()>::default();
@@ -927,7 +920,7 @@ impl RuneShellState {
             virtual_scroll: None,
             palette: &Palette::HEIKO,
             registry: &bindings,
-            mount,
+            mount: wrap.mount,
             bindings: &Default::default(),
             on_press: Rc::new(|_: &mut RuneShellState, _, _| {}),
             child: &|token| {
@@ -935,14 +928,14 @@ impl RuneShellState {
                 native()
             },
             compact,
-            width,
+            width: wrap.width,
         }
         .render(&wrapped.plan)
         .map(|drawn| drawn.view.key("client-composer-slot").w_full())
         .map_err(|_| {
             format!(
                 "Composer {} has an invalid view",
-                wrapper.identity().package.as_str()
+                wrap.wrapper.identity().package.as_str()
             )
         })
     }
@@ -957,31 +950,27 @@ impl RuneShellState {
             .is_some_and(|(identity, _)| &identity.package == package)
     }
 
+    fn composer_slot(&self) -> (PackageId, u64, Option<Slot>) {
+        let (selected, installation) = self.root_composer_selection();
+        let slot = self.with_workspace(|workspace| {
+            self.selected_public_children(&selected, workspace, &[])
+                .into_iter()
+                .find(|slot| slot.point == Point::Composer)
+        });
+        (selected, installation, slot)
+    }
+
     /// Returns the active contribution owner for `Point::Composer` on the
     /// current route, or `None` when no composer is active or the selected
     /// override is unavailable.
     pub fn active_composer_owner(&self) -> Option<ClientContribution> {
-        let (selected, _) = self.root_composer_selection();
-        self.with_workspace(|workspace| {
-            self.selected_public_children(&selected, workspace, &[])
-                .into_iter()
-                .find(|slot| slot.point == Point::Composer)
-                .filter(|slot| !slot.unavailable)
-                .map(|slot| slot.owner)
-        })
+        let (_, _, slot) = self.composer_slot();
+        slot.filter(|slot| !slot.unavailable).map(|slot| slot.owner)
     }
 
     pub(crate) fn composer_override_unavailable(&self) -> bool {
-        if self.public_children.composer_override.is_none() {
-            return false;
-        }
-        let (selected, _) = self.root_composer_selection();
-        self.with_workspace(|workspace| {
-            self.selected_public_children(&selected, workspace, &[])
-                .into_iter()
-                .find(|slot| slot.point == Point::Composer)
-                .is_some_and(|slot| slot.unavailable)
-        })
+        self.public_children.composer_override.is_some()
+            && self.composer_slot().2.is_some_and(|slot| slot.unavailable)
     }
 
     pub(crate) fn wrap_composer_field(
@@ -995,12 +984,7 @@ impl RuneShellState {
         {
             return native(None);
         }
-        let (selected, installation) = self.root_composer_selection();
-        let slot = self.with_workspace(|workspace| {
-            self.selected_public_children(&selected, workspace, &[])
-                .into_iter()
-                .find(|slot| slot.point == Point::Composer)
-        });
+        let (selected, installation, slot) = self.composer_slot();
         let Some(slot) = slot else {
             return native(None);
         };
@@ -1052,15 +1036,17 @@ impl RuneShellState {
             })
         });
         self.draw_composer_wrapper(
-            wrapper,
-            mount,
-            installation,
-            layout,
-            mode,
-            self.screen_width(),
+            ComposerWrap {
+                wrapper,
+                mount,
+                window: installation,
+                layout,
+                mode,
+                width: self.screen_width(),
+            },
             || Some(native(Some(Rc::clone(&authority)))),
         )
-        .unwrap_or_else(|error| text(error))
+        .unwrap_or_else(text)
     }
 
     fn root_composer_selection(&self) -> (PackageId, u64) {

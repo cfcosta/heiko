@@ -209,30 +209,37 @@ pub struct StagedRelease {
     pub(super) pages: Option<ReleasePages>,
 }
 
+pub(super) fn load_release_collection(
+    verified: &heiko_ui_client::bundle::Verified,
+    notice: &Notice,
+) -> Result<Collection, String> {
+    use heiko_ui_client::release::Release;
+    let Release::Published {
+        digest, services, ..
+    } = &notice.release
+    else {
+        return Err("the client release was withdrawn".into());
+    };
+    let approval = heiko_ui_client_luau::bundle::Approval {
+        package: &notice.package,
+        digest,
+        pins: services,
+    };
+    heiko_ui_client_luau::bundle::load_contributions(
+        verified,
+        &approval,
+        &Cancellation::default(),
+    )
+    .map_err(|error| error.safe_summary())
+}
+
 impl RuneShellState {
     pub fn stage_release_root(
         &self,
         verified: &heiko_ui_client::bundle::Verified,
         notice: &Notice,
     ) -> Result<StagedRelease, String> {
-        use heiko_ui_client::release::Release;
-        let Release::Published {
-            digest, services, ..
-        } = &notice.release
-        else {
-            return Err("the client release was withdrawn".into());
-        };
-        let approval = heiko_ui_client_luau::bundle::Approval {
-            package: &notice.package,
-            digest,
-            pins: services,
-        };
-        let collection = heiko_ui_client_luau::bundle::load_contributions(
-            verified,
-            &approval,
-            &Cancellation::default(),
-        )
-        .map_err(|error| error.safe_summary())?;
+        let collection = load_release_collection(verified, notice)?;
         let mut children = self.public_children.clone();
         if let Some(previous) = self.release_children_owner() {
             children.unmount_release(&previous);
@@ -276,24 +283,7 @@ impl RuneShellState {
         pages: Option<&ReleasePages>,
         manages_children: bool,
     ) -> Result<StagedRelease, String> {
-        use heiko_ui_client::release::Release;
-        let Release::Published {
-            digest, services, ..
-        } = &notice.release
-        else {
-            return Err("the client release was withdrawn".into());
-        };
-        let approval = heiko_ui_client_luau::bundle::Approval {
-            package: &notice.package,
-            digest,
-            pins: services,
-        };
-        let collection = heiko_ui_client_luau::bundle::load_contributions(
-            verified,
-            &approval,
-            &Cancellation::default(),
-        )
-        .map_err(|error| error.safe_summary())?;
+        let collection = load_release_collection(verified, notice)?;
         self.stage_release_root_from_collection(
             verified,
             notice,

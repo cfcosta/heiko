@@ -155,15 +155,6 @@ impl ShellOverlay {
         }
     }
 
-    pub fn close_phone_drawer(&mut self) -> bool {
-        if *self == Self::PhoneDrawer {
-            *self = Self::None;
-            true
-        } else {
-            false
-        }
-    }
-
     /// Auto-closes the phone drawer when resizing out of phone layout.
     pub fn on_resize(&mut self, is_phone: bool) -> bool {
         if !is_phone && *self == Self::PhoneDrawer {

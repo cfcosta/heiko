@@ -163,41 +163,6 @@ fn display(value: &str) -> String {
     text
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn client_search_rejects_results_from_an_earlier_query() {
-        let mut state = RuneShellState::sample();
-        state.apply(ShellAction::OpenSearch);
-        state.search_input.text = "History".into();
-        let shown = Snapshot::capture(&state, ShellLayout::Desktop).unwrap();
-        let id = shown
-            .view
-            .rows
-            .iter()
-            .find(|row| row.label == "History")
-            .unwrap()
-            .id
-            .clone();
-        let binding = shown
-            .view
-            .bind(search::Action::Open { row: id.clone() })
-            .unwrap();
-        assert_eq!(
-            shown.resolve(&binding, &shown),
-            Some(Some(SearchTarget::Shell(ShellRoute::History)))
-        );
-
-        state.search_input.text = "history".into();
-        state.search_revision += 1;
-        let newer = Snapshot::capture(&state, ShellLayout::Desktop).unwrap();
-        assert!(newer.view.contains(&id));
-        assert_eq!(shown.resolve(&binding, &newer), None);
-    }
-}
-
 pub(super) fn input(
     state: &RuneShellState,
     live: &Arc<Mutex<Live>>,
@@ -479,4 +444,39 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_search_rejects_results_from_an_earlier_query() {
+        let mut state = RuneShellState::sample();
+        state.apply(ShellAction::OpenSearch);
+        state.search_input.text = "History".into();
+        let shown = Snapshot::capture(&state, ShellLayout::Desktop).unwrap();
+        let id = shown
+            .view
+            .rows
+            .iter()
+            .find(|row| row.label == "History")
+            .unwrap()
+            .id
+            .clone();
+        let binding = shown
+            .view
+            .bind(search::Action::Open { row: id.clone() })
+            .unwrap();
+        assert_eq!(
+            shown.resolve(&binding, &shown),
+            Some(Some(SearchTarget::Shell(ShellRoute::History)))
+        );
+
+        state.search_input.text = "history".into();
+        state.search_revision += 1;
+        let newer = Snapshot::capture(&state, ShellLayout::Desktop).unwrap();
+        assert!(newer.view.contains(&id));
+        assert_eq!(shown.resolve(&binding, &newer), None);
+    }
 }

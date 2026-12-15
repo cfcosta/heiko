@@ -313,7 +313,6 @@ fn render_transcript_item(
             label,
             detail.as_deref(),
             *is_error,
-            false,
             is_phone,
             t,
         ),
@@ -325,14 +324,11 @@ fn render_transcript_notice(
     headline: &str,
     detail: Option<&str>,
     is_error: bool,
-    is_retry: bool,
     is_phone: bool,
     t: &Theme,
 ) -> El {
     let glyph = if is_error {
         pieces::status_icon(State::Failing, t)
-    } else if is_retry {
-        pieces::feed_icon(Icon::Clock, t)
     } else {
         pieces::feed_icon(Icon::Stop, t)
     };

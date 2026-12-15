@@ -92,12 +92,14 @@ pub(crate) fn render_plugin_page(
         .child(body)
 }
 
+pub(crate) type LocalPluginPage = (&'static str, String, Option<(Node, bool)>);
+
 pub(crate) fn local_plugin_page(
     s: &RuneShellState,
     plugin: &str,
     page: &str,
     params: &BTreeMap<String, String>,
-) -> Option<(&'static str, String, Option<(Node, bool)>)> {
+) -> Option<LocalPluginPage> {
     let erased = registry().get(plugin)?;
     let (drawn, _) = with_plugin(s, erased.as_ref(), None, params, |p, env| {
         p.draw_page(page, env)

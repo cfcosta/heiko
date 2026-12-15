@@ -280,7 +280,7 @@ pub(crate) fn panel(state: &RuneShellState, theme: &Theme) -> Option<El> {
                 .key("client-release-publication-feedback"),
         );
     }
-    Some(panel.into())
+    Some(panel)
 }
 
 #[cfg(test)]
