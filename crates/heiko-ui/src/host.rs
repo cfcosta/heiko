@@ -36,9 +36,13 @@ use heiko_store::{Entry, RunKind, Status, Store, TurnUsage};
 use heiko_sub_agents::{
     AwaitSubAgents,
     ChildModel,
+    PollSubAgents,
     RefusingAwaitSubAgents,
+    RefusingNestedSubAgentTool,
     RefusingSpawn,
     Spawn,
+    SteerSubAgent,
+    StopSubAgent,
     SubAgents,
 };
 use heiko_ui_plugin::{
@@ -1533,7 +1537,10 @@ impl Host {
                         &refused,
                         &child_policy,
                     ))
-                    .tool(RefusingAwaitSubAgents::with_policy(&child_policy));
+                    .tool(RefusingAwaitSubAgents::with_policy(&child_policy))
+                    .tool(RefusingNestedSubAgentTool::poll(&child_policy))
+                    .tool(RefusingNestedSubAgentTool::steer(&child_policy))
+                    .tool(RefusingNestedSubAgentTool::stop(&child_policy));
                 // A sub-agent is not woken: it ends and lands.
                 let services = child_services(child.as_ref(), None, None);
                 let registered = registered_for_spawn.clone();
@@ -1557,7 +1564,12 @@ impl Host {
                 })
             },
         );
-        let agent = agent.tool(spawn).tool(AwaitSubAgents::new(agents));
+        let agent = agent
+            .tool(spawn)
+            .tool(AwaitSubAgents::new(agents.clone()))
+            .tool(PollSubAgents::new(agents.clone()))
+            .tool(SteerSubAgent::new(agents.clone()))
+            .tool(StopSubAgent::new(agents));
         // heiko's turn resolving a landing's conflicts stops only once
         // they are resolved, or after one more try (ADR 0024).
         let hold = resolving.then(|| lanes::ResolveHold {

@@ -170,4 +170,5 @@ local awaited = tools.await_subagents({ run_ids = run_ids })
 ```
 
 - `land = false` keeps each sub-agent's commits beside yours; `await_subagents` takes ownership of `kept` / `failed` results so no duplicate follow-up turn fires.
+- For live supervision of parallel runs, use `tools.poll_subagents({ run_ids? })` to check progress without blocking, read `.heiko/crew/<id>/context.md`, steer drifting workers with `tools.steer_subagent({ run_id, message })`, or prune doomed branches early with `tools.stop_subagent({ run_id })`.
 - Commit your working copy (`tools.vcs_commit`) before calling `tools.spawn`.

@@ -1203,6 +1203,474 @@ impl AgentTool for RefusingAwaitSubAgents {
     }
 }
 
+/// Tool name for non-blocking sub-agent status polling inside `codemode`.
+pub const POLL_SUBAGENTS: &str = "poll_subagents";
+/// Tool name for mid-flight sub-agent steering inside `codemode`.
+pub const STEER_SUBAGENT: &str = "steer_subagent";
+/// Tool name for early sub-agent cancellation inside `codemode`.
+pub const STOP_SUBAGENT: &str = "stop_subagent";
+
+fn poll_subagents_description() -> &'static str {
+    "Non-blocking status check for spawned sub-agents (`running`, `ending`, \
+     `kept`, `done`, `failed`, `stopped`, `retained`, or `unknown`). Omit \
+     `run_ids` to poll all known sub-agents. Does not take ownership; pair \
+     with reading `.heiko/crew/<id>/context.md`, `tools.steer_subagent`, \
+     `tools.stop_subagent`, and `tools.await_subagents`."
+}
+
+fn poll_subagents_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "run_ids": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Optional list of sub-agent run IDs to poll; omits to poll all tracked sub-agents."
+            }
+        },
+        "additionalProperties": false
+    })
+}
+
+fn steer_subagent_description() -> &'static str {
+    "Send a mid-flight steering message to a running sub-agent. Returns \
+     `{ run_id, steered, reason }`. Fails softly (`steered = false`) if the \
+     sub-agent already finished or is unknown."
+}
+
+fn steer_subagent_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "run_id": {
+                "type": "string",
+                "description": "Sub-agent run ID returned by `tools.spawn`."
+            },
+            "message": {
+                "type": "string",
+                "description": "Steering instruction to inject into the sub-agent's next turn."
+            }
+        },
+        "required": ["run_id", "message"],
+        "additionalProperties": false
+    })
+}
+
+fn stop_subagent_description() -> &'static str {
+    "Stop a running sub-agent early and drop its uncommitted work. Returns \
+     `{ run_id, stopped }`. Use to prune doomed branches early."
+}
+
+fn stop_subagent_parameters() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "run_id": {
+                "type": "string",
+                "description": "Sub-agent run ID returned by `tools.spawn`."
+            }
+        },
+        "required": ["run_id"],
+        "additionalProperties": false
+    })
+}
+
+fn poll_entry_json(agents: &SubAgents, run_id: &RunId) -> Value {
+    let crew_mirror = crew_mirror_path(&run_id.0);
+    let title = agents.title(run_id);
+    let Some(state) = agents.state(run_id) else {
+        return json!({
+            "run_id": run_id.0.as_ref(),
+            "title": title,
+            "status": "unknown",
+            "taken": false,
+            "will_land": false,
+            "crew_mirror": crew_mirror,
+        });
+    };
+    let taken = matches!(state, State::Taken { .. });
+    match state {
+        State::Reading { .. } => json!({
+            "run_id": run_id.0.as_ref(),
+            "title": title,
+            "status": "running",
+            "taken": false,
+            "will_land": false,
+            "crew_mirror": crew_mirror,
+        }),
+        State::Ending { .. } | State::Checking { .. } => json!({
+            "run_id": run_id.0.as_ref(),
+            "title": title,
+            "status": "ending",
+            "taken": false,
+            "will_land": false,
+            "crew_mirror": crew_mirror,
+        }),
+        State::Ended { ending, .. } | State::Taken { ending, .. } => {
+            match ending {
+                Ending::Kept {
+                    text,
+                    limit,
+                    changes,
+                } => json!({
+                    "run_id": run_id.0.as_ref(),
+                    "title": title,
+                    "status": "kept",
+                    "text": text,
+                    "changes": changes,
+                    "limit": limit.map(|l| l.name()),
+                    "error": Value::Null,
+                    "will_land": false,
+                    "taken": taken,
+                    "crew_mirror": crew_mirror,
+                }),
+                Ending::Done { text, limit } => json!({
+                    "run_id": run_id.0.as_ref(),
+                    "title": title,
+                    "status": "done",
+                    "text": text,
+                    "changes": Vec::<String>::new(),
+                    "limit": limit.map(|l| l.name()),
+                    "error": Value::Null,
+                    "will_land": true,
+                    "taken": taken,
+                    "crew_mirror": crew_mirror,
+                }),
+                Ending::Failed { error } => json!({
+                    "run_id": run_id.0.as_ref(),
+                    "title": title,
+                    "status": "failed",
+                    "text": "",
+                    "changes": Vec::<String>::new(),
+                    "limit": Value::Null,
+                    "error": error,
+                    "will_land": false,
+                    "taken": taken,
+                    "crew_mirror": crew_mirror,
+                }),
+                Ending::Stopped => json!({
+                    "run_id": run_id.0.as_ref(),
+                    "title": title,
+                    "status": "stopped",
+                    "text": "",
+                    "changes": Vec::<String>::new(),
+                    "limit": Value::Null,
+                    "error": Value::Null,
+                    "will_land": false,
+                    "taken": taken,
+                    "crew_mirror": crew_mirror,
+                }),
+                Ending::Retained { error, workspace } => json!({
+                    "run_id": run_id.0.as_ref(),
+                    "title": title,
+                    "status": "retained",
+                    "text": "",
+                    "changes": Vec::<String>::new(),
+                    "limit": Value::Null,
+                    "error": format!(
+                        "{error} (workspace retained at {})",
+                        workspace.display()
+                    ),
+                    "will_land": false,
+                    "taken": taken,
+                    "crew_mirror": crew_mirror,
+                }),
+            }
+        }
+    }
+}
+
+/// Non-blocking sub-agent status polling for `codemode` supervisor loops
+/// (`Exposure::Nested`).
+pub struct PollSubAgents {
+    agents: SubAgents,
+    parameters: Value,
+}
+
+impl PollSubAgents {
+    pub fn new(agents: SubAgents) -> Self {
+        Self {
+            agents,
+            parameters: poll_subagents_parameters(),
+        }
+    }
+}
+
+#[async_trait]
+impl AgentTool for PollSubAgents {
+    fn name(&self) -> &str {
+        POLL_SUBAGENTS
+    }
+
+    fn description(&self) -> &str {
+        poll_subagents_description()
+    }
+
+    fn parameters(&self) -> &Value {
+        &self.parameters
+    }
+
+    fn exposure(&self) -> heiko_agent::tool::Exposure {
+        heiko_agent::tool::Exposure::Nested
+    }
+
+    async fn call(
+        &self,
+        args: Value,
+        _ctx: ToolCtx,
+    ) -> Result<ToolOutput, ToolError> {
+        let run_ids: Vec<RunId> = match args.get("run_ids") {
+            Some(Value::Array(items)) => items
+                .iter()
+                .filter_map(|v| v.as_str().map(str::trim))
+                .filter(|s| !s.is_empty())
+                .map(|s| RunId(s.into()))
+                .collect(),
+            Some(Value::Null) | None => self.agents.with(|children| {
+                children.iter().map(|c| c.run.clone()).collect()
+            }),
+            Some(_) => {
+                return Err("run_ids must be an array of strings".into());
+            }
+        };
+        let results: Vec<Value> = run_ids
+            .iter()
+            .map(|id| poll_entry_json(&self.agents, id))
+            .collect();
+        let running = results
+            .iter()
+            .filter(|r| {
+                matches!(r["status"].as_str(), Some("running" | "ending"))
+            })
+            .count();
+        let body = json!({
+            "results": results,
+            "running": running,
+        });
+        let summary = format!(
+            "Polled {} sub-agent(s) ({running} running).",
+            run_ids.len()
+        );
+        Ok(ToolOutput {
+            structured: Some(body),
+            ..ToolOutput::text(summary)
+        })
+    }
+}
+
+/// Mid-flight steering for a running sub-agent inside `codemode`
+/// (`Exposure::Nested`).
+pub struct SteerSubAgent {
+    agents: SubAgents,
+    parameters: Value,
+}
+
+impl SteerSubAgent {
+    pub fn new(agents: SubAgents) -> Self {
+        Self {
+            agents,
+            parameters: steer_subagent_parameters(),
+        }
+    }
+}
+
+#[async_trait]
+impl AgentTool for SteerSubAgent {
+    fn name(&self) -> &str {
+        STEER_SUBAGENT
+    }
+
+    fn description(&self) -> &str {
+        steer_subagent_description()
+    }
+
+    fn parameters(&self) -> &Value {
+        &self.parameters
+    }
+
+    fn exposure(&self) -> heiko_agent::tool::Exposure {
+        heiko_agent::tool::Exposure::Nested
+    }
+
+    async fn call(
+        &self,
+        args: Value,
+        _ctx: ToolCtx,
+    ) -> Result<ToolOutput, ToolError> {
+        let run_id = args["run_id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                ToolError::from("run_id must be a non-empty string")
+            })?;
+        let message = args["message"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                ToolError::from("message must be a non-empty string")
+            })?;
+        let id = RunId(run_id.into());
+        let (steered, reason) = match self.agents.control(&id) {
+            Some(control) => {
+                control.steer(message);
+                (true, Value::Null)
+            }
+            None => (
+                false,
+                json!(match self.agents.state(&id) {
+                    None => "unknown sub-agent run id",
+                    Some(_) => "sub-agent is no longer accepting steering",
+                }),
+            ),
+        };
+        let body = json!({
+            "run_id": run_id,
+            "steered": steered,
+            "reason": reason,
+        });
+        let text = if steered {
+            format!("Steered sub-agent {run_id}.")
+        } else {
+            format!("Could not steer sub-agent {run_id}.")
+        };
+        Ok(ToolOutput {
+            structured: Some(body),
+            ..ToolOutput::text(text)
+        })
+    }
+}
+
+/// Early cancellation for a running sub-agent inside `codemode`
+/// (`Exposure::Nested`).
+pub struct StopSubAgent {
+    agents: SubAgents,
+    parameters: Value,
+}
+
+impl StopSubAgent {
+    pub fn new(agents: SubAgents) -> Self {
+        Self {
+            agents,
+            parameters: stop_subagent_parameters(),
+        }
+    }
+}
+
+#[async_trait]
+impl AgentTool for StopSubAgent {
+    fn name(&self) -> &str {
+        STOP_SUBAGENT
+    }
+
+    fn description(&self) -> &str {
+        stop_subagent_description()
+    }
+
+    fn parameters(&self) -> &Value {
+        &self.parameters
+    }
+
+    fn exposure(&self) -> heiko_agent::tool::Exposure {
+        heiko_agent::tool::Exposure::Nested
+    }
+
+    async fn call(
+        &self,
+        args: Value,
+        _ctx: ToolCtx,
+    ) -> Result<ToolOutput, ToolError> {
+        let run_id = args["run_id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                ToolError::from("run_id must be a non-empty string")
+            })?;
+        let id = RunId(run_id.into());
+        let stopped = self.agents.stop(&id);
+        let body = json!({
+            "run_id": run_id,
+            "stopped": stopped,
+        });
+        let text = if stopped {
+            format!("Stopped sub-agent {run_id}.")
+        } else {
+            format!("Sub-agent {run_id} was not running or already checking.")
+        };
+        Ok(ToolOutput {
+            structured: Some(body),
+            ..ToolOutput::text(text)
+        })
+    }
+}
+
+/// Refusing counterpart of a nested sub-agent control tool so sub-agents'
+/// `codemode` tool catalog stays byte-identical to main's (ADR 0022).
+pub struct RefusingNestedSubAgentTool {
+    name: &'static str,
+    description: &'static str,
+    parameters: Value,
+    refusal: String,
+}
+
+impl RefusingNestedSubAgentTool {
+    pub fn poll(policy: &SubAgentConfig) -> Self {
+        Self {
+            name: POLL_SUBAGENTS,
+            description: poll_subagents_description(),
+            parameters: poll_subagents_parameters(),
+            refusal: policy.only_main_spawns.clone(),
+        }
+    }
+
+    pub fn steer(policy: &SubAgentConfig) -> Self {
+        Self {
+            name: STEER_SUBAGENT,
+            description: steer_subagent_description(),
+            parameters: steer_subagent_parameters(),
+            refusal: policy.only_main_spawns.clone(),
+        }
+    }
+
+    pub fn stop(policy: &SubAgentConfig) -> Self {
+        Self {
+            name: STOP_SUBAGENT,
+            description: stop_subagent_description(),
+            parameters: stop_subagent_parameters(),
+            refusal: policy.only_main_spawns.clone(),
+        }
+    }
+}
+
+#[async_trait]
+impl AgentTool for RefusingNestedSubAgentTool {
+    fn name(&self) -> &str {
+        self.name
+    }
+
+    fn description(&self) -> &str {
+        self.description
+    }
+
+    fn parameters(&self) -> &Value {
+        &self.parameters
+    }
+
+    fn exposure(&self) -> heiko_agent::tool::Exposure {
+        heiko_agent::tool::Exposure::Nested
+    }
+
+    async fn call(
+        &self,
+        _args: Value,
+        _ctx: ToolCtx,
+    ) -> Result<ToolOutput, ToolError> {
+        Err(self.refusal.clone().into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use hegel::{TestCase, generators as gs};
@@ -1513,6 +1981,101 @@ mod tests {
             .await
             .expect_err("sub-agent cannot await");
         assert!(!err.to_string().is_empty());
+    }
+
+    #[tokio::test]
+    async fn poll_steer_and_stop_subagents_work_and_match_refusing_schemas() {
+        use heiko_agent::tool::{AgentTool as _, Exposure};
+        let agents = SubAgents::default();
+        let running_id = insert_child(&agents, "sub-run");
+        let kept_id = insert_child(&agents, "sub-kept");
+        agents.tell(&kept_id, &Event::Outcome);
+        agents.tell(
+            &kept_id,
+            &Event::Settled(
+                Ending::Kept {
+                    text: "done".into(),
+                    limit: None,
+                    changes: vec!["k99".into()],
+                },
+                None,
+            ),
+        );
+
+        let poll = PollSubAgents::new(agents.clone());
+        let steer = SteerSubAgent::new(agents.clone());
+        let stop = StopSubAgent::new(agents.clone());
+        let policy = SubAgentConfig::default();
+
+        for (live, refused) in [
+            (
+                &poll as &dyn AgentTool,
+                RefusingNestedSubAgentTool::poll(&policy),
+            ),
+            (&steer, RefusingNestedSubAgentTool::steer(&policy)),
+            (&stop, RefusingNestedSubAgentTool::stop(&policy)),
+        ] {
+            assert_eq!(live.name(), refused.name());
+            assert_eq!(live.description(), refused.description());
+            assert_eq!(live.parameters(), refused.parameters());
+            assert_eq!(live.exposure(), Exposure::Nested);
+            assert_eq!(refused.exposure(), Exposure::Nested);
+            assert!(
+                refused.call(json!({}), ToolCtx::detached()).await.is_err()
+            );
+        }
+
+        // Poll all without taking ownership.
+        let polled = poll
+            .call(json!({}), ToolCtx::detached())
+            .await
+            .unwrap()
+            .structured
+            .unwrap();
+        assert_eq!(polled["running"], 1);
+        assert_eq!(polled["results"][0]["status"], "running");
+        assert_eq!(polled["results"][1]["status"], "kept");
+        assert_eq!(polled["results"][1]["taken"], false);
+        assert_eq!(agents.taken(&kept_id), Some(false));
+
+        // Steer running succeeds; steer ended returns steered=false.
+        let steered = steer
+            .call(
+                json!({ "run_id": "sub-run", "message": "focus on perf" }),
+                ToolCtx::detached(),
+            )
+            .await
+            .unwrap()
+            .structured
+            .unwrap();
+        assert_eq!(steered["steered"], true);
+        let not_steered = steer
+            .call(
+                json!({ "run_id": "sub-kept", "message": "too late" }),
+                ToolCtx::detached(),
+            )
+            .await
+            .unwrap()
+            .structured
+            .unwrap();
+        assert_eq!(not_steered["steered"], false);
+
+        // Stop running succeeds; second stop on checking/ended returns false.
+        let stopped = stop
+            .call(json!({ "run_id": "sub-run" }), ToolCtx::detached())
+            .await
+            .unwrap()
+            .structured
+            .unwrap();
+        assert_eq!(stopped["stopped"], true);
+        agents.tell(&running_id, &Event::Outcome);
+        let stopped_again = stop
+            .call(json!({ "run_id": "sub-run" }), ToolCtx::detached())
+            .await
+            .unwrap()
+            .structured
+            .unwrap();
+        assert_eq!(stopped_again["stopped"], false);
     }
 
     #[hegel::test(test_cases = 100)]
