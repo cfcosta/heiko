@@ -1,5 +1,5 @@
 //! Helpers shared by the tests that drive whole runs: heiko-agent's own
-//! ([`heiko_agent::testing::support`]) plus lightweight test doubles.
+//! ([`crate::testing::support`]) plus lightweight test doubles.
 
 #![allow(unused_imports, dead_code)]
 
@@ -7,7 +7,6 @@ use std::{future::Future, pin::Pin};
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
-pub use heiko_agent::testing::support::*;
 use heiko_agent::{
     agent::{Agent, Input, Outcome, Run},
     error::{PluginError, ToolError},
@@ -18,6 +17,8 @@ use heiko_agent::{
 use heiko_ai::message::{InputBlock, Message, UserContent};
 use heiko_store::Store;
 use serde_json::{Value, json};
+
+pub use crate::testing::support::*;
 
 /// Opens a fresh in-memory SQLite store.
 pub async fn memory_store() -> Store {

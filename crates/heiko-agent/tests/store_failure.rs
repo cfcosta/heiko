@@ -86,7 +86,7 @@ fn sabotage(path: PathBuf) -> FnTool {
 /// turn's messages and usage were written together or not at all.
 #[hegel::test(test_cases = 20)]
 fn a_failed_turn_write_leaves_no_partial_turn(tc: TestCase) {
-    let driver = heiko_agent::testing::filler(&tc);
+    let driver = crate::testing::filler(&tc);
     let widths: Vec<usize> = tc.draw(
         gs::vecs(gs::integers::<usize>().min_value(1).max_value(3)).max_size(3),
     );
@@ -278,7 +278,7 @@ fn assert_whole_turns(entries: &[Entry], tool_widths: &[usize]) -> usize {
 /// token/turn totals in the underlying store.
 #[hegel::test(test_cases = 50)]
 fn any_injected_store_fault_during_run_leaves_consistent_state(tc: TestCase) {
-    let driver = heiko_agent::testing::filler(&tc);
+    let driver = crate::testing::filler(&tc);
     let widths: Vec<usize> = tc.draw(
         gs::vecs(gs::integers::<usize>().min_value(1).max_value(3)).max_size(3),
     );

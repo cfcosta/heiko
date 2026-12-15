@@ -4,8 +4,9 @@
 
 use std::collections::BTreeSet;
 
-use heiko_luau_plugins_host::parity::{self, Luau};
 use heiko_ui_plugin::{Seam, UiPlugin, points, services::names, slots};
+
+use crate::parity_table::{self as parity, Luau};
 
 const SKILL: &str = include_str!("../skill/SKILL.md");
 

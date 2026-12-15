@@ -169,7 +169,7 @@ fn loop_over_generated_scripts_nightly(tc: TestCase) {
 }
 
 fn loop_over_generated_scripts_body(tc: TestCase) {
-    let driver = heiko_agent::testing::filler(&tc);
+    let driver = crate::testing::filler(&tc);
     let turns: Vec<Vec<ScriptedCall>> = tc
         // A turn without tool calls ends the run, so every turn before the
         // final text turn calls at least one tool.
@@ -874,7 +874,7 @@ enum Ends {
 /// never reaches a later hook or the tool.
 #[hegel::test(test_cases = 60)]
 fn before_tool_hooks_fold_in_order_and_the_first_stop_wins(tc: TestCase) {
-    let driver = heiko_agent::testing::filler(&tc);
+    let driver = crate::testing::filler(&tc);
     let calls = tc.draw(gs::integers::<usize>().min_value(1).max_value(4));
     let names = ["first", "second", "third"];
     let plugins = tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
@@ -1302,7 +1302,7 @@ fn tools_adds_several_in_order() {
 /// one group overlaps another.
 #[hegel::test(test_cases = 60)]
 fn grouped_calls_run_together_and_apart(tc: TestCase) {
-    let driver = heiko_agent::testing::filler(&tc);
+    let driver = crate::testing::filler(&tc);
     // Each call's duration is unique, so its interval names it.
     let tools: Vec<&'static str> = tc.draw(
         gs::vecs(gs::sampled_from(vec!["a", "b", "g", "h"]))

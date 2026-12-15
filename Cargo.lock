@@ -3208,7 +3208,6 @@ dependencies = [
  "async-trait",
  "futures-util",
  "hegeltest",
- "heiko-agent",
  "heiko-ai",
  "heiko-artifacts",
  "heiko-store",

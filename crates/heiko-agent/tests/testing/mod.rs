@@ -1,4 +1,4 @@
-//! What a loop ([`crate::runner::driver::Loop`]) is held to, for any
+//! What a loop ([`heiko_agent::runner::driver::Loop`]) is held to, for any
 //! filler of `heiko.loop` to check itself against (ADR 0045): the runner's
 //! model, and the checks the tests that drive whole runs share.
 
@@ -6,22 +6,21 @@ pub mod loop_model;
 pub mod support;
 
 use async_trait::async_trait;
-use heiko_ai::message::UserContent;
-use heiko_store::StoreError;
-
-use crate::{
+use heiko_agent::{
     agent::Compacted,
     runner::{
         RunResult,
         driver::{IdleRun, Loop, LoopRun},
     },
 };
+use heiko_ai::message::UserContent;
+use heiko_store::StoreError;
 
 /// Every loop heiko-agent checks its run suites against: its own, and one
 /// put together from the run's steps.
 pub fn fillers() -> [std::sync::Arc<dyn Loop>; 2] {
     [
-        std::sync::Arc::new(crate::runner::driver::Kernel),
+        std::sync::Arc::new(heiko_agent::runner::driver::Kernel),
         std::sync::Arc::new(Stepwise),
     ]
 }
@@ -39,9 +38,9 @@ pub fn filler(tc: &hegel::TestCase) -> std::sync::Arc<dyn Loop> {
 }
 
 /// A loop put together from the run's steps ([`LoopRun::begin`],
-/// [`BegunRun::turn`](crate::runner::driver::BegunRun::turn),
-/// [`BegunRun::end`](crate::runner::driver::BegunRun::end)), apart from
-/// [`crate::runner::driver::Kernel`]'s own: what the model checks of any
+/// [`BegunRun::turn`](heiko_agent::runner::driver::BegunRun::turn),
+/// [`BegunRun::end`](heiko_agent::runner::driver::BegunRun::end)), apart from
+/// [`heiko_agent::runner::driver::Kernel`]'s own: what the model checks of any
 /// filler, it checks of this one too.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Stepwise;

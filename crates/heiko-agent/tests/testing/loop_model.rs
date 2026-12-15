@@ -57,6 +57,24 @@ use std::{
 use async_trait::async_trait;
 use futures_util::{FutureExt, Stream, future::BoxFuture};
 use hegel::{TestCase, generators as gs};
+use heiko_agent::{
+    agent::{Agent, AgentError, Outcome, RunControl},
+    error::{PluginError, ToolError},
+    event::{RunEvent, StopReason},
+    plugin::{
+        ContextView,
+        FinishedRun,
+        Plugin,
+        PluginCtx,
+        PluginRun,
+        Rewrite,
+        RunPlan,
+        StopDecision,
+        Trigger,
+    },
+    runner::driver::Loop,
+    tool::{AgentTool, ExecutionMode, Exposure, RunId, ToolCtx, ToolOutput},
+};
 use heiko_ai::{
     event::{AssistantEvent, DoneReason, ErrorReason},
     llm::{EventStream, Llm, LlmError, LlmSession},
@@ -94,24 +112,6 @@ use super::support::{
     assert_grammar,
     assert_results_follow_calls,
     counter_clock,
-};
-use crate::{
-    agent::{Agent, AgentError, Outcome, RunControl},
-    error::{PluginError, ToolError},
-    event::{RunEvent, StopReason},
-    plugin::{
-        ContextView,
-        FinishedRun,
-        Plugin,
-        PluginCtx,
-        PluginRun,
-        Rewrite,
-        RunPlan,
-        StopDecision,
-        Trigger,
-    },
-    runner::driver::Loop,
-    tool::{AgentTool, ExecutionMode, Exposure, RunId, ToolCtx, ToolOutput},
 };
 
 /// The tools the model calls: one that runs alongside the others, one
@@ -501,7 +501,7 @@ impl PluginRun for HarnessRun {
     /// on itself for good.
     async fn after_tool_result(
         &mut self,
-        _view: &crate::plugin::ToolResultView<'_>,
+        _view: &heiko_agent::plugin::ToolResultView<'_>,
         _output: &mut ToolOutput,
         _ctx: &PluginCtx,
     ) -> Result<(), PluginError> {
@@ -2042,7 +2042,7 @@ impl Machine {
 
 /// Runs the loop with `driver` against its model, for `steps` drawn
 /// steps under a drawn retry policy, checking every invariant after
-/// each: what [`crate::runner::driver::Loop`]s are held to.
+/// each: what [`heiko_agent::runner::driver::Loop`]s are held to.
 pub fn check(tc: TestCase, driver: Arc<dyn Loop>, store: Store, steps: i64) {
     let max_attempts = tc.draw(gs::integers::<u32>().min_value(1).max_value(3));
     let mut machine = Machine::new(policy(max_attempts), driver, store);

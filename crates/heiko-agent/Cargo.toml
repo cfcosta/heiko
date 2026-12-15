@@ -12,9 +12,6 @@ publish.workspace = true
 # Serialize and deserialize run events, for interfaces that carry them
 # over a wire (decision 0013).
 serde = ["serde/rc"]
-# What a loop is held to (`testing`): the runner's model, for any filler
-# of `heiko.loop` to check itself against.
-testing = ["dep:hegeltest"]
 
 [dependencies]
 async-trait.workspace = true
@@ -31,10 +28,8 @@ uuid.workspace = true
 heiko-ai.workspace = true
 heiko-artifacts.workspace = true
 heiko-store.workspace = true
-hegeltest = { workspace = true, optional = true }
 
 [dev-dependencies]
-heiko-agent = { workspace = true, features = ["testing"] }
 heiko-store-sqlite.workspace = true
 tempfile.workspace = true
 hegeltest.workspace = true

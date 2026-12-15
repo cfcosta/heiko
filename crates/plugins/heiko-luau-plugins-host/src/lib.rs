@@ -31,7 +31,6 @@ pub mod looping;
 pub mod mailbox;
 
 pub mod packages;
-pub mod parity;
 pub mod place;
 pub mod pool;
 pub mod registry;

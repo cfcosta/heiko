@@ -118,7 +118,7 @@ fn changes() -> impl PrintableGenerator<Changes> {
 /// fields as `null` included).
 #[hegel::test(test_cases = 60)]
 fn typed_run_round_trips_the_final_message(tc: TestCase) {
-    let driver = heiko_agent::testing::filler(&tc);
+    let driver = crate::testing::filler(&tc);
     let value = tc.draw(changes());
     let message = serde_json::to_string(&value).unwrap();
     let llm = ScriptedModel::new().turn(|t| t.text(message.clone()));
@@ -306,7 +306,7 @@ fn project(message: &Message) -> (String, String) {
 /// transcript changes when it is forked.
 #[hegel::test(test_cases = 40)]
 fn forks_continue_from_their_checkpoint(tc: TestCase) {
-    let driver = heiko_agent::testing::filler(&tc);
+    let driver = crate::testing::filler(&tc);
     let plan: Vec<(usize, u8)> = {
         let root_calls = tc.draw(gs::integers::<u8>().max_value(2));
         let forks = tc.draw(gs::integers::<usize>().max_value(4));
@@ -446,7 +446,7 @@ fn run_of(event: &RunEvent) -> &RunId {
 /// and each child runs inside one of the supervisor's tool batches.
 #[hegel::test(test_cases = 40)]
 fn supervisor_with_sub_agents(tc: TestCase) {
-    let driver = heiko_agent::testing::filler(&tc);
+    let driver = crate::testing::filler(&tc);
     let batches: Vec<usize> = tc.draw(
         gs::vecs(gs::integers::<usize>().min_value(1).max_value(3)).max_size(3),
     );
@@ -705,7 +705,7 @@ fn a_sub_agent_tool_outside_a_run_fails() {
 /// normally after its last turn.
 #[hegel::test(test_cases = 60)]
 fn limits_end_the_run_at_the_first_turn_that_reaches_one(tc: TestCase) {
-    let driver = heiko_agent::testing::filler(&tc);
+    let driver = crate::testing::filler(&tc);
     let costs = || gs::sampled_from(vec![0.0, 0.25, 0.5]);
     let turns: Vec<(usize, f64, u64)> = tc.draw(
         gs::vecs(hegel::tuples!(
@@ -1030,7 +1030,7 @@ fn a_fork_counts_turns_from_its_fork_point() {
 /// had stored up to.
 #[hegel::test(test_cases = 40)]
 fn forking_sub_agents_start_from_their_callers_turn(tc: TestCase) {
-    let driver = heiko_agent::testing::filler(&tc);
+    let driver = crate::testing::filler(&tc);
     let batches: Vec<Vec<bool>> = tc.draw(
         gs::vecs(gs::vecs(gs::booleans()).min_size(1).max_size(4)).max_size(3),
     );

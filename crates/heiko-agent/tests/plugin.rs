@@ -489,7 +489,7 @@ fn charged_usage_counts() {
 /// made while it finishes, after `RunEnd`, are only stored.
 #[hegel::test(test_cases = 40)]
 fn charges_are_kept_per_plugin(tc: hegel::TestCase) {
-    let driver = heiko_agent::testing::filler(&tc);
+    let driver = crate::testing::filler(&tc);
     use hegel::generators::{self as gs, Generator as _};
     let names = tc.draw(gs::subsequences(vec!["judge", "pruner", "goal"]));
     // Costs are multiples of 1/1024, so sums are exact.
@@ -607,7 +607,7 @@ fn charges_are_kept_per_plugin(tc: hegel::TestCase) {
 /// same bodies in the same order.
 #[hegel::test(test_cases = 30)]
 fn published_bodies_are_reported_and_recorded(tc: hegel::TestCase) {
-    let driver = heiko_agent::testing::filler(&tc);
+    let driver = crate::testing::filler(&tc);
     use hegel::generators as gs;
     let bodies: Vec<Value> = tc
         .draw(gs::vecs(gs::integers::<u32>()).max_size(5))

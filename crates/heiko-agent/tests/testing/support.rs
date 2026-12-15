@@ -1,18 +1,17 @@
 //! Checks shared by the tests that drive whole runs, a loop's
-//! ([`crate::runner::driver::Loop`]) among them.
+//! ([`heiko_agent::runner::driver::Loop`]) among them.
 
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
 
-use heiko_ai::message::{AssistantBlock, Message, StopReason, Usage};
-use heiko_store::{Entry, Store};
-
-use crate::{
+use heiko_agent::{
     event::{LimitKind, RunEvent},
     limits::Limits,
 };
+use heiko_ai::message::{AssistantBlock, Message, StopReason, Usage};
+use heiko_store::{Entry, Store};
 
 /// The run's stored transcript, as messages.
 pub async fn stored(store: &Store, run: &str) -> Vec<Message> {
@@ -93,7 +92,7 @@ pub fn reference(
 }
 
 /// A counter clock, so timestamps are deterministic.
-pub fn counter_clock() -> crate::runner::Clock {
+pub fn counter_clock() -> heiko_agent::runner::Clock {
     let next = Arc::new(Mutex::new(0u64));
     Arc::new(move || {
         let mut n = next.lock().unwrap();

@@ -3,6 +3,7 @@
 //! costs (docs/reference/testing.md, "One binary per crate").
 
 mod common;
+mod testing;
 
 mod agent_loop;
 mod compile;

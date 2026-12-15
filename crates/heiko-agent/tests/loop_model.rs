@@ -1,15 +1,14 @@
 //! The agent loop (`docs/reference/agent-loop.md`) against a model of
-//! it ([`heiko_agent::testing::loop_model`]), driven by heiko-agent's own
+//! it ([`crate::testing::loop_model`]), driven by heiko-agent's own
 //! loop: what any filler of `heiko.loop` is held to as well.
 
 use std::sync::Arc;
 
 use hegel::TestCase;
-use heiko_agent::{
-    runner::driver::Kernel,
-    testing::{Stepwise, loop_model},
-};
+use heiko_agent::runner::driver::Kernel;
 use heiko_store::Store;
+
+use crate::testing::{Stepwise, loop_model};
 
 #[allow(
     clippy::disallowed_methods,

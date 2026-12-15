@@ -14,7 +14,5 @@ mod record;
 pub mod runner;
 pub mod schema;
 pub mod symbolic_io;
-#[cfg(feature = "testing")]
-pub mod testing;
 pub mod tool;
 pub mod validation;
