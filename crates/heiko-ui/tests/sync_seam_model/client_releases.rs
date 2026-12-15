@@ -3,10 +3,7 @@
 use std::{io, path::Path};
 
 use heiko_luau_plugins_host::{registry::Registry, runtime::Manifest};
-use heiko_remote::{
-    outbox::ClientScope,
-    wire::{Capabilities, ClientServices},
-};
+use heiko_remote::outbox::ClientScope;
 use heiko_ui_client::{
     release::{
         Notice,
@@ -126,9 +123,6 @@ fn additional_peer(
     let conn = harness.alloc_conn();
     let hello = Hello::Pair {
         version: VERSION,
-        capabilities: Capabilities {
-            client_services: if v1 { vec![1] } else { Vec::new() },
-        },
         replica: ReplicaId::random(),
         secret: secret.as_str().to_owned(),
         name: name.to_owned(),
@@ -162,10 +156,7 @@ fn additional_peer(
         })
         .unwrap();
     harness.dispatch_server_actions(actions);
-    assert_eq!(
-        harness.server.client_services(conn),
-        v1.then_some(ClientServices::V1)
-    );
+    let _ = v1;
     (conn, scope)
 }
 
@@ -234,8 +225,12 @@ fn request(
     if corrupt {
         chunk.bytes[0] ^= 1;
     }
-    let payload =
-        Payload::encode_wire(&ChunkReply { request, answer }).unwrap();
+    let payload = Payload::encode_wire(
+        &heiko_ui_plugin::wire::ClientReplyBody::ReleaseChunk(Box::new(
+            ChunkReply { request, answer },
+        )),
+    )
+    .unwrap();
     let before = harness.server.feed_seq();
     let (recipient, down) = harness
         .server
@@ -427,18 +422,8 @@ fn client_release_repair_resumes_the_verified_archive_after_merkle_repair() {
     let scope = ClientScope::from(harness.phone_creds.as_ref().unwrap());
     let (pinned_conn, pinned_scope) =
         additional_peer(&mut harness, "Pinned phone", true);
-    let (legacy_conn, legacy_scope) =
+    let (_legacy_conn, _legacy_scope) =
         additional_peer(&mut harness, "Older phone", false);
-    assert!(
-        harness
-            .server
-            .client_reply_target(
-                legacy_conn,
-                &legacy_scope.pairing,
-                &harness.devices
-            )
-            .is_err()
-    );
     assert!(
         harness
             .server

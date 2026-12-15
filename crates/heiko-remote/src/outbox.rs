@@ -51,8 +51,6 @@ pub struct Outbox {
     pending: VecDeque<(u64, Payload)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     target_pairing: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    client_services_version: Option<u32>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     client_operations: BTreeMap<u64, PendingClientOperation>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -78,7 +76,6 @@ impl Outbox {
             last: 0,
             pending: VecDeque::new(),
             target_pairing: None,
-            client_services_version: None,
             client_operations: BTreeMap::new(),
             discarded_client_operations: BTreeSet::new(),
         }

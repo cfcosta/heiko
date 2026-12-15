@@ -19,6 +19,7 @@ use heiko_ui_plugin::{
     Services,
     app::{ClientStatus, ClientStatusReply, Commit},
     client_services::{self, Error, Origin, Port, Read, Submission},
+    wire::ClientReplyBody,
 };
 use heiko_ui_state::client_reads::{Notice, Reply, Subscriptions, Ticket};
 use tokio::sync::oneshot;
@@ -129,8 +130,14 @@ impl HostEventsTx {
                         }
                         (Ok(_), Err(_)) => ChunkAnswer::Unavailable,
                     };
-                    let response = ChunkReply { request, answer };
-                    if let Ok(body) = heiko_crdt::canonical::encode(&response) {
+                    let response =
+                        ClientReplyBody::ReleaseChunk(Box::new(ChunkReply {
+                            request,
+                            answer,
+                        }));
+                    if let Ok(body) =
+                        heiko_crdt::canonical::encode_wire(&response)
+                    {
                         let _ = (remote.reply)(correlation, body).await;
                     }
                 }
@@ -152,17 +159,19 @@ impl HostEventsTx {
                 {
                     let answer =
                         remote_read(service, remote.origin, *query).await;
-                    let mut encoded =
-                        heiko_crdt::canonical::encode(&ClientReadReply {
+                    let mut encoded = heiko_crdt::canonical::encode_wire(
+                        &ClientReplyBody::Read(Box::new(ClientReadReply {
                             answer,
-                        });
+                        })),
+                    );
                     if encoded.as_ref().is_ok_and(|body| {
                         body.len() > heiko_remote::wire::MAX_CLIENT_REPLY
                     }) {
-                        encoded =
-                            heiko_crdt::canonical::encode(&ClientReadReply {
+                        encoded = heiko_crdt::canonical::encode_wire(
+                            &ClientReplyBody::Read(Box::new(ClientReadReply {
                                 answer: ClientReadStatus::Failed,
-                            });
+                            })),
+                        );
                     }
                     if let Ok(body) = encoded {
                         let _ = (remote.reply)(correlation, body).await;
@@ -194,12 +203,14 @@ impl HostEventsTx {
                         }
                         Err(_) => ClientStatus::Unavailable,
                     };
-                    let response = ClientStatusReply {
+                    let response = ClientReplyBody::Status(ClientStatusReply {
                         operation,
                         project,
                         answer,
-                    };
-                    if let Ok(body) = heiko_crdt::canonical::encode(&response) {
+                    });
+                    if let Ok(body) =
+                        heiko_crdt::canonical::encode_wire(&response)
+                    {
                         let _ = (remote.reply)(correlation, body).await;
                     }
                 }
@@ -221,12 +232,15 @@ impl HostEventsTx {
                             .unwrap_or(false),
                         Err(_) => false,
                     };
-                    let response = ClientConsumedReply {
-                        operation,
-                        project,
-                        consumed,
-                    };
-                    if let Ok(body) = heiko_crdt::canonical::encode(&response) {
+                    let response =
+                        ClientReplyBody::Consumed(ClientConsumedReply {
+                            operation,
+                            project,
+                            consumed,
+                        });
+                    if let Ok(body) =
+                        heiko_crdt::canonical::encode_wire(&response)
+                    {
                         let _ = (remote.reply)(correlation, body).await;
                     }
                 }

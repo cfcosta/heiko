@@ -12,7 +12,7 @@ use heiko_ui_client::{
 use serde::{Deserialize, Serialize};
 
 use super::{FORMAT_VERSION, Outbox, Payload};
-use crate::{Credentials, wire::ClientServices};
+use crate::Credentials;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientScope {
@@ -129,37 +129,11 @@ impl Outbox {
 
     pub fn clear_client_scope(&mut self) -> bool {
         self.target_pairing = None;
-        let changed = self.client_services_version.take().is_some()
-            || !self.client_operations.is_empty()
+        let changed = !self.client_operations.is_empty()
             || !self.discarded_client_operations.is_empty();
         self.client_operations.clear();
         self.discarded_client_operations.clear();
         changed
-    }
-
-    /// Records the last capability negotiated for this pairing for offline use.
-    pub fn note_client_services(
-        &mut self,
-        scope: &ClientScope,
-        services: Option<ClientServices>,
-    ) -> bool {
-        let version = services.map(|ClientServices::V1| 1);
-        if !self.matches_client_scope(scope)
-            || self.client_services_version == version
-        {
-            return false;
-        }
-        self.client_services_version = version;
-        true
-    }
-
-    pub fn known_client_services(
-        &self,
-        scope: &ClientScope,
-    ) -> Option<ClientServices> {
-        (self.matches_client_scope(scope)
-            && self.client_services_version == Some(1))
-        .then_some(ClientServices::V1)
     }
 
     pub fn is_client_delivery(&self, id: u64) -> bool {

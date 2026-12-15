@@ -1233,14 +1233,12 @@ impl Machine {
         let hello = match (&self.phones[i].credentials, open) {
             (Some(credentials), _) => Hello::Resume {
                 version,
-                capabilities: Default::default(),
                 replica,
                 token: credentials.token.clone(),
                 last: self.phones[i].last_seq,
             },
             (None, secret) => Hello::Pair {
                 version,
-                capabilities: Default::default(),
                 replica,
                 secret: secret.unwrap_or_else(|| "22222222".into()),
                 name: "Old".into(),

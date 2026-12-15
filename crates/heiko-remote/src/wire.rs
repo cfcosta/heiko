@@ -53,51 +53,12 @@ pub struct FeedCursor {
     pub seq: u64,
 }
 
-/// Optional features offered by one authenticated transport connection.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Capabilities {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub client_services: Vec<u32>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClientServices {
-    V1,
-}
-
-impl Capabilities {
-    pub(crate) fn offer() -> Self {
-        Self::from_services(Some(ClientServices::V1))
-    }
-
-    pub(crate) fn from_services(version: Option<ClientServices>) -> Self {
-        Self {
-            client_services: match version {
-                Some(ClientServices::V1) => vec![1],
-                None => Vec::new(),
-            },
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.client_services.is_empty()
-    }
-
-    pub fn common_services(&self, other: &Self) -> Option<ClientServices> {
-        (self.client_services.contains(&1)
-            && other.client_services.contains(&1))
-        .then_some(ClientServices::V1)
-    }
-}
-
 /// A phone's first frame.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Hello {
     /// Trade a one-time pairing secret for a device token.
     Pair {
         version: u32,
-        #[serde(default, skip_serializing_if = "Capabilities::is_empty")]
-        capabilities: Capabilities,
         /// The phone's stable replica identity, kept across re-pairings.
         replica: ReplicaId,
         secret: String,
@@ -107,8 +68,6 @@ pub enum Hello {
     /// applied, to be sent what it missed.
     Resume {
         version: u32,
-        #[serde(default, skip_serializing_if = "Capabilities::is_empty")]
-        capabilities: Capabilities,
         /// The phone's stable replica identity.
         replica: ReplicaId,
         token: String,
@@ -117,13 +76,6 @@ pub enum Hello {
 }
 
 impl Hello {
-    pub fn capabilities(&self) -> &Capabilities {
-        match self {
-            Self::Pair { capabilities, .. }
-            | Self::Resume { capabilities, .. } => capabilities,
-        }
-    }
-
     pub fn version(&self) -> u32 {
         match self {
             Self::Pair { version, .. } | Self::Resume { version, .. } => {
@@ -138,8 +90,6 @@ impl Hello {
 pub enum Answer {
     Welcome {
         version: u32,
-        #[serde(default, skip_serializing_if = "Capabilities::is_empty")]
-        capabilities: Capabilities,
         /// The computer's stable replica identity, persisted across restarts
         /// and certificate rotations.
         host_id: ReplicaId,
@@ -480,135 +430,6 @@ mod tests {
 
     use super::*;
 
-    // These pre-extension readers intentionally have no negotiation field.
-    #[derive(Debug, PartialEq, Serialize, Deserialize)]
-    enum LegacyHello {
-        Pair {
-            version: u32,
-            replica: ReplicaId,
-            secret: String,
-            name: String,
-        },
-        Resume {
-            version: u32,
-            replica: ReplicaId,
-            token: String,
-            last: Option<FeedCursor>,
-        },
-    }
-
-    #[derive(Debug, PartialEq, Serialize, Deserialize)]
-    enum LegacyAnswer {
-        Welcome {
-            version: u32,
-            host_id: ReplicaId,
-            host: String,
-            device: String,
-            token: Option<String>,
-            feed: ReplicaId,
-            resumed: bool,
-            executed: DotContext,
-        },
-    }
-
-    // Captured v4 shapes encoded independently of the current wire types.
-    const LEGACY_PAIR: &[u8] = &[
-        0xa1, 0x64, 0x50, 0x61, 0x69, 0x72, 0xa4, 0x67, 0x76, 0x65, 0x72, 0x73,
-        0x69, 0x6f, 0x6e, 0x04, 0x67, 0x72, 0x65, 0x70, 0x6c, 0x69, 0x63, 0x61,
-        0x50, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
-        0x01, 0x01, 0x01, 0x01, 0x01, 0x66, 0x73, 0x65, 0x63, 0x72, 0x65, 0x74,
-        0x68, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x30, 0x64, 0x6e, 0x61,
-        0x6d, 0x65, 0x65, 0x70, 0x68, 0x6f, 0x6e, 0x65,
-    ];
-    const LEGACY_RESUME: &[u8] = &[
-        0xa1, 0x66, 0x52, 0x65, 0x73, 0x75, 0x6d, 0x65, 0xa4, 0x67, 0x76, 0x65,
-        0x72, 0x73, 0x69, 0x6f, 0x6e, 0x04, 0x67, 0x72, 0x65, 0x70, 0x6c, 0x69,
-        0x63, 0x61, 0x50, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
-        0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x65, 0x74, 0x6f, 0x6b, 0x65,
-        0x6e, 0x65, 0x74, 0x6f, 0x6b, 0x65, 0x6e, 0x64, 0x6c, 0x61, 0x73, 0x74,
-        0xa2, 0x64, 0x66, 0x65, 0x65, 0x64, 0x50, 0x03, 0x03, 0x03, 0x03, 0x03,
-        0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x63,
-        0x73, 0x65, 0x71, 0x07,
-    ];
-    const LEGACY_WELCOME: &[u8] = &[
-        0xa1, 0x67, 0x57, 0x65, 0x6c, 0x63, 0x6f, 0x6d, 0x65, 0xa8, 0x67, 0x76,
-        0x65, 0x72, 0x73, 0x69, 0x6f, 0x6e, 0x04, 0x67, 0x68, 0x6f, 0x73, 0x74,
-        0x5f, 0x69, 0x64, 0x50, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02,
-        0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x64, 0x68, 0x6f, 0x73,
-        0x74, 0x64, 0x64, 0x65, 0x73, 0x6b, 0x66, 0x64, 0x65, 0x76, 0x69, 0x63,
-        0x65, 0x67, 0x70, 0x68, 0x6f, 0x6e, 0x65, 0x2d, 0x31, 0x65, 0x74, 0x6f,
-        0x6b, 0x65, 0x6e, 0xf6, 0x64, 0x66, 0x65, 0x65, 0x64, 0x50, 0x03, 0x03,
-        0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03,
-        0x03, 0x03, 0x67, 0x72, 0x65, 0x73, 0x75, 0x6d, 0x65, 0x64, 0xf5, 0x68,
-        0x65, 0x78, 0x65, 0x63, 0x75, 0x74, 0x65, 0x64, 0xa1, 0x69, 0x69, 0x6e,
-        0x74, 0x65, 0x72, 0x76, 0x61, 0x6c, 0x73, 0xa0,
-    ];
-
-    #[test]
-    fn client_wire_capability_preserves_v4_pair_resume_and_welcome() {
-        const V4: u32 = 4;
-        assert_eq!(VERSION, V4);
-        let replica = ReplicaId::from_bytes([1; 16]);
-        let host_id = ReplicaId::from_bytes([2; 16]);
-        let feed = ReplicaId::from_bytes([3; 16]);
-        let cursor = FeedCursor { feed, seq: 7 };
-        let pair = LegacyHello::Pair {
-            version: V4,
-            replica,
-            secret: "00000000".to_owned(),
-            name: "phone".to_owned(),
-        };
-        let resume = LegacyHello::Resume {
-            version: V4,
-            replica,
-            token: "token".to_owned(),
-            last: Some(cursor),
-        };
-        for (old, fixture) in [(pair, LEGACY_PAIR), (resume, LEGACY_RESUME)] {
-            assert_eq!(encode(&old).unwrap(), fixture);
-            let mut modern = decode::<Hello>(fixture).unwrap();
-            assert!(modern.capabilities().is_empty());
-            assert_eq!(encode(&modern).unwrap(), fixture);
-            match &mut modern {
-                Hello::Pair { capabilities, .. }
-                | Hello::Resume { capabilities, .. } => {
-                    *capabilities = Capabilities::offer();
-                }
-            }
-            assert_eq!(
-                decode::<LegacyHello>(&encode(&modern).unwrap()).unwrap(),
-                old
-            );
-        }
-
-        let old = LegacyAnswer::Welcome {
-            version: V4,
-            host_id,
-            host: "desk".to_owned(),
-            device: "phone-1".to_owned(),
-            token: None,
-            feed,
-            resumed: true,
-            executed: DotContext::default(),
-        };
-        assert_eq!(encode(&old).unwrap(), LEGACY_WELCOME);
-        let mut modern = decode::<Answer>(LEGACY_WELCOME).unwrap();
-        assert_eq!(encode(&modern).unwrap(), LEGACY_WELCOME);
-        let Answer::Welcome { capabilities, .. } = &mut modern else {
-            panic!("welcome");
-        };
-        assert_eq!(Capabilities::offer().common_services(capabilities), None);
-        *capabilities = Capabilities::offer();
-        assert_eq!(
-            decode::<LegacyAnswer>(&encode(&modern).unwrap()).unwrap(),
-            old
-        );
-        assert_eq!(
-            Capabilities::default().common_services(&Capabilities::offer()),
-            None
-        );
-    }
-
     #[test]
     fn frames_roundtrip_as_binary_cbor() {
         let replica = ReplicaId::from_bytes([1; 16]);
@@ -616,7 +437,6 @@ mod tests {
         let feed = ReplicaId::from_bytes([3; 16]);
         let hello = Hello::Resume {
             version: VERSION,
-            capabilities: Default::default(),
             replica,
             token: "t".into(),
             last: Some(FeedCursor { feed, seq: 3 }),
@@ -629,7 +449,6 @@ mod tests {
         executed.insert(Dot::new(replica, 2));
         let welcome = Answer::Welcome {
             version: VERSION,
-            capabilities: Capabilities::default(),
             host_id,
             host: "desk".into(),
             device: "dev-1".into(),

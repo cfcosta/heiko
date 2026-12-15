@@ -638,18 +638,12 @@ async fn client_device_author_gate_offline_edit_sync_and_both_views() {
         None,
     );
     assert!(drain_machine(&mut machine, &phone_dir, init).is_empty());
-    let initial_services = socket.client_services();
     let c1 = machine.handle(MachineEvent::SessionConnected {
         from: From::Session(machine.session_gen()),
         conn_id: 1,
         executed: socket.executed().clone(),
     });
     assert!(drain_machine(&mut machine, &phone_dir, c1).is_empty());
-    let c2 = machine.handle(MachineEvent::SessionCapabilities {
-        conn_id: 1,
-        services: initial_services,
-    });
-    assert!(drain_machine(&mut machine, &phone_dir, c2).is_empty());
     drop(socket);
     let disc = machine.handle(MachineEvent::SessionDisconnected {
         from: From::Session(machine.session_gen()),
@@ -741,18 +735,12 @@ async fn client_device_author_gate_offline_edit_sync_and_both_views() {
     );
     assert!(drain_machine(&mut machine, &phone_dir, init).is_empty());
 
-    let services = socket.client_services();
     let s1 = machine.handle(MachineEvent::SessionConnected {
         from: From::Session(machine.session_gen()),
         conn_id: 1,
         executed: socket.executed().clone(),
     });
     let mut ready_ups = drain_machine(&mut machine, &phone_dir, s1);
-    let s2 = machine.handle(MachineEvent::SessionCapabilities {
-        conn_id: 1,
-        services,
-    });
-    ready_ups.extend(drain_machine(&mut machine, &phone_dir, s2));
     let s3 = machine.handle(MachineEvent::SessionDown {
         from: From::Session(machine.session_gen()),
         cursor: None,

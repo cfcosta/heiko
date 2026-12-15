@@ -330,7 +330,7 @@ mod tests {
     mod client_send_tests {
         use std::collections::BTreeMap;
 
-        use heiko_remote::{Up, outbox::ClientScope, wire::ClientServices};
+        use heiko_remote::{Up, outbox::ClientScope};
         use heiko_ui_client::{
             PackageId,
             RecordId,
@@ -344,6 +344,7 @@ mod tests {
             remote::ClientRequest,
             resolve::{PublishedService, Resolution, resolve},
         };
+        use heiko_ui_plugin::wire::ClientReplyBody;
 
         use super::*;
 
@@ -431,15 +432,6 @@ mod tests {
             })
         }
 
-        fn capability(
-            machine: &mut RemoteMachine,
-            conn_id: u64,
-            services: Option<ClientServices>,
-        ) -> MachineStep {
-            machine
-                .handle(MachineEvent::SessionCapabilities { conn_id, services })
-        }
-
         fn disconnect(machine: &mut RemoteMachine) {
             let from = From::Session(machine.session_gen());
             machine.handle(MachineEvent::SessionDisconnected { from });
@@ -496,21 +488,13 @@ mod tests {
         }
 
         #[test]
-        fn client_phone_send_waits_for_the_latest_atomic_save_and_fresh_capability()
-         {
+        fn client_phone_send_waits_for_the_latest_atomic_save() {
             let credentials = default_credentials();
             let (mut machine, _) =
                 boot_phone(Some(credentials.clone()), phone_outbox(9));
             let first = frozen("first-row", true);
             let second = frozen("selected-later", true);
             let online = frozen("online-only", false);
-            let unknown = submit(&mut machine, &first);
-            assert!(saves(&unknown).is_empty() && wire(&unknown).is_empty());
-            assert!(unknown.outs.iter().any(|out| matches!(out, RemoteOut::Alert { message, .. } if message.contains("Connect once"))));
-            session(&mut machine, 7);
-            assert!(saves(&submit(&mut machine, &first)).is_empty());
-            capability(&mut machine, 7, Some(ClientServices::V1));
-            disconnect(&mut machine);
             let refused = submit(&mut machine, &online);
             assert!(saves(&refused).is_empty());
             assert!(refused.outs.iter().any(|out| matches!(out, RemoteOut::Alert { message, .. } if message.contains("Connect to"))));
@@ -544,8 +528,6 @@ mod tests {
             assert_eq!(snapshot, retry_snapshot);
             let active = session(&mut machine, 8);
             assert!(wire(&active).is_empty());
-            let legacy = capability(&mut machine, 8, None);
-            assert!(wire(&legacy).is_empty());
 
             let root = tempfile::tempdir().unwrap();
             let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -560,11 +542,13 @@ mod tests {
             let (save, result) =
                 observed.recv_timeout(Duration::from_secs(2)).unwrap();
             assert!(result.is_ok());
-            assert!(
-                wire(
-                    &machine.handle(MachineEvent::OutboxSaved { save, result })
-                )
-                .is_empty()
+            let flushed =
+                machine.handle(MachineEvent::OutboxSaved { save, result });
+            let captured: Vec<_> =
+                wire(&flushed).into_iter().map(client_bytes).collect();
+            assert_eq!(
+                captured,
+                [(1, first.bytes().to_vec()), (2, second.bytes().to_vec())]
             );
             writer.flush();
 
@@ -572,22 +556,12 @@ mod tests {
             let scope = ClientScope::from(&credentials);
             assert_eq!(stored.client_operations(&scope).count(), 2);
             let (mut restarted, _) = boot_phone(Some(credentials), stored);
-            assert!(wire(&session(&mut restarted, 9)).is_empty());
-            assert!(
-                wire(&capability(&mut restarted, 8, Some(ClientServices::V1)))
-                    .is_empty()
-            );
-            let sent = capability(&mut restarted, 9, Some(ClientServices::V1));
+            let sent = session(&mut restarted, 9);
             let captured: Vec<_> =
                 wire(&sent).into_iter().map(client_bytes).collect();
             assert_eq!(
                 captured,
                 [(1, first.bytes().to_vec()), (2, second.bytes().to_vec())]
-            );
-            assert_eq!(
-                wire(&capability(&mut restarted, 9, Some(ClientServices::V1)))
-                    .len(),
-                0
             );
             let retries = submit(&mut restarted, &first);
             assert!(wire(&retries).is_empty());
@@ -648,14 +622,12 @@ mod tests {
                     }
                 ));
             };
-            session(&mut machine, 7);
-            capability(&mut machine, 7, None);
             rejected(
                 machine.handle(request(1, scope.clone(), range.clone())),
                 1,
                 ReleaseChunkError::Disconnected,
             );
-            capability(&mut machine, 7, Some(ClientServices::V1));
+            session(&mut machine, 7);
             rejected(
                 machine.handle(request(
                     2,
@@ -794,8 +766,10 @@ mod tests {
                 machine.handle(MachineEvent::ClientReply {
                     conn_id,
                     correlation,
-                    body: Payload::encode_wire(&ClientReadReply { answer })
-                        .unwrap(),
+                    body: Payload::encode_wire(&ClientReplyBody::Read(
+                        Box::new(ClientReadReply { answer }),
+                    ))
+                    .unwrap(),
                 })
             }
 
@@ -875,10 +849,7 @@ mod tests {
                         Some(&ReadState::Unavailable)
                     );
                 }
-                session(&mut machine, 7);
-                assert!(queries(&capability(&mut machine, 7, None)).is_empty());
-                let active =
-                    capability(&mut machine, 7, Some(ClientServices::V1));
+                let active = session(&mut machine, 7);
                 let frames = queries(&active);
                 assert_eq!(frames.len(), 1, "coalesced first page");
                 let (connection, token, _) = &frames[0];
@@ -940,10 +911,7 @@ mod tests {
                     .is_empty()
                 );
                 machine.handle(MachineEvent::SessionRetryReady { from });
-                session(&mut machine, 8);
-                assert!(queries(&capability(&mut machine, 8, None)).is_empty());
-                let new_connection =
-                    capability(&mut machine, 8, Some(ClientServices::V1));
+                let new_connection = session(&mut machine, 8);
                 let fresh = queries(&new_connection);
                 assert!(
                     matches!(fresh.as_slice(), [(8, _, query)] if query.cursor.is_none())
@@ -1085,7 +1053,6 @@ mod tests {
                 let (mut reopened, _) =
                     boot_phone(Some(replacement), machine.outbox().clone());
                 session(&mut reopened, 9);
-                capability(&mut reopened, 9, Some(ClientServices::V1));
                 assert!(
                     select(&mut reopened, &scope, first_mount, vec![garden])
                         .is_empty()
@@ -1137,7 +1104,6 @@ mod tests {
                 let mut registry = Registry::default();
                 let first_mount = mount(&mut registry, 1);
                 session(&mut machine, 7);
-                capability(&mut machine, 7, Some(ClientServices::V1));
                 let operation = frozen("task", true);
                 let id = operation.request().id;
                 let garden = selection(&scope, &operation, "garden");
@@ -1225,11 +1191,13 @@ mod tests {
             machine.handle(MachineEvent::ClientReply {
                 conn_id,
                 correlation,
-                body: heiko_remote::Payload::encode_wire(&ClientStatusReply {
-                    operation,
-                    project: "garden".into(),
-                    answer: ClientStatus::Report { status },
-                })
+                body: heiko_remote::Payload::encode_wire(
+                    &ClientReplyBody::Status(ClientStatusReply {
+                        operation,
+                        project: "garden".into(),
+                        answer: ClientStatus::Report { status },
+                    }),
+                )
                 .unwrap(),
             })
         }
@@ -1322,7 +1290,6 @@ mod tests {
             let credentials = default_credentials();
             let scope = ClientScope::from(&credentials);
             let mut live = connected_machine(7);
-            capability(&mut live, 7, Some(ClientServices::V1));
             let template = frozen("issue-A", true);
             let mut command = template.request().clone();
             let mut drafts = ClassAState::new();
@@ -1365,8 +1332,7 @@ mod tests {
                     RemoteOut::ClientFormSaved { .. }
                 ))
             );
-            assert!(read_requests(&session(&mut reopened, 8)).is_empty());
-            let opened = capability(&mut reopened, 8, Some(ClientServices::V1));
+            let opened = session(&mut reopened, 8);
             let requests = read_requests(&opened);
             let [(_, correlation, operation)] = requests.as_slice() else {
                 panic!("one pending lookup")
@@ -1425,7 +1391,6 @@ mod tests {
             let credentials = default_credentials();
             let scope = ClientScope::from(&credentials);
             let mut live = connected_machine(7);
-            capability(&mut live, 7, Some(ClientServices::V1));
             let accepted =
                 persisted_accepted(&mut live, &[first.clone(), second.clone()]);
             let directory = tempfile::tempdir().unwrap();
@@ -1438,8 +1403,7 @@ mod tests {
                 machine.client_operation_state(id_a),
                 Some(&State::Waiting)
             );
-            assert!(read_requests(&session(&mut machine, 8)).is_empty());
-            let opened = capability(&mut machine, 8, Some(ClientServices::V1));
+            let opened = session(&mut machine, 8);
             let mut by_id = read_requests(&opened)
                 .into_iter()
                 .map(|(_, correlation, id)| (id, correlation))
@@ -1519,15 +1483,7 @@ mod tests {
                 ..credentials
             };
             let (mut replaced, _) = boot_phone(Some(another), terminal);
-            session(&mut replaced, 9);
-            assert!(
-                read_requests(&capability(
-                    &mut replaced,
-                    9,
-                    Some(ClientServices::V1)
-                ))
-                .is_empty()
-            );
+            assert!(read_requests(&session(&mut replaced, 9)).is_empty());
             assert_eq!(replaced.client_operation_state(id_a), None);
         }
 
@@ -1541,13 +1497,10 @@ mod tests {
             let command = frozen("one", true);
             let id = command.request().id;
             let mut live = connected_machine(7);
-            capability(&mut live, 7, Some(ClientServices::V1));
             let accepted = persisted_accepted(&mut live, &[command]);
             let (mut machine, _) =
                 boot_phone(Some(default_credentials()), accepted);
-            session(&mut machine, 8);
-            let mut step =
-                capability(&mut machine, 8, Some(ClientServices::V1));
+            let mut step = session(&mut machine, 8);
             let mut delay = Duration::ZERO;
             for _ in 0..5 {
                 assert_eq!(read_requests(&step).len(), 1);
@@ -1575,8 +1528,7 @@ mod tests {
                 Some(&State::Waiting)
             );
             disconnect(&mut machine);
-            session(&mut machine, 9);
-            let live = capability(&mut machine, 9, Some(ClientServices::V1));
+            let live = session(&mut machine, 9);
             let [(9, correlation, operation)] = read_requests(&live)[..] else {
                 panic!("fresh connection can retry");
             };
@@ -1620,11 +1572,13 @@ mod tests {
             correlation: u64,
             operation: OperationId,
         ) -> MachineStep {
-            let response = heiko_ui_client::remote::ClientConsumedReply {
-                operation,
-                project: "garden".into(),
-                consumed: true,
-            };
+            let response = ClientReplyBody::Consumed(
+                heiko_ui_client::remote::ClientConsumedReply {
+                    operation,
+                    project: "garden".into(),
+                    consumed: true,
+                },
+            );
             system.handle(MachineEvent::ClientReply {
                 conn_id,
                 correlation,
@@ -1637,7 +1591,15 @@ mod tests {
             connection: u64,
             scope: &ClientScope,
         ) -> bool {
-            matches!(step.outs.as_slice(), [RemoteOut::ClientReleaseConnection(Some((actual, active)))]
+            let peers: Vec<_> = step
+                .outs
+                .iter()
+                .filter_map(|out| match out {
+                    RemoteOut::ClientReleaseConnection(peer) => Some(peer),
+                    _ => None,
+                })
+                .collect();
+            matches!(peers.as_slice(), [Some((actual, active))]
                 if *actual == connection && active == scope)
         }
 
@@ -1652,8 +1614,13 @@ mod tests {
                     "expected only the exact release peer notification",
                 );
             }
+            let traffic: Vec<_> = step
+                .commands
+                .iter()
+                .filter(|cmd| !matches!(cmd, DriverCommand::SaveOutbox { .. }))
+                .collect();
             let Some((expected_operation, expected_status)) = pending else {
-                return if step.commands.is_empty() {
+                return if traffic.is_empty() {
                     Ok(None)
                 } else {
                     Err("confirmed receipt must not send commands")
@@ -1669,7 +1636,7 @@ mod tests {
                     token,
                     ..
                 },
-            ] = step.commands.as_slice()
+            ] = traffic.as_slice()
             else {
                 return Err(
                     "expected exactly one ephemeral consumption and retry timer",
@@ -1709,7 +1676,6 @@ mod tests {
             let id = command.request().id;
             let (_, outcome) = result(&command, &scope);
             let mut live = connected_machine(7);
-            capability(&mut live, 7, Some(ClientServices::V1));
             let accepted = persisted_accepted(&mut live, &[command]);
             accepted.store(root.path()).unwrap();
             let boot = || {
@@ -1724,11 +1690,10 @@ mod tests {
                 machine
             };
             let mut machine = boot();
-            let [(older_save, _)] = saves(&session(&mut machine, 8))[..] else {
+            let connected = session(&mut machine, 8);
+            let [(older_save, _)] = saves(&connected)[..] else {
                 panic!("welcome stores the earlier outbox snapshot");
             };
-            let connected =
-                capability(&mut machine, 8, Some(ClientServices::V1));
             let [(8, lookup, operation)] = read_requests(&connected)[..] else {
                 panic!("lookup after boot");
             };
@@ -1754,9 +1719,7 @@ mod tests {
                 machine.client_operation_state(id),
                 Some(&State::Waiting)
             );
-            session(&mut machine, 9);
-            let repeated =
-                capability(&mut machine, 9, Some(ClientServices::V1));
+            let repeated = session(&mut machine, 9);
             let [(9, lookup, _)] = read_requests(&repeated)[..] else {
                 panic!("the lost answer is requested again");
             };
@@ -1778,9 +1741,7 @@ mod tests {
                 machine.client_operation_state(id),
                 Some(State::AppliedAwaitingRefresh(_))
             ));
-            assert!(consumptions(&session(&mut machine, 10)).is_empty());
-            let mut connected =
-                capability(&mut machine, 10, Some(ClientServices::V1));
+            let mut connected = session(&mut machine, 10);
             let [(10, missed, operation, ref received)] =
                 consumptions(&connected)[..]
             else {
@@ -1808,10 +1769,6 @@ mod tests {
                 recovered_receipt(&connected, 10, &scope, receipt).is_err()
             );
             connected.outs.pop().unwrap();
-            assert!(
-                capability(&mut machine, 10, Some(ClientServices::V1))
-                    .is_empty()
-            );
             let conn_id = 10;
             let retry = machine
                 .handle(MachineEvent::ClientLookupReady { conn_id, token });
@@ -1845,9 +1802,7 @@ mod tests {
             drop(machine);
 
             let mut machine = boot();
-            session(&mut machine, 11);
-            let after_loss =
-                capability(&mut machine, 11, Some(ClientServices::V1));
+            let after_loss = session(&mut machine, 11);
             assert_eq!(
                 consumptions(&after_loss).len(),
                 1,
@@ -1869,9 +1824,7 @@ mod tests {
             assert_eq!(pending.outcome.as_ref(), Some(&outcome));
             assert!(pending.consumption_confirmed());
             let mut machine = boot();
-            session(&mut machine, 12);
-            let after_confirmation =
-                capability(&mut machine, 12, Some(ClientServices::V1));
+            let after_confirmation = session(&mut machine, 12);
             assert_eq!(
                 recovered_receipt(&after_confirmation, 12, &scope, None),
                 Ok(None)
@@ -1881,10 +1834,6 @@ mod tests {
                     && read_requests(&after_confirmation).is_empty()
             );
             assert!(wire(&after_confirmation).is_empty());
-            assert!(
-                capability(&mut machine, 12, Some(ClientServices::V1))
-                    .is_empty()
-            );
 
             let from = From::Session(machine.session_gen());
             let lost =
@@ -1922,6 +1871,7 @@ mod tests {
                 result: Ok(()),
             });
             let connected = session(&mut repaired, 13);
+            assert!(exact_release_peer(&connected, 13, &different_pairing));
             for (save, snapshot) in saves(&connected) {
                 snapshot.store(root.path()).unwrap();
                 repaired.handle(MachineEvent::OutboxSaved {
@@ -1929,37 +1879,6 @@ mod tests {
                     result: Ok(()),
                 });
             }
-            let after_pair =
-                capability(&mut repaired, 13, Some(ClientServices::V1));
-            assert!(exact_release_peer(&after_pair, 13, &different_pairing));
-            let [DriverCommand::SaveOutbox { save, snapshot }] =
-                after_pair.commands.as_slice()
-            else {
-                panic!(
-                    "the fresh pairing only persists negotiation: {after_pair:?}"
-                );
-            };
-            assert_eq!(
-                snapshot.client_scope().as_ref(),
-                Some(&different_pairing)
-            );
-            assert!(snapshot.is_empty());
-            assert!(
-                snapshot
-                    .client_operations(&different_pairing)
-                    .next()
-                    .is_none()
-            );
-            snapshot.store(root.path()).unwrap();
-            let stored = repaired.handle(MachineEvent::OutboxSaved {
-                save: *save,
-                result: Ok(()),
-            });
-            assert!(stored.is_empty());
-            assert!(
-                capability(&mut repaired, 13, Some(ClientServices::V1))
-                    .is_empty()
-            );
             assert!(repaired.client_operation_state(id).is_none());
         }
 
@@ -1971,12 +1890,10 @@ mod tests {
             let command = frozen("invoice", true);
             let id = command.request().id;
             let mut live = connected_machine(7);
-            capability(&mut live, 7, Some(ClientServices::V1));
             let accepted = persisted_accepted(&mut live, &[command]);
             let (mut machine, _) =
                 boot_phone(Some(default_credentials()), accepted);
-            session(&mut machine, 8);
-            let active = capability(&mut machine, 8, Some(ClientServices::V1));
+            let active = session(&mut machine, 8);
             let [(_, first, _)] = read_requests(&active)[..] else {
                 panic!("read pending receipt");
             };

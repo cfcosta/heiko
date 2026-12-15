@@ -135,12 +135,8 @@ pub enum RemoteClientService {
 }
 
 impl RemoteClientRequest {
-    fn decode(up: ClientUp) -> Option<Self> {
-        let (package, request) = match canonical::decode::<ClientRequest>(
-            &up.body,
-        )
-        .ok()?
-        {
+    fn from_request(up: ClientUp, decoded: ClientRequest) -> Option<Self> {
+        let (package, request) = match decoded {
             ClientRequest::ReleaseChunk {
                 correlation,
                 request,
@@ -318,7 +314,10 @@ impl App for Mirror {
     }
 
     fn client_up(&self, up: ClientUp) {
-        if let Some(request) = RemoteClientRequest::decode(up) {
+        let Ok(decoded) = canonical::decode::<ClientRequest>(&up.body) else {
+            return;
+        };
+        if let Some(request) = RemoteClientRequest::from_request(up, decoded) {
             self.ask(Ask::ClientService(request));
         }
     }

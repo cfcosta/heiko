@@ -676,19 +676,12 @@ impl DriverActor {
                 connection,
             } => {
                 let conn_id = paired.conn_id;
-                let services = connection.client_services();
                 self.pending_paired = Some((conn_id, *connection));
                 let step = self.machine.handle(MachineEvent::PairFinished {
                     from,
                     result: Ok(*paired),
                 });
                 self.apply_step(step).await;
-                if self.machine.active_connection() == Some(conn_id) {
-                    let negotiated = self.machine.handle(
-                        MachineEvent::SessionCapabilities { conn_id, services },
-                    );
-                    self.apply_step(negotiated).await;
-                }
                 // Drop `connection` immediately if `PairFinished` was rejected
                 // as stale instead of activated.
                 self.pending_paired = None;
@@ -699,7 +692,6 @@ impl DriverActor {
                 connection,
             } => {
                 let executed = connection.executed().clone();
-                let services = connection.client_services();
                 let step =
                     self.machine.handle(MachineEvent::SessionConnected {
                         from,
@@ -710,12 +702,6 @@ impl DriverActor {
                     self.activate_connection(from, conn_id, *connection);
                 }
                 self.apply_step(step).await;
-                if self.machine.active_connection() == Some(conn_id) {
-                    let negotiated = self.machine.handle(
-                        MachineEvent::SessionCapabilities { conn_id, services },
-                    );
-                    self.apply_step(negotiated).await;
-                }
             }
         }
     }

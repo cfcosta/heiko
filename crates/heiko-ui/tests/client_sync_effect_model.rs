@@ -357,18 +357,12 @@ impl Phone {
 
     fn engage(&mut self) {
         let socket = self.socket.as_ref().expect("connected phone");
-        let services = socket.client_services();
         let up = self.machine.handle(MachineEvent::SessionConnected {
             from: From::Session(self.machine.session_gen()),
             conn_id: self.connection,
             executed: socket.executed().clone(),
         });
         assert!(self.drain(up, false).is_empty());
-        let hello = self.machine.handle(MachineEvent::SessionCapabilities {
-            conn_id: self.connection,
-            services,
-        });
-        assert!(self.drain(hello, false).is_empty());
     }
 
     fn send(&self, up: Up) {
@@ -529,13 +523,17 @@ impl Phone {
             .records_operation_status(&request.origin, &project, operation)
             .await
             .unwrap();
-        let body = Payload::encode_wire(&ClientStatusReply {
-            operation,
-            project,
-            answer: ClientStatus::Report {
-                status: status.clone(),
-            },
-        })
+        let body = Payload::encode_wire(
+            &heiko_ui_plugin::wire::ClientReplyBody::Status(
+                ClientStatusReply {
+                    operation,
+                    project,
+                    answer: ClientStatus::Report {
+                        status: status.clone(),
+                    },
+                },
+            ),
+        )
         .unwrap();
         (request.reply)(correlation, body.into_vec()).await.unwrap();
         let (actual, body) = loop {

@@ -8,7 +8,6 @@ use std::{
 use heiko_remote::{
     Credentials,
     outbox::{ClientScope, Outbox},
-    wire::ClientServices,
 };
 use heiko_ui_client::{
     ApiVersion,
@@ -178,7 +177,6 @@ async fn client_release_activate_restores_offline_and_rollback_keeps_submitted_i
     let mut outbox = Outbox::load(path);
     outbox.bind_host(desk.host_id);
     outbox.bind_client_scope(&scope);
-    assert!(outbox.note_client_services(&scope, Some(ClientServices::V1)));
     outbox.store(path).unwrap();
     follow(path, &host).await;
     let first = cached(path, &host, 1, &format!("return {FIRST:?}")).await;
@@ -477,9 +475,7 @@ fn submission_phone(
     let mut outbox = Outbox::load(path);
     outbox.bind_host(desk.host_id);
     outbox.bind_client_scope(&scope);
-    if capable {
-        assert!(outbox.note_client_services(&scope, Some(ClientServices::V1)));
-    }
+    if capable {}
     outbox.store(path).unwrap();
     let mut phone = open(path, desk);
     until(&mut phone, |phone| {
@@ -672,12 +668,12 @@ fn phone_client_submission_persists_the_real_pressed_command_and_restores_exactl
 
 #[test]
 fn phone_client_submission_rejects_ineligible_offline_and_replaced_pairing() {
-    for (known, offline) in [(false, true), (true, false)] {
+    {
         let root = tempfile::tempdir().unwrap();
         let desk = credentials(7, "original-pairing");
         let scope = ClientScope::from(&desk);
-        let mut phone = submission_phone(root.path(), &desk, known);
-        let _ = queue_from_phone_press(&mut phone, &scope, offline);
+        let mut phone = submission_phone(root.path(), &desk, true);
+        let _ = queue_from_phone_press(&mut phone, &scope, false);
         until(&mut phone, |phone| {
             phone.last_alert().is_some_and(|(title, _)| {
                 title == "Could not queue this change"
@@ -798,7 +794,6 @@ fn phone_client_submission_replays_one_real_provider_effect_after_reconnect() {
         )
         .await
         .unwrap();
-        assert_eq!(socket.client_services(), Some(ClientServices::V1));
         drop(socket);
         phones.act(Act::Allow { allow: false }).await;
         listening(&phones, false).await;
@@ -1089,7 +1084,6 @@ return ui.contributions({
     let mut outbox = Outbox::load(path);
     outbox.bind_host(desk.host_id);
     outbox.bind_client_scope(&scope);
-    assert!(outbox.note_client_services(&scope, Some(ClientServices::V1)));
     outbox.store(path).unwrap();
     follow(path, &host).await;
     let notice = cached_archive(
@@ -1284,7 +1278,9 @@ async fn release_download(
             }
             None => ChunkAnswer::Unavailable,
         };
-        let body = ChunkReply { answer, request };
+        let body = heiko_ui_plugin::wire::ClientReplyBody::ReleaseChunk(
+            Box::new(ChunkReply { answer, request }),
+        );
         server
             .send_client_reply(
                 target,
@@ -1711,7 +1707,6 @@ return h.ui.contributions({
     let mut outbox = Outbox::load(&device);
     outbox.bind_host(desk.host_id);
     outbox.bind_client_scope(&scope);
-    assert!(outbox.note_client_services(&scope, Some(ClientServices::V1)));
     outbox.store(&device).unwrap();
     follow(&device, &host).await;
     let notice = Notice {

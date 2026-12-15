@@ -1019,7 +1019,6 @@ mod tests {
                 ConnId(1),
                 Hello::Pair {
                     version: VERSION,
-                    capabilities: Default::default(),
                     replica,
                     secret,
                     name: "phone".into(),
@@ -1052,7 +1051,6 @@ mod tests {
                 ConnId(2),
                 Hello::Resume {
                     version: VERSION,
-                    capabilities: Default::default(),
                     replica,
                     token,
                     last: Some(crate::wire::FeedCursor { feed, seq: 0 }),

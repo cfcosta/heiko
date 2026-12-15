@@ -93,29 +93,6 @@ impl Host {
         (connection, credentials, replica, conn, seq)
     }
 
-    async fn resume_legacy(
-        &mut self,
-        creds: &Credentials,
-        replica: ReplicaId,
-    ) -> (Connection, ConnId) {
-        let (mut legacy, _) = open(
-            &creds.address,
-            creds.fingerprint,
-            &Hello::Resume {
-                version: VERSION,
-                capabilities: Capabilities::default(),
-                replica,
-                token: creds.token.clone(),
-                last: None,
-            },
-        )
-        .await
-        .unwrap();
-        let (legacy_conn, _) = self.snapshot(&mut legacy).await;
-        assert_eq!(legacy.client_services(), None);
-        (legacy, legacy_conn)
-    }
-
     async fn request(
         &mut self,
         phone: &Connection,
@@ -160,13 +137,6 @@ async fn client_targeted_reply_is_private_bounded_and_absent_from_resume() {
     let (mut asking, creds, replica, asking_conn, baseline) = host.pair().await;
     let (mut other, other_creds, _, _, _) = host.pair().await;
 
-    let (mut legacy, legacy_conn) = host.resume_legacy(&creds, replica).await;
-    assert_eq!(
-        host.handle
-            .client_reply_target(legacy_conn, &creds.device)
-            .await,
-        Err(ClientReplyError::Unavailable),
-    );
     assert_eq!(
         host.handle
             .client_reply_target(asking_conn, &other_creds.device)
@@ -224,7 +194,7 @@ async fn client_targeted_reply_is_private_bounded_and_absent_from_resume() {
         unreachable!()
     };
     host.handle.broadcast(body.clone());
-    for socket in [&mut asking, &mut legacy, &mut other] {
+    for socket in [&mut asking, &mut other] {
         assert_eq!(recv(socket).await, public);
     }
     let cursor = asking.cursor(baseline);
@@ -277,42 +247,10 @@ async fn client_targeted_reply_is_private_bounded_and_absent_from_resume() {
 }
 
 #[tokio::test]
-async fn client_authenticated_origin_requires_a_negotiated_stream() {
+async fn client_authenticated_origin_dispatches_durable_client_up() {
     let mut host = Host::start().await;
     let (mut phone, creds, replica, _, _) = host.pair().await;
-    let (legacy, legacy_conn) = host.resume_legacy(&creds, replica).await;
-
     let private = Payload::from(vec![91]);
-    for id in [None, Some(1)] {
-        legacy
-            .sender()
-            .send(Up::Client {
-                id,
-                body: private.clone(),
-            })
-            .unwrap();
-    }
-    let marker = Payload::from(vec![92]);
-    legacy
-        .sender()
-        .send(Up::Ephemeral {
-            body: marker.clone(),
-        })
-        .unwrap();
-    let ServerEvent::Up {
-        conn,
-        body,
-        dot,
-        client,
-        ..
-    } = host.event().await
-    else {
-        panic!("the legacy marker was not dispatched");
-    };
-    assert_eq!(conn, legacy_conn);
-    assert_eq!(body, marker);
-    assert_eq!(dot, None);
-    assert_eq!(client, None);
 
     phone
         .sender()
@@ -322,11 +260,11 @@ async fn client_authenticated_origin_requires_a_negotiated_stream() {
         })
         .unwrap();
     let ServerEvent::Up {
-        conn,
         device,
         body,
         dot: Some(dot),
         client: Some(target),
+        ..
     } = host.event().await
     else {
         panic!("the real durable client request was lost");
@@ -334,7 +272,6 @@ async fn client_authenticated_origin_requires_a_negotiated_stream() {
     assert_eq!(body, private);
     assert_eq!(dot, crate::Dot::new(replica, 1));
     assert_eq!(device.id, creds.device);
-    assert_ne!(conn, legacy_conn);
     host.handle.ack_up(dot);
     assert_eq!(recv(&mut phone).await, Down::Ack { up: 1 });
     host.handle

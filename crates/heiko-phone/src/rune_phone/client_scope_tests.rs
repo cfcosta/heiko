@@ -10,7 +10,6 @@ use heiko_remote::{
     ReplicaId,
     Up,
     outbox::{ClientScope, Outbox},
-    wire::ClientServices,
 };
 use heiko_ui_client::{
     PackageId,
@@ -140,13 +139,6 @@ fn finish_save(
     })
 }
 
-fn negotiate(machine: &mut RemoteMachine, conn_id: u64) -> MachineStep {
-    machine.handle(MachineEvent::SessionCapabilities {
-        conn_id,
-        services: Some(ClientServices::V1),
-    })
-}
-
 fn send(
     machine: &mut RemoteMachine,
     scope: &ClientScope,
@@ -178,16 +170,20 @@ fn response(
     MachineEvent::ClientReply {
         conn_id,
         correlation,
-        body: Payload::encode_wire(&ClientStatusReply {
-            operation,
-            project: "garden".into(),
-            answer: ClientStatus::Report {
-                status: Status::Terminal {
-                    version: 1,
-                    outcome: Outcome::Denied,
+        body: Payload::encode_wire(
+            &heiko_ui_plugin::wire::ClientReplyBody::Status(
+                ClientStatusReply {
+                    operation,
+                    project: "garden".into(),
+                    answer: ClientStatus::Report {
+                        status: Status::Terminal {
+                            version: 1,
+                            outcome: Outcome::Denied,
+                        },
+                    },
                 },
-            },
-        })
+            ),
+        )
         .unwrap(),
     }
 }
@@ -257,7 +253,6 @@ fn client_forget_operations_never_crosses_pairing_or_host_boundaries() {
         executed: DotContext::new(),
     });
     apply(&mut phone, &connected);
-    negotiate(&mut machine, 7);
     machine.handle(MachineEvent::SessionDisconnected { from: session });
     let command = operation("old-private-target");
     let id = command.request().id;
@@ -276,9 +271,7 @@ fn client_forget_operations_never_crosses_pairing_or_host_boundaries() {
         executed: DotContext::new(),
     });
     apply(&mut phone, &connecting);
-    assert!(sent(&connecting).is_empty());
-    let restored = negotiate(&mut machine, 8);
-    let outbound = sent(&restored);
+    let outbound = sent(&connecting);
     let [
         Up::Client {
             id: Some(delivery),
@@ -411,7 +404,6 @@ fn client_forget_operations_never_crosses_pairing_or_host_boundaries() {
         assert!(
             sent(&finish_save(&mut machine, root, saved(&switched))).is_empty()
         );
-        assert!(sent(&negotiate(&mut machine, conn_id)).is_empty());
         for event in [
             late_status.clone(),
             late_timer.clone(),
@@ -471,12 +463,12 @@ fn client_forget_operations_never_crosses_pairing_or_host_boundaries() {
         RemoteMachine::boot("phone".into(), Some(current), before_forget, None);
     apply(&mut phone, &boot);
     let from = From::Session(recovered.session_gen());
-    recovered.handle(MachineEvent::SessionConnected {
+    let reconnected = recovered.handle(MachineEvent::SessionConnected {
         from,
         conn_id: 11,
         executed: DotContext::new(),
     });
-    assert!(sent(&negotiate(&mut recovered, 11)).is_empty());
+    assert!(sent(&reconnected).is_empty());
     assert!(recovered.outbox().is_empty());
     assert_eq!(phone.client_operation_state(id), None);
 }
@@ -501,7 +493,6 @@ fn client_native_pending_review_targets_one_operation_without_resubmission() {
         conn_id: 7,
         executed: DotContext::new(),
     });
-    negotiate(&mut machine, 7);
     let first = operation("private-target");
     let second = operation("private-target");
     let first_id = first.request().id;
@@ -586,7 +577,10 @@ fn client_native_pending_review_targets_one_operation_without_resubmission() {
     let ambiguous = machine.handle(MachineEvent::ClientReply {
         conn_id: 7,
         correlation: selected[&second_id],
-        body: Payload::encode_wire(&needs_review).unwrap(),
+        body: Payload::encode_wire(
+            &heiko_ui_plugin::wire::ClientReplyBody::Status(needs_review),
+        )
+        .unwrap(),
     });
     assert!(sent(&ambiguous).is_empty());
     assert_eq!(

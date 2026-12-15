@@ -46,21 +46,15 @@ use heiko_remote::{
     ReplicaId,
     Up,
     outbox::{ClientScope, Outbox},
-    wire::ClientServices,
 };
 use heiko_ui_client::{
     PackageId,
     contract::OfflinePolicy,
     operation::{Frozen, OperationId, Outcome, Status},
     read::Page,
-    remote::{
-        ClientConsumedReply,
-        ClientReadReply,
-        ClientStatus,
-        ClientStatusReply,
-    },
+    remote::{ClientConsumedReply, ClientStatus, ClientStatusReply},
 };
-use heiko_ui_plugin::client_services::Origin;
+use heiko_ui_plugin::{client_services::Origin, wire::ClientReplyBody};
 use statig::blocking::{IntoStateMachineExt as _, StateMachine};
 
 pub use self::{
@@ -408,11 +402,6 @@ pub enum MachineEvent {
         from: From,
         conn_id: u64,
         executed: DotContext,
-    },
-    /// The capabilities negotiated for this exact connection at handshake.
-    SessionCapabilities {
-        conn_id: u64,
-        services: Option<ClientServices>,
     },
     /// Active session `from` failed a `resume` connection attempt.
     SessionConnectFailed {
@@ -1613,7 +1602,6 @@ pub struct RemoteMachine {
     durability: OutboxDurability,
     pairing: StateMachine<PairingFlow>,
     session: StateMachine<SessionFlow>,
-    client_services: Option<(u64, ClientServices)>,
     lookup: Lookups,
     reads: Reads,
     release_chunks: super::client_chunk::Transfers,
@@ -1658,7 +1646,6 @@ impl RemoteMachine {
             sends: std::collections::BTreeMap::new(),
             pairing: PairingFlow::default().state_machine(),
             session: SessionFlow::default().state_machine(),
-            client_services: None,
             lookup: Lookups::default(),
             reads: Reads::default(),
             release_chunks: Default::default(),
@@ -1806,11 +1793,6 @@ impl RemoteMachine {
             SessionState::Connected { conn_id, .. } => Some(*conn_id),
             _ => None,
         }
-    }
-
-    pub fn active_client_services(&self) -> Option<ClientServices> {
-        let (conn_id, services) = self.client_services?;
-        (self.active_connection() == Some(conn_id)).then_some(services)
     }
 
     pub fn client_operation_state(
@@ -2018,10 +2000,9 @@ impl RemoteMachine {
                 notice,
                 request,
             } => {
-                let connection = self.active_connection().filter(|_| {
-                    self.active_client_services() == Some(ClientServices::V1)
-                        && self.operations_scope.as_ref() == Some(&scope)
-                });
+                let connection = self
+                    .active_connection()
+                    .filter(|_| self.operations_scope.as_ref() == Some(&scope));
                 self.release_chunks
                     .start(id, connection, scope, notice, request, &mut step);
             }
@@ -2036,32 +2017,56 @@ impl RemoteMachine {
                 correlation,
                 body,
             } => {
-                if self.active_connection() != Some(conn_id)
-                    || self.active_client_services().is_none()
-                {
+                if self.active_connection() != Some(conn_id) {
                     return step;
                 }
-                if super::client_chunk::owns_correlation(correlation) {
-                    self.release_chunks.receive(
-                        conn_id,
-                        self.operations_scope.as_ref(),
-                        correlation,
-                        body,
-                        &mut step,
-                    );
-                } else if let Ok(reply) = body.decode::<ClientReadReply>() {
-                    if let Some(((package, pin), page)) = self.reads.answer(
-                        conn_id,
-                        correlation,
-                        reply,
-                        &mut step,
-                    ) {
-                        self.client_page_observed(
-                            package, &pin, &page, &mut step,
+                match body.decode::<ClientReplyBody>() {
+                    Ok(ClientReplyBody::ReleaseChunk(reply)) => {
+                        self.release_chunks.receive(
+                            conn_id,
+                            self.operations_scope.as_ref(),
+                            correlation,
+                            Some(*reply),
+                            &mut step,
                         );
                     }
-                } else {
-                    self.client_reply(conn_id, correlation, body, &mut step);
+                    Ok(ClientReplyBody::Read(reply)) => {
+                        if let Some(((package, pin), page)) = self.reads.answer(
+                            conn_id,
+                            correlation,
+                            *reply,
+                            &mut step,
+                        ) {
+                            self.client_page_observed(
+                                package, &pin, &page, &mut step,
+                            );
+                        }
+                    }
+                    Ok(ClientReplyBody::Status(reply)) => {
+                        self.client_status_reply(
+                            conn_id,
+                            correlation,
+                            reply,
+                            &mut step,
+                        );
+                    }
+                    Ok(ClientReplyBody::Consumed(reply)) => {
+                        self.client_consumed(
+                            conn_id,
+                            correlation,
+                            reply,
+                            &mut step,
+                        );
+                    }
+                    Err(_) => {
+                        self.release_chunks.receive(
+                            conn_id,
+                            self.operations_scope.as_ref(),
+                            correlation,
+                            None,
+                            &mut step,
+                        );
+                    }
                 }
             }
             MachineEvent::ClientLookupReady { conn_id, token } => {
@@ -2078,7 +2083,6 @@ impl RemoteMachine {
                 step.commands.push(DriverCommand::DeleteReplica);
                 self.outbox.taken(u64::MAX);
                 self.outbox.clear_client_scope();
-                self.client_services = None;
                 self.request_save(&mut step);
                 step.outs.push(RemoteOut::ResetCrdt);
                 step.outs.push(RemoteOut::PersistReplica);
@@ -2122,21 +2126,6 @@ impl RemoteMachine {
                     &mut step,
                 );
             }
-            MachineEvent::SessionCapabilities { conn_id, services } => {
-                if self.active_connection() != Some(conn_id) {
-                    return step;
-                }
-                let Some(scope) = self.credentials().map(ClientScope::from)
-                else {
-                    return step;
-                };
-                self.client_services =
-                    services.map(|service| (conn_id, service));
-                if self.outbox.note_client_services(&scope, services) {
-                    self.request_save(&mut step);
-                }
-                self.flush(&mut step);
-            }
             MachineEvent::SessionConnectFailed { from, failure } => {
                 self.run_session(
                     &SessionInput::ConnectFailed { from, failure },
@@ -2178,19 +2167,13 @@ impl RemoteMachine {
         }
         self.flush(&mut step);
         self.advance_client_lookups(&mut step);
-        let connection = self
-            .active_connection()
-            .filter(|_| self.active_client_services().is_some());
-        let release_connection = connection.filter(|_| {
-            self.active_client_services() == Some(ClientServices::V1)
-        });
+        let connection = self.active_connection();
         self.release_chunks.disconnect_unless(
-            release_connection,
+            connection,
             self.operations_scope.as_ref(),
             &mut step,
         );
-        let release_peer =
-            release_connection.zip(self.operations_scope.clone());
+        let release_peer = connection.zip(self.operations_scope.clone());
         if self.release_connection != release_peer {
             step.outs
                 .push(RemoteOut::ClientReleaseConnection(release_peer.clone()));
@@ -2327,9 +2310,7 @@ impl RemoteMachine {
     }
 
     fn advance_client_lookups(&mut self, step: &mut MachineStep) {
-        let connection = self
-            .active_connection()
-            .filter(|_| self.active_client_services().is_some());
+        let connection = self.active_connection();
         self.lookup.connect(connection);
         let Some(conn_id) = connection else { return };
         let Some(scope) = &self.operations_scope else {
@@ -2361,19 +2342,13 @@ impl RemoteMachine {
         }
     }
 
-    fn client_reply(
+    fn client_status_reply(
         &mut self,
         conn_id: u64,
         correlation: u64,
-        body: Payload,
+        reply: ClientStatusReply,
         step: &mut MachineStep,
     ) {
-        let Ok(reply) = body.decode::<ClientStatusReply>() else {
-            if let Ok(reply) = body.decode::<ClientConsumedReply>() {
-                self.client_consumed(conn_id, correlation, reply, step);
-            }
-            return;
-        };
         if !self.lookup.answer(
             conn_id,
             correlation,
@@ -2618,15 +2593,10 @@ impl RemoteMachine {
             _ => 0,
         };
         let durable = self.durability.durable_last;
-        let can_send_clients =
-            self.active_client_services() == Some(ClientServices::V1);
         let ups: Vec<Up> = self
             .outbox
             .pending()
             .filter(|up| up.id().is_some_and(|id| id > floor && id <= durable))
-            .take_while(|up| {
-                can_send_clients || !matches!(up, Up::Client { .. })
-            })
             .collect();
         let through = ups.iter().filter_map(Up::id).max().unwrap_or(floor);
         self.durability.sent = Some((conn_id, through));
@@ -2717,21 +2687,12 @@ impl RemoteMachine {
         let method = request.pin.commands.get(&request.method).ok_or(
             "This command is missing from the layout's service import.",
         )?;
-        if self.active_connection().is_some() {
-            if self.active_client_services() != Some(ClientServices::V1) {
-                return Err("Reconnect to a computer that supports client service commands.".to_owned());
-            }
-        } else {
-            if method.offline != OfflinePolicy::Queue {
-                return Err(
-                    "Connect to the computer to submit this change.".to_owned()
-                );
-            }
-            if self.outbox.known_client_services(&scope)
-                != Some(ClientServices::V1)
-            {
-                return Err("Connect once to confirm this computer can accept queued commands.".to_owned());
-            }
+        if self.active_connection().is_none()
+            && method.offline != OfflinePolicy::Queue
+        {
+            return Err(
+                "Connect to the computer to submit this change.".to_owned()
+            );
         }
         self.outbox
             .push_client(&scope, package, &operation)

@@ -16,8 +16,6 @@ use crate::{
     feed::{Feed, Joined},
     wire::{
         Answer,
-        Capabilities,
-        ClientServices,
         Down,
         FeedCursor,
         Hello,
@@ -126,7 +124,6 @@ pub struct PendingHello {
     token: Option<String>,
     last: Option<FeedCursor>,
     executed: DotContext,
-    client_services: Option<ClientServices>,
     undo: Option<Undo>,
 }
 
@@ -189,7 +186,6 @@ pub enum CommitUpDecision {
 }
 
 struct CoreConn {
-    client_services: Option<ClientServices>,
     device: String,
     incarnation: ReplicaId,
     replica: ReplicaId,
@@ -251,10 +247,6 @@ impl ServerCore {
         self.conns.contains_key(&conn)
     }
 
-    pub fn client_services(&self, conn: ConnId) -> Option<ClientServices> {
-        self.conns.get(&conn)?.client_services
-    }
-
     pub fn client_reply_target(
         &self,
         conn: ConnId,
@@ -263,10 +255,7 @@ impl ServerCore {
     ) -> Result<ClientReplyTarget, ClientReplyError> {
         let entry =
             self.conns.get(&conn).ok_or(ClientReplyError::Unavailable)?;
-        if entry.client_services != Some(ClientServices::V1)
-            || entry.device != device
-            || devices.device(device).is_none()
-        {
+        if entry.device != device || devices.device(device).is_none() {
             return Err(ClientReplyError::Unavailable);
         }
         Ok(ClientReplyTarget {
@@ -309,7 +298,6 @@ impl ServerCore {
                 device,
                 replica,
                 incarnation: ReplicaId::random(),
-                client_services: None,
                 pending_acks: VecDeque::new(),
             },
         );
@@ -431,8 +419,6 @@ impl ServerCore {
             return HelloDecision::Refuse(Refusal::Version { speaks: VERSION });
         }
         let host_id = devices.host_id();
-        let client_services =
-            Capabilities::offer().common_services(hello.capabilities());
         let (device, replica, token, last, undo) = match hello {
             Hello::Pair {
                 replica,
@@ -464,7 +450,6 @@ impl ServerCore {
             token,
             last,
             executed,
-            client_services,
             undo: Some(undo),
         }))
     }
@@ -493,7 +478,6 @@ impl ServerCore {
         let joined = self.feed.join(conn, pending.last);
         let answer = Answer::Welcome {
             version: VERSION,
-            capabilities: Capabilities::from_services(pending.client_services),
             host_id: pending.host_id,
             host: self.host.clone(),
             device: pending.device.id.clone(),
@@ -517,7 +501,6 @@ impl ServerCore {
                 device: pending.device.id.clone(),
                 replica: pending.replica,
                 incarnation: ReplicaId::random(),
-                client_services: pending.client_services,
                 pending_acks: VecDeque::new(),
             },
         );
@@ -761,21 +744,15 @@ mod capability_tests {
         Hello::Pair {
             version,
             replica,
-            capabilities: Capabilities::offer(),
             secret: secret.to_owned(),
             name: "phone".to_owned(),
         }
     }
 
-    fn resume_hello(
-        replica: ReplicaId,
-        token: &str,
-        capabilities: Capabilities,
-    ) -> Hello {
+    fn resume_hello(replica: ReplicaId, token: &str) -> Hello {
         Hello::Resume {
             version: VERSION,
             replica,
-            capabilities,
             token: token.to_owned(),
             last: None,
         }
@@ -840,7 +817,7 @@ mod capability_tests {
             &mut server,
             &mut devices,
             conn,
-            resume_hello(replica, &token, Capabilities::offer()),
+            resume_hello(replica, &token),
         );
         assert_eq!(
             server.client_reply(&target, 5, bytes.clone(), &devices),
@@ -857,87 +834,5 @@ mod capability_tests {
             Err(ClientReplyError::Unavailable),
         );
         assert_eq!(server.feed_seq(), seq);
-    }
-
-    #[test]
-    fn client_wire_capability_only_lives_on_an_authenticated_connection() {
-        let mut devices = Devices::in_memory(Arc::new(crate::SystemClock));
-        let mut server = ServerCore::new("desk".to_owned());
-        let replica = ReplicaId::from_bytes([1; 16]);
-        let secret = devices.open_secret();
-        let conn = ConnId(1);
-        assert!(matches!(
-            server.begin_hello(
-                conn,
-                pair_hello(replica, secret.as_str(), VERSION + 1),
-                &mut devices,
-            ),
-            HelloDecision::Refuse(Refusal::Version { speaks: VERSION })
-        ));
-        assert_eq!(server.client_services(conn), None);
-        let HelloDecision::Persist(pending) = server.begin_hello(
-            conn,
-            pair_hello(replica, secret.as_str(), VERSION),
-            &mut devices,
-        ) else {
-            panic!("pairing refused")
-        };
-        assert_eq!(server.client_services(conn), None);
-        let joined = server.finish_hello(*pending, true, &devices);
-        let ServerAction::Welcome {
-            answer:
-                Answer::Welcome {
-                    capabilities,
-                    token: Some(token),
-                    ..
-                },
-            ..
-        } = &joined[0]
-        else {
-            panic!("missing welcome")
-        };
-        assert_eq!(
-            Capabilities::offer().common_services(capabilities),
-            Some(ClientServices::V1)
-        );
-        assert_eq!(server.client_services(conn), Some(ClientServices::V1));
-        assert_eq!(server.client_services(ConnId(99)), None);
-
-        server.leave(conn);
-        assert_eq!(server.client_services(conn), None);
-        assert!(matches!(
-            server.begin_hello(
-                ConnId(2),
-                resume_hello(replica, "rejected", Capabilities::offer()),
-                &mut devices,
-            ),
-            HelloDecision::Refuse(Refusal::UnknownToken)
-        ));
-
-        for (index, offered) in
-            [vec![], vec![2], vec![1, 2]].into_iter().enumerate()
-        {
-            let conn = ConnId(index as u64 + 3);
-            let wants = Capabilities {
-                client_services: offered,
-            };
-            let Answer::Welcome { capabilities, .. } = accept_hello(
-                &mut server,
-                &mut devices,
-                conn,
-                resume_hello(replica, &token, wants.clone()),
-            ) else {
-                panic!("missing welcome")
-            };
-            let expected = if index == 2 {
-                Some(ClientServices::V1)
-            } else {
-                None
-            };
-            assert_eq!(wants.common_services(&capabilities), expected);
-            assert_eq!(server.client_services(conn), expected);
-            server.leave(conn);
-            assert_eq!(server.client_services(conn), None);
-        }
     }
 }

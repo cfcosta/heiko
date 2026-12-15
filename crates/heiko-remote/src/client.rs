@@ -36,9 +36,7 @@ use crate::{
     wire::{
         self,
         Answer,
-        Capabilities,
         ChunkReassembler,
-        ClientServices,
         Down,
         FeedCursor,
         Hello,
@@ -145,7 +143,6 @@ pub async fn pair(
 ) -> Result<(Connection, Credentials), ClientError> {
     let hello = Hello::Pair {
         version: VERSION,
-        capabilities: Capabilities::offer(),
         replica,
         secret: secret.to_string(),
         name: name.to_owned(),
@@ -174,7 +171,6 @@ pub async fn resume(
 ) -> Result<Connection, ClientError> {
     let hello = Hello::Resume {
         version: VERSION,
-        capabilities: Capabilities::offer(),
         replica,
         token: credentials.token.clone(),
         last,
@@ -256,20 +252,10 @@ async fn open_inner(
             Some(Ok(_)) => {}
         }
     };
-    let (
-        host_id,
-        host,
-        device,
-        token,
-        feed,
-        resumed,
-        executed,
-        client_services,
-    ) = match answer {
+    let (host_id, host, device, token, feed, resumed, executed) = match answer {
         Answer::Refused { reason } => return Err(reason.into()),
         Answer::Welcome {
             version,
-            capabilities,
             host_id,
             host,
             device,
@@ -283,18 +269,7 @@ async fn open_inner(
                     speaks: version,
                 }));
             }
-            let client_services =
-                hello.capabilities().common_services(&capabilities);
-            (
-                host_id,
-                host,
-                device,
-                token,
-                feed,
-                resumed,
-                executed,
-                client_services,
-            )
+            (host_id, host, device, token, feed, resumed, executed)
         }
     };
     let (sender, outgoing) = mpsc::unbounded_channel();
@@ -310,7 +285,6 @@ async fn open_inner(
         feed,
         resumed,
         executed,
-        client_services,
     };
     Ok((connection, token))
 }
@@ -353,14 +327,9 @@ pub struct Connection {
     feed: ReplicaId,
     resumed: bool,
     executed: DotContext,
-    client_services: Option<ClientServices>,
 }
 
 impl Connection {
-    pub fn client_services(&self) -> Option<ClientServices> {
-        self.client_services
-    }
-
     /// The next message from the computer; None once it closed.
     ///
     /// Multi-frame [`Down::Chunk`] transfers are reassembled transparently
@@ -385,11 +354,10 @@ impl Connection {
                     {
                         Some(complete) => {
                             if let Down::ClientReply { body, .. } = &complete
-                                && (self.client_services.is_none()
-                                    || body.len() > wire::MAX_CLIENT_REPLY)
+                                && body.len() > wire::MAX_CLIENT_REPLY
                             {
                                 return Err(ClientError::Protocol(
-                                    "private reply is unsupported or too large",
+                                    "private reply is too large",
                                 ));
                             }
                             return Ok(Some(complete));

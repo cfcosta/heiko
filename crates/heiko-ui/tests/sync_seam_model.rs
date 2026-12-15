@@ -414,27 +414,7 @@ impl SyncSeamHarness {
         id
     }
 
-    fn capabilities(&self) -> heiko_remote::wire::Capabilities {
-        heiko_remote::wire::Capabilities {
-            client_services: if self.client_protocol {
-                vec![1]
-            } else {
-                Vec::new()
-            },
-        }
-    }
-
-    fn learn_client_capabilities(&mut self, conn: ConnId) {
-        if self.client_protocol {
-            let step =
-                self.phone_machine
-                    .handle(MachineEvent::SessionCapabilities {
-                        conn_id: conn.0,
-                        services: self.server.client_services(conn),
-                    });
-            self.process_machine_step(step);
-        }
-    }
+    fn learn_client_capabilities(&mut self, _conn: ConnId) {}
 
     fn test_address() -> Address {
         Address {
@@ -452,7 +432,6 @@ impl SyncSeamHarness {
         let replica = self.phone_machine.outbox().replica();
         let hello = Hello::Pair {
             version: VERSION,
-            capabilities: self.capabilities(),
             replica,
             secret: secret.as_str().to_owned(),
             name: "Pixel".into(),
@@ -1135,7 +1114,6 @@ impl SyncSeamHarness {
         let conn = self.alloc_conn();
         let hello = Hello::Resume {
             version: VERSION,
-            capabilities: self.capabilities(),
             replica,
             token: credentials.token,
             last: last_seq,
@@ -1625,7 +1603,6 @@ fn devices_save_failure_on_hello_rolls_back_and_keeps_secret_usable() {
         ConnId::new(1),
         Hello::Pair {
             version: VERSION,
-            capabilities: Default::default(),
             replica,
             secret: secret.as_str().to_owned(),
             name: "Pixel".into(),
@@ -1651,7 +1628,6 @@ fn devices_save_failure_on_hello_rolls_back_and_keeps_secret_usable() {
         ConnId::new(2),
         Hello::Pair {
             version: VERSION,
-            capabilities: Default::default(),
             replica,
             secret: secret.as_str().to_owned(),
             name: "Pixel".into(),

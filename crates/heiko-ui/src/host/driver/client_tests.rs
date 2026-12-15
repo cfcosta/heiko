@@ -818,12 +818,7 @@ mod remote_lookup {
     };
     use heiko_ui_client::{
         bundle::bundle_digest,
-        release::chunks::{
-            ChunkAnswer,
-            ChunkReply,
-            ChunkRequest,
-            MAX_CHUNK_BYTES,
-        },
+        release::chunks::{ChunkAnswer, ChunkRequest, MAX_CHUNK_BYTES},
     };
     use heiko_ui_plugin::app::{
         App,
@@ -1138,13 +1133,13 @@ mod remote_lookup {
                 .unwrap()
         }
 
-        async fn round_trip<R: DeserializeOwned>(
+        async fn round_trip(
             &mut self,
             driver: &HostEventsTx,
             phone: &mut sockets::Connection,
             request: ClientRequest,
             correlation: u64,
-        ) -> R {
+        ) -> heiko_ui_plugin::wire::ClientReplyBody {
             let captured = self.capture_request(phone, request).await;
             self.dispatch(driver, captured).await.unwrap();
             recv_reply(phone, correlation).await
@@ -1159,7 +1154,12 @@ mod remote_lookup {
         ) -> ClientStatusReply {
             let captured = self.capture(phone, operation, correlation).await;
             self.dispatch(driver, captured).await.unwrap();
-            recv_reply(phone, correlation).await
+            let heiko_ui_plugin::wire::ClientReplyBody::Status(reply) =
+                recv_reply(phone, correlation).await
+            else {
+                panic!("expected status reply");
+            };
+            reply
         }
 
         async fn read_status(
@@ -1170,18 +1170,22 @@ mod remote_lookup {
             correlation: u64,
             query: &heiko_ui_client::remote::ClientQuery,
         ) -> heiko_ui_client::remote::ClientReadStatus {
-            self.round_trip::<heiko_ui_client::remote::ClientReadReply>(
-                driver,
-                phone,
-                ClientRequest::Read {
+            let heiko_ui_plugin::wire::ClientReplyBody::Read(reply) = self
+                .round_trip(
+                    driver,
+                    phone,
+                    ClientRequest::Read {
+                        correlation,
+                        package: package.clone(),
+                        query: query.clone(),
+                    },
                     correlation,
-                    package: package.clone(),
-                    query: query.clone(),
-                },
-                correlation,
-            )
-            .await
-            .answer
+                )
+                .await
+            else {
+                panic!("expected read reply");
+            };
+            reply.answer
         }
 
         fn broadcast_marker(&self, seq: u64, marker: &[u8]) -> Down {
@@ -1314,7 +1318,11 @@ mod remote_lookup {
         };
         assert_eq!(correlation, expected);
         assert!(body.len() <= heiko_remote::wire::MAX_CLIENT_REPLY);
-        let reply: ChunkReply = body.decode().unwrap();
+        let heiko_ui_plugin::wire::ClientReplyBody::ReleaseChunk(reply) =
+            body.decode().unwrap()
+        else {
+            panic!("expected release chunk reply");
+        };
         assert_eq!(&reply.request, request);
         if let ChunkAnswer::Ready { chunk } = &reply.answer {
             assert!(request.matches_chunk(chunk));
@@ -1845,8 +1853,11 @@ mod remote_lookup {
                         outcome: result.clone(),
                     },
                 };
-                let reply: ClientConsumedReply =
-                    wire.round_trip(&driver, phone, consume, 8).await;
+                let heiko_ui_plugin::wire::ClientReplyBody::Consumed(reply) =
+                    wire.round_trip(&driver, phone, consume, 8).await
+                else {
+                    panic!("expected consumed reply");
+                };
                 assert_eq!(
                     reply,
                     ClientConsumedReply {

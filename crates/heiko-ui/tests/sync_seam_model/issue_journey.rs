@@ -270,7 +270,7 @@ async fn receive_read(
         correlation,
         package,
         query,
-    } = pending.body.decode::<ClientRequest>().unwrap()
+    } = pending.body.decode().unwrap()
     else {
         panic!("expected a client read")
     };
@@ -293,11 +293,13 @@ async fn receive_read(
         seam,
         &pending,
         correlation,
-        &ClientReadReply {
-            answer: ClientReadStatus::Ready {
-                page: page.clone().into_raw(),
+        &heiko_ui_plugin::wire::ClientReplyBody::Read(Box::new(
+            ClientReadReply {
+                answer: ClientReadStatus::Ready {
+                    page: page.clone().into_raw(),
+                },
             },
-        },
+        )),
     );
     page
 }
@@ -366,7 +368,7 @@ async fn recover_receipt(
         package,
         project,
         operation,
-    } = pending.body.decode::<ClientRequest>().unwrap()
+    } = pending.body.decode().unwrap()
     else {
         panic!("expected a receipt lookup")
     };
@@ -382,13 +384,15 @@ async fn recover_receipt(
             seam,
             &pending,
             correlation,
-            &ClientStatusReply {
-                operation,
-                project,
-                answer: ClientStatus::Report {
-                    status: status.clone(),
+            &heiko_ui_plugin::wire::ClientReplyBody::Status(
+                ClientStatusReply {
+                    operation,
+                    project,
+                    answer: ClientStatus::Report {
+                        status: status.clone(),
+                    },
                 },
-            },
+            ),
         );
     }
     status
@@ -411,7 +415,7 @@ async fn consume_receipt(
         project,
         operation,
         status,
-    } = pending.body.decode::<ClientRequest>().unwrap()
+    } = pending.body.decode().unwrap()
     else {
         panic!("expected a consumption confirmation")
     };
@@ -431,11 +435,13 @@ async fn consume_receipt(
         seam,
         &pending,
         correlation,
-        &ClientConsumedReply {
-            operation,
-            project,
-            consumed,
-        },
+        &heiko_ui_plugin::wire::ClientReplyBody::Consumed(
+            ClientConsumedReply {
+                operation,
+                project,
+                consumed,
+            },
+        ),
     );
 }
 
@@ -454,11 +460,13 @@ fn reject_foreign_host_reply(
             &old.devices,
         )
         .unwrap();
-    let body = Payload::encode_wire(&ClientStatusReply {
-        operation: id,
-        project: PROJECT.into(),
-        answer: ClientStatus::Report { status: terminal },
-    })
+    let body = Payload::encode_wire(
+        &heiko_ui_plugin::wire::ClientReplyBody::Status(ClientStatusReply {
+            operation: id,
+            project: PROJECT.into(),
+            answer: ClientStatus::Report { status: terminal },
+        }),
+    )
     .unwrap();
 
     let mut other = SyncSeamHarness::with_client_protocol(true);

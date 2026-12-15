@@ -25,6 +25,7 @@ pub struct ChunkRequest {
 pub struct Chunk {
     pub total: u64,
     pub offset: u64,
+    #[serde(with = "crate::remote::serde_bstr")]
     pub bytes: Vec<u8>,
 }
 

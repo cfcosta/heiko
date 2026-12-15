@@ -678,19 +678,11 @@ fn client_upgrade_gate_replays_paired_replica_outbox_editor_and_rollback() {
         conn_id: 1,
         executed: DotContext::new(),
     });
-    let caps_step = machine.handle(MachineEvent::SessionCapabilities {
-        conn_id: 1,
-        services: None,
-    });
-    assert_eq!(machine.active_client_services(), None);
 
-    let all_ups: Vec<Up> = sent_ups(&connected_step.commands)
-        .into_iter()
-        .chain(sent_ups(&caps_step.commands))
-        .collect();
+    let all_ups: Vec<Up> = sent_ups(&connected_step.commands);
     assert!(
         all_ups.iter().all(|up| matches!(up, Up::Up { .. })),
-        "old nonnegotiating peer must receive zero Up::Client frames: {all_ups:?}"
+        "legacy outbox fixture must replay only legacy Up::Up frames: {all_ups:?}"
     );
     assert!(
         all_ups.contains(&Up::Up {
@@ -996,14 +988,7 @@ fn client_upgrade_gate_survives_interruption_at_each_migration_boundary_idempote
         conn_id: 7,
         executed: DotContext::new(),
     });
-    let s2 = machine.handle(MachineEvent::SessionCapabilities {
-        conn_id: 7,
-        services: None,
-    });
-    let ups: Vec<Up> = sent_ups(&s1.commands)
-        .into_iter()
-        .chain(sent_ups(&s2.commands))
-        .collect();
+    let ups: Vec<Up> = sent_ups(&s1.commands);
     assert!(ups.iter().all(|up| matches!(up, Up::Up { .. })));
     assert!(ups.contains(&Up::Up {
         id: manifest.legacy_delivery_id,

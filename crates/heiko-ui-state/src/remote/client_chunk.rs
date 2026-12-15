@@ -56,10 +56,6 @@ pub(super) struct Transfers {
     pending: BTreeMap<u64, Fetch>,
 }
 
-pub(super) fn owns_correlation(value: u64) -> bool {
-    value >> 62 == 1
-}
-
 impl Transfers {
     pub(super) fn start(
         &mut self,
@@ -121,7 +117,7 @@ impl Transfers {
         connection: u64,
         scope: Option<&ClientScope>,
         correlation: u64,
-        body: Payload,
+        reply: Option<ChunkReply>,
         step: &mut MachineStep,
     ) {
         if self.pending.get(&correlation).is_none_or(|fetch| {
@@ -130,9 +126,7 @@ impl Transfers {
             return;
         }
         let fetch = self.pending.remove(&correlation).expect("current fetch");
-        let result = body
-            .decode::<ChunkReply>()
-            .ok()
+        let result = reply
             .filter(|reply| {
                 reply.request == fetch.request
                     && match &reply.answer {
@@ -263,7 +257,6 @@ mod tests {
                             else {
                                 panic!("one ephemeral release range")
                             };
-                            assert!(owns_correlation(correlation));
                             assert_eq!(sent, request);
                             assert!(pending.insert(correlation, id).is_none());
                         }
@@ -296,17 +289,10 @@ mod tests {
                             },
                         },
                     };
-                    let body = if event == 8 {
-                        use heiko_ui_client::remote::{
-                            ClientReadReply,
-                            ClientReadStatus,
-                        };
-                        Payload::encode_wire(&ClientReadReply {
-                            answer: ClientReadStatus::Denied,
-                        })
-                        .unwrap()
+                    let incoming = if event == 8 {
+                        None
                     } else {
-                        Payload::encode_wire(&reply).unwrap()
+                        Some(reply.clone())
                     };
                     transfers.receive(
                         if event == 3 {
@@ -316,7 +302,7 @@ mod tests {
                         },
                         Some(&scope),
                         correlation,
-                        body,
+                        incoming,
                         &mut step,
                     );
                     if event == 3 {
@@ -339,7 +325,7 @@ mod tests {
                             connection,
                             Some(&scope),
                             correlation,
-                            Payload::encode_wire(&reply).unwrap(),
+                            Some(reply),
                             &mut step,
                         );
                         assert!(step.commands.is_empty());
