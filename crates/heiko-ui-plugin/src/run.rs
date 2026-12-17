@@ -532,29 +532,69 @@ pub trait RunCx {
 /// Picks the argument a person would want to see first: a call's
 /// subject (ADR 0060), a path, a pattern, a command. Never JSON.
 pub fn summarize_args(args: &Value) -> String {
-    let text = |key: &str| args.get(key).and_then(Value::as_str);
-    if let Some(command) = text("cmd") {
+    let text = |key: &str| {
+        args.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    if let Some(command) =
+        ["cmd", "command", "CommandLine"].into_iter().find_map(text)
+    {
         return command.to_owned();
     }
     // `write_stdin` reads as the process and what it was typed.
     if let Some(process) = args.get("process_id").and_then(Value::as_i64) {
-        return match text("chars").filter(|chars| !chars.is_empty()) {
+        return match text("chars") {
             Some(chars) => format!("#{process} ← {}", chars.escape_debug()),
             None => format!("#{process}"),
         };
     }
+    if let Some(task_id) = text("TaskId") {
+        return match text("Input") {
+            Some(input) => format!("{task_id} ← {}", input.escape_debug()),
+            None => match text("Action") {
+                Some(action) => format!("{action} {task_id}"),
+                None => task_id.to_owned(),
+            },
+        };
+    }
+    let pattern = ["pattern", "Pattern", "Query"].into_iter().find_map(text);
+    let path = [
+        "path",
+        "Path",
+        "file_path",
+        "filepath",
+        "TargetFile",
+        "SearchPath",
+        "DirectoryPath",
+    ]
+    .into_iter()
+    .find_map(text);
     // grep and find read best as `"pattern" path`.
-    match (text("pattern"), text("path")) {
+    match (pattern, path) {
         (Some(pattern), Some(path)) => format!("\"{pattern}\" {path}"),
         (Some(pattern), None) => format!("\"{pattern}\""),
         (None, Some(path)) => path.to_owned(),
         (None, None) => match (text("id"), text("title")) {
             (Some(id), Some(title)) => format!("{id} · {title}"),
-            _ => ["query", "task", "id", "title"]
-                .into_iter()
-                .find_map(text)
-                .unwrap_or_default()
-                .to_owned(),
+            _ => [
+                "url",
+                "Url",
+                "query",
+                "description",
+                "task",
+                "Role",
+                "prompt",
+                "Prompt",
+                "id",
+                "title",
+                "tool_name",
+            ]
+            .into_iter()
+            .find_map(text)
+            .unwrap_or_default()
+            .to_owned(),
         },
     }
 }

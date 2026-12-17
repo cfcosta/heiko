@@ -3330,6 +3330,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "heiko-cli-agent"
+version = "0.1.0"
+dependencies = [
+ "heiko-ai",
+ "heiko-ui-client",
+ "heiko-ui-data",
+ "heiko-ui-plugin",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "which",
+]
+
+[[package]]
 name = "heiko-clock"
 version = "0.1.0"
 dependencies = [
