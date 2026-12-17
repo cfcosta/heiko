@@ -29,6 +29,9 @@ pub mod names {
     /// That the run is an agent's, in its own repository
     /// ([`crate::AgentRepo`]).
     pub const AGENT_REPO: &str = "heiko.agent-repo";
+    /// That the run executes through an external CLI agent runtime
+    /// ([`crate::ExternalRun`]).
+    pub const EXTERNAL_AGENT: &str = "heiko.external-agent";
     /// What a repository's agent commands start through
     /// ([`crate::RepoLauncher`]).
     pub const REPO_LAUNCHER: &str = "heiko.repo-launcher";
@@ -67,7 +70,7 @@ pub mod names {
     pub const REPO_TREE: &str = "heiko.repo-tree";
 
     /// Every service the host offers by name.
-    pub const ALL: [&str; 22] = [
+    pub const ALL: [&str; 23] = [
         WORKSPACE_DIR,
         RUN_REPOS,
         SKILLS_DIR,
@@ -75,6 +78,7 @@ pub mod names {
         RUN_COMMANDS,
         RUN_WAKE,
         AGENT_REPO,
+        EXTERNAL_AGENT,
         REPO_LAUNCHER,
         CONVERSATIONS,
         OUTSIDE_TOOLS,

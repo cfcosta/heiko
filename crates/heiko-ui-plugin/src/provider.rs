@@ -726,6 +726,24 @@ pub trait Provider: Send + Sync {
     /// nothing to run on.
     fn llm(&self) -> Option<Arc<dyn Llm>>;
 
+    /// External CLI agent backend for providers whose runtime owns the agent
+    /// loop and tool execution (e.g. Claude Code, Antigravity CLI).
+    ///
+    /// Providers returning `Some(_)` do not need to return an [`Llm`] from
+    /// [`Self::llm`]; runs targeting their models execute through this backend
+    /// instead of heiko's in-process LLM + tool loop.
+    fn external_agent(
+        &self,
+    ) -> Option<Arc<dyn heiko_agent::external::ExternalAgent>> {
+        None
+    }
+
+    /// Whether this provider is ready to run models right now (either via an
+    /// in-process [`Llm`] or an [`heiko_agent::external::ExternalAgent`]).
+    fn is_ready(&self) -> bool {
+        self.llm().is_some() || self.external_agent().is_some()
+    }
+
     /// The models the picker offers now: none while signed out.
     fn models(&self) -> Vec<ModelOption>;
 
@@ -838,6 +856,31 @@ impl Llm for ProviderLlm {
                     .to_owned(),
             }))),
         }
+    }
+}
+
+impl heiko_agent::external::ExternalResolver for ProviderLlm {
+    fn resolve(
+        &self,
+        model: &str,
+    ) -> Option<Arc<dyn heiko_agent::external::ExternalAgent>> {
+        let providers = self.providers();
+        if !model.is_empty()
+            && let Some(ext) = providers.iter().find_map(|provider| {
+                let ext = provider.external_agent()?;
+                provider.owns_model(model).then_some(ext)
+            })
+        {
+            return Some(ext);
+        }
+        // Only fall back to an external provider if no in-process LLM provider
+        // is ready (so native models never accidentally route to a CLI).
+        if providers.iter().any(|provider| provider.llm().is_some()) {
+            return None;
+        }
+        providers
+            .into_iter()
+            .find_map(|provider| provider.external_agent())
     }
 }
 

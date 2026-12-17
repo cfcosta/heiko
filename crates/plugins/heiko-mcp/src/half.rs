@@ -1670,6 +1670,9 @@ impl HostHalf for McpHost {
         run: &RunCtx,
         settings: &Settings,
     ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
+        if run.is_external_agent() {
+            return Ok(Vec::new());
+        }
         agent_plugins(host, run, settings).await
     }
 

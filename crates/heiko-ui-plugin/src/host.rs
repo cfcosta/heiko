@@ -353,6 +353,12 @@ impl std::fmt::Debug for RunWake {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AgentRepo;
 
+/// Says the run executes through an external CLI agent runtime (e.g. Claude
+/// Code, Antigravity CLI) that owns its own loop and tools, so in-process
+/// tool plugins should not attach.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExternalRun;
+
 /// What a plugin adds to every run's prompt
 /// ([`crate::HostHalf::prompt`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -412,6 +418,12 @@ impl RunCtx {
     /// When the run has no repository: the host starts none without.
     pub fn home(&self) -> &RepoCtx {
         self.repos.first().expect("a run works in a repository")
+    }
+
+    /// Whether this run executes through an external CLI agent runtime
+    /// instead of heiko's in-process LLM + tool loop.
+    pub fn is_external_agent(&self) -> bool {
+        self.services.get::<ExternalRun>().is_some()
     }
 }
 

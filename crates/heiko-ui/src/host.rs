@@ -449,7 +449,9 @@ fn coder(
     slots: &Arc<Mutex<heiko_ui_plugin::slots::Fills>>,
     model: &str,
 ) -> Agent {
-    Agent::new(heiko_ui_plugin::provider::ProviderLlm::new(slots.clone()))
+    let provider_llm =
+        heiko_ui_plugin::provider::ProviderLlm::new(slots.clone());
+    Agent::new(provider_llm.clone())
         .name("coder")
         .model(model)
         // No cap on turns, as in Codex and pi: compaction keeps a long
@@ -461,6 +463,7 @@ fn coder(
         .with_loop(Arc::new(heiko_ui_plugin::loop_::SlotLoop::new(
             slots.clone(),
         )))
+        .with_external_resolver(Arc::new(provider_llm))
 }
 
 /// What every run's instructions start with, before the plugins' parts
@@ -810,19 +813,19 @@ impl Host {
             .all(&heiko_ui_plugin::provider::PROVIDER)
     }
 
-    /// The primary provider: first signed-in provider, else first registered.
+    /// The primary provider: first ready provider, else first registered.
     pub(crate) fn provider(
         &self,
     ) -> Option<Arc<dyn heiko_ui_plugin::provider::Provider>> {
         let providers = self.providers();
         providers
             .iter()
-            .find(|(_, provider)| provider.llm().is_some())
+            .find(|(_, provider)| provider.is_ready())
             .or_else(|| providers.first())
             .map(|(_, provider)| provider.clone())
     }
 
-    /// The signed-in provider that owns `model`, falling back to [`Self::provider`].
+    /// The ready provider that owns `model`, falling back to [`Self::provider`].
     pub(crate) fn provider_for(
         &self,
         model: &str,
@@ -831,15 +834,23 @@ impl Host {
         if !model.is_empty()
             && let Some((_, provider)) = providers
                 .iter()
-                .find(|(_, p)| p.llm().is_some() && p.owns_model(model))
+                .find(|(_, p)| p.is_ready() && p.owns_model(model))
         {
             return Some(provider.clone());
         }
         providers
             .iter()
-            .find(|(_, provider)| provider.llm().is_some())
+            .find(|(_, provider)| provider.is_ready())
             .or_else(|| providers.first())
             .map(|(_, provider)| provider.clone())
+    }
+
+    /// Whether `model` executes through an external CLI agent runtime
+    /// (e.g. Claude Code, Antigravity CLI) rather than heiko's in-process
+    /// LLM + tool loop.
+    pub(crate) fn is_external_model(&self, model: &str) -> bool {
+        self.provider_for(model)
+            .is_some_and(|provider| provider.external_agent().is_some())
     }
 
     /// The model runs use when nothing else is chosen: the one the
@@ -869,8 +880,7 @@ impl Host {
 
     /// Whether runs have a model to run on now.
     pub fn signed_in(&self) -> bool {
-        self.provider()
-            .is_some_and(|provider| provider.llm().is_some())
+        self.provider().is_some_and(|provider| provider.is_ready())
     }
 
     /// Reaches repositories' forge through `forge`, in place of the
@@ -1343,19 +1353,28 @@ impl Host {
             You may inspect, prune, or condense `.heiko/context.md` directly \
             with file tools or scripts; edits are validated and synced at \
             turn end (supports `role=notes` for working ledgers).";
-        let base_instructions = {
-            let existing = registered.instructions(kind);
-            if existing.trim().is_empty() {
-                clm_notice.to_owned()
-            } else {
-                format!("{existing}\n\n{clm_notice}")
-            }
+        let existing_instructions = registered.instructions(kind);
+        let native_instructions = if existing_instructions.trim().is_empty() {
+            clm_notice.to_owned()
+        } else {
+            format!("{existing_instructions}\n\n{clm_notice}")
         };
+        let is_external = self.is_external_model(&choice.model);
+        let external_models: std::collections::HashSet<String> = self
+            .providers()
+            .into_iter()
+            .filter(|(_, provider)| provider.external_agent().is_some())
+            .flat_map(|(_, provider)| provider.models())
+            .map(|model| model.id)
+            .collect();
         // What hangs on the model: its effort, context window, and
         // provider label. A sub-agent can run on another model than its
         // caller.
         let for_model = {
-            let base = self.base.clone().instructions(base_instructions);
+            let base_native =
+                self.base.clone().instructions(native_instructions);
+            let base_external =
+                self.base.clone().instructions(existing_instructions);
             let models = self.models();
             let mut record = self.record_for(&repo.name);
             record
@@ -1364,9 +1383,11 @@ impl Host {
             let symbolic_io = heiko_agent::symbolic_io::SymbolicIoConfig::new(
                 artifacts.clone(),
             );
+            let external_models = external_models.clone();
             move |choice: &ModelChoice,
                   workspace: &dyn RunWorkspace,
                   finding: Option<issues::Finding>| {
+                let external = external_models.contains(&choice.model);
                 let window = models
                     .find(&choice.model)
                     .map(|option| option.context)
@@ -1378,12 +1399,23 @@ impl Host {
                     workspace: Some(workspace.dir().display().to_string()),
                     ..record.clone()
                 };
-                for_model(base.clone(), choice, window, start, finding)
-                    .context_mirror_dir(workspace.dir())
-                    .symbolic_io(symbolic_io.clone())
-                    .plugin(
-                        heiko_agent::context_rewind::ContextRewindPlugin::new(),
-                    )
+                let base = if external {
+                    base_external.clone()
+                } else {
+                    base_native.clone()
+                };
+                let agent = for_model(base, choice, window, start, finding)
+                    .working_dir(workspace.dir());
+                if external {
+                    agent
+                } else {
+                    agent
+                        .context_mirror_dir(workspace.dir())
+                        .symbolic_io(symbolic_io.clone())
+                        .plugin(
+                            heiko_agent::context_rewind::ContextRewindPlugin::new(),
+                        )
+                }
             }
         };
         let repository = repo.repository().await?;
@@ -1451,38 +1483,42 @@ impl Host {
         // What a run's workspace offers its plugins: the turn hooks, its
         // directory, how its commands start, and what wakes it.
         let home_ctx = self.repo_ctx(repo);
-        let services_of =
-            move |workspace: &dyn RunWorkspace,
-                  wake: Option<heiko_ui_plugin::RunWake>,
-                  repos: Option<heiko_ui_plugin::RunRepos>| {
-                // A sub-agent keeps to its caller's home.
-                let repos = repos.unwrap_or_else(|| {
-                    heiko_ui_plugin::RunRepos::mounted([(
-                        home_ctx.clone(),
-                        workspace.dir(),
-                    )])
-                });
-                let mut services = Services::default()
-                    .offer(names::TURN_HOOKS, workspace.turns())
-                    .offer(
-                        names::WORKSPACE_DIR,
-                        heiko_ui_plugin::WorkspaceDir(workspace.dir()),
-                    )
-                    .offer(names::ARTIFACTS, artifacts.clone())
-                    .offer(names::RUN_REPOS, repos)
-                    .offer(names::RUN_COMMANDS, commands.clone());
-                if agent_repo {
-                    services = services
-                        .offer(names::AGENT_REPO, heiko_ui_plugin::AgentRepo);
-                }
-                if let Some(wake) = wake {
-                    services = services.offer(names::RUN_WAKE, wake);
-                }
-                if let Some(reader) = workspace.tree_reader() {
-                    services = services.offer(names::REPO_TREE, reader);
-                }
-                services
-            };
+        let services_of = move |workspace: &dyn RunWorkspace,
+                                wake: Option<heiko_ui_plugin::RunWake>,
+                                repos: Option<heiko_ui_plugin::RunRepos>,
+                                external: bool| {
+            // A sub-agent keeps to its caller's home.
+            let repos = repos.unwrap_or_else(|| {
+                heiko_ui_plugin::RunRepos::mounted([(
+                    home_ctx.clone(),
+                    workspace.dir(),
+                )])
+            });
+            let mut services = Services::default()
+                .offer(names::TURN_HOOKS, workspace.turns())
+                .offer(
+                    names::WORKSPACE_DIR,
+                    heiko_ui_plugin::WorkspaceDir(workspace.dir()),
+                )
+                .offer(names::ARTIFACTS, artifacts.clone())
+                .offer(names::RUN_REPOS, repos)
+                .offer(names::RUN_COMMANDS, commands.clone());
+            if agent_repo {
+                services = services
+                    .offer(names::AGENT_REPO, heiko_ui_plugin::AgentRepo);
+            }
+            if external {
+                services = services
+                    .offer(names::EXTERNAL_AGENT, heiko_ui_plugin::ExternalRun);
+            }
+            if let Some(wake) = wake {
+                services = services.offer(names::RUN_WAKE, wake);
+            }
+            if let Some(reader) = workspace.tree_reader() {
+                services = services.offer(names::REPO_TREE, reader);
+            }
+            services
+        };
         let repos = heiko_ui_plugin::RunRepos::mounted(mounted);
         // Its own issue is recorded once the run has one
         // ([`Host::name_issue`]).
@@ -1508,6 +1544,7 @@ impl Host {
         let child_policy = sub_policy.clone();
         let child_project_note = entering::project_note(&repos);
         let parent_workspace_dir = workspace.dir();
+        let child_external_models = external_models;
         let child_agent: ChildAgent = Arc::new(move |child, asked| {
             let choice = match child_choice(&offered, &caller, asked) {
                 Ok(choice) => choice,
@@ -1515,24 +1552,32 @@ impl Host {
                     return Box::pin(std::future::ready(Err(error)));
                 }
             };
-            let agent = for_model(&choice, child.as_ref(), None)
-                .crew_mirror_dir(parent_workspace_dir.clone())
-                .tool(RefusingSpawn::with_policy(
-                    &child_notes,
-                    &refused,
-                    &child_policy,
-                ))
-                .tool(RefusingAwaitSubAgents::with_policy(&child_policy))
-                .tool(RefusingNestedSubAgentTool::poll(&child_policy))
-                .tool(RefusingSteerSubagent::with_policy(&child_policy))
-                .tool(RefusingNestedSubAgentTool::stop(&child_policy))
-                .tool(RefusingResumeSubagent::with_policy(&child_policy))
-                .tool(IntercomTool::new(
-                    child_agents.clone(),
-                    child_intercom.clone(),
-                ));
+            let child_is_external =
+                child_external_models.contains(&choice.model);
+            let agent = for_model(&choice, child.as_ref(), None);
+            let agent = if child_is_external {
+                agent
+            } else {
+                agent
+                    .crew_mirror_dir(parent_workspace_dir.clone())
+                    .tool(RefusingSpawn::with_policy(
+                        &child_notes,
+                        &refused,
+                        &child_policy,
+                    ))
+                    .tool(RefusingAwaitSubAgents::with_policy(&child_policy))
+                    .tool(RefusingNestedSubAgentTool::poll(&child_policy))
+                    .tool(RefusingSteerSubagent::with_policy(&child_policy))
+                    .tool(RefusingNestedSubAgentTool::stop(&child_policy))
+                    .tool(RefusingResumeSubagent::with_policy(&child_policy))
+                    .tool(IntercomTool::new(
+                        child_agents.clone(),
+                        child_intercom.clone(),
+                    ))
+            };
             // A sub-agent is not woken: it ends and lands.
-            let services = child_services(child.as_ref(), None, None);
+            let services =
+                child_services(child.as_ref(), None, None, child_is_external);
             let registered = registered_for_spawn.clone();
             let child_project_note = child_project_note.clone();
             Box::pin(async move {
@@ -1569,14 +1614,18 @@ impl Host {
             &sub_policy,
             move |child, asked| resume_child(child, asked),
         );
-        let agent = agent
-            .tool(spawn)
-            .tool(AwaitSubAgents::new(agents.clone()))
-            .tool(PollSubAgents::new(agents.clone()))
-            .tool(SteerSubAgent::new(agents.clone()))
-            .tool(StopSubAgent::new(agents))
-            .tool(resume)
-            .tool(RefusingIntercom::new());
+        let agent = if is_external {
+            agent
+        } else {
+            agent
+                .tool(spawn)
+                .tool(AwaitSubAgents::new(agents.clone()))
+                .tool(PollSubAgents::new(agents.clone()))
+                .tool(SteerSubAgent::new(agents.clone()))
+                .tool(StopSubAgent::new(agents))
+                .tool(resume)
+                .tool(RefusingIntercom::new())
+        };
         // heiko's turn resolving a landing's conflicts stops only once
         // they are resolved, or after one more try (ADR 0024).
         let hold = resolving.then(|| lanes::ResolveHold {
@@ -1590,8 +1639,12 @@ impl Host {
                 let _ = wakes.send((workspace.clone(), wake));
             }))
         };
-        let services =
-            services_of(workspace.as_ref(), Some(wake), Some(repos.clone()));
+        let services = services_of(
+            workspace.as_ref(),
+            Some(wake),
+            Some(repos.clone()),
+            is_external,
+        );
         let entered: Vec<heiko_ui_plugin::RepoCtx> =
             others.iter().map(|other| self.repo_ctx(other)).collect();
         let run = registered.run(kind, choice, services, &entered);
@@ -1733,7 +1786,8 @@ impl Host {
             workspace: Some(workspace.dir().display().to_string()),
             issue,
         };
-        let agent = for_model(self.base.clone(), choice, window, start, None);
+        let agent = for_model(self.base.clone(), choice, window, start, None)
+            .working_dir(workspace.dir());
         let tracked = entering::Tracked {
             workspace: name,
             others: Vec::new(),

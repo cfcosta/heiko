@@ -93,7 +93,7 @@ impl Host {
         let mut signed_in_labels = Vec::new();
         let mut any_signed_in = false;
         for (id, provider) in all {
-            let signed_in = provider.llm().is_some();
+            let signed_in = provider.is_ready();
             let label =
                 provider.label().unwrap_or_else(|| "signed out".to_owned());
             if signed_in {
