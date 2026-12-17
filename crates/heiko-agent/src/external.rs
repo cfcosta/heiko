@@ -46,7 +46,6 @@ use crate::{
     agent::Prompt,
     error::describe,
     event::{RunEvent, StopReason},
-    limits::Limits,
     plugin::{Charged, FinishedRun, Reports, StopDecision},
     record::{Ending, RunRecord},
     runner::{ActivePlugin, CANCELLED, Clock, RunResult, turn_usage},
@@ -83,105 +82,98 @@ struct ActiveTurn {
     open_tools: HashMap<String, String>,
 }
 
+/// Initialization parameters assembled by `run_task` for an
+/// [`ExternalRunSession`].
+pub(crate) struct ExternalRunInit {
+    pub run: RunId,
+    pub parent: Option<RunId>,
+    pub agent: Arc<str>,
+    pub call: Option<Arc<str>>,
+    pub model: String,
+    pub instructions: Option<String>,
+    pub reasoning: Option<ReasoningEffort>,
+    pub input: UserContent,
+    pub working_dir: Option<PathBuf>,
+    pub resumed: bool,
+    pub plugins: Vec<ActivePlugin>,
+    pub store: Store,
+    pub record: RunRecord,
+    pub events: Option<mpsc::Sender<RunEvent>>,
+    pub steering: mpsc::UnboundedReceiver<Prompt>,
+    pub cancel: CancellationToken,
+    pub clock: Clock,
+    pub history: Vec<Message>,
+    pub prelude: Vec<Message>,
+    pub with_input: Vec<Entry>,
+    pub last_seq: Arc<AtomicI64>,
+    pub reports: Reports,
+    pub charged: Arc<Mutex<Charged>>,
+    pub turns_before: u32,
+    pub settings: Settings,
+}
+
 /// Managed session handle handed to an [`ExternalAgent`].
 pub struct ExternalRunSession {
-    pub(crate) run: RunId,
-    pub(crate) parent: Option<RunId>,
-    pub(crate) agent: Arc<str>,
-    pub(crate) call: Option<Arc<str>>,
-    pub(crate) model: String,
-    pub(crate) instructions: Option<String>,
-    pub(crate) reasoning: Option<ReasoningEffort>,
-    pub(crate) input: UserContent,
-    pub(crate) working_dir: Option<PathBuf>,
-    pub(crate) resumed: bool,
-    pub(crate) plugins: Vec<ActivePlugin>,
-    pub(crate) limits: Limits,
-    pub(crate) store: Store,
-    pub(crate) record: RunRecord,
-    pub(crate) events: Option<mpsc::Sender<RunEvent>>,
-    pub(crate) steering: mpsc::UnboundedReceiver<Prompt>,
-    pub(crate) cancel: CancellationToken,
-    pub(crate) clock: Clock,
-    pub(crate) history: Vec<Message>,
-    pub(crate) prelude: Vec<Message>,
-    pub(crate) with_input: Vec<Entry>,
-    pub(crate) last_seq: Arc<AtomicI64>,
-    pub(crate) reports: Reports,
-    pub(crate) charged: Arc<Mutex<Charged>>,
-    pub(crate) settings: Settings,
+    run: RunId,
+    parent: Option<RunId>,
+    agent: Arc<str>,
+    call: Option<Arc<str>>,
+    model: String,
+    instructions: Option<String>,
+    reasoning: Option<ReasoningEffort>,
+    input: UserContent,
+    working_dir: Option<PathBuf>,
+    resumed: bool,
+    plugins: Vec<ActivePlugin>,
+    store: Store,
+    record: RunRecord,
+    events: Option<mpsc::Sender<RunEvent>>,
+    steering: mpsc::UnboundedReceiver<Prompt>,
+    cancel: CancellationToken,
+    clock: Clock,
+    history: Vec<Message>,
+    prelude: Vec<Message>,
+    with_input: Vec<Entry>,
+    last_seq: Arc<AtomicI64>,
+    reports: Reports,
+    charged: Arc<Mutex<Charged>>,
+    settings: Settings,
     begun: bool,
     turn: u32,
-    taken: u32,
-    continuations: u32,
     own: Usage,
     transcript: Vec<Message>,
     active: Option<ActiveTurn>,
 }
 
 impl ExternalRunSession {
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "internal constructor from run_task"
-    )]
-    pub(crate) fn new(
-        run: RunId,
-        parent: Option<RunId>,
-        agent: Arc<str>,
-        call: Option<Arc<str>>,
-        model: String,
-        instructions: Option<String>,
-        reasoning: Option<ReasoningEffort>,
-        input: UserContent,
-        working_dir: Option<PathBuf>,
-        resumed: bool,
-        plugins: Vec<ActivePlugin>,
-        limits: Limits,
-        store: Store,
-        record: RunRecord,
-        events: Option<mpsc::Sender<RunEvent>>,
-        steering: mpsc::UnboundedReceiver<Prompt>,
-        cancel: CancellationToken,
-        clock: Clock,
-        history: Vec<Message>,
-        prelude: Vec<Message>,
-        with_input: Vec<Entry>,
-        last_seq: Arc<AtomicI64>,
-        reports: Reports,
-        charged: Arc<Mutex<Charged>>,
-        turns_before: u32,
-        settings: Settings,
-    ) -> Self {
+    pub(crate) fn new(init: ExternalRunInit) -> Self {
         Self {
-            run,
-            parent,
-            agent,
-            call,
-            model,
-            instructions,
-            reasoning,
-            input,
-            working_dir,
-            resumed,
-            plugins,
-            limits,
-            store,
-            record,
-            events,
-            steering,
-            cancel,
-            clock,
-            history,
-            prelude,
-            with_input,
-            last_seq,
-            reports,
-            charged,
-            settings,
+            run: init.run,
+            parent: init.parent,
+            agent: init.agent,
+            call: init.call,
+            model: init.model,
+            instructions: init.instructions,
+            reasoning: init.reasoning,
+            input: init.input,
+            working_dir: init.working_dir,
+            resumed: init.resumed,
+            plugins: init.plugins,
+            store: init.store,
+            record: init.record,
+            events: init.events,
+            steering: init.steering,
+            cancel: init.cancel,
+            clock: init.clock,
+            history: init.history,
+            prelude: init.prelude,
+            with_input: init.with_input,
+            last_seq: init.last_seq,
+            reports: init.reports,
+            charged: init.charged,
+            settings: init.settings,
             begun: false,
-            turn: turns_before,
-            taken: 0,
-            continuations: 0,
+            turn: init.turns_before,
             own: Usage::default(),
             transcript: Vec::new(),
             active: None,
@@ -226,18 +218,6 @@ impl ExternalRunSession {
 
     pub fn is_cancelled(&self) -> bool {
         self.cancel.is_cancelled()
-    }
-
-    pub fn limits(&self) -> Limits {
-        self.limits
-    }
-
-    pub fn turn_number(&self) -> u32 {
-        self.turn
-    }
-
-    pub fn transcript(&self) -> &[Message] {
-        &self.transcript
     }
 
     /// Emits [`RunEvent::RunStart`] and persists the initial user message
@@ -311,7 +291,6 @@ impl ExternalRunSession {
             return;
         }
         self.turn += 1;
-        self.taken += 1;
         let turn = self.turn;
         self.active = Some(ActiveTurn {
             turn,
@@ -605,7 +584,6 @@ impl ExternalRunSession {
         let Some((by, text)) = continued else {
             return Ok(None);
         };
-        self.continuations += 1;
         let message = Message::User(UserMessage {
             content: UserContent::Text(text.clone()),
             timestamp: (self.clock)(),

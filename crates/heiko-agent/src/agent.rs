@@ -1432,36 +1432,37 @@ async fn run_task(
         };
         let first = first_message(plan.context, plan.input, plan.images);
         let session = crate::external::ExternalRunSession::new(
-            id.clone(),
-            launch.parent,
-            agent.0.name.clone(),
-            call,
-            agent.0.model.clone(),
-            plan.instructions,
-            plan.reasoning,
-            first,
-            agent
-                .0
-                .working_dir
-                .clone()
-                .or_else(|| agent.0.context_mirror_dir.clone()),
-            resumed,
-            plugins,
-            agent.0.limits,
-            store,
-            record.clone(),
-            events,
-            steering,
-            launch.cancel,
-            agent.0.clock.clone(),
-            history,
-            prelude,
-            with_input,
-            shared.last_seq,
-            shared.reports,
-            shared.charged,
-            turns_before,
-            settings,
+            crate::external::ExternalRunInit {
+                run: id.clone(),
+                parent: launch.parent,
+                agent: agent.0.name.clone(),
+                call,
+                model: agent.0.model.clone(),
+                instructions: plan.instructions,
+                reasoning: plan.reasoning,
+                input: first,
+                working_dir: agent
+                    .0
+                    .working_dir
+                    .clone()
+                    .or_else(|| agent.0.context_mirror_dir.clone()),
+                resumed,
+                plugins,
+                store,
+                record: record.clone(),
+                events,
+                steering,
+                cancel: launch.cancel,
+                clock: agent.0.clock.clone(),
+                history,
+                prelude,
+                with_input,
+                last_seq: shared.last_seq,
+                reports: shared.reports,
+                charged: shared.charged,
+                turns_before,
+                settings,
+            },
         );
         let result = match external.run(session).await {
             Ok(result) => result,

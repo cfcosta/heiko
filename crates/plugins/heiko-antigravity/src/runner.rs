@@ -10,13 +10,13 @@ use heiko_agent::{
     runner::RunResult,
     tool::ToolOutput,
 };
-use heiko_ai::{
-    message::{StopReason as MessageStop, Usage},
-    responses::request::ReasoningEffort,
+use heiko_ai::message::{StopReason as MessageStop, Usage};
+use heiko_cli_agent::{
+    config::{effort_flag, saved_record_str},
+    process::NdjsonProcess,
 };
-use heiko_cli_agent::process::NdjsonProcess;
 use heiko_store::StoreError;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::{
     NAME,
@@ -36,26 +36,6 @@ impl AntigravityAgent {
     }
 }
 
-fn effort_flag(effort: ReasoningEffort) -> Option<&'static str> {
-    match effort {
-        ReasoningEffort::None | ReasoningEffort::Minimal => None,
-        ReasoningEffort::Low => Some("low"),
-        ReasoningEffort::Medium => Some("medium"),
-        ReasoningEffort::High => Some("high"),
-        ReasoningEffort::Xhigh => Some("xhigh"),
-        ReasoningEffort::Max => Some("max"),
-    }
-}
-
-fn saved_conversation_id(records: &[Value]) -> Option<String> {
-    records
-        .iter()
-        .rev()
-        .find_map(|rec| rec.get("conversation_id").and_then(Value::as_str))
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-}
-
 #[async_trait]
 impl ExternalAgent for AntigravityAgent {
     async fn run(
@@ -64,7 +44,8 @@ impl ExternalAgent for AntigravityAgent {
     ) -> Result<RunResult, StoreError> {
         session.begin().await?;
         let prior_records = session.load_plugin_records(NAME).await?;
-        let mut conversation_id = saved_conversation_id(&prior_records);
+        let mut conversation_id =
+            saved_record_str(&prior_records, "conversation_id");
         let mut next_prompt = session.input_text();
         let mut is_first_invocation = true;
 

@@ -2,17 +2,14 @@
 //! models via `agy models`, fills `heiko.provider` with [`AntigravityAgent`],
 //! and serves Models/Setup actions.
 
-use std::{
-    path::PathBuf,
-    sync::{Arc, RwLock},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use heiko_agent::{external::ExternalAgent, plugin::Plugin};
 use heiko_ai::llm::Llm;
 use heiko_cli_agent::{
     config::{CliAct, CliData, CliSettings},
-    process::{BinaryProbe, probe_binary, read_stdout},
+    process::{probe_binary, read_stdout},
+    provider::CliProviderCore,
 };
 use heiko_ui_plugin::{
     HostHalf,
@@ -47,25 +44,6 @@ use crate::{
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AntigravityHost;
 
-#[derive(Debug, Clone)]
-struct SharedState {
-    probe: BinaryProbe,
-    discovered_models: Vec<ModelOption>,
-    enabled: bool,
-    custom_binary: Option<String>,
-}
-
-impl Default for SharedState {
-    fn default() -> Self {
-        Self {
-            probe: BinaryProbe::default(),
-            discovered_models: Vec::new(),
-            enabled: true,
-            custom_binary: None,
-        }
-    }
-}
-
 /// Live host state for `heiko-antigravity`.
 pub struct Host {
     provider: Arc<AntigravityProvider>,
@@ -75,15 +53,9 @@ pub struct Host {
 impl PluginHost for Host {
     async fn new(cx: &ScopedHostCx) -> anyhow::Result<Self> {
         let probe = probe_binary(CLI_BINARY, None).await;
-        let state = SharedState {
-            probe,
-            discovered_models: Vec::new(),
-            enabled: true,
-            custom_binary: None,
-        };
         Ok(Self {
             provider: Arc::new(AntigravityProvider {
-                state: RwLock::new(state),
+                core: CliProviderCore::new(probe),
             }),
             cx: cx.clone(),
         })
@@ -91,8 +63,9 @@ impl PluginHost for Host {
 }
 
 impl Host {
-    async fn refresh(&self, custom_binary: Option<String>) {
-        let probe = probe_binary(CLI_BINARY, custom_binary.as_deref()).await;
+    async fn refresh(&self) {
+        let custom = self.provider.core.custom_binary();
+        let probe = probe_binary(CLI_BINARY, custom.as_deref()).await;
         let discovered = if let Some(path) = &probe.path
             && probe.error.is_none()
         {
@@ -104,14 +77,7 @@ impl Host {
         } else {
             Vec::new()
         };
-        {
-            let mut guard = self.provider.state.write().expect("not poisoned");
-            guard.probe = probe;
-            guard.custom_binary = custom_binary;
-            if !discovered.is_empty() {
-                guard.discovered_models = discovered;
-            }
-        }
+        self.provider.core.update_probe(probe, custom, discovered);
         self.cx.refresh();
     }
 }
@@ -134,52 +100,23 @@ impl HostHalf for AntigravityHost {
     }
 
     async fn resume(&self, host: &Host, _cx: &ScopedHostCx) {
-        let custom = host
-            .provider
-            .state
-            .read()
-            .expect("not poisoned")
-            .custom_binary
-            .clone();
-        host.refresh(custom).await;
+        host.refresh().await;
     }
 
     async fn catalog(
         &self,
         host: &Host,
         _cx: &ScopedHostCx,
-        settings: &CliSettings,
+        _settings: &CliSettings,
     ) -> PluginInfo {
-        let ready = host.provider.is_ready() && settings.enabled;
         provider_catalog_info(
-            ready,
+            host.provider.is_ready(),
             "Runs agents through the Antigravity CLI and its native tools",
         )
     }
 
     async fn data(&self, host: &Host, _cx: &ScopedHostCx) -> CliData {
-        let guard = host.provider.state.read().expect("not poisoned");
-        let available =
-            guard.probe.path.is_some() && guard.probe.error.is_none();
-        let count = if !available || !guard.enabled {
-            0
-        } else if !guard.discovered_models.is_empty() {
-            guard.discovered_models.len()
-        } else {
-            plan_models().len()
-        };
-        CliData {
-            available,
-            binary_path: guard
-                .probe
-                .path
-                .as_ref()
-                .map(|p| p.display().to_string()),
-            version: guard.probe.version.clone(),
-            model_count: count,
-            error: guard.probe.error.clone(),
-            enabled: guard.enabled,
-        }
+        host.provider.core.data(plan_models().len())
     }
 
     async fn act(
@@ -189,22 +126,9 @@ impl HostHalf for AntigravityHost {
         _cx: &ScopedHostCx,
     ) -> anyhow::Result<Option<Value>> {
         match serde_json::from_value::<CliAct>(action)? {
-            CliAct::Refresh => {
-                let custom = host
-                    .provider
-                    .state
-                    .read()
-                    .expect("not poisoned")
-                    .custom_binary
-                    .clone();
-                host.refresh(custom).await;
-            }
+            CliAct::Refresh => host.refresh().await,
             CliAct::SetEnabled { enabled } => {
-                {
-                    let mut guard =
-                        host.provider.state.write().expect("not poisoned");
-                    guard.enabled = enabled;
-                }
+                host.provider.core.set_enabled(enabled);
                 host.cx.refresh();
             }
         }
@@ -213,22 +137,12 @@ impl HostHalf for AntigravityHost {
 }
 
 struct AntigravityProvider {
-    state: RwLock<SharedState>,
-}
-
-impl AntigravityProvider {
-    fn active_binary(&self) -> Option<PathBuf> {
-        let guard = self.state.read().expect("not poisoned");
-        if !guard.enabled || guard.probe.error.is_some() {
-            return None;
-        }
-        guard.probe.path.clone()
-    }
+    core: CliProviderCore,
 }
 
 impl Provider for AntigravityProvider {
     fn label(&self) -> Option<String> {
-        self.active_binary().map(|_| LABEL.to_owned())
+        self.core.active_binary().map(|_| LABEL.to_owned())
     }
 
     fn llm(&self) -> Option<Arc<dyn Llm>> {
@@ -236,24 +150,13 @@ impl Provider for AntigravityProvider {
     }
 
     fn external_agent(&self) -> Option<Arc<dyn ExternalAgent>> {
-        self.active_binary().map(|bin| {
+        self.core.active_binary().map(|bin| {
             Arc::new(AntigravityAgent::new(bin)) as Arc<dyn ExternalAgent>
         })
     }
 
     fn models(&self) -> Vec<ModelOption> {
-        let guard = self.state.read().expect("not poisoned");
-        if !guard.enabled
-            || guard.probe.path.is_none()
-            || guard.probe.error.is_some()
-        {
-            return Vec::new();
-        }
-        if !guard.discovered_models.is_empty() {
-            guard.discovered_models.clone()
-        } else {
-            plan_models()
-        }
+        self.core.models(plan_models)
     }
 
     fn owns_model(&self, model: &str) -> bool {
@@ -273,19 +176,14 @@ impl Provider for AntigravityProvider {
         _saved_model_ids: &'a [String],
     ) -> SyncModels<'a> {
         Box::pin(async move {
-            let Some(bin) = self.active_binary() else {
+            let Some(bin) = self.core.active_binary() else {
                 return Ok(false);
             };
             let out =
                 read_stdout(&bin, &["models"], Duration::from_secs(15)).await?;
-            let parsed = parse_models_output(&out);
-            if parsed.is_empty() {
-                return Ok(false);
-            }
-            let mut guard = self.state.write().expect("not poisoned");
-            let changed = guard.discovered_models != parsed;
-            guard.discovered_models = parsed;
-            Ok(changed)
+            Ok(self
+                .core
+                .update_discovered_models(parse_models_output(&out)))
         })
     }
 }

@@ -9,5 +9,7 @@
 pub mod config;
 #[cfg(feature = "host")]
 pub mod process;
+#[cfg(feature = "host")]
+pub mod provider;
 pub mod step;
 pub mod ui;

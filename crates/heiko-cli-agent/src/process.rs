@@ -235,32 +235,6 @@ impl NdjsonProcess {
     }
 }
 
-/// Convenience helper for streaming all NDJSON lines into an async callback.
-pub async fn run_ndjson_stream<F, Fut>(
-    binary: &Path,
-    args: &[String],
-    working_dir: Option<&Path>,
-    stdin_text: Option<&str>,
-    cancel: &CancellationToken,
-    mut on_line: F,
-) -> Result<StreamOutcome, String>
-where
-    F: FnMut(String) -> Fut,
-    Fut: std::future::Future<Output = ()>,
-{
-    let mut proc = NdjsonProcess::spawn(
-        binary,
-        args,
-        working_dir,
-        stdin_text,
-        cancel.clone(),
-    )?;
-    while let Some(line) = proc.next_line().await {
-        on_line(line).await;
-    }
-    Ok(proc.finish().await)
-}
-
 #[cfg(test)]
 #[allow(
     clippy::disallowed_methods,
@@ -272,8 +246,7 @@ mod tests {
     #[tokio::test]
     async fn streams_ndjson_lines_and_captures_stdin() {
         let cancel = CancellationToken::new();
-        let mut seen = Vec::new();
-        let outcome = run_ndjson_stream(
+        let mut proc = NdjsonProcess::spawn(
             Path::new("sh"),
             &[
                 "-c".to_owned(),
@@ -281,14 +254,14 @@ mod tests {
             ],
             None,
             Some("{\"hello\":\"world\"}"),
-            &cancel,
-            |line| {
-                seen.push(line);
-                async {}
-            },
+            cancel,
         )
-        .await
-        .expect("sh runs");
+        .expect("sh spawns");
+        let mut seen = Vec::new();
+        while let Some(line) = proc.next_line().await {
+            seen.push(line);
+        }
+        let outcome = proc.finish().await;
         assert!(!outcome.cancelled);
         assert_eq!(outcome.exit_code, Some(0));
         assert_eq!(seen, vec!["{\"hello\":\"world\"}", "{\"done\":true}"]);
@@ -302,16 +275,16 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(40)).await;
             trigger.cancel();
         });
-        let outcome = run_ndjson_stream(
+        let mut proc = NdjsonProcess::spawn(
             Path::new("sh"),
             &["-c".to_owned(), "sleep 30".to_owned()],
             None,
             None,
-            &cancel,
-            |_| async {},
+            cancel,
         )
-        .await
         .expect("sh spawns");
+        while proc.next_line().await.is_some() {}
+        let outcome = proc.finish().await;
         assert!(outcome.cancelled);
     }
 }

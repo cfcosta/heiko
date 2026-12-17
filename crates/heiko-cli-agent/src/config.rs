@@ -1,6 +1,33 @@
-//! Shared UI/Host state, settings, and actions for CLI-backed agent providers.
+//! Shared UI/Host state, settings, actions, and small helpers for CLI-backed
+//! agent providers.
 
+use heiko_ai::responses::request::ReasoningEffort;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Maps a [`ReasoningEffort`] to the CLI `--effort` flag value shared by
+/// `claude` and `agy`.
+pub fn effort_flag(effort: ReasoningEffort) -> Option<&'static str> {
+    match effort {
+        ReasoningEffort::None | ReasoningEffort::Minimal => None,
+        ReasoningEffort::Low => Some("low"),
+        ReasoningEffort::Medium => Some("medium"),
+        ReasoningEffort::High => Some("high"),
+        ReasoningEffort::Xhigh => Some("xhigh"),
+        ReasoningEffort::Max => Some("max"),
+    }
+}
+
+/// Returns the most recently persisted non-empty string value for `key` from
+/// a run's `Entry::Plugin` records (e.g. `session_id` or `conversation_id`).
+pub fn saved_record_str(records: &[Value], key: &str) -> Option<String> {
+    records
+        .iter()
+        .rev()
+        .find_map(|rec| rec.get(key).and_then(Value::as_str))
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
 
 /// What a CLI provider host half reports to its UI half.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

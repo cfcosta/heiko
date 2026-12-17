@@ -1360,12 +1360,13 @@ impl Host {
             format!("{existing_instructions}\n\n{clm_notice}")
         };
         let is_external = self.is_external_model(&choice.model);
-        let external_models: std::collections::HashSet<String> = self
+        let external_providers: Vec<
+            Arc<dyn heiko_ui_plugin::provider::Provider>,
+        > = self
             .providers()
             .into_iter()
-            .filter(|(_, provider)| provider.external_agent().is_some())
-            .flat_map(|(_, provider)| provider.models())
-            .map(|model| model.id)
+            .map(|(_, provider)| provider)
+            .filter(|provider| provider.external_agent().is_some())
             .collect();
         // What hangs on the model: its effort, context window, and
         // provider label. A sub-agent can run on another model than its
@@ -1383,11 +1384,13 @@ impl Host {
             let symbolic_io = heiko_agent::symbolic_io::SymbolicIoConfig::new(
                 artifacts.clone(),
             );
-            let external_models = external_models.clone();
+            let external_providers = external_providers.clone();
             move |choice: &ModelChoice,
                   workspace: &dyn RunWorkspace,
                   finding: Option<issues::Finding>| {
-                let external = external_models.contains(&choice.model);
+                let external = external_providers
+                    .iter()
+                    .any(|provider| provider.owns_model(&choice.model));
                 let window = models
                     .find(&choice.model)
                     .map(|option| option.context)
@@ -1544,7 +1547,7 @@ impl Host {
         let child_policy = sub_policy.clone();
         let child_project_note = entering::project_note(&repos);
         let parent_workspace_dir = workspace.dir();
-        let child_external_models = external_models;
+        let child_external_providers = external_providers;
         let child_agent: ChildAgent = Arc::new(move |child, asked| {
             let choice = match child_choice(&offered, &caller, asked) {
                 Ok(choice) => choice,
@@ -1552,8 +1555,9 @@ impl Host {
                     return Box::pin(std::future::ready(Err(error)));
                 }
             };
-            let child_is_external =
-                child_external_models.contains(&choice.model);
+            let child_is_external = child_external_providers
+                .iter()
+                .any(|provider| provider.owns_model(&choice.model));
             let agent = for_model(&choice, child.as_ref(), None);
             let agent = if child_is_external {
                 agent
