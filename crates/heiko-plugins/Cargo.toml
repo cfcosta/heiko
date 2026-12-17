@@ -19,6 +19,8 @@ heiko-phones = { path = "../plugins/heiko-phones", default-features = false }
 heiko-store-sqlite = { workspace = true, features = ["plugin"] }
 heiko-chatgpt = { path = "../plugins/heiko-chatgpt", default-features = false }
 heiko-openrouter = { path = "../plugins/heiko-openrouter", default-features = false }
+heiko-claude-code = { path = "../plugins/heiko-claude-code", default-features = false }
+heiko-antigravity = { path = "../plugins/heiko-antigravity", default-features = false }
 heiko-google = { path = "../plugins/heiko-google", default-features = false }
 heiko-decide = { path = "../plugins/heiko-decide", default-features = false }
 heiko-luau-plugins.workspace = true

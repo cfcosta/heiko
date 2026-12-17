@@ -3135,7 +3135,9 @@ dependencies = [
  "heiko-agent",
  "heiko-agents",
  "heiko-ai",
+ "heiko-antigravity",
  "heiko-chatgpt",
+ "heiko-claude-code",
  "heiko-codemode-host",
  "heiko-crdt",
  "heiko-decide",
@@ -3790,7 +3792,9 @@ name = "heiko-plugins"
 version = "0.1.0"
 dependencies = [
  "heiko-agents",
+ "heiko-antigravity",
  "heiko-chatgpt",
+ "heiko-claude-code",
  "heiko-codemode",
  "heiko-decide",
  "heiko-direnv",

@@ -262,6 +262,10 @@ where
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "#[tokio::test] expands to Runtime::block_on"
+)]
 mod tests {
     use super::*;
 

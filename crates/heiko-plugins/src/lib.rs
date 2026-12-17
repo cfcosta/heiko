@@ -12,6 +12,8 @@ pub fn plugins() -> Registry {
         .with(heiko_agents::AgentsUi)
         .with(heiko_chatgpt::ChatGptUi)
         .with(heiko_openrouter::OpenRouterUi)
+        .with(heiko_claude_code::ClaudeCodeUi)
+        .with(heiko_antigravity::AntigravityUi)
         .with(heiko_google::GoogleUi)
         .with(heiko_codemode::CodemodeUi)
         .with(heiko_direnv::DirenvUi)
@@ -30,6 +32,8 @@ pub fn plugins() -> Registry {
             &[
                 heiko_chatgpt::NAME,
                 heiko_openrouter::NAME,
+                heiko_claude_code::NAME,
+                heiko_antigravity::NAME,
                 heiko_google::NAME,
             ],
         )

@@ -21,6 +21,14 @@ pub fn plugins() -> Registry {
             heiko_openrouter::OpenRouterUi,
             heiko_openrouter::OpenRouterHost,
         )
+        .with_host(
+            heiko_claude_code::ClaudeCodeUi,
+            heiko_claude_code::ClaudeCodeHost,
+        )
+        .with_host(
+            heiko_antigravity::AntigravityUi,
+            heiko_antigravity::AntigravityHost,
+        )
         .with_host(heiko_google::GoogleUi, heiko_google::GoogleHost)
         .with_host(
             heiko_luau_plugins_host::LuauPluginsUi,

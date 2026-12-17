@@ -328,6 +328,10 @@ impl AntigravityAgent {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "#[tokio::test] expands to Runtime::block_on"
+)]
 mod tests {
     use std::{fs, os::unix::fs::PermissionsExt, sync::Arc};
 

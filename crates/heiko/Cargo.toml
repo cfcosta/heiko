@@ -16,6 +16,8 @@ heiko-agent = { workspace = true, features = ["serde"] }
 heiko-agents.workspace = true
 heiko-chatgpt.workspace = true
 heiko-openrouter.workspace = true
+heiko-claude-code.workspace = true
+heiko-antigravity.workspace = true
 heiko-google.workspace = true
 heiko-codemode-host.workspace = true
 heiko-decide.workspace = true
