@@ -3330,6 +3330,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "heiko-claude-code"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "heiko-agent",
+ "heiko-ai",
+ "heiko-cli-agent",
+ "heiko-store",
+ "heiko-store-sqlite",
+ "heiko-ui-plugin",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "heiko-cli-agent"
 version = "0.1.0"
 dependencies = [

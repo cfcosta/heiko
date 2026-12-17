@@ -122,9 +122,120 @@ pub struct StreamOutcome {
     pub cancelled: bool,
 }
 
-/// Spawns `binary` with `args` in `working_dir`, optionally writes `stdin_text`
-/// and closes stdin, then streams stdout line-by-line to `on_line` while
-/// capturing stderr and honoring `cancel`.
+/// Live NDJSON-streaming subprocess handle.
+///
+/// Call [`Self::next_line`] in a loop while borrowing any local async state
+/// freely, then call [`Self::finish`] to collect exit status and stderr.
+pub struct NdjsonProcess {
+    child: tokio::process::Child,
+    lines: tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+    stderr_task: tokio::task::JoinHandle<String>,
+    cancel: CancellationToken,
+    cancelled: bool,
+}
+
+impl NdjsonProcess {
+    /// Spawns `binary` with `args` in `working_dir`, optionally writing
+    /// `stdin_text` and closing stdin immediately.
+    pub fn spawn(
+        binary: &Path,
+        args: &[String],
+        working_dir: Option<&Path>,
+        stdin_text: Option<&str>,
+        cancel: CancellationToken,
+    ) -> Result<Self, String> {
+        let mut cmd = Command::new(binary);
+        cmd.args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .stdin(if stdin_text.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .kill_on_drop(true);
+        if let Some(dir) = working_dir {
+            cmd.current_dir(dir);
+        }
+
+        let mut child = cmd.spawn().map_err(|e| {
+            format!("failed to spawn `{}`: {e}", binary.display())
+        })?;
+
+        if let Some(input) = stdin_text
+            && let Some(mut stdin) = child.stdin.take()
+        {
+            let bytes = input.as_bytes().to_vec();
+            tokio::spawn(async move {
+                let _ = stdin.write_all(&bytes).await;
+                let _ = stdin.shutdown().await;
+            });
+        }
+
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "child stdout was not piped".to_owned())?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| "child stderr was not piped".to_owned())?;
+
+        let stderr_task = tokio::spawn(async move {
+            let mut reader = stderr.take(MAX_STDERR_BYTES as u64);
+            let mut buf = Vec::new();
+            let _ = reader.read_to_end(&mut buf).await;
+            String::from_utf8_lossy(&buf).into_owned()
+        });
+
+        Ok(Self {
+            child,
+            lines: BufReader::new(stdout).lines(),
+            stderr_task,
+            cancel,
+            cancelled: false,
+        })
+    }
+
+    /// Reads the next non-empty trimmed line from stdout, or returns `None`
+    /// on EOF or cancellation (killing the child on cancel).
+    pub async fn next_line(&mut self) -> Option<String> {
+        loop {
+            tokio::select! {
+                biased;
+                _ = self.cancel.cancelled() => {
+                    self.cancelled = true;
+                    let _ = self.child.kill().await;
+                    return None;
+                }
+                next = self.lines.next_line() => {
+                    match next {
+                        Ok(Some(line)) => {
+                            let trimmed = line.trim();
+                            if !trimmed.is_empty() {
+                                return Some(trimmed.to_owned());
+                            }
+                        }
+                        Ok(None) | Err(_) => return None,
+                    }
+                }
+            }
+        }
+    }
+
+    /// Waits for the subprocess to exit and returns its status and stderr.
+    pub async fn finish(mut self) -> StreamOutcome {
+        let status = self.child.wait().await.ok();
+        let stderr = self.stderr_task.await.unwrap_or_default();
+        StreamOutcome {
+            exit_code: status.and_then(|s| s.code()),
+            stderr,
+            cancelled: self.cancelled,
+        }
+    }
+}
+
+/// Convenience helper for streaming all NDJSON lines into an async callback.
 pub async fn run_ndjson_stream<F, Fut>(
     binary: &Path,
     args: &[String],
@@ -137,83 +248,17 @@ where
     F: FnMut(String) -> Fut,
     Fut: std::future::Future<Output = ()>,
 {
-    let mut cmd = Command::new(binary);
-    cmd.args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .stdin(if stdin_text.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .kill_on_drop(true);
-    if let Some(dir) = working_dir {
-        cmd.current_dir(dir);
+    let mut proc = NdjsonProcess::spawn(
+        binary,
+        args,
+        working_dir,
+        stdin_text,
+        cancel.clone(),
+    )?;
+    while let Some(line) = proc.next_line().await {
+        on_line(line).await;
     }
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("failed to spawn `{}`: {e}", binary.display()))?;
-
-    if let Some(input) = stdin_text {
-        if let Some(mut stdin) = child.stdin.take() {
-            let bytes = input.as_bytes().to_vec();
-            tokio::spawn(async move {
-                let _ = stdin.write_all(&bytes).await;
-                let _ = stdin.shutdown().await;
-            });
-        }
-    }
-
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "child stdout was not piped".to_owned())?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| "child stderr was not piped".to_owned())?;
-
-    let stderr_task = tokio::spawn(async move {
-        let mut reader = stderr.take(MAX_STDERR_BYTES as u64);
-        let mut buf = Vec::new();
-        let _ = reader.read_to_end(&mut buf).await;
-        String::from_utf8_lossy(&buf).into_owned()
-    });
-
-    let mut lines = BufReader::new(stdout).lines();
-    let mut cancelled = false;
-    loop {
-        tokio::select! {
-            biased;
-            _ = cancel.cancelled() => {
-                cancelled = true;
-                let _ = child.kill().await;
-                break;
-            }
-            next = lines.next_line() => {
-                match next {
-                    Ok(Some(line)) => {
-                        let trimmed = line.trim();
-                        if !trimmed.is_empty() {
-                            on_line(trimmed.to_owned()).await;
-                        }
-                    }
-                    Ok(None) => break,
-                    Err(_) => break,
-                }
-            }
-        }
-    }
-
-    let status = child.wait().await.ok();
-    let stderr_text = stderr_task.await.unwrap_or_default();
-
-    Ok(StreamOutcome {
-        exit_code: status.and_then(|s| s.code()),
-        stderr: stderr_text,
-        cancelled,
-    })
+    Ok(proc.finish().await)
 }
 
 #[cfg(test)]
