@@ -318,6 +318,7 @@ struct AgentInner {
     name: Arc<str>,
     model: String,
     context_window: Option<u64>,
+    working_dir: Option<std::path::PathBuf>,
     context_mirror_dir: Option<std::path::PathBuf>,
     crew_mirror_dir: Option<std::path::PathBuf>,
     instructions: Option<String>,
@@ -335,6 +336,9 @@ struct AgentInner {
     clock: Clock,
     /// What drives its runs ([`crate::runner::driver::Loop`]).
     driver: Arc<dyn crate::runner::driver::Loop>,
+    /// Optional resolver for external CLI agent runtimes (e.g. Claude Code,
+    /// Antigravity CLI) that own their own loop and tools.
+    external: Option<Arc<dyn crate::external::ExternalResolver>>,
     /// Optional automatic externalization of oversized inputs/tool outputs.
     symbolic_io: Option<crate::symbolic_io::SymbolicIoConfig>,
 }
@@ -368,6 +372,7 @@ impl Agent {
             name: "agent".into(),
             model: "gpt-5.5".into(),
             context_window: None,
+            working_dir: None,
             context_mirror_dir: None,
             crew_mirror_dir: None,
             instructions: None,
@@ -381,6 +386,7 @@ impl Agent {
             warmup: false,
             clock: system_clock(),
             driver: Arc::new(crate::runner::driver::Kernel),
+            external: None,
             symbolic_io: None,
         }))
     }
@@ -417,6 +423,23 @@ impl Agent {
     /// listed in `heiko_ai::model`.
     pub fn context_window(self, window: Option<u64>) -> Self {
         self.with(|a| a.context_window = window)
+    }
+
+    /// Sets the workspace working directory for runs launched from this
+    /// agent, used by external CLI runtimes.
+    pub fn working_dir(self, dir: impl Into<std::path::PathBuf>) -> Self {
+        let dir = dir.into();
+        self.with(|a| a.working_dir = Some(dir))
+    }
+
+    /// Attaches a resolver that can route models to an
+    /// [`crate::external::ExternalAgent`] instead of the in-process `Llm`
+    /// loop.
+    pub fn with_external_resolver(
+        self,
+        resolver: Arc<dyn crate::external::ExternalResolver>,
+    ) -> Self {
+        self.with(|a| a.external = Some(resolver))
     }
 
     /// Enables the Live Context Mirror (`.heiko/context.md`) inside `dir`
@@ -1387,6 +1410,73 @@ async fn run_task(
             body: body.to_string(),
         })
         .collect();
+    if let Some(external) = agent
+        .0
+        .external
+        .as_ref()
+        .and_then(|resolver| resolver.resolve(&agent.0.model))
+    {
+        let lineage = Lineage {
+            path: id.0.to_string(),
+            parent: parent_run.filter(|_| fork),
+        };
+        let settings = Settings {
+            model: agent.0.model.clone(),
+            instructions: plan.instructions.clone(),
+            tools: Vec::new(),
+            reasoning: plan.reasoning,
+            speed: agent.0.speed,
+            text_format: launch.text_format,
+            max_output_tokens: None,
+            lineage: Some(lineage),
+        };
+        let first = first_message(plan.context, plan.input, plan.images);
+        let session = crate::external::ExternalRunSession::new(
+            id.clone(),
+            launch.parent,
+            agent.0.name.clone(),
+            call,
+            agent.0.model.clone(),
+            plan.instructions,
+            plan.reasoning,
+            first,
+            agent
+                .0
+                .working_dir
+                .clone()
+                .or_else(|| agent.0.context_mirror_dir.clone()),
+            resumed,
+            plugins,
+            agent.0.limits,
+            store,
+            record.clone(),
+            events,
+            steering,
+            launch.cancel,
+            agent.0.clock.clone(),
+            history,
+            prelude,
+            with_input,
+            shared.last_seq,
+            shared.reports,
+            shared.charged,
+            turns_before,
+            settings,
+        );
+        let result = match external.run(session).await {
+            Ok(result) => result,
+            Err(error) => return Err(record.fail(error.into()).await),
+        };
+        return Ok(Outcome {
+            run: id,
+            text: result.text,
+            stop: result.stop,
+            usage: result.usage,
+            last_seq: result.last_seq,
+            request: result.request,
+            finish_reports: result.finish_reports,
+        });
+    }
     // Tools plugins added are compiled now; the run's tools are fixed.
     let mut tools = Vec::new();
     for (tool, entry) in plan.take_tools() {
