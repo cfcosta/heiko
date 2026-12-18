@@ -13,6 +13,7 @@ use heiko_agent::{
     agent::Agent,
     event::{RunEvent, StopReason},
 };
+use heiko_cli_agent::process::CliSearchPath;
 use heiko_testing::{git::git, scripted::ScriptedModel};
 use heiko_ui::{
     accounts::Credentials,
@@ -43,6 +44,7 @@ use crate::common::{
         host_of,
         host_on,
         host_over,
+        host_with_clis,
         host_with_store,
         jj_repo,
         own_dir,
@@ -2149,6 +2151,62 @@ fn only_the_main_chat_spawns() {
         })
         .expect("the spawn call's result");
     assert!(!result.is_error, "{:?}", result.content);
+}
+
+/// A CLI named `name` in `dir` that answers `--version`.
+#[cfg(unix)]
+fn fake_cli(dir: &Path, name: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join(name);
+    std::fs::write(&path, "#!/bin/sh\necho 1.2.3\n").unwrap();
+    let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(&path, permissions).unwrap();
+}
+
+/// The providers of `host` that are ready, by plugin.
+fn ready_providers(host: &Host) -> Vec<String> {
+    host.models()
+        .access
+        .providers
+        .into_iter()
+        .filter(|provider| provider.signed_in)
+        .map(|provider| provider.id)
+        .collect()
+}
+
+// These tests failed on a machine with `claude` and `agy` on `PATH`: the
+// CLI providers found them, were the only ready providers, and every run
+// was fitted to `claude-code/sonnet` and lost heiko's own tools (`spawn`:
+// "attempt to call a nil value"). A CLI provider is ready where the host
+// says its CLI is, and nowhere else.
+#[cfg(unix)]
+#[test]
+fn a_cli_provider_is_ready_only_where_the_host_looks_for_its_cli() {
+    let clis = tempfile::tempdir().unwrap();
+    fake_cli(clis.path(), heiko_claude_code::CLI_BINARY);
+    let (found, _events) = host_with_clis(
+        ScriptedModel::new(),
+        &own_dir(),
+        CliSearchPath(clis.path().as_os_str().to_owned()),
+    );
+    assert_eq!(ready_providers(&found), [heiko_claude_code::NAME]);
+    let models = found.models();
+    assert!(
+        models.default_for("coder").model.starts_with("claude-code/"),
+        "{:?}",
+        models.options
+    );
+
+    // What every other test's host is given: no CLI, whatever the
+    // machine has.
+    let (hermetic, _events) = host_with_clis(
+        ScriptedModel::new(),
+        &own_dir(),
+        CliSearchPath::nowhere(),
+    );
+    assert_eq!(ready_providers(&hermetic), [] as [&str; 0]);
+    assert!(hermetic.models().options.is_empty());
 }
 
 /// The instructions a request was sent with.

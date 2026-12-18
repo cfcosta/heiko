@@ -9,12 +9,14 @@ use std::{
 };
 
 use heiko_agent::{agent::Agent, event::RunEvent, tool::RunId};
+use heiko_cli_agent::process::CliSearchPath;
 use heiko_store::Store;
 use heiko_testing::{git::git, scripted::ScriptedModel};
 use heiko_ui::{
     accounts::Credentials,
     host::{Host, HostConfig},
 };
+use heiko_ui_plugin::Services;
 use heiko_ui_state::models::ModelChoice;
 use heiko_vcs::{Checkout, Identity};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -38,6 +40,13 @@ pub(crate) fn runtime() -> tokio::runtime::Runtime {
         .unwrap()
 }
 
+/// What a test's host gives its plugins: CLIs are looked for nowhere, so
+/// the Claude Code and Antigravity providers offer no model, whatever is
+/// on the `PATH` of the machine the test runs on.
+pub(crate) fn services() -> Services {
+    Services::default().with(CliSearchPath::nowhere())
+}
+
 /// Standard [`HostConfig`] rooted under `dir`.
 pub(crate) fn host_config(dir: &Path) -> HostConfig {
     HostConfig {
@@ -48,7 +57,7 @@ pub(crate) fn host_config(dir: &Path) -> HostConfig {
         settings: dir.join("models.json"),
         project_list: dir.join("projects.json"),
         home: Some(dir.join("home")),
-        services: Default::default(),
+        services: services(),
     }
 }
 
@@ -197,6 +206,30 @@ pub(crate) fn host_of(
     agent: Agent,
     root: &Path,
 ) -> (Host, UnboundedReceiver<RunEvent>) {
+    host_given(runtime, store, agent, root, services())
+}
+
+/// [`host_on`] on a machine whose CLIs are in `search`.
+pub(crate) fn host_with_clis(
+    llm: ScriptedModel,
+    root: &Path,
+    search: CliSearchPath,
+) -> (Host, UnboundedReceiver<RunEvent>) {
+    let rt = runtime();
+    let store = rt.block_on(heiko_store_sqlite::memory()).unwrap();
+    let agent = Agent::new(llm).name("coder");
+    host_given(rt, store, agent, root, Services::default().with(search))
+}
+
+/// A host whose runs start from `agent`, which gives its plugins
+/// `services`.
+fn host_given(
+    runtime: tokio::runtime::Runtime,
+    store: Store,
+    agent: Agent,
+    root: &Path,
+    services: Services,
+) -> (Host, UnboundedReceiver<RunEvent>) {
     // Plugins keep their files beside the repositories, in the parent of
     // `repos`: a directory of the host's own, not the shared temporary one.
     let own = fresh_repo_list();
@@ -215,7 +248,7 @@ pub(crate) fn host_of(
         settings: fresh_repo_list().with_extension("models"),
         project_list: fresh_repo_list(),
         home: Some(own.join("home")),
-        services: Default::default(),
+        services,
     };
     heiko::install();
     let (host, events) = Host::with_agent(runtime, agent, store, config);

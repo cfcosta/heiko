@@ -1,6 +1,7 @@
 //! Subprocess detection, probing, and cancel-safe NDJSON line streaming.
 
 use std::{
+    ffi::OsString,
     path::{Path, PathBuf},
     process::Stdio,
     time::Duration,
@@ -23,11 +24,40 @@ pub struct BinaryProbe {
     pub error: Option<String>,
 }
 
-/// Resolves a CLI executable from an optional user override or `PATH`,
-/// then runs `<bin> --version` with a short timeout to confirm it executes.
+/// Where the CLI providers look for a CLI by name: the directories the
+/// host says, in `PATH`'s form, in place of the process's `PATH`. A host
+/// gives it to every plugin (`Services::with`); a host that gives none
+/// looks in `PATH`. A test's host gives [`CliSearchPath::nowhere`], so
+/// what it offers does not hang on the CLIs of the machine it runs on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CliSearchPath(pub OsString);
+
+impl CliSearchPath {
+    /// No directory: no CLI is found by name.
+    pub fn nowhere() -> Self {
+        Self(OsString::new())
+    }
+}
+
+/// The executable `name` is, in `search`'s directories, or in `PATH`'s
+/// without one.
+fn find(name: &str, search: Option<&CliSearchPath>) -> Option<PathBuf> {
+    match search {
+        Some(CliSearchPath(dirs)) => {
+            let cwd = std::env::current_dir().ok()?;
+            which::which_in(name, Some(dirs), cwd).ok()
+        }
+        None => which::which(name).ok(),
+    }
+}
+
+/// Resolves a CLI executable from an optional user override or by name
+/// (in `search`'s directories, else `PATH`'s), then runs
+/// `<bin> --version` with a short timeout to confirm it executes.
 pub async fn probe_binary(
     default_name: &str,
     custom_path: Option<&str>,
+    search: Option<&CliSearchPath>,
 ) -> BinaryProbe {
     let resolved = match custom_path.map(str::trim).filter(|p| !p.is_empty()) {
         Some(custom) => {
@@ -35,13 +65,13 @@ pub async fn probe_binary(
             if path.is_file() {
                 Ok(path)
             } else {
-                which::which(custom).map_err(|_| {
+                find(custom, search).ok_or_else(|| {
                     format!("Configured binary `{custom}` was not found")
                 })
             }
         }
-        None => which::which(default_name)
-            .map_err(|_| format!("`{default_name}` was not found on PATH")),
+        None => find(default_name, search)
+            .ok_or_else(|| format!("`{default_name}` was not found on PATH")),
     };
 
     let path = match resolved {
@@ -242,6 +272,54 @@ impl NdjsonProcess {
 )]
 mod tests {
     use super::*;
+
+    /// A CLI named `name` in `dir` that answers `--version`.
+    #[cfg(unix)]
+    fn cli(dir: &Path, name: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        std::fs::write(&path, "#!/bin/sh\necho 1.2.3\n").unwrap();
+        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&path, permissions).unwrap();
+        path
+    }
+
+    // The host tests failed on a machine with `claude` on `PATH`: the
+    // provider found it and offered its models. A host that says where
+    // CLIs are looked for is not answered from `PATH`.
+    #[tokio::test]
+    async fn a_cli_on_path_is_not_found_when_the_host_looks_nowhere() {
+        assert!(which::which("sh").is_ok(), "`sh` is on PATH");
+        let nowhere = CliSearchPath::nowhere();
+        let probe = probe_binary("sh", None, Some(&nowhere)).await;
+        assert_eq!(probe.path, None);
+        assert_eq!(probe.error.as_deref(), Some("`sh` was not found on PATH"));
+        // A configured name is looked for in the same place.
+        let probe = probe_binary("other", Some("sh"), Some(&nowhere)).await;
+        assert_eq!(probe.path, None);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_cli_is_found_in_the_directories_the_host_says() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = cli(dir.path(), "heiko-test-cli");
+        assert!(which::which("heiko-test-cli").is_err(), "not on PATH");
+        let search = CliSearchPath(dir.path().as_os_str().to_owned());
+        let probe = probe_binary("heiko-test-cli", None, Some(&search)).await;
+        assert_eq!(probe.error, None);
+        assert_eq!(probe.path.as_deref(), Some(path.as_path()));
+        assert_eq!(probe.version.as_deref(), Some("1.2.3"));
+        // Without a host's word the process's `PATH` is searched.
+        let probe = probe_binary("heiko-test-cli", None, None).await;
+        assert_eq!(probe.path, None);
+        // A configured file is taken as it is, wherever CLIs are looked for.
+        let nowhere = CliSearchPath::nowhere();
+        let probe =
+            probe_binary("other", path.to_str(), Some(&nowhere)).await;
+        assert_eq!(probe.path.as_deref(), Some(path.as_path()));
+    }
 
     #[tokio::test]
     async fn streams_ndjson_lines_and_captures_stdin() {

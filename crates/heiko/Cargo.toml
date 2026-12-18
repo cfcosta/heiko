@@ -55,6 +55,7 @@ async-trait.workspace = true
 base64.workspace = true
 futures-util = { workspace = true, features = ["async-await-macro"] }
 hegeltest.workspace = true
+heiko-cli-agent.workspace = true
 heiko-crdt.workspace = true
 heiko-luau-plugins.workspace = true
 heiko-store.workspace = true

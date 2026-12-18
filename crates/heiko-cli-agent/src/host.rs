@@ -26,7 +26,7 @@ use serde_json::Value;
 
 use crate::{
     config::{CliAct, CliData, CliSettings},
-    process::probe_binary,
+    process::{CliSearchPath, probe_binary},
     provider::CliProviderCore,
     runner::{CliAgent, CliBackend},
     ui::CliUi,
@@ -49,7 +49,7 @@ pub struct Host<P> {
 
 impl<P: CliBackend> PluginHost for Host<P> {
     async fn new(cx: &ScopedHostCx) -> anyhow::Result<Self> {
-        let probe = probe_binary(P::BINARY, None).await;
+        let probe = probe_binary(P::BINARY, None, search(cx)).await;
         Ok(Self {
             provider: Arc::new(CliProvider {
                 core: CliProviderCore::new(probe),
@@ -60,10 +60,16 @@ impl<P: CliBackend> PluginHost for Host<P> {
     }
 }
 
+/// Where the host says CLIs are looked for, when it says.
+fn search(cx: &ScopedHostCx) -> Option<&CliSearchPath> {
+    cx.services.get::<CliSearchPath>()
+}
+
 impl<P: CliBackend> Host<P> {
     async fn refresh(&self) {
         let custom = self.provider.core.custom_binary();
-        let probe = probe_binary(P::BINARY, custom.as_deref()).await;
+        let probe =
+            probe_binary(P::BINARY, custom.as_deref(), search(&self.cx)).await;
         let discovered = match &probe.path {
             Some(path) if probe.error.is_none() => {
                 P::discover_models(path).await.unwrap_or_default()
