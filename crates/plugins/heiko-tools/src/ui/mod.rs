@@ -23,13 +23,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub use self::decode::{
-    ArtifactStatus,
     GrepLine,
     Needles,
     ReadView,
     artifact_range,
-    artifact_status,
-    diff_of,
     found,
     grep_lines,
     output_lines,

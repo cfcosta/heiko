@@ -1,31 +1,31 @@
-//! What heiko-direnv puts in a project's inbox (ADR 0075): each
-//! repository's `.envrc` a live run waits on the person to allow, once,
-//! with the question's own two answers.
+//! What `DirenvContributionsSurface` puts in a project's inbox (ADR 0075,
+//! ADR 0089): each repository's `.envrc` a live run waits on the person to
+//! allow, once, held by the first live run asking for it.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    rc::Rc,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use hegel::generators::{self as gs, Generator as _};
 use heiko_agent::tool::RunId;
 use heiko_direnv::{
-    Act,
-    DirenvUi,
     NAME,
-    ProjectData,
     Record,
-    Settings,
-    ui::{State, view},
+    ui::{State, client_surface::DirenvContributionsSurface},
 };
 use heiko_ui_plugin::{
-    Handle,
     PluginValue,
-    RunInfo,
-    ViewCx,
-    points::{AtProject, InboxItem},
-    wire::Wired as _,
+    Project,
+    ProjectId,
+    client_surface::{
+        ClientSurface,
+        ClientSurfaceHost,
+        FetchedTreeState,
+        SurfaceConnection,
+        SurfaceRoute,
+        SurfaceRun,
+        SurfaceRunSummary,
+    },
 };
+use serde_json::Value;
 
 /// The runs, each with its project: three share one.
 const RUNS: [(&str, &str); 4] = [
@@ -40,20 +40,6 @@ const REPOS: [&str; 2] = ["api", "web"];
 
 fn repo_of(run: usize, repo: usize) -> String {
     format!("{}-{}", RUNS[run].1, REPOS[repo])
-}
-
-fn info(run: usize, live: bool) -> RunInfo {
-    RunInfo {
-        id: RunId(RUNS[run].0.into()),
-        project: heiko_ui_plugin::ProjectId(RUNS[run].1.into()),
-        repos: Vec::new(),
-        issue: None,
-        live,
-        title: RUNS[run].0.into(),
-        answer: None,
-        context: 0,
-        window: None,
-    }
 }
 
 /// A run at one look: which repository it is in, whether it is going,
@@ -90,47 +76,89 @@ fn state(run: usize, look: &Look) -> State {
     }
 }
 
-/// The inbox of `project`, as the plugin gives it, over the runs as
-/// `looks` show them.
-fn inbox_of(project: &str, looks: &[Look]) -> Vec<InboxItem> {
-    let runs = || {
-        looks
-            .iter()
-            .enumerate()
-            .map(|(run, look)| {
-                (info(run, look.live), PluginValue::typed(state(run, look)))
-            })
-            .collect()
-    };
-    let params = BTreeMap::new();
-    let projects: BTreeMap<String, ProjectData> = BTreeMap::new();
-    let values = heiko_ui_plugin::testing::ProjectValues::new(&projects);
-    let values = values.refs();
-    let settings = Settings::default();
-    let cards = |_: &RunId| Vec::new();
-    let mut view = ViewCx::new(
-        &DirenvUi,
-        None,
-        &(),
-        &settings,
-        &values,
-        None,
-        &params,
-        false,
-        1400.,
-        Handle::new(NAME, Rc::new(|_, _| {})),
-        &runs,
-        &cards,
-    );
-    view::inbox(&AtProject::new(project), &mut view)
+struct InboxHost {
+    active_project: String,
+    runs: Vec<SurfaceRunSummary>,
 }
 
-/// An item as the phone reads it: its wire form, read back.
-fn crossed(item: &InboxItem) {
-    let wire = item.to_wire().expect("an inbox item crosses");
-    let json = serde_json::to_string(&wire).unwrap();
-    let back = serde_json::from_str(&json).unwrap();
-    assert_eq!(InboxItem::from_wire(back).as_ref(), Some(item));
+impl ClientSurfaceHost for InboxHost {
+    fn route(&self) -> SurfaceRoute {
+        SurfaceRoute::Other
+    }
+    fn run(&self, _run_id: &RunId) -> Option<SurfaceRun> {
+        None
+    }
+    fn transcript_follow_tail(&self) -> bool {
+        false
+    }
+    fn is_card_expanded(&self, _run_id: &RunId, _call_id: &str) -> bool {
+        false
+    }
+    fn local_ui_raw(&self, _namespace: &str, _key: &str) -> Option<Value> {
+        None
+    }
+    fn merged_plugin_ui(&self, _plugin: &str) -> BTreeMap<String, Value> {
+        BTreeMap::new()
+    }
+    fn fetched_tree(
+        &self,
+        _plugin: &str,
+        _key: &str,
+    ) -> Option<FetchedTreeState> {
+        None
+    }
+    fn step_contribution(
+        &self,
+        _run_id: &RunId,
+        _call_id: &str,
+    ) -> Option<heiko_ui_plugin::step::Step> {
+        None
+    }
+    fn resolve_repo_name(&self, repo_id: &str) -> String {
+        repo_id.to_owned()
+    }
+    fn active_project_id(&self) -> Option<String> {
+        Some(self.active_project.clone())
+    }
+    fn project_row(&self, project_id: &str) -> Option<Project> {
+        Some(Project {
+            id: ProjectId(project_id.into()),
+            ..Project::default()
+        })
+    }
+    fn synced_runs(&self) -> Vec<SurfaceRunSummary> {
+        self.runs.clone()
+    }
+    fn connection(&self) -> SurfaceConnection {
+        SurfaceConnection::default()
+    }
+}
+
+/// The inbox items of `project`, as `DirenvContributionsSurface` projects them.
+fn inbox_of(project: &str, looks: &[Look]) -> Vec<Value> {
+    let runs = looks
+        .iter()
+        .enumerate()
+        .map(|(run, look)| SurfaceRunSummary {
+            id: RunId(RUNS[run].0.into()),
+            project: RUNS[run].1.to_owned(),
+            is_live: look.live,
+            title: RUNS[run].0.to_owned(),
+            in_active_project: RUNS[run].1 == project,
+            plugin_states: BTreeMap::from([(
+                NAME.to_owned(),
+                PluginValue::typed(state(run, look)),
+            )]),
+        })
+        .collect();
+    let host = InboxHost {
+        active_project: project.to_owned(),
+        runs,
+    };
+    DirenvContributionsSurface
+        .capture(&host)
+        .and_then(|output| output.view["inbox_pending"].as_array().cloned())
+        .unwrap_or_default()
 }
 
 /// The repositories live runs of `project` ask about, each with the
@@ -148,11 +176,9 @@ fn asking(project: &str, looks: &[Look]) -> BTreeMap<String, usize> {
 /// However the runs stand: a project's inbox holds one item for each
 /// of its repositories a live run asks about, however many runs ask,
 /// held by the first of them; none for a run that is not going, that
-/// was answered, or that is another project's. Its two answers are the
-/// question's own, for that repository. Answered, as the host answers
-/// (every run that asked about the repository loads, or runs without),
-/// exactly that item is gone; the others keep their ids. Every item
-/// crosses to a phone as it is.
+/// was answered, or that is another project's. Answered, as the host
+/// answers (every run that asked about the repository loads, or runs
+/// without), exactly that item is gone; the others keep their ids.
 #[hegel::test(test_cases = 300)]
 fn the_inbox_holds_each_envrc_that_asks_once(tc: hegel::TestCase) {
     let mut looks: Vec<Look> = tc.draw(
@@ -175,27 +201,12 @@ fn the_inbox_holds_each_envrc_that_asks_once(tc: hegel::TestCase) {
             let asking = asking(project, looks);
             assert_eq!(items.len(), asking.len(), "{items:?}");
             for ((repo, run), item) in asking.iter().zip(&items) {
-                assert_eq!(item.id, view::envrc_item_id(repo));
-                assert!(seen.insert(item.id.clone()), "{} twice", item.id);
-                assert_eq!(item.line, format!("{repo}'s .envrc asks to load"));
-                assert_eq!(item.run, Some(RunId(RUNS[*run].0.into())));
-                let acts: Vec<Act> = item
-                    .actions
-                    .iter()
-                    .map(|answer| {
-                        assert_eq!(answer.action, "act");
-                        serde_json::from_value(answer.args.clone()).unwrap()
-                    })
-                    .collect();
-                assert_eq!(
-                    acts,
-                    [true, false].map(|load| Act::Decide {
-                        repo: repo.clone(),
-                        load,
-                    })
-                );
-                assert!(item.actions[0].primary && !item.actions[1].primary);
-                crossed(item);
+                let item_id = item["inbox_item_id"].as_str().unwrap();
+                assert_eq!(item_id, format!("envrc:{repo}"));
+                assert!(seen.insert(item_id.to_owned()), "{item_id} twice");
+                assert_eq!(item["repo"].as_str().unwrap(), repo);
+                assert_eq!(item["run_id"].as_str().unwrap(), RUNS[*run].0);
+                assert_eq!(item["project_id"].as_str().unwrap(), project);
             }
         }
     };
@@ -208,13 +219,8 @@ fn the_inbox_holds_each_envrc_that_asks_once(tc: hegel::TestCase) {
             continue;
         }
         let item = &own[(pick / PROJECTS.len()) % own.len()];
-        let Act::Decide { repo, load: said } = serde_json::from_value(
-            item.actions[usize::from(!load)].args.clone(),
-        )
-        .unwrap() else {
-            panic!("a decision");
-        };
-        assert_eq!(said, load);
+        let repo = item["repo"].as_str().unwrap().to_owned();
+        let item_id = item["inbox_item_id"].as_str().unwrap().to_owned();
         // The host: every workspace of the repository loads or is off.
         for (run, look) in looks.iter_mut().enumerate() {
             if look.now == 1 && repo_of(run, look.repo) == repo {
@@ -222,7 +228,9 @@ fn the_inbox_holds_each_envrc_that_asks_once(tc: hegel::TestCase) {
             }
         }
         let mut left = before.clone();
-        left[pick % PROJECTS.len()].retain(|other| other.id != item.id);
+        left[pick % PROJECTS.len()].retain(|other| {
+            other["inbox_item_id"].as_str() != Some(item_id.as_str())
+        });
         assert_eq!(PROJECTS.map(|p| inbox_of(p, &looks)), left, "{project}");
         check(&looks);
     }

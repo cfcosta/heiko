@@ -15,7 +15,6 @@ mod lifecycle_model;
 mod names;
 #[cfg(feature = "host")]
 mod oauth;
-mod page;
 #[cfg(feature = "host")]
 mod plugin;
 #[cfg(feature = "host")]

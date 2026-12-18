@@ -3,11 +3,11 @@
 //! `find` paths, `grep` lines and literal highlight needles, and
 //! `artifact_read` byte ranges.
 
-use heiko_ui_data::{diff, format};
+use heiko_ui_data::format;
 use heiko_ui_plugin::{CallData, step};
 use serde_json::Value;
 
-use crate::artifact_grant::{ArtifactGrant, ArtifactMetadata};
+use crate::artifact_grant::ArtifactGrant;
 
 /// Compact title and quiet metadata for one artifact in the narrow inspector.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -317,57 +317,6 @@ pub fn artifact_range(data: &CallData) -> Option<(String, u64, u64)> {
     Some((id.to_owned(), start.parse().ok()?, end.parse().ok()?))
 }
 
-/// Metadata or an explicit absence reason from a finished tool result.
-#[derive(Debug, PartialEq, Eq)]
-pub enum ArtifactStatus {
-    Available {
-        metadata: ArtifactMetadata,
-        source: String,
-        source_complete: Option<bool>,
-    },
-    Unavailable(String),
-}
-
-pub fn artifact_status(data: &CallData) -> Option<ArtifactStatus> {
-    let details = match data.result.as_ref()?.details.as_ref() {
-        Some(details) => details,
-        None => {
-            return Some(ArtifactStatus::Unavailable(
-                "metadata unavailable".into(),
-            ));
-        }
-    };
-    if let Some(artifact) =
-        details.get("artifact").filter(|value| !value.is_null())
-    {
-        let Ok(metadata) = serde_json::from_value(artifact.clone()) else {
-            return Some(ArtifactStatus::Unavailable(
-                "invalid artifact metadata".into(),
-            ));
-        };
-        return Some(ArtifactStatus::Available {
-            metadata,
-            source: artifact
-                .get("source")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown")
-                .to_owned(),
-            source_complete: details
-                .get("source_complete")
-                .and_then(Value::as_bool),
-        });
-    }
-    let reason = details
-        .get("artifact_error")
-        .and_then(Value::as_str)
-        .or_else(|| {
-            (details.get("total_bytes").and_then(Value::as_u64) == Some(0))
-                .then_some("empty output")
-        })
-        .unwrap_or("metadata unavailable");
-    Some(ArtifactStatus::Unavailable(reason.to_owned()))
-}
-
 /// Builds compact basename + size + 8-char hash summary for an artifact.
 pub fn artifact_summary(grant: &ArtifactGrant) -> ArtifactSummary {
     let short_id = short_prefix(&grant.artifact.id, 8);
@@ -402,19 +351,13 @@ pub fn artifact_summary(grant: &ArtifactGrant) -> ArtifactSummary {
     }
 }
 
-/// The diff a call's result carries, when it carries one.
-pub fn diff_of(data: &CallData) -> Option<Vec<diff::DiffLine>> {
-    let result = data.result.as_ref().filter(|result| !result.error)?;
-    let text = result.details.as_ref()?.get("diff")?.as_str()?;
-    Some(diff::parse(text))
-}
-
 #[cfg(test)]
 mod tests {
     use heiko_ui_plugin::CallResult;
     use serde_json::json;
 
     use super::*;
+    use crate::artifact_grant::ArtifactMetadata;
 
     fn ended(text: &str, details: Option<Value>, error: bool) -> CallData {
         CallData {

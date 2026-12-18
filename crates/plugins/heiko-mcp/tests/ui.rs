@@ -51,7 +51,7 @@ use heiko_mcp::{
         ServerRow,
         Servers,
         ToolRow,
-        model,
+        client_surface::McpContributionsSurface,
     },
 };
 use heiko_ui_plugin::{
@@ -68,7 +68,6 @@ use heiko_ui_plugin::{
     UiPlugin as _,
     UnscopedHostCx,
     ViewCx,
-    tree,
 };
 use serde_json::{Value, json};
 
@@ -852,453 +851,6 @@ fn window_ui() -> (Handle, Asked) {
     (handle_into(&asked), asked)
 }
 
-/// The page in one window: its UI state as the interface keeps it, and
-/// what it asked the host half to do, in order.
-#[derive(Default)]
-struct Window_ {
-    asked: Asked,
-    ui: BTreeMap<String, Value>,
-    transient: BTreeMap<String, Value>,
-    acts: Vec<Act>,
-    project: Option<String>,
-    saving: Option<(String, Vec<String>, String)>,
-}
-
-impl Window_ {
-    /// What the page holds, as its UI state is kept.
-    fn held(&self) -> model::Held {
-        let draft = |input: &str| {
-            self.ui
-                .get(&tree::draft_key(&model::editor_input(
-                    input,
-                    self.project.as_deref(),
-                )))
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned()
-        };
-        model::Held {
-            editor: self
-                .ui
-                .get(&model::editor_key(self.project.as_deref()))
-                .map(|value| serde_json::from_value(value.clone()).unwrap()),
-            removing: self
-                .transient
-                .values()
-                .next()
-                .map(|value| serde_json::from_value(value.clone()).unwrap()),
-            open: self
-                .ui
-                .get(model::OPEN)
-                .map(|value| serde_json::from_value(value.clone()).unwrap())
-                .unwrap_or_default(),
-            name: draft(model::NAME_INPUT),
-            entry: draft(model::ENTRY_INPUT),
-            saving: self.saving.is_some(),
-            save_error: None,
-            editor_project: None,
-        }
-    }
-
-    /// Types `text` in the input `id`, as its editor keeps it.
-    fn type_in(&mut self, id: &str, text: &str) {
-        let id = model::editor_input(id, self.project.as_deref());
-        self.ui.insert(tree::draft_key(&id), json!(text));
-    }
-
-    fn finish_save(&mut self) {
-        let (editor, drafts, status) =
-            self.saving.take().expect("save in progress");
-        for key in drafts.into_iter().chain([editor, status]) {
-            self.ui.remove(&key);
-        }
-    }
-
-    /// Carries out what the page asked, as the interface would.
-    fn take(&mut self) {
-        for request in self.asked.borrow_mut().drain(..) {
-            match request {
-                Request::Ui {
-                    key,
-                    value: Some(value),
-                }
-                | Request::LocalUi {
-                    key,
-                    value: Some(value),
-                } => {
-                    self.ui.insert(key, value);
-                }
-                Request::Ui { key, value: None }
-                | Request::LocalUi { key, value: None } => {
-                    self.ui.remove(&key);
-                }
-                Request::TransientUi {
-                    key,
-                    value: Some(value),
-                } => {
-                    self.transient.insert(key, value);
-                }
-                Request::TransientUi { key, value: None } => {
-                    self.transient.remove(&key);
-                }
-                Request::SaveUi {
-                    action,
-                    editor,
-                    drafts,
-                    status,
-                } => {
-                    self.acts.push(serde_json::from_value(action).unwrap());
-                    self.ui.insert(status.clone(), json!({"pending": true}));
-                    self.saving = Some((editor, drafts, status));
-                }
-                Request::Act(action) => {
-                    self.acts.push(serde_json::from_value(action).unwrap());
-                }
-                other => panic!("the page asked {other:?}"),
-            }
-        }
-    }
-
-    /// Runs `action` with `args` against the servers of `project`, or the
-    /// user's servers without one, as the interface would.
-    fn act(
-        &mut self,
-        project: Option<&str>,
-        servers: &Servers,
-        action: &str,
-        args: Value,
-    ) {
-        self.project = project.map(str::to_owned);
-        let (repos, params, data) = match project {
-            Some(project) => (
-                BTreeMap::from([(project.to_owned(), servers.clone())]),
-                BTreeMap::from([("project".to_owned(), project.to_owned())]),
-                Servers::default(),
-            ),
-            None => (BTreeMap::new(), BTreeMap::new(), servers.clone()),
-        };
-        let at = At {
-            repos: &repos,
-            params: &params,
-            data: &data,
-            ui_state: &self.ui,
-            transient: &self.transient,
-            run: None,
-            compact: false,
-        };
-        at.view(handle_into(&self.asked), |view| {
-            McpUi.on_action(action, &args, view);
-        });
-        self.take();
-    }
-
-    fn problem(&self) -> String {
-        self.held().editor.unwrap().problem.unwrap()
-    }
-}
-
-/// The editor sends only a server it may add, and says why otherwise;
-/// removing asks twice; the rest is sent as invoked.
-#[test]
-fn the_editor_sends_what_it_may() {
-    let user = BTreeSet::from(["linear".to_owned()]);
-    let checked = model::checked;
-    // What may be saved.
-    let taken = checked(None, "linear", "{ \"command\": \"x\" }", &user);
-    assert!(taken.unwrap_err().contains("mcp.json"));
-    let broken = checked(None, "git", "{ \"command\": ", &user);
-    assert!(broken.unwrap_err().starts_with("The entry is not JSON"));
-    assert!(checked(None, "git", "{ \"args\": [] }", &user).is_err());
-    // An edit keeps its name, even one the user's file has.
-    assert_eq!(
-        checked(Some("linear"), "ignored", "{ \"command\": \"x\" }", &user),
-        Ok(Act::Edit {
-            name: "linear".into(),
-            entry: json!({ "command": "x" }),
-        })
-    );
-
-    // The same through `McpUi::on_action`.
-    let servers = servers();
-    let repo = Some("r");
-    let git_entry = servers.servers[0].entry.clone().unwrap();
-    let git_hash = heiko_mcp::config::entry_hash(&git_entry);
-    let mut window = Window_::default();
-    window.act(repo, &servers, model::ADD, Value::Null);
-    assert_eq!(window.held().editor, Some(model::Editor::default()));
-    window.type_in(model::NAME_INPUT, "linear");
-    window.type_in(model::ENTRY_INPUT, "{ \"command\": \"x\" }");
-    window.act(repo, &servers, model::SAVE, Value::Null);
-    assert!(window.problem().contains("mcp.json"));
-    window.type_in(model::NAME_INPUT, "git");
-    window.type_in(model::ENTRY_INPUT, "{ \"command\": ");
-    window.act(repo, &servers, model::SAVE, Value::Null);
-    assert!(window.problem().starts_with("The entry is not JSON"));
-    assert!(window.acts.is_empty());
-    window.type_in(
-        model::ENTRY_INPUT,
-        "{ \"command\": \"uvx\", \"args\": [\"mcp-server-git\"] }",
-    );
-    window.act(repo, &servers, model::SAVE, Value::Null);
-    assert!(window.held().editor.is_some());
-    assert!(window.held().saving);
-    window.finish_save();
-    assert_eq!(window.held().editor, None);
-    // Edit opens on the server's entry as it is.
-    window.act(
-        repo,
-        &servers,
-        model::EDIT,
-        json!({ "name": "git", "entry": git_entry }),
-    );
-    let held = window.held();
-    assert_eq!(held.editor.unwrap().editing.as_deref(), Some("git"));
-    assert_eq!(
-        serde_json::from_str::<Value>(&held.entry).unwrap(),
-        json!({ "command": "uvx", "args": ["mcp-server-git"] })
-    );
-    window.type_in(model::ENTRY_INPUT, "{ \"command\": \"git-mcp\" }");
-    window.act(repo, &servers, model::SAVE, Value::Null);
-    window.finish_save();
-    // Cancel closes the editor, and forgets a removal asked.
-    window.act(
-        repo,
-        &servers,
-        model::REMOVE,
-        json!({ "name": "git", "expected": git_hash }),
-    );
-    window.act(repo, &servers, model::ADD, Value::Null);
-    assert_eq!(window.held().removing, None);
-    window.act(repo, &servers, model::CANCEL, Value::Null);
-    assert_eq!(window.held(), model::Held::default());
-    // A previous release or another window may still publish this key.
-    window.ui.insert(model::REMOVING.to_owned(), json!("git"));
-    window.act(
-        repo,
-        &servers,
-        model::REMOVE,
-        json!({ "name": "git", "expected": git_hash }),
-    );
-    assert_eq!(
-        window
-            .held()
-            .removing
-            .as_ref()
-            .map(|target| target.name.as_str()),
-        Some("git")
-    );
-    window.act(
-        repo,
-        &servers,
-        model::REMOVE,
-        json!({ "name": "git", "expected": git_hash, "confirmed": true }),
-    );
-    assert_eq!(window.held().removing, None);
-    // The rest asks the host half as invoked.
-    window.act(
-        None,
-        &servers,
-        model::ENABLE,
-        json!({ "project": Value::Null, "name": "git", "value": false }),
-    );
-    window.act(
-        repo,
-        &servers,
-        model::ACT,
-        serde_json::to_value(Act::Approve {
-            project: "r".into(),
-            server: "db".into(),
-            hash: "abc".into(),
-        })
-        .unwrap(),
-    );
-    window.act(
-        repo,
-        &servers,
-        model::ACT,
-        serde_json::to_value(Act::Reconnect {
-            project: Some("r".into()),
-            server: Some("git".into()),
-        })
-        .unwrap(),
-    );
-    let mut unstarted = servers.clone();
-    unstarted.started = false;
-    window.act(
-        repo,
-        &unstarted,
-        model::ACT,
-        serde_json::to_value(Act::Reconnect {
-            project: Some("r".into()),
-            server: None,
-        })
-        .unwrap(),
-    );
-    assert_eq!(
-        window.acts,
-        [
-            Act::Add {
-                name: "git".into(),
-                entry: json!({ "command": "uvx", "args": ["mcp-server-git"] }),
-            },
-            Act::Edit {
-                name: "git".into(),
-                entry: json!({ "command": "git-mcp" }),
-            },
-            Act::Remove {
-                name: "git".into(),
-                expected: heiko_mcp::config::entry_hash(
-                    &json!({ "command": "uvx", "args": ["mcp-server-git"] })
-                ),
-            },
-            Act::Enable {
-                project: None,
-                name: "git".into(),
-                enabled: false,
-            },
-            Act::Approve {
-                project: "r".into(),
-                server: "db".into(),
-                hash: "abc".into(),
-            },
-            Act::Reconnect {
-                project: Some("r".into()),
-                server: Some("git".into()),
-            },
-            Act::Reconnect {
-                project: Some("r".into()),
-                server: None,
-            },
-        ]
-    );
-}
-
-/// Each window confirms its own current row. A delete already sent can
-/// arrive after a replacement, in which case the host rejects it.
-#[hegel::test(test_cases = 100)]
-fn removal_confirmation_tracks_window_and_definition(tc: TestCase) {
-    let steps: Vec<usize> =
-        tc.draw(gs::vecs(gs::integers().max_value(27)).max_size(30));
-    let names = ["first", "second"];
-    let entry = |version| json!({ "command": format!("server-{version}") });
-    let mut versions = [Some(0), Some(0)];
-    let mut settings = Settings::default();
-    for name in names {
-        settings.servers.insert(name.to_owned(), entry(0));
-    }
-    let mut windows = [Window_::default(), Window_::default()];
-    let mut armed = [None, None];
-    let mut pending = [None, None];
-    for choice in steps {
-        let (window, server, step) = (choice % 2, choice / 2 % 2, choice / 4);
-        let name = names[server];
-        match step {
-            0 | 1 if versions[server].is_some() => {
-                let version = versions[server].unwrap();
-                let visible = Servers {
-                    started: true,
-                    servers: [server, 1 - server]
-                        .into_iter()
-                        .filter_map(|id| {
-                            Some(ServerRow {
-                                name: names[id].to_owned(),
-                                defined: Defined::Settings,
-                                entry: Some(entry(versions[id]?)),
-                                ..ServerRow::default()
-                            })
-                        })
-                        .collect(),
-                    ..Servers::default()
-                };
-                let confirmed = armed[window] == Some((server, version));
-                let expected = heiko_mcp::config::entry_hash(&entry(version));
-                windows[window].act(
-                    None,
-                    &visible,
-                    model::REMOVE,
-                    if confirmed {
-                        json!({
-                            "name": name,
-                            "expected": expected,
-                            "confirmed": true,
-                        })
-                    } else {
-                        json!({ "name": name, "expected": expected })
-                    },
-                );
-                let actions = std::mem::take(&mut windows[window].acts);
-                if confirmed {
-                    let [action]: [Act; 1] =
-                        actions.try_into().expect("one removal");
-                    assert!(
-                        matches!(&action, Act::Remove { name: target, .. } if target == name)
-                    );
-                    pending[window] = Some((server, version, action));
-                    armed[window] = None;
-                } else {
-                    assert!(actions.is_empty());
-                    armed[window] = Some((server, version));
-                }
-            }
-            2 => {
-                // Navigation and Escape expire only the current window's state.
-                windows[window].transient.clear();
-                armed[window] = None;
-            }
-            3 => {
-                windows[window]
-                    .ui
-                    .insert(model::REMOVING.to_owned(), json!(name));
-            }
-            4 if versions[server].is_some() => {
-                let version = versions[server].unwrap() + 1;
-                settings = heiko_mcp::apply(
-                    &settings,
-                    &BTreeSet::new(),
-                    &[],
-                    &Act::Edit {
-                        name: name.to_owned(),
-                        entry: entry(version),
-                    },
-                )
-                .unwrap();
-                versions[server] = Some(version);
-                for confirmation in &mut armed {
-                    if confirmation.is_some_and(|(id, _)| id == server) {
-                        *confirmation = None;
-                    }
-                }
-            }
-            5 => {
-                if let Some((id, version, action)) = pending[window].take() {
-                    let result = heiko_mcp::apply(
-                        &settings,
-                        &BTreeSet::new(),
-                        &[],
-                        &action,
-                    );
-                    if versions[id] == Some(version) {
-                        settings = result.expect("current definition");
-                        versions[id] = None;
-                    } else {
-                        assert!(
-                            result.is_err(),
-                            "a name alone cannot authorize a stale delete"
-                        );
-                    }
-                }
-            }
-            _ => {}
-        }
-        for (id, name) in names.iter().enumerate() {
-            assert_eq!(
-                settings.servers.get(*name).cloned(),
-                versions[id].map(entry)
-            );
-        }
-    }
-}
-
 /// A project with a connected server and its tools, one that failed,
 /// and one waiting for approval.
 fn servers() -> Servers {
@@ -1806,16 +1358,170 @@ fn asking(
     (sources, servers)
 }
 
-/// An item as the phone reads it: its wire form, read back.
-fn crossed(item: &heiko_ui_plugin::points::InboxItem) {
-    use heiko_ui_plugin::wire::Wired as _;
-    let wire = item.to_wire().expect("an inbox item crosses");
-    let json = serde_json::to_string(&wire).unwrap();
-    let back = serde_json::from_str(&json).unwrap();
-    assert_eq!(
-        heiko_ui_plugin::points::InboxItem::from_wire(back).as_ref(),
-        Some(item)
-    );
+struct McpInboxHost {
+    project: String,
+    servers: Servers,
+    emitted: Vec<(String, Value)>,
+}
+
+impl heiko_ui_plugin::client_surface::ClientSurfaceHost for McpInboxHost {
+    fn route(&self) -> heiko_ui_plugin::client_surface::SurfaceRoute {
+        heiko_ui_plugin::client_surface::SurfaceRoute::Other
+    }
+    fn run(
+        &self,
+        _run_id: &heiko_agent::tool::RunId,
+    ) -> Option<heiko_ui_plugin::client_surface::SurfaceRun> {
+        None
+    }
+    fn transcript_follow_tail(&self) -> bool {
+        false
+    }
+    fn is_card_expanded(
+        &self,
+        _run_id: &heiko_agent::tool::RunId,
+        _call_id: &str,
+    ) -> bool {
+        false
+    }
+    fn local_ui_raw(&self, _namespace: &str, _key: &str) -> Option<Value> {
+        None
+    }
+    fn merged_plugin_ui(&self, _plugin: &str) -> BTreeMap<String, Value> {
+        BTreeMap::new()
+    }
+    fn fetched_tree(
+        &self,
+        _plugin: &str,
+        _key: &str,
+    ) -> Option<heiko_ui_plugin::client_surface::FetchedTreeState> {
+        None
+    }
+    fn step_contribution(
+        &self,
+        _run_id: &heiko_agent::tool::RunId,
+        _call_id: &str,
+    ) -> Option<heiko_ui_plugin::step::Step> {
+        None
+    }
+    fn resolve_repo_name(&self, repo_id: &str) -> String {
+        repo_id.to_owned()
+    }
+    fn active_project_id(&self) -> Option<String> {
+        Some(self.project.clone())
+    }
+    fn project_row(
+        &self,
+        project_id: &str,
+    ) -> Option<heiko_ui_plugin::Project> {
+        (project_id == self.project).then(|| heiko_ui_plugin::Project {
+            id: heiko_ui_plugin::ProjectId(project_id.into()),
+            plugins: BTreeMap::from([(
+                NAME.to_owned(),
+                heiko_ui_plugin::PluginValue::typed(self.servers.clone()),
+            )]),
+            ..heiko_ui_plugin::Project::default()
+        })
+    }
+    fn synced_runs(
+        &self,
+    ) -> Vec<heiko_ui_plugin::client_surface::SurfaceRunSummary> {
+        Vec::new()
+    }
+    fn connection(&self) -> heiko_ui_plugin::client_surface::SurfaceConnection {
+        heiko_ui_plugin::client_surface::SurfaceConnection::default()
+    }
+}
+
+impl heiko_ui_plugin::client_surface::ClientActionHost for McpInboxHost {
+    fn toggle_card(
+        &mut self,
+        _run_id: &heiko_agent::tool::RunId,
+        _call_id: &str,
+    ) {
+    }
+    fn local_ui_set_raw(
+        &mut self,
+        _namespace: &'static str,
+        _key: &str,
+        _value: Value,
+    ) {
+    }
+    fn local_ui_remove(&mut self, _namespace: &'static str, _key: &str) {}
+    fn set_plugin_ui(
+        &mut self,
+        _plugin: &str,
+        _key: &str,
+        _value: Option<Value>,
+    ) {
+    }
+    fn emit_plugin_act(&mut self, plugin: &str, payload: Value) {
+        self.emitted.push((plugin.to_owned(), payload));
+    }
+    fn emit_plugin_act_with_request(
+        &mut self,
+        plugin: &str,
+        payload: Value,
+        _request_id: Option<String>,
+    ) {
+        self.emitted.push((plugin.to_owned(), payload));
+    }
+    fn request_fetched_tree(
+        &mut self,
+        _plugin: &str,
+        _key: String,
+        _action: Value,
+    ) {
+    }
+    fn navigate_run(&mut self, _run_id: heiko_agent::tool::RunId) {}
+}
+
+fn surface_inbox_items(project: &str, servers: &Servers) -> Vec<Value> {
+    use heiko_ui_plugin::client_surface::ClientSurface as _;
+    let host = McpInboxHost {
+        project: project.to_owned(),
+        servers: servers.clone(),
+        emitted: Vec::new(),
+    };
+    McpContributionsSurface
+        .capture(&host)
+        .expect("mcp contributions view")
+        .view["inbox"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn dispatch_pending_answer(
+    project: &str,
+    servers: &Servers,
+    item: &Value,
+    approve: bool,
+) -> Act {
+    use heiko_ui_plugin::client_surface::ClientSurface as _;
+    let mut host = McpInboxHost {
+        project: project.to_owned(),
+        servers: servers.clone(),
+        emitted: Vec::new(),
+    };
+    let kind = if approve {
+        "mcp_contributions_approve_pending"
+    } else {
+        "mcp_contributions_defer_pending"
+    };
+    assert!(McpContributionsSurface.dispatch(
+        kind,
+        &json!({
+            "project": item["project"],
+            "server": item["server"],
+            "hash": item["hash"],
+        }),
+        &mut host,
+    ));
+    let [(plugin, payload)] = host.emitted.try_into().unwrap();
+    assert_eq!(plugin, NAME);
+    serde_json::from_value(payload)
+        .expect("an answer is one of the page's acts")
 }
 
 /// Whatever the files say and the person answers, in whatever order, a
@@ -1823,25 +1529,21 @@ fn crossed(item: &heiko_ui_plugin::points::InboxItem) {
 /// and was not answered, and none for another: approved or left for
 /// later it is gone, alone; a changed entry asks again under another
 /// id; an item keeps its id while it waits; no project holds another's;
-/// each answer is the page's own act in the item's project; and every
-/// item crosses to a phone as it is.
+/// and each answer dispatches the page's own act in the item's project.
 #[hegel::test(test_cases = 300)]
 fn the_inbox_holds_each_server_that_asks_once(tc: TestCase) {
     let steps: Vec<Waits> = tc.draw(gs::vecs(waits()).max_size(24));
     let none = BTreeSet::new();
     let mut settings = Settings::default();
-    // By project: each server's entry, and the (server, entry) pairs
-    // approved and left for later.
     let mut files = [BTreeMap::new(), BTreeMap::new()];
     let mut approved = [BTreeSet::new(), BTreeSet::new()];
     let mut later = [BTreeSet::new(), BTreeSet::new()];
-    // The id each waiting (project, server, entry) had when first seen.
     let mut ids: BTreeMap<(usize, usize, u8), String> = BTreeMap::new();
     let items_of = |settings: &Settings, files: &[BTreeMap<usize, u8>; 2]| {
         [0, 1].map(|at| {
             let (_, servers) =
                 asking(settings, PROJECTS[at], &asking_file(&files[at]));
-            ui::inbox_items(PROJECTS[at], &servers)
+            surface_inbox_items(PROJECTS[at], &servers)
         })
     };
     for step in steps {
@@ -1864,26 +1566,27 @@ fn the_inbox_holds_each_server_that_asks_once(tc: TestCase) {
                 server,
                 approve,
             } => {
-                let line = format!("{} asks to start", ASKING[server]);
-                let item =
-                    before[project].iter().find(|item| item.line == line);
+                let item = before[project].iter().find(|item| {
+                    item["server"].as_str() == Some(ASKING[server])
+                });
                 let waits = files[project].get(&server).is_some_and(|entry| {
                     !approved[project].contains(&(server, *entry))
                         && !later[project].contains(&(server, *entry))
                 });
-                assert_eq!(item.is_some(), waits, "{line}");
+                assert_eq!(item.is_some(), waits, "{}", ASKING[server]);
                 let Some(item) = item else {
                     continue;
                 };
-                let answer = &item.actions[usize::from(!approve)];
-                assert_eq!(answer.action, model::ACT);
-                assert_eq!(answer.primary, approve);
-                let act: Act = serde_json::from_value(answer.args.clone())
-                    .expect("an answer is one of the page's acts");
-                let (sources, _) = asking(
+                let (sources, servers) = asking(
                     &settings,
                     PROJECTS[project],
                     &asking_file(&files[project]),
+                );
+                let act = dispatch_pending_answer(
+                    PROJECTS[project],
+                    &servers,
+                    item,
+                    approve,
                 );
                 settings =
                     heiko_mcp::apply(&settings, &none, &sources.pending, &act)
@@ -1893,10 +1596,11 @@ fn the_inbox_holds_each_server_that_asks_once(tc: TestCase) {
                     true => approved[project].insert((server, entry)),
                     false => later[project].insert((server, entry)),
                 };
-                // Exactly that item is gone, there and nowhere else.
                 let after = items_of(&settings, &files);
                 let mut left = before.clone();
-                left[project].retain(|other| other.id != item.id);
+                let item_id = item["item_id"].as_str().unwrap();
+                left[project]
+                    .retain(|other| other["item_id"].as_str() != Some(item_id));
                 assert_eq!(after, left);
             }
         }
@@ -1913,38 +1617,22 @@ fn the_inbox_holds_each_server_that_asks_once(tc: TestCase) {
                 .collect();
             assert_eq!(items.len(), waiting.len(), "{items:?}");
             for ((server, entry), item) in waiting.into_iter().zip(items) {
-                assert_eq!(item.title, "MCP servers");
-                assert_eq!(
-                    item.line,
-                    format!("{} asks to start", ASKING[server])
-                );
-                // Its id is the one it had, and no other thing's.
+                assert_eq!(item["server"].as_str(), Some(ASKING[server]));
+                assert_eq!(item["project"].as_str(), Some(PROJECTS[project]));
+                let item_id = item["item_id"].as_str().unwrap().to_owned();
                 let id = ids
                     .entry((project, server, entry))
-                    .or_insert_with(|| item.id.clone());
-                assert_eq!(*id, item.id);
-                assert!(seen.insert((project, item.id.clone())));
-                for answer in &item.actions {
-                    assert_eq!(
-                        answer.args["project"], PROJECTS[project],
-                        "an answer acts in its own project"
-                    );
-                }
-                assert_eq!(
-                    item.open.as_ref().unwrap().link.params["project"],
-                    PROJECTS[project]
-                );
-                crossed(item);
+                    .or_insert_with(|| item_id.clone());
+                assert_eq!(*id, item_id);
+                assert!(seen.insert((project, item_id)));
             }
         }
-        // The same server with another entry is another item.
         let mut by_id: BTreeMap<(usize, &String), (usize, u8)> =
             BTreeMap::new();
         for ((project, server, entry), id) in &ids {
             let other = by_id.insert((*project, id), (*server, *entry));
             assert_eq!(other, None, "{id} names two things");
         }
-        // The settings survive saving.
         let saved = serde_json::to_value(&settings).unwrap();
         assert_eq!(
             serde_json::from_value::<Settings>(saved).unwrap(),
@@ -1966,10 +1654,9 @@ fn not_now_leaves_a_server_for_later() {
         ),
     );
     let data = fixture.project_data();
-    let [item] = ui::inbox_items("r", &data).try_into().unwrap();
+    let [item] = surface_inbox_items("r", &data).try_into().unwrap();
     let hash = data.pending[0].hash.clone();
-    let not_now: Act =
-        serde_json::from_value(item.actions[1].args.clone()).unwrap();
+    let not_now = dispatch_pending_answer("r", &data, &item, false);
     fixture.act(not_now.clone()).unwrap();
     let settings = fixture.settings();
     assert!(settings.approved.is_empty());
@@ -1985,20 +1672,24 @@ fn not_now_leaves_a_server_for_later() {
     assert!(data.servers.is_empty(), "nothing was approved");
     assert_eq!(data.pending.len(), 1);
     assert!(data.pending[0].later);
-    assert!(ui::inbox_items("r", &data).is_empty());
+    assert!(surface_inbox_items("r", &data).is_empty());
     // Said twice, it is the same.
     fixture.act(not_now).unwrap();
     assert_eq!(fixture.settings(), settings);
     // Approved on the page.
-    let approve: Act =
-        serde_json::from_value(item.actions[0].args.clone()).unwrap();
-    fixture.act(approve).unwrap();
+    fixture
+        .act(Act::Approve {
+            project: "r".into(),
+            server: "git".into(),
+            hash: hash.clone(),
+        })
+        .unwrap();
     let settings = fixture.settings();
     assert!(settings.later.is_empty());
     assert!(settings.is_approved("r", &hash));
     let data = fixture.project_data();
     assert!(data.pending.is_empty());
-    assert!(ui::inbox_items("r", &data).is_empty());
+    assert!(surface_inbox_items("r", &data).is_empty());
     // Nothing waits under that name now.
     assert!(
         fixture

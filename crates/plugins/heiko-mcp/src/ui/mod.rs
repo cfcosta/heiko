@@ -8,31 +8,11 @@
 //! it draws is a view tree (ADR 0045).
 
 pub mod client_surface;
-pub mod model;
 
 use std::collections::BTreeSet;
 
-use heiko_ui_data::{assets::Icon, theme::Tone};
-use heiko_ui_plugin::{
-    Handle,
-    Link,
-    ListedCommand,
-    Manifest,
-    NavEntry,
-    PluginStatus,
-    UiPlugin,
-    ViewCx,
-    points::{
-        self,
-        AtProject,
-        AtRun,
-        InboxAction,
-        InboxItem,
-        InboxMark,
-        InboxOpen,
-    },
-    tree::Node,
-};
+use heiko_ui_data::assets::Icon;
+use heiko_ui_plugin::{Handle, ListedCommand, Manifest, UiPlugin, ViewCx};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -461,18 +441,16 @@ impl UiPlugin for McpUi {
     /// the command back.
     fn reply(&self, reply: Value, handle: &Handle) {
         if let Ok(reply) = serde_json::from_value::<Reply>(reply) {
-            model::answered(handle, reply);
+            match reply {
+                Reply::Prompt { text } => handle.composer(text),
+                Reply::PromptFailed { error, command } => {
+                    handle.alert("The prompt could not be had", error);
+                    handle.composer(command);
+                }
+                // The browser signs in; the host waits for it to come back.
+                Reply::SignIn { url, .. } => handle.open_url(url),
+            }
         }
-    }
-
-    /// The Servers page's buttons, in the page or the settings pane.
-    fn on_action(
-        &self,
-        action: &str,
-        args: &Value,
-        view: &mut ViewCx<'_, Self>,
-    ) {
-        model::on_action(action, args, view);
     }
 
     fn declaration(&self) -> heiko_ui_plugin::Declaration {
@@ -491,9 +469,6 @@ impl UiPlugin for McpUi {
 
     fn manifest(&self) -> Manifest<Self> {
         Manifest::new()
-            .contribute(points::SIDEBAR_PROJECT, sidebar)
-            .contribute_many(points::INBOX, inbox)
-            .contribute(points::STATUS, status)
             .listed_commands(commands, run_prompt)
             .client_surface(client_surface::McpEditorSurface)
             .client_surface(client_surface::McpActionsSurface)
@@ -539,173 +514,4 @@ pub fn run_prompt(
             arguments: arguments.to_owned(),
         }),
     }
-}
-
-/// The project's servers in the sidebar: the way to their page, and
-/// no more. One that waits for approval is an item of the project's
-/// inbox ([`inbox`]).
-pub fn sidebar(at: &AtProject, _: &mut ViewCx<'_, McpUi>) -> Option<NavEntry> {
-    Some(NavEntry::new(
-        "MCP servers",
-        Icon::Plug,
-        servers_page(at.project.as_str()),
-    ))
-}
-
-/// The Servers page of the project with the id `project`.
-fn servers_page(project: &str) -> Link {
-    Link::page("servers").param("project", project)
-}
-
-/// What the project's inbox holds of its servers (ADR 0075): each one
-/// a repository's file wants to start that the person has not answered.
-pub fn inbox(at: &AtProject, view: &mut ViewCx<'_, McpUi>) -> Vec<InboxItem> {
-    let project = at.project.as_str();
-    view.project(project)
-        .map(|servers| inbox_items(project, servers))
-        .unwrap_or_default()
-}
-
-/// [`inbox`] for the servers of the project with the id `project`: one
-/// item for each that waits for approval and was not left for later.
-pub fn inbox_items(project: &str, servers: &Servers) -> Vec<InboxItem> {
-    servers
-        .pending
-        .iter()
-        .filter(|row| !row.later)
-        .map(|row| inbox_item(project, row))
-        .collect()
-}
-
-/// A server that asks to start, as the inbox lists and answers it: the
-/// command, the entry whole, and the two answers. Approving is the
-/// page's own Approve; "Not now" leaves it for later ([`Act::Later`]),
-/// on the page, where it can still be approved.
-pub fn inbox_item(project: &str, row: &PendingRow) -> InboxItem {
-    let answer =
-        |label: &str, act: Act, primary: bool, said: String| InboxAction {
-            label: label.into(),
-            action: model::ACT.into(),
-            args: serde_json::to_value(act).unwrap_or(Value::Null),
-            primary,
-            said,
-        };
-    let (server, hash) = (row.name.clone(), row.hash.clone());
-    InboxItem {
-        id: row.item_id(),
-        mark: InboxMark::Icon(Icon::Plug),
-        title: "MCP servers".into(),
-        line: format!("{} asks to start", row.name),
-        at: None,
-        run: None,
-        issue: None,
-        detail: Node::stack([
-            Node::card([Node::mono(row.transport.clone())]),
-            Node::code(None, entry_text(&row.entry)),
-        ]),
-        prompt: format!(
-            "The project's .heiko/mcp.json wants to start {}",
-            row.name
-        ),
-        actions: vec![
-            answer(
-                "Approve",
-                Act::Approve {
-                    project: project.to_owned(),
-                    server: server.clone(),
-                    hash: hash.clone(),
-                },
-                true,
-                format!("You approved {}", row.name),
-            ),
-            answer(
-                "Not now",
-                Act::Later {
-                    project: project.to_owned(),
-                    server,
-                    hash,
-                },
-                false,
-                format!("You left {} for later", row.name),
-            ),
-        ],
-        open: Some(InboxOpen {
-            label: "All servers".into(),
-            link: servers_page(project),
-        }),
-    }
-}
-
-/// A server's entry as the page and the inbox show it: one key a line,
-/// as mcp.json is written, with a list of plain values on its key's
-/// line (`"args": ["--readonly"]`).
-pub fn entry_text(entry: &Value) -> String {
-    fn plain(value: &Value) -> bool {
-        !matches!(value, Value::Array(_) | Value::Object(_))
-    }
-    fn write(value: &Value, indent: usize, out: &mut String) {
-        let pad = |depth: usize| "  ".repeat(depth);
-        match value {
-            Value::Object(map) if !map.is_empty() => {
-                out.push_str("{\n");
-                for (n, (key, value)) in map.iter().enumerate() {
-                    out.push_str(&pad(indent + 1));
-                    out.push_str(&Value::String(key.clone()).to_string());
-                    out.push_str(": ");
-                    write(value, indent + 1, out);
-                    if n + 1 < map.len() {
-                        out.push(',');
-                    }
-                    out.push('\n');
-                }
-                out.push_str(&pad(indent));
-                out.push('}');
-            }
-            Value::Array(items) if !items.iter().all(plain) => {
-                out.push_str("[\n");
-                for (n, item) in items.iter().enumerate() {
-                    out.push_str(&pad(indent + 1));
-                    write(item, indent + 1, out);
-                    if n + 1 < items.len() {
-                        out.push(',');
-                    }
-                    out.push('\n');
-                }
-                out.push_str(&pad(indent));
-                out.push(']');
-            }
-            Value::Array(items) => {
-                let items: Vec<String> =
-                    items.iter().map(Value::to_string).collect();
-                out.push_str(&format!("[{}]", items.join(", ")));
-            }
-            other => out.push_str(&other.to_string()),
-        }
-    }
-    let mut out = String::new();
-    write(entry, 0, &mut out);
-    out
-}
-
-/// The plugin's line in a run's plugin list: its project's servers.
-pub fn status(
-    at: &AtRun,
-    view: &mut ViewCx<'_, McpUi>,
-) -> Option<PluginStatus> {
-    let servers = view.project(at.run.project.as_str())?;
-    if servers.servers.is_empty() && servers.pending.is_empty() {
-        return None;
-    }
-    let tone = if !servers.pending.is_empty() || servers.needs_sign_in() > 0 {
-        Tone::Warn
-    } else if servers.failed() > 0 {
-        Tone::Danger
-    } else {
-        Tone::Quiet
-    };
-    Some(PluginStatus {
-        name: NAME.into(),
-        state: servers.summary(),
-        tone,
-    })
 }

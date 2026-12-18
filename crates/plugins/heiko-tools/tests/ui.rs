@@ -6,59 +6,160 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
+use std::{collections::BTreeMap, sync::Arc};
+
+use heiko_agent::tool::RunId;
 use heiko_tools::{
     artifact_grant::ArtifactRecord,
     ui::{
-        ArtifactStatus,
+        NAME,
         ReadView,
         State,
-        artifact_status,
-        diff_of,
         term::TermOutput,
+        tool_artifacts_surface::ToolArtifactsSurface,
     },
 };
-use heiko_ui_data::diff::{DiffKind, DiffLine};
-use heiko_ui_plugin::{CallData, CallResult, Fold, testing::FakeRun};
-use serde_json::json;
+use heiko_ui_plugin::{
+    CallData,
+    CallResult,
+    Fold,
+    PluginValue,
+    Project,
+    ToolCard,
+    ToolState,
+    client_surface::{
+        ClientSurface,
+        ClientSurfaceHost,
+        FetchedTreeState,
+        NativeSlot,
+        SurfaceConnection,
+        SurfaceRoute,
+        SurfaceRun,
+        SurfaceRunSummary,
+    },
+    testing::FakeRun,
+};
+use serde_json::{Value, json};
 
-/// A result's diff is read as heiko-ui-kit reads any diff (its property
-/// is `a_whole_file_diff_gives_back_both_sides`): a successful call's
-/// `diff`, line for line. A failed call, a result without details, or
-/// details without a diff show none.
-#[test]
-fn only_a_successful_result_with_a_diff_reads_one() {
-    let diff = "--- a\n+++ b\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n";
-    let data = |details: Option<serde_json::Value>, error: bool| CallData {
-        result: Some(CallResult {
-            text: String::new(),
-            details,
-            error,
-        }),
-        ..CallData::default()
-    };
-    let line = |kind, text: &str| DiffLine {
-        kind,
-        text: text.to_owned(),
-    };
-    assert_eq!(
-        diff_of(&data(Some(json!({ "diff": diff })), false)),
-        Some(vec![
-            line(DiffKind::Context, "keep"),
-            line(DiffKind::Removed, "old"),
-            line(DiffKind::Added, "new"),
-        ])
-    );
-    assert_eq!(diff_of(&data(Some(json!({ "diff": diff })), true)), None);
-    assert_eq!(diff_of(&data(None, false)), None);
-    assert_eq!(
-        diff_of(&data(Some(json!({ "created": true })), false)),
+struct ArtifactsHost {
+    run: SurfaceRun,
+}
+
+impl ClientSurfaceHost for ArtifactsHost {
+    fn route(&self) -> SurfaceRoute {
+        SurfaceRoute::Run(self.run.id.clone())
+    }
+    fn run(&self, run_id: &RunId) -> Option<SurfaceRun> {
+        (run_id == &self.run.id).then(|| self.run.clone())
+    }
+    fn transcript_follow_tail(&self) -> bool {
+        false
+    }
+    fn is_card_expanded(&self, _run_id: &RunId, _call_id: &str) -> bool {
+        false
+    }
+    fn local_ui_raw(&self, _namespace: &str, _key: &str) -> Option<Value> {
         None
-    );
-    assert_eq!(diff_of(&CallData::default()), None);
+    }
+    fn merged_plugin_ui(&self, _plugin: &str) -> BTreeMap<String, Value> {
+        BTreeMap::new()
+    }
+    fn fetched_tree(
+        &self,
+        _plugin: &str,
+        _key: &str,
+    ) -> Option<FetchedTreeState> {
+        None
+    }
+    fn step_contribution(
+        &self,
+        _run_id: &RunId,
+        _call_id: &str,
+    ) -> Option<heiko_ui_plugin::step::Step> {
+        None
+    }
+    fn resolve_repo_name(&self, repo_id: &str) -> String {
+        repo_id.to_owned()
+    }
+    fn active_project_id(&self) -> Option<String> {
+        None
+    }
+    fn project_row(&self, _project_id: &str) -> Option<Project> {
+        None
+    }
+    fn synced_runs(&self) -> Vec<SurfaceRunSummary> {
+        Vec::new()
+    }
+    fn connection(&self) -> SurfaceConnection {
+        SurfaceConnection::default()
+    }
+}
+
+/// Only a successful edit/write call with a unified diff mounts a native diff
+/// slot on `ToolArtifactsSurface`; failed or diff-less calls report unavailable
+/// or mount no diff slot.
+#[test]
+fn only_a_successful_result_with_a_diff_mounts_a_diff_slot() {
+    let diff = "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n";
+    let make_card = |id: &str, details: Option<Value>, error: bool| ToolCard {
+        call_id: id.into(),
+        tool: "edit".into(),
+        summary: "src/lib.rs".into(),
+        state: if error {
+            ToolState::Failed("err".into())
+        } else {
+            ToolState::Done { summary: None }
+        },
+        data: Arc::new(CallData {
+            args: json!({ "path": "src/lib.rs" }),
+            result: Some(CallResult {
+                text: String::new(),
+                details,
+                error,
+            }),
+            ..CallData::default()
+        }),
+        dropped: None,
+        cut: None,
+        size: 0,
+        anchors: Vec::new(),
+    };
+    let host = ArtifactsHost {
+        run: SurfaceRun {
+            id: RunId("run-1".into()),
+            project: "proj".into(),
+            is_live: true,
+            title: "t".into(),
+            repo_ids: Vec::new(),
+            repo_names: BTreeMap::new(),
+            heads: BTreeMap::new(),
+            tool_cards: vec![
+                make_card("c-ok", Some(json!({ "diff": diff })), false),
+                make_card("c-err", Some(json!({ "diff": diff })), true),
+                make_card("c-nodetails", None, false),
+            ],
+            landed_cards: Vec::new(),
+            repo_landings: Vec::new(),
+            plugin_states: BTreeMap::new(),
+        },
+    };
+    let output = ToolArtifactsSurface
+        .capture(&host)
+        .expect("tool artifacts view");
+    assert_eq!(output.slots.len(), 1);
+    assert!(matches!(
+        &output.slots[0].slot,
+        NativeSlot::Diff { unified, .. } if unified == diff
+    ));
+    let edits = output.view["edits"].as_array().unwrap();
+    let ok = edits.iter().find(|e| e["call_id"] == "c-ok").unwrap();
+    assert!(ok["diff_slot"].is_string());
+    assert_eq!(ok["added"], 1);
+    assert_eq!(ok["removed"], 1);
 }
 
 #[test]
-fn artifact_grant_fold_reloads_and_cards_report_bounded_metadata() {
+fn artifact_grant_fold_reloads_and_surface_projects_bounded_metadata() {
     let grant = json!({"kind":"artifact_grant","artifact":{
         "id":"0199b283-f06a-722b-8c75-476700ee3488",
         "digest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -76,37 +177,40 @@ fn artifact_grant_fold_reloads_and_cards_report_bounded_metadata() {
         restored.grants.values().next().unwrap().source_complete,
         Some(true)
     );
-    let data = CallData {
-        result: Some(CallResult {
-            text: "bounded tail".into(),
-            details: Some(json!({"artifact":{
-            "id":"0199b283-f06a-722b-8c75-476700ee3488",
-            "digest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "size_bytes":1234,"source":"bash output"},"source_complete":true})),
-            error: false,
-        }),
-        ..CallData::default()
+    let host = ArtifactsHost {
+        run: SurfaceRun {
+            id: RunId("run-1".into()),
+            project: "proj".into(),
+            is_live: true,
+            title: "t".into(),
+            repo_ids: Vec::new(),
+            repo_names: BTreeMap::new(),
+            heads: BTreeMap::new(),
+            tool_cards: Vec::new(),
+            landed_cards: Vec::new(),
+            repo_landings: Vec::new(),
+            plugin_states: BTreeMap::from([(
+                NAME.to_owned(),
+                PluginValue::typed(restored),
+            )]),
+        },
     };
-    assert!(matches!(
-        artifact_status(&data),
-        Some(ArtifactStatus::Available {
-            source_complete: Some(true),
-            ..
-        })
-    ));
-    let missing = CallData {
-        result: Some(CallResult {
-            text: String::new(),
-            details: Some(
-                json!({"artifact":null,"artifact_error":"quota exceeded"}),
-            ),
-            error: true,
-        }),
-        ..CallData::default()
-    };
+    let output = ToolArtifactsSurface
+        .capture(&host)
+        .expect("tool artifacts view");
+    let artifacts = output.view["artifacts"].as_array().unwrap();
+    assert_eq!(artifacts.len(), 1);
     assert_eq!(
-        artifact_status(&missing),
-        Some(ArtifactStatus::Unavailable("quota exceeded".into()))
+        artifacts[0]["artifact_id"],
+        "0199b283-f06a-722b-8c75-476700ee3488"
+    );
+    assert_eq!(artifacts[0]["size_bytes"], 1234);
+    assert_eq!(artifacts[0]["short_digest"], "aaaaaaaa");
+    assert!(
+        !artifacts[0]["meta"]
+            .as_str()
+            .unwrap()
+            .contains("incomplete")
     );
 }
 
