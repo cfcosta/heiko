@@ -3581,6 +3581,7 @@ dependencies = [
  "heiko-ai",
  "heiko-chatgpt",
  "heiko-claude-code",
+ "heiko-cli-agent",
  "heiko-codemode",
  "heiko-crdt",
  "heiko-decide",

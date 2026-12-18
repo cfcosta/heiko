@@ -14,7 +14,7 @@ use heiko_ui_plugin::{
     points::{self, AtApp, AtCard, AtSetup, SetupAt, SetupView},
     provider::PROVIDER,
     step::Step,
-    tree::Node,
+    tree::{Node, draft_key},
 };
 use serde_json::{Value, json};
 
@@ -85,16 +85,25 @@ impl<P: CliPlugin> UiPlugin for CliUi<P> {
         view: &mut ViewCx<'_, Self>,
     ) {
         if let Some(act) = parse_action(action, args) {
+            // The field keeps the path it saved; it is emptied with it.
+            if act == (CliAct::SetBinary { binary: None }) {
+                view.handle.set_ui(draft_key(BINARY_FIELD), None);
+            }
             view.handle.act(act);
         }
     }
 }
 
+/// The field a CLI's path is typed in, and the action its Enter sends.
+const BINARY_FIELD: &str = "binary";
+const SET_BINARY: &str = "set_binary";
+const CLEAR_BINARY: &str = "clear_binary";
+/// The button that unsets the saved path: the CLI is looked up by its
+/// name again, as the empty field's placeholder says.
+const CLEAR_LABEL: &str = "Clear path";
+
 /// Renders a concise flat printed card for a CLI provider on the Models page.
-fn models_panel(label: &str, data: &CliData) -> Node {
-    // Why a CLI is not ready is the line under its path (`data.error`):
-    // the name that was not found, or the configured binary that was
-    // not, or cannot be run.
+fn models_panel<P: CliPlugin>(data: &CliData, settings: &CliSettings) -> Node {
     let status = if !data.enabled {
         DISABLED.to_owned()
     } else if data.available {
@@ -107,7 +116,7 @@ fn models_panel(label: &str, data: &CliData) -> Node {
     };
 
     let mut children = vec![Node::row([
-        Node::heading(label),
+        Node::heading(P::LABEL),
         Node::badge(status, false),
     ])];
 
@@ -118,12 +127,27 @@ fn models_panel(label: &str, data: &CliData) -> Node {
         children
             .push(Node::text(format!("{} models available", data.model_count)));
     }
+
+    // The CLI's path, saved with Enter and kept in the field. Empty, the
+    // CLI is looked up by its name. Why a CLI is not ready is the line
+    // under the field (`data.error`): the name that was not found, or
+    // the configured binary that was not, or cannot be run.
+    children.push(Node::text("Path to the CLI"));
+    children.push(Node::input(
+        BINARY_FIELD,
+        Some(format!("`{}` from PATH", P::BINARY)),
+        false,
+        Some(SET_BINARY.to_owned()),
+        true,
+        false,
+        false,
+    ));
     if let Some(err) = &data.error {
         children.push(Node::text(err.clone()));
     }
 
     let toggle_label = if data.enabled { "Disable" } else { "Enable" };
-    children.push(Node::row([
+    let mut buttons = vec![
         Node::button("Refresh", ButtonVariant::Secondary, "refresh", json!({})),
         Node::button(
             toggle_label,
@@ -131,7 +155,16 @@ fn models_panel(label: &str, data: &CliData) -> Node {
             "set_enabled",
             json!({ "enabled": !data.enabled }),
         ),
-    ]));
+    ];
+    if settings.binary.is_some() {
+        buttons.push(Node::button(
+            CLEAR_LABEL,
+            ButtonVariant::Secondary,
+            CLEAR_BINARY,
+            json!({}),
+        ));
+    }
+    children.push(Node::row(buttons));
 
     Node::card(children)
 }
@@ -140,7 +173,7 @@ fn models_view<P: CliPlugin>(
     _: &AtApp,
     view: &mut ViewCx<'_, CliUi<P>>,
 ) -> Option<Node> {
-    Some(models_panel(P::LABEL, view.data))
+    Some(models_panel::<P>(view.data, view.settings))
 }
 
 /// The plugin's entry in onboarding (`SetupAt::Model`, optional).
@@ -155,7 +188,7 @@ fn setup_step<P: CliPlugin>(
         tab: Some(P::LABEL.to_owned()),
         heading: P::SETUP_HEADING.to_owned(),
         detail: P::SETUP_DETAIL.to_owned(),
-        body: models_panel(P::LABEL, view.data),
+        body: models_panel::<P>(view.data, view.settings),
         required: false,
         link: None,
         disabled: None,
@@ -179,15 +212,158 @@ fn parse_action(action: &str, args: &Value) -> Option<CliAct> {
                 .and_then(Value::as_bool)
                 .unwrap_or(true),
         }),
+        // The field sends its text, trimmed and never empty.
+        SET_BINARY => Some(CliAct::SetBinary {
+            binary: Some(args.get("text")?.as_str()?.to_owned()),
+        }),
+        CLEAR_BINARY => Some(CliAct::SetBinary { binary: None }),
         _ => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+
     use heiko_ui_client::plan::Node as PlanNode;
+    use heiko_ui_plugin::{Handle, Request};
 
     use super::*;
+
+    struct Fake;
+
+    impl CliPlugin for Fake {
+        const NAME: &'static str = "fake-cli";
+        const LABEL: &'static str = "Fake CLI";
+        const BINARY: &'static str = "fake";
+        const SETUP_STEP: &'static str = "fake";
+        const SETUP_HEADING: &'static str = "Fake";
+        const SETUP_DETAIL: &'static str = "A fake.";
+
+        fn step(_: &str, _: &CallData) -> Option<Step> {
+            None
+        }
+    }
+
+    fn settings(binary: Option<&str>) -> CliSettings {
+        CliSettings {
+            enabled: true,
+            binary: binary.map(str::to_owned),
+        }
+    }
+
+    /// The panel as it is sent to be drawn.
+    fn panel(data: &CliData, settings: &CliSettings) -> String {
+        models_panel::<Fake>(data, settings).value().to_string()
+    }
+
+    /// What pressing `action` with `args` asks of the interface.
+    fn pressed(action: &str, args: Value) -> Vec<Request> {
+        let asked: Rc<RefCell<Vec<Request>>> = Rc::default();
+        let heard = asked.clone();
+        let params = BTreeMap::new();
+        let projects = BTreeMap::new();
+        let settings = CliSettings::default();
+        let data = CliData::default();
+        let plugin = CliUi::<Fake>::default();
+        let mut view = ViewCx::new(
+            &plugin,
+            None,
+            &data,
+            &settings,
+            &projects,
+            None,
+            &params,
+            false,
+            1400.,
+            Handle::new(
+                Fake::NAME,
+                Rc::new(move |_, request| heard.borrow_mut().push(request)),
+            ),
+            &Vec::new,
+            &|_| Vec::new(),
+        );
+        plugin.on_action(action, &args, &mut view);
+        drop(view);
+        asked.take()
+    }
+
+    // The field says what leaving it empty means, with the CLI's own
+    // name, and keeps what it saved.
+    #[test]
+    fn the_panel_has_a_path_field_that_names_the_cli_looked_up() {
+        let drawn = panel(&CliData::default(), &settings(None));
+        assert!(drawn.contains("Path to the CLI"), "{drawn}");
+        assert!(drawn.contains("`fake` from PATH"), "{drawn}");
+        let node = models_panel::<Fake>(&CliData::default(), &settings(None));
+        let Node::Plan {
+            bindings, inputs, ..
+        } = node
+        else {
+            panic!("a plan");
+        };
+        assert_eq!(inputs.keys().collect::<Vec<_>>(), [BINARY_FIELD]);
+        assert!(inputs[BINARY_FIELD].keep);
+        assert!(bindings.values().any(|act| matches!(
+            act,
+            heiko_ui_plugin::tree::Act::Submit { field, action, keep, .. }
+                if field == BINARY_FIELD && action == SET_BINARY && *keep
+        )));
+    }
+
+    // Why the CLI is not ready is under the field, in the words the
+    // model's row has.
+    #[test]
+    fn a_bad_path_s_reason_is_under_the_field() {
+        let reason = "Configured binary `/opt/gone` was not found";
+        let data = CliData {
+            enabled: true,
+            error: Some(reason.to_owned()),
+            ..CliData::default()
+        };
+        let drawn = panel(&data, &settings(Some("/opt/gone")));
+        let field = drawn.find("Path to the CLI").expect("the field");
+        let why = drawn.find(reason).expect("the reason");
+        assert!(field < why, "{drawn}");
+        assert!(drawn.contains("Not ready"), "{drawn}");
+    }
+
+    // The button that returns to the lookup is there only while a path
+    // is saved.
+    #[test]
+    fn only_a_saved_path_can_be_cleared() {
+        let data = CliData::default();
+        assert!(!panel(&data, &settings(None)).contains(CLEAR_LABEL));
+        assert!(
+            panel(&data, &settings(Some("/opt/fake"))).contains(CLEAR_LABEL)
+        );
+    }
+
+    #[test]
+    fn the_field_s_text_is_saved_as_the_binary() {
+        assert_eq!(
+            pressed(SET_BINARY, json!({ "text": "/opt/fake" })),
+            [Request::Act(json!({
+                "do": "set_binary",
+                "binary": "/opt/fake"
+            }))]
+        );
+    }
+
+    // Clearing unsets the binary and empties the field that kept it.
+    #[test]
+    fn clearing_unsets_the_binary_and_empties_the_field() {
+        assert_eq!(
+            pressed(CLEAR_BINARY, json!({})),
+            [
+                Request::Ui {
+                    key: "binary.draft".to_owned(),
+                    value: None
+                },
+                Request::Act(json!({ "do": "set_binary", "binary": null })),
+            ]
+        );
+    }
 
     fn find_badges<'a>(node: &'a PlanNode, out: &mut Vec<(&'a str, bool)>) {
         match node {
@@ -219,8 +395,7 @@ mod tests {
 
     #[test]
     fn ready_status_badge_is_not_hot() {
-        let ready = models_panel(
-            "Antigravity",
+        let ready = models_panel::<Fake>(
             &CliData {
                 available: true,
                 enabled: true,
@@ -228,32 +403,33 @@ mod tests {
                 model_count: 3,
                 ..CliData::default()
             },
+            &settings(None),
         );
         let (root, _, _) = ready.plan_parts().expect("expected Plan node");
         let mut badges = Vec::new();
         find_badges(root, &mut badges);
         assert_eq!(badges, vec![("Ready · 1.5.21", false)]);
 
-        let disabled = models_panel(
-            "Antigravity",
+        let disabled = models_panel::<Fake>(
             &CliData {
                 available: true,
                 enabled: false,
                 ..CliData::default()
             },
+            &settings(None),
         );
         let (root, _, _) = disabled.plan_parts().expect("expected Plan node");
         badges.clear();
         find_badges(root, &mut badges);
         assert_eq!(badges, vec![("Disabled", false)]);
 
-        let not_ready = models_panel(
-            "Antigravity",
+        let not_ready = models_panel::<Fake>(
             &CliData {
                 available: false,
                 enabled: true,
                 ..CliData::default()
             },
+            &settings(None),
         );
         let (root, _, _) = not_ready.plan_parts().expect("expected Plan node");
         badges.clear();

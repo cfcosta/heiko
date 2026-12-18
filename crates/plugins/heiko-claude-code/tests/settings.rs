@@ -286,6 +286,88 @@ async fn a_missing_configured_binary_is_reported_and_not_ready() {
     );
 }
 
+// The panel's path field: what it sends is saved as `binary`, and the
+// provider runs that CLI from then on; its button to look the name up
+// again unsets it, and the CLI found by name runs.
+#[tokio::test]
+async fn the_path_the_panel_saves_is_run_and_clearing_it_looks_the_name_up() {
+    let dir = tempfile::tempdir().unwrap();
+    cli(&dir.path().join(CLI_BINARY), "by name");
+    let configured = dir.path().join("my-claude");
+    cli(&configured, "configured");
+    let (cx, _pushes) = context(only(dir.path())).await;
+    let host = host(&cx).await;
+    let provider = host.provider();
+
+    // As it is typed: the host trims it.
+    let typed = format!("  {}  ", configured.display());
+    act(&host, &cx, json!({ "do": "set_binary", "binary": typed })).await;
+    assert_eq!(
+        stored(&cx),
+        Some(json!({ "enabled": true, "binary": configured }))
+    );
+    let data = catalog(&host, &cx).await;
+    assert_eq!(data.error, None);
+    assert_eq!(data.binary_path.as_deref(), configured.to_str());
+    let agent = provider.external_agent().expect("ready");
+    assert_eq!(answer(agent, dir.path()).await, "configured");
+
+    act(&host, &cx, json!({ "do": "set_binary", "binary": null })).await;
+    assert_eq!(stored(&cx), Some(json!({ "enabled": true, "binary": null })));
+    let data = catalog(&host, &cx).await;
+    assert_eq!(data.error, None);
+    assert_eq!(
+        data.binary_path.as_deref(),
+        dir.path().join(CLI_BINARY).to_str()
+    );
+    let agent = provider.external_agent().expect("ready");
+    assert_eq!(answer(agent, dir.path()).await, "by name");
+
+    // A path of blanks alone is no path.
+    act(&host, &cx, json!({ "do": "set_binary", "binary": "  " })).await;
+    assert_eq!(stored(&cx), Some(json!({ "enabled": true, "binary": null })));
+}
+
+// A path that is not there, or cannot be run, is saved all the same and
+// the panel is given why the provider is not ready; turning the
+// provider off or on keeps the path.
+#[tokio::test]
+async fn a_bad_path_the_panel_saves_is_reported_under_its_field() {
+    let dir = tempfile::tempdir().unwrap();
+    cli(&dir.path().join(CLI_BINARY), "by name");
+    let (cx, _pushes) = context(only(dir.path())).await;
+    let host = host(&cx).await;
+
+    let gone = dir.path().join("gone");
+    act(&host, &cx, json!({ "do": "set_binary", "binary": gone })).await;
+    let data = catalog(&host, &cx).await;
+    assert!(!data.available);
+    assert_eq!(data.binary_path, None);
+    assert_eq!(
+        data.error,
+        Some(format!("Configured binary `{}` was not found", gone.display()))
+    );
+
+    let plain = dir.path().join("plain");
+    std::fs::write(&plain, "#!/bin/sh\necho 1.2.3\n").unwrap();
+    act(&host, &cx, json!({ "do": "set_binary", "binary": plain })).await;
+    let data = catalog(&host, &cx).await;
+    assert!(!data.available);
+    assert_eq!(
+        data.error,
+        Some(format!(
+            "Configured binary `{}` is not executable",
+            plain.display()
+        ))
+    );
+
+    act(&host, &cx, json!({ "do": "set_enabled", "enabled": false })).await;
+    assert_eq!(
+        stored(&cx),
+        Some(json!({ "enabled": false, "binary": plain }))
+    );
+}
+
 // A provider that is set up and cannot run says why, in the words its
 // panel uses, with its models: the Models screen lists them off, on the
 // computer and on a phone. One whose CLI is not installed says nothing.

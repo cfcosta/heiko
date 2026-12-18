@@ -17,7 +17,7 @@ local families = {
 	Plugin = "plugins-memory plugins-compaction memory memory-you memory-note mcp-add memory-import-banner "
 		.. "suggestions skills mcp plugins-yours plugins-yours-entry agents agent-new outputs-page phones",
 	Plugins = "plugins",
-	Models = "models models-not-ready",
+	Models = "models models-not-ready models-cli-path",
 	Accounts = "accounts",
 	Compare = "compare",
 	NewRun = "new new-run",

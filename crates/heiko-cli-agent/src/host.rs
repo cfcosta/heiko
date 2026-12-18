@@ -155,6 +155,16 @@ impl<P: CliBackend> HostHalf for CliHost<P> {
                 };
                 host.cx.save_settings(&settings).await?;
             }
+            CliAct::SetBinary { binary } => {
+                let binary = binary
+                    .map(|path| path.trim().to_owned())
+                    .filter(|path| !path.is_empty());
+                let settings = CliSettings {
+                    binary,
+                    ..host.provider.settings()
+                };
+                host.cx.save_settings(&settings).await?;
+            }
         }
         Ok(None)
     }

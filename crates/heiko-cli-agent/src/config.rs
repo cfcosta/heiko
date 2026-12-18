@@ -77,4 +77,6 @@ pub enum CliAct {
     Refresh,
     /// Toggle whether this CLI provider is enabled.
     SetEnabled { enabled: bool },
+    /// Run the CLI at this path; none looks its name up again.
+    SetBinary { binary: Option<String> },
 }
