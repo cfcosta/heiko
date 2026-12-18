@@ -464,6 +464,39 @@ impl vcs::ShipVcs for JjRepository {
     }
 }
 
+macro_rules! delegate_checkout {
+    (
+        $(
+            $mode:ident $name:ident($($arg:ident: &str),* $(,)?) -> $ret:ty;
+        )*
+    ) => {
+        $(
+            fn $name<'a>(&'a self, $($arg: &'a str),*) -> HostFuture<'a, anyhow::Result<$ret>> {
+                $(let $arg = $arg.to_owned();)*
+                Box::pin(async move {
+                    Ok(self.checkout.$mode(move |checkout| checkout.$name($(&$arg),*)).await?)
+                })
+            }
+        )*
+    };
+}
+
+macro_rules! delegate_megamerge {
+    (
+        $(
+            $(#[$meta:meta])*
+            $name:ident($($arg:ident: $ty:ty),* $(,)?) -> $ret:ty;
+        )*
+    ) => {
+        $(
+            $(#[$meta])*
+            fn $name(&self, $($arg: $ty),*) -> HostFuture<'_, anyhow::Result<$ret>> {
+                Box::pin(async move { Ok(self.checkout.$name($($arg),*).await?) })
+            }
+        )*
+    };
+}
+
 impl vcs::Repository for JjRepository {
     fn main_workspace(&self) -> &str {
         self.checkout.main_workspace()
@@ -485,40 +518,16 @@ impl vcs::Repository for JjRepository {
         })
     }
 
-    fn diff<'a>(
-        &'a self,
-        from: &'a str,
-        to: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Vec<FileDiff>>> {
-        Box::pin(async move {
-            let (from, to) = (from.to_owned(), to.to_owned());
-            let diff = self
-                .checkout
-                .read(move |checkout| checkout.diff(&from, &to));
-            Ok(diff.await?)
-        })
-    }
-
-    fn diff_path<'a>(
-        &'a self,
-        from: &'a str,
-        to: &'a str,
-        path: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Option<FileDiff>>> {
-        Box::pin(async move {
-            let (from, to, path) =
-                (from.to_owned(), to.to_owned(), path.to_owned());
-            let diff = self
-                .checkout
-                .read(move |checkout| checkout.diff_path(&from, &to, &path));
-            Ok(diff.await?)
-        })
-    }
-
-    fn workspaces(&self) -> HostFuture<'_, anyhow::Result<Vec<String>>> {
-        Box::pin(async move {
-            Ok(self.checkout.read(|checkout| checkout.workspaces()).await?)
-        })
+    delegate_checkout! {
+        read diff(from: &str, to: &str) -> Vec<FileDiff>;
+        read diff_path(from: &str, to: &str, path: &str) -> Option<FileDiff>;
+        read workspaces() -> Vec<String>;
+        read landed(child: &str) -> heiko_ui_plugin::vcs::LandingLookup;
+        run clear_landing_receipt(child: &str) -> ();
+        read trunk() -> String;
+        read files_under(commit: &str, prefix: &str) -> Vec<(String, Vec<u8>)>;
+        read description_of(commit: &str) -> String;
+        read change_id_of(commit: &str) -> String;
     }
 
     fn catch_up<'a>(
@@ -619,32 +628,6 @@ impl vcs::Repository for JjRepository {
         })
     }
 
-    fn landed<'a>(
-        &'a self,
-        child: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<heiko_ui_plugin::vcs::LandingLookup>>
-    {
-        Box::pin(async move {
-            let child = child.to_owned();
-            let landed =
-                self.checkout.read(move |checkout| checkout.landed(&child));
-            Ok(landed.await?)
-        })
-    }
-
-    fn clear_landing_receipt<'a>(
-        &'a self,
-        child: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        Box::pin(async move {
-            let child = child.to_owned();
-            self.checkout
-                .run(move |checkout| checkout.clear_landing_receipt(&child))
-                .await?;
-            Ok(())
-        })
-    }
-
     /// A main chat's child keeps what the main chat's working copy stands
     /// on: its commits that an update moved trunk past are its own, not
     /// the child's. Any other keeps what its parent's head has, else
@@ -721,52 +704,6 @@ impl vcs::Repository for JjRepository {
         })
     }
 
-    fn trunk(&self) -> HostFuture<'_, anyhow::Result<String>> {
-        Box::pin(async move {
-            Ok(self.checkout.read(|checkout| checkout.trunk()).await?)
-        })
-    }
-
-    fn files_under<'a>(
-        &'a self,
-        commit: &'a str,
-        prefix: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Vec<(String, Vec<u8>)>>> {
-        let (commit, prefix) = (commit.to_owned(), prefix.to_owned());
-        Box::pin(async move {
-            Ok(self
-                .checkout
-                .read(move |checkout| checkout.files_under(&commit, &prefix))
-                .await?)
-        })
-    }
-
-    fn description_of<'a>(
-        &'a self,
-        commit: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<String>> {
-        let commit = commit.to_owned();
-        Box::pin(async move {
-            Ok(self
-                .checkout
-                .read(move |checkout| checkout.description_of(&commit))
-                .await?)
-        })
-    }
-
-    fn change_id_of<'a>(
-        &'a self,
-        commit: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<String>> {
-        let commit = commit.to_owned();
-        Box::pin(async move {
-            Ok(self
-                .checkout
-                .read(move |checkout| checkout.change_id_of(&commit))
-                .await?)
-        })
-    }
-
     fn commit_folder_on_trunk<'a>(
         &'a self,
         folder: &'a str,
@@ -790,217 +727,20 @@ impl vcs::Repository for JjRepository {
         })
     }
 
-    fn refresh_megamerge(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
-        Box::pin(async move {
-            Ok(self
-                .checkout
-                .refresh_megamerge(project, dir, included_runs)
-                .await?)
-        })
-    }
-
-    fn snapshot_megamerge(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
-        Box::pin(async move {
-            Ok(self
-                .checkout
-                .snapshot_megamerge(project, dir, included_runs)
-                .await?)
-        })
-    }
-
-    fn resolve_megamerge_from_working_copy(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        included_runs: Vec<RunId>,
-        paths: Vec<String>,
-        choice: Option<ManualConflictChoice>,
-    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
-        Box::pin(async move {
-            Ok(self
-                .checkout
-                .resolve_megamerge_from_working_copy(
-                    project,
-                    dir,
-                    included_runs,
-                    paths,
-                    choice,
-                )
-                .await?)
-        })
-    }
-
-    fn discard_megamerge_edits(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
-        Box::pin(async move {
-            Ok(self
-                .checkout
-                .discard_megamerge_edits(project, dir, included_runs)
-                .await?)
-        })
-    }
-
-    fn preflight_move_to_run(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        target_run: RunId,
-        included_runs: Vec<RunId>,
-        pinned: Option<PinnedPatch>,
-    ) -> HostFuture<'_, anyhow::Result<MoveToRunPreflight>> {
-        Box::pin(async move {
-            Ok(self
-                .checkout
-                .preflight_move_to_run(
-                    project,
-                    dir,
-                    target_run,
-                    included_runs,
-                    pinned,
-                )
-                .await?)
-        })
-    }
-
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "mirrors CheckoutRepo::move_megamerge_to_run"
-    )]
-    fn move_megamerge_to_run(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        target_run: RunId,
-        target_run_dir: Option<PathBuf>,
-        message: String,
-        included_runs: Vec<RunId>,
-        pinned: Option<PinnedPatch>,
-    ) -> HostFuture<'_, anyhow::Result<MoveToRunOutcome>> {
-        Box::pin(async move {
-            Ok(self
-                .checkout
-                .move_megamerge_to_run(
-                    project,
-                    dir,
-                    target_run,
-                    target_run_dir,
-                    message,
-                    included_runs,
-                    pinned,
-                )
-                .await?)
-        })
-    }
-
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "mirrors CheckoutRepo::extract_megamerge_to_new_run"
-    )]
-    fn extract_megamerge_to_new_run(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        new_run: RunId,
-        new_workspace_name: String,
-        new_workspace_dir: PathBuf,
-        message: String,
-        included_runs: Vec<RunId>,
-        pinned: Option<PinnedPatch>,
-    ) -> HostFuture<'_, anyhow::Result<ExtractToRunOutcome>> {
-        Box::pin(async move {
-            Ok(self
-                .checkout
-                .extract_megamerge_to_new_run(
-                    project,
-                    dir,
-                    new_run,
-                    new_workspace_name,
-                    new_workspace_dir,
-                    message,
-                    included_runs,
-                    pinned,
-                )
-                .await?)
-        })
-    }
-
-    fn update_megamerge_from_main(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        idle_runs: Vec<RunId>,
-        included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<UpdateFromMainOutcome>> {
-        Box::pin(async move {
-            Ok(self
-                .checkout
-                .update_megamerge_from_main(
-                    project,
-                    dir,
-                    idle_runs,
-                    included_runs,
-                )
-                .await?)
-        })
-    }
-
-    fn rebase_run_onto_main(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        run: RunId,
-        included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<(Vec<String>, MegamergeStatus)>> {
-        Box::pin(async move {
-            Ok(self
-                .checkout
-                .rebase_run_onto_main(project, dir, run, included_runs)
-                .await?)
-        })
-    }
-
-    fn detach_run_from_megamerge(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        dropping_run: RunId,
-        remaining_included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<Option<MegamergeStatus>>> {
-        Box::pin(async move {
-            Ok(self
-                .checkout
-                .detach_run_from_megamerge(
-                    project,
-                    dir,
-                    dropping_run,
-                    remaining_included_runs,
-                )
-                .await?)
-        })
-    }
-
-    fn forget_megamerge(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        Box::pin(async move {
-            Ok(self.checkout.forget_megamerge(project, dir).await?)
-        })
+    delegate_megamerge! {
+        refresh_megamerge(project: ProjectId, dir: PathBuf, included_runs: Vec<RunId>) -> MegamergeStatus;
+        snapshot_megamerge(project: ProjectId, dir: PathBuf, included_runs: Vec<RunId>) -> MegamergeStatus;
+        resolve_megamerge_from_working_copy(project: ProjectId, dir: PathBuf, included_runs: Vec<RunId>, paths: Vec<String>, choice: Option<ManualConflictChoice>) -> MegamergeStatus;
+        discard_megamerge_edits(project: ProjectId, dir: PathBuf, included_runs: Vec<RunId>) -> MegamergeStatus;
+        preflight_move_to_run(project: ProjectId, dir: PathBuf, target_run: RunId, included_runs: Vec<RunId>, pinned: Option<PinnedPatch>) -> MoveToRunPreflight;
+        #[allow(clippy::too_many_arguments, reason = "mirrors CheckoutRepo::move_megamerge_to_run")]
+        move_megamerge_to_run(project: ProjectId, dir: PathBuf, target_run: RunId, target_run_dir: Option<PathBuf>, message: String, included_runs: Vec<RunId>, pinned: Option<PinnedPatch>) -> MoveToRunOutcome;
+        #[allow(clippy::too_many_arguments, reason = "mirrors CheckoutRepo::extract_megamerge_to_new_run")]
+        extract_megamerge_to_new_run(project: ProjectId, dir: PathBuf, new_run: RunId, new_workspace_name: String, new_workspace_dir: PathBuf, message: String, included_runs: Vec<RunId>, pinned: Option<PinnedPatch>) -> ExtractToRunOutcome;
+        update_megamerge_from_main(project: ProjectId, dir: PathBuf, idle_runs: Vec<RunId>, included_runs: Vec<RunId>) -> UpdateFromMainOutcome;
+        rebase_run_onto_main(project: ProjectId, dir: PathBuf, run: RunId, included_runs: Vec<RunId>) -> (Vec<String>, MegamergeStatus);
+        detach_run_from_megamerge(project: ProjectId, dir: PathBuf, dropping_run: RunId, remaining_included_runs: Vec<RunId>) -> Option<MegamergeStatus>;
+        forget_megamerge(project: ProjectId, dir: PathBuf) -> ();
     }
 
     fn fingerprint_workspace_tree(

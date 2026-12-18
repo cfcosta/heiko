@@ -462,6 +462,14 @@ struct Turns {
     entered: EnteredRepos,
 }
 
+fn too_large_paths(files: &[crate::TooLarge]) -> String {
+    files
+        .iter()
+        .map(|file| file.path.as_str())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 impl Turns {
     /// Commits what `vcs`'s workspace holds uncommitted, moving `head`.
     async fn commit_pending(
@@ -475,14 +483,9 @@ impl Turns {
             return Ok(());
         }
         if !working_copy.too_large.is_empty() {
-            return Err(VcsError::UntrackedLarge(
-                working_copy
-                    .too_large
-                    .iter()
-                    .map(|file| file.path.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            )
+            return Err(VcsError::UntrackedLarge(too_large_paths(
+                &working_copy.too_large,
+            ))
             .into());
         }
         let diff = vcs.working_copy_diff().await?;
@@ -514,6 +517,70 @@ impl Turns {
         }
         Ok(())
     }
+
+    async fn record_turn_end(
+        &self,
+        vcs: &Vcs,
+        head: Head,
+        since: Option<String>,
+        turn: u32,
+        repo: Option<&str>,
+        ctx: &PluginCtx,
+    ) -> Option<TurnSnapshot> {
+        let (snapshot, record) = match vcs.end_turn(head, since).await {
+            Ok(snapshot) => {
+                let value = serde_json::to_value(Link {
+                    turn,
+                    workspace: self.name.clone(),
+                    commit_id: snapshot.commit_id.clone(),
+                    change_id: snapshot.change_id.clone(),
+                    changed: !snapshot.paths.is_empty(),
+                    from: None,
+                    snapshot: true,
+                    repo: repo.map(str::to_owned),
+                })
+                .unwrap_or_default();
+                (Some(snapshot), value)
+            }
+            // Not fatal to the run: a turn without a link cannot be forked from.
+            Err(error) => {
+                let mut obj = serde_json::json!({
+                    "turn": turn,
+                    "error": error.to_string(),
+                });
+                if let Some(repo) = repo {
+                    obj["repo"] = serde_json::Value::String(repo.to_owned());
+                }
+                (None, obj)
+            }
+        };
+        let _ = ctx.record(&record).await;
+        snapshot
+    }
+
+    async fn commit_or_record_failure(
+        &self,
+        vcs: &Vcs,
+        head: Head,
+        error_slot: &Mutex<Option<String>>,
+        entered_meta: Option<(&str, &str)>,
+        ctx: &PluginCtx,
+    ) {
+        let Err(error) = self.commit_pending(vcs, head, ctx).await else {
+            return;
+        };
+        let error = error.to_string();
+        *error_slot.lock().expect("not poisoned") = Some(error.clone());
+        let mut obj = serde_json::json!({
+            "workspace": self.name,
+            "finalization_error": error,
+        });
+        if let Some((repo, name)) = entered_meta {
+            obj["repo"] = serde_json::Value::String(repo.to_owned());
+            obj["repository"] = serde_json::Value::String(name.to_owned());
+        }
+        let _ = ctx.record(&obj).await;
+    }
 }
 
 #[async_trait]
@@ -528,64 +595,37 @@ impl PluginRun for Turns {
         // The home's link is the turn's last record.
         for entered in self.entered.all() {
             let since = entered.since.lock().expect("not poisoned").clone();
-            let record = match entered
-                .vcs()
-                .end_turn(Head::Run(ctx.run.clone()), since)
+            if let Some(snapshot) = self
+                .record_turn_end(
+                    entered.vcs(),
+                    Head::Run(ctx.run.clone()),
+                    since,
+                    *turn,
+                    Some(&entered.repo),
+                    ctx,
+                )
                 .await
             {
-                Ok(snapshot) => {
-                    *entered.since.lock().expect("not poisoned") =
-                        Some(snapshot.commit_id.clone());
-                    serde_json::to_value(Link {
-                        turn: *turn,
-                        workspace: self.name.clone(),
-                        commit_id: snapshot.commit_id,
-                        change_id: snapshot.change_id,
-                        changed: !snapshot.paths.is_empty(),
-                        from: None,
-                        snapshot: true,
-                        repo: Some(entered.repo.clone()),
-                    })
-                    .unwrap_or_default()
-                }
-                Err(error) => serde_json::json!({
-                    "turn": turn,
-                    "repo": entered.repo,
-                    "error": error.to_string(),
-                }),
-            };
-            let _ = ctx.record(&record).await;
+                *entered.since.lock().expect("not poisoned") =
+                    Some(snapshot.commit_id);
+            }
         }
-        let record = match self
-            .vcs
-            .end_turn(self.head.clone(), self.since.clone())
+        if let Some(snapshot) = self
+            .record_turn_end(
+                &self.vcs,
+                self.head.clone(),
+                self.since.clone(),
+                *turn,
+                None,
+                ctx,
+            )
             .await
         {
-            Ok(snapshot) => {
-                for observer in &self.observers {
-                    observer(&snapshot);
-                }
-                self.since = Some(snapshot.commit_id.clone());
-                serde_json::to_value(Link {
-                    turn: *turn,
-                    workspace: self.name.clone(),
-                    commit_id: snapshot.commit_id,
-                    change_id: snapshot.change_id,
-                    changed: !snapshot.paths.is_empty(),
-                    from: None,
-                    snapshot: true,
-                    repo: None,
-                })
-                .unwrap_or_default()
+            for observer in &self.observers {
+                observer(&snapshot);
             }
-            // Not fatal to the run: a turn without a link cannot be
-            // forked from.
-            Err(error) => serde_json::json!({
-                "turn": turn,
-                "error": error.to_string(),
-            }),
-        };
-        let _ = ctx.record(&record).await;
+            self.since = Some(snapshot.commit_id);
+        }
     }
 
     /// Asks once for uncommitted work to be committed, in the home and
@@ -635,42 +675,25 @@ impl PluginRun for Turns {
         // The finish hook cannot change the run's terminal status. Keep
         // the failure durable and visible to the caller instead of treating
         // a failed commit as a successful handoff.
-        if let Err(error) =
-            self.commit_pending(&self.vcs, self.head.clone(), ctx).await
-        {
-            let error = error.to_string();
-            *self.finalization_error.lock().expect("not poisoned") =
-                Some(error.clone());
-            let _ = ctx
-                .record(&serde_json::json!({
-                    "workspace": self.name,
-                    "finalization_error": error,
-                }))
-                .await;
-        }
+        self.commit_or_record_failure(
+            &self.vcs,
+            self.head.clone(),
+            &self.finalization_error,
+            None,
+            ctx,
+        )
+        .await;
         // Each repository the run entered on its own: one that fails
         // keeps its error, and the others still commit.
         for entered in self.entered.all() {
-            let head = Head::Run(ctx.run.clone());
-            let Err(error) =
-                self.commit_pending(entered.vcs(), head, ctx).await
-            else {
-                continue;
-            };
-            let error = error.to_string();
-            *entered
-                .workspace
-                .finalization_error
-                .lock()
-                .expect("not poisoned") = Some(error.clone());
-            let _ = ctx
-                .record(&serde_json::json!({
-                    "workspace": self.name,
-                    "repo": entered.repo,
-                    "repository": entered.name,
-                    "finalization_error": error,
-                }))
-                .await;
+            self.commit_or_record_failure(
+                entered.vcs(),
+                Head::Run(ctx.run.clone()),
+                &entered.workspace.finalization_error,
+                Some((&entered.repo, &entered.name)),
+                ctx,
+            )
+            .await;
         }
     }
 }
@@ -821,14 +844,9 @@ impl kernel::RunWorkspace for JjRunWorkspace {
                 .await
                 .map_err(|error| error.to_string())?;
             if !working_copy.too_large.is_empty() {
-                return Err(VcsError::UntrackedLarge(
-                    working_copy
-                        .too_large
-                        .iter()
-                        .map(|file| file.path.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                )
+                return Err(VcsError::UntrackedLarge(too_large_paths(
+                    &working_copy.too_large,
+                ))
                 .to_string());
             }
             if !working_copy.paths.is_empty() {
@@ -866,11 +884,7 @@ impl kernel::RunWorkspace for JjRunWorkspace {
                 Ok(copy) => Some(format!(
                     "uncommitted paths: {}; oversized untracked paths: {}",
                     copy.paths.join(", "),
-                    copy.too_large
-                        .iter()
-                        .map(|file| file.path.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", "),
+                    too_large_paths(&copy.too_large),
                 )),
                 Err(error) => Some(error.to_string()),
             }
