@@ -55,27 +55,9 @@ pub(super) fn insert(
     let allows_inspector = !state.phone_preview
         && crate::ShellLayout::from_width(viewport.0).allows_inspector();
 
-    let mut domain = Map::new();
-    chrome::insert(&mut domain, state);
-    transcript::insert(
-        &mut domain,
-        state,
-        allows_inspector,
-        inspector_drawer_open,
-    );
-    composer::insert(&mut domain, state, compact);
-    for (k, mut v) in domain {
-        super::nav::strip_nulls_in_place(&mut v);
-        map.insert(k, v);
-    }
-}
-
-pub(super) fn stamp_row_revisions(rows: &mut [Value], revision: &str) {
-    for row in rows {
-        if let Some(obj) = row.as_object_mut() {
-            obj.insert("revision".into(), serde_json::json!(revision));
-        }
-    }
+    chrome::insert(map, state);
+    transcript::insert(map, state, allows_inspector, inspector_drawer_open);
+    composer::insert(map, state, compact);
 }
 
 pub(crate) fn logical_item_id(run_id: &RunId, item: &Item) -> String {

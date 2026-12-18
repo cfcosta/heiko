@@ -3,18 +3,35 @@
 
 use std::collections::BTreeSet;
 
+use heiko_ui_client::bridge::state::run::{
+    LaunchStatusView,
+    NewRunLaunchRow,
+    NewRunReadyIssueRow,
+    NewRunRecentRow,
+    NewRunState,
+    PendingSteerRow,
+    RunAlertView,
+    RunChromeState,
+    RunEndedView,
+    RunForkCheckpoint,
+    RunForkFailureDetail,
+    RunForkFailureSummary,
+    RunForkState,
+    RunSteerState,
+    SteerDeliveryView,
+};
 use heiko_ui_state::{
     launch::LaunchState,
     route::Route,
     run_display::RunDisplay,
     view::{Item, Origin},
 };
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use super::{
+    super::insert_opt,
     ended_bar_for,
     logical_item_id,
-    stamp_row_revisions,
     unique_item_id,
 };
 use crate::{
@@ -35,27 +52,19 @@ const MAX_TEXT_BYTES: usize = 4096;
 const MAX_ERROR_BYTES: usize = 400;
 
 pub(super) fn insert(map: &mut Map<String, Value>, state: &RuneShellState) {
-    if let Some(val) = capture_new_run(state) {
-        map.insert("new_run".into(), val);
-    }
-    if let Some(val) = capture_run_chrome(state) {
-        map.insert("run_chrome".into(), val);
-    }
-    if let Some(val) = capture_run_steer(state) {
-        map.insert("run_steer".into(), val);
-    }
-    if let Some(val) = capture_run_fork(state) {
-        map.insert("run_fork".into(), val);
-    }
+    insert_opt(map, "new_run", capture_new_run(state));
+    insert_opt(map, "run_chrome", capture_run_chrome(state));
+    insert_opt(map, "run_steer", capture_run_steer(state));
+    insert_opt(map, "run_fork", capture_run_fork(state));
 }
 
-fn capture_new_run(state: &RuneShellState) -> Option<Value> {
+fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
     let (project, launches) = state.with_workspace(|workspace| {
         if !matches!(workspace.route(), Route::NewRun) {
             return None;
         }
         let project = workspace.active_project_id();
-        let launches: Vec<Value> = project
+        let launches: Vec<NewRunLaunchRow> = project
             .as_ref()
             .map(|project| {
                 workspace
@@ -64,21 +73,20 @@ fn capture_new_run(state: &RuneShellState) -> Option<Value> {
                     .take(MAX_LAUNCHES)
                     .map(|launch| {
                         let status = match &launch.state {
-                            LaunchState::Pending => {
-                                json!({ "kind": "pending" })
+                            LaunchState::Pending => LaunchStatusView::Pending,
+                            LaunchState::Failed(reason) => {
+                                LaunchStatusView::Failed {
+                                    reason: capped(reason, 320),
+                                }
                             }
-                            LaunchState::Failed(reason) => json!({
-                                "kind": "failed",
-                                "reason": capped(reason, 320),
-                            }),
                         };
-                        json!({
-                            "request": launch.request,
-                            "project": launch.project.0,
-                            "headline": capped(&launch.headline(), 200),
-                            "model": capped(&launch.model.model, 120),
-                            "status": status,
-                        })
+                        NewRunLaunchRow {
+                            request: launch.request.clone(),
+                            project: launch.project.0.clone(),
+                            headline: capped(&launch.headline(), 200),
+                            model: capped(&launch.model.model, 120),
+                            status,
+                        }
                     })
                     .collect()
             })
@@ -86,18 +94,16 @@ fn capture_new_run(state: &RuneShellState) -> Option<Value> {
         Some((project, launches))
     })?;
 
-    let recent_runs: Vec<Value> = if project.is_some() {
+    let recent_runs: Vec<NewRunRecentRow> = if project.is_some() {
         state.with_workspace(|ws| {
             ws.synced
                 .runs
                 .iter()
                 .take(MAX_RECENT_RUNS)
-                .map(|run| {
-                    json!({
-                        "run": run.id.0.as_ref(),
-                        "title": capped(&run.title, 200),
-                        "status": RunDisplay::of(run).word(),
-                    })
+                .map(|run| NewRunRecentRow {
+                    run: run.id.0.to_string(),
+                    title: capped(&run.title, 200),
+                    status: RunDisplay::of(run).word(),
                 })
                 .collect()
         })
@@ -106,7 +112,7 @@ fn capture_new_run(state: &RuneShellState) -> Option<Value> {
     };
 
     let project_id = project.as_ref().map_or("", |id| id.0.as_str());
-    let ready_issues: Vec<Value> = if !project_id.is_empty() {
+    let ready_issues: Vec<NewRunReadyIssueRow> = if !project_id.is_empty() {
         let at = heiko_ui_plugin::points::AtProject::new(project_id.to_owned());
         crate::plugins::contributions_by(
             state,
@@ -126,12 +132,10 @@ fn capture_new_run(state: &RuneShellState) -> Option<Value> {
                 .iter()
                 .filter(|issue| issue.column.eq_ignore_ascii_case(ready_col))
                 .take(MAX_RECENT_RUNS)
-                .map(|issue| {
-                    json!({
-                        "id": capped(&issue.id, 48),
-                        "title": capped(&issue.title, 200),
-                        "priority": capped(&issue.priority, 16),
-                    })
+                .map(|issue| NewRunReadyIssueRow {
+                    id: capped(&issue.id, 48),
+                    title: capped(&issue.title, 200),
+                    priority: capped(&issue.priority, 16),
                 })
                 .collect()
         })
@@ -147,18 +151,18 @@ fn capture_new_run(state: &RuneShellState) -> Option<Value> {
         ready_issues.len(),
     ));
 
-    Some(json!({
-        "project": project_id,
-        "revision": revision,
-        "headline": NEW_RUN_HEADLINE,
-        "has_composer_slot": true,
-        "launches": launches,
-        "ready_issues": ready_issues,
-        "recent_runs": recent_runs,
-    }))
+    Some(NewRunState {
+        project: project_id.to_owned(),
+        revision,
+        headline: NEW_RUN_HEADLINE,
+        has_composer_slot: true,
+        launches,
+        ready_issues,
+        recent_runs,
+    })
 }
 
-fn capture_run_chrome(state: &RuneShellState) -> Option<Value> {
+fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState> {
     state.with_workspace(|workspace| {
         let Route::Run(route_id) = workspace.route() else {
             return None;
@@ -170,15 +174,14 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<Value> {
             .run()
             .filter(|run| run.title.len() <= MAX_TITLE_BYTES)
         else {
-            return Some(json!({
-                "revision": digest(("unavailable", route_id.0.as_ref(), project_id)),
-                "available": false,
-                "project": "",
-                "branch": "",
-                "title": "",
-                "can_cancel": false,
-                "cancelling": false,
-            }));
+            return Some(RunChromeState {
+                revision: digest((
+                    "unavailable",
+                    route_id.0.as_ref(),
+                    project_id,
+                )),
+                ..Default::default()
+            });
         };
         let project_label = (!run.project.0.is_empty())
             .then_some(run.project.0.as_ref())
@@ -215,20 +218,19 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<Value> {
             .run_alert
             .as_ref()
             .filter(|alert| *run.id.0 == *alert.run)
-            .map(|alert| {
-                json!({
-                    "title": alert.title,
-                    "message": alert.message,
-                })
+            .map(|alert| RunAlertView {
+                title: alert.title.clone(),
+                message: alert.message.clone(),
             });
         let fork_failure =
             state.forks.get(run.id.0.as_ref()).and_then(|intent| {
                 let error = intent.error.as_deref()?;
-                Some(json!({
-                    "error": error,
-                    "prompt": intent.prompt,
-                    "can_edit": !intent.prompt.is_empty() || !intent.images.is_empty(),
-                }))
+                Some(RunForkFailureSummary {
+                    error: error.to_owned(),
+                    prompt: intent.prompt.clone(),
+                    can_edit: !intent.prompt.is_empty()
+                        || !intent.images.is_empty(),
+                })
             });
         let revision = digest((
             project_id,
@@ -240,23 +242,23 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<Value> {
             cancelling,
             fork_origin,
         ));
-        Some(json!({
-            "revision": revision,
-            "available": true,
-            "project": project_label,
-            "branch": branch,
-            "title": run.title,
-            "can_cancel": can_cancel,
-            "cancelling": cancelling,
-            "fork_origin": fork_origin,
-            "review": review,
-            "alert": alert,
-            "fork_failure": fork_failure,
-        }))
+        Some(RunChromeState {
+            revision,
+            available: true,
+            project: project_label,
+            branch,
+            title: run.title.clone(),
+            can_cancel,
+            cancelling,
+            fork_origin,
+            review,
+            alert,
+            fork_failure,
+        })
     })
 }
 
-fn capture_run_steer(state: &RuneShellState) -> Option<Value> {
+fn capture_run_steer(state: &RuneShellState) -> Option<RunSteerState> {
     state.with_workspace(|workspace| {
         let Route::Run(route_id) = workspace.route() else {
             return None;
@@ -278,38 +280,40 @@ fn capture_run_steer(state: &RuneShellState) -> Option<Value> {
         let ended = run.ending.as_ref().map(|ending| {
             let (headline, parent_run) =
                 ended_bar_for(ending, run.origin.parent());
-            json!({
-                "headline": headline,
-                "parent_run": parent_run,
-            })
+            RunEndedView {
+                headline,
+                parent_run,
+            }
         });
         let is_live = ended.is_none() && run.status.is_live();
         let cancelling =
             is_live && state.cancelling_runs.contains(run.id.0.as_ref());
         let can_cancel = !offline && is_live && !cancelling;
 
-        let pending: Vec<Value> = state
+        let pending: Vec<PendingSteerRow> = state
             .pending_steers_for(run.id.0.as_ref())
             .iter()
             .map(|steer| {
                 let (status, recoverable) = match steer.delivery {
                     SteeringDelivery::Sending => {
-                        (json!({ "kind": "sending" }), false)
+                        (SteerDeliveryView::Sending, false)
                     }
                     SteeringDelivery::Queued => {
-                        (json!({ "kind": "queued" }), false)
+                        (SteerDeliveryView::Queued, false)
                     }
                     SteeringDelivery::Cancelled => {
-                        (json!({ "kind": "cancelled" }), true)
+                        (SteerDeliveryView::Cancelled, true)
                     }
                     SteeringDelivery::Failed => (
-                        json!({
-                            "kind": "failed",
-                            "error": capped(
-                                steer.error.as_deref().unwrap_or("Could not send"),
+                        SteerDeliveryView::Failed {
+                            error: capped(
+                                steer
+                                    .error
+                                    .as_deref()
+                                    .unwrap_or("Could not send"),
                                 MAX_ERROR_BYTES,
                             ),
-                        }),
+                        },
                         true,
                     ),
                 };
@@ -318,14 +322,14 @@ fn capture_run_steer(state: &RuneShellState) -> Option<Value> {
                     .iter()
                     .map(|img| capped(&img.label, MAX_LABEL_BYTES))
                     .collect();
-                json!({
-                    "id": steer.id,
-                    "request": steer.request.clone().unwrap_or_default(),
-                    "text": capped(&steer.text, MAX_TEXT_BYTES),
-                    "image_labels": image_labels,
-                    "status": status,
-                    "recoverable": recoverable,
-                })
+                PendingSteerRow {
+                    id: steer.id,
+                    request: steer.request.clone().unwrap_or_default(),
+                    text: capped(&steer.text, MAX_TEXT_BYTES),
+                    image_labels,
+                    status,
+                    recoverable,
+                }
             })
             .collect();
 
@@ -340,20 +344,20 @@ fn capture_run_steer(state: &RuneShellState) -> Option<Value> {
             ended.is_some(),
         ));
 
-        Some(json!({
-            "run": run.id.0.as_ref(),
-            "project": project,
-            "revision": revision,
-            "offline": offline,
-            "can_cancel": can_cancel,
-            "cancelling": cancelling,
-            "pending": pending,
-            "ended": ended,
-        }))
+        Some(RunSteerState {
+            run: run.id.0.to_string(),
+            project,
+            revision,
+            offline,
+            can_cancel,
+            cancelling,
+            pending,
+            ended,
+        })
     })
 }
 
-fn capture_run_fork(state: &RuneShellState) -> Option<Value> {
+fn capture_run_fork(state: &RuneShellState) -> Option<RunForkState> {
     state.with_workspace(|workspace| {
         let Route::Run(_) = workspace.route() else {
             return None;
@@ -374,13 +378,14 @@ fn capture_run_fork(state: &RuneShellState) -> Option<Value> {
                     let error = intent.error.as_deref().unwrap_or_default();
                     (
                         None,
-                        Some(json!({
-                            "request": intent.request,
-                            "turn": intent.turn,
-                            "error": capped(error, MAX_TEXT_BYTES),
-                            "prompt": capped(&intent.prompt, MAX_TEXT_BYTES),
-                            "can_edit": !intent.prompt.is_empty() || !intent.images.is_empty(),
-                        })),
+                        Some(RunForkFailureDetail {
+                            request: intent.request.clone(),
+                            turn: intent.turn,
+                            error: capped(error, MAX_TEXT_BYTES),
+                            prompt: capped(&intent.prompt, MAX_TEXT_BYTES),
+                            can_edit: !intent.prompt.is_empty()
+                                || !intent.images.is_empty(),
+                        }),
                     )
                 }
                 None => (None, None),
@@ -394,20 +399,14 @@ fn capture_run_fork(state: &RuneShellState) -> Option<Value> {
             .unwrap_or_else(|| "Fork here".to_owned());
 
         let mut seen_ids = BTreeSet::new();
-        let mut checkpoints = Vec::new();
         let mut checkpoint_positions = Vec::new();
         for (index, item) in run.items.iter().enumerate() {
             let Item::TurnEnd { turn } = item else {
                 continue;
             };
-            let id = unique_item_id(logical_item_id(&run.id, item), &mut seen_ids);
-            checkpoint_positions.push((index, id.clone(), *turn));
-            checkpoints.push(json!({
-                "id": id,
-                "turn": turn,
-                "can_fork": can_fork,
-                "label": label,
-            }));
+            let id =
+                unique_item_id(logical_item_id(&run.id, item), &mut seen_ids);
+            checkpoint_positions.push((index, id, *turn));
         }
 
         let revision = digest((
@@ -418,15 +417,24 @@ fn capture_run_fork(state: &RuneShellState) -> Option<Value> {
             &checkpoint_positions,
             failure.is_some(),
         ));
-        stamp_row_revisions(&mut checkpoints, &revision);
+        let checkpoints = checkpoint_positions
+            .into_iter()
+            .map(|(_, id, turn)| RunForkCheckpoint {
+                id,
+                revision: revision.clone(),
+                turn,
+                can_fork,
+                label: label.clone(),
+            })
+            .collect();
 
-        Some(json!({
-            "run": run.id.0.as_ref(),
-            "revision": revision,
-            "status_label": status_label,
-            "pending_request": pending_request,
-            "checkpoints": checkpoints,
-            "failure": failure,
-        }))
+        Some(RunForkState {
+            run: run.id.0.to_string(),
+            revision,
+            status_label,
+            pending_request,
+            checkpoints,
+            failure,
+        })
     })
 }

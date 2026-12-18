@@ -3,6 +3,22 @@
 
 use std::collections::BTreeSet;
 
+use heiko_ui_client::bridge::state::run::{
+    InspectorDetailsView,
+    InspectorEventRow,
+    InspectorLimitView,
+    InspectorState,
+    InspectorTabView,
+    TranscriptPageItem,
+    TranscriptPageRow,
+    TranscriptPageState,
+    TranscriptTextKind,
+    TranscriptTextLink,
+    TranscriptTextRow,
+    TranscriptTextState,
+    TranscriptToolRow,
+    TranscriptToolsState,
+};
 use heiko_ui_data::markdown::{self, Block, Span as MdSpan};
 use heiko_ui_kit_rune::assets::State;
 use heiko_ui_plugin::points::{self, AtAnchor, AtCard, AtMessage, AtRun};
@@ -11,15 +27,15 @@ use heiko_ui_state::{
     run_display::RunDisplay,
     view::{Item, RunStatus as ViewRunStatus, RunView, ToolCard, ToolState},
 };
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use super::{
+    super::{insert_opt, insert_view},
     DETAILS_SECTION,
     display_owner,
     inspector_tab_ids,
     is_permitted_url,
     logical_item_id,
-    stamp_row_revisions,
     unique_item_id,
 };
 use crate::{
@@ -80,19 +96,24 @@ pub(super) fn insert(
         return;
     };
     let project = project_id.as_deref();
-    map.insert(
-        "transcript_page".into(),
+    insert_view(
+        map,
+        "transcript_page",
         capture_transcript_page(state, project, &run),
     );
-    if let Some(val) = capture_transcript_text(state, project, &run) {
-        map.insert("transcript_text".into(), val);
-    }
-    map.insert(
-        "transcript_tools".into(),
+    insert_opt(
+        map,
+        "transcript_text",
+        capture_transcript_text(state, project, &run),
+    );
+    insert_view(
+        map,
+        "transcript_tools",
         capture_transcript_tools(state, project, &run),
     );
-    map.insert(
-        "inspector".into(),
+    insert_view(
+        map,
+        "inspector",
         capture_inspector(
             state,
             project,
@@ -104,32 +125,14 @@ pub(super) fn insert(
     );
 }
 
-fn notice_json(
-    label: impl Into<String>,
-    detail: Option<String>,
-    error: bool,
-    retry: Option<bool>,
-) -> Value {
-    json!({
-        "kind": "notice",
-        "label": label.into(),
-        "detail": detail,
-        "error": error,
-        "retry": retry,
-    })
-}
-
-fn retry_notice_json(
+fn retry_parts(
     attempt: u32,
     delay: std::time::Duration,
     error: &str,
-    retry: Option<bool>,
-) -> Value {
-    notice_json(
+) -> (String, Option<String>) {
+    (
         capped(&format_retry_label(attempt, delay), MAX_LABEL_BYTES),
         (!error.trim().is_empty()).then(|| capped(error, MAX_TEXT_BYTES)),
-        false,
-        retry,
     )
 }
 
@@ -148,7 +151,7 @@ fn capture_transcript_page(
     state: &RuneShellState,
     project_id: Option<&str>,
     run: &RunView,
-) -> Value {
+) -> TranscriptPageState {
     let count = run.items.len();
     let fork_status = state.fork_action_status(run.id.0.as_ref());
     let ended = run.ending.is_some();
@@ -173,11 +176,12 @@ fn capture_transcript_page(
         let id = unique_item_id(logical_item_id(&run.id, item), &mut seen_ids);
         let row_selected = selected_item == Some(id.as_str());
         row_ids.push(id.clone());
-        rows.push(json!({
-            "id": id,
-            "selected": row_selected,
-            "item": project_page_row_kind(item, ended, fork_status),
-        }));
+        rows.push(TranscriptPageRow {
+            id,
+            revision: String::new(),
+            selected: row_selected,
+            item: project_page_row_kind(item, ended, fork_status),
+        });
     }
 
     let revision = digest((
@@ -191,38 +195,37 @@ fn capture_transcript_page(
         fork_status,
         ended,
     ));
-    stamp_row_revisions(&mut rows, &revision);
+    for row in &mut rows {
+        row.revision.clone_from(&revision);
+    }
 
-    json!({
-        "run": run.id.0.as_ref(),
-        "revision": revision,
-        "count": count,
-        "start": start,
-        "follow_tail": follow_tail,
-        "complete": true,
-        "missing_count": 0,
-        "rows": rows,
-    })
+    TranscriptPageState {
+        run: run.id.0.to_string(),
+        revision,
+        count,
+        start,
+        follow_tail,
+        complete: true,
+        missing_count: 0,
+        rows,
+    }
 }
 
 fn project_page_row_kind(
     item: &Item,
     ended: bool,
     fork_status: Option<&str>,
-) -> Value {
+) -> TranscriptPageItem {
     match item {
-        Item::User(body) => json!({
-            "kind": "user",
-            "text": capped(body, MAX_TEXT_BYTES),
-        }),
-        Item::Text(body) | Item::Heiko(body) => json!({
-            "kind": "assistant",
-            "text": capped(body, MAX_TEXT_BYTES),
-        }),
-        Item::Plugin(note) => json!({
-            "kind": "assistant",
-            "text": capped(&note.text, MAX_TEXT_BYTES),
-        }),
+        Item::User(body) => TranscriptPageItem::User {
+            text: capped(body, MAX_TEXT_BYTES),
+        },
+        Item::Text(body) | Item::Heiko(body) => TranscriptPageItem::Assistant {
+            text: capped(body, MAX_TEXT_BYTES),
+        },
+        Item::Plugin(note) => TranscriptPageItem::Assistant {
+            text: capped(&note.text, MAX_TEXT_BYTES),
+        },
         Item::Tool(card) => {
             let (receipt, status) = match &card.state {
                 ToolState::Running => (String::new(), "running"),
@@ -237,55 +240,68 @@ fn project_page_row_kind(
                     (format!("flagged by {plugin}"), "waits_on_you")
                 }
             };
-            json!({
-                "kind": "tool",
-                "verb": capped(&card.tool, MAX_LABEL_BYTES),
-                "subject": capped(&card.summary, MAX_LABEL_BYTES),
-                "receipt": capped(&receipt, MAX_LABEL_BYTES),
-                "status": status,
-            })
+            TranscriptPageItem::Tool {
+                verb: capped(&card.tool, MAX_LABEL_BYTES),
+                subject: capped(&card.summary, MAX_LABEL_BYTES),
+                receipt: capped(&receipt, MAX_LABEL_BYTES),
+                status,
+            }
         }
         Item::Retry {
             attempt,
             delay,
             error,
-        } => retry_notice_json(*attempt, *delay, error, None),
-        Item::Stop { stop, .. } => {
-            if let Some((label, detail, is_error)) =
-                stop_notice_parts(stop, ended)
-            {
-                notice_json(label, detail, is_error, None)
-            } else {
-                json!({ "kind": "other", "label": "Stopped" })
+        } => {
+            let (label, detail) = retry_parts(*attempt, *delay, error);
+            TranscriptPageItem::Notice {
+                label,
+                detail,
+                error: false,
+                retry: None,
             }
         }
-        Item::TurnEnd { turn } => json!({
-            "kind": "turn_end",
-            "turn": turn,
-            "can_fork": fork_status.is_none(),
-            "fork_label": fork_status.unwrap_or("Fork here"),
-        }),
-        Item::Pictures(pictures) => json!({
-            "kind": "pictures",
-            "count": pictures.len(),
-        }),
-        Item::Anchor { plugin, key, .. } => json!({
-            "kind": "anchor",
-            "plugin": capped(plugin, MAX_LABEL_BYTES),
-            "key": capped(key, MAX_LABEL_BYTES),
-        }),
-        Item::Thinking { secs, .. } => json!({
-            "kind": "other",
-            "label": secs.map_or_else(|| "Thinking".to_owned(), |s| format!("Thought for {s}s")),
-        }),
-        Item::Landed(card) => json!({
-            "kind": "other",
-            "label": capped(&format!("Landed {} changes", card.changes.len()), MAX_LABEL_BYTES),
-        }),
-        Item::ForkReady { fork } => json!({
-            "kind": "other",
-            "label": capped(&format!("Fork ready: {}", fork.0), MAX_LABEL_BYTES),
-        }),
+        Item::Stop { stop, .. } => {
+            if let Some((label, detail, error)) = stop_notice_parts(stop, ended)
+            {
+                TranscriptPageItem::Notice {
+                    label,
+                    detail,
+                    error,
+                    retry: None,
+                }
+            } else {
+                TranscriptPageItem::Other {
+                    label: "Stopped".to_owned(),
+                }
+            }
+        }
+        Item::TurnEnd { turn } => TranscriptPageItem::TurnEnd {
+            turn: *turn,
+            can_fork: fork_status.is_none(),
+            fork_label: fork_status.unwrap_or("Fork here").to_owned(),
+        },
+        Item::Pictures(pictures) => TranscriptPageItem::Pictures {
+            count: pictures.len(),
+        },
+        Item::Anchor { plugin, key, .. } => TranscriptPageItem::Anchor {
+            plugin: capped(plugin, MAX_LABEL_BYTES),
+            key: capped(key, MAX_LABEL_BYTES),
+        },
+        Item::Thinking { secs, .. } => TranscriptPageItem::Other {
+            label: secs.map_or_else(
+                || "Thinking".to_owned(),
+                |s| format!("Thought for {s}s"),
+            ),
+        },
+        Item::Landed(card) => TranscriptPageItem::Other {
+            label: capped(
+                &format!("Landed {} changes", card.changes.len()),
+                MAX_LABEL_BYTES,
+            ),
+        },
+        Item::ForkReady { fork } => TranscriptPageItem::Other {
+            label: capped(&format!("Fork ready: {}", fork.0), MAX_LABEL_BYTES),
+        },
         Item::Rewrite {
             tokens,
             idle,
@@ -310,10 +326,9 @@ fn project_page_row_kind(
                 }
                 _ => head.to_owned(),
             };
-            json!({
-                "kind": "other",
-                "label": capped(&label, MAX_LABEL_BYTES),
-            })
+            TranscriptPageItem::Other {
+                label: capped(&label, MAX_LABEL_BYTES),
+            }
         }
     }
 }
@@ -322,7 +337,7 @@ fn capture_transcript_text(
     state: &RuneShellState,
     project_id: Option<&str>,
     run: &RunView,
-) -> Option<Value> {
+) -> Option<TranscriptTextState> {
     if run.items.len() > MAX_TEXT_ROWS {
         return None;
     }
@@ -331,10 +346,15 @@ fn capture_transcript_text(
     let mut rows = Vec::new();
     let mut seen_ids = BTreeSet::new();
     let mut row_ids = Vec::new();
-    let mut push_row = |id: String, rev_key: Option<String>, kind: Value| {
-        row_ids.push(rev_key.unwrap_or_else(|| id.clone()));
-        rows.push(json!({ "id": id, "kind": kind }));
-    };
+    let mut push_row =
+        |id: String, rev_key: Option<String>, kind: TranscriptTextKind| {
+            row_ids.push(rev_key.unwrap_or_else(|| id.clone()));
+            rows.push(TranscriptTextRow {
+                id,
+                revision: String::new(),
+                kind,
+            });
+        };
 
     for (idx, item) in run.items.iter().enumerate() {
         let id = unique_item_id(logical_item_id(&run.id, item), &mut seen_ids);
@@ -352,11 +372,10 @@ fn capture_transcript_text(
                 push_row(
                     id,
                     None,
-                    json!({
-                        "kind": "user",
-                        "text": capped(body, MAX_TEXT_BYTES),
-                        "mount_slot": mount_slot,
-                    }),
+                    TranscriptTextKind::User {
+                        text: capped(body, MAX_TEXT_BYTES),
+                        mount_slot,
+                    },
                 );
             }
             Item::Text(body) | Item::Heiko(body) => {
@@ -372,20 +391,31 @@ fn capture_transcript_text(
                 delay,
                 error,
             } => {
+                let (label, detail) = retry_parts(*attempt, *delay, error);
                 push_row(
                     id,
                     None,
-                    retry_notice_json(*attempt, *delay, error, Some(true)),
+                    TranscriptTextKind::Notice {
+                        label,
+                        detail,
+                        error: false,
+                        retry: Some(true),
+                    },
                 );
             }
             Item::Stop { stop, .. } => {
-                if let Some((label, detail, is_error)) =
+                if let Some((label, detail, error)) =
                     stop_notice_parts(stop, ended)
                 {
                     push_row(
                         id,
                         None,
-                        notice_json(label, detail, is_error, Some(false)),
+                        TranscriptTextKind::Notice {
+                            label,
+                            detail,
+                            error,
+                            retry: Some(false),
+                        },
                     );
                 }
             }
@@ -408,14 +438,13 @@ fn capture_transcript_text(
                 push_row(
                     id,
                     Some(anchor_revision.clone()),
-                    json!({
-                        "kind": "anchor",
-                        "plugin": capped(plugin, MAX_LABEL_BYTES),
-                        "key": capped(key, MAX_LABEL_BYTES),
-                        "source_label": label,
-                        "mount_slot": slot,
-                        "anchor_revision": anchor_revision,
-                    }),
+                    TranscriptTextKind::Anchor {
+                        plugin: capped(plugin, MAX_LABEL_BYTES),
+                        key: capped(key, MAX_LABEL_BYTES),
+                        source_label: label,
+                        mount_slot: slot,
+                        anchor_revision,
+                    },
                 );
             }
             _ => {}
@@ -428,12 +457,12 @@ fn capture_transcript_text(
         push_row(
             format!("notice:interrupted:{}", run.id.0),
             None,
-            notice_json(
-                "Run interrupted",
-                Some("Send a message to continue.".to_owned()),
-                false,
-                Some(false),
-            ),
+            TranscriptTextKind::Notice {
+                label: "Run interrupted".to_owned(),
+                detail: Some("Send a message to continue.".to_owned()),
+                error: false,
+                retry: Some(false),
+            },
         );
     }
 
@@ -442,25 +471,26 @@ fn capture_transcript_text(
         !contributions_by(state, points::CONTEXT, &at_run).is_empty();
     let revision =
         digest((project_id, run.id.0.as_ref(), ended, &row_ids, has_context));
-    stamp_row_revisions(&mut rows, &revision);
+    for row in &mut rows {
+        row.revision.clone_from(&revision);
+    }
 
-    Some(json!({
-        "run": run.id.0.as_ref(),
-        "revision": revision,
-        "rows": rows,
-        "context_slot": has_context.then(|| CONTEXT_SLOT.to_owned()),
-        "has_context": has_context,
-    }))
+    Some(TranscriptTextState {
+        run: run.id.0.to_string(),
+        revision,
+        rows,
+        context_slot: has_context.then(|| CONTEXT_SLOT.to_owned()),
+        has_context,
+    })
 }
 
-fn assistant_text_kind(id: &str, body: &str) -> Value {
+fn assistant_text_kind(id: &str, body: &str) -> TranscriptTextKind {
     let blocks = markdown::blocks(body);
-    json!({
-        "kind": "assistant",
-        "preview": plain_preview(&blocks),
-        "rich_slot": format!("native/transcript-rich/{id}"),
-        "links": extract_links(&blocks, id),
-    })
+    TranscriptTextKind::Assistant {
+        preview: plain_preview(&blocks),
+        rich_slot: format!("native/transcript-rich/{id}"),
+        links: extract_links(&blocks, id),
+    }
 }
 
 enum BlockLeaf<'a> {
@@ -497,7 +527,7 @@ fn walk_blocks(
     true
 }
 
-fn extract_links(blocks: &[Block], row_id: &str) -> Vec<Value> {
+fn extract_links(blocks: &[Block], row_id: &str) -> Vec<TranscriptTextLink> {
     let mut urls: Vec<String> = Vec::new();
     walk_blocks(blocks, &mut |leaf| {
         if let BlockLeaf::Inline(inline) = leaf {
@@ -518,11 +548,11 @@ fn extract_links(blocks: &[Block], row_id: &str) -> Vec<Value> {
         .enumerate()
         .map(|(index, url)| {
             let permitted = is_permitted_url(&url);
-            json!({
-                "id": digest((row_id, index, &url)),
-                "url": url,
-                "permitted": permitted,
-            })
+            TranscriptTextLink {
+                id: digest((row_id, index, &url)),
+                url,
+                permitted,
+            }
         })
         .collect()
 }
@@ -553,7 +583,7 @@ fn capture_transcript_tools(
     state: &RuneShellState,
     project: Option<&str>,
     run: &RunView,
-) -> Value {
+) -> TranscriptToolsState {
     let selected = select_tool_items(&run.items, state.transcript_follow_tail);
     let mut rows = Vec::with_capacity(selected.len());
     let mut seen_ids = BTreeSet::new();
@@ -566,11 +596,11 @@ fn capture_transcript_tools(
     }
 
     let run_str = run.id.0.as_ref();
-    json!({
-        "run": run_str,
-        "revision": digest((project, run_str, &row_digests)),
-        "rows": rows,
-    })
+    TranscriptToolsState {
+        run: run_str.to_owned(),
+        revision: digest((project, run_str, &row_digests)),
+        rows,
+    }
 }
 
 fn plugin_slots<Out: 'static>(
@@ -593,7 +623,7 @@ fn project_tool_row(
     run: &RunView,
     card: &ToolCard,
     id: &str,
-) -> Value {
+) -> TranscriptToolRow {
     let ResolvedToolStep {
         at,
         card_owner,
@@ -611,30 +641,49 @@ fn project_tool_row(
         MAX_LABEL_BYTES,
     );
 
-    json!({
-        "id": id,
-        "call_id": card.call_id,
-        "tool": capped(&card.tool, MAX_LABEL_BYTES),
-        "subject": subject,
-        "receipt": receipt,
-        "mark": mark,
-        "loading": matches!(mark_state, Some(State::Working)),
-        "expanded": expanded,
-        "has_body": has_body,
-        "always_open": always_open,
-        "mark_slot": format!("native/tool-mark/{}", card.call_id),
-        "receipt_slot": (!receipt.is_empty() || (has_body && !always_open))
+    TranscriptToolRow {
+        id: id.to_owned(),
+        call_id: card.call_id.clone(),
+        tool: capped(&card.tool, MAX_LABEL_BYTES),
+        subject,
+        receipt: receipt.clone(),
+        mark,
+        loading: matches!(mark_state, Some(State::Working)),
+        expanded,
+        has_body,
+        always_open,
+        mark_slot: format!("native/tool-mark/{}", card.call_id),
+        receipt_slot: (!receipt.is_empty() || (has_body && !always_open))
             .then(|| format!("native/tool-receipt/{}", card.call_id)),
-        "body_slot": (expanded && has_body)
+        body_slot: (expanded && has_body)
             .then(|| format!("native/tool-body/{}", card.call_id)),
-        "action_slot": card_owner
+        action_slot: card_owner
             .zip(step.action.as_ref())
             .map(|_| format!("native/tool-action/{}", card.call_id)),
-        "badge_slots": plugin_slots(state, points::CARD_BADGE, &at, &card.call_id, "tool-badge"),
-        "card_body_slots": plugin_slots(state, points::CARD_BODY, &at, &card.call_id, "tool-card-body"),
-        "stat_slots": plugin_slots(state, points::CARD_STAT, &at, &card.call_id, "tool-stat"),
-        "fallback": fallback,
-    })
+        badge_slots: plugin_slots(
+            state,
+            points::CARD_BADGE,
+            &at,
+            &card.call_id,
+            "tool-badge",
+        ),
+        card_body_slots: plugin_slots(
+            state,
+            points::CARD_BODY,
+            &at,
+            &card.call_id,
+            "tool-card-body",
+        ),
+        stat_slots: plugin_slots(
+            state,
+            points::CARD_STAT,
+            &at,
+            &card.call_id,
+            "tool-stat",
+        ),
+        fallback: fallback
+            .map(|f| serde_json::to_value(f).expect("fallback summary")),
+    }
 }
 
 fn capture_inspector(
@@ -644,7 +693,7 @@ fn capture_inspector(
     repositories: Vec<String>,
     allows_inspector: bool,
     inspector_drawer_open: bool,
-) -> Value {
+) -> InspectorState {
     let placement = if allows_inspector { "pane" } else { "drawer" };
     let open = if allows_inspector {
         state.inspector_open
@@ -661,7 +710,7 @@ fn capture_inspector(
         .map(|(_, sec)| sec.as_str());
 
     let mut tabs = Vec::new();
-    let mut details = Value::Null;
+    let mut details = None;
     let mut events = Vec::new();
     let mut has_panel_body = false;
     let active_selected;
@@ -674,12 +723,12 @@ fn capture_inspector(
             .to_owned();
         for (id, title, owner, point) in candidates {
             has_panel_body |= id == active_selected;
-            tabs.push(json!({
-                "id": id,
-                "title": title,
-                "owner": owner,
-                "point": point,
-            }));
+            tabs.push(InspectorTabView {
+                id,
+                title,
+                owner: owner.to_owned(),
+                point: point.to_owned(),
+            });
         }
 
         if active_selected == DETAILS_SECTION {
@@ -715,31 +764,29 @@ fn capture_inspector(
                 }),
             };
             let tokens_used = live_run.context.used.max(live_run.usage.tokens);
-            let limits: Vec<Value> = live_run
+            let limits = live_run
                 .meters()
                 .into_iter()
-                .map(|m| {
-                    json!({
-                        "label": m.label,
-                        "value": capped(&m.value, 64),
-                        "meter": format_meter_ratio(m.share),
-                    })
+                .map(|m| InspectorLimitView {
+                    label: m.label.to_owned(),
+                    value: capped(&m.value, 64),
+                    meter: format_meter_ratio(m.share),
                 })
                 .collect();
-            let repos: Vec<String> = repositories
+            let repos = repositories
                 .into_iter()
                 .map(|repo| capped(&repo, 128))
                 .collect();
-            details = json!({
-                "status": status,
-                "turns": turns,
-                "model": capped(model, 128),
-                "mode": state.selected_effort.label(),
-                "agent": capped(agent, 64),
-                "error": terminal_error,
-                "repositories": repos,
-                "tokens": format_tokens(tokens_used),
-                "limits": limits,
+            details = Some(InspectorDetailsView {
+                status,
+                turns,
+                model: capped(model, 128),
+                mode: state.selected_effort.label(),
+                agent: capped(agent, 64),
+                error: terminal_error,
+                repositories: repos,
+                tokens: format_tokens(tokens_used),
+                limits,
             });
 
             if events_open {
@@ -770,10 +817,10 @@ fn capture_inspector(
                             }
                             _ => "Event".to_owned(),
                         };
-                        json!({
-                            "id": format!("ev-{index}"),
-                            "text": capped(&summary, 160),
-                        })
+                        InspectorEventRow {
+                            id: format!("ev-{index}"),
+                            text: capped(&summary, 160),
+                        }
                     })
                     .collect();
             }
@@ -783,22 +830,30 @@ fn capture_inspector(
     }
 
     let run_str = live_run.id.0.as_ref();
-    json!({
-        "revision": digest((
-            project, run_str, placement, open, &active_selected,
-            tabs.len(), events_open, event_count, events.len(), has_panel_body,
+    InspectorState {
+        revision: digest((
+            project,
+            run_str,
+            placement,
+            open,
+            &active_selected,
+            tabs.len(),
+            events_open,
+            event_count,
+            events.len(),
+            has_panel_body,
         )),
-        "run": run_str,
-        "placement": placement,
-        "open": open,
-        "selected": active_selected,
-        "tabs": tabs,
-        "details": details,
-        "events_open": events_open,
-        "event_count": event_count,
-        "events": events,
-        "has_panel_body": has_panel_body,
-    })
+        run: run_str.to_owned(),
+        placement,
+        open,
+        selected: active_selected,
+        tabs,
+        details,
+        events_open,
+        event_count,
+        events,
+        has_panel_body,
+    }
 }
 
 fn format_meter_ratio(share: f32) -> String {

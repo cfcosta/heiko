@@ -3,11 +3,30 @@
 
 use std::collections::BTreeMap;
 
+use heiko_ui_client::bridge::state::run::{
+    ComposerAnswerView,
+    ComposerContextState,
+    ComposerEffortOption,
+    ComposerHintView,
+    ComposerIssueOption,
+    ComposerMediaAttachment,
+    ComposerMediaState,
+    ComposerModelOption,
+    ComposerModelState,
+    ComposerSaveState,
+    ComposerSlashItem,
+    ComposerSlashOwner,
+    ComposerSlashState,
+    ComposerSlotMount,
+    ComposerSpeedOption,
+    ComposerSubmitState,
+};
 use heiko_ui_plugin::points::{self, AtProject, AtRun};
 use heiko_ui_state::{route::Route, view::RunView};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use super::{
+    super::{insert_opt, insert_view},
     canonical_command_name,
     collect_plugin_commands,
     compute_draft_version,
@@ -41,18 +60,17 @@ pub(super) fn insert(
     state: &RuneShellState,
     compact: bool,
 ) {
-    if let Some(val) = capture_composer_submit(state, compact) {
-        map.insert("composer_submit".into(), val);
-    }
-    if let Some(val) = capture_composer_context(state) {
-        map.insert("composer_context".into(), val);
-    }
-    if let Some(val) = capture_composer_media(state) {
-        map.insert("composer_media".into(), val);
-    }
-    map.insert("composer_model".into(), capture_composer_model(state));
-    map.insert(
-        "composer_slash".into(),
+    insert_opt(
+        map,
+        "composer_submit",
+        capture_composer_submit(state, compact),
+    );
+    insert_opt(map, "composer_context", capture_composer_context(state));
+    insert_opt(map, "composer_media", capture_composer_media(state));
+    insert_view(map, "composer_model", capture_composer_model(state));
+    insert_view(
+        map,
+        "composer_slash",
         capture_composer_slash(state, compact),
     );
 }
@@ -68,7 +86,7 @@ fn mode_str(mode: heiko_ui_client::composer::Mode) -> &'static str {
 fn capture_composer_submit(
     state: &RuneShellState,
     compact: bool,
-) -> Option<Value> {
+) -> Option<ComposerSubmitState> {
     let (
         mode,
         project,
@@ -132,20 +150,21 @@ fn capture_composer_submit(
     let save_state = if mode != heiko_ui_client::composer::Mode::NewRun
         || compact
     {
-        json!({ "kind": "hidden" })
+        ComposerSaveState::Hidden
     } else {
         match state.composer_save() {
-            Some(save) if save.pending() => json!({
-                "kind": "saving",
-                "request": digest((&draft_key, save.submitted_text())),
-            }),
-            Some(save) if save.error.is_some() => json!({
-                "kind": "failed",
-                "error": capped(save.error.as_deref().unwrap_or_default(), MAX_ERROR_LEN),
-                "can_restore": state.composer_text() != save.submitted_text(),
-            }),
-            _ if !text.trim().is_empty() => json!({ "kind": "ready" }),
-            _ => json!({ "kind": "hidden" }),
+            Some(save) if save.pending() => ComposerSaveState::Saving {
+                request: digest((&draft_key, save.submitted_text())),
+            },
+            Some(save) if save.error.is_some() => ComposerSaveState::Failed {
+                error: capped(
+                    save.error.as_deref().unwrap_or_default(),
+                    MAX_ERROR_LEN,
+                ),
+                can_restore: state.composer_text() != save.submitted_text(),
+            },
+            _ if !text.trim().is_empty() => ComposerSaveState::Ready,
+            _ => ComposerSaveState::Hidden,
         }
     };
 
@@ -173,25 +192,27 @@ fn capture_composer_submit(
         &model_id,
     ));
 
-    Some(json!({
-        "mode": mode_str(mode),
-        "project": project,
-        "target_run": target_run_str,
-        "draft_key": draft_key,
-        "draft_version": draft_version,
-        "revision": revision,
-        "can_send": can_send,
-        "send_label": send_label,
-        "offline_blocked": offline_blocked,
-        "ime_or_menu_owns_enter": enter_owned,
-        "attachment_count": attachment_count,
-        "selected_issue": selected_issue,
-        "model_id": model_id,
-        "save_state": save_state,
-    }))
+    Some(ComposerSubmitState {
+        mode: mode_str(mode),
+        project,
+        target_run: target_run_str,
+        draft_key,
+        draft_version,
+        revision,
+        can_send,
+        send_label,
+        offline_blocked,
+        ime_or_menu_owns_enter: enter_owned,
+        attachment_count,
+        selected_issue,
+        model_id,
+        save_state,
+    })
 }
 
-fn capture_composer_context(state: &RuneShellState) -> Option<Value> {
+fn capture_composer_context(
+    state: &RuneShellState,
+) -> Option<ComposerContextState> {
     let (mode, project, picked_issue, target_run) =
         state.with_workspace(|workspace| {
             let mode = composer_mode(
@@ -216,7 +237,7 @@ fn capture_composer_context(state: &RuneShellState) -> Option<Value> {
     };
 
     let mut issues = Vec::new();
-    let mut hint = Value::Null;
+    let mut hint = None;
     if show_issue_picker && let Some(project_id) = project.clone() {
         let at_project = AtProject {
             project: project_id,
@@ -224,11 +245,11 @@ fn capture_composer_context(state: &RuneShellState) -> Option<Value> {
         for (_, book) in contributions_by(state, points::ISSUES, &at_project) {
             for issue in book.issues.iter().take(MAX_ISSUES_PER_BOOK) {
                 let active = picked_issue.as_deref() == Some(issue.id.as_str());
-                issues.push(json!({
-                    "id": issue.id,
-                    "title": capped(&issue.title, 156),
-                    "active": active,
-                }));
+                issues.push(ComposerIssueOption {
+                    id: issue.id.clone(),
+                    title: capped(&issue.title, 156),
+                    active,
+                });
             }
         }
         if let Some((_, contributed)) =
@@ -236,17 +257,16 @@ fn capture_composer_context(state: &RuneShellState) -> Option<Value> {
                 .into_iter()
                 .next()
         {
-            let has_prompt = !contributed.prompt.trim().is_empty();
-            hint = json!({
-                "placeholder": capped(&contributed.placeholder, 156),
-                "has_prompt": has_prompt,
+            hint = Some(ComposerHintView {
+                placeholder: capped(&contributed.placeholder, 156),
+                has_prompt: !contributed.prompt.trim().is_empty(),
             });
         }
     }
 
     let mut bands = Vec::new();
-    let mut replacement = Value::Null;
-    let mut answer = Value::Null;
+    let mut replacement = None;
+    let mut answer = None;
     if !show_issue_picker && let Some(run) = target_run.as_ref() {
         let at_run = AtRun { run: run.info() };
         for (index, (owner, _)) in
@@ -254,18 +274,18 @@ fn capture_composer_context(state: &RuneShellState) -> Option<Value> {
                 .into_iter()
                 .enumerate()
         {
-            bands.push(json!({
-                "mount": format!("{BAND_SLOT_PREFIX}{index}/{owner}"),
-                "owner": owner,
-            }));
+            bands.push(ComposerSlotMount {
+                mount: format!("{BAND_SLOT_PREFIX}{index}/{owner}"),
+                owner,
+            });
         }
         if run.ending.is_none() {
             if let Some((first_owner, _)) =
                 contributions_by(state, points::COMPOSER, &at_run).first()
             {
-                replacement = json!({
-                    "mount": REPLACEMENT_SLOT,
-                    "owner": *first_owner,
+                replacement = Some(ComposerSlotMount {
+                    mount: REPLACEMENT_SLOT.to_owned(),
+                    owner: first_owner,
                 });
             }
             if let Some((owner, contributed)) =
@@ -273,10 +293,10 @@ fn capture_composer_context(state: &RuneShellState) -> Option<Value> {
                     .into_iter()
                     .next()
             {
-                answer = json!({
-                    "placeholder": capped(&contributed.placeholder, 156),
-                    "owner": owner,
-                    "action": contributed.action,
+                answer = Some(ComposerAnswerView {
+                    placeholder: capped(&contributed.placeholder, 156),
+                    owner,
+                    action: contributed.action,
                 });
             }
         }
@@ -291,23 +311,23 @@ fn capture_composer_context(state: &RuneShellState) -> Option<Value> {
         issue_picker_open,
         issues.len(),
         bands.len(),
-        !replacement.is_null(),
-        !hint.is_null(),
-        !answer.is_null(),
+        replacement.is_some(),
+        hint.is_some(),
+        answer.is_some(),
     ));
 
-    Some(json!({
-        "revision": revision,
-        "project": project_name,
-        "show_issue_picker": show_issue_picker,
-        "issue_picker_open": issue_picker_open,
-        "selected_issue_label": selected_issue_label,
-        "issues": issues,
-        "bands": bands,
-        "replacement": replacement,
-        "hint": hint,
-        "answer": answer,
-    }))
+    Some(ComposerContextState {
+        revision,
+        project: project_name,
+        show_issue_picker,
+        issue_picker_open,
+        selected_issue_label,
+        issues,
+        bands,
+        replacement,
+        hint,
+        answer,
+    })
 }
 
 fn resolve_target_run(
@@ -345,7 +365,9 @@ fn resolve_target_run(
     }
 }
 
-fn capture_composer_media(state: &RuneShellState) -> Option<Value> {
+fn capture_composer_media(
+    state: &RuneShellState,
+) -> Option<ComposerMediaState> {
     let (draft_key, project) = state.with_workspace(|workspace| {
         Some((
             workspace.composer_draft_key()?,
@@ -354,7 +376,7 @@ fn capture_composer_media(state: &RuneShellState) -> Option<Value> {
     })?;
     let store = &state.draft_media;
     let previewing = store.previewing();
-    let attachments: Vec<Value> = store
+    let attachments: Vec<ComposerMediaAttachment> = store
         .attachments_for(&draft_key)
         .iter()
         .enumerate()
@@ -364,14 +386,14 @@ fn capture_composer_media(state: &RuneShellState) -> Option<Value> {
                     *key == draft_key.as_str() && *id == item.id.as_str()
                 })
                 .map(|_| format!("composer-media-preview-{}", item.id));
-            json!({
-                "id": item.id,
-                "label": sanitize_label(&item.image.label, index + 1),
-                "size_label": item.image.size_label(),
-                "mime_type": item.image.mime_type,
-                "dimensions": item.image.dimensions,
-                "preview_mount": preview_mount,
-            })
+            ComposerMediaAttachment {
+                id: item.id.clone(),
+                label: sanitize_label(&item.image.label, index + 1),
+                size_label: item.image.size_label(),
+                mime_type: item.image.mime_type.clone(),
+                dimensions: item.image.dimensions,
+                preview_mount,
+            }
         })
         .collect();
     let revision = digest((
@@ -381,22 +403,22 @@ fn capture_composer_media(state: &RuneShellState) -> Option<Value> {
         attachments.len(),
         previewing,
     ));
-    Some(json!({
-        "revision": revision,
-        "draft_key": draft_key,
-        "supported": store.supported,
-        "attachments": attachments,
-    }))
+    Some(ComposerMediaState {
+        revision,
+        draft_key,
+        supported: store.supported,
+        attachments,
+    })
 }
 
-fn capture_composer_model(state: &RuneShellState) -> Value {
+fn capture_composer_model(state: &RuneShellState) -> ComposerModelState {
     let (models, model_label) = state.with_workspace(|ws| {
         let catalog = &ws.synced.catalog;
         let active_model = catalog
             .models
             .default_for(crate::state::default_agent(catalog))
             .model;
-        let models: Vec<Value> = catalog
+        let models: Vec<ComposerModelOption> = catalog
             .models
             .options
             .iter()
@@ -407,11 +429,11 @@ fn capture_composer_model(state: &RuneShellState) -> Value {
                 } else {
                     provider
                 };
-                json!({
-                    "id": option.id,
-                    "provider": provider,
-                    "active": option.id == active_model,
-                })
+                ComposerModelOption {
+                    id: option.id.clone(),
+                    provider: provider.to_owned(),
+                    active: option.id == active_model,
+                }
             })
             .collect();
         let model_label = catalog
@@ -425,29 +447,34 @@ fn capture_composer_model(state: &RuneShellState) -> Value {
         (models, model_label)
     });
 
-    let efforts: Vec<Value> = offered_efforts(state, &model_label)
-        .into_iter()
-        .map(|effort| {
-            let label = effort.label();
-            json!({
-                "id": label,
-                "label": label,
-                "active": state.selected_effort == effort,
+    let efforts: Vec<ComposerEffortOption> =
+        offered_efforts(state, &model_label)
+            .into_iter()
+            .map(|effort| {
+                let label = effort.label();
+                ComposerEffortOption {
+                    id: label,
+                    label,
+                    active: state.selected_effort == effort,
+                }
             })
-        })
-        .collect();
+            .collect();
     let effort_label = state.selected_effort.label().to_owned();
 
-    let speeds: Vec<Value> = state
+    let speeds: Vec<ComposerSpeedOption> = state
         .composer_speeds()
         .map(|speed| {
             let label = speed.label();
-            json!({
-                "id": label.to_ascii_lowercase(),
-                "label": label,
-                "detail": if speed.is_standard() { "Default speed" } else { "Increased usage" },
-                "active": state.selected_speed == speed,
-            })
+            ComposerSpeedOption {
+                id: label.to_ascii_lowercase(),
+                label,
+                detail: if speed.is_standard() {
+                    "Default speed"
+                } else {
+                    "Increased usage"
+                },
+                active: state.selected_speed == speed,
+            }
         })
         .collect();
     let show_speed = speeds.len() > 1;
@@ -472,27 +499,30 @@ fn capture_composer_model(state: &RuneShellState) -> Value {
         speeds.len(),
     ));
 
-    json!({
-        "revision": revision,
-        "model_label": model_label,
-        "effort_label": effort_label,
-        "speed_label": speed_label,
-        "show_speed": show_speed,
-        "open": open,
-        "models": models,
-        "efforts": efforts,
-        "speeds": speeds,
-    })
+    ComposerModelState {
+        revision,
+        model_label,
+        effort_label,
+        speed_label,
+        show_speed,
+        open,
+        models,
+        efforts,
+        speeds,
+    }
 }
 
-fn capture_composer_slash(state: &RuneShellState, compact: bool) -> Value {
+fn capture_composer_slash(
+    state: &RuneShellState,
+    compact: bool,
+) -> ComposerSlashState {
     state.with_workspace(|workspace| {
         let project = workspace
             .active_project_id()
             .map(|id| id.as_str().to_owned());
         let draft_key = state.composer_draft_key.clone();
 
-        let mut all_items: Vec<(String, Value, bool)> = Vec::new();
+        let mut all_items: Vec<(String, ComposerSlashItem, bool)> = Vec::new();
         let mut seen: BTreeMap<String, bool> = BTreeMap::new();
 
         for cmd in SLASH_COMMANDS {
@@ -503,12 +533,16 @@ fn capture_composer_slash(state: &RuneShellState, compact: bool) -> Value {
             seen.insert(name.clone(), false);
             all_items.push((
                 name.clone(),
-                json!({
-                    "name": name,
-                    "hint": cmd.hint,
-                    "summary": cmd.summary,
-                    "owner": { "package": BUILTIN_PACKAGE },
-                }),
+                ComposerSlashItem {
+                    name,
+                    hint: cmd.hint.to_owned(),
+                    summary: cmd.summary.to_owned(),
+                    owner: ComposerSlashOwner {
+                        package: BUILTIN_PACKAGE.to_owned(),
+                        plugin: None,
+                    },
+                    popover_mount: None,
+                },
                 false,
             ));
         }
@@ -537,13 +571,16 @@ fn capture_composer_slash(state: &RuneShellState, compact: bool) -> Value {
             seen.insert(name.clone(), info.popover);
             all_items.push((
                 name.clone(),
-                json!({
-                    "name": name,
-                    "hint": hint,
-                    "summary": summary,
-                    "owner": { "package": plugin_name, "plugin": plugin_name },
-                    "popover_mount": popover_mount,
-                }),
+                ComposerSlashItem {
+                    name,
+                    hint,
+                    summary,
+                    owner: ComposerSlashOwner {
+                        package: plugin_name.to_owned(),
+                        plugin: Some(plugin_name.to_owned()),
+                    },
+                    popover_mount,
+                },
                 true,
             ));
         }
@@ -577,7 +614,7 @@ fn capture_composer_slash(state: &RuneShellState, compact: bool) -> Value {
                 (false, Vec::new(), mount)
             } else {
                 let query = trimmed.to_ascii_lowercase();
-                let filtered: Vec<(Value, bool)> = all_items
+                let filtered: Vec<(ComposerSlashItem, bool)> = all_items
                     .into_iter()
                     .filter(|(name, _, _)| {
                         name.to_ascii_lowercase().starts_with(&query)
@@ -589,7 +626,7 @@ fn capture_composer_slash(state: &RuneShellState, compact: bool) -> Value {
                 if has_builtin_match && !builtin_active {
                     (false, Vec::new(), None)
                 } else {
-                    let vals: Vec<Value> =
+                    let vals: Vec<ComposerSlashItem> =
                         filtered.into_iter().map(|(v, _)| v).collect();
                     (!vals.is_empty(), vals, None)
                 }
@@ -611,12 +648,12 @@ fn capture_composer_slash(state: &RuneShellState, compact: bool) -> Value {
             items.len(),
             &provider_popover_mount,
         ));
-        json!({
-            "revision": revision,
-            "open": open,
-            "active_index": active_index,
-            "items": items,
-            "provider_popover_mount": provider_popover_mount,
-        })
+        ComposerSlashState {
+            revision,
+            open,
+            active_index,
+            items,
+            provider_popover_mount,
+        }
     })
 }
