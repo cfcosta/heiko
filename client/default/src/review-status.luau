@@ -1,12 +1,12 @@
 --!strict
 
-local heiko = require("heiko")
-local review_draft = require("review-draft")
-local review_merge = require("review-merge")
-local review_open = require("review-open")
-local vcs_landed = require("vcs-landed")
+local heiko = require("@heiko")
+local review_draft = require("./review-draft")
+local review_merge = require("./review-merge")
+local review_open = require("./review-open")
+local vcs_landed = require("./vcs-landed")
 local ui = heiko.ui
-local kit = require("ui-kit")
+local kit = require("./ui-kit")
 local chunk_rows = kit.chunk_rows
 
 local function stage_tone(stage_key: string): "neutral" | "good" | "warn" | "bad" | "info"

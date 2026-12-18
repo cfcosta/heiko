@@ -1,8 +1,8 @@
 --!strict
 
-local heiko = require("heiko")
+local heiko = require("@heiko")
 local ui = heiko.ui
-local kit = require("ui-kit")
+local kit = require("./ui-kit")
 local chunk_rows = kit.chunk_rows
 
 local function landing_selection_key(repo_id: string, landing_id: string): string

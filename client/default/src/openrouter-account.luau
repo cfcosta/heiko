@@ -1,8 +1,8 @@
 --!strict
 
-local heiko = require("heiko")
-local card = require("account-card")
-local kit = require("ui-kit")
+local heiko = require("@heiko")
+local card = require("./account-card")
+local kit = require("./ui-kit")
 local ui = heiko.ui
 
 local function account_row(account: heiko.OpenRouterAccountRow): heiko.Piece

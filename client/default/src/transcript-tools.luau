@@ -1,13 +1,13 @@
 --!strict
 
-local heiko = require("heiko")
-local kit = require("ui-kit")
+local heiko = require("@heiko")
+local kit = require("./ui-kit")
 local ui = heiko.ui
-local mcp_contributions = require("mcp-contributions")
-local tool_output = require("tool-output")
-local tool_artifacts = require("tool-artifacts")
-local vcs_cards = require("vcs-cards")
-local codemode_card = require("codemode-card")
+local mcp_contributions = require("./mcp-contributions")
+local tool_output = require("./tool-output")
+local tool_artifacts = require("./tool-artifacts")
+local vcs_cards = require("./vcs-cards")
+local codemode_card = require("./codemode-card")
 
 local function render_fallback(fallback: any): heiko.Piece
 	local sections: { heiko.Piece } = {}

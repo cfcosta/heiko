@@ -18,12 +18,12 @@
 --   automatic VCS commit and file-edit staleness marks (`turn_end`,
 --   `after_tool_result`).
 
-local heiko = require("heiko")
-local memory = require("memory")
-local render = require("render")
-local tree = require("tree")
-local ui_notes = require("ui_notes")
-local ui_settings = require("ui_settings")
+local heiko = require("@heiko")
+local memory = require("./memory")
+local render = require("./render")
+local tree = require("./tree")
+local ui_notes = require("./ui_notes")
+local ui_settings = require("./ui_settings")
 local ui: any = heiko.ui
 
 type MemoryEnv = {

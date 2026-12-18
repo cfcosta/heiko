@@ -2,7 +2,7 @@
 -- Desktop notices (ADR 0045, 0050): it fills `heiko.notify`, showing each
 -- of heiko's notices with a notice command, whose click opens the
 -- notice's chat; its setting switches them off.
-local heiko = require("heiko")
+local heiko = require("@heiko")
 
 type Notice = {
 	title: string,

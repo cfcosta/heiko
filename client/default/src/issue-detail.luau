@@ -1,9 +1,9 @@
 --!strict
 
-local heiko = require("heiko")
-local issue_triage = require("issue-triage")
+local heiko = require("@heiko")
+local issue_triage = require("./issue-triage")
 local ui = heiko.ui
-local kit = require("ui-kit")
+local kit = require("./ui-kit")
 local chunk_rows = kit.chunk_rows
 
 local function render_dep(relation: string, dep: any, project: string, compact: boolean): heiko.Piece

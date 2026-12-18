@@ -1,7 +1,7 @@
 --!strict
 
-local heiko = require("heiko")
-local kit = require("ui-kit")
+local heiko = require("@heiko")
+local kit = require("./ui-kit")
 local ui = heiko.ui
 
 local SECRET_ENTRY_SLOT = "native/agent-keys-entry"

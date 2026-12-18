@@ -1,7 +1,7 @@
 --!strict
 
-local heiko = require("heiko")
-local kit = require("ui-kit")
+local heiko = require("@heiko")
+local kit = require("./ui-kit")
 local ui = heiko.ui
 
 local function nested_verb_tone(status: heiko.CodemodeNestedStatus): "neutral" | "good" | "warn" | "bad" | "info"

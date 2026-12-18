@@ -1,4 +1,4 @@
-local heiko = require("heiko")
+local heiko = require("@heiko")
 local ui = heiko.ui
 
 local graph = {}

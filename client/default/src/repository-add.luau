@@ -1,6 +1,6 @@
-local heiko = require("heiko")
+local heiko = require("@heiko")
 local ui = heiko.ui
-local kit = require("ui-kit")
+local kit = require("./ui-kit")
 
 local messages = {
 	choosing = "Choosing a folder…",

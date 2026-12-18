@@ -1,8 +1,8 @@
 --!strict
 -- Type declarations for the heiko client Luau SDK (`require("heiko")`).
 
-export type Action = { read __heiko_action: "native" } | { [string]: any }
-export type Piece = { read piece: string, [string]: any }
+export type Action = { __heiko_action: "native" } | { [string]: any }
+export type Piece = { piece: string, [string]: any }
 export type Child = Piece | string
 
 export type Tone = "neutral" | "good" | "warn" | "bad" | "info"
@@ -57,6 +57,11 @@ export type GraphSpec = {
 	edges: { { string } }?,
 }
 
+export type VirtualRow = {
+	id: string,
+	content: Piece,
+}
+
 export type VirtualListPage = {
 	revision: string,
 	rows: { any },
@@ -71,6 +76,8 @@ export type VirtualListSpec = {
 	read_rows: (start: number, length: number) -> VirtualListPage,
 }
 
+export type VirtualSource = VirtualListSpec
+
 export type VirtualViewport = {
 	start: number,
 	end_exclusive: number,
@@ -78,9 +85,53 @@ export type VirtualViewport = {
 	anchor: string?,
 }
 
+export type RootChildren = { [string]: Piece }
+
+export type Navigation = {
+	route: { route: string, [string]: any },
+	project: string?,
+	go: (target: { route: string, [string]: any }) -> Action,
+	back: (() -> Action)?,
+	[string]: any,
+}
+
+export type PluginChats = {
+	entry: string?,
+	scopes: { { id: string, label: string, selected: boolean } },
+	chats: { { id: string, title: string, run_id: string, [string]: any } },
+	can_write_plugin: boolean?,
+	workspace_available: boolean?,
+	notice: string?,
+	[string]: any,
+}
+
+export type DirenvRepoSetting = {
+	project_id: string,
+	repo_id: string,
+	label: string,
+	enabled: boolean,
+	content_digest: string?,
+}
+
+export type DirenvSettings = {
+	direnv_available: boolean,
+	rows: { DirenvRepoSetting },
+	has_review_slot: boolean?,
+}
+
+export type Window = {
+	viewport: { width: number, height: number, compact: boolean? },
+	navigation: Navigation,
+	virtual_lists: { [string]: VirtualViewport },
+	state: { [string]: any }?,
+	settings: { [string]: any }?,
+	plugin_chats: PluginChats?,
+	[string]: any,
+}
+
 export type StatusLine = {
-	read text: string,
-	read detail: string?,
+	text: string,
+	detail: string?,
 }
 
 export type MachineState = { [string]: any }
@@ -98,166 +149,166 @@ export type MachineSpec = {
 }
 
 export type Machine = {
-	read initial: MachineState,
-	read shape: (self: Machine, state: any) -> (boolean, string?),
-	read is: (self: Machine, state: any, tag: string) -> boolean,
-	read tags: (self: Machine) -> { string },
-	read events: (self: Machine) -> { string },
-	read handles: (self: Machine, state: any, event: string) -> boolean,
-	read step: (self: Machine, state: MachineState?, event: MachineEvent) -> (MachineState, { MachineEffect }),
+	initial: MachineState,
+	shape: (self: Machine, state: any) -> (boolean, string?),
+	is: (self: Machine, state: any, tag: string) -> boolean,
+	tags: (self: Machine) -> { string },
+	events: (self: Machine) -> { string },
+	handles: (self: Machine, state: any, event: string) -> boolean,
+	step: (self: Machine, state: MachineState?, event: MachineEvent) -> (MachineState, { MachineEffect }),
 }
 
 export type SettingsStore = {
-	read global: { read [string]: { read [string]: any } }?,
-	read projects: { read [string]: { read [string]: { read [string]: any } } }?,
+	global: { [string]: { [string]: any } }?,
+	projects: { [string]: { [string]: { [string]: any } } }?,
 }
 
 export type SettingsPatchAction = {
-	read kind: "settings_patch",
-	read namespace: string,
-	read patch: { [string]: any },
-	read unset: { string }?,
-	read project: string?,
+	kind: "settings_patch",
+	namespace: string,
+	patch: { [string]: any },
+	unset: { string }?,
+	project: string?,
 }
 
 export type HeikoSettings = {
-	read namespace: (window: any, namespace: string, project: string?) -> { [string]: any },
-	read get: (window: any, namespace: string, key: string?, default_value: any?, project: string?) -> any,
-	read set: (namespace: string, patch: { [string]: any }, project: string?) -> SettingsPatchAction,
-	read reset: (namespace: string, keys: string | { string }, project: string?) -> SettingsPatchAction,
+	namespace: (window: any, namespace: string, project: string?) -> { [string]: any },
+	get: (window: any, namespace: string, key: string?, default_value: any?, project: string?) -> any,
+	set: (namespace: string, patch: { [string]: any }, project: string?) -> SettingsPatchAction,
+	reset: (namespace: string, keys: string | { string }, project: string?) -> SettingsPatchAction,
 }
 
 export type PickerOption = {
-	read kind: "auto" | "app_default" | "off" | "model",
-	read model: string?,
-	read label: string,
-	read detail: string?,
-	read selected: boolean,
+	kind: "auto" | "app_default" | "off" | "model",
+	model: string?,
+	label: string,
+	detail: string?,
+	selected: boolean,
 }
 
 export type AppModelSelector = {
-	read current_label: string,
-	read open: boolean,
-	read options: { read [number]: PickerOption },
+	current_label: string,
+	open: boolean,
+	options: { [number]: PickerOption },
 }
 
 export type PluginModelSelector = {
-	read plugin: string,
-	read title: string,
-	read current_label: string,
-	read open: boolean,
-	read options: { read [number]: PickerOption },
+	plugin: string,
+	title: string,
+	current_label: string,
+	open: boolean,
+	options: { [number]: PickerOption },
 }
 
 export type ModelsPageRow = {
-	read id: string,
-	read model: string,
-	read label: string,
-	read provider: string,
-	read context: string,
-	read active: boolean,
+	id: string,
+	model: string,
+	label: string,
+	provider: string,
+	context: string,
+	active: boolean,
 }
 
 export type ModelsPage = {
-	read revision: string,
-	read count: number,
-	read start: number,
-	read anchor_index: number?,
-	read rows: { read [number]: ModelsPageRow },
-	read has_accounts: boolean,
-	read app_model: AppModelSelector,
-	read plugin_models: { read [number]: PluginModelSelector },
-	read error: string?,
+	revision: string,
+	count: number,
+	start: number,
+	anchor_index: number?,
+	rows: { [number]: ModelsPageRow },
+	has_accounts: boolean,
+	app_model: AppModelSelector,
+	plugin_models: { [number]: PluginModelSelector },
+	error: string?,
 }
 
 export type PluginStandingKind = "active" | "failing" | "disabled" | "broken"
 
 export type PluginPackageSummary = {
-	read id: string,
-	read revision: string,
-	read name: string,
-	read description: string,
-	read version: string?,
-	read standing: PluginStandingKind,
-	read standing_label: string,
-	read keeps_earlier: boolean,
-	read overrides_built_in: boolean,
-	read built_in: boolean,
-	read passed_tests: number,
-	read failed_tests: number,
-	read total_tests: number,
+	id: string,
+	revision: string,
+	name: string,
+	description: string,
+	version: string?,
+	standing: PluginStandingKind,
+	standing_label: string,
+	keeps_earlier: boolean,
+	overrides_built_in: boolean,
+	built_in: boolean,
+	passed_tests: number,
+	failed_tests: number,
+	total_tests: number,
 }
 
 export type PluginTestRow = {
-	read id: string,
-	read file: string,
-	read name: string,
-	read passed: boolean,
-	read error: string?,
-	read expanded: boolean,
+	id: string,
+	file: string,
+	name: string,
+	passed: boolean,
+	error: string?,
+	expanded: boolean,
 }
 
 export type PluginDetailView = {
-	read package: PluginPackageSummary?,
-	read broken_error: string?,
-	read steps_in: { read [number]: string },
-	read reaches: { read [number]: string },
-	read tests: { read [number]: PluginTestRow },
-	read has_settings_slot: boolean,
-	read model_selector: PluginModelSelector?,
-	read missing_entry: string?,
+	package: PluginPackageSummary?,
+	broken_error: string?,
+	steps_in: { [number]: string },
+	reaches: { [number]: string },
+	tests: { [number]: PluginTestRow },
+	has_settings_slot: boolean,
+	model_selector: PluginModelSelector?,
+	missing_entry: string?,
 }
 
 export type HeikoUi = {
-	read contributions: (entries: { any }) -> { any },
-	read run_status: (spec: { id: string, render: (props: any) -> StatusLine? }) -> { [string]: any },
-	read status_line: (text: string, detail: string?) -> StatusLine,
-	read replace: {
-		read composer: (spec: { id: string, wraps: string?, render: (props: any, base: any) -> any }) -> { [string]: any },
+	contributions: (entries: { any }) -> { any },
+	run_status: (spec: { id: string, render: (props: any) -> StatusLine? }) -> { [string]: any },
+	status_line: (text: string, detail: string?) -> StatusLine,
+	replace: {
+		composer: (spec: { id: string, wraps: string?, render: (props: any, base: any) -> any }) -> { [string]: any },
 	},
-	read row_editor: (spec: {
+	row_editor: (spec: {
 		id: string,
 		label: string?,
 		component: any,
 		input_fields: { [string]: string },
 		edit: any,
 	}) -> { [string]: any },
-	read project_page: (spec: {
+	project_page: (spec: {
 		id: string,
 		title: string,
 		body: any,
 		editors: { any }?,
 	}) -> { [string]: any },
-	read root: (spec: { id: string, render: (window: any, children: any, nav: any) -> Piece, shortcuts: any? }) -> { [string]: any },
-	read text: (text: any) -> Piece,
-	read badge: (text: any, hot: boolean?) -> Piece,
-	read stack: (children: { Child }?) -> Piece,
-	read row: (children: { Child }?) -> Piece,
-	read dependency_layout: (
+	root: (spec: { id: string, render: (window: any, children: any, nav: any) -> Piece, shortcuts: any? }) -> { [string]: any },
+	text: (text: any) -> Piece,
+	badge: (text: any, hot: boolean?) -> Piece,
+	stack: (children: { Child }?) -> Piece,
+	row: (children: { Child }?) -> Piece,
+	dependency_layout: (
 		members: { string },
 		predecessors: (id: string) -> { string },
 		complete: (id: string) -> boolean
 	) -> GraphLayout,
-	read window: (body: Piece, overlays: { any }, search: any?) -> Piece,
-	read with_header: (header: Child, content: Child) -> Piece,
-	read with_footer: (content: Child, footer: Child) -> Piece,
-	read split: (rail: Child, content: Child, width: number?, side: ("left" | "right")?) -> Piece,
-	read overlay: (spec: { [string]: any }) -> { [string]: any },
-	read style: (content: Piece, style: Style) -> Piece,
-	read prose: (markdown: any, key: string?) -> Piece,
-	read code: (text: any, lang: string?, key: string?) -> Piece,
-	read rule: (key: string?) -> Piece,
-	read input: (key: string, label: string, field: string, opts: InputOptions?) -> Piece,
-	read graph: (spec: GraphSpec) -> Piece,
-	read virtual_list: (spec: VirtualListSpec, viewport: VirtualViewport?) -> Piece,
-	read button: (label: any, binding: Action, key: string?) -> Piece,
+	window: (body: Piece, overlays: { any }, search: any?) -> Piece,
+	with_header: (header: Child, content: Child) -> Piece,
+	with_footer: (content: Child, footer: Child) -> Piece,
+	split: (rail: Child, content: Child, width: number?, side: ("left" | "right")?) -> Piece,
+	overlay: (spec: { [string]: any }) -> { [string]: any },
+	style: (content: Piece, style: Style) -> Piece,
+	prose: (markdown: any, key: string?) -> Piece,
+	code: (text: any, lang: string?, key: string?) -> Piece,
+	rule: (key: string?) -> Piece,
+	input: (key: string, label: string, field: string, opts: InputOptions?) -> Piece,
+	graph: (spec: GraphSpec) -> Piece,
+	virtual_list: (spec: VirtualListSpec, viewport: VirtualViewport?) -> Piece,
+	button: (label: any, binding: Action, key: string?) -> Piece,
 }
 
 export type ClientSdk = {
-	read api: number,
-	read ui: HeikoUi,
-	read settings: HeikoSettings,
-	read machine: (spec: MachineSpec) -> Machine,
+	api: number,
+	ui: HeikoUi,
+	settings: HeikoSettings,
+	machine: (spec: MachineSpec) -> Machine,
 }
 
 return ({} :: any) :: ClientSdk

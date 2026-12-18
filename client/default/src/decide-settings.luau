@@ -1,7 +1,7 @@
 --!strict
 
-local heiko = require("heiko")
-local kit = require("ui-kit")
+local heiko = require("@heiko")
+local kit = require("./ui-kit")
 local ui = heiko.ui
 
 local function status_badge(status: heiko.DecideKeyStatus): heiko.Piece

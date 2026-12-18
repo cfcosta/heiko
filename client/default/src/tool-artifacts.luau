@@ -1,8 +1,8 @@
 --!strict
 
-local heiko = require("heiko")
+local heiko = require("@heiko")
 local ui = heiko.ui
-local kit = require("ui-kit")
+local kit = require("./ui-kit")
 
 local function format_diff_stat(edit: heiko.ToolEditCard): string
 	if edit.created then

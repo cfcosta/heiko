@@ -93,7 +93,7 @@ pub fn requires(source: &str) -> BTreeSet<String> {
     let mut stack = vec![tree.root_node()];
     while let Some(node) = stack.pop() {
         if let Some(name) = extract_require_arg(node, source) {
-            names.insert(name.to_owned());
+            names.insert(crate::vm::normalize_module_name(name).to_owned());
         }
         let mut cursor = node.walk();
         for child in node.named_children(&mut cursor) {
@@ -172,6 +172,7 @@ fn imports_with_parser(
                 ));
             };
             let name = unquote_string_literal(text(*argument))
+                .map(crate::vm::normalize_module_name)
                 .filter(|name| {
                     !name.is_empty()
                         && name.bytes().all(|ch| {

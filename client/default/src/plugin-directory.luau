@@ -1,7 +1,7 @@
 --!strict
 
-local heiko = require("heiko")
-local kit = require("ui-kit")
+local heiko = require("@heiko")
+local kit = require("./ui-kit")
 local ui = heiko.ui
 local KEY = "plugin-directory"
 
@@ -271,7 +271,7 @@ local function render(
 		local right_pane: heiko.Piece
 		local state: any = if window ~= nil then (window :: any).state else nil
 		if window ~= nil and state ~= nil and state.plugin_details ~= nil and children ~= nil then
-			right_pane = require("plugin-details").render(state.plugin_details, window, nav, children)
+			right_pane = require("./plugin-details").render(state.plugin_details, window, nav, children)
 		else
 			right_pane = right_pane_summary(dir)
 		end

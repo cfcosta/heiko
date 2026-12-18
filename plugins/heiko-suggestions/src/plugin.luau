@@ -4,8 +4,8 @@
 -- asks the plan's smallest model what the person may ask next. The
 -- newest is what the empty composer of a new run there says; Tab writes
 -- it. Nothing waits on the model: the run ends as it would have.
-local heiko = require("heiko")
-local suggest = require("suggest")
+local heiko = require("@heiko")
+local suggest = require("./suggest")
 local cmd: any = heiko.cmd
 local ui: any = heiko.ui
 

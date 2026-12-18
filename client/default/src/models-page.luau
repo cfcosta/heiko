@@ -1,9 +1,9 @@
 --!strict
 
-local heiko = require("heiko")
+local heiko = require("@heiko")
 local ui = heiko.ui
-local kit = require("ui-kit")
-local registry = require("ui-registry")
+local kit = require("./ui-kit")
+local registry = require("./ui-registry")
 local KEY = "models-page"
 
 export type PickerOption = {

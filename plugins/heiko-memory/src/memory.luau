@@ -7,10 +7,10 @@
 --   `"log:<10-digit id>"`       -> `{ id, date, at, text, detail?, files?, stale?, supersedes?, superseded_by?, source, search }`
 --   `"tree:<10-digit size>:<k>"`-> `{ lo, hi, text, at, model? }`
 --   `"about:<repo path>"`       -> `{ id1, id2, ... }`
-local heiko = require("heiko")
-local render = require("render")
-local safety = require("safety")
-local tree = require("tree")
+local heiko = require("@heiko")
+local render = require("./render")
+local safety = require("./safety")
+local tree = require("./tree")
 
 export type Meta = {
 	count: number,

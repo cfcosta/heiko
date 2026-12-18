@@ -1,9 +1,9 @@
 --!strict
 
-local heiko = require("heiko")
-local state = require("new-agent-state")
+local heiko = require("@heiko")
+local state = require("./new-agent-state")
 local ui = heiko.ui
-local kit = require("ui-kit")
+local kit = require("./ui-kit")
 type Controls = {
 	cancel: () -> heiko.Action,
 	start: () -> heiko.Action,

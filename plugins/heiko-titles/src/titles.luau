@@ -1,6 +1,6 @@
 --!strict
 -- What a title is asked with, and what is kept of the answer.
-local heiko = require("heiko")
+local heiko = require("@heiko")
 
 type StripEnds = "both" | "start" | "end"
 

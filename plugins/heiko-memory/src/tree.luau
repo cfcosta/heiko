@@ -8,7 +8,7 @@
 -- directly from raw memories so the first four levels suffer no multi-hop
 -- summary drift; larger blocks merge their two half-summaries `[lo, mid)`
 -- and `[mid, hi)`.
-local heiko = require("heiko")
+local heiko = require("@heiko")
 
 export type Block = { number }
 export type Levels = { [string]: number }

@@ -1,9 +1,9 @@
 --!strict
 
-local heiko = require("heiko")
-local sidebar = require("sidebar")
+local heiko = require("@heiko")
+local sidebar = require("./sidebar")
 local ui = heiko.ui
-local kit = require("ui-kit")
+local kit = require("./ui-kit")
 
 local function render(window: heiko.Window, _nav: heiko.Navigation): heiko.Piece
 	local state = (window :: any).state

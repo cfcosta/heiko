@@ -2,8 +2,8 @@
 -- Run titles (ADR 0045, 0050): it fills `heiko.title` with one short
 -- request to the plan's newest Luna at low effort, as Codex names its
 -- threads, the answer held to one short `title`.
-local heiko = require("heiko")
-local titles = require("titles")
+local heiko = require("@heiko")
+local titles = require("./titles")
 
 type TitleRun = {
 	task: string,

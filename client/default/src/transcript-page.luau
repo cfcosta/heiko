@@ -1,14 +1,14 @@
 --!strict
 
-local heiko = require("heiko")
+local heiko = require("@heiko")
 local ui = heiko.ui
-local kit = require("ui-kit")
-local transcript_text = require("transcript-text")
-local transcript_tools = require("transcript-tools")
-local run_fork = require("run-fork")
-local direnv_contributions = require("direnv-contributions")
-local agent_panel = require("agent-panel")
-local vcs_landed = require("vcs-landed")
+local kit = require("./ui-kit")
+local transcript_text = require("./transcript-text")
+local transcript_tools = require("./transcript-tools")
+local run_fork = require("./run-fork")
+local direnv_contributions = require("./direnv-contributions")
+local agent_panel = require("./agent-panel")
+local vcs_landed = require("./vcs-landed")
 
 local LIST_KEY = "run-transcript"
 local ROW_HEIGHT = 56

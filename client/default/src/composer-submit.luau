@@ -1,9 +1,9 @@
 --!strict
 -- Revision-pinned Send and Save controls for one composer (issue #339).
 
-local heiko = require("heiko")
+local heiko = require("@heiko")
 local ui = heiko.ui
-local kit = require("ui-kit")
+local kit = require("./ui-kit")
 
 export type ComposerSubmitMode = "new_run" | "run" | "preview"
 

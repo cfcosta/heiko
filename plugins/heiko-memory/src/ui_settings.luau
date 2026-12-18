@@ -2,8 +2,8 @@
 -- heiko-memory's settings pane: whether it extracts durable findings after
 -- each run and the reading budget (`wake_lines`) injected on Turn 1.
 -- Model selection is managed centrally by the host's per-plugin Model selector.
-local heiko = require("heiko")
-local tree = require("tree")
+local heiko = require("@heiko")
+local tree = require("./tree")
 local ui: any = heiko.ui
 
 export type MemorySettings = {

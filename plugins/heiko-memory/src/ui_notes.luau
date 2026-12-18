@@ -6,8 +6,8 @@
 --   with a "Rebuild summary" action (`forget`).
 -- - "All memories": every raw memory in chronological reverse order,
 --   searchable across `#id`, headline, detail, and tracked file paths.
-local heiko = require("heiko")
-local tree = require("tree")
+local heiko = require("@heiko")
+local tree = require("./tree")
 local ui: any = heiko.ui
 
 export type EntrySource = {

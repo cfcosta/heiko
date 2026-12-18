@@ -1,8 +1,8 @@
 --!strict
 
-local heiko = require("heiko")
+local heiko = require("@heiko")
 local ui = heiko.ui
-local kit = require("ui-kit")
+local kit = require("./ui-kit")
 
 local function render_trigger_row(row: heiko.AgentWakeTriggerRow): heiko.Piece
 	local has_error = type(row.error) == "string" and #row.error > 0

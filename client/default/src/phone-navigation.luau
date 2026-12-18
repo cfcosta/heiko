@@ -1,8 +1,8 @@
 --!strict
 
-local heiko = require("heiko")
-local kit = require("ui-kit")
-local sidebar = require("sidebar")
+local heiko = require("@heiko")
+local kit = require("./ui-kit")
+local sidebar = require("./sidebar")
 local ui = heiko.ui
 local DRAWER = "phone-drawer"
 

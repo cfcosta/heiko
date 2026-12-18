@@ -1,11 +1,11 @@
 --!strict
 
-local heiko = require("heiko")
+local heiko = require("@heiko")
 local ui = heiko.ui
-local kit = require("ui-kit")
-local direnv_contributions = require("direnv-contributions")
-local agents_notices = require("agents-notices")
-local mcp_contributions = require("mcp-contributions")
+local kit = require("./ui-kit")
+local direnv_contributions = require("./direnv-contributions")
+local agents_notices = require("./agents-notices")
+local mcp_contributions = require("./mcp-contributions")
 
 local function render_preview(
 	preview: heiko.InboxPreview,

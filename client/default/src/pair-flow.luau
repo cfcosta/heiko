@@ -1,7 +1,7 @@
 --!strict
 
-local heiko = require("heiko")
-local kit = require("ui-kit")
+local heiko = require("@heiko")
+local kit = require("./ui-kit")
 local ui = heiko.ui
 
 local function step_row(label: string, mark: string, detail: string?): heiko.Piece

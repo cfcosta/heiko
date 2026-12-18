@@ -8,7 +8,7 @@ fn run_luau_test(script: &str) {
     let heiko_stub = lua.create_table().expect("create heiko stub");
     let require_fn = lua
         .create_function(move |_, name: String| {
-            if name == "heiko" {
+            if matches!(name.as_str(), "heiko" | "@heiko") {
                 Ok(heiko_stub.clone())
             } else {
                 Err(mlua::Error::RuntimeError(format!(

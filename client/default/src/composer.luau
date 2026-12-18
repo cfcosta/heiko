@@ -1,4 +1,4 @@
-local heiko = require("heiko")
+local heiko = require("@heiko")
 local ui = heiko.ui
 
 local function render(props: heiko.ComposerProps, base: heiko.ComposerBase): heiko.Piece

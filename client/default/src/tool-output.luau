@@ -1,8 +1,8 @@
 --!strict
 
-local heiko = require("heiko")
+local heiko = require("@heiko")
 local ui = heiko.ui
-local kit = require("ui-kit")
+local kit = require("./ui-kit")
 
 local function supports_tool(view: any?, tool: string): boolean
 	if view == nil or type(view.supported_tools) ~= "table" then

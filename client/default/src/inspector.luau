@@ -1,9 +1,9 @@
 --!strict
 
-local heiko = require("heiko")
+local heiko = require("@heiko")
 local ui = heiko.ui
-local registry = require("ui-registry")
-local kit = require("ui-kit")
+local registry = require("./ui-registry")
+local kit = require("./ui-kit")
 
 local DRAWER = "inspector-drawer"
 local CONTEXT_WINDOW_TOKENS = 272000

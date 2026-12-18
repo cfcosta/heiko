@@ -1,9 +1,9 @@
 --!strict
 
-local heiko = require("heiko")
+local heiko = require("@heiko")
 local ui = heiko.ui
-local kit = require("ui-kit")
-local plugin_chats = require("plugin-chats")
+local kit = require("./ui-kit")
+local plugin_chats = require("./plugin-chats")
 
 local SETTINGS_SLOT = "native/plugin-details-settings"
 
@@ -82,7 +82,7 @@ type WindowWithState = {
 	plugin_chats: heiko.PluginChats?,
 }
 
-local function standing_tone(standing: PluginStandingKind): kit.Tone
+local function standing_tone(standing: PluginStandingKind): heiko.Tone
 	if standing == "active" then
 		return "good"
 	elseif standing == "failing" or standing == "broken" then
@@ -91,15 +91,15 @@ local function standing_tone(standing: PluginStandingKind): kit.Tone
 	return "neutral"
 end
 
-local function test_summary(pkg: PluginPackageSummary): (string, kit.Tone)
+local function test_summary(pkg: PluginPackageSummary): (string, heiko.Tone)
 	if pkg.total_tests == 0 then
-		return "No tests · unverified", "warn"
+		return "No tests · unverified", "warn" :: heiko.Tone
 	elseif pkg.failed_tests > 0 then
-		return string.format("%d passed · %d failed · unverified", pkg.passed_tests, pkg.failed_tests), "bad"
+		return string.format("%d passed · %d failed · unverified", pkg.passed_tests, pkg.failed_tests), "bad" :: heiko.Tone
 	elseif pkg.standing == "active" then
-		return string.format("%d passed · verified", pkg.passed_tests), "good"
+		return string.format("%d passed · verified", pkg.passed_tests), "good" :: heiko.Tone
 	end
-	return string.format("%d passed", pkg.passed_tests), "neutral"
+	return string.format("%d passed", pkg.passed_tests), "neutral" :: heiko.Tone
 end
 
 local function detail_tab(window: heiko.Window, has_settings: boolean): "settings" | "how"

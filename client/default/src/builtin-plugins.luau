@@ -1,7 +1,7 @@
 --!strict
 
-local heiko = require("heiko")
-local registry = require("ui-registry")
+local heiko = require("@heiko")
+local registry = require("./ui-registry")
 
 local function sidebar_has_link(sidebar_view: heiko.Sidebar, label: string): boolean
 	for _, entry in sidebar_view.rows do
@@ -73,19 +73,19 @@ end
 
 local function register_routes()
 	state_route("inbox-list", "Inbox", nil, "inbox_list", nil, page(function()
-		return require("inbox-list")
+		return require("./inbox-list")
 	end))
 
 	state_route("repository-rows", "Repositories", nil, "repository_rows", nil, page(function()
-		return require("repository-rows")
+		return require("./repository-rows")
 	end))
 
 	state_route("models-page", "Models and accounts", nil, "models_page", nil, page(function()
-		return require("models-page")
+		return require("./models-page")
 	end))
 
 	state_route("plugin-directory", "Plugins", nil, "plugin_directory", nil, function(view, window, ctx)
-		return require("plugin-directory").render(
+		return require("./plugin-directory").render(
 			view,
 			window.virtual_lists["plugin-directory"],
 			ctx.navigation,
@@ -96,7 +96,7 @@ local function register_routes()
 	end)
 
 	state_route("phone-lists", "Lists", nil, "phone_list", nil, function(_view, window, ctx)
-		return require("phone-lists").render(window, ctx.navigation)
+		return require("./phone-lists").render(window, ctx.navigation)
 	end)
 
 	registry.register_route({
@@ -114,7 +114,7 @@ local function register_routes()
 			local mcp_editor = if state ~= nil then state.mcp_editor else nil
 			local mcp_actions = if state ~= nil then state.mcp_actions else nil
 			if mcp_editor ~= nil and mcp_editor.mode ~= nil then
-				return require("mcp-editor").render(mcp_editor, navigation, children)
+				return require("./mcp-editor").render(mcp_editor, navigation, children)
 			end
 			local route = state.route
 			local management: heiko.Piece? = nil
@@ -138,7 +138,7 @@ local function register_routes()
 					"manage-mcp"
 				)
 			end
-			return require("mcp-summary").render(
+			return require("./mcp-summary").render(
 				mcp,
 				window.virtual_lists.mcp,
 				management,
@@ -161,7 +161,7 @@ local function register_routes()
 			if form == nil then
 				return nil
 			end
-			return require("new-agent-form").render(form, {
+			return require("./new-agent-form").render(form, {
 				cancel = function()
 					return ({ kind = "agent_form", action = { kind = "cancel" } } :: any)
 				end,
@@ -176,15 +176,15 @@ local function register_routes()
 	})
 
 	state_route("issues-board", "Issues", "heiko-issues", "issues_board", nil, page(function()
-		return require("issues-board")
+		return require("./issues-board")
 	end))
 
 	state_route("workspace-rail", "Workspace", nil, "workspace_rail", nil, page(function()
-		return require("workspace-rail")
+		return require("./workspace-rail")
 	end))
 
 	state_route("review-status", "Review", nil, "review_status", nil, page(function()
-		return require("review-status")
+		return require("./review-status")
 	end))
 
 	registry.register_route({
@@ -197,82 +197,82 @@ local function register_routes()
 			if type(graph) ~= "table" then
 				return nil
 			end
-			return require("issues_graph").render(graph, window.viewport.width, ctx.navigation)
+			return require("./issues_graph").render(graph, window.viewport.width, ctx.navigation)
 		end,
 	})
 
 	state_route("issue-detail", "Issue", "heiko-issues", "issue_detail", nil, page(function()
-		return require("issue-detail")
+		return require("./issue-detail")
 	end))
 
 	state_route("compare-forks", "Compare forks", nil, "compare_forks", nil, page(function()
-		return require("compare-forks")
+		return require("./compare-forks")
 	end))
 
 	state_route("phones-management", "Phones", "heiko-phones", "phones_management", nil, page(function()
-		return require("phones-management")
+		return require("./phones-management")
 	end))
 
 	state_route("decide-settings", "TypeSafe", "heiko-decide", "decide_settings", "key_page", function(view, _window, ctx)
-		return require("decide-settings").render(view, ctx.navigation, ctx.children)
+		return require("./decide-settings").render(view, ctx.navigation, ctx.children)
 	end)
 
 	state_route("outputs-read", "Outputs", "heiko-outputs", "outputs_read", nil, function(view, window, ctx, state)
-		local read_view = require("outputs-read").render(view, window, ctx.navigation)
+		local read_view = require("./outputs-read").render(view, window, ctx.navigation)
 		if state.outputs_destination ~= nil then
 			local dest_view =
-				require("outputs-destination").render(state.outputs_destination, window, ctx.navigation, ctx.children)
+				require("./outputs-destination").render(state.outputs_destination, window, ctx.navigation, ctx.children)
 			return heiko.ui.with_footer(read_view, dest_view)
 		end
 		return read_view
 	end)
 
 	state_route("outputs-destination", "Output destinations", "heiko-outputs", "outputs_destination", nil, page(function()
-		return require("outputs-destination")
+		return require("./outputs-destination")
 	end))
 
 	state_route("direnv-settings", "direnv", "heiko-direnv", "direnv_settings", nil, page(function()
-		return require("direnv-settings")
+		return require("./direnv-settings")
 	end))
 
 	state_route("agent-wakes", "Agent wakes", "heiko-agents", "agent_wakes", "full_page", function(view, window, ctx)
-		return require("agent-wakes").render(view, window, ctx.navigation)
+		return require("./agent-wakes").render(view, window, ctx.navigation)
 	end)
 
 	state_route("agent-keys", "Agent keys", "heiko-agents", "agent_keys", "full_page", page(function()
-		return require("agent-keys")
+		return require("./agent-keys")
 	end))
 
 	state_route("agents-overview", "Agents", "heiko-agents", "agents_overview", nil, function(view, window, ctx, state)
 		local notices_piece = if state.agents_notices ~= nil and #state.agents_notices.notices > 0
-			then require("agents-notices").render(state.agents_notices, window, ctx.navigation, ctx.children)
+			then require("./agents-notices").render(state.agents_notices, window, ctx.navigation, ctx.children)
 			else nil
-		return require("agents-overview").render(view, window, ctx.navigation, ctx.children, notices_piece)
+		return require("./agents-overview").render(view, window, ctx.navigation, ctx.children, notices_piece)
 	end)
 
 	state_route("agent-settings", "Agent settings", "heiko-agents", "agent_settings", nil, function(view, window, ctx)
-		return require("agent-settings").render(view, window, ctx.navigation)
+		return require("./agent-settings").render(view, window, ctx.navigation)
 	end)
 
 	state_route("plugin-details", "Plugin details", nil, "plugin_details", nil, page(function()
-		return require("plugin-details")
+		return require("./plugin-details")
 	end))
 end
 
 local draw_chatgpt_account = page(function()
-	return require("chatgpt-account")
+	return require("./chatgpt-account")
 end)
 
 local draw_google_account = page(function()
-	return require("google-account")
+	return require("./google-account")
 end)
 
 local function draw_openrouter_account(view: any, _window: heiko.Window, ctx: any): heiko.Piece?
-	return require("openrouter-account").render(view, ctx.navigation, ctx.children)
+	return require("./openrouter-account").render(view, ctx.navigation, ctx.children)
 end
 
 local function draw_decide_card(view: any, _window: heiko.Window, ctx: any): heiko.Piece?
-	return require("decide-settings").render_card(view, ctx.navigation, ctx.children)
+	return require("./decide-settings").render_card(view, ctx.navigation, ctx.children)
 end
 
 local function register_model_account_slots()
@@ -303,16 +303,16 @@ local function register_inspector_slots()
 			local nav: heiko.Navigation = ctx.navigation
 			local children: heiko.RootChildren = ctx.children
 			local notices_piece = if state.agents_notices ~= nil and #state.agents_notices.notices > 0
-				then require("agents-notices").render(state.agents_notices, window, nav, children)
+				then require("./agents-notices").render(state.agents_notices, window, nav, children)
 				else nil
 			local wakes_piece = if state.agent_wakes ~= nil and state.agent_wakes.placement == "inspector_preview"
-				then require("agent-wakes").render(state.agent_wakes, window, nav)
+				then require("./agent-wakes").render(state.agent_wakes, window, nav)
 				else nil
 			local keys_view: any = (state and state.agent_keys) or window.agent_keys
 			local keys_piece = if keys_view ~= nil and keys_view.placement == "inspector_preview"
-				then require("agent-keys").render(keys_view, window, nav, children)
+				then require("./agent-keys").render(keys_view, window, nav, children)
 				else nil
-			return require("agent-panel").render_inspector(state.agent_panel, window, nav, children, {
+			return require("./agent-panel").render_inspector(state.agent_panel, window, nav, children, {
 				notices = notices_piece,
 				wakes = wakes_piece,
 				keys = keys_piece,
@@ -328,7 +328,7 @@ local function register_inspector_slots()
 			local state: any = (window :: any).state
 			local artifacts_view: any = (state and state.tool_artifacts) or window.tool_artifacts
 			if artifacts_view ~= nil and (#artifacts_view.artifacts > 0 or artifacts_view.grant_error ~= nil) then
-				return require("tool-artifacts").render_inspector(artifacts_view, ctx.navigation, ctx.children)
+				return require("./tool-artifacts").render_inspector(artifacts_view, ctx.navigation, ctx.children)
 			end
 			return nil
 		end,
@@ -348,7 +348,7 @@ local function register_sidebar_slots()
 			if ctx.sidebar ~= nil and sidebar_has_link(ctx.sidebar, state.mcp_contributions.sidebar.label) then
 				return nil
 			end
-			return require("mcp-contributions").render_sidebar(state.mcp_contributions, ctx.navigation)
+			return require("./mcp-contributions").render_sidebar(state.mcp_contributions, ctx.navigation)
 		end,
 	})
 end

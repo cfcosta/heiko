@@ -8,7 +8,7 @@
 -- Messages are `rewrite_context`'s: `role`, `text`, `tokens` (the loop's
 -- estimate), an answer's `thinking` and `calls`, each call's `name`,
 -- `args` and `json`. Places are from 1.
-local heiko = require("heiko")
+local heiko = require("@heiko")
 
 export type ToolCall = {
 	id: string?,

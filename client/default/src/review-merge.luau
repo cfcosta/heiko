@@ -1,7 +1,7 @@
 --!strict
 
-local heiko = require("heiko")
-local kit = require("ui-kit")
+local heiko = require("@heiko")
+local kit = require("./ui-kit")
 
 local function render(view_arg: any, window: any, _nav: heiko.Navigation): heiko.Piece?
 	local view = if window and window.state and window.state.review_merge ~= nil

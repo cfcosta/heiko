@@ -3,7 +3,7 @@
 -- 0063): a run's conversation cut to what the model needs, the request
 -- with its rules, and the project's list, which an answer replaces
 -- the pending part of.
-local heiko = require("heiko")
+local heiko = require("@heiko")
 local text = heiko.text
 
 export type TranscriptCall = {

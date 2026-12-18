@@ -762,6 +762,26 @@ impl Drop for LoadingGuard<'_> {
     }
 }
 
+/// Normalizes standard Luau require paths (`@heiko` and `./sibling`) to
+/// Heiko's flat virtual module keys (`heiko` and `sibling`) so standard
+/// `.luaurc` + `luau-lsp` resolution works out of the box in any editor,
+/// while preserving rejection of path traversal (`../`) and nested paths.
+pub fn normalize_module_name(name: &str) -> &str {
+    if name == "@heiko" {
+        return "heiko";
+    }
+    if let Some(rest) = name.strip_prefix("./")
+        && !rest.is_empty()
+        && !rest.contains('/')
+        && !rest.contains('\\')
+        && rest != "."
+        && rest != ".."
+    {
+        return rest;
+    }
+    name
+}
+
 /// Installs a sandboxed `require(name)` global over `modules`.
 ///
 /// Each module is evaluated at most once and cached in a Lua table; circular
@@ -775,14 +795,15 @@ pub fn install_require(
 ) -> mlua::Result<()> {
     let loaded = lua.create_table()?;
     let loading: Mutex<Vec<String>> = Mutex::default();
-    let require = lua.create_function(move |lua, name: String| {
+    let require = lua.create_function(move |lua, raw_name: String| {
+        let name = normalize_module_name(&raw_name).to_owned();
         if let Some(value) =
             loaded.raw_get::<Option<LuaValue>>(name.as_str())?
         {
             return Ok(value);
         }
         let Some(entry) = modules.get(&name) else {
-            return Err(mlua::Error::runtime(format!("no module {name}")));
+            return Err(mlua::Error::runtime(format!("no module {raw_name}")));
         };
         {
             let mut stack = loading.lock().unwrap_or_else(|e| e.into_inner());
@@ -1047,6 +1068,21 @@ mod tests {
         cancel.cancel();
         assert!(guard.check().is_err()); // tick 0 checks cancel immediately
         assert_eq!(guard.disarm(), Some(TripReason::Cancelled));
+    }
+
+    #[test]
+    fn normalize_module_name_supports_luau_lsp_aliases_and_relative_siblings() {
+        assert_eq!(normalize_module_name("@heiko"), "heiko");
+        assert_eq!(normalize_module_name("./ui-kit"), "ui-kit");
+        assert_eq!(normalize_module_name("heiko"), "heiko");
+        assert_eq!(normalize_module_name("ui-kit"), "ui-kit");
+        // Path traversal and nested paths stay unnormalized so they are rejected.
+        assert_eq!(
+            normalize_module_name("../../private.luau"),
+            "../../private.luau"
+        );
+        assert_eq!(normalize_module_name("./sub/mod"), "./sub/mod");
+        assert_eq!(normalize_module_name("./.."), "./..");
     }
 
     #[test]

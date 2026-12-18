@@ -1,0 +1,6 @@
+{
+  "languageMode": "strict",
+  "aliases": {
+    "heiko": "../crates/plugins/heiko-luau-plugins/src/heiko.luau"
+  }
+}

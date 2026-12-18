@@ -7,8 +7,8 @@
 -- - `FLUSH_PROMPT` / `CONSOLIDATE_PROMPT`: pre-compaction and post-run capture.
 -- - `render_noted`, `render_zoom_halves`, `render_entry`, `render_hits`, and
 --   `serialize`.
-local heiko = require("heiko")
-local tree = require("tree")
+local heiko = require("@heiko")
+local tree = require("./tree")
 
 export type MemoryEntry = {
 	id: number,

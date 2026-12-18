@@ -42,18 +42,18 @@ mod tests {
         assert!(CLIENT_TYPES.starts_with("--!strict\n"));
         for needle in [
             "export type HeikoSettings =",
-            "read namespace:",
-            "read get:",
-            "read set:",
-            "read reset:",
+            "namespace:",
+            "get:",
+            "set:",
+            "reset:",
             "export type PickerOption =",
             "export type AppModelSelector =",
             "export type PluginModelSelector =",
             "export type ModelsPage =",
-            "read app_model: AppModelSelector",
-            "read plugin_models: { read [number]: PluginModelSelector }",
+            "app_model: AppModelSelector",
+            "plugin_models: { [number]: PluginModelSelector }",
             "export type PluginDetailView =",
-            "read model_selector: PluginModelSelector?",
+            "model_selector: PluginModelSelector?",
         ] {
             assert!(
                 CLIENT_TYPES.contains(needle),

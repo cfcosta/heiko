@@ -1,7 +1,7 @@
 --!strict
 
-local heiko = require("heiko")
-local kit = require("ui-kit")
+local heiko = require("@heiko")
+local kit = require("./ui-kit")
 local ui = heiko.ui
 
 local function render_write_button(view: heiko.PluginChats, _nav: heiko.Navigation): heiko.Piece?

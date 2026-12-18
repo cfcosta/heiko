@@ -1,8 +1,8 @@
 --!strict
 
-local heiko = require("heiko")
+local heiko = require("@heiko")
 local ui = heiko.ui
-local kit = require("ui-kit")
+local kit = require("./ui-kit")
 
 local function render_branch_card(card: any, compact: boolean): heiko.Piece
 	local role_label = if card.role == "main" then "Main" else "Fork"

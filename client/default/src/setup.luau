@@ -1,11 +1,11 @@
 --!strict
 
-local heiko = require("heiko")
+local heiko = require("@heiko")
 local ui = heiko.ui
-local repositories = require("setup-repos")
-local ready = require("setup-ready")
-local registry = require("ui-registry")
-local kit = require("ui-kit")
+local repositories = require("./setup-repos")
+local ready = require("./setup-ready")
+local registry = require("./ui-registry")
+local kit = require("./ui-kit")
 
 local function welcome_step(num: string, title: string, desc: string): heiko.Piece
 	return ui.style(

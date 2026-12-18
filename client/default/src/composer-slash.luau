@@ -2,7 +2,7 @@
 -- Composer slash trigger and suggestion popover rendered from the public
 -- ComposerSlashView contract (issue #337).
 
-local heiko = require("heiko")
+local heiko = require("@heiko")
 local ui = heiko.ui
 
 export type SlashOwner = {

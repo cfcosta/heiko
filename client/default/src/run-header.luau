@@ -1,10 +1,10 @@
-local heiko = require("heiko")
+local heiko = require("@heiko")
 local ui = heiko.ui
-local kit = require("ui-kit")
-local run_fork = require("run-fork")
-local direnv_contributions = require("direnv-contributions")
-local agent_panel = require("agent-panel")
-local mcp_contributions = require("mcp-contributions")
+local kit = require("./ui-kit")
+local run_fork = require("./run-fork")
+local direnv_contributions = require("./direnv-contributions")
+local agent_panel = require("./agent-panel")
+local mcp_contributions = require("./mcp-contributions")
 
 local function render(
 	chrome_arg: any,

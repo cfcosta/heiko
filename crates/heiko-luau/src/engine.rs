@@ -3213,10 +3213,9 @@ fn require_args(args: MultiValue) -> Result<(String, Option<String>), String> {
     let Some(LuaValue::String(name)) = args.next() else {
         return Err("require(): the name must be a string".into());
     };
-    let name = name
-        .to_str()
-        .map_err(|_| "require(): invalid UTF-8 name")?
-        .to_string();
+    let raw_name =
+        name.to_str().map_err(|_| "require(): invalid UTF-8 name")?;
+    let name = crate::vm::normalize_module_name(&raw_name).to_owned();
     module::validate_name(&name)
         .map_err(|error| format!("require(): {error}"))?;
     let version = match args.next() {

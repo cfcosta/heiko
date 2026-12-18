@@ -4,8 +4,8 @@
 --- the pieces each card adds in the same way. What a card says, and the
 --- actions it sends, stay in the card.
 
-local heiko = require("heiko")
-local kit = require("ui-kit")
+local heiko = require("@heiko")
+local kit = require("./ui-kit")
 local ui = heiko.ui
 
 export type AccountRowOptions = {

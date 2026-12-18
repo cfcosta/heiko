@@ -1,6 +1,6 @@
 --!strict
 
-local heiko = require("heiko")
+local heiko = require("@heiko")
 
 export type RenderFn = (window: heiko.Window, ctx: any) -> heiko.Piece?
 export type VisibleFn = (window: heiko.Window) -> boolean

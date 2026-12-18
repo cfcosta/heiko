@@ -1,10 +1,10 @@
 --!strict
 
-local heiko = require("heiko")
+local heiko = require("@heiko")
 local ui = heiko.ui
-local kit = require("ui-kit")
-local workspace_discard = require("workspace-discard")
-local workspace_extract = require("workspace-extract")
+local kit = require("./ui-kit")
+local workspace_discard = require("./workspace-discard")
+local workspace_extract = require("./workspace-extract")
 local truncate_label = kit.truncate
 local chunk_rows = kit.chunk_rows
 

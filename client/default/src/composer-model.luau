@@ -1,7 +1,7 @@
 -- Bounded model, effort, and conditional speed pickers for one composer.
-local heiko = require("heiko")
+local heiko = require("@heiko")
 local ui = heiko.ui
-local kit = require("ui-kit")
+local kit = require("./ui-kit")
 
 export type ModelOption = {
 	id: string,

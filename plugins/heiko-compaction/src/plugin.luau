@@ -10,9 +10,9 @@
 -- provider's cache still holds. A failed summary past the threshold
 -- waits 2, 4, 8 and up to 32 turns before it is tried again; on an
 -- overflow it fails the run.
-local heiko = require("heiko")
+local heiko = require("@heiko")
 local ui: any = heiko.ui
-local compaction = require("compaction")
+local compaction = require("./compaction")
 
 type CompactionSettings = {
 	idle: boolean?,

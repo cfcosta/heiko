@@ -1,6 +1,6 @@
 --!strict
 
-local heiko = require("heiko")
+local heiko = require("@heiko")
 local ui = heiko.ui
 
 export type Tone = "neutral" | "good" | "warn" | "bad" | "info"
@@ -680,7 +680,7 @@ export type AsyncActionSpec = {
 	button_label: string,
 	button_action: heiko.Action,
 	button_key: string,
-	button_variant: string?,
+	button_variant: ButtonVariant?,
 }
 
 local function async_action(spec: AsyncActionSpec): heiko.Piece?

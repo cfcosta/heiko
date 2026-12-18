@@ -2,7 +2,7 @@
 -- Shared test fixtures and mock helpers for `plugins/heiko-memory/tests/`.
 -- Pure Luau with no top-level `heiko.test` access so non-test plugin loaders
 -- can also load `src/` cleanly.
-local memory = require("memory")
+local memory = require("./memory")
 
 export type ModelFixture = {
 	id: string,
