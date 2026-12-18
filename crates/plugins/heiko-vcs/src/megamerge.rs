@@ -932,11 +932,8 @@ fn route_source(
         Some(p) => parse_pinned_commits(repo, p)?,
         None => (m.clone(), wc.clone()),
     };
-    let changes = diff::changed_paths(
-        &src_m.tree(),
-        &src_wc.tree(),
-        &EverythingMatcher,
-    )?;
+    let changes =
+        diff::changed_paths(&src_m.tree(), &src_wc.tree(), &EverythingMatcher)?;
     let paths = changes.into_iter().map(|c| c.path).collect();
     Ok((src_m, src_wc, paths))
 }
@@ -2638,5 +2635,230 @@ impl Checkout {
     ) -> Result<(), VcsError> {
         self.run(move |checkout| checkout.forget_megamerge(&project, &dir))
             .await
+    }
+}
+
+/// Directory names skipped at `read_dir` entry time by the workspace
+/// fingerprint scanner so build/VCS churn never wakes the megamerge worker.
+pub const IGNORED_WATCH_DIRS: &[&str] = &[
+    ".jj",
+    ".git",
+    "target",
+    "node_modules",
+    ".direnv",
+    ".venv",
+    "dist",
+    "build",
+    "__pycache__",
+];
+
+/// Computes a deterministic 64-bit FNV-1a tree fingerprint over all non-ignored
+/// entries inside `repo_dir`, plus any tracked files living under ignored-name
+/// directories (`tracked_ignored`), hashing Unix executable bits and exact
+/// symlink target bytes.
+pub fn fingerprint_repo_tree(
+    repo_dir: &Path,
+    tracked_ignored: &[String],
+) -> u64 {
+    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0100_0000_01b3;
+
+    fn hash_bytes(hash: &mut u64, bytes: &[u8]) {
+        for &byte in bytes {
+            *hash ^= u64::from(byte);
+            *hash = hash.wrapping_mul(FNV_PRIME);
+        }
+    }
+
+    fn hash_u64(hash: &mut u64, val: u64) {
+        hash_bytes(hash, &val.to_le_bytes());
+    }
+
+    #[cfg(unix)]
+    fn exec_bits(meta: &std::fs::Metadata) -> u32 {
+        use std::os::unix::fs::PermissionsExt as _;
+        meta.permissions().mode() & 0o111
+    }
+
+    #[cfg(not(unix))]
+    fn exec_bits(_meta: &std::fs::Metadata) -> u32 {
+        0
+    }
+
+    type FingerprintEntry = (String, u8, u32, u64, u128, Vec<u8>);
+
+    fn stat_entry(
+        rel: String,
+        path: &Path,
+        ft: std::fs::FileType,
+        out: &mut Vec<FingerprintEntry>,
+    ) {
+        if ft.is_symlink() {
+            let target_bytes = std::fs::read_link(path)
+                .map(|t| t.as_os_str().as_encoded_bytes().to_vec())
+                .unwrap_or_default();
+            out.push((rel, 2, 0, target_bytes.len() as u64, 0, target_bytes));
+        } else if let Ok(meta) = std::fs::symlink_metadata(path) {
+            let mtime_nanos = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            out.push((
+                rel,
+                0,
+                exec_bits(&meta),
+                meta.len(),
+                mtime_nanos,
+                Vec::new(),
+            ));
+        }
+    }
+
+    fn walk_dir(base: &Path, dir: &Path, out: &mut Vec<FingerprintEntry>) {
+        let Ok(read_dir) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<_> = read_dir.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let file_name = entry.file_name();
+            let name_str = file_name.to_string_lossy();
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_dir() && IGNORED_WATCH_DIRS.contains(&name_str.as_ref()) {
+                continue;
+            }
+            let path = entry.path();
+            let rel = path
+                .strip_prefix(base)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .into_owned();
+            if ft.is_dir() {
+                out.push((rel, 1, 0, 0, 0, Vec::new()));
+                walk_dir(base, &path, out);
+            } else {
+                stat_entry(rel, &path, ft, out);
+            }
+        }
+    }
+
+    let mut hash = FNV_OFFSET;
+    if !repo_dir.exists() {
+        hash_bytes(&mut hash, &[0x00]);
+        return hash;
+    }
+    let mut items = Vec::new();
+    walk_dir(repo_dir, repo_dir, &mut items);
+    if !tracked_ignored.is_empty() {
+        let mut sorted_tracked = tracked_ignored.to_vec();
+        sorted_tracked.sort();
+        sorted_tracked.dedup();
+        for rel in sorted_tracked {
+            // Never inspect `.jj` or `.git` metadata.
+            if rel.split('/').any(|c| c == ".jj" || c == ".git") {
+                continue;
+            }
+            let full = repo_dir.join(&rel);
+            if let Ok(meta) = std::fs::symlink_metadata(&full) {
+                stat_entry(rel, &full, meta.file_type(), &mut items);
+            } else {
+                // Tracked file was deleted on disk.
+                items.push((rel, 3, 0, 0, 0, Vec::new()));
+            }
+        }
+    }
+    for (rel, kind, mode_bits, len, mtime, target) in items {
+        hash_bytes(&mut hash, rel.as_bytes());
+        hash_bytes(&mut hash, &[0x00, kind]);
+        hash_bytes(&mut hash, &mode_bits.to_le_bytes());
+        hash_u64(&mut hash, len);
+        hash_bytes(&mut hash, &mtime.to_le_bytes());
+        if !target.is_empty() {
+            hash_bytes(&mut hash, &[0xfe]);
+            hash_bytes(&mut hash, &target);
+        }
+    }
+    hash
+}
+
+#[cfg(test)]
+mod fingerprint_tests {
+    use super::*;
+
+    #[test]
+    fn fingerprint_detects_source_edits_and_skips_ignored_build_and_vcs_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let api = tmp.path().join("api");
+        std::fs::create_dir_all(api.join("src")).unwrap();
+        std::fs::write(api.join("src/lib.rs"), "pub fn v() -> u32 { 1 }\n")
+            .unwrap();
+
+        let fp1 = fingerprint_repo_tree(&api, &[]);
+        assert_eq!(fp1, fingerprint_repo_tree(&api, &[]));
+
+        // Churn inside every ignored directory must produce zero fingerprint delta.
+        for ignored in IGNORED_WATCH_DIRS {
+            let dir = api.join(ignored).join("nested");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("blob.bin"), vec![42u8; 256]).unwrap();
+        }
+        assert_eq!(
+            fp1,
+            fingerprint_repo_tree(&api, &[]),
+            "ignored VCS/build churn must not alter workspace fingerprint"
+        );
+
+        // Saving a real source file changes the fingerprint immediately.
+        std::fs::write(api.join("src/lib.rs"), "pub fn v() -> u32 { 222 }\n")
+            .unwrap();
+        assert_ne!(fp1, fingerprint_repo_tree(&api, &[]));
+    }
+
+    #[test]
+    fn fingerprint_detects_chmod_symlink_retarget_and_tracked_ignored_dirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let api = tmp.path().join("api");
+        std::fs::create_dir_all(api.join("build")).unwrap();
+        std::fs::write(api.join("run.sh"), "#!/bin/sh\necho hi\n").unwrap();
+        std::fs::write(api.join("build/config.toml"), "mode = 1\n").unwrap();
+        std::fs::write(api.join("build/untracked.o"), vec![0u8; 64]).unwrap();
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("target_a", api.join("link")).unwrap();
+        }
+
+        let tracked = vec!["build/config.toml".to_owned()];
+        let fp_base = fingerprint_repo_tree(&api, &tracked);
+
+        // 1. Untracked artifact in build/ must NOT alter fingerprint.
+        std::fs::write(api.join("build/untracked.o"), vec![9u8; 128]).unwrap();
+        assert_eq!(fp_base, fingerprint_repo_tree(&api, &tracked));
+
+        // 2. Tracked file in build/ MUST alter fingerprint.
+        std::fs::write(api.join("build/config.toml"), "mode = 2\n").unwrap();
+        let fp_tracked_edit = fingerprint_repo_tree(&api, &tracked);
+        assert_ne!(fp_base, fp_tracked_edit);
+
+        // 3. Executable bit chmod MUST alter fingerprint on Unix.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mut perms =
+                std::fs::metadata(api.join("run.sh")).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(api.join("run.sh"), perms).unwrap();
+            let fp_chmod = fingerprint_repo_tree(&api, &tracked);
+            assert_ne!(fp_tracked_edit, fp_chmod);
+
+            // 4. Same-length symlink retarget (`target_a` -> `target_b`) MUST alter fingerprint.
+            std::fs::remove_file(api.join("link")).unwrap();
+            std::os::unix::fs::symlink("target_b", api.join("link")).unwrap();
+            let fp_symlink = fingerprint_repo_tree(&api, &tracked);
+            assert_ne!(fp_chmod, fp_symlink);
+        }
     }
 }

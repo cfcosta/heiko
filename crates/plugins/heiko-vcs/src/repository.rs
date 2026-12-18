@@ -1002,6 +1002,20 @@ impl vcs::Repository for JjRepository {
             Ok(self.checkout.forget_megamerge(project, dir).await?)
         })
     }
+
+    fn fingerprint_workspace_tree(
+        &self,
+        dir: PathBuf,
+        tracked_ignored: Vec<String>,
+    ) -> HostFuture<'_, anyhow::Result<u64>> {
+        Box::pin(async move {
+            let fp = tokio::task::spawn_blocking(move || {
+                crate::megamerge::fingerprint_repo_tree(&dir, &tracked_ignored)
+            })
+            .await?;
+            Ok(fp)
+        })
+    }
 }
 
 /// The commits on `head`'s stack, the model's and those its children

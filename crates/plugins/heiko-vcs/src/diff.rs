@@ -7,6 +7,7 @@
 )]
 
 use futures_util::StreamExt as _;
+use heiko_ui_data::diff::{DiffKind, Hunk, HunkLine};
 use heiko_ui_plugin::vcs::{ChangeKind, ChangedPath, FileDiff};
 use jj_lib::{
     backend::MergedTreeValue,
@@ -152,8 +153,9 @@ pub(crate) fn unified(
     Ok((text, changes))
 }
 
-/// Collects per-file unified diffs directly during tree iteration so unusual
-/// filenames or file contents can never split or corrupt file boundaries.
+/// Collects structured per-file diffs directly during tree iteration so unusual
+/// filenames or file contents can never split or corrupt file boundaries and
+/// downstream consumers never re-parse unified diff text.
 pub(crate) fn unified_files(
     repo: &dyn Repo,
     settings: &UserSettings,
@@ -169,19 +171,113 @@ pub(crate) fn unified_files(
         to,
         matcher,
         |name, change, before, after, context| {
-            let mut text = String::new();
-            let (added, removed) =
-                file_diff(&mut text, &name, before, after, context);
-            files.push(FileDiff {
-                path: name,
-                kind: change,
-                added,
-                removed,
-                text,
-            });
+            files.push(structured_file_diff(
+                name, change, before, after, context,
+            ));
         },
     )?;
     Ok(files)
+}
+
+fn structured_file_diff(
+    path: String,
+    kind: ChangeKind,
+    before: &GitDiffPart,
+    after: &GitDiffPart,
+    context: usize,
+) -> FileDiff {
+    let old_mode = before.mode.map(|m| m.to_string());
+    let new_mode = after.mode.map(|m| m.to_string());
+    if before.content.contents == after.content.contents {
+        return FileDiff {
+            path,
+            kind,
+            hunks: Vec::new(),
+            added: 0,
+            removed: 0,
+            binary: false,
+            old_mode,
+            new_mode,
+            truncated: false,
+        };
+    }
+    if before.content.is_binary || after.content.is_binary {
+        return FileDiff {
+            path,
+            kind,
+            hunks: Vec::new(),
+            added: 0,
+            removed: 0,
+            binary: true,
+            old_mode,
+            new_mode,
+            truncated: false,
+        };
+    }
+    let old = String::from_utf8_lossy(&before.content.contents);
+    let new = String::from_utf8_lossy(&after.content.contents);
+    let (hunks, added, removed) =
+        structured_hunks(&git_lines(&old), &git_lines(&new), context);
+    FileDiff {
+        path,
+        kind,
+        hunks,
+        added,
+        removed,
+        binary: false,
+        old_mode,
+        new_mode,
+        truncated: false,
+    }
+}
+
+fn structured_hunks(
+    old: &[&str],
+    new: &[&str],
+    context: usize,
+) -> (Vec<Hunk>, usize, usize) {
+    use similar::{ChangeTag, TextDiff, udiff::UnifiedHunkHeader};
+
+    let mut hunks = Vec::new();
+    let mut added = 0usize;
+    let mut removed = 0usize;
+    let diff = TextDiff::from_slices(old, new);
+    for group in diff.grouped_ops(context) {
+        let header = UnifiedHunkHeader::new(&group).to_string();
+        let mut lines = Vec::new();
+        for op in &group {
+            for change in diff.iter_changes(op) {
+                let kind = match change.tag() {
+                    ChangeTag::Equal => DiffKind::Context,
+                    ChangeTag::Delete => {
+                        removed += 1;
+                        DiffKind::Removed
+                    }
+                    ChangeTag::Insert => {
+                        added += 1;
+                        DiffKind::Added
+                    }
+                };
+                let text = change
+                    .value()
+                    .strip_suffix('\n')
+                    .unwrap_or(change.value())
+                    .to_owned();
+                lines.push(HunkLine {
+                    kind,
+                    old: change
+                        .old_index()
+                        .and_then(|i| u32::try_from(i + 1).ok()),
+                    new: change
+                        .new_index()
+                        .and_then(|i| u32::try_from(i + 1).ok()),
+                    text,
+                });
+            }
+        }
+        hunks.push(Hunk { header, lines });
+    }
+    (hunks, added, removed)
 }
 
 fn kind(before_absent: bool, after_absent: bool) -> ChangeKind {

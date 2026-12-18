@@ -135,7 +135,8 @@ fn a_conflict_is_written_and_shown_in_the_configured_style(tc: TestCase) {
     // The landed commit, under `@`.
     let head = landing.changes[0].commit_id.clone();
     let diff = checkout.diff(&trunk, &head).unwrap();
-    assert_eq!(markers(&diff[0].text, "+"), expected, "{}", diff[0].text);
+    let unified = diff[0].unified();
+    assert_eq!(markers(&unified, "+"), expected, "{unified}");
 
     let details = call_plugin_details(
         &VcsPlugin::new(parent.clone()),
@@ -176,8 +177,8 @@ fn a_diff_shows_the_configured_context(tc: TestCase) {
     std::fs::write(run.root().join("a.txt"), edited).unwrap();
     let commit = block_on(run.commit_all("edit", run_head("run"))).unwrap();
     let diff = checkout.diff(&trunk, &commit.commit_id).unwrap();
-    let shown = diff[0]
-        .text
+    let unified = diff[0].unified();
+    let shown = unified
         .lines()
         .skip_while(|line| !line.starts_with("@@"))
         .filter(|line| line.starts_with(' '))
@@ -186,7 +187,6 @@ fn a_diff_shows_the_configured_context(tc: TestCase) {
     assert_eq!(
         shown,
         context.min(at) + context.min(lines - 1 - at),
-        "{}",
-        diff[0].text
+        "{unified}"
     );
 }

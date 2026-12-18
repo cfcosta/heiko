@@ -23,7 +23,7 @@ use std::{
 use heiko_agent::{agent::Input, tool::RunId};
 use heiko_ai::message::{Message, UserContent, UserMessage};
 use heiko_store::{Entry, NewRun, RunKind, Status, Store, TurnUsage};
-use heiko_ui_data::diff::{FileDiff as UiFileDiff, Hunk, parse_files};
+use heiko_ui_data::diff::{FileDiff as UiFileDiff, Hunk};
 use heiko_ui_plugin::{
     HOST_RECORD,
     HostRecord,
@@ -100,20 +100,6 @@ const PENDING_WORKSPACE_OP_FILE: &str = "pending-workspace-op.json";
 /// Debounce quiet window applied by the active-project filesystem watcher
 /// before snapshotting external editor/terminal saves (ADR 0078 §3).
 const WATCHER_DEBOUNCE: Duration = Duration::from_millis(300);
-
-/// Directory names skipped at `read_dir` entry time by the project workspace
-/// fingerprint scanner so build/VCS churn never wakes the megamerge worker.
-const IGNORED_WATCH_DIRS: &[&str] = &[
-    ".jj",
-    ".git",
-    "target",
-    "node_modules",
-    ".direnv",
-    ".venv",
-    "dist",
-    "build",
-    "__pycache__",
-];
 
 /// Per-project in-memory orchestration state owned by [`Host`].
 ///
@@ -206,141 +192,25 @@ struct OpenRootRunMeta {
     in_review: bool,
 }
 
-/// Computes a deterministic 64-bit FNV-1a tree fingerprint over all non-ignored
-/// entries inside `<workspace_root>/<repo_name>/` for `repo_names`, plus any
-/// tracked files living under ignored-name directories (`tracked_ignored_paths`),
-/// hashing Unix executable bits and exact symlink target bytes.
-pub(crate) fn compute_project_workspace_fingerprint(
-    workspace_root: &Path,
-    repo_names: &[String],
-    tracked_ignored_paths: &BTreeMap<String, Vec<String>>,
-) -> u64 {
+/// Combines per-repository tree fingerprints (computed by `heiko-vcs`) into a
+/// single deterministic 64-bit FNV-1a project workspace fingerprint.
+fn combine_repo_fingerprints(per_repo: &[(String, u64)]) -> u64 {
     const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
     const FNV_PRIME: u64 = 0x0100_0000_01b3;
 
-    fn hash_bytes(hash: &mut u64, bytes: &[u8]) {
-        for &byte in bytes {
-            *hash ^= u64::from(byte);
-            *hash = hash.wrapping_mul(FNV_PRIME);
-        }
-    }
-
-    fn hash_u64(hash: &mut u64, val: u64) {
-        hash_bytes(hash, &val.to_le_bytes());
-    }
-
-    #[cfg(unix)]
-    fn exec_bits(meta: &std::fs::Metadata) -> u32 {
-        use std::os::unix::fs::PermissionsExt as _;
-        meta.permissions().mode() & 0o111
-    }
-
-    #[cfg(not(unix))]
-    fn exec_bits(_meta: &std::fs::Metadata) -> u32 {
-        0
-    }
-
-    type FingerprintEntry = (String, u8, u32, u64, u128, Vec<u8>);
-
-    fn stat_entry(
-        rel: String,
-        path: &Path,
-        ft: std::fs::FileType,
-        out: &mut Vec<FingerprintEntry>,
-    ) {
-        if ft.is_symlink() {
-            let target_bytes = std::fs::read_link(path)
-                .map(|t| t.as_os_str().as_encoded_bytes().to_vec())
-                .unwrap_or_default();
-            out.push((rel, 2, 0, target_bytes.len() as u64, 0, target_bytes));
-        } else if let Ok(meta) = std::fs::symlink_metadata(path) {
-            let mtime_nanos = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                .map_or(0, |d| d.as_nanos());
-            out.push((
-                rel,
-                0,
-                exec_bits(&meta),
-                meta.len(),
-                mtime_nanos,
-                Vec::new(),
-            ));
-        }
-    }
-
-    fn walk_dir(base: &Path, dir: &Path, out: &mut Vec<FingerprintEntry>) {
-        let Ok(read_dir) = std::fs::read_dir(dir) else {
-            return;
-        };
-        let mut entries: Vec<_> = read_dir.flatten().collect();
-        entries.sort_by_key(|e| e.file_name());
-        for entry in entries {
-            let file_name = entry.file_name();
-            let name_str = file_name.to_string_lossy();
-            let Ok(ft) = entry.file_type() else {
-                continue;
-            };
-            if ft.is_dir() && IGNORED_WATCH_DIRS.contains(&name_str.as_ref()) {
-                continue;
-            }
-            let path = entry.path();
-            let rel = path
-                .strip_prefix(base)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .into_owned();
-            if ft.is_dir() {
-                out.push((rel, 1, 0, 0, 0, Vec::new()));
-                walk_dir(base, &path, out);
-            } else {
-                stat_entry(rel, &path, ft, out);
-            }
-        }
-    }
-
+    let mut sorted = per_repo.to_vec();
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
     let mut hash = FNV_OFFSET;
-    let mut sorted_repos = repo_names.to_vec();
-    sorted_repos.sort();
-    for repo in sorted_repos {
-        let repo_dir = workspace_root.join(&repo);
-        hash_bytes(&mut hash, repo.as_bytes());
-        hash_bytes(&mut hash, &[0xff]);
-        if !repo_dir.exists() {
-            hash_bytes(&mut hash, &[0x00]);
-            continue;
+    for (name, repo_fp) in sorted {
+        for &byte in name.as_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(FNV_PRIME);
         }
-        let mut items = Vec::new();
-        walk_dir(&repo_dir, &repo_dir, &mut items);
-        if let Some(tracked) = tracked_ignored_paths.get(&repo) {
-            let mut sorted_tracked = tracked.clone();
-            sorted_tracked.sort();
-            sorted_tracked.dedup();
-            for rel in sorted_tracked {
-                // Never inspect `.jj` or `.git` metadata.
-                if rel.split('/').any(|c| c == ".jj" || c == ".git") {
-                    continue;
-                }
-                let full = repo_dir.join(&rel);
-                if let Ok(meta) = std::fs::symlink_metadata(&full) {
-                    stat_entry(rel, &full, meta.file_type(), &mut items);
-                } else {
-                    // Tracked file was deleted on disk.
-                    items.push((rel, 3, 0, 0, 0, Vec::new()));
-                }
-            }
-        }
-        for (rel, kind, mode_bits, len, mtime, target) in items {
-            hash_bytes(&mut hash, rel.as_bytes());
-            hash_bytes(&mut hash, &[0x00, kind]);
-            hash_bytes(&mut hash, &mode_bits.to_le_bytes());
-            hash_u64(&mut hash, len);
-            hash_bytes(&mut hash, &mtime.to_le_bytes());
-            if !target.is_empty() {
-                hash_bytes(&mut hash, &[0xfe]);
-                hash_bytes(&mut hash, &target);
-            }
+        hash ^= 0xff;
+        hash = hash.wrapping_mul(FNV_PRIME);
+        for &byte in &repo_fp.to_le_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(FNV_PRIME);
         }
     }
     hash
@@ -367,22 +237,7 @@ fn convert_vcs_diff(
     cap_lines: Option<usize>,
     max_file_bytes: usize,
 ) -> (UiFileDiff, usize) {
-    let parsed = parse_files(&vcs_diff.text);
-    let mut ui = parsed.into_iter().next().unwrap_or_else(|| UiFileDiff {
-        path: vcs_diff.path.clone(),
-        kind: vcs_diff.kind,
-        hunks: Vec::new(),
-        added: vcs_diff.added,
-        removed: vcs_diff.removed,
-        binary: vcs_diff.text.contains("Binary files "),
-        old_mode: None,
-        new_mode: None,
-        truncated: false,
-    });
-    ui.path = vcs_diff.path.clone();
-    ui.kind = vcs_diff.kind;
-    ui.added = vcs_diff.added;
-    ui.removed = vcs_diff.removed;
+    let mut ui = vcs_diff.clone();
 
     let mut remaining_lines = cap_lines.unwrap_or(usize::MAX);
     let mut used_bytes = 0usize;
@@ -759,13 +614,8 @@ pub(super) fn spawn_megamerge_workers(
                 let Some(host) = host_weak.upgrade() else {
                     return;
                 };
-                type WatchedProject = (
-                    ProjectId,
-                    PathBuf,
-                    Vec<String>,
-                    BTreeMap<String, Vec<String>>,
-                    Option<u64>,
-                );
+                type WatchedProject =
+                    (ProjectId, BTreeMap<String, Vec<String>>, Option<u64>);
                 let watched: Vec<WatchedProject> = {
                     let cat = host.catalog_state();
                     let open_set: HashSet<&ProjectId> =
@@ -785,13 +635,7 @@ pub(super) fn spawn_megamerge_workers(
                             if !ws_root.exists() {
                                 return None;
                             }
-                            let repo_names: Vec<String> = cat
-                                .list
-                                .repos_of(&proj.id)
-                                .into_iter()
-                                .map(|r| r.name.clone())
-                                .collect();
-                            if repo_names.is_empty() {
+                            if cat.list.repos_of(&proj.id).is_empty() {
                                 return None;
                             }
                             let pstate = host.project_state(&proj.id);
@@ -804,35 +648,27 @@ pub(super) fn spawn_megamerge_workers(
                                 .lock()
                                 .expect("not poisoned")
                                 .clone();
-                            Some((
-                                proj.id.clone(),
-                                ws_root,
-                                repo_names,
-                                tracked_ignored,
-                                baseline,
-                            ))
+                            Some((proj.id.clone(), tracked_ignored, baseline))
                         })
                         .collect()
                 };
                 drop(host);
 
-                for (project, ws_root, repo_names, tracked_ignored, baseline) in
-                    watched
-                {
+                for (project, tracked_ignored, baseline) in watched {
                     if closed.is_cancelled() {
                         return;
                     }
-                    let Ok(fp) = tokio::task::spawn_blocking(move || {
-                        compute_project_workspace_fingerprint(
-                            &ws_root,
-                            &repo_names,
-                            &tracked_ignored,
-                        )
-                    })
-                    .await
+                    let Some(host) = host_weak.upgrade() else {
+                        return;
+                    };
+                    let repos = host.listed_project_repos(&project);
+                    let Some(fp) = host
+                        .fingerprint_project_workspace(&repos, &tracked_ignored)
+                        .await
                     else {
                         continue;
                     };
+                    drop(host);
                     if Some(fp) == baseline {
                         pending_change.remove(&project);
                         continue;
@@ -1072,6 +908,31 @@ impl Host {
         Ok((metas, included))
     }
 
+    async fn fingerprint_project_workspace(
+        &self,
+        repos: &[ListedProjectRepo],
+        tracked_ignored_paths: &BTreeMap<String, Vec<String>>,
+    ) -> Option<u64> {
+        let mut per_repo = Vec::with_capacity(repos.len());
+        for entry in repos {
+            let Ok(repository) = entry.slot.repository().await else {
+                return None;
+            };
+            let tracked = tracked_ignored_paths
+                .get(&entry.name)
+                .cloned()
+                .unwrap_or_default();
+            let Ok(fp) = repository
+                .fingerprint_workspace_tree(entry.mm_dir.clone(), tracked)
+                .await
+            else {
+                return None;
+            };
+            per_repo.push((entry.name.clone(), fp));
+        }
+        Some(combine_repo_fingerprints(&per_repo))
+    }
+
     async fn lock_listed_repos(
         &self,
         repos: &[ListedProjectRepo],
@@ -1164,20 +1025,9 @@ impl Host {
                 .lock()
                 .expect("not poisoned")
                 .clone();
-            let repo_names_for_fp: Vec<String> =
-                repos.iter().map(|r| r.name.clone()).collect();
-            let ws_root_for_fp = ws_root.clone();
-            let tracked_for_fp = prev_tracked_ignored.clone();
-            tokio::task::spawn_blocking(move || {
-                compute_project_workspace_fingerprint(
-                    &ws_root_for_fp,
-                    &repo_names_for_fp,
-                    &tracked_for_fp,
-                )
-            })
-            .await
-            .ok()
-            .map(|fp| (fp, prev_tracked_ignored))
+            self.fingerprint_project_workspace(repos, &prev_tracked_ignored)
+                .await
+                .map(|fp| (fp, prev_tracked_ignored))
         } else {
             None
         };
@@ -1507,17 +1357,11 @@ impl Host {
                 Some(fp)
             }
             _ => {
-                let ws_root = self.config.project_workspace_dir(project);
-                let repo_names_for_fp = repo_names.clone();
-                tokio::task::spawn_blocking(move || {
-                    compute_project_workspace_fingerprint(
-                        &ws_root,
-                        &repo_names_for_fp,
-                        &tracked_ignored_by_repo,
-                    )
-                })
+                self.fingerprint_project_workspace(
+                    repos,
+                    &tracked_ignored_by_repo,
+                )
                 .await
-                .ok()
             }
         };
         if let Some(fp) = next_fp {
@@ -2951,10 +2795,12 @@ impl Host {
                     .diff(&status.megamerge_commit_id, &status.wc_commit_id)
                     .await
                     .unwrap_or_default();
-                if dirty_diffs
-                    .iter()
-                    .any(|d| d.text.contains("<<<<<<< conflict"))
-                {
+                if dirty_diffs.iter().any(|d| {
+                    d.hunks
+                        .iter()
+                        .flat_map(|h| &h.lines)
+                        .any(|l| l.text.contains("<<<<<<< conflict"))
+                }) {
                     any_workspace_conflict = true;
                 }
             }
@@ -3888,101 +3734,6 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn fingerprint_detects_source_edits_and_skips_ignored_build_and_vcs_dirs() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ws = tmp.path();
-        let api = ws.join("api");
-        std::fs::create_dir_all(api.join("src")).unwrap();
-        std::fs::write(api.join("src/lib.rs"), "pub fn v() -> u32 { 1 }\n")
-            .unwrap();
-
-        let repos = vec!["api".to_owned()];
-        let empty = BTreeMap::new();
-        let fp1 = compute_project_workspace_fingerprint(ws, &repos, &empty);
-        assert_eq!(
-            fp1,
-            compute_project_workspace_fingerprint(ws, &repos, &empty)
-        );
-
-        // Churn inside every ignored directory must produce zero fingerprint delta.
-        for ignored in IGNORED_WATCH_DIRS {
-            let dir = api.join(ignored).join("nested");
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join("blob.bin"), vec![42u8; 256]).unwrap();
-        }
-        let fp_after_ignored =
-            compute_project_workspace_fingerprint(ws, &repos, &empty);
-        assert_eq!(
-            fp1, fp_after_ignored,
-            "ignored VCS/build churn must not alter workspace fingerprint"
-        );
-
-        // Saving a real source file changes the fingerprint immediately.
-        std::fs::write(api.join("src/lib.rs"), "pub fn v() -> u32 { 222 }\n")
-            .unwrap();
-        let fp2 = compute_project_workspace_fingerprint(ws, &repos, &empty);
-        assert_ne!(fp1, fp2);
-    }
-
-    #[test]
-    fn fingerprint_detects_chmod_symlink_retarget_and_tracked_ignored_dirs() {
-        let tmp = tempfile::tempdir().unwrap();
-        let ws = tmp.path();
-        let api = ws.join("api");
-        std::fs::create_dir_all(api.join("build")).unwrap();
-        std::fs::write(api.join("run.sh"), "#!/bin/sh\necho hi\n").unwrap();
-        std::fs::write(api.join("build/config.toml"), "mode = 1\n").unwrap();
-        std::fs::write(api.join("build/untracked.o"), vec![0u8; 64]).unwrap();
-
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink("target_a", api.join("link")).unwrap();
-        }
-
-        let repos = vec!["api".to_owned()];
-        let tracked: BTreeMap<String, Vec<String>> =
-            [("api".to_owned(), vec!["build/config.toml".to_owned()])]
-                .into_iter()
-                .collect();
-
-        let fp_base =
-            compute_project_workspace_fingerprint(ws, &repos, &tracked);
-
-        // 1. Untracked artifact in build/ must NOT alter fingerprint.
-        std::fs::write(api.join("build/untracked.o"), vec![9u8; 128]).unwrap();
-        assert_eq!(
-            fp_base,
-            compute_project_workspace_fingerprint(ws, &repos, &tracked)
-        );
-
-        // 2. Tracked file in build/ MUST alter fingerprint.
-        std::fs::write(api.join("build/config.toml"), "mode = 2\n").unwrap();
-        let fp_tracked_edit =
-            compute_project_workspace_fingerprint(ws, &repos, &tracked);
-        assert_ne!(fp_base, fp_tracked_edit);
-
-        // 3. Executable bit chmod MUST alter fingerprint on Unix.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let mut perms =
-                std::fs::metadata(api.join("run.sh")).unwrap().permissions();
-            perms.set_mode(0o755);
-            std::fs::set_permissions(api.join("run.sh"), perms).unwrap();
-            let fp_chmod =
-                compute_project_workspace_fingerprint(ws, &repos, &tracked);
-            assert_ne!(fp_tracked_edit, fp_chmod);
-
-            // 4. Same-length symlink retarget (`target_a` -> `target_b`) MUST alter fingerprint.
-            std::fs::remove_file(api.join("link")).unwrap();
-            std::os::unix::fs::symlink("target_b", api.join("link")).unwrap();
-            let fp_symlink =
-                compute_project_workspace_fingerprint(ws, &repos, &tracked);
-            assert_ne!(fp_chmod, fp_symlink);
-        }
-    }
 
     #[test]
     fn sanitize_code_workspace_slug_normalizes_names() {

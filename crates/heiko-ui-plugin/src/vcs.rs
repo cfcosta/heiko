@@ -162,23 +162,8 @@ pub struct ChangedPath {
     pub kind: ChangeKind,
 }
 
-/// One file's change between two commits ([`Repository::diff`]).
-#[derive(
-    Debug, Clone, PartialEq, Eq, Serialize, minicbor::Encode, minicbor::Decode,
-)]
-pub struct FileDiff {
-    #[n(0)]
-    pub path: String,
-    #[n(1)]
-    pub kind: ChangeKind,
-    #[n(2)]
-    pub added: usize,
-    #[n(3)]
-    pub removed: usize,
-    /// The file's unified diff, as `git diff` writes it.
-    #[n(4)]
-    pub text: String,
-}
+/// One file's structured diff between two commits ([`Repository::diff`]).
+pub use heiko_ui_data::diff::FileDiff;
 
 /// One change on a run's stack, or on trunk.
 #[derive(
@@ -1570,6 +1555,22 @@ pub trait Repository: ShipVcs {
         let _ = (project, dir);
         Box::pin(async {
             anyhow::bail!("this repository does not support megamerge")
+        })
+    }
+
+    /// Computes a deterministic 64-bit filesystem tree fingerprint for the
+    /// workspace working copy at `dir`, skipping VCS/build churn directories
+    /// while still stat'ing any `tracked_ignored` paths.
+    fn fingerprint_workspace_tree(
+        &self,
+        dir: PathBuf,
+        tracked_ignored: Vec<String>,
+    ) -> HostFuture<'_, anyhow::Result<u64>> {
+        let _ = (dir, tracked_ignored);
+        Box::pin(async {
+            anyhow::bail!(
+                "this repository does not support workspace fingerprinting"
+            )
         })
     }
 }

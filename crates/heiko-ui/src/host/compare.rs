@@ -54,13 +54,28 @@ pub(super) async fn branch_code(
             .diff(&main_head, &fork_head)
             .await?
             .iter()
-            .map(|file| FileChange {
-                stat: file_stat(file),
-                lines: heiko_ui_data::diff::parse(&file.text),
-                numbers: heiko_ui_data::diff::line_numbers(&file.text),
-            })
+            .map(file_change)
             .collect(),
     })
+}
+
+fn file_change(file: &FileDiff) -> FileChange {
+    let mut lines = Vec::new();
+    let mut numbers = Vec::new();
+    for hunk in &file.hunks {
+        for line in &hunk.lines {
+            lines.push(heiko_ui_data::diff::DiffLine {
+                kind: line.kind,
+                text: line.text.clone(),
+            });
+            numbers.push(line.new.or(line.old).unwrap_or(0));
+        }
+    }
+    FileChange {
+        stat: file_stat(file),
+        lines,
+        numbers,
+    }
 }
 
 pub(super) fn file_stat(file: &FileDiff) -> FileStat {
