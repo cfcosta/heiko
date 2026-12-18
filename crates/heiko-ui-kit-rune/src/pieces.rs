@@ -1038,10 +1038,12 @@ pub fn brand_mark(t: &Theme) -> El {
 /// Heiko's mark and wordmark at the top of the sidebar.
 pub fn brand(t: &Theme) -> El {
     row()
+        .w_full()
         .center_y()
+        .justify_start()
         .gap(sp(2.25))
         .h(size::BRAND_ROW)
-        .px(sp(1.5))
+        .px(sp(2.5))
         .mb(sp(1.5))
         .child(brand_mark(t))
         .child(text("heiko").font(text_style(Type::BRAND)).color(t.text))

@@ -638,7 +638,7 @@ impl Budget {
         depth: usize,
         path: &str,
     ) -> Result<(), ContractError> {
-        if list.count > 1_000_000 || !(32..=256).contains(&list.row_height) {
+        if list.count > 1_000_000 || !(24..=256).contains(&list.row_height) {
             return Err(error(path, "invalid virtual list dimensions"));
         }
         if list.start > list.count

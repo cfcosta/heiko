@@ -23,6 +23,7 @@ local function row_piece(entry: heiko.SidebarRow, bind: (heiko.SidebarAction) ->
 	end
 	local style: heiko.Style = {
 		selected = entry.selected,
+		grow = true,
 	}
 	local trailing_detail: string? = if type(entry.detail) == "string" and #entry.detail > 0 then entry.detail else nil
 	if kind.kind == "run" then
@@ -51,7 +52,7 @@ local function row_piece(entry: heiko.SidebarRow, bind: (heiko.SidebarAction) ->
 	local pieces: {heiko.Piece} = {open}
 	if kind.kind == "run" then
 		if kind.child then
-			table.insert(pieces, 1, ui.style(ui.text("  "), {text = "caption"}))
+			table.insert(pieces, 1, ui.style(ui.text("    "), {text = "caption"}))
 		end
 		if kind.collapsed ~= nil then
 			local verb = if kind.collapsed then "Expand" else "Collapse"
@@ -65,7 +66,7 @@ local function row_piece(entry: heiko.SidebarRow, bind: (heiko.SidebarAction) ->
 	elseif trailing_detail then
 		table.insert(pieces, ui.style(ui.text(trailing_detail), {text = "caption"}))
 	end
-	return ui.style(ui.row(pieces), {spacing = "small"})
+	return ui.style(ui.row(pieces), {spacing = "small", align = "center"})
 end
 
 local function footer_piece(sidebar: heiko.Sidebar, bind: (heiko.SidebarAction) -> heiko.Action): heiko.Piece?
@@ -77,7 +78,7 @@ local function footer_piece(sidebar: heiko.Sidebar, bind: (heiko.SidebarAction) 
 	for _, entry in footer_rows do
 		table.insert(items, row_piece(entry, bind, "footer"))
 	end
-	return ui.style(ui.stack(items), {spacing = "none", align = "start"})
+	return ui.style(ui.stack(items), {spacing = "none"})
 end
 
 local function virtual_rows(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, bind: (heiko.SidebarAction) -> heiko.Action, key: string, row_height: number?): heiko.Piece
@@ -85,7 +86,7 @@ local function virtual_rows(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewp
 		key = key,
 		count = sidebar.count,
 		revision = sidebar.revision,
-		row_height = row_height or 36,
+		row_height = row_height or 28,
 		locate = function(anchor: string): number?
 			for i, entry in sidebar.rows do
 				if entry.id == anchor then
@@ -147,6 +148,7 @@ local function nav_item_piece(item: registry.NavItemEntry, window: heiko.Window,
 	local pkg, page = nav_item_route(item)
 	local style: heiko.Style = {
 		selected = nav_item_selected(item, window, pkg, page),
+		grow = true,
 	}
 	if item.icon ~= nil then
 		style.icon = item.icon
@@ -155,7 +157,7 @@ local function nav_item_piece(item: registry.NavItemEntry, window: heiko.Window,
 		route = "plugin",
 		address = { package = pkg, page = page, params = {} },
 	})
-	return ui.style(ui.row({ ui.style(ui.button(item.label, action, "nav-" .. item.id), style) }), { spacing = "small" })
+	return ui.style(ui.row({ ui.style(ui.button(item.label, action, "nav-" .. item.id), style) }), { spacing = "small", align = "center" })
 end
 
 local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, navigation: heiko.Navigation, children: heiko.RootChildren, picker: heiko.Piece?, window: heiko.Window?): heiko.Piece
@@ -179,12 +181,11 @@ local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, 
 			table.insert(pieces, entry)
 		end
 	end
-	local main_sidebar = ui.style(ui.stack(pieces), {spacing = "none"})
 	local footer = footer_piece(sidebar, bind)
 	if footer then
-		return ui.with_footer(main_sidebar, footer)
+		table.insert(pieces, footer)
 	end
-	return main_sidebar
+	return ui.style(ui.stack(pieces), {spacing = "none"})
 end
 
 return table.freeze({render = render, rows = rows, dispatch = sidebar_dispatch})

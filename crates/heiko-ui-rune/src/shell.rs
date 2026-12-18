@@ -237,6 +237,7 @@ fn sidebar_brand(titlebar_inset: f32, t: &Theme) -> El {
             .w_full()
             .h(size::TOP_BAR)
             .center_y()
+            .justify_start()
             .pl((titlebar_inset - sp(3.0)).max(0.0) + sp(3.0))
             .window_drag()
             .child(
@@ -254,7 +255,6 @@ fn sidebar_brand(titlebar_inset: f32, t: &Theme) -> El {
         row()
             .w_full()
             .justify_start()
-            .px(sp(1.5))
             .child(pieces::brand(t))
             .window_drag()
     }
@@ -281,7 +281,7 @@ fn project_selector(s: &RuneShellState, key_prefix: &str, t: &Theme) -> El {
         .center_y()
         .gap(sp(1.5))
         .h(size::ROW)
-        .px(sp(1.0))
+        .px(sp(2.5))
         .mb(sp(1.5));
 
     if let Some((cur_id_ref, cur_name)) = current_project {
@@ -367,4 +367,108 @@ fn project_selector(s: &RuneShellState, key_prefix: &str, t: &Theme) -> El {
             })
             .child(icon(Icon::Plus, IconSize::SMALL, t.text_soft)),
     )
+}
+
+#[cfg(test)]
+mod sidebar_parity_tests {
+    use crate::RuneScreenRunner;
+
+    fn install_default_root(state: &mut crate::RuneShellState) {
+        let src_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../client/default/src");
+        let mut modules = std::collections::BTreeMap::new();
+        for entry in std::fs::read_dir(&src_dir).expect("read default root src")
+        {
+            let path = entry.expect("dir entry").path();
+            if path.extension().and_then(|ext| ext.to_str()) == Some("luau") {
+                let name = path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .expect("module stem")
+                    .to_owned();
+                let source = std::fs::read_to_string(&path)
+                    .expect("read default module");
+                modules.insert(name, source);
+            }
+        }
+        let root = heiko_ui_client_luau::root::Root::load(
+            heiko_ui_client_luau::Program::v1(
+                heiko_ui_client::PackageId::new("heiko-default-root"),
+                modules,
+            ),
+            "client".into(),
+        )
+        .unwrap();
+        state.install_local_root(root).unwrap();
+    }
+
+    #[test]
+    fn desktop_sidebar_brand_density_and_footer_match_gpui_parity() {
+        let mut runner = RuneScreenRunner::sample((1440.0, 900.0));
+        install_default_root(runner.state_mut());
+        runner.resize(1440.0, 900.0);
+        let elements = runner.elements();
+
+        let rail = elements
+            .iter()
+            .find(|el| {
+                !el.exiting && el.key.as_deref() == Some("client-split-rail")
+            })
+            .expect("desktop sidebar rail");
+        let rail_left = rail.rect[0];
+        let rail_width = rail.rect[2];
+
+        let brand = elements
+            .iter()
+            .find(|el| !el.exiting && el.text.as_deref() == Some("heiko"))
+            .expect("sidebar brand text");
+        assert!(
+            brand.rect[0] - rail_left < 60.0,
+            "brand text should be left-aligned in rail, got x={} (rail_left={rail_left}, rail_width={rail_width})",
+            brand.rect[0]
+        );
+
+        let button_rect = |label: &str| {
+            elements
+                .iter()
+                .find(|el| {
+                    !el.exiting
+                        && el.role == "button"
+                        && el.label.as_deref() == Some(label)
+                })
+                .map(|el| el.rect)
+                .unwrap_or_else(|| panic!("missing sidebar button {label:?}"))
+        };
+
+        let new_run = button_rect("New run");
+        let search = button_rect("Search");
+        let row_step = search[1] - new_run[1];
+        assert!(
+            (row_step - 28.0).abs() < 1.0,
+            "desktop sidebar row height should be 28pt, got {row_step}"
+        );
+
+        let plugins = button_rect("Plugins");
+        assert!(
+            plugins[1] > 600.0,
+            "footer rows should sit at bottom of sidebar, got y={}",
+            plugins[1]
+        );
+        assert!(
+            plugins[2] > rail_width * 0.75,
+            "footer row button should be full-width, got w={} in rail_width={rail_width}",
+            plugins[2]
+        );
+        assert!(
+            (plugins[0] - new_run[0]).abs() < 1.0,
+            "footer row should align with nav rows, plugins.x={} vs new_run.x={}",
+            plugins[0],
+            new_run[0]
+        );
+        let overflows = runner.overflow_boxes();
+        assert!(
+            overflows.is_empty(),
+            "desktop sidebar must not overflow: {overflows:?}"
+        );
+    }
 }
