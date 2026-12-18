@@ -43,10 +43,9 @@ pub struct Skills {
 }
 
 pub fn loaded() -> Loaded {
-    let files = heiko_luau_plugins::built_in::files(
-        heiko_luau_plugins::names::SKILLS,
-    )
-    .unwrap();
+    let files =
+        heiko_luau_plugins::built_in::files(heiko_luau_plugins::names::SKILLS)
+            .unwrap();
     block_on_io(load(heiko_luau_plugins::names::SKILLS, files)).unwrap()
 }
 

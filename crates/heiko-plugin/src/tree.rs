@@ -17,8 +17,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use heiko_luau_plugins::{TestKind, TestResult};
-use heiko_luau_plugins::runtime::{Progress, Step};
+use heiko_luau_plugins::{
+    TestKind,
+    TestResult,
+    runtime::{Progress, Step},
+};
 use tokio::task::AbortHandle;
 
 /// How the tree is shown.

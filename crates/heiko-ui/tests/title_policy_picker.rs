@@ -6,9 +6,10 @@ use std::{
 };
 
 use heiko_crdt::dot::ReplicaId;
-use heiko_luau_plugins::{LuauPluginsUi, NAME};
 use heiko_luau_plugins::{
     LuauPluginsHost,
+    LuauPluginsUi,
+    NAME,
     client_bundle::{pack_from_directory, standalone_contracts},
     runtime::{Files, Manifest, PLUGIN},
 };

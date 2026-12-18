@@ -227,9 +227,7 @@ fn a_scan_reads_every_agent_in_its_directory() {
         &[
             (
                 "heiko.toml".to_owned(),
-                heiko_luau_plugins::runtime::Manifest::text(
-                    "greet", "Greets.",
-                ),
+                heiko_luau_plugins::runtime::Manifest::text("greet", "Greets."),
             ),
             ("src/agent.luau".to_owned(), EVENING.to_owned()),
             ("tests/basic.luau".to_owned(), PASSING.to_owned()),

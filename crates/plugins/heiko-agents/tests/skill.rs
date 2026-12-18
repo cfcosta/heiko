@@ -11,8 +11,10 @@
 use std::{sync::Arc, time::Duration};
 
 use heiko_agents::AGENT;
-use heiko_luau_plugins::packages::{self, Example};
-use heiko_luau_plugins::runtime::{Files, evaluate, run_tests};
+use heiko_luau_plugins::{
+    packages::{self, Example},
+    runtime::{Files, evaluate, run_tests},
+};
 use heiko_testing::block_on_io;
 use tokio_util::sync::CancellationToken;
 

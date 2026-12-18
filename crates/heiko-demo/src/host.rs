@@ -58,10 +58,8 @@ pub struct DemoHost {
     /// heiko-github, and what it keeps of the app with its sign-in as the
     /// demo has it now.
     github: crate::github::GitHub,
-    github_now: Mutex<(
-        crate::github::State,
-        heiko_luau_plugins::registry::DrawnApp,
-    )>,
+    github_now:
+        Mutex<(crate::github::State, heiko_luau_plugins::registry::DrawnApp)>,
     // Dropped last: the plugins' files, and the runtime their work runs
     // on.
     runtime: Runtime,
