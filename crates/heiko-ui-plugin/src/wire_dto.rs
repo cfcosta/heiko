@@ -319,56 +319,10 @@ pub mod codemode {
     use serde::Deserialize;
     use serde_json::Value;
 
-    mod cbor_json_btree {
-        use std::collections::BTreeMap;
-
-        use minicbor::{Decoder, Encoder, data::Type};
-        use serde_json::Value;
-
-        pub fn encode<C, W: minicbor::encode::Write>(
-            v: &BTreeMap<String, Value>,
-            e: &mut Encoder<W>,
-            ctx: &mut C,
-        ) -> Result<(), minicbor::encode::Error<W::Error>> {
-            e.map(v.len() as u64)?;
-            for (k, val) in v {
-                e.str(k)?;
-                heiko_ai::cbor_json::encode(val, e, ctx)?;
-            }
-            Ok(())
-        }
-
-        pub fn decode<C>(
-            d: &mut Decoder<'_>,
-            ctx: &mut C,
-        ) -> Result<BTreeMap<String, Value>, minicbor::decode::Error> {
-            let len = d.map()?;
-            let mut out = BTreeMap::new();
-            match len {
-                Some(n) => {
-                    for _ in 0..n {
-                        let k = d.str()?.to_owned();
-                        let val = heiko_ai::cbor_json::decode(d, ctx)?;
-                        out.insert(k, val);
-                    }
-                }
-                None => {
-                    while d.datatype()? != Type::Break {
-                        let k = d.str()?.to_owned();
-                        let val = heiko_ai::cbor_json::decode(d, ctx)?;
-                        out.insert(k, val);
-                    }
-                    d.skip()?;
-                }
-            }
-            Ok(out)
-        }
-    }
-
     #[derive(Default, Deserialize, minicbor::Encode, minicbor::Decode)]
     #[serde(default)]
     pub struct StoreWritesMirror {
-        #[cbor(n(0), with = "cbor_json_btree")]
+        #[cbor(n(0), with = "heiko_ai::cbor_json::btree")]
         pub set: BTreeMap<String, Value>,
         #[n(1)]
         pub delete: Vec<String>,

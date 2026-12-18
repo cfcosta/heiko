@@ -19,16 +19,7 @@ impl<C> minicbor::Encode<C> for UiState {
         e: &mut minicbor::Encoder<W>,
         ctx: &mut C,
     ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        e.map(self.0.len() as u64)?;
-        for (plugin, keys) in &self.0 {
-            e.str(plugin)?;
-            e.map(keys.len() as u64)?;
-            for (k, v) in keys {
-                e.str(k)?;
-                heiko_ai::cbor_json::encode(v, e, ctx)?;
-            }
-        }
-        Ok(())
+        heiko_ai::cbor_json::btree::nested::encode(&self.0, e, ctx)
     }
 }
 
@@ -37,50 +28,7 @@ impl<'b, C> minicbor::Decode<'b, C> for UiState {
         d: &mut minicbor::Decoder<'b>,
         ctx: &mut C,
     ) -> Result<Self, minicbor::decode::Error> {
-        let len = d.map()?;
-        let mut outer = BTreeMap::new();
-        let mut read_entry = |d: &mut minicbor::Decoder<'b>| -> Result<
-            (String, BTreeMap<String, Value>),
-            minicbor::decode::Error,
-        > {
-            let plugin = d.str()?.to_owned();
-            let inner_len = d.map()?;
-            let mut inner = BTreeMap::new();
-            match inner_len {
-                Some(n) => {
-                    for _ in 0..n {
-                        let k = d.str()?.to_owned();
-                        let v = heiko_ai::cbor_json::decode(d, ctx)?;
-                        inner.insert(k, v);
-                    }
-                }
-                None => {
-                    while d.datatype()? != minicbor::data::Type::Break {
-                        let k = d.str()?.to_owned();
-                        let v = heiko_ai::cbor_json::decode(d, ctx)?;
-                        inner.insert(k, v);
-                    }
-                    d.skip()?;
-                }
-            }
-            Ok((plugin, inner))
-        };
-        match len {
-            Some(n) => {
-                for _ in 0..n {
-                    let (k, v) = read_entry(d)?;
-                    outer.insert(k, v);
-                }
-            }
-            None => {
-                while d.datatype()? != minicbor::data::Type::Break {
-                    let (k, v) = read_entry(d)?;
-                    outer.insert(k, v);
-                }
-                d.skip()?;
-            }
-        }
-        Ok(Self(outer))
+        heiko_ai::cbor_json::btree::nested::decode(d, ctx).map(Self)
     }
 }
 

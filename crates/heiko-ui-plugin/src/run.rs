@@ -6,45 +6,6 @@ use heiko_ai::message::InputBlock;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-mod cbor_json_vec {
-    use minicbor::{Decoder, Encoder, data::Type};
-    use serde_json::Value;
-
-    pub fn encode<C, W: minicbor::encode::Write>(
-        v: &[Value],
-        e: &mut Encoder<W>,
-        ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        e.array(v.len() as u64)?;
-        for item in v {
-            heiko_ai::cbor_json::encode(item, e, ctx)?;
-        }
-        Ok(())
-    }
-
-    pub fn decode<C>(
-        d: &mut Decoder<'_>,
-        ctx: &mut C,
-    ) -> Result<Vec<Value>, minicbor::decode::Error> {
-        let len = d.array()?;
-        let mut out = Vec::with_capacity(len.unwrap_or(0) as usize);
-        match len {
-            Some(n) => {
-                for _ in 0..n {
-                    out.push(heiko_ai::cbor_json::decode(d, ctx)?);
-                }
-            }
-            None => {
-                while d.datatype()? != Type::Break {
-                    out.push(heiko_ai::cbor_json::decode(d, ctx)?);
-                }
-                d.skip()?;
-            }
-        }
-        Ok(out)
-    }
-}
-
 /// A tool call the run made, as a fold reads it.
 #[derive(
     Debug,
@@ -95,7 +56,7 @@ pub struct CallData {
     #[cbor(n(0), with = "heiko_ai::cbor_json")]
     pub args: Value,
     /// Each update's details while it ran, oldest first.
-    #[cbor(n(1), with = "cbor_json_vec")]
+    #[cbor(n(1), with = "heiko_ai::cbor_json::vec")]
     pub updates: Vec<Value>,
     /// The text of the latest update.
     #[n(2)]

@@ -180,96 +180,6 @@ impl Default for ModelChoice {
 /// One model the picker can offer: the provider's (ADR 0045).
 pub use heiko_ui_plugin::provider::ModelOption;
 
-mod cbor_json_btree {
-    use std::collections::BTreeMap;
-
-    use minicbor::{Decoder, Encoder, data::Type};
-    use serde_json::Value;
-
-    pub fn encode<C, W: minicbor::encode::Write>(
-        map: &BTreeMap<String, Value>,
-        e: &mut Encoder<W>,
-        ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        e.map(map.len() as u64)?;
-        for (k, v) in map {
-            e.str(k)?;
-            heiko_ai::cbor_json::encode(v, e, ctx)?;
-        }
-        Ok(())
-    }
-
-    pub fn decode<C>(
-        d: &mut Decoder<'_>,
-        ctx: &mut C,
-    ) -> Result<BTreeMap<String, Value>, minicbor::decode::Error> {
-        let mut out = BTreeMap::new();
-        match d.map()? {
-            Some(n) => {
-                for _ in 0..n {
-                    let k = d.str()?.to_owned();
-                    let v = heiko_ai::cbor_json::decode(d, ctx)?;
-                    out.insert(k, v);
-                }
-            }
-            None => {
-                while d.datatype()? != Type::Break {
-                    let k = d.str()?.to_owned();
-                    let v = heiko_ai::cbor_json::decode(d, ctx)?;
-                    out.insert(k, v);
-                }
-                d.skip()?;
-            }
-        }
-        Ok(out)
-    }
-
-    pub mod nested {
-        use super::*;
-
-        pub fn encode<C, W: minicbor::encode::Write>(
-            map: &BTreeMap<String, BTreeMap<String, Value>>,
-            e: &mut Encoder<W>,
-            ctx: &mut C,
-        ) -> Result<(), minicbor::encode::Error<W::Error>> {
-            e.map(map.len() as u64)?;
-            for (k, v) in map {
-                e.str(k)?;
-                super::encode(v, e, ctx)?;
-            }
-            Ok(())
-        }
-
-        pub fn decode<C>(
-            d: &mut Decoder<'_>,
-            ctx: &mut C,
-        ) -> Result<
-            BTreeMap<String, BTreeMap<String, Value>>,
-            minicbor::decode::Error,
-        > {
-            let mut out = BTreeMap::new();
-            match d.map()? {
-                Some(n) => {
-                    for _ in 0..n {
-                        let k = d.str()?.to_owned();
-                        let v = super::decode(d, ctx)?;
-                        out.insert(k, v);
-                    }
-                }
-                None => {
-                    while d.datatype()? != Type::Break {
-                        let k = d.str()?.to_owned();
-                        let v = super::decode(d, ctx)?;
-                        out.insert(k, v);
-                    }
-                    d.skip()?;
-                }
-            }
-            Ok(out)
-        }
-    }
-}
-
 /// What the user decided about models. Saved by the host.
 #[derive(
     Debug,
@@ -289,11 +199,11 @@ pub struct ModelSettings {
     #[n(1)]
     pub hidden: Vec<String>,
     /// Each plugin's settings, as it saves them, by plugin (ADR 0017).
-    #[cbor(n(2), with = "cbor_json_btree")]
+    #[cbor(n(2), with = "heiko_ai::cbor_json::btree")]
     pub plugins: std::collections::BTreeMap<String, serde_json::Value>,
     /// The repositories' own copies, by repository, then plugin: they
     /// win in that repository's runs (ADR 0029).
-    #[cbor(n(3), with = "cbor_json_btree::nested")]
+    #[cbor(n(3), with = "heiko_ai::cbor_json::btree::nested")]
     pub project_plugins: std::collections::BTreeMap<
         String,
         std::collections::BTreeMap<String, serde_json::Value>,
