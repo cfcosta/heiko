@@ -502,6 +502,16 @@ impl HostHalf for LuauPluginsHost {
                     dyn heiko_ui_plugin::agent_policy::AgentPolicy,
                 >,
         );
+        let weak = host.downgrade();
+        services.offer(
+            heiko_ui_plugin::services::names::INFER_PLUGINS,
+            heiko_ui_plugin::model::InferPlugins(std::sync::Arc::new(
+                move || {
+                    weak.upgrade()
+                        .map_or_else(Vec::new, |reg| reg.infer_plugins())
+                },
+            )),
+        );
     }
 
     /// Fills the slots a Luau plugin may fill with stand-ins that ask

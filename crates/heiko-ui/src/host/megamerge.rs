@@ -2025,7 +2025,11 @@ impl Host {
             .expect("not poisoned")
             .get(&heiko_ui_plugin::title::TITLE);
         if let Some(titler) = titler {
-            let model = self.default_model();
+            let model =
+                match &self.settings.lock().expect("not poisoned").app_model {
+                    heiko_ui_state::models::AppModel::Model(id) => id.clone(),
+                    _ => self.default_model(),
+                };
             let prompt = format!(
                 "Write a concise Conventional Commit subject line for changes to: {}",
                 paths.join(", ")

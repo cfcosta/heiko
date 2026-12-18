@@ -68,7 +68,49 @@ impl AskSettings {
     }
 }
 
+/// Resolved background/plugin model policy for a single plugin.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum PluginModelPolicy {
+    /// Use the plugin's own declared model/tier or the run's model.
+    #[default]
+    Auto,
+    /// Model requests are disabled for this plugin.
+    Off,
+    /// Route this plugin's `infer` calls to this specific in-process model id.
+    Model(String),
+}
+
+/// One plugin that declares `uses.infer = true`, for showing a per-plugin
+/// model selector on the Models and plugin settings pages.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+pub struct InferPlugin {
+    #[n(0)]
+    pub id: String,
+    #[n(1)]
+    pub title: String,
+}
+
+/// Host service exposing the active plugins that declare `uses.infer = true`.
+#[derive(Clone)]
+pub struct InferPlugins(pub Arc<dyn Fn() -> Vec<InferPlugin> + Send + Sync>);
+
+impl InferPlugins {
+    pub fn list(&self) -> Vec<InferPlugin> {
+        (self.0)()
+    }
+}
+
 type Reach = Arc<dyn Fn() -> Option<Arc<dyn Llm>> + Send + Sync>;
+type Policy = Arc<dyn Fn(&str) -> PluginModelPolicy + Send + Sync>;
 
 /// The person's model as the host reaches it now: the plan's client
 /// while they are signed in, none once they sign out. A host service
@@ -77,6 +119,7 @@ type Reach = Arc<dyn Fn() -> Option<Arc<dyn Llm>> + Send + Sync>;
 pub struct Model {
     reach: Reach,
     offered: Arc<dyn Fn() -> Vec<crate::provider::ModelOption> + Send + Sync>,
+    policy: Policy,
     store: Store,
     retry: RetryPolicy,
 }
@@ -91,6 +134,7 @@ impl Model {
         Self {
             reach: Arc::new(reach),
             offered: Arc::new(Vec::new),
+            policy: Arc::new(|_| PluginModelPolicy::Auto),
             store,
             retry: RetryPolicy::default(),
         }
@@ -110,6 +154,15 @@ impl Model {
         self
     }
 
+    /// Supplies the host's live per-plugin / app-level model policy.
+    pub fn with_policy(
+        mut self,
+        policy: impl Fn(&str) -> PluginModelPolicy + Send + Sync + 'static,
+    ) -> Self {
+        self.policy = Arc::new(policy);
+        self
+    }
+
     /// Retries failed requests under `retry` instead of the default.
     pub fn retry(mut self, retry: RetryPolicy) -> Self {
         self.retry = retry;
@@ -124,6 +177,11 @@ impl Model {
     /// Models currently offered by all signed-in providers.
     pub fn models(&self) -> Vec<crate::provider::ModelOption> {
         (self.offered)()
+    }
+
+    /// Resolved model policy for `plugin` (`Auto`, `Off`, or `Model(id)`).
+    pub fn policy_for(&self, plugin: &str) -> PluginModelPolicy {
+        (self.policy)(plugin)
     }
 
     /// The model as `plugin` asks it.
@@ -161,6 +219,11 @@ impl PluginModel {
     /// Models currently offered by all signed-in providers.
     pub fn models(&self) -> Vec<crate::provider::ModelOption> {
         self.model.models()
+    }
+
+    /// Host model policy for this plugin (`Auto`, `Off`, or pinned model id).
+    pub fn policy(&self) -> PluginModelPolicy {
+        self.model.policy_for(&self.plugin)
     }
 
     /// Asks the model once: a session of its own, offering `tools`,

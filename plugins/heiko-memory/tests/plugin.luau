@@ -162,7 +162,7 @@ t.case("jobs.memory compresses pending blocks in parallel across user and all pr
 		models = MODELS,
 		infer = function(req)
 			batches += 1
-			t.equal(req.model, "gpt-6-luna")
+			t.equal(req.model, nil)
 			t.equal(req.effort, "low")
 			return "Summary for " .. support.compress_range(req)
 		end,

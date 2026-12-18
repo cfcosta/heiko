@@ -264,9 +264,6 @@ local function build_demo()
 		}
 	end
 	local settings = t.run({ models = MODELS }):settings_view({
-		family = "luna",
-		reasoning = "low",
-		follow_chat = false,
 		after_each_run = true,
 		wake_lines = 96,
 	})

@@ -97,17 +97,13 @@ t.case("Your notes page, transcript marks, and settings pane render cleanly from
 	t.equal(t.ui.has_text(yours, "Your notes"), true)
 	t.equal(t.ui.has_text(yours, "Prefer concise answers"), true)
 
-	-- Settings pane includes `wake_lines` number input and writer model description.
+	-- Settings pane includes `after_each_run` toggle and `wake_lines` number input.
 	local settings = run:settings_view({
-		family = "luna",
-		reasoning = "low",
-		follow_chat = false,
 		after_each_run = true,
 		wake_lines = 96,
 	})
 	t.equal(t.ui.has_text(settings, "Wake lines"), true)
 	t.equal(t.ui.has_text(settings, "Save after each run"), true)
-	t.equal(t.ui.has_text(settings, "Runs as gpt-6-luna · low."), true)
 
 	-- Run transcript view shows `Woke with …` and `Saved …` marks with clickable memory links.
 	local view_run = run_with({

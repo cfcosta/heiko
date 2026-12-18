@@ -116,6 +116,7 @@ impl AgentTool for LuauTool {
         let files = inner.files_of(&active);
         let uses = &active.loaded.declaration.uses;
         let run = (uses.infer || uses.chats || uses.agents).then(|| RunReach {
+            plugin_name: self.plugin.clone(),
             plugin: plugin.clone(),
             decide: inner.decide.clone(),
             named: uses.model.clone(),

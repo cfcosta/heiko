@@ -7,7 +7,7 @@
     "infer": true,
     "network": [],
     "secrets": [],
-    "model": null,
+    "model": "luna",
     "store": true,
     "search": true,
     "transcript": true,
@@ -17,26 +17,12 @@
   "settings": {
     "default": {
       "after_each_run": true,
-      "family": "luna",
-      "follow_chat": false,
-      "reasoning": "low",
       "wake_lines": 96
     },
     "schema": {
       "properties": {
         "after_each_run": {
           "type": "boolean"
-        },
-        "family": {
-          "enum": ["sol", "luna", "astra", "terra"],
-          "type": "string"
-        },
-        "follow_chat": {
-          "type": "boolean"
-        },
-        "reasoning": {
-          "enum": ["auto", "low", "medium", "high"],
-          "type": "string"
         },
         "wake_lines": {
           "maximum": 500,

@@ -159,6 +159,7 @@ impl Inner {
             Arc::new(NoReach)
         } else {
             Arc::new(RunReach {
+                plugin_name: active.loaded.declaration.name.clone(),
                 plugin: ctx.clone(),
                 decide: self.decide.clone(),
                 named: uses.model.clone(),

@@ -68,9 +68,11 @@ pub mod names {
     /// Zero-copy read-only repository tree reader
     /// (`Arc<dyn crate::vcs::RepoTreeReader>`).
     pub const REPO_TREE: &str = "heiko.repo-tree";
+    /// Active plugins declaring `uses.infer = true` ([`crate::model::InferPlugins`]).
+    pub const INFER_PLUGINS: &str = "heiko.infer-plugins";
 
     /// Every service the host offers by name.
-    pub const ALL: [&str; 23] = [
+    pub const ALL: [&str; 24] = [
         WORKSPACE_DIR,
         RUN_REPOS,
         SKILLS_DIR,
@@ -94,6 +96,7 @@ pub mod names {
         AGENTS,
         ARTIFACTS,
         REPO_TREE,
+        INFER_PLUGINS,
     ];
 }
 

@@ -133,10 +133,12 @@ impl Host {
                 }
                 options.push(option);
             }
+            let supports_infer = provider.llm().is_some();
             providers.push(heiko_ui_state::models::ProviderAccess {
                 id,
                 label,
                 signed_in,
+                supports_infer,
             });
         }
         let label = if signed_in_labels.is_empty() {
@@ -144,6 +146,10 @@ impl Host {
         } else {
             signed_in_labels.join(" + ")
         };
+        let infer_plugins = self
+            .provided(heiko_ui_plugin::Services::default())
+            .get::<heiko_ui_plugin::model::InferPlugins>()
+            .map_or_else(Vec::new, heiko_ui_plugin::model::InferPlugins::list);
         Models {
             options,
             settings: self.settings.lock().expect("not poisoned").clone(),
@@ -156,6 +162,7 @@ impl Host {
                 "coder".into(),
                 "Runs you start from the composer.".into(),
             )],
+            infer_plugins,
         }
     }
 

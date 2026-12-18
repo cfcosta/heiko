@@ -788,6 +788,54 @@ impl Registry {
         model.signed_in().then(|| model.of(plugin))
     }
 
+    /// Host model policy for `plugin` (`Auto`, `Off`, or pinned model id),
+    /// independent of whether any provider is signed in.
+    pub fn policy_of(
+        &self,
+        plugin: &str,
+    ) -> heiko_ui_plugin::model::PluginModelPolicy {
+        self.0
+            .model
+            .as_ref()
+            .map_or(heiko_ui_plugin::model::PluginModelPolicy::Auto, |model| {
+                model.policy_for(plugin)
+            })
+    }
+
+    /// Active plugins that declare `uses.infer = true`, sorted by id.
+    pub fn infer_plugins(&self) -> Vec<heiko_ui_plugin::model::InferPlugin> {
+        let mut plugins: Vec<_> = self
+            .0
+            .state
+            .read()
+            .expect("not poisoned")
+            .active
+            .iter()
+            .filter(|active| active.loaded.declaration.uses.infer)
+            .map(|active| {
+                let id = active.loaded.declaration.name.clone();
+                let title = pretty_plugin_title(&id);
+                heiko_ui_plugin::model::InferPlugin { id, title }
+            })
+            .collect();
+        plugins.sort_by(|a, b| a.id.cmp(&b.id));
+        plugins
+    }
+}
+
+fn pretty_plugin_title(id: &str) -> String {
+    let raw = id.strip_prefix("heiko-").unwrap_or(id);
+    let spaced = raw.replace(['-', '_'], " ");
+    let mut chars = spaced.chars();
+    match chars.next() {
+        Some(first) => {
+            first.to_uppercase().collect::<String>() + chars.as_str()
+        }
+        None => id.to_owned(),
+    }
+}
+
+impl Registry {
     /// Live models offered by all signed-in providers; empty when no
     /// host model is wired.
     pub(crate) fn live_models(

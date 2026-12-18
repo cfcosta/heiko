@@ -158,34 +158,25 @@ t.loop("compaction flushes durable findings before dropping turns and re-wakes o
 	t.equal(contains(post_compact, "Draining WebSocket connections must finish in-flight lanes before close [+detail]"), true, post_compact)
 end)
 
-for _, case in ipairs({
-	{ name = "the settings' luna model", settings = NO_PASS, family = "luna", effort = "low" },
-	{ name = "the chat's model when follow_chat is on", settings = { after_each_run = false, follow_chat = true }, model = "gpt-5.4-mini", effort = "high" },
-}) do
-	t.loop("compaction flush honors " .. case.name, {
-		settings = case.settings,
-		plugins = { COMPACTION },
-		name = "gpt-5.4-mini",
-		reasoning = "high",
-		prompt = "why do lanes stall",
-		steer = "keep going",
-		model = {
-			{ { tool = "memory_recall", args = { query = "lanes" } }, { usage = { input = 5000, output = 10 } } },
-			{ text = "## Goal\nfind the stall" },
-			{ text = "nothing to keep" },
-			{ text = "done" },
-		},
-	}, function(run)
-		local flush = run.requests[3]
-		t.equal(flush.instructions, render.FLUSH_PROMPT)
-		if case.family then
-			t.equal(contains(flush.model, case.family), true, flush.model)
-		else
-			t.equal(flush.model, case.model)
-		end
-		t.equal(flush.settings.reasoning, case.effort)
-	end)
-end
+t.loop("compaction flush uses uses.model (luna) at low effort", {
+	settings = NO_PASS,
+	plugins = { COMPACTION },
+	name = "gpt-5.4-mini",
+	reasoning = "high",
+	prompt = "why do lanes stall",
+	steer = "keep going",
+	model = {
+		{ { tool = "memory_recall", args = { query = "lanes" } }, { usage = { input = 5000, output = 10 } } },
+		{ text = "## Goal\nfind the stall" },
+		{ text = "nothing to keep" },
+		{ text = "done" },
+	},
+}, function(run)
+	local flush = run.requests[3]
+	t.equal(flush.instructions, render.FLUSH_PROMPT)
+	t.equal(contains(flush.model, "luna"), true, flush.model)
+	t.equal(flush.settings.reasoning, "low")
+end)
 
 t.loop("edits and turn commits mark earlier memories about touched files stale in SQLite", {
 	settings = NO_PASS,

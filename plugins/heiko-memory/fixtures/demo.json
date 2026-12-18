@@ -1769,44 +1769,6 @@
         "kind": "number",
         "piece": "field",
         "placeholder": "96"
-      },
-      {
-        "piece": "rule"
-      },
-      {
-        "piece": "heading",
-        "text": "Model"
-      },
-      {
-        "key": "family",
-        "multi": false,
-        "options": ["sol", "luna", "astra", "terra"],
-        "piece": "choice"
-      },
-      {
-        "piece": "rule"
-      },
-      {
-        "piece": "heading",
-        "text": "Reasoning"
-      },
-      {
-        "key": "reasoning",
-        "multi": false,
-        "options": ["auto", "low", "medium", "high"],
-        "piece": "choice"
-      },
-      {
-        "piece": "rule"
-      },
-      {
-        "key": "follow_chat",
-        "label": "Use the chat's model instead",
-        "piece": "toggle"
-      },
-      {
-        "piece": "mono",
-        "text": "Runs as gpt-6-luna · low."
       }
     ],
     "piece": "stack"

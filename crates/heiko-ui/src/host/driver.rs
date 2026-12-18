@@ -2023,6 +2023,48 @@ fn handle_workspace_event(
                 alert_handler(heiko_ui_state::models::SAVE_FAILED),
             );
         }
+        WorkspaceEvent::SetAppModel { choice } => {
+            handler.change_settings_now(|settings| {
+                settings.set_app_model(choice.clone());
+            });
+            let commit = commit.take();
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    let saved = host.save_kept_settings().await;
+                    host.catalog_changed();
+                    saved
+                },
+                move |(), _| {
+                    if let Some(commit) = commit {
+                        commit.confirm();
+                    }
+                },
+                alert_handler(heiko_ui_state::models::SAVE_FAILED),
+            );
+        }
+        WorkspaceEvent::SetPluginModel { plugin, choice } => {
+            handler.change_settings_now(|settings| {
+                settings.set_plugin_model(plugin, choice.clone());
+            });
+            let commit = commit.take();
+            spawn_host_job(
+                handler,
+                out,
+                async move |host| {
+                    let saved = host.save_kept_settings().await;
+                    host.catalog_changed();
+                    saved
+                },
+                move |(), _| {
+                    if let Some(commit) = commit {
+                        commit.confirm();
+                    }
+                },
+                alert_handler(heiko_ui_state::models::SAVE_FAILED),
+            );
+        }
         WorkspaceEvent::PreviewLanding { run } => {
             let (job_run, run, failed_run) =
                 (run.clone(), run.clone(), run.clone());

@@ -649,6 +649,15 @@ define_workspace_events! {
         /// Manually sync the live model catalogs across all signed-in providers,
         /// replacing cached catalogs on success and keeping the last cache offline.
         56 => RefreshModels,
+        /// Set the app-level model for background tasks and `uses.infer` plugins.
+        58 => SetAppModel {
+            0 => choice: crate::models::AppModel,
+        },
+        /// Set a per-plugin model override for a `uses.infer` plugin.
+        59 => SetPluginModel {
+            0 => plugin: String,
+            1 => choice: crate::models::PluginModelChoice,
+        },
     }
     local {
         /// The projects the sidebar shows open, to open them the same way

@@ -32,9 +32,6 @@ local USER = memory.USER
 local TOOLS = { "memory_note", "memory_zoom", "memory_recall", "memory_forget" }
 local DISTILL_TOOLS = { "memory_recall", "memory_zoom", "memory_note" }
 
-local FAMILIES = ui_settings.FAMILIES
-local EFFORTS = ui_settings.EFFORTS
-
 local now_ms = heiko.now_ms
 local without_nulls = heiko.values.strip_nulls
 
@@ -284,15 +281,6 @@ function steps.memory_forget(input)
 	}
 end
 
-local function writer(model_, env)
-	local run_model = env.run and env.run.model or nil
-	local picked = ui_settings.model(env.settings, env.models, run_model)
-	if picked then
-		return picked
-	end
-	return { model = nil, effort = model_ and model_.effort or nil }
-end
-
 local function head_of(messages)
 	local first = messages[1]
 	if first == nil then
@@ -301,8 +289,7 @@ local function head_of(messages)
 	return string.sub(json.encode(first), 1, 300)
 end
 
-local function distill(model, env, messages, prompt, by)
-	local with = writer(model, env)
+local function distill(model, _env, messages, prompt, by)
 	local request = { saved = {}, by = by }
 	requests[coroutine.running()] = request
 	local answer = heiko.infer({
@@ -312,8 +299,7 @@ local function distill(model, env, messages, prompt, by)
 		tools = DISTILL_TOOLS,
 		wait_for = { "memory_recall", "memory_zoom" },
 		rounds = MAX_ROUNDS,
-		model = with.model,
-		effort = with.effort,
+		effort = "low",
 	})
 	requests[coroutine.running()] = nil
 	local saved = request.saved
@@ -321,7 +307,10 @@ local function distill(model, env, messages, prompt, by)
 		log(model, { kind = "saved", calls = saved })
 	end
 	if not answer.ok then
-		log(model, { kind = "error", message = tostring(answer.error) })
+		local message = tostring(answer.error)
+		if not string.find(message, "turned off", 1, true) then
+			log(model, { kind = "error", message = message })
+		end
 	end
 end
 
@@ -381,15 +370,13 @@ local plugin = heiko.plugin({
 		search = true,
 		chats = true,
 		infer = true,
+		model = "luna",
 		transcript = true,
 	},
 	settings = {
 		schema = {
 			type = "object",
 			properties = {
-				family = { type = "string", enum = FAMILIES },
-				reasoning = { type = "string", enum = EFFORTS },
-				follow_chat = { type = "boolean" },
 				after_each_run = { type = "boolean" },
 				wake_lines = {
 					type = "integer",
@@ -399,14 +386,11 @@ local plugin = heiko.plugin({
 			},
 		},
 		default = {
-			family = "luna",
-			reasoning = "low",
-			follow_chat = false,
 			after_each_run = true,
 			wake_lines = tree.PROJECT_WAKE_LINES,
 		},
-		view = function(settings, _model, env)
-			return ui_settings.pane(settings, env.models)
+		view = function(settings, _model, _env)
+			return ui_settings.pane(settings)
 		end,
 	},
 	tools = {
@@ -709,11 +693,7 @@ local plugin = heiko.plugin({
 				if #(env.models or {}) == 0 then
 					return
 				end
-				local with = ui_settings.model(env.settings, env.models)
-				if with == nil then
-					local first = env.models[1]
-					with = { model = first and first.id or nil, effort = nil }
-				end
+				local with = { effort = "low" }
 				local at_ms = now_ms(env)
 				local function nap_if_pending(scope)
 					if scope ~= nil then

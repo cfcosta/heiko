@@ -61,6 +61,7 @@ pub(crate) struct InterfaceSink {
 /// through `chats`, `answer` through `forms`, and `interface` through
 /// `InterfaceSink`, gated strictly by `declaration.uses.*` (ADR 0067).
 pub(crate) struct ModelReach {
+    plugin_name: String,
     model: Option<heiko_ui_plugin::PluginModel>,
     /// The model `uses.model` names, if it names one.
     named: Option<String>,
@@ -103,6 +104,7 @@ impl ModelReach {
         let chats = chats.or_else(|| registry.chats());
         let agents = registry.agents();
         std::sync::Arc::new(Self {
+            plugin_name: declaration.name.clone(),
             model: registry.model_of(&declaration.name),
             named: declaration.uses.model.clone(),
             fallback: fallback.map(str::to_owned),
@@ -183,10 +185,34 @@ impl crate::infer::InferBackend for ModelReach {
         &self,
         requested: Option<&str>,
     ) -> Result<String, crate::infer::Refused> {
+        if let Some(reg) = &self.listed {
+            match reg.policy_of(&self.plugin_name) {
+                heiko_ui_plugin::model::PluginModelPolicy::Off => {
+                    return Err(
+                        "model requests are turned off for this plugin".into(),
+                    );
+                }
+                heiko_ui_plugin::model::PluginModelPolicy::Model(id) => {
+                    return Ok(id);
+                }
+                heiko_ui_plugin::model::PluginModelPolicy::Auto => {}
+            }
+        }
         let model = self
             .model
             .as_ref()
             .ok_or("there is no model to ask: the person is signed out")?;
+        match model.policy() {
+            heiko_ui_plugin::model::PluginModelPolicy::Off => {
+                return Err(
+                    "model requests are turned off for this plugin".into()
+                );
+            }
+            heiko_ui_plugin::model::PluginModelPolicy::Model(id) => {
+                return Ok(id);
+            }
+            heiko_ui_plugin::model::PluginModelPolicy::Auto => {}
+        }
         let named = requested.or(self.named.as_deref());
         let offered = model.models();
         model_named_in(named, self.fallback.as_deref(), &offered)
@@ -1110,6 +1136,7 @@ mod tests {
             store,
         );
         let reach = ModelReach {
+            plugin_name: "test".into(),
             model: Some(model.of("test")),
             named: Some("fake".into()),
             fallback: None,
@@ -1136,6 +1163,84 @@ mod tests {
             err.contains("output limit") || err.contains("cut off"),
             "expected length-limit refusal, got: {err}"
         );
+    }
+
+    #[tokio::test]
+    async fn model_reach_honors_off_and_pinned_plugin_model_policy() {
+        use heiko_ui_plugin::model::PluginModelPolicy;
+
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let llm = Arc::new(ScriptedModel::new().turn(|t| t.text("ok")));
+        let llm_ref = llm.clone();
+        let model = heiko_ui_plugin::Model::new(
+            move || Some(llm_ref.clone() as Arc<dyn heiko_ai::llm::Llm>),
+            store,
+        )
+        .with_policy(|plugin| match plugin {
+            "muted-plugin" => PluginModelPolicy::Off,
+            "pinned-plugin" => {
+                PluginModelPolicy::Model("custom-pinned-model".into())
+            }
+            _ => PluginModelPolicy::Auto,
+        });
+
+        // 1. Off refuses without ever calling the LLM.
+        let muted = ModelReach {
+            plugin_name: "muted-plugin".into(),
+            model: Some(model.of("muted-plugin")),
+            named: Some("fast".into()),
+            fallback: None,
+            decide: None,
+            chats: None,
+            agents: None,
+            place: Default::default(),
+            listed: None,
+            forms: None,
+            interface: None,
+        };
+        let reply = muted
+            .call(ToolCall {
+                id: "c1".into(),
+                name: "infer".into(),
+                args: json!({ "task": "title", "context": "hello" }),
+            })
+            .await
+            .unwrap();
+        assert_eq!(reply.value["ok"], json!(false), "{reply:?}");
+        assert!(
+            reply.value["error"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("turned off"),
+            "{reply:?}"
+        );
+        assert!(llm.requests().is_empty());
+
+        // 2. Pinned model overrides `uses.model` ("fast") and routes to the pinned id.
+        let pinned = ModelReach {
+            plugin_name: "pinned-plugin".into(),
+            model: Some(model.of("pinned-plugin")),
+            named: Some("fast".into()),
+            fallback: None,
+            decide: None,
+            chats: None,
+            agents: None,
+            place: Default::default(),
+            listed: None,
+            forms: None,
+            interface: None,
+        };
+        let reply = pinned
+            .call(ToolCall {
+                id: "c2".into(),
+                name: "infer".into(),
+                args: json!({ "task": "title", "context": "hello" }),
+            })
+            .await
+            .unwrap();
+        assert_eq!(reply.value["ok"], json!(true), "{reply:?}");
+        assert_eq!(llm.requests().len(), 1);
+        assert_eq!(llm.requests()[0].settings.model, "custom-pinned-model");
     }
 
     #[test]

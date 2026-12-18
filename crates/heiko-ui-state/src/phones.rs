@@ -164,6 +164,12 @@ impl PhoneEvent {
             Self::SetDefaultModel { agent, .. } => {
                 (format!("Default model of {agent}"), None)
             }
+            Self::SetAppModel { .. } => {
+                ("App background model".to_owned(), None)
+            }
+            Self::SetPluginModel { plugin, .. } => {
+                (format!("Model of {plugin}"), None)
+            }
             Self::HideModel { hidden: true, .. } => {
                 ("Hide a model".to_owned(), None)
             }

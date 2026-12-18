@@ -178,7 +178,68 @@ impl Default for ModelChoice {
 }
 
 /// One model the picker can offer: the provider's (ADR 0045).
-pub use heiko_ui_plugin::provider::ModelOption;
+pub use heiko_ui_plugin::{
+    model::{InferPlugin, PluginModelPolicy},
+    provider::ModelOption,
+};
+
+/// App-level model used by background tasks and plugins that declare
+/// `uses.infer = true` (when not overridden per plugin).
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(tag = "kind", content = "model", rename_all = "snake_case")]
+pub enum AppModel {
+    /// Let each plugin resolve its own declared tier/family across
+    /// in-process LLM providers.
+    #[default]
+    #[n(0)]
+    Auto,
+    /// Disable background/plugin `infer` requests unless overridden per plugin.
+    #[n(1)]
+    Off,
+    /// Route background/plugin `infer` requests to this specific in-process
+    /// model id.
+    #[n(2)]
+    Model(#[n(0)] String),
+}
+
+/// Per-plugin model override for a plugin that declares `uses.infer = true`.
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(tag = "kind", content = "model", rename_all = "snake_case")]
+pub enum PluginModelChoice {
+    /// Inherit [`ModelSettings::app_model`].
+    #[default]
+    #[n(0)]
+    AppDefault,
+    /// Disable `infer` requests for this plugin.
+    #[n(1)]
+    Off,
+    /// Route this plugin's `infer` requests to this specific in-process
+    /// model id.
+    #[n(2)]
+    Model(#[n(0)] String),
+}
 
 /// What the user decided about models. Saved by the host.
 #[derive(
@@ -208,6 +269,19 @@ pub struct ModelSettings {
         String,
         std::collections::BTreeMap<String, serde_json::Value>,
     >,
+    /// App-level model for background tasks and plugins that declare
+    /// `uses.infer = true`.
+    #[n(4)]
+    #[serde(default)]
+    pub app_model: AppModel,
+    /// Per-plugin model overrides, keyed by plugin id. Absent entries
+    /// default to [`PluginModelChoice::AppDefault`].
+    #[n(5)]
+    #[serde(
+        default,
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
+    pub plugin_models: std::collections::BTreeMap<String, PluginModelChoice>,
 }
 
 impl Default for ModelSettings {
@@ -217,6 +291,8 @@ impl Default for ModelSettings {
             hidden: Vec::new(),
             plugins: Default::default(),
             project_plugins: Default::default(),
+            app_model: AppModel::Auto,
+            plugin_models: Default::default(),
         }
     }
 }
@@ -226,6 +302,58 @@ impl ModelSettings {
         match self.defaults.iter_mut().find(|(name, _)| name == agent) {
             Some((_, current)) => *current = choice,
             None => self.defaults.push((agent.to_owned(), choice)),
+        }
+    }
+
+    pub fn set_app_model(&mut self, choice: AppModel) {
+        self.app_model = match choice {
+            AppModel::Model(id) if id.trim().is_empty() => AppModel::Auto,
+            other => other,
+        };
+    }
+
+    pub fn set_plugin_model(
+        &mut self,
+        plugin: &str,
+        choice: PluginModelChoice,
+    ) {
+        match choice {
+            PluginModelChoice::AppDefault => {
+                self.plugin_models.remove(plugin);
+            }
+            PluginModelChoice::Model(id) if id.trim().is_empty() => {
+                self.plugin_models.remove(plugin);
+            }
+            other => {
+                self.plugin_models.insert(plugin.to_owned(), other);
+            }
+        }
+    }
+
+    /// Effective choice for `plugin`, defaulting to [`Self::app_model`].
+    pub fn plugin_model(&self, plugin: &str) -> PluginModelChoice {
+        self.plugin_models
+            .get(plugin)
+            .cloned()
+            .unwrap_or(PluginModelChoice::AppDefault)
+    }
+
+    /// Resolves `plugin` to the runtime [`PluginModelPolicy`] enforced by
+    /// `heiko.infer` / `heiko.infer_all`.
+    pub fn resolve_plugin_model(&self, plugin: &str) -> PluginModelPolicy {
+        match self.plugin_models.get(plugin) {
+            Some(PluginModelChoice::Off) => PluginModelPolicy::Off,
+            Some(PluginModelChoice::Model(id)) if !id.trim().is_empty() => {
+                PluginModelPolicy::Model(id.clone())
+            }
+            _ => match &self.app_model {
+                AppModel::Auto => PluginModelPolicy::Auto,
+                AppModel::Off => PluginModelPolicy::Off,
+                AppModel::Model(id) if !id.trim().is_empty() => {
+                    PluginModelPolicy::Model(id.clone())
+                }
+                AppModel::Model(_) => PluginModelPolicy::Auto,
+            },
         }
     }
 
@@ -263,6 +391,11 @@ pub struct ProviderAccess {
     /// Whether this provider currently has an active sign-in.
     #[n(2)]
     pub signed_in: bool,
+    /// Whether this provider exposes an in-process `Llm` (false for external
+    /// CLI agents like Claude Code / Antigravity CLI).
+    #[n(3)]
+    #[serde(default)]
+    pub supports_infer: bool,
 }
 
 /// How the host reaches models, for the picker's footer: what fills
@@ -312,6 +445,11 @@ pub struct Models {
     /// The agents a default can be set for, with what they do.
     #[n(3)]
     pub agents: Vec<(String, String)>,
+    /// Active plugins declaring `uses.infer = true`, for per-plugin model
+    /// selectors on the Models and plugin settings pages.
+    #[n(4)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub infer_plugins: Vec<InferPlugin>,
 }
 
 /// Safe alert titles shared by the host and clients implementing the Models page.
@@ -326,6 +464,28 @@ impl Models {
             .providers
             .iter()
             .any(|access| access.id == provider && !access.signed_in)
+    }
+
+    /// Whether `provider` exposes an in-process `Llm` usable by background
+    /// app/plugin `infer` calls.
+    pub fn provider_supports_infer(&self, provider: &str) -> bool {
+        self.access
+            .providers
+            .iter()
+            .find(|access| access.id == provider)
+            .is_none_or(|access| access.signed_in && access.supports_infer)
+    }
+
+    /// Offered models usable for app-level and plugin `infer` calls
+    /// (in-process LLM providers only, excluding external CLI agents).
+    pub fn infer_options(&self) -> Vec<&ModelOption> {
+        self.options
+            .iter()
+            .filter(|option| {
+                !option.id.trim().is_empty()
+                    && self.provider_supports_infer(&option.provider)
+            })
+            .collect()
     }
 
     /// Preferences identify models by ID. An ID shared by multiple entries cannot
@@ -694,5 +854,98 @@ mod tests {
                 ModelChoice::new("gpt-5.5", Effort::Medium)
             )]
         );
+    }
+
+    #[test]
+    fn app_model_and_plugin_model_resolution_and_round_trip() {
+        let mut settings = ModelSettings::default();
+        assert_eq!(
+            settings.resolve_plugin_model("heiko-memory"),
+            PluginModelPolicy::Auto
+        );
+
+        settings.set_app_model(AppModel::Model("gpt-5.4-mini".into()));
+        assert_eq!(
+            settings.resolve_plugin_model("heiko-memory"),
+            PluginModelPolicy::Model("gpt-5.4-mini".into())
+        );
+
+        settings.set_plugin_model("heiko-memory", PluginModelChoice::Off);
+        assert_eq!(
+            settings.resolve_plugin_model("heiko-memory"),
+            PluginModelPolicy::Off
+        );
+        assert_eq!(
+            settings.resolve_plugin_model("heiko-titles"),
+            PluginModelPolicy::Model("gpt-5.4-mini".into())
+        );
+
+        settings.set_app_model(AppModel::Off);
+        settings.set_plugin_model(
+            "heiko-titles",
+            PluginModelChoice::Model("gemini-2.5-flash".into()),
+        );
+        assert_eq!(
+            settings.resolve_plugin_model("heiko-titles"),
+            PluginModelPolicy::Model("gemini-2.5-flash".into())
+        );
+        assert_eq!(
+            settings.resolve_plugin_model("heiko-suggestions"),
+            PluginModelPolicy::Off
+        );
+
+        // Resetting a plugin back to AppDefault removes the override cleanly.
+        settings
+            .set_plugin_model("heiko-titles", PluginModelChoice::AppDefault);
+        assert_eq!(
+            settings.plugin_model("heiko-titles"),
+            PluginModelChoice::AppDefault
+        );
+        assert_eq!(
+            settings.resolve_plugin_model("heiko-titles"),
+            PluginModelPolicy::Off
+        );
+
+        // JSON and CBOR round-trips preserve both app_model and plugin_models.
+        let json = serde_json::to_string(&settings).unwrap();
+        let from_json: ModelSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(from_json, settings);
+
+        let cbor = minicbor::to_vec(&settings).unwrap();
+        let from_cbor: ModelSettings = minicbor::decode(&cbor).unwrap();
+        assert_eq!(from_cbor, settings);
+    }
+
+    #[test]
+    fn infer_options_excludes_external_cli_providers() {
+        let mut in_proc = option("gpt-5.4-mini");
+        in_proc.provider = "chatgpt".into();
+        let mut external = option("agy-pro");
+        external.provider = "antigravity".into();
+        let models = Models {
+            options: vec![in_proc.clone(), external],
+            access: AccessInfo {
+                label: "ChatGPT + Agy".into(),
+                signed_in: true,
+                providers: vec![
+                    ProviderAccess {
+                        id: "chatgpt".into(),
+                        label: "ChatGPT".into(),
+                        signed_in: true,
+                        supports_infer: true,
+                    },
+                    ProviderAccess {
+                        id: "antigravity".into(),
+                        label: "Antigravity".into(),
+                        signed_in: true,
+                        supports_infer: false,
+                    },
+                ],
+            },
+            ..Models::default()
+        };
+        let infer = models.infer_options();
+        assert_eq!(infer.len(), 1);
+        assert_eq!(infer[0].id, "gpt-5.4-mini");
     }
 }

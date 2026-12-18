@@ -167,6 +167,7 @@ impl Reach for ToolReach {
 /// What a run hook reaches besides a tool's call (ADR 0050): the model,
 /// as `infer`, and the decider, both charged to the run and cancelled with it.
 pub(super) struct RunReach {
+    pub(super) plugin_name: String,
     pub(super) plugin: PluginCtx,
     pub(super) decide: Option<Arc<dyn Decider>>,
     /// The model `uses.model` names, if it names one.
@@ -250,6 +251,28 @@ impl crate::infer::InferBackend for RunReach {
         &self,
         requested: Option<&str>,
     ) -> Result<String, Refused> {
+        if let Some(reg) = &self.listed {
+            match reg.policy_of(&self.plugin_name) {
+                heiko_ui_plugin::model::PluginModelPolicy::Off => {
+                    return Err(
+                        "model requests are turned off for this plugin".into(),
+                    );
+                }
+                heiko_ui_plugin::model::PluginModelPolicy::Model(id) => {
+                    return Ok(id);
+                }
+                heiko_ui_plugin::model::PluginModelPolicy::Auto => {
+                    let named = requested.or(self.named.as_deref());
+                    let offered = reg.live_models();
+                    return Ok(crate::slots::model_named_in(
+                        named,
+                        Some(&self.run_model),
+                        &offered,
+                    )
+                    .unwrap_or_default());
+                }
+            }
+        }
         let named = requested.or(self.named.as_deref());
         Ok(crate::slots::model_named(named, Some(&self.run_model))
             .unwrap_or_default())

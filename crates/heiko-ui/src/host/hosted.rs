@@ -80,6 +80,7 @@ impl Host {
         let (slots, over) =
             (Arc::downgrade(&self.slots), self.provider_override.clone());
         let (models_slots, models_over) = (slots.clone(), over.clone());
+        let policy_settings = self.settings.clone();
         heiko_ui_plugin::Model::new(
             move || {
                 if let Some(provider) = over.get().cloned() {
@@ -101,6 +102,9 @@ impl Host {
         )
         .with_models(move || {
             if let Some(provider) = models_over.get().cloned() {
+                if provider.llm().is_none() {
+                    return Vec::new();
+                }
                 return provider.models();
             }
             let Some(slots) = models_slots.upgrade() else {
@@ -112,6 +116,9 @@ impl Host {
                 .all(&heiko_ui_plugin::provider::PROVIDER);
             let mut out = Vec::new();
             for (id, provider) in providers {
+                if provider.llm().is_none() {
+                    continue;
+                }
                 let label = provider.label().unwrap_or_default();
                 for mut option in provider.models() {
                     if option.provider.is_empty() {
@@ -124,6 +131,12 @@ impl Host {
                 }
             }
             out
+        })
+        .with_policy(move |plugin| {
+            policy_settings
+                .lock()
+                .expect("not poisoned")
+                .resolve_plugin_model(plugin)
         })
     }
 
