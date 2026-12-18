@@ -2,6 +2,7 @@
 //! inside the Luau root.
 
 pub(crate) mod agents;
+pub(crate) mod client_surfaces;
 pub(crate) mod composer_slash;
 pub(crate) mod inbox;
 pub(crate) mod inspector;

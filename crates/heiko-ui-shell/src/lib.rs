@@ -9,6 +9,7 @@ pub mod format;
 pub mod machines;
 pub mod sample;
 pub mod text_buffer;
+pub mod types;
 
 pub use effect::{FolderRequest, ShellEffect};
 pub use machines::{
@@ -20,6 +21,30 @@ pub use machines::{
     local_field,
 };
 pub use text_buffer::{EditBuffer, TextBuffer};
+pub use types::{
+    BuiltInSlashCommand,
+    ComposerImage,
+    ComposerMode,
+    ComposerSave,
+    DesktopAction,
+    FetchedTreeCache,
+    ForkIntent,
+    PendingSteer,
+    PrInput,
+    ResolvedInboxItem,
+    RunAlert,
+    RunId,
+    SLASH_COMMANDS,
+    ShellAction,
+    ShellEvent,
+    ShellLayout,
+    ShipPending,
+    ShipRequest,
+    SteeringDelivery,
+    WaitingInboxRun,
+    default_agent,
+    inbox_plugin_resolution_id,
+};
 
 #[cfg(test)]
 mod tests {

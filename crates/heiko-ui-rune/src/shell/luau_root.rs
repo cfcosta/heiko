@@ -399,7 +399,8 @@ impl SliceMounts {
                 )
             })
             .or_else(|| {
-                self.client_surfaces.draw_mount(
+                native_slots::client_surfaces::draw_mount(
+                    &self.client_surfaces,
                     mount,
                     &input?.client_surfaces,
                     frame,
@@ -1782,6 +1783,30 @@ impl Live {
             native_slots::widgets::SETUP_REPOS_FILTER_SLOT => {
                 Some(native_slots::setup::setup_repo_filter(state, frame.theme))
             }
+            ui_state::models::openrouter_account::SIGNIN_SLOT => {
+                native_slots::models::draw_oauth_signin_slot(
+                    input?.openrouter_slot.as_ref()?,
+                    state,
+                    child_frame,
+                    &self.openrouter_signin,
+                )
+            }
+            ui_state::models::google_account::SIGNIN_SLOT => {
+                native_slots::models::draw_oauth_signin_slot(
+                    input?.google_slot.as_ref()?,
+                    state,
+                    child_frame,
+                    &self.google_signin,
+                )
+            }
+            ui_state::models::chatgpt_account::SIGNIN_SLOT => {
+                native_slots::models::draw_oauth_signin_slot(
+                    input?.chatgpt_slot.as_ref()?,
+                    state,
+                    child_frame,
+                    &self.chatgpt_signin,
+                )
+            }
             _ => draw_input_slot!(
                 native_slots::inspector::PANEL_SLOT => inspector_slot.draw_panel(
                     state,
@@ -1790,9 +1815,6 @@ impl Live {
                 ),
                 native_slots::setup::SLOT => setup_provider_slot.draw(state, child_frame, self.scoped_mounts.get(&ScopedMountKey::SetupProvider)?),
                 native_slots::phones_management::PAIRING_SLOT => phones_pairing_slot.draw(state, child_frame),
-                ui_state::models::openrouter_account::SIGNIN_SLOT => openrouter_slot.draw(state, child_frame, &self.openrouter_signin),
-                ui_state::models::google_account::SIGNIN_SLOT => google_slot.draw(state, child_frame, &self.google_signin),
-                ui_state::models::chatgpt_account::SIGNIN_SLOT => chatgpt_slot.draw(state, child_frame, &self.chatgpt_signin),
                 native_slots::agents::PLUGIN_DETAILS_SETTINGS_SLOT => plugin_details_settings.draw(state, child_frame, self.scoped_mounts.get(&ScopedMountKey::PluginDetailsSettings)?),
                 native_slots::issues::TRIAGE_SLOT => issue_detail_slot.draw_triage(frame.theme),
                 native_slots::inbox::BODY => inbox_preview_slot.draw_body(state, child_frame, self.scoped_mounts.get(&ScopedMountKey::InboxPreview)),

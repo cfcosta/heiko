@@ -48,7 +48,7 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "Luau root agents native slot queries heiko-luau-plugins manager",
     ),
     (
-        "heiko-ui-rune/src/shell/luau_root/native_slots/inbox_list.rs",
+        "heiko-ui-rune/src/shell/luau_root/native_slots/inbox.rs",
         "heiko_direnv",
         "Luau root inbox list projects pending direnv approvals",
     ),

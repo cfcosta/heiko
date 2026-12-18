@@ -128,10 +128,12 @@ fn draw_draft_field(
     let key = (run.clone(), repo_id.to_owned());
     let stored = state.pr_inputs.get(&key);
     let edit = match field {
-        DraftFieldKind::Title => stored
-            .map_or_else(|| TextEdit::new(title), |input| input.title.clone()),
+        DraftFieldKind::Title => stored.map_or_else(
+            || TextEdit::new(title),
+            |input| input.title.0.clone(),
+        ),
         DraftFieldKind::Body => stored
-            .map_or_else(|| TextEdit::new(body), |input| input.body.clone()),
+            .map_or_else(|| TextEdit::new(body), |input| input.body.0.clone()),
     };
     let single = field == DraftFieldKind::Title;
     let which = if single { "title" } else { "body" };
@@ -148,9 +150,9 @@ fn draw_draft_field(
     .on_edit(edit_access(move |s: &mut RuneShellState| {
         let input = s.pr_input(&run_edit, &repo_edit);
         if single {
-            &mut input.title
+            &mut *input.title
         } else {
-            &mut input.body
+            &mut *input.body
         }
     }))
     .on_input_change(move |s: &mut RuneShellState, _tx| {

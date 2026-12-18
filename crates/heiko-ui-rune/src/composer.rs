@@ -1,13 +1,5 @@
 //! Native composer and run footer mounted by Luau new-run, inbox, and transcript slices.
 
-/// Which surface hosts the composer field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Mode {
-    NewRun,
-    Run,
-    Preview,
-}
-
 use std::rc::Rc;
 
 use heiko_ui_kit_rune::{
@@ -15,6 +7,7 @@ use heiko_ui_kit_rune::{
     theme::{Theme, Type, control, radius, size, sp, text_style},
 };
 use heiko_ui_plugin::points::{self, AtProject, AtRun};
+pub(crate) use heiko_ui_shell::ComposerMode as Mode;
 use heiko_ui_state::{
     route::Route,
     view::{Ending, RunView},
