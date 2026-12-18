@@ -5,10 +5,7 @@ use std::collections::BTreeSet;
 
 use heiko_ui_data::markdown::{self, Block, Span as MdSpan};
 use heiko_ui_kit_rune::assets::State;
-use heiko_ui_plugin::{
-    points::{self, AtAnchor, AtCard, AtMessage, AtRun},
-    step::{Body, Receipt, Step},
-};
+use heiko_ui_plugin::points::{self, AtAnchor, AtCard, AtMessage, AtRun};
 use heiko_ui_state::{
     route::Route,
     run_display::RunDisplay,
@@ -38,15 +35,18 @@ use crate::{
         MAX_LABEL_BYTES,
         canonical_digest as digest,
         display_capped as capped,
+        native_slots::transcript_tools::{
+            ResolvedToolStep,
+            resolve_tool_step,
+            select_tool_items,
+        },
     },
 };
 
 const MAX_TEXT_BYTES: usize = 4096;
 const MAX_PREVIEW_BYTES: usize = 512;
 const MAX_URL_BYTES: usize = 2048;
-const MAX_SUMMARY_BYTES: usize = 2048;
 const MAX_TEXT_ROWS: usize = 64;
-const MAX_TOOL_ROWS: usize = 128;
 const MAX_PLUGIN_SLOTS_PER_POINT: usize = 8;
 const MAX_EVENTS: usize = 64;
 const MAX_REPOS: usize = 16;
@@ -96,6 +96,35 @@ pub(super) fn insert(
     );
 }
 
+fn notice_json(
+    label: impl Into<String>,
+    detail: Option<String>,
+    error: bool,
+    retry: Option<bool>,
+) -> Value {
+    json!({
+        "kind": "notice",
+        "label": label.into(),
+        "detail": detail,
+        "error": error,
+        "retry": retry,
+    })
+}
+
+fn retry_notice_json(
+    attempt: u32,
+    delay: std::time::Duration,
+    error: &str,
+    retry: Option<bool>,
+) -> Value {
+    notice_json(
+        capped(&format_retry_label(attempt, delay), MAX_LABEL_BYTES),
+        (!error.trim().is_empty()).then(|| capped(error, MAX_TEXT_BYTES)),
+        false,
+        retry,
+    )
+}
+
 fn stop_notice_parts(
     stop: &heiko_agent::event::StopReason,
     ended: bool,
@@ -138,7 +167,6 @@ fn capture_transcript_page(
         row_ids.push(id.clone());
         rows.push(json!({
             "id": id,
-            "revision": "",
             "selected": row_selected,
             "item": project_page_row_kind(item, ended, fork_status),
         }));
@@ -213,22 +241,12 @@ fn project_page_row_kind(
             attempt,
             delay,
             error,
-        } => json!({
-            "kind": "notice",
-            "label": capped(&format_retry_label(*attempt, *delay), MAX_LABEL_BYTES),
-            "detail": (!error.trim().is_empty()).then(|| capped(error, MAX_TEXT_BYTES)),
-            "error": false,
-        }),
+        } => retry_notice_json(*attempt, *delay, error, None),
         Item::Stop { stop, .. } => {
             if let Some((label, detail, is_error)) =
                 stop_notice_parts(stop, ended)
             {
-                json!({
-                    "kind": "notice",
-                    "label": label,
-                    "detail": detail,
-                    "error": is_error,
-                })
+                notice_json(label, detail, is_error, None)
             } else {
                 json!({ "kind": "other", "label": "Stopped" })
             }
@@ -305,9 +323,9 @@ fn capture_transcript_text(
     let mut rows = Vec::new();
     let mut seen_ids = BTreeSet::new();
     let mut row_ids = Vec::new();
-    let mut push_row = |id: String, rev_key: String, kind: Value| {
-        row_ids.push(rev_key);
-        rows.push(json!({ "id": id, "revision": "", "kind": kind }));
+    let mut push_row = |id: String, rev_key: Option<String>, kind: Value| {
+        row_ids.push(rev_key.unwrap_or_else(|| id.clone()));
+        rows.push(json!({ "id": id, "kind": kind }));
     };
 
     for (idx, item) in run.items.iter().enumerate() {
@@ -323,10 +341,9 @@ fn capture_transcript_text(
                     (!contributions_by(state, points::USER_MESSAGE, &at_msg)
                         .is_empty())
                     .then(|| format!("native/transcript-user/{id}"));
-                let rev = id.clone();
                 push_row(
                     id,
-                    rev,
+                    None,
                     json!({
                         "kind": "user",
                         "text": capped(body, MAX_TEXT_BYTES),
@@ -336,47 +353,31 @@ fn capture_transcript_text(
             }
             Item::Text(body) | Item::Heiko(body) => {
                 let kind = assistant_text_kind(&id, body);
-                let rev = id.clone();
-                push_row(id, rev, kind);
+                push_row(id, None, kind);
             }
             Item::Plugin(note) => {
                 let kind = assistant_text_kind(&id, &note.text);
-                let rev = id.clone();
-                push_row(id, rev, kind);
+                push_row(id, None, kind);
             }
             Item::Retry {
                 attempt,
                 delay,
                 error,
             } => {
-                let rev = id.clone();
                 push_row(
                     id,
-                    rev,
-                    json!({
-                        "kind": "notice",
-                        "label": capped(&format_retry_label(*attempt, *delay), MAX_LABEL_BYTES),
-                        "detail": (!error.trim().is_empty()).then(|| capped(error, MAX_TEXT_BYTES)),
-                        "error": false,
-                        "retry": true,
-                    }),
+                    None,
+                    retry_notice_json(*attempt, *delay, error, Some(true)),
                 );
             }
             Item::Stop { stop, .. } => {
                 if let Some((label, detail, is_error)) =
                     stop_notice_parts(stop, ended)
                 {
-                    let rev = id.clone();
                     push_row(
                         id,
-                        rev,
-                        json!({
-                            "kind": "notice",
-                            "label": label,
-                            "detail": detail,
-                            "error": is_error,
-                            "retry": false,
-                        }),
+                        None,
+                        notice_json(label, detail, is_error, Some(false)),
                     );
                 }
             }
@@ -398,7 +399,7 @@ fn capture_transcript_text(
                 );
                 push_row(
                     id,
-                    anchor_revision.clone(),
+                    Some(anchor_revision.clone()),
                     json!({
                         "kind": "anchor",
                         "plugin": capped(plugin, MAX_LABEL_BYTES),
@@ -416,18 +417,15 @@ fn capture_transcript_text(
     if matches!(run.status, ViewRunStatus::Interrupted)
         && !matches!(run.items.last(), Some(Item::Stop { .. }))
     {
-        let id = format!("notice:interrupted:{}", run.id.0);
-        let rev = id.clone();
         push_row(
-            id,
-            rev,
-            json!({
-                "kind": "notice",
-                "label": "Run interrupted",
-                "detail": "Send a message to continue.",
-                "error": false,
-                "retry": false,
-            }),
+            format!("notice:interrupted:{}", run.id.0),
+            None,
+            notice_json(
+                "Run interrupted",
+                Some("Send a message to continue.".to_owned()),
+                false,
+                Some(false),
+            ),
         );
     }
 
@@ -548,28 +546,7 @@ fn capture_transcript_tools(
     project: Option<&str>,
     run: &RunView,
 ) -> Value {
-    let mut selected: Vec<(&Item, &ToolCard)> = Vec::new();
-    let mut seen_calls = BTreeSet::new();
-    let items: Box<dyn Iterator<Item = &Item>> = if state.transcript_follow_tail
-    {
-        Box::new(run.items.iter().rev())
-    } else {
-        Box::new(run.items.iter())
-    };
-    for item in items {
-        if selected.len() >= MAX_TOOL_ROWS {
-            break;
-        }
-        if let Item::Tool(card) = item
-            && seen_calls.insert(card.call_id.as_str())
-        {
-            selected.push((item, card.as_ref()));
-        }
-    }
-    if state.transcript_follow_tail {
-        selected.reverse();
-    }
-
+    let selected = select_tool_items(&run.items, state.transcript_follow_tail);
     let mut rows = Vec::with_capacity(selected.len());
     let mut seen_ids = BTreeSet::new();
     let mut row_digests = Vec::with_capacity(selected.len());
@@ -577,13 +554,13 @@ fn capture_transcript_tools(
     for (item, card) in selected {
         let id = unique_item_id(logical_item_id(&run.id, item), &mut seen_ids);
         rows.push(project_tool_row(state, run, card, &id));
-        row_digests.push((id, card.call_id.clone()));
+        row_digests.push((id, card.call_id.as_str()));
     }
 
-    let run_str = run.id.0.to_string();
+    let run_str = run.id.0.as_ref();
     json!({
         "run": run_str,
-        "revision": digest((project, &run_str, &row_digests)),
+        "revision": digest((project, run_str, &row_digests)),
         "rows": rows,
     })
 }
@@ -603,140 +580,28 @@ fn plugin_slots<Out: 'static>(
         .collect()
 }
 
-fn fallback_summary(card: &ToolCard) -> Option<Value> {
-    if card.dropped.is_some() {
-        return None;
-    }
-    let args = match &card.data.args {
-        Value::Null => None,
-        Value::Object(map) if map.is_empty() => None,
-        other => serde_json::to_string_pretty(other)
-            .ok()
-            .map(|text| capped(&text, MAX_SUMMARY_BYTES)),
-    };
-    let (output, output_is_error) = if let Some(res) = card.data.result.as_ref()
-    {
-        if !res.text.is_empty() {
-            (Some(capped(&res.text, MAX_SUMMARY_BYTES)), res.error)
-        } else {
-            (None, false)
-        }
-    } else if let Some(partial) =
-        card.data.partial.as_ref().filter(|p| !p.is_empty())
-    {
-        (Some(capped(partial, MAX_SUMMARY_BYTES)), false)
-    } else {
-        (None, false)
-    };
-    let error = match &card.state {
-        ToolState::Failed(err) if !err.trim().is_empty() => {
-            let shown =
-                output.as_ref().is_some_and(|t| t.contains(err.as_str()));
-            (!shown).then(|| capped(err, MAX_SUMMARY_BYTES))
-        }
-        ToolState::Blocked { plugin, reason } if !reason.trim().is_empty() => {
-            let msg = if reason.starts_with("Blocked by") {
-                reason.clone()
-            } else {
-                format!("Blocked by {plugin}: {reason}")
-            };
-            Some(capped(&msg, MAX_SUMMARY_BYTES))
-        }
-        _ => None,
-    };
-    if args.is_none() && output.is_none() && error.is_none() {
-        return None;
-    }
-    Some(json!({
-        "args": args,
-        "output": output,
-        "output_is_error": output_is_error,
-        "error": error,
-    }))
-}
-
 fn project_tool_row(
     state: &RuneShellState,
     run: &RunView,
     card: &ToolCard,
     id: &str,
 ) -> Value {
-    let at = AtCard {
-        run: run.info(),
-        call_id: card.call_id.clone(),
-        tool: card.tool.clone(),
-        keys: card.anchors.iter().map(|(_, k)| k.clone()).collect(),
-        data: card.data.clone(),
-        summary: card.summary.clone(),
-        cut: card.cut.as_deref().cloned(),
-    };
-    let (card_owner, step) = if card.dropped.is_none() {
-        contributions_by(state, points::CARD, &at)
-            .into_iter()
-            .next()
-            .map_or((None, Step::default()), |(owner, st)| (Some(owner), st))
-    } else {
-        (None, Step::default())
-    };
-
-    let mark_state = if step.waits {
-        Some(State::Asks)
-    } else if step.failed.is_some() {
-        Some(State::Failing)
-    } else if step.going {
-        Some(State::Working)
-    } else {
-        match &card.state {
-            ToolState::Running => Some(State::Working),
-            ToolState::Failed(_) | ToolState::Blocked { .. } => {
-                Some(State::Failing)
-            }
-            ToolState::Flagged { .. } => Some(State::Asks),
-            ToolState::Done { .. } => None,
-        }
-    };
-    let mark = mark_state.map_or_else(
-        || "none".to_owned(),
-        |st| format!("{st:?}").to_lowercase(),
-    );
+    let ResolvedToolStep {
+        at,
+        card_owner,
+        step,
+        mark_state,
+        mark,
+        receipt,
+        fallback,
+        always_open,
+        has_body,
+        expanded,
+    } = resolve_tool_step(state, run, card);
     let subject = capped(
         step.subject.as_deref().unwrap_or(card.summary.as_str()),
         MAX_LABEL_BYTES,
     );
-    let said = step
-        .receipt
-        .iter()
-        .map(Receipt::text)
-        .collect::<Vec<_>>()
-        .join(" · ");
-    let raw_receipt = if !said.is_empty() {
-        said
-    } else {
-        match &card.state {
-            ToolState::Done { summary } => summary.clone().unwrap_or_default(),
-            ToolState::Failed(err) => {
-                err.lines().next().unwrap_or(err.as_str()).to_owned()
-            }
-            ToolState::Blocked { reason, .. } => {
-                reason.lines().next().unwrap_or(reason.as_str()).to_owned()
-            }
-            ToolState::Running | ToolState::Flagged { .. } => String::new(),
-        }
-    };
-    let receipt = capped(&raw_receipt, MAX_LABEL_BYTES);
-
-    let fallback = step
-        .body
-        .is_none()
-        .then(|| fallback_summary(card))
-        .flatten();
-    let always_open =
-        matches!(step.body, Some(Body::Tree { folds: false, .. }));
-    let has_body = step.body.is_some() || fallback.is_some();
-    let expanded = always_open
-        || state
-            .expanded_cards
-            .contains(&(run.id.0.to_string(), card.call_id.clone()));
 
     json!({
         "id": id,
@@ -908,10 +773,10 @@ fn capture_inspector(
         active_selected = DETAILS_SECTION.to_owned();
     }
 
-    let run_str = live_run.id.0.to_string();
+    let run_str = live_run.id.0.as_ref();
     json!({
         "revision": digest((
-            project, &run_str, placement, open, &active_selected,
+            project, run_str, placement, open, &active_selected,
             tabs.len(), events_open, event_count, events.len(), has_panel_body,
         )),
         "run": run_str,

@@ -201,17 +201,17 @@ fn capture_issues_board(state: &RuneShellState) -> Option<Value> {
         }
     }
 
-    let mut col_titles: BTreeMap<&str, String> = BTreeMap::new();
-    let mut raw_columns: Vec<(String, String, usize)> =
-        Vec::with_capacity(book.columns.len() + 1);
-    for column in &book.columns {
-        let title = label_or(&column.title, &column.id, 80);
-        col_titles.insert(column.id.as_str(), title.clone());
-        let count = col_counts.get(column.id.as_str()).copied().unwrap_or(0);
-        raw_columns.push((column.id.clone(), title, count));
-    }
+    let mut raw_columns: Vec<(String, String, usize)> = book
+        .columns
+        .iter()
+        .map(|column| {
+            let title = label_or(&column.title, &column.id, 80);
+            let count =
+                col_counts.get(column.id.as_str()).copied().unwrap_or(0);
+            (column.id.clone(), title, count)
+        })
+        .collect();
     if !book.columns.is_empty() && ungrouped_count > 0 {
-        col_titles.insert(other_column_id, "Other".to_owned());
         raw_columns.push((
             other_column_id.to_owned(),
             "Other".to_owned(),
@@ -316,16 +316,17 @@ fn capture_issues_board(state: &RuneShellState) -> Option<Value> {
     let issues: Vec<Value> = visible_issues
         .iter()
         .map(|issue| {
-            let column = if known_columns.contains(issue.column.as_str()) {
+            let column = if known_columns.contains(issue.column.as_str())
+                || book.columns.is_empty()
+            {
                 issue.column.as_str()
-            } else if !book.columns.is_empty() {
-                other_column_id
             } else {
-                issue.column.as_str()
+                other_column_id
             };
-            let column_title = col_titles
-                .get(column)
-                .map(String::as_str)
+            let column_title = raw_columns
+                .iter()
+                .find(|(id, _, _)| id == column)
+                .map(|(_, title, _)| title.as_str())
                 .unwrap_or(issue.column.as_str());
             let (run_title, run_status) = match issue.runs.last() {
                 Some(last_run) => {
@@ -393,9 +394,10 @@ fn capture_issue_detail(
 ) -> Value {
     let found_issue = found.map(|(_, issue)| issue);
     let found_book = found.map(|(book, _)| book);
-    let found_column = found
+    let column = found
         .map(|(book, issue)| {
-            book.columns
+            let raw = book
+                .columns
                 .iter()
                 .find(|c| c.id == issue.column)
                 .map(|c| {
@@ -405,7 +407,8 @@ fn capture_issue_detail(
                         c.title.as_str()
                     }
                 })
-                .unwrap_or(issue.column.as_str())
+                .unwrap_or(issue.column.as_str());
+            display(raw, 80)
         })
         .unwrap_or_default();
     let has_matching_moves = found_book
@@ -421,7 +424,6 @@ fn capture_issue_detail(
     let description = found_issue
         .map(|i| display_multiline_capped(&i.description, 16_384))
         .unwrap_or_default();
-    let column = display(found_column, 80);
     let priority = found_issue
         .map(|i| display(&i.priority, 32))
         .unwrap_or_default();

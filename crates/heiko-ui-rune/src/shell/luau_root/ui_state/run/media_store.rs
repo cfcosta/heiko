@@ -103,14 +103,12 @@ impl Default for DraftMediaStore {
 }
 
 impl DraftMediaStore {
-    #[allow(dead_code)]
     pub(crate) fn editor_epoch(&self) -> u64 {
         self.editor_epoch
     }
 
     /// Invalidates in-flight paste targets when the native composer editor is
     /// replaced or unmounted.
-    #[allow(dead_code)]
     pub(crate) fn bump_editor_epoch(&mut self) -> u64 {
         self.editor_epoch = self.editor_epoch.saturating_add(1);
         self.editor_epoch
@@ -187,7 +185,6 @@ impl DraftMediaStore {
         Ok(ids)
     }
 
-    #[allow(dead_code)]
     pub(crate) fn rename_attachment(
         &mut self,
         draft_key: &str,
@@ -246,13 +243,7 @@ impl DraftMediaStore {
             .by_draft
             .remove(draft_key)
             .is_some_and(|v| !v.is_empty());
-        if self
-            .previewing
-            .as_ref()
-            .is_some_and(|(key, _)| key == draft_key)
-        {
-            self.previewing = None;
-        }
+        self.clear_preview_for(draft_key);
         removed
     }
 
@@ -287,6 +278,11 @@ impl DraftMediaStore {
         _revision: impl Into<String>,
     ) -> Vec<ComposerImage> {
         let attachments = self.by_draft.remove(draft_key).unwrap_or_default();
+        self.clear_preview_for(draft_key);
+        attachments.into_iter().map(|item| item.image).collect()
+    }
+
+    fn clear_preview_for(&mut self, draft_key: &str) {
         if self
             .previewing
             .as_ref()
@@ -294,7 +290,6 @@ impl DraftMediaStore {
         {
             self.previewing = None;
         }
-        attachments.into_iter().map(|item| item.image).collect()
     }
 
     fn allocate_id(&mut self) -> String {

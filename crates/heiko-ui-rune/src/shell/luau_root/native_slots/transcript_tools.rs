@@ -52,12 +52,145 @@ const MAX_SUMMARY_BYTES: usize = 2048;
 const MAX_ROWS: usize = 128;
 const MAX_PLUGIN_SLOTS_PER_POINT: usize = 8;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct FallbackSummary {
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub(in crate::shell::luau_root) struct FallbackSummary {
     args: Option<String>,
     output: Option<String>,
     output_is_error: bool,
     error: Option<String>,
+}
+
+pub(in crate::shell::luau_root) struct ResolvedToolStep {
+    pub(in crate::shell::luau_root) at: AtCard,
+    pub(in crate::shell::luau_root) card_owner: Option<&'static str>,
+    pub(in crate::shell::luau_root) step: Step,
+    pub(in crate::shell::luau_root) mark_state: Option<State>,
+    pub(in crate::shell::luau_root) mark: String,
+    pub(in crate::shell::luau_root) receipt: String,
+    pub(in crate::shell::luau_root) fallback: Option<FallbackSummary>,
+    pub(in crate::shell::luau_root) always_open: bool,
+    pub(in crate::shell::luau_root) has_body: bool,
+    pub(in crate::shell::luau_root) expanded: bool,
+}
+
+pub(in crate::shell::luau_root) fn select_tool_items(
+    items: &[Item],
+    follow_tail: bool,
+) -> Vec<(&Item, &ToolCard)> {
+    let mut selected = Vec::new();
+    let mut seen_calls = BTreeSet::new();
+    let iter: Box<dyn Iterator<Item = &Item>> = if follow_tail {
+        Box::new(items.iter().rev())
+    } else {
+        Box::new(items.iter())
+    };
+    for item in iter {
+        if selected.len() >= MAX_ROWS {
+            break;
+        }
+        if let Item::Tool(card) = item
+            && seen_calls.insert(card.call_id.as_str())
+        {
+            selected.push((item, card.as_ref()));
+        }
+    }
+    if follow_tail {
+        selected.reverse();
+    }
+    selected
+}
+
+pub(in crate::shell::luau_root) fn resolve_tool_step(
+    state: &RuneShellState,
+    run: &RunView,
+    card: &ToolCard,
+) -> ResolvedToolStep {
+    let at = AtCard {
+        run: run.info(),
+        call_id: card.call_id.clone(),
+        tool: card.tool.clone(),
+        keys: card.anchors.iter().map(|(_, k)| k.clone()).collect(),
+        data: card.data.clone(),
+        summary: card.summary.clone(),
+        cut: card.cut.as_deref().cloned(),
+    };
+    let (card_owner, step) = if card.dropped.is_none() {
+        contributions_by(state, points::CARD, &at)
+            .into_iter()
+            .next()
+            .map_or((None, Step::default()), |(owner, st)| (Some(owner), st))
+    } else {
+        (None, Step::default())
+    };
+
+    let mark_state = if step.waits {
+        Some(State::Asks)
+    } else if step.failed.is_some() {
+        Some(State::Failing)
+    } else if step.going {
+        Some(State::Working)
+    } else {
+        match &card.state {
+            ToolState::Running => Some(State::Working),
+            ToolState::Failed(_) | ToolState::Blocked { .. } => {
+                Some(State::Failing)
+            }
+            ToolState::Flagged { .. } => Some(State::Asks),
+            ToolState::Done { .. } => None,
+        }
+    };
+    let mark = mark_state.map_or_else(
+        || "none".to_owned(),
+        |st| format!("{st:?}").to_lowercase(),
+    );
+
+    let said = step
+        .receipt
+        .iter()
+        .map(Receipt::text)
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let raw_receipt = if !said.is_empty() {
+        said
+    } else {
+        match &card.state {
+            ToolState::Done { summary } => summary.clone().unwrap_or_default(),
+            ToolState::Failed(err) => {
+                err.lines().next().unwrap_or(err.as_str()).to_owned()
+            }
+            ToolState::Blocked { reason, .. } => {
+                reason.lines().next().unwrap_or(reason.as_str()).to_owned()
+            }
+            ToolState::Running | ToolState::Flagged { .. } => String::new(),
+        }
+    };
+    let receipt = capped(&raw_receipt, MAX_LABEL_BYTES);
+
+    let fallback = step
+        .body
+        .is_none()
+        .then(|| fallback_summary(card))
+        .flatten();
+    let always_open =
+        matches!(step.body, Some(Body::Tree { folds: false, .. }));
+    let has_body = step.body.is_some() || fallback.is_some();
+    let expanded = always_open
+        || state
+            .expanded_cards
+            .contains(&(run.id.0.to_string(), card.call_id.clone()));
+
+    ResolvedToolStep {
+        at,
+        card_owner,
+        step,
+        mark_state,
+        mark,
+        receipt,
+        fallback,
+        always_open,
+        has_body,
+        expanded,
+    }
 }
 
 #[derive(PartialEq)]
@@ -174,29 +307,9 @@ impl TranscriptTools {
         );
 
         let mut slots = BTreeMap::new();
-        let mut seen_calls = BTreeSet::new();
-        let mut selected: Vec<&ToolCard> = Vec::new();
-        let items: Box<dyn Iterator<Item = &Item>> =
-            if state.transcript_follow_tail {
-                Box::new(run.items.iter().rev())
-            } else {
-                Box::new(run.items.iter())
-            };
-        for item in items {
-            if selected.len() >= MAX_ROWS {
-                break;
-            }
-            if let Item::Tool(card) = item
-                && seen_calls.insert(card.call_id.as_str())
-            {
-                selected.push(card.as_ref());
-            }
-        }
-        if state.transcript_follow_tail {
-            selected.reverse();
-        }
-
-        for card in selected {
+        for (_, card) in
+            select_tool_items(&run.items, state.transcript_follow_tail)
+        {
             populate_tool_slots(state, &run, card, &mut slots);
         }
 
@@ -363,80 +476,18 @@ fn populate_tool_slots(
     card: &ToolCard,
     slots: &mut BTreeMap<String, ToolSlot>,
 ) {
-    let at = AtCard {
-        run: run.info(),
-        call_id: card.call_id.clone(),
-        tool: card.tool.clone(),
-        keys: card.anchors.iter().map(|(_, k)| k.clone()).collect(),
-        data: card.data.clone(),
-        summary: card.summary.clone(),
-        cut: card.cut.as_deref().cloned(),
-    };
-
-    let (card_owner, step) = if card.dropped.is_none() {
-        contributions_by(state, points::CARD, &at)
-            .into_iter()
-            .next()
-            .map_or((None, Step::default()), |(owner, st)| (Some(owner), st))
-    } else {
-        (None, Step::default())
-    };
-
-    let mark_state: Option<State> = if step.waits {
-        Some(State::Asks)
-    } else if step.failed.is_some() {
-        Some(State::Failing)
-    } else if step.going {
-        Some(State::Working)
-    } else {
-        match &card.state {
-            ToolState::Running => Some(State::Working),
-            ToolState::Failed(_) | ToolState::Blocked { .. } => {
-                Some(State::Failing)
-            }
-            ToolState::Flagged { .. } => Some(State::Asks),
-            ToolState::Done { .. } => None,
-        }
-    };
-    let mark = mark_state.map_or_else(
-        || "none".to_owned(),
-        |st| format!("{st:?}").to_lowercase(),
-    );
-
-    let said = step
-        .receipt
-        .iter()
-        .map(Receipt::text)
-        .collect::<Vec<_>>()
-        .join(" · ");
-    let raw_receipt = if !said.is_empty() {
-        said
-    } else {
-        match &card.state {
-            ToolState::Done { summary } => summary.clone().unwrap_or_default(),
-            ToolState::Failed(err) => {
-                err.lines().next().unwrap_or(err.as_str()).to_owned()
-            }
-            ToolState::Blocked { reason, .. } => {
-                reason.lines().next().unwrap_or(reason.as_str()).to_owned()
-            }
-            ToolState::Running | ToolState::Flagged { .. } => String::new(),
-        }
-    };
-    let receipt = capped(&raw_receipt, MAX_LABEL_BYTES);
-
-    let fallback = step
-        .body
-        .is_none()
-        .then(|| fallback_summary(card))
-        .flatten();
-    let always_open =
-        matches!(step.body, Some(Body::Tree { folds: false, .. }));
-    let has_body = step.body.is_some() || fallback.is_some();
-    let expanded = always_open
-        || state
-            .expanded_cards
-            .contains(&(run.id.0.to_string(), card.call_id.clone()));
+    let ResolvedToolStep {
+        at,
+        card_owner,
+        step,
+        mark,
+        receipt,
+        fallback,
+        always_open,
+        has_body,
+        expanded,
+        ..
+    } = resolve_tool_step(state, run, card);
 
     let call_id = &card.call_id;
     slots.insert(
@@ -690,6 +741,12 @@ fn draw_card_plugin_node(
     )
 }
 
+fn caption_text(content: impl Into<String>, color: rune::Color) -> El {
+    text(content.into())
+        .font(text_style(Type::CAPTION))
+        .color(color)
+}
+
 fn code_text(content: impl Into<String>, color: rune::Color) -> El {
     text(content.into())
         .font(text_style(Type::CODE))
@@ -712,14 +769,14 @@ fn labeled_section(heading: &str, color: rune::Color, child: El) -> El {
         .child(child)
 }
 
-fn well_box(child: El, t: &Theme) -> El {
+fn well_box(child: El, border: rune::Color, t: &Theme) -> El {
     col()
         .w_full()
         .min_w(0.0)
         .px(sp(3.0))
         .py(sp(2.0))
         .fill(t.well)
-        .border(size::LINE, t.border)
+        .border(size::LINE, border)
         .radius(radius::CONTROL)
         .child(child)
 }
@@ -757,76 +814,74 @@ fn render_step_body_scoped(
             foot,
             ..
         } => {
-            let mut list = col().w_full().min_w(0.0).gap(sp(0.5));
-            for (idx, line) in lines.iter().enumerate() {
-                let is_bad = bad
-                    .as_ref()
-                    .map_or(matches!(card.state, ToolState::Failed(_)), |b| {
-                        b.contains(&idx)
-                    });
-                let is_quiet = quiet.contains(&idx);
-                let color = if is_bad {
-                    t.red
-                } else if is_quiet {
-                    t.dim
-                } else {
-                    t.text_soft
-                };
-                list = list.child(code_text(line, color));
-            }
+            let failed = matches!(card.state, ToolState::Failed(_));
+            let mut list = col().w_full().min_w(0.0).gap(sp(0.5)).children(
+                lines.iter().enumerate().map(|(idx, line)| {
+                    let color =
+                        if bad.as_ref().map_or(failed, |b| b.contains(&idx)) {
+                            t.red
+                        } else if quiet.contains(&idx) {
+                            t.dim
+                        } else {
+                            t.text_soft
+                        };
+                    code_text(line, color)
+                }),
+            );
             if !foot.is_empty() {
-                list = list.child(
-                    text(foot.join(" · "))
-                        .font(text_style(Type::CAPTION))
-                        .color(t.dim),
-                );
+                list = list.child(caption_text(foot.join(" · "), t.dim));
             }
-            well_box(list, t)
+            well_box(list, t.border, t)
         }
         Body::Record { pairs } => {
-            let mut list = col().w_full().min_w(0.0).gap(sp(1.0));
-            for kv in pairs {
-                list = list.child(
-                    row()
-                        .w_full()
-                        .min_w(0.0)
-                        .items_start()
-                        .gap(sp(2.0))
-                        .child(
-                            text(&kv.key)
-                                .font(text_style_weighted(
-                                    Type::CAPTION,
-                                    Weight::SEMIBOLD,
-                                ))
-                                .color(t.dim)
-                                .shrink_by(0.0),
-                        )
-                        .child(code_text(&kv.value, t.text_soft)),
-                );
-            }
-            well_box(list, t)
+            well_box(
+                col().w_full().min_w(0.0).gap(sp(1.0)).children(
+                    pairs.iter().map(|kv| {
+                        row()
+                            .w_full()
+                            .min_w(0.0)
+                            .items_start()
+                            .gap(sp(2.0))
+                            .child(
+                                text(&kv.key)
+                                    .font(text_style_weighted(
+                                        Type::CAPTION,
+                                        Weight::SEMIBOLD,
+                                    ))
+                                    .color(t.dim)
+                                    .shrink_by(0.0),
+                            )
+                            .child(code_text(&kv.value, t.text_soft))
+                    }),
+                ),
+                t.border,
+                t,
+            )
         }
         Body::Matches { lines } => {
-            let mut list = col().w_full().min_w(0.0).gap(sp(0.75));
-            for m in lines {
-                list = list.child(
-                    row()
-                        .w_full()
-                        .min_w(0.0)
-                        .items_start()
-                        .gap(sp(2.0))
-                        .child(
-                            text(format!("{}:{}", m.path, m.number))
-                                .font(text_style(Type::CAPTION))
-                                .color(t.dim)
+            well_box(
+                col().w_full().min_w(0.0).gap(sp(0.75)).children(
+                    lines.iter().map(|m| {
+                        row()
+                            .w_full()
+                            .min_w(0.0)
+                            .items_start()
+                            .gap(sp(2.0))
+                            .child(
+                                caption_text(
+                                    format!("{}:{}", m.path, m.number),
+                                    t.dim,
+                                )
                                 .shrink_by(0.0),
-                        )
-                        .child(heiko_ui_tree_rune::prose::draw_marked(
-                            &m.text, &m.spans, palette,
-                        )),
-                );
-            }
-            well_box(list, t)
+                            )
+                            .child(heiko_ui_tree_rune::prose::draw_marked(
+                                &m.text, &m.spans, palette,
+                            ))
+                    }),
+                ),
+                t.border,
+                t,
+            )
         }
         Body::Names { names, .. } => row()
             .w_full()
@@ -844,33 +899,30 @@ fn render_step_body_scoped(
         Body::Calls {
             calls, after, foot, ..
         } => {
-            let mut stack = col().w_full().min_w(0.0).gap(sp(1.5));
-            for inner in calls {
-                let inner_card = ToolCard::inner(inner);
-                let label = if inner_card.summary.is_empty() {
-                    inner_card.tool.clone()
-                } else {
-                    format!("{} {}", inner_card.tool, inner_card.summary)
-                };
-                stack = stack.child(
+            let mut stack = col()
+                .w_full()
+                .min_w(0.0)
+                .gap(sp(1.5))
+                .children(calls.iter().map(|inner| {
+                    let inner_card = ToolCard::inner(inner);
+                    let label = if inner_card.summary.is_empty() {
+                        inner_card.tool
+                    } else {
+                        format!("{} {}", inner_card.tool, inner_card.summary)
+                    };
                     text(capped(&label, MAX_LABEL_BYTES))
                         .font(text_style(Type::CODE))
                         .color(t.text_soft)
                         .wrap_anywhere()
-                        .shrink(),
-                );
-            }
-            for extra in after {
-                stack = stack.child(render_step_body_scoped(
-                    state, run_id, card, owner, mounted, extra, body_w, t,
-                ));
-            }
+                        .shrink()
+                }))
+                .children(after.iter().map(|extra| {
+                    render_step_body_scoped(
+                        state, run_id, card, owner, mounted, extra, body_w, t,
+                    )
+                }));
             if !foot.is_empty() {
-                stack = stack.child(
-                    text(foot.join(" · "))
-                        .font(text_style(Type::CAPTION))
-                        .color(t.dim),
-                );
+                stack = stack.child(caption_text(foot.join(" · "), t.dim));
             }
             stack
         }
@@ -888,15 +940,12 @@ fn render_step_body_scoped(
                 body_w,
                 mounted,
             ),
-            _ => text("This card body is unavailable.")
-                .font(text_style(Type::CAPTION))
-                .color(t.muted),
+            _ => caption_text("This card body is unavailable.", t.muted),
         },
     }
 }
 
 fn render_fallback_summary(fb: &FallbackSummary, t: &Theme) -> El {
-    let palette = &Palette::HEIKO;
     let mut sections = col().w_full().min_w(0.0).gap(sp(2.0));
     if let Some(args) = &fb.args {
         sections = sections.child(labeled_section(
@@ -906,50 +955,30 @@ fn render_fallback_summary(fb: &FallbackSummary, t: &Theme) -> El {
                 Some("json"),
                 args,
                 None,
-                palette,
+                &Palette::HEIKO,
             ),
         ));
     }
     if let Some(out) = &fb.output {
         let is_err = fb.output_is_error;
-        let heading = if is_err { "Error" } else { "Output" };
-        let color = if is_err { t.red } else { t.text_soft };
-        let mut box_el = col()
-            .w_full()
-            .min_w(0.0)
-            .px(sp(3.0))
-            .py(sp(2.0))
-            .fill(t.well)
-            .border(size::LINE, if is_err { t.red } else { t.border })
-            .radius(radius::CONTROL)
-            .child(code_text(out, color));
+        let (heading, accent, fg, border) = if is_err {
+            ("Error", t.red, t.red, t.red)
+        } else {
+            ("Output", t.dim, t.text_soft, t.border)
+        };
+        let mut box_el = well_box(code_text(out, fg), border, t);
         if is_err {
             box_el = box_el.border_sides([0.0, 0.0, 0.0, 2.0], t.red);
         }
-        sections = sections.child(labeled_section(
-            heading,
-            if is_err { t.red } else { t.dim },
-            box_el,
-        ));
+        sections = sections.child(labeled_section(heading, accent, box_el));
     }
     if let Some(err) = &fb.error {
         sections = sections.child(
-            col()
-                .w_full()
-                .min_w(0.0)
+            labeled_section("Error", t.red, code_text(err, t.red))
                 .pl(sp(2.5))
                 .py(sp(1.0))
                 .gap(sp(0.5))
-                .border_sides([0.0, 0.0, 0.0, 2.0], t.red)
-                .child(
-                    text("Error")
-                        .font(text_style_weighted(
-                            Type::CAPTION,
-                            Weight::SEMIBOLD,
-                        ))
-                        .color(t.red),
-                )
-                .child(code_text(err, t.red)),
+                .border_sides([0.0, 0.0, 0.0, 2.0], t.red),
         );
     }
     sections

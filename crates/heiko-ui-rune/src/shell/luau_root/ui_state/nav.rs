@@ -413,42 +413,6 @@ pub(in crate::shell::luau_root) fn project_run_tree<'a>(
     (roots, children)
 }
 
-fn nav_link_row(
-    id: &str,
-    label: &str,
-    detail: Option<String>,
-    selected: bool,
-) -> Value {
-    json!({
-        "id": id,
-        "label": label,
-        "detail": detail,
-        "selected": selected,
-        "kind": { "kind": "link" },
-    })
-}
-
-fn nav_run_row(
-    id: &str,
-    label: &str,
-    selected: bool,
-    display: RunDisplay,
-    child: bool,
-    collapsed: Option<bool>,
-) -> Value {
-    json!({
-        "id": id,
-        "label": label,
-        "selected": selected,
-        "kind": {
-            "kind": "run",
-            "status": display.word(),
-            "child": child,
-            "collapsed": collapsed,
-        },
-    })
-}
-
 #[derive(Default)]
 struct SidebarBuilder {
     rows: Vec<Value>,
@@ -493,8 +457,49 @@ impl SidebarBuilder {
         self.push(
             footer,
             id.to_owned(),
-            nav_link_row(id, label, detail, selected),
+            json!({
+                "id": id,
+                "label": label,
+                "detail": detail,
+                "selected": selected,
+                "kind": { "kind": "link" },
+            }),
         );
+    }
+
+    fn run(
+        &mut self,
+        state: &RuneShellState,
+        run: &RunView,
+        label: &str,
+        child: bool,
+        collapsed: Option<bool>,
+    ) {
+        let run_id = run.id.0.as_ref();
+        let id = address_id("nav-run", run_id);
+        let row = json!({
+            "id": id,
+            "label": label,
+            "selected": matches!(&state.route, ShellRoute::Run(active) if active == run_id),
+            "kind": {
+                "kind": "run",
+                "status": RunDisplay::of(run).word(),
+                "child": child,
+                "collapsed": collapsed,
+            },
+        });
+        self.push(false, id, row);
+    }
+
+    fn into_page(self, source: &str, project: Option<&str>) -> Value {
+        let count = self.rows.len();
+        json!({
+            "revision": digest((source, project, self.identity)),
+            "count": count,
+            "start": 0,
+            "rows": self.rows,
+            "footer_rows": self.footer_rows,
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -592,32 +597,17 @@ fn capture_sidebar(
     if let Some(project) = project {
         state.with_workspace(|ws| {
             let (roots, children) = project_run_tree(ws, project);
-            let push_run = |sb: &mut SidebarBuilder,
-                            run: &RunView,
-                            child: bool,
-                            collapsed: Option<bool>| {
-                let run_id = run.id.0.as_ref();
-                let id = address_id("nav-run", run_id);
-                let row = nav_run_row(
-                    &id,
-                    &run.title,
-                    matches!(&state.route, ShellRoute::Run(active) if active == run_id),
-                    RunDisplay::of(run),
-                    child,
-                    collapsed,
-                );
-                sb.push(false, id, row);
-            };
             for run in roots {
                 let run_id = run.id.0.as_ref();
                 let grouped = children.get(run_id);
-                let collapsed = grouped
-                    .map(|_| state.collapsed_run_trees.contains(run_id));
-                push_run(&mut sb, run, false, collapsed);
-                if let Some(group) = grouped.filter(|_| collapsed == Some(false))
+                let collapsed =
+                    grouped.map(|_| state.collapsed_run_trees.contains(run_id));
+                sb.run(state, run, &run.title, false, collapsed);
+                if let Some(group) =
+                    grouped.filter(|_| collapsed == Some(false))
                 {
                     for child in group {
-                        push_run(&mut sb, child, true, None);
+                        sb.run(state, child, &child.title, true, None);
                     }
                 }
             }
@@ -698,19 +688,14 @@ fn capture_sidebar(
         contributions_by(state, points::EVERYWHERE, &AtApp),
     );
 
-    let source = if compact {
-        PHONE_DRAWER_KEY
-    } else {
-        SIDEBAR_KEY
-    };
-    let count = sb.rows.len();
-    json!({
-        "revision": digest((source, project, sb.identity)),
-        "count": count,
-        "start": 0,
-        "rows": sb.rows,
-        "footer_rows": sb.footer_rows,
-    })
+    sb.into_page(
+        if compact {
+            PHONE_DRAWER_KEY
+        } else {
+            SIDEBAR_KEY
+        },
+        project,
+    )
 }
 
 fn capture_phone_navigation(state: &RuneShellState) -> Value {
@@ -780,9 +765,8 @@ fn capture_inbox_list(state: &RuneShellState, compact: bool) -> Option<Value> {
                 .iter()
                 .filter_map(|run| {
                     let started = run.started.trim();
-                    (!started.is_empty()).then(|| {
-                        (run.id.0.to_string(), display(started, 32))
-                    })
+                    (!started.is_empty())
+                        .then(|| (run.id.0.to_string(), display(started, 32)))
                 })
                 .collect();
             Some((
@@ -1216,6 +1200,33 @@ pub(in crate::shell::luau_root) fn directory_package_revision(
     digest((id, plugin.enabled, &plugin.status_note, &address, build))
 }
 
+#[derive(Default)]
+struct DirectoryRows {
+    seen: BTreeSet<String>,
+    ids: Vec<String>,
+    values: Vec<Value>,
+}
+
+impl DirectoryRows {
+    fn contains(&self, id: &str) -> bool {
+        self.seen.contains(id)
+    }
+
+    fn push(&mut self, id: String, item: Value) {
+        if self.seen.insert(id.clone()) {
+            self.values.push(json!({ "id": id, "item": item }));
+            self.ids.push(id);
+        }
+    }
+
+    fn heading(&mut self, label: &str) {
+        self.push(
+            digest(("heading", label)),
+            json!({ "kind": "heading", "label": label }),
+        );
+    }
+}
+
 fn capture_plugin_directory(
     state: &RuneShellState,
     workspace: &HeadlessWorkspace,
@@ -1231,17 +1242,17 @@ fn capture_plugin_directory(
         .map(|p| (p.name.as_str(), p.group))
         .collect();
 
-    let mut rows = directory_role_rows(workspace);
-    let mut seen_packages = BTreeSet::new();
+    let mut rows = DirectoryRows::default();
+    push_directory_role_rows(workspace, &mut rows);
     let (mut built_in_count, mut user_count) = (0usize, 0usize);
     let mut selected_assigned = false;
 
     let mut push_package =
         |plugin: &CatalogPlugin,
          group_label: Option<&str>,
-         rows: &mut Vec<(String, Value)>| {
+         rows: &mut DirectoryRows| {
             let id = digest(("package", plugin.is_luau, &plugin.name));
-            if !seen_packages.insert(id.clone()) {
+            if rows.contains(&id) {
                 return;
             }
             let route = directory_plugin_route(plugin);
@@ -1257,27 +1268,24 @@ fn capture_plugin_directory(
             } else {
                 built_in_count += 1;
             }
-            rows.push((
-                id.clone(),
+            rows.push(
+                id,
                 json!({
-                    "id": id,
-                    "item": {
-                        "kind": "package",
-                        "name": display(&plugin.name, 128),
-                        "description": display(&plugin.summary, 150),
-                        "status": plugin
-                            .status_note
-                            .as_deref()
-                            .map(|n| display(n, 100)),
-                        "enabled": plugin.enabled,
-                        "can_open": route.is_some(),
-                        "can_toggle": plugin.is_luau,
-                        "selected": selected,
-                        "group": group_label,
-                        "revision": revision,
-                    },
+                    "kind": "package",
+                    "name": display(&plugin.name, 128),
+                    "description": display(&plugin.summary, 150),
+                    "status": plugin
+                        .status_note
+                        .as_deref()
+                        .map(|n| display(n, 100)),
+                    "enabled": plugin.enabled,
+                    "can_open": route.is_some(),
+                    "can_toggle": plugin.is_luau,
+                    "selected": selected,
+                    "group": group_label,
+                    "revision": revision,
                 }),
-            ));
+            );
         };
 
     let all_plugins = catalog_plugins(catalog);
@@ -1294,7 +1302,7 @@ fn capture_plugin_directory(
                 return;
             }
             if heading {
-                rows.push(directory_heading_row(label));
+                rows.heading(label);
             }
             for plugin in members {
                 push_package(plugin, Some(label), &mut rows);
@@ -1324,29 +1332,21 @@ fn capture_plugin_directory(
         show_groups || has_catalog_groups,
         &luau_plugins,
     );
-    if seen_packages.is_empty() {
-        rows.push((
+    if built_in_count + user_count == 0 {
+        rows.push(
             "no-plugins".into(),
-            json!({ "id": "no-plugins", "item": { "kind": "message", "text": "No plugins" } }),
-        ));
+            json!({ "kind": "message", "text": "No plugins" }),
+        );
     }
 
-    let mut dedup = BTreeSet::new();
-    let (mut row_ids, mut row_values) = (Vec::new(), Vec::new());
-    for (id, value) in rows {
-        if dedup.insert(id.clone()) {
-            row_ids.push(id);
-            row_values.push(value);
-        }
-    }
     let can_write =
         managed.is_some() || catalog.plugins.iter().any(|p| p.name == MANAGER);
 
     Some(json!({
-        "revision": digest(&row_ids),
-        "count": row_values.len(),
+        "revision": digest(&rows.ids),
+        "count": rows.values.len(),
         "start": 0,
-        "rows": row_values,
+        "rows": rows.values,
         "can_write": can_write,
         "built_in_count": built_in_count,
         "user_count": user_count,
@@ -1375,27 +1375,23 @@ pub(in crate::shell::luau_root) fn directory_plugin_route(
     }
 }
 
-fn directory_role_rows(workspace: &HeadlessWorkspace) -> Vec<(String, Value)> {
+fn push_directory_role_rows(
+    workspace: &HeadlessWorkspace,
+    rows: &mut DirectoryRows,
+) {
     let roles = plugin_roles(workspace);
     let title_policy = luau_title_policy(workspace)
         .filter(|p| !p.candidates.is_empty() || p.preferred.is_some());
-    let mut rows = Vec::new();
-    let push_row =
-        |rows: &mut Vec<(String, Value)>, id: String, item: Value| {
-            rows.push((id.clone(), json!({ "id": id, "item": item })));
-        };
     if !roles.is_empty() || title_policy.is_some() {
-        rows.push(directory_heading_row("Roles"));
+        rows.heading("Roles");
     }
     for role in roles {
-        push_row(
-            &mut rows,
+        rows.push(
             digest(("role-slot", &role.slot)),
             json!({ "kind": "heading", "label": role.slot }),
         );
         for candidate in role.candidates {
-            push_row(
-                &mut rows,
+            rows.push(
                 digest(("role", &role.slot, &candidate)),
                 json!({
                     "kind": "role_choice",
@@ -1407,10 +1403,9 @@ fn directory_role_rows(workspace: &HeadlessWorkspace) -> Vec<(String, Value)> {
         }
     }
     if let Some(policy) = title_policy {
-        rows.push(directory_heading_row("Luau title policy"));
+        rows.heading("Luau title policy");
         if policy.effective.is_none() {
-            push_row(
-                &mut rows,
+            rows.push(
                 "title-policy-unavailable".into(),
                 json!({
                     "kind": "message",
@@ -1419,8 +1414,7 @@ fn directory_role_rows(workspace: &HeadlessWorkspace) -> Vec<(String, Value)> {
             );
         }
         for package in policy.candidates {
-            push_row(
-                &mut rows,
+            rows.push(
                 digest(("title-policy", &package)),
                 json!({
                     "kind": "title_choice",
@@ -1430,22 +1424,12 @@ fn directory_role_rows(workspace: &HeadlessWorkspace) -> Vec<(String, Value)> {
             );
         }
         if policy.preferred.is_some() {
-            push_row(
-                &mut rows,
+            rows.push(
                 "title-policy-reset".into(),
                 json!({ "kind": "title_reset" }),
             );
         }
     }
-    rows
-}
-
-fn directory_heading_row(label: &str) -> (String, Value) {
-    let id = digest(("heading", label));
-    (
-        id.clone(),
-        json!({ "id": id, "item": { "kind": "heading", "label": label } }),
-    )
 }
 
 fn plugin_entry_id(entry: &Value) -> String {
@@ -1485,17 +1469,8 @@ fn capture_phone_list(
                 .iter()
                 .filter(|r| project == Some(ws.project_of(r).0.as_str()))
             {
-                let run_id = run.id.0.as_ref();
-                let id = address_id("nav-run", run_id);
-                let row = nav_run_row(
-                    &id,
-                    &display(&run.title, 120),
-                    matches!(&state.route, ShellRoute::Run(active) if active == run_id),
-                    RunDisplay::of(run),
-                    false,
-                    None,
-                );
-                sb.push(false, id, row);
+                let title = display(&run.title, 120);
+                sb.run(state, run, &title, false, None);
             }
         });
     } else {
@@ -1537,15 +1512,8 @@ fn capture_phone_list(
             contributions_by(state, points::EVERYWHERE, &AtApp),
         );
     }
-    let count = sb.rows.len();
     Some(json!({
         "kind": kind,
-        "page": {
-            "revision": digest((key, project, &sb.identity)),
-            "count": count,
-            "start": 0,
-            "rows": sb.rows,
-            "footer_rows": [],
-        },
+        "page": sb.into_page(key, project),
     }))
 }
