@@ -2,6 +2,30 @@
 
 use std::collections::BTreeSet;
 
+use heiko_ui_client::bridge::state::setup::{
+    PairFlowState,
+    PairedPhoneRow,
+    PhoneAddressRow,
+    PhonesManagementState,
+    RepositoryAddCloneRow,
+    RepositoryAddClones,
+    RepositoryAddState,
+    RepositoryDestinationProject,
+    RepositoryDestinations,
+    RepositoryRow,
+    RepositoryRowsState,
+    RepositoryRunSummary,
+    SettingsPanelState,
+    SetupClonePhase,
+    SetupCloneRow,
+    SetupProviderChoice,
+    SetupReadyState,
+    SetupRepoRow,
+    SetupReposFetchState,
+    SetupReposState,
+    SetupState,
+    SetupStepRef,
+};
 use heiko_ui_data::format::counted;
 use heiko_ui_plugin::{ENTRY, points::SetupAt};
 use heiko_ui_state::{
@@ -15,9 +39,9 @@ use heiko_ui_state::{
     workspace::{AddTo, headless::HeadlessWorkspace},
 };
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
-use super::nav::strip_nulls;
+use super::insert_opt;
 use crate::{
     RuneShellState,
     plugin_page::local_plugin_page,
@@ -43,11 +67,6 @@ pub(super) fn populate(
     _navigation: &NavigationSnapshot,
     map: &mut Map<String, Value>,
 ) {
-    let mut put = |k: &str, v: Option<Value>| {
-        if let Some(v) = v {
-            map.insert(k.into(), strip_nulls(v));
-        }
-    };
     let model = state.active_model_choice();
     let (
         route,
@@ -70,30 +89,29 @@ pub(super) fn populate(
         )
     });
 
-    put("setup", capture_setup(state, &route));
-    put("setup_repos", setup_repos);
-    put("setup_ready", setup_ready);
-    put("pair_flow", pair_flow);
-    put("phones_management", phones);
-    put("repository_rows", repo_rows);
-    put("repository_add", repo_add);
-    put("settings", capture_settings(state, &route));
+    insert_opt(map, "setup", capture_setup(state, &route));
+    insert_opt(map, "setup_repos", setup_repos);
+    insert_opt(map, "setup_ready", setup_ready);
+    insert_opt(map, "pair_flow", pair_flow);
+    insert_opt(map, "phones_management", phones);
+    insert_opt(map, "repository_rows", repo_rows);
+    insert_opt(map, "repository_add", repo_add);
+    insert_opt(map, "settings", capture_settings(state, &route));
 }
 
-fn step_json(step: SetupStep) -> Value {
+fn step_ref(step: SetupStep) -> SetupStepRef {
     match step {
-        SetupStep::Welcome => json!({ "kind": "welcome" }),
-        SetupStep::Repos => json!({ "kind": "repos" }),
-        SetupStep::Ready => json!({ "kind": "ready" }),
-        SetupStep::Plugin { plugin, step } => json!({
-            "kind": "plugin",
-            "package": plugin,
-            "step": step,
-        }),
+        SetupStep::Welcome => SetupStepRef::Welcome,
+        SetupStep::Repos => SetupStepRef::Repos,
+        SetupStep::Ready => SetupStepRef::Ready,
+        SetupStep::Plugin { plugin, step } => SetupStepRef::Plugin {
+            package: plugin,
+            step,
+        },
     }
 }
 
-fn capture_setup(state: &RuneShellState, route: &Route) -> Option<Value> {
+fn capture_setup(state: &RuneShellState, route: &Route) -> Option<SetupState> {
     let Route::Setup(current) = *route else {
         return None;
     };
@@ -107,17 +125,15 @@ fn capture_setup(state: &RuneShellState, route: &Route) -> Option<Value> {
         .iter()
         .find(|(step, _)| *step == current)
         .map(|(_, view)| view);
-    let providers: Vec<Value> =
+    let providers: Vec<SetupProviderChoice> =
         if active.is_some_and(|view| view.at == SetupAt::Model) {
             contributions
                 .iter()
                 .filter(|(_, view)| view.at == SetupAt::Model)
-                .map(|(step, view)| {
-                    json!({
-                        "step": step_json(*step),
-                        "label": provider_name(view),
-                        "disabled": view.disabled,
-                    })
+                .map(|(step, view)| SetupProviderChoice {
+                    step: step_ref(*step),
+                    label: provider_name(view).to_owned(),
+                    disabled: view.disabled.clone(),
                 })
                 .collect()
         } else {
@@ -143,22 +159,22 @@ fn capture_setup(state: &RuneShellState, route: &Route) -> Option<Value> {
     let active_stage = current.stage(&stages).map(|index| index + 1);
     let stage_names: Vec<String> =
         stages.into_iter().map(|stage| stage.name).collect();
-    Some(json!({
-        "current": step_json(current),
-        "revision": state.setup_revision.to_string(),
-        "active_stage": active_stage,
-        "stages": stage_names,
-        "providers": providers,
-        "cancel": cancel,
-        "skip": skip,
-        "slot": provider.map(|_| SETUP_PROVIDER_SLOT),
-    }))
+    Some(SetupState {
+        current: step_ref(current),
+        revision: state.setup_revision.to_string(),
+        active_stage,
+        stages: stage_names,
+        providers,
+        cancel,
+        skip,
+        slot: provider.map(|_| SETUP_PROVIDER_SLOT),
+    })
 }
 
 fn capture_setup_repos(
     state: &RuneShellState,
     workspace: &HeadlessWorkspace,
-) -> Option<Value> {
+) -> Option<SetupReposState> {
     if workspace.route() != &Route::Setup(SetupStep::Repos)
         || !workspace.project_add_clones.is_empty()
     {
@@ -220,14 +236,13 @@ fn capture_setup_repos(
         (_, count) => format!("Clone {}", counted(count, "repository")),
     };
     let fetch_state = match &workspace.setup.repos_state {
-        ReposState::Idle => json!({ "kind": "idle" }),
-        ReposState::Loading => json!({ "kind": "loading" }),
-        ReposState::Ready if total == 0 => json!({ "kind": "empty" }),
-        ReposState::Ready => json!({ "kind": "ready" }),
-        ReposState::Failed(message) => json!({
-            "kind": "failed",
-            "message": capped(message, 180),
-        }),
+        ReposState::Idle => SetupReposFetchState::Idle,
+        ReposState::Loading => SetupReposFetchState::Loading,
+        ReposState::Ready if total == 0 => SetupReposFetchState::Empty,
+        ReposState::Ready => SetupReposFetchState::Ready,
+        ReposState::Failed(message) => SetupReposFetchState::Failed {
+            message: capped(message, 180),
+        },
     };
     let mut seen_names = BTreeSet::new();
     let mut duplicates = BTreeSet::new();
@@ -255,43 +270,43 @@ fn capture_setup_repos(
             continue;
         }
         row_ids.push(id.clone());
-        rows.push(json!({
-            "id": id,
-            "name": name,
-            "description": capped(&entry.description, 150),
-            "branch": capped(&entry.branch, 64),
-            "selected": entry.selected,
-            "available": entry.available,
-        }));
+        rows.push(SetupRepoRow {
+            id,
+            name,
+            description: capped(&entry.description, 150),
+            branch: capped(&entry.branch, 64),
+            selected: entry.selected,
+            available: entry.available,
+        });
     }
     let more = if state.repos_expanded {
         Some("Show fewer".to_owned())
     } else {
         (hidden > 0).then(|| format!("Show {hidden} more"))
     };
-    Some(json!({
-        "revision": digest(&row_ids),
-        "count": rows.len(),
-        "start": 0,
-        "rows": rows,
-        "total_repositories": total,
-        "selected": selected.len(),
-        "unavailable_selected": unavailable_selected,
-        "title": title,
-        "show_project_name": show_project_name,
-        "state": fetch_state,
-        "more": more,
-        "submit": submit,
-        "can_submit": can_submit,
-        "can_skip": can_skip,
-    }))
+    Some(SetupReposState {
+        revision: digest(&row_ids),
+        count: rows.len(),
+        start: 0,
+        rows,
+        total_repositories: total,
+        selected: selected.len(),
+        unavailable_selected,
+        title,
+        show_project_name,
+        state: fetch_state,
+        more,
+        submit,
+        can_submit,
+        can_skip,
+    })
 }
 
 fn capture_setup_ready(
     state: &RuneShellState,
     workspace: &HeadlessWorkspace,
     model: &heiko_ui_state::models::ModelChoice,
-) -> Option<Value> {
+) -> Option<SetupReadyState> {
     if workspace.route() != &Route::Setup(SetupStep::Ready) {
         return None;
     }
@@ -308,23 +323,23 @@ fn capture_setup_ready(
             continue;
         }
         let phase = match &clone.state {
-            CloneState::Ready => json!({ "kind": "ready" }),
-            CloneState::Failed(message) => json!({
-                "kind": "failed",
-                "message": capped(message, 180),
-            }),
-            CloneState::Cloning { share, detail } => json!({
-                "kind": "progress",
-                "percent": (share.clamp(0.0, 1.0) * 100.0).round() as u8,
-                "detail": capped(detail, 100),
-            }),
+            CloneState::Ready => SetupClonePhase::Ready,
+            CloneState::Failed(message) => SetupClonePhase::Failed {
+                message: capped(message, 180),
+            },
+            CloneState::Cloning { share, detail } => {
+                SetupClonePhase::Progress {
+                    percent: (share.clamp(0.0, 1.0) * 100.0).round() as u8,
+                    detail: capped(detail, 100),
+                }
+            }
         };
         clone_ids.push(id.clone());
-        clones.push(json!({
-            "id": id,
-            "name": capped(&clone.name, 128),
-            "state": phase,
-        }));
+        clones.push(SetupCloneRow {
+            id,
+            name: capped(&clone.name, 128),
+            state: phase,
+        });
     }
     let waiting = workspace
         .first_run_wait()
@@ -336,18 +351,18 @@ fn capture_setup_ready(
     } else {
         "no model yet".into()
     };
-    Some(json!({
-        "count": clones.len(),
-        "clone_revision": digest(&clone_ids),
-        "start": 0,
-        "clones": clones,
-        "model": model_label,
-        "waiting": waiting,
-        "can_start": !prompt.trim().is_empty(),
-    }))
+    Some(SetupReadyState {
+        count: clones.len(),
+        clone_revision: digest(&clone_ids),
+        start: 0,
+        clones,
+        model: model_label,
+        waiting,
+        can_start: !prompt.trim().is_empty(),
+    })
 }
 
-fn capture_pair_flow(ws: &HeadlessWorkspace) -> Option<Value> {
+fn capture_pair_flow(ws: &HeadlessWorkspace) -> Option<PairFlowState> {
     let Route::Pair(step) = ws.route() else {
         return None;
     };
@@ -369,12 +384,12 @@ fn capture_pair_flow(ws: &HeadlessWorkspace) -> Option<Value> {
                 | PairProgress::Compare { .. }
                 | PairProgress::Pairing { .. }
         );
-    Some(json!({
-        "step": step_name,
-        "has_native_controls": *step != PairStep::Welcome,
-        "can_back": can_back,
-        "can_cancel": can_cancel,
-    }))
+    Some(PairFlowState {
+        step: step_name,
+        has_native_controls: *step != PairStep::Welcome,
+        can_back,
+        can_cancel,
+    })
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -415,7 +430,7 @@ fn format_when(stamp: &str) -> String {
 fn capture_phones_management(
     state: &RuneShellState,
     workspace: &HeadlessWorkspace,
-) -> Option<Value> {
+) -> Option<PhonesManagementState> {
     let Route::Plugin { plugin, page, .. } = workspace.route() else {
         return None;
     };
@@ -441,12 +456,12 @@ fn capture_phones_management(
             continue;
         }
         let active = chosen == Some(addr.ip.as_str());
-        addresses.push(json!({
-            "id": id,
-            "label": capped(&addr.label, 80),
-            "ip": capped(&addr.ip, 80),
-            "active": active,
-        }));
+        addresses.push(PhoneAddressRow {
+            id,
+            label: capped(&addr.label, 80),
+            ip: capped(&addr.ip, 80),
+            active,
+        });
     }
 
     let mut paired = Vec::new();
@@ -456,28 +471,31 @@ fn capture_phones_management(
         if !seen_devices.insert(id.clone()) {
             continue;
         }
-        paired.push(json!({
-            "id": id,
-            "name": capped(&device.name, 120),
-            "paired_at": capped(&format_when(&device.paired_at), 64),
-            "last_seen": device.last_seen.as_deref().map(|s| capped(&format_when(s), 64)),
-        }));
+        paired.push(PairedPhoneRow {
+            id,
+            name: capped(&device.name, 120),
+            paired_at: capped(&format_when(&device.paired_at), 64),
+            last_seen: device
+                .last_seen
+                .as_deref()
+                .map(|s| capped(&format_when(s), 64)),
+        });
     }
 
-    Some(json!({
-        "allowed": raw.allowed,
-        "listening": raw.listening.as_deref().map(|l| capped(l, 120)),
-        "error": raw.error.as_deref().map(|e| capped(e, 240)),
-        "addresses": addresses,
-        "paired": paired,
-        "has_pairing_slot": raw.allowed,
-    }))
+    Some(PhonesManagementState {
+        allowed: raw.allowed,
+        listening: raw.listening.as_deref().map(|l| capped(l, 120)),
+        error: raw.error.as_deref().map(|e| capped(e, 240)),
+        addresses,
+        paired,
+        has_pairing_slot: raw.allowed,
+    })
 }
 
 fn capture_repository_rows(
     state: &RuneShellState,
     workspace: &HeadlessWorkspace,
-) -> Option<Value> {
+) -> Option<RepositoryRowsState> {
     if workspace.route() != &Route::Repositories {
         return None;
     }
@@ -490,20 +508,18 @@ fn capture_repository_rows(
         .and_then(|id| repos.iter().find(|repo| &repo.id == id).copied());
     let revision =
         digest(repos.iter().map(|repo| &repo.id).collect::<Vec<_>>());
-    let build_row = |repo: &Repo| {
-        json!({
-            "id": repo.id.0.to_string(),
-            "name": capped(&repo.name, 120),
-            "branch": capped(repo.trunk.as_deref().unwrap_or("main"), 120),
-            "project": catalog
-                .project(&repo.project)
-                .map_or_else(String::new, |p| capped(&p.name, 120)),
-            "open_prs": repo.open_prs,
-            "runs": repo_runs(workspace, repo),
-            "unpushed": repo_unpushed(workspace, repo),
-            "pending": operations.pending(catalog, repo),
-            "error": operations.error(repo),
-        })
+    let build_row = |repo: &Repo| RepositoryRow {
+        id: repo.id.0.to_string(),
+        name: capped(&repo.name, 120),
+        branch: capped(repo.trunk.as_deref().unwrap_or("main"), 120),
+        project: catalog
+            .project(&repo.project)
+            .map_or_else(String::new, |p| capped(&p.name, 120)),
+        open_prs: repo.open_prs,
+        runs: repo_runs(workspace, repo),
+        unpushed: repo_unpushed(workspace, repo),
+        pending: operations.pending(catalog, repo).map(str::to_owned),
+        error: operations.error(repo),
     };
     let mut can_move = false;
     let destinations = active.and_then(|repo| {
@@ -525,33 +541,34 @@ fn capture_repository_rows(
         ));
         let dest_rows = projects
             .iter()
-            .map(|project| {
-                json!({
-                    "id": project.id.to_string(),
-                    "name": capped(&project.name, 120),
-                })
+            .map(|project| RepositoryDestinationProject {
+                id: project.id.to_string(),
+                name: capped(&project.name, 120),
             })
             .collect::<Vec<_>>();
-        Some(json!({
-            "revision": dest_revision,
-            "count": dest_rows.len(),
-            "start": 0,
-            "projects": dest_rows,
-        }))
+        Some(RepositoryDestinations {
+            revision: dest_revision,
+            count: dest_rows.len(),
+            start: 0,
+            projects: dest_rows,
+        })
     });
     let rows = repos.iter().map(|repo| build_row(repo)).collect::<Vec<_>>();
-    Some(json!({
-        "revision": revision,
-        "count": rows.len(),
-        "start": 0,
-        "rows": rows,
-        "selected": active.map(build_row),
-        "destinations": destinations,
-        "can_move": can_move,
-    }))
+    Some(RepositoryRowsState {
+        revision,
+        count: rows.len(),
+        start: 0,
+        rows,
+        selected: active.map(build_row),
+        destinations,
+        can_move,
+    })
 }
 
-fn repo_runs(workspace: &HeadlessWorkspace, repo: &Repo) -> Vec<Value> {
+fn repo_runs(
+    workspace: &HeadlessWorkspace,
+    repo: &Repo,
+) -> Vec<RepositoryRunSummary> {
     workspace
         .synced
         .runs
@@ -567,11 +584,9 @@ fn repo_runs(workspace: &HeadlessWorkspace, repo: &Repo) -> Vec<Value> {
                     .find(|landing| landing.repo == repo.id)
                     .is_none_or(|landing| landing.landed.is_none())
         })
-        .map(|run| {
-            json!({
-                "title": capped(&run.title, 80),
-                "status": RunDisplay::of(run).word(),
-            })
+        .map(|run| RepositoryRunSummary {
+            title: capped(&run.title, 80),
+            status: RunDisplay::of(run).word(),
         })
         .collect()
 }
@@ -604,7 +619,7 @@ fn repo_unpushed(workspace: &HeadlessWorkspace, repo: &Repo) -> usize {
 fn capture_repository_add(
     state: &RuneShellState,
     workspace: &HeadlessWorkspace,
-) -> Option<Value> {
+) -> Option<RepositoryAddState> {
     let catalog = &workspace.synced.catalog;
     let progressing = workspace.route() == &Route::Setup(SetupStep::Repos)
         && workspace.scoped_project_clones()
@@ -658,7 +673,7 @@ fn capture_repository_add(
         let revision = digest((project, &ids));
         let rows = clones
             .iter()
-            .zip(ids.iter())
+            .zip(ids)
             .map(|(clone, id)| {
                 let (state_str, percent) = match &clone.state {
                     CloneState::Cloning { share, .. } => {
@@ -667,31 +682,34 @@ fn capture_repository_add(
                     CloneState::Ready => ("ready", 100),
                     CloneState::Failed(_) => ("failed", 0),
                 };
-                json!({
-                    "id": id,
-                    "name": capped(&clone.name, 128),
-                    "percent": percent,
-                    "state": state_str,
-                })
+                RepositoryAddCloneRow {
+                    id,
+                    name: capped(&clone.name, 128),
+                    percent,
+                    state: state_str,
+                }
             })
             .collect::<Vec<_>>();
-        json!({
-            "revision": revision,
-            "count": rows.len(),
-            "start": 0,
-            "destination_available": catalog.is_listed_project(project),
-            "rows": rows,
-        })
+        RepositoryAddClones {
+            revision,
+            count: rows.len(),
+            start: 0,
+            destination_available: catalog.is_listed_project(project),
+            rows,
+        }
     });
-    Some(json!({
-        "project": name,
-        "can_choose_folder": can_choose_folder,
-        "status": status,
-        "clones": clones,
-    }))
+    Some(RepositoryAddState {
+        project: name,
+        can_choose_folder,
+        status,
+        clones,
+    })
 }
 
-fn capture_settings(state: &RuneShellState, route: &Route) -> Option<Value> {
+fn capture_settings(
+    state: &RuneShellState,
+    route: &Route,
+) -> Option<SettingsPanelState> {
     let Route::Plugin {
         plugin,
         page,
@@ -708,14 +726,12 @@ fn capture_settings(state: &RuneShellState, route: &Route) -> Option<Value> {
 
     let panel = |title: String,
                  framed: bool,
-                 slot: Option<&str>,
-                 message: Option<String>| {
-        json!({
-            "title": title,
-            "framed": framed,
-            "slot": slot,
-            "message": message,
-        })
+                 slot: Option<&'static str>,
+                 message: Option<String>| SettingsPanelState {
+        title,
+        framed,
+        slot,
+        message,
     };
 
     if state.remote_connection().is_some() {

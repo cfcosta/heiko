@@ -3,6 +3,20 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use heiko_ui_client::bridge::state::issues::{
+    IssueCardView,
+    IssueColumnView,
+    IssueDepLink,
+    IssueDetailState,
+    IssueFilterView,
+    IssuePrLink,
+    IssueRunLink,
+    IssueSavedView,
+    IssueTriageMove,
+    IssueTriageProposal,
+    IssueTriageState,
+    IssuesBoardState,
+};
 use heiko_ui_plugin::{
     client_surface::{bool_field, display_multiline_capped, str_field},
     points::{self, AtProject, IssueBook, IssueHead},
@@ -12,12 +26,15 @@ use heiko_ui_state::{
     route::{IssuesView, PROJECT_PARAM, Route},
     run_display::RunDisplay,
 };
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
-use super::super::{
-    canonical_digest as digest,
-    display_capped as display,
-    plugin_helpers::local_ui_get_raw,
+use super::{
+    super::{
+        canonical_digest as digest,
+        display_capped as display,
+        plugin_helpers::local_ui_get_raw,
+    },
+    insert_view,
 };
 use crate::{RuneShellState, plugins::contributions_by};
 
@@ -27,7 +44,7 @@ const PRIORITIES: &[&str] = &["P0", "P1", "P2", "P3"];
 /// Populates `window.state` with Issues projections for the active route.
 pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
     if let Some(board) = capture_issues_board(state) {
-        map.insert("issues_board".into(), board);
+        insert_view(map, "issues_board", board);
         return;
     }
     let Some((issue_id, project, launch_state_raw)) =
@@ -60,8 +77,9 @@ pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
                 })
         })
         .flatten();
-    map.insert(
-        "issue_detail".into(),
+    insert_view(
+        map,
+        "issue_detail",
         capture_issue_detail(
             state,
             &issue_id,
@@ -71,8 +89,9 @@ pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
         ),
     );
     if let Some((_, book, issue)) = &found {
-        map.insert(
-            "issue_triage".into(),
+        insert_view(
+            map,
+            "issue_triage",
             capture_issue_triage(state, &issue_id, &project, book, issue),
         );
     }
@@ -86,7 +105,7 @@ fn label_or(primary: &str, fallback: &str, limit: usize) -> String {
     }
 }
 
-fn capture_issues_board(state: &RuneShellState) -> Option<Value> {
+fn capture_issues_board(state: &RuneShellState) -> Option<IssuesBoardState> {
     let (route_view, route_column, route_filters, project, ws_runs) = state
         .with_workspace(|workspace| {
             let Route::Issues {
@@ -137,22 +156,13 @@ fn capture_issues_board(state: &RuneShellState) -> Option<Value> {
     let Some((book_plugin, book)) = book_entry else {
         let controls_revision =
             digest(("empty", &project, mode, &route_column, &route_filters));
-        return Some(json!({
-            "revision": controls_revision,
-            "controls_revision": controls_revision,
-            "project": project,
-            "mode": mode,
-            "has_book": false,
-            "has_moves": false,
-            "can_create_issue": false,
-            "total_count": 0,
-            "filtered_count": 0,
-            "selected_column": Value::Null,
-            "columns": [],
-            "filters": [],
-            "views": [],
-            "issues": [],
-        }));
+        return Some(IssuesBoardState {
+            revision: controls_revision.clone(),
+            controls_revision,
+            project,
+            mode,
+            ..Default::default()
+        });
     };
 
     let known_filters: BTreeSet<&str> =
@@ -225,28 +235,23 @@ fn capture_issues_board(state: &RuneShellState) -> Option<Value> {
         .cloned()
         .or_else(|| raw_columns.first().map(|(col_id, _, _)| col_id.clone()));
 
-    let columns: Vec<Value> = raw_columns
+    let columns: Vec<IssueColumnView> = raw_columns
         .iter()
-        .map(|(id, title, count)| {
-            let selected = selected_column.as_deref() == Some(id.as_str());
-            json!({
-                "id": id,
-                "title": title,
-                "count": count,
-                "selected": selected,
-            })
+        .map(|(id, title, count)| IssueColumnView {
+            id: id.clone(),
+            title: title.clone(),
+            count: *count,
+            selected: selected_column.as_deref() == Some(id.as_str()),
         })
         .collect();
 
-    let filters: Vec<Value> = book
+    let filters: Vec<IssueFilterView> = book
         .filters
         .iter()
-        .map(|filter| {
-            json!({
-                "id": filter.id,
-                "label": label_or(&filter.label, &filter.id, 80),
-                "active": route_filters.contains(&filter.id),
-            })
+        .map(|filter| IssueFilterView {
+            id: filter.id.clone(),
+            label: label_or(&filter.label, &filter.id, 80),
+            active: route_filters.contains(&filter.id),
         })
         .collect();
 
@@ -272,14 +277,14 @@ fn capture_issues_board(state: &RuneShellState) -> Option<Value> {
             base_id
         };
         seen_view_ids.insert(id.clone());
-        views.push(json!({
-            "id": id,
-            "label": label_or(&entry.label, &entry.link.page, 80),
-            "selected": matches!(
+        views.push(IssueSavedView {
+            id,
+            label: label_or(&entry.label, &entry.link.page, 80),
+            selected: matches!(
                 route_view,
                 IssuesView::Page(selected_index) if selected_index == index
             ),
-        }));
+        });
     }
 
     let can_create_issue = book.save.is_some() && !project.is_empty();
@@ -313,7 +318,7 @@ fn capture_issues_board(state: &RuneShellState) -> Option<Value> {
             .collect()
     });
 
-    let issues: Vec<Value> = visible_issues
+    let issues: Vec<IssueCardView> = visible_issues
         .iter()
         .map(|issue| {
             let column = if known_columns.contains(issue.column.as_str())
@@ -332,9 +337,10 @@ fn capture_issues_board(state: &RuneShellState) -> Option<Value> {
                 Some(last_run) => {
                     let rid = last_run.0.as_ref();
                     match ws_runs.get(rid) {
-                        Some((r_title, r_status)) => {
-                            (Some(r_title.clone()), Some((*r_status).to_owned()))
-                        }
+                        Some((r_title, r_status)) => (
+                            Some(r_title.clone()),
+                            Some((*r_status).to_owned()),
+                        ),
                         None => (Some(display(rid, 180)), None),
                     }
                 }
@@ -351,38 +357,44 @@ fn capture_issues_board(state: &RuneShellState) -> Option<Value> {
                 && issue.waits_on.is_empty()
                 && column == "ready";
 
-            json!({
-                "id": issue.id,
-                "revision": digest((&controls_revision, &issue.id, column, can_start_run)),
-                "title": label_or(&issue.title, &issue.id, 180),
-                "column": column,
-                "column_title": column_title,
-                "priority": display(&issue.priority, 32),
-                "runs": issue.runs.len(),
-                "run_title": run_title,
-                "run_status": run_status,
-                "blocked_by": blocked_by,
-                "can_start_run": can_start_run,
-            })
+            IssueCardView {
+                id: issue.id.clone(),
+                revision: digest((
+                    &controls_revision,
+                    &issue.id,
+                    column,
+                    can_start_run,
+                )),
+                title: label_or(&issue.title, &issue.id, 180),
+                column: column.to_owned(),
+                column_title: column_title.to_owned(),
+                priority: display(&issue.priority, 32),
+                runs: issue.runs.len(),
+                run_title,
+                run_status,
+                blocked_by,
+                can_start_run,
+            }
         })
         .collect();
 
-    Some(json!({
-        "revision": digest((&controls_revision, &issues)),
-        "controls_revision": controls_revision,
-        "project": project,
-        "mode": mode,
-        "has_book": true,
-        "has_moves": !book.moves.is_empty(),
-        "can_create_issue": can_create_issue,
-        "total_count": book.issues.len(),
-        "filtered_count": issues.len(),
-        "selected_column": selected_column,
-        "columns": columns,
-        "filters": filters,
-        "views": views,
-        "issues": issues,
-    }))
+    let filtered_count = issues.len();
+    Some(IssuesBoardState {
+        revision: digest((&controls_revision, &issues)),
+        controls_revision,
+        project,
+        mode,
+        has_book: true,
+        has_moves: !book.moves.is_empty(),
+        can_create_issue,
+        total_count: book.issues.len(),
+        filtered_count,
+        selected_column,
+        columns,
+        filters,
+        views,
+        issues,
+    })
 }
 
 fn capture_issue_detail(
@@ -391,7 +403,7 @@ fn capture_issue_detail(
     project: &str,
     launch_state_raw: Option<LaunchState>,
     found: Option<&(&'static str, IssueBook, IssueHead)>,
-) -> Value {
+) -> IssueDetailState {
     let found_plugin = found.map(|(plugin, _, _)| *plugin);
     let found_issue = found.map(|(_, _, issue)| issue);
     let found_book = found.map(|(_, book, _)| book);
@@ -510,26 +522,24 @@ fn capture_issue_detail(
                     .map(|r| display(&r.title, 180))
                     .unwrap_or_else(|| rid.clone());
                 run_ids.push(rid.clone());
-                runs.push(json!({
-                    "id": rid,
-                    "title": run_title,
-                    "kind": kind,
-                }));
+                runs.push(IssueRunLink {
+                    id: rid,
+                    title: run_title,
+                    kind,
+                });
             }
         });
     }
 
     fn map_deps(
         deps: &[heiko_ui_plugin::points::IssueRef],
-    ) -> (Vec<&str>, Vec<Value>) {
+    ) -> (Vec<&str>, Vec<IssueDepLink>) {
         let ids = deps.iter().map(|d| d.id.as_str()).collect();
         let values = deps
             .iter()
-            .map(|dep| {
-                json!({
-                    "id": dep.id,
-                    "title": label_or(&dep.title, &dep.id, 180),
-                })
+            .map(|dep| IssueDepLink {
+                id: dep.id.clone(),
+                title: label_or(&dep.title, &dep.id, 180),
             })
             .collect();
         (ids, values)
@@ -541,17 +551,15 @@ fn capture_issue_detail(
         .map(|issue| map_deps(&issue.blocks))
         .unwrap_or_default();
 
-    let prs: Vec<Value> = found_issue
+    let prs: Vec<IssuePrLink> = found_issue
         .map(|issue| {
             issue
                 .prs
                 .iter()
-                .map(|pr| {
-                    json!({
-                        "repo": display(&pr.repo, 120),
-                        "number": pr.number,
-                        "state": display(&pr.state, 32),
-                    })
+                .map(|pr| IssuePrLink {
+                    repo: display(&pr.repo, 120),
+                    number: pr.number,
+                    state: display(&pr.state, 32),
                 })
                 .collect()
         })
@@ -592,31 +600,31 @@ fn capture_issue_detail(
         &run_ids,
     ));
 
-    json!({
-        "revision": revision,
-        "project": project,
-        "issue": issue_id,
-        "found": is_found,
-        "title": title,
-        "description": description,
-        "editing": editing,
-        "edit_title": edit_title,
-        "edit_description": edit_description,
-        "column": column,
-        "priority": priority,
-        "show_priority_pill": show_priority_pill,
-        "tags": tags,
-        "runs": runs,
-        "waits_on": waits_on,
-        "blocks": blocks,
-        "prs": prs,
-        "launch_state": launch_state,
-        "launch_error": launch_error,
-        "can_launch": can_launch,
-        "can_edit": can_edit,
-        "has_triage": has_triage,
-        "has_moves": has_moves,
-    })
+    IssueDetailState {
+        revision,
+        project: project.to_owned(),
+        issue: issue_id.to_owned(),
+        found: is_found,
+        title,
+        description,
+        editing,
+        edit_title,
+        edit_description,
+        column,
+        priority,
+        show_priority_pill,
+        tags,
+        runs,
+        waits_on,
+        blocks,
+        prs,
+        launch_state,
+        launch_error,
+        can_launch,
+        can_edit,
+        has_triage,
+        has_moves,
+    }
 }
 
 fn capture_issue_triage(
@@ -625,7 +633,7 @@ fn capture_issue_triage(
     project: &str,
     book: &IssueBook,
     issue: &IssueHead,
-) -> Value {
+) -> IssueTriageState {
     let current_column = &issue.column;
     let priority = display(&issue.priority, 32);
     let can_edit_priority = book.edit.as_deref().is_some_and(|a| !a.is_empty());
@@ -651,15 +659,15 @@ fn capture_issue_triage(
             &answer.action,
             &answer.args,
         ));
-        moves.push(json!({
-            "to": to,
-            "label": label,
-            "needs_reason": needs_reason,
-            "revision": move_rev,
-        }));
+        moves.push(IssueTriageMove {
+            to: to.to_owned(),
+            label,
+            needs_reason,
+            revision: move_rev,
+        });
     }
 
-    let proposals: Vec<Value> = book
+    let proposals: Vec<IssueTriageProposal> = book
         .moves_of(issue_id)
         .filter(|proposed| !proposed.id.is_empty())
         .map(|proposed| {
@@ -683,18 +691,18 @@ fn capture_issue_triage(
                 &proposed.refuse.action,
                 &proposed.refuse.args,
             ));
-            json!({
-                "id": proposed.id,
-                "project": project,
-                "issue": issue_id,
-                "base_column": current_column,
-                "to": proposed.to,
-                "title": title,
-                "line": line,
-                "confirm_label": confirm_label,
-                "refuse_label": refuse_label,
-                "revision": prop_rev,
-            })
+            IssueTriageProposal {
+                id: proposed.id.clone(),
+                project: project.to_owned(),
+                issue: issue_id.to_owned(),
+                base_column: current_column.clone(),
+                to: proposed.to.clone(),
+                title,
+                line,
+                confirm_label,
+                refuse_label,
+                revision: prop_rev,
+            }
         })
         .collect();
 
@@ -716,19 +724,19 @@ fn capture_issue_triage(
         &feedback,
     ));
 
-    json!({
-        "project": project,
-        "issue": issue_id,
-        "revision": revision,
-        "current_column": current_column,
-        "priority": priority,
-        "can_edit_priority": can_edit_priority,
-        "priorities": PRIORITIES,
-        "moves": moves,
-        "proposals": proposals,
-        "has_reason_slot": has_reason_slot,
-        "feedback": feedback,
-    })
+    IssueTriageState {
+        project: project.to_owned(),
+        issue: issue_id.to_owned(),
+        revision,
+        current_column: current_column.clone(),
+        priority,
+        can_edit_priority,
+        priorities: PRIORITIES,
+        moves,
+        proposals,
+        has_reason_slot,
+        feedback,
+    }
 }
 
 #[cfg(test)]
@@ -773,10 +781,10 @@ mod tests {
 
         let before =
             capture_issue_detail(&state, "is-1", "heiko", None, Some(&found));
-        assert_eq!(before["tags"], json!(["reliability", "http"]));
-        assert_eq!(before["editing"], json!(false));
-        assert_eq!(before["edit_title"], json!(""));
-        assert_eq!(before["edit_description"], json!(""));
+        assert_eq!(before.tags, vec!["reliability", "http"]);
+        assert!(!before.editing);
+        assert_eq!(before.edit_title, "");
+        assert_eq!(before.edit_description, "");
 
         apply_plugin_request(
             &mut state,
@@ -788,13 +796,13 @@ mod tests {
         );
         let editing_default =
             capture_issue_detail(&state, "is-1", "heiko", None, Some(&found));
-        assert_eq!(editing_default["editing"], json!(true));
-        assert_eq!(editing_default["edit_title"], json!("Honor Retry-After"));
+        assert!(editing_default.editing);
+        assert_eq!(editing_default.edit_title, "Honor Retry-After");
         assert_eq!(
-            editing_default["edit_description"],
-            json!("The hint wins over our backoff.")
+            editing_default.edit_description,
+            "The hint wins over our backoff."
         );
-        assert_ne!(before["revision"], editing_default["revision"]);
+        assert_ne!(before.revision, editing_default.revision);
 
         state.plugin_inputs.insert(
             "test-issues:issue-edit.is-1.title.draft".to_owned(),
@@ -802,7 +810,7 @@ mod tests {
         );
         let editing_draft =
             capture_issue_detail(&state, "is-1", "heiko", None, Some(&found));
-        assert_eq!(editing_draft["edit_title"], json!("Updated title"));
-        assert_ne!(editing_default["revision"], editing_draft["revision"]);
+        assert_eq!(editing_draft.edit_title, "Updated title");
+        assert_ne!(editing_default.revision, editing_draft.revision);
     }
 }
