@@ -254,6 +254,28 @@ local function server_piece(
 	return ui.style(ui.row(cells), { justify = "between", align = "center", spacing = "normal" })
 end
 
+local function scope_label(summary: heiko.McpSummary, window: heiko.Window?): string
+	if summary.scope.kind == "global" then
+		return "Global"
+	end
+	local nav: any = if window ~= nil then (window :: any).navigation else nil
+	local target: any = (summary.scope :: any).project
+	if (type(target) ~= "string" or #target == 0) and nav ~= nil then
+		target = nav.project
+	end
+	if type(target) == "string" and #target > 0 then
+		if nav ~= nil and type(nav.projects) == "table" then
+			for _, project in nav.projects do
+				if project.id == target and type(project.name) == "string" and #project.name > 0 then
+					return project.name
+				end
+			end
+		end
+		return target
+	end
+	return "Project"
+end
+
 local function render(
 	summary: heiko.McpSummary,
 	viewport: heiko.VirtualViewport?,
@@ -261,11 +283,12 @@ local function render(
 	editor: heiko.McpEditor?,
 	actions: heiko.McpActions?,
 	_navigation: heiko.Navigation?,
-	viewport_width: number?
+	viewport_width: number?,
+	window: heiko.Window?
 ): heiko.Piece
 	local stacked = viewport_width ~= nil and viewport_width < STACK_BELOW
 	local touch = viewport_width ~= nil and viewport_width < TOUCH_BELOW
-	local scope_text = if summary.scope.kind == "global" then "Global" else "Project"
+	local scope_text = scope_label(summary, window)
 	local title_group = ui.style(
 		ui.row({
 			ui.style(ui.text(scope_text), { text = "caption" }),

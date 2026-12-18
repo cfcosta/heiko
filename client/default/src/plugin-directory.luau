@@ -223,9 +223,10 @@ local function right_pane_summary(directory: heiko.PluginDirectory): heiko.Piece
 		table.insert(card_lines, ui.style(ui.row(actions), {spacing = "small", align = "center"}))
 	end
 
+	local card = ui.style(ui.stack(card_lines), {surface = "card", spacing = "normal"})
 	return ui.with_header(
 		ui.style(ui.stack(header_lines), {spacing = "small"}),
-		ui.style(ui.stack(card_lines), {surface = "card", spacing = "normal"})
+		ui.style(ui.stack({card}), {spacing = "normal"})
 	)
 end
 

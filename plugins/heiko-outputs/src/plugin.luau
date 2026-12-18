@@ -175,8 +175,11 @@ return heiko.plugin({
 	},
 
 	project_data = function()
-		local count = #heiko.store.list("output/")
-		return { nav = count > 0 and { detail = tostring(count) } or nil }
+		local list = listed(heiko.store, nil)
+		return {
+			nav = #list > 0 and { detail = tostring(#list) } or nil,
+			outputs = array(list),
+		}
 	end,
 
 	project_nav = { label = "Outputs", page = "outputs", icon = "file" },

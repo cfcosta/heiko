@@ -5,7 +5,8 @@ local ui = heiko.ui
 
 local function render_row_controls(
 	row: heiko.OutputsSaveRowState,
-	view: heiko.OutputsDestination
+	view: heiko.OutputsDestination,
+	compact: boolean
 ): heiko.Piece
 	local items: { heiko.Piece } = {}
 	local can_offer_save = view.connection == "connected" and row.can_save and view.pending_confirm == nil
@@ -125,7 +126,7 @@ local function render_row_controls(
 			table.insert(
 				items,
 				ui.style(
-					ui.text("Save unavailable offline (not saved on this phone)"),
+					ui.text(if compact then "Save unavailable offline (not saved on this phone)" else "Save unavailable offline"),
 					{ text = "caption", tone = "warn" }
 				)
 			)
@@ -178,7 +179,7 @@ local function render(
 		table.insert(
 			sections,
 			ui.style(
-				ui.text("Saves to " .. active_view.destination_label .. " (not this phone)"),
+				ui.text("Saves to " .. active_view.destination_label .. (if compact then " (not this phone)" else "")),
 				{ text = "caption", tone = "neutral" }
 			)
 		)
@@ -199,7 +200,7 @@ local function render(
 				{ tone = "info" }
 			),
 			ui.style(
-				ui.text("Saves to " .. confirm.destination_label .. " (not this phone)"),
+				ui.text("Saves to " .. confirm.destination_label .. (if compact then " (not this phone)" else "")),
 				{ text = "caption" }
 			),
 		}
@@ -256,7 +257,7 @@ local function render(
 			ui.text(string.format("%s · v%d", row.path, row.version)),
 			{ text = "caption" }
 		)
-		local row_controls = render_row_controls(row, active_view)
+		local row_controls = render_row_controls(row, active_view, compact)
 		table.insert(
 			sections,
 			ui.style(ui.stack({ row_header, row_controls }), { spacing = "none" })
