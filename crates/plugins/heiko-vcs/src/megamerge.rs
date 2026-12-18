@@ -865,7 +865,184 @@ fn find_run_workspace(
     Ok(None)
 }
 
+/// Brings up to date on disk every workspace whose `@` an operation
+/// moved from where `wc_before` had it, but the main workspace and the
+/// megamerge's, which is refreshed after.
+fn freshen_moved_workspaces(
+    checkout: &CheckoutRepo,
+    after_repo: &ReadonlyRepo,
+    wc_before: &BTreeMap<WorkspaceNameBuf, CommitId>,
+    megamerge_ws_name: &str,
+    git: &crate::lock::GitLock,
+) -> Result<(), VcsError> {
+    let mut stale_dirs = Vec::new();
+    for (ws_name, new_wc_id) in after_repo.view().wc_commit_ids() {
+        if ws_name.as_str() == checkout.main_workspace()
+            || ws_name.as_str() == megamerge_ws_name
+        {
+            continue;
+        }
+        if wc_before.get(ws_name) != Some(new_wc_id)
+            && let Some(ws_dir) = after_repo
+                .loader()
+                .workspace_store()
+                .get_workspace_path(ws_name)?
+        {
+            stale_dirs.push(ws_dir);
+        }
+    }
+    stale_dirs.sort();
+    stale_dirs.dedup();
+    for ws_dir in stale_dirs {
+        freshen_workspace_on_disk(checkout, &ws_dir, git)?;
+    }
+    Ok(())
+}
+
+/// Records that `run` now starts at `trunk_id`: `refs/heiko/bases/<run>`
+/// and, in its workspace if it has one, `.jj/heiko-moved-onto`, matching
+/// `land::move_onto`. Called before the rebase's operation is committed.
+fn record_run_moved_onto(
+    checkout: &CheckoutRepo,
+    repo: &Arc<ReadonlyRepo>,
+    run: &RunId,
+    trunk_id: &CommitId,
+) -> Result<(), VcsError> {
+    heads::set_run_base(repo, run, trunk_id)?;
+    if let Some((_, ws_dir)) = find_run_workspace(checkout, repo, run, None)?
+        && crate::workspace_init::is_made(&ws_dir)
+    {
+        land::save_moved_onto_at(&ws_dir, trunk_id)?;
+        if trunk_id != repo.store().root_commit_id() {
+            heads::record_workspace_base(&ws_dir, trunk_id)?;
+        }
+    }
+    Ok(())
+}
+
+/// The patch a route moves, `pinned` or else `m..=wc`: its base, its tip
+/// and the paths it changes, none when there is nothing to move.
+fn route_source(
+    repo: &Arc<ReadonlyRepo>,
+    m: &Commit,
+    wc: &Commit,
+    pinned: Option<&PinnedPatch>,
+) -> Result<(Commit, Commit, Vec<String>), VcsError> {
+    let (src_m, src_wc) = match pinned {
+        Some(p) => parse_pinned_commits(repo, p)?,
+        None => (m.clone(), wc.clone()),
+    };
+    let changes = diff::changed_paths(
+        &src_m.tree(),
+        &src_wc.tree(),
+        &EverythingMatcher,
+    )?;
+    let paths = changes.into_iter().map(|c| c.path).collect();
+    Ok((src_m, src_wc, paths))
+}
+
+/// The patch `src_m..=src_wc` put onto `base`: the tree it gives, and
+/// the paths that conflict in it and did not in `base`.
+fn route_onto(
+    base: &Commit,
+    base_label: &str,
+    src_m: &Commit,
+    src_wc: &Commit,
+) -> Result<(MergedTree, Vec<String>), VcsError> {
+    let merged = block_on(MergedTree::merge(Merge::from_vec(vec![
+        (base.tree(), base_label.to_owned()),
+        (src_m.tree(), "megamerge base".to_owned()),
+        (src_wc.tree(), "workspace changes".to_owned()),
+    ])))?;
+    let conflict_paths = newly_conflicted_paths(&base.tree(), &merged)?;
+    Ok((merged, conflict_paths))
+}
+
+/// What a rewrite of the megamerge workspace gives: the repository after
+/// it, `M`, and the workspace's `@`.
+type Rewritten = (Arc<ReadonlyRepo>, Commit, Commit);
+
+/// Ends a rewrite made under `locked`, snapshotted at `before`. A failed
+/// one leaves the working copy at the operation it was snapshotted at
+/// and gives its error. Else `@` is checked out if it moved, and the
+/// working copy is left at the rewrite's operation.
+fn finish_rewrite(
+    mut locked: jj_lib::workspace::LockedWorkspace<'_>,
+    before: &session::Snapshot,
+    written: Result<Rewritten, VcsError>,
+) -> Result<Rewritten, VcsError> {
+    let (repo, m, wc) = match written {
+        Ok(res) => res,
+        Err(err) => {
+            block_on(locked.finish(before.repo.op_id().clone()))?;
+            return Err(err);
+        }
+    };
+    if wc.id() != before.wc.id() {
+        block_on(locked.locked_wc().check_out(&wc))?;
+    }
+    block_on(locked.finish(repo.op_id().clone()))?;
+    Ok((repo, m, wc))
+}
+
 impl CheckoutRepo {
+    /// Snapshots the megamerge workspace of `project` at `dir`, and lets
+    /// go of its locks.
+    fn snapshot_megamerge_workspace(
+        &self,
+        project: &ProjectId,
+        dir: &Path,
+    ) -> Result<session::Snapshot, VcsError> {
+        let ws_name = megamerge_workspace_name(project);
+        self.link_worktree_at(&ws_name, dir)?;
+        let lock = self.lock()?;
+        let git = lock.git()?;
+        let mut workspace = crate::vcs::load(self.identity(), dir)?;
+        let (locked, snapshot) = session::lock_and_snapshot(
+            &mut workspace,
+            &self.identity().env,
+            &git,
+        )?;
+        block_on(locked.finish(snapshot.repo.op_id().clone()))?;
+        Ok(snapshot)
+    }
+
+    /// Rewrites the megamerge workspace of `project` at `dir` under the
+    /// repository's locks and gives its status after: snapshots `@`,
+    /// runs `rewrite` on the snapshot, and ends as [`finish_rewrite`]
+    /// does. A workspace not made yet is refreshed instead.
+    fn rewrite_megamerge(
+        &self,
+        project: &ProjectId,
+        dir: &Path,
+        included_runs: &[RunId],
+        rewrite: impl FnOnce(
+            &session::Snapshot,
+            &crate::lock::GitLock,
+            &WorkspaceNameBuf,
+        ) -> Result<Rewritten, VcsError>,
+    ) -> Result<MegamergeStatus, VcsError> {
+        if !crate::workspace_init::is_made(dir) {
+            return self.refresh_megamerge(project, dir, included_runs);
+        }
+        let ws_name = megamerge_workspace_name(project);
+        let ws_name_buf = WorkspaceNameBuf::from(&ws_name);
+        self.link_worktree_at(&ws_name, dir)?;
+
+        let lock = self.lock()?;
+        let git = lock.git()?;
+        let _ = self.load_to_write(&git)?;
+        let mut workspace = crate::vcs::load(self.identity(), dir)?;
+        let (locked, before) = session::lock_and_snapshot(
+            &mut workspace,
+            &self.identity().env,
+            &git,
+        )?;
+        let written = rewrite(&before, &git, &ws_name_buf);
+        let (repo, m, wc) = finish_rewrite(locked, &before, written)?;
+        build_status(self, &repo, &m, &wc, included_runs, &before.too_large)
+    }
+
     /// Provisions (if missing) or incrementally updates `project`'s always-on
     /// megamerge workspace at `dir` over the minimal committed-head parent set
     /// of `included_runs`.
@@ -1124,19 +1301,7 @@ impl CheckoutRepo {
         if !crate::workspace_init::is_made(dir) {
             return self.refresh_megamerge(project, dir, included_runs);
         }
-        let ws_name = megamerge_workspace_name(project);
-        self.link_worktree_at(&ws_name, dir)?;
-        let lock = self.lock()?;
-        let git = lock.git()?;
-        let mut workspace = crate::vcs::load(self.identity(), dir)?;
-        let (locked, snapshot) = session::lock_and_snapshot(
-            &mut workspace,
-            &self.identity().env,
-            &git,
-        )?;
-        block_on(locked.finish(snapshot.repo.op_id().clone()))?;
-        drop(git);
-        drop(lock);
+        let snapshot = self.snapshot_megamerge_workspace(project, dir)?;
 
         let (existing_m, _) = resolve_existing_m(&snapshot.repo, project, dir)?;
         let Some(m) = existing_m else {
@@ -1165,25 +1330,11 @@ impl CheckoutRepo {
         paths: &[String],
         choice: Option<ManualConflictChoice>,
     ) -> Result<MegamergeStatus, VcsError> {
-        if !crate::workspace_init::is_made(dir) {
-            return self.refresh_megamerge(project, dir, included_runs);
-        }
-        let ws_name = megamerge_workspace_name(project);
-        let ws_name_buf = WorkspaceNameBuf::from(&ws_name);
-        self.link_worktree_at(&ws_name, dir)?;
-
-        let lock = self.lock()?;
-        let git = lock.git()?;
-        let _ = self.load_to_write(&git)?;
-        let mut workspace = crate::vcs::load(self.identity(), dir)?;
-        let (mut locked, before) = session::lock_and_snapshot(
-            &mut workspace,
-            &self.identity().env,
-            &git,
-        )?;
-
-        let written =
-            (|| -> Result<(Arc<ReadonlyRepo>, Commit, Commit), VcsError> {
+        self.rewrite_megamerge(
+            project,
+            dir,
+            included_runs,
+            |before, git, ws_name_buf| {
                 let (Some(old_m), claim_semantic) =
                     resolve_existing_m(&before.repo, project, dir)?
                 else {
@@ -1250,7 +1401,7 @@ impl CheckoutRepo {
                 }
 
                 let mut tx = before.repo.start_transaction();
-                tx.set_workspace_name(&ws_name_buf);
+                tx.set_workspace_name(ws_name_buf);
                 let new_m = session::write_commit(&mut tx, |r| {
                     r.rewrite_commit(&old_m).set_tree(target_m_tree.clone())
                 })?;
@@ -1263,7 +1414,7 @@ impl CheckoutRepo {
                 // path cleanly to `R` (oldest-first) while preserving every
                 // unrelated edit and intermediate user commit.
                 if let Some(rebased_wc_id) =
-                    tx.repo().view().get_wc_commit_id(&ws_name_buf).cloned()
+                    tx.repo().view().get_wc_commit_id(ws_name_buf).cloned()
                 {
                     let desc_ids = graph::commits_between(
                         tx.repo(),
@@ -1316,26 +1467,14 @@ impl CheckoutRepo {
                 let repo = crate::colocate::commit_in(
                     tx,
                     "resolve megamerge",
-                    &git,
-                    &ws_name_buf,
+                    git,
+                    ws_name_buf,
                     dir,
                 )?;
-                let wc = session::wc_commit(&repo, &ws_name_buf)?;
+                let wc = session::wc_commit(&repo, ws_name_buf)?;
                 Ok((repo, new_m, wc))
-            })();
-
-        let (repo, m, wc) = match written {
-            Ok(res) => res,
-            Err(err) => {
-                block_on(locked.finish(before.repo.op_id().clone()))?;
-                return Err(err);
-            }
-        };
-        if wc.id() != before.wc.id() {
-            block_on(locked.locked_wc().check_out(&wc))?;
-        }
-        block_on(locked.finish(repo.op_id().clone()))?;
-        build_status(self, &repo, &m, &wc, included_runs, &before.too_large)
+            },
+        )
     }
 
     /// Snapshots `@`, abandons any intermediate `M..@` user commits, and
@@ -1346,25 +1485,11 @@ impl CheckoutRepo {
         dir: &Path,
         included_runs: &[RunId],
     ) -> Result<MegamergeStatus, VcsError> {
-        if !crate::workspace_init::is_made(dir) {
-            return self.refresh_megamerge(project, dir, included_runs);
-        }
-        let ws_name = megamerge_workspace_name(project);
-        let ws_name_buf = WorkspaceNameBuf::from(&ws_name);
-        self.link_worktree_at(&ws_name, dir)?;
-
-        let lock = self.lock()?;
-        let git = lock.git()?;
-        let _ = self.load_to_write(&git)?;
-        let mut workspace = crate::vcs::load(self.identity(), dir)?;
-        let (mut locked, before) = session::lock_and_snapshot(
-            &mut workspace,
-            &self.identity().env,
-            &git,
-        )?;
-
-        let written =
-            (|| -> Result<(Arc<ReadonlyRepo>, Commit, Commit), VcsError> {
+        self.rewrite_megamerge(
+            project,
+            dir,
+            included_runs,
+            |before, git, ws_name_buf| {
                 let (Some(m), _) =
                     resolve_existing_m(&before.repo, project, dir)?
                 else {
@@ -1390,7 +1515,7 @@ impl CheckoutRepo {
                 }
 
                 let mut tx = before.repo.start_transaction();
-                tx.set_workspace_name(&ws_name_buf);
+                tx.set_workspace_name(ws_name_buf);
                 for id in &range {
                     let commit = before.repo.store().get_commit(id)?;
                     tx.repo_mut().record_abandoned_commit(&commit);
@@ -1404,26 +1529,14 @@ impl CheckoutRepo {
                 let repo = crate::colocate::commit_in(
                     tx,
                     "discard megamerge edits",
-                    &git,
-                    &ws_name_buf,
+                    git,
+                    ws_name_buf,
                     dir,
                 )?;
-                let wc = session::wc_commit(&repo, &ws_name_buf)?;
+                let wc = session::wc_commit(&repo, ws_name_buf)?;
                 Ok((repo, m, wc))
-            })();
-
-        let (repo, m, wc) = match written {
-            Ok(res) => res,
-            Err(err) => {
-                block_on(locked.finish(before.repo.op_id().clone()))?;
-                return Err(err);
-            }
-        };
-        if wc.id() != before.wc.id() {
-            block_on(locked.locked_wc().check_out(&wc))?;
-        }
-        block_on(locked.finish(repo.op_id().clone()))?;
-        build_status(self, &repo, &m, &wc, included_runs, &before.too_large)
+            },
+        )
     }
 
     /// Preflights routing `M..=@` (or an explicit `pinned` patch) onto
@@ -1441,20 +1554,7 @@ impl CheckoutRepo {
             let status = self.refresh_megamerge(project, dir, included_runs)?;
             return Ok(MoveToRunPreflight::Empty { status });
         }
-        let ws_name = megamerge_workspace_name(project);
-        self.link_worktree_at(&ws_name, dir)?;
-
-        let lock = self.lock()?;
-        let git = lock.git()?;
-        let mut workspace = crate::vcs::load(self.identity(), dir)?;
-        let (locked, before) = session::lock_and_snapshot(
-            &mut workspace,
-            &self.identity().env,
-            &git,
-        )?;
-        block_on(locked.finish(before.repo.op_id().clone()))?;
-        drop(git);
-        drop(lock);
+        let before = self.snapshot_megamerge_workspace(project, dir)?;
 
         let (Some(m), _) = resolve_existing_m(&before.repo, project, dir)?
         else {
@@ -1507,15 +1607,8 @@ impl CheckoutRepo {
         )?;
         let target_base = before.repo.store().get_commit(&target_base_id)?;
 
-        let merged_onto_target =
-            block_on(MergedTree::merge(Merge::from_vec(vec![
-                (target_base.tree(), "target run head".to_owned()),
-                (src_m.tree(), "megamerge base".to_owned()),
-                (src_wc.tree(), "workspace changes".to_owned()),
-            ])))?;
-
-        let conflict_paths =
-            newly_conflicted_paths(&target_base.tree(), &merged_onto_target)?;
+        let (_, conflict_paths) =
+            route_onto(&target_base, "target run head", &src_m, &src_wc)?;
         if !conflict_paths.is_empty() {
             let blocking_runs = runs_blocking_paths(
                 self,
@@ -1605,16 +1698,9 @@ impl CheckoutRepo {
             else {
                 return Err(VcsError::NoParent);
             };
-            let (src_m, src_wc) = match pinned {
-                Some(p) => parse_pinned_commits(&before.repo, p)?,
-                None => (old_m.clone(), before.wc.clone()),
-            };
-            let changes = diff::changed_paths(
-                &src_m.tree(),
-                &src_wc.tree(),
-                &EverythingMatcher,
-            )?;
-            if changes.is_empty() {
+            let (src_m, src_wc, paths) =
+                route_source(&before.repo, &old_m, &before.wc, pinned)?;
+            if paths.is_empty() {
                 let status = build_status(
                     self,
                     &before.repo,
@@ -1625,8 +1711,6 @@ impl CheckoutRepo {
                 )?;
                 return Ok(Step::Empty(status));
             }
-            let paths: Vec<String> =
-                changes.into_iter().map(|c| c.path).collect();
 
             let trunk_id = self.trunk_commit_id(&before.repo);
             let target_base_id = target_run_base_id(
@@ -1639,17 +1723,8 @@ impl CheckoutRepo {
             let target_base =
                 before.repo.store().get_commit(&target_base_id)?;
 
-            let merged_onto_target =
-                block_on(MergedTree::merge(Merge::from_vec(vec![
-                    (target_base.tree(), "target run head".to_owned()),
-                    (src_m.tree(), "megamerge base".to_owned()),
-                    (src_wc.tree(), "workspace changes".to_owned()),
-                ])))?;
-
-            let conflict_paths = newly_conflicted_paths(
-                &target_base.tree(),
-                &merged_onto_target,
-            )?;
+            let (merged_onto_target, conflict_paths) =
+                route_onto(&target_base, "target run head", &src_m, &src_wc)?;
             if !conflict_paths.is_empty() {
                 let blocking_runs = runs_blocking_paths(
                     self,
@@ -1911,16 +1986,9 @@ impl CheckoutRepo {
             else {
                 return Err(VcsError::NoParent);
             };
-            let (src_m, src_wc) = match pinned {
-                Some(p) => parse_pinned_commits(&before.repo, p)?,
-                None => (m.clone(), before.wc.clone()),
-            };
-            let changes = diff::changed_paths(
-                &src_m.tree(),
-                &src_wc.tree(),
-                &EverythingMatcher,
-            )?;
-            if changes.is_empty() {
+            let (src_m, src_wc, paths) =
+                route_source(&before.repo, &m, &before.wc, pinned)?;
+            if paths.is_empty() {
                 let status = build_status(
                     self,
                     &before.repo,
@@ -1931,18 +1999,10 @@ impl CheckoutRepo {
                 )?;
                 return Ok(ExtractToRunOutcome::Empty { status });
             }
-            let paths: Vec<String> =
-                changes.into_iter().map(|c| c.path).collect();
             let trunk_id = self.trunk_commit_id(&before.repo);
             let trunk = before.repo.store().get_commit(&trunk_id)?;
-            let extracted_tree =
-                block_on(MergedTree::merge(Merge::from_vec(vec![
-                    (trunk.tree(), "trunk".to_owned()),
-                    (src_m.tree(), "megamerge base".to_owned()),
-                    (src_wc.tree(), "workspace changes".to_owned()),
-                ])))?;
-            let conflict_paths =
-                newly_conflicted_paths(&trunk.tree(), &extracted_tree)?;
+            let (extracted_tree, conflict_paths) =
+                route_onto(&trunk, "trunk", &src_m, &src_wc)?;
             if !conflict_paths.is_empty() {
                 let runs = runs_blocking_paths(
                     self,
@@ -2016,7 +2076,7 @@ impl CheckoutRepo {
         let lock = self.lock()?;
         let git = lock.git()?;
         let mut workspace = crate::vcs::load(self.identity(), dir)?;
-        let (mut locked, before) = session::lock_and_snapshot(
+        let (locked, before) = session::lock_and_snapshot(
             &mut workspace,
             &self.identity().env,
             &git,
@@ -2095,17 +2155,7 @@ impl CheckoutRepo {
                 Ok((repo, new_m, wc))
             })();
 
-        let (repo, m, wc) = match written {
-            Ok(res) => res,
-            Err(err) => {
-                block_on(locked.finish(before.repo.op_id().clone()))?;
-                return Err(err);
-            }
-        };
-        if wc.id() != before.wc.id() {
-            block_on(locked.locked_wc().check_out(&wc))?;
-        }
-        block_on(locked.finish(repo.op_id().clone()))?;
+        let (repo, m, wc) = finish_rewrite(locked, &before, written)?;
         let status = build_status(
             self,
             &repo,
@@ -2232,16 +2282,7 @@ impl CheckoutRepo {
                 // for rebased runs before committing the operation, matching
                 // `land::move_onto`.
                 for run in &rebased_runs {
-                    heads::set_run_base(&repo, run, &trunk_id)?;
-                    if let Some((_, ws_dir)) =
-                        find_run_workspace(self, &repo, run, None)?
-                        && crate::workspace_init::is_made(&ws_dir)
-                    {
-                        land::save_moved_onto_at(&ws_dir, &trunk_id)?;
-                        if &trunk_id != repo.store().root_commit_id() {
-                            heads::record_workspace_base(&ws_dir, &trunk_id)?;
-                        }
-                    }
+                    record_run_moved_onto(self, &repo, run, &trunk_id)?;
                 }
 
                 let after_repo =
@@ -2249,27 +2290,13 @@ impl CheckoutRepo {
 
                 // Sequentially bring every rebased run/fork workspace on disk
                 // up to date (excluding `main` and `megamerge`, which refreshes next).
-                let mut stale_dirs = Vec::new();
-                for (ws_name, new_wc_id) in after_repo.view().wc_commit_ids() {
-                    if ws_name.as_str() == self.main_workspace()
-                        || ws_name.as_str() == megamerge_ws_name
-                    {
-                        continue;
-                    }
-                    if wc_before.get(ws_name) != Some(new_wc_id)
-                        && let Some(ws_dir) = after_repo
-                            .loader()
-                            .workspace_store()
-                            .get_workspace_path(ws_name)?
-                    {
-                        stale_dirs.push(ws_dir);
-                    }
-                }
-                stale_dirs.sort();
-                stale_dirs.dedup();
-                for ws_dir in stale_dirs {
-                    freshen_workspace_on_disk(self, &ws_dir, &git)?;
-                }
+                freshen_moved_workspaces(
+                    self,
+                    &after_repo,
+                    &wc_before,
+                    &megamerge_ws_name,
+                    &git,
+                )?;
             }
         }
 
@@ -2331,46 +2358,19 @@ impl CheckoutRepo {
                             repo.view().wc_commit_ids().clone();
                         let mut tx = repo.start_transaction();
                         land::rebase_roots_onto(&mut tx, roots, &trunk_id)?;
-                        heads::set_run_base(&repo, run, &trunk_id)?;
-                        if let Some((_, ws_dir)) =
-                            find_run_workspace(self, &repo, run, None)?
-                            && crate::workspace_init::is_made(&ws_dir)
-                        {
-                            land::save_moved_onto_at(&ws_dir, &trunk_id)?;
-                            if &trunk_id != repo.store().root_commit_id() {
-                                heads::record_workspace_base(
-                                    &ws_dir, &trunk_id,
-                                )?;
-                            }
-                        }
+                        record_run_moved_onto(self, &repo, run, &trunk_id)?;
                         let after_repo = crate::colocate::commit(
                             tx,
                             "rebase run onto main",
                             &git,
                         )?;
-                        let mut stale_dirs = Vec::new();
-                        for (ws_name, new_wc_id) in
-                            after_repo.view().wc_commit_ids()
-                        {
-                            if ws_name.as_str() == self.main_workspace()
-                                || ws_name.as_str() == megamerge_ws_name
-                            {
-                                continue;
-                            }
-                            if wc_before.get(ws_name) != Some(new_wc_id)
-                                && let Some(ws_dir) = after_repo
-                                    .loader()
-                                    .workspace_store()
-                                    .get_workspace_path(ws_name)?
-                            {
-                                stale_dirs.push(ws_dir);
-                            }
-                        }
-                        stale_dirs.sort();
-                        stale_dirs.dedup();
-                        for ws_dir in stale_dirs {
-                            freshen_workspace_on_disk(self, &ws_dir, &git)?;
-                        }
+                        freshen_moved_workspaces(
+                            self,
+                            &after_repo,
+                            &wc_before,
+                            &megamerge_ws_name,
+                            &git,
+                        )?;
                         let final_repo = self.load()?;
                         if let Some((ws_name, _)) =
                             find_run_workspace(self, &final_repo, run, None)?
