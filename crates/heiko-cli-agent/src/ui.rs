@@ -61,7 +61,11 @@ impl<P: CliPlugin> UiPlugin for CliUi<P> {
     }
 
     fn declaration(&self) -> Declaration {
+        // After the providers a person signs in to: setup's first step
+        // is ChatGPT's sign-in (ADR 0045), and a CLI's step, which asks
+        // nothing, would be first by its name.
         Declaration::new()
+            .after(&["heiko-chatgpt", "heiko-openrouter"])
             .before(&["heiko-google"])
             .fills(&[PROVIDER.name()])
             .computer_only()
