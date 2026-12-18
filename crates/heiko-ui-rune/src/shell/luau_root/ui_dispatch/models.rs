@@ -101,78 +101,69 @@ enum ModelsDispatchEvent {
     },
 }
 
+enum OAuthCommon {
+    Cancel(u64),
+    Switch(String),
+    SignOut,
+}
+
 fn with_oauth<P: OAuthProvider>(
     state: &mut RuneShellState,
-    tracker_arc: Arc<Mutex<ProviderTracker<P>>>,
+    tracker_of: impl Fn(&RuneShellState) -> &Arc<Mutex<ProviderTracker<P>>>,
     f: impl FnOnce(&mut RuneShellState, &mut ProviderTracker<P>, ProviderIndex<P>),
 ) {
     if !P::CONFIG.computer_local(state) {
         return;
     }
+    let tracker_arc = Arc::clone(tracker_of(state));
     let mut tracker = tracker_arc.lock().expect("oauth signin tracker");
     if let Some(index) = ProviderIndex::<P>::capture(state, &tracker) {
         f(state, &mut tracker, index);
     }
 }
 
-fn dispatch_oauth_cancel<P: OAuthProvider>(
+fn dispatch_oauth_common<P: OAuthProvider>(
     state: &mut RuneShellState,
-    tracker_arc: Arc<Mutex<ProviderTracker<P>>>,
-    attempt: u64,
+    tracker_of: impl Fn(&RuneShellState) -> &Arc<Mutex<ProviderTracker<P>>>,
+    action: OAuthCommon,
 ) {
-    with_oauth(state, tracker_arc, |state, tracker, index| {
-        if index.view.can_cancel && index.view.attempt == attempt {
-            let mut guard = tracker.lock();
-            P::CONFIG.emit_cancel(
+    with_oauth(state, tracker_of, |state, tracker, index| match action {
+        OAuthCommon::Cancel(attempt) => {
+            if index.view.can_cancel && index.view.attempt == attempt {
+                tracker.emit_cancel(state, attempt, index.waiting_digest);
+            }
+        }
+        OAuthCommon::Switch(id) => {
+            let can_switch = index.view.accounts.iter().any(|row| {
+                row.id == id && !row.active && row.signed_in.unwrap_or(true)
+            });
+            let Some(raw_id) = can_switch
+                .then(|| index.account_ids.get(&id).cloned())
+                .flatten()
+            else {
+                return;
+            };
+            if P::CONFIG.tracks_active_account {
+                tracker.on_switch(state, Some(id), index.waiting_digest);
+            }
+            P::CONFIG.emit_plugin_act(
                 state,
-                &mut guard,
-                attempt,
-                index.waiting_digest,
+                json!({ "do": "switch", "account": raw_id }),
             );
         }
-    });
-}
-
-fn dispatch_oauth_switch<P: OAuthProvider>(
-    state: &mut RuneShellState,
-    tracker_arc: Arc<Mutex<ProviderTracker<P>>>,
-    id: String,
-) {
-    with_oauth(state, tracker_arc, |state, tracker, index| {
-        let can_switch = index.view.accounts.iter().any(|row| {
-            row.id == id && !row.active && row.signed_in.unwrap_or(true)
-        });
-        if !can_switch {
-            return;
+        OAuthCommon::SignOut => {
+            if index.view.placement != Placement::Models
+                || !index.view.can_sign_out
+            {
+                return;
+            }
+            if P::CONFIG.tracks_active_account {
+                tracker.on_sign_out(state, index.waiting_digest);
+            } else {
+                P::CONFIG.clear_paste(state);
+            }
+            P::CONFIG.emit_plugin_act(state, json!({ "do": "sign_out" }));
         }
-        let Some(raw_id) = index.account_ids.get(&id).cloned() else {
-            return;
-        };
-        if P::CONFIG.tracks_active_account {
-            tracker.on_switch(state, Some(id), index.waiting_digest);
-        }
-        P::CONFIG.emit_plugin_act(
-            state,
-            json!({ "do": "switch", "account": raw_id }),
-        );
-    });
-}
-
-fn dispatch_oauth_sign_out<P: OAuthProvider>(
-    state: &mut RuneShellState,
-    tracker_arc: Arc<Mutex<ProviderTracker<P>>>,
-) {
-    with_oauth(state, tracker_arc, |state, tracker, index| {
-        if index.view.placement != Placement::Models || !index.view.can_sign_out
-        {
-            return;
-        }
-        if P::CONFIG.tracks_active_account {
-            tracker.on_sign_out(state, index.waiting_digest);
-        } else {
-            P::CONFIG.clear_paste(state);
-        }
-        P::CONFIG.emit_plugin_act(state, json!({ "do": "sign_out" }));
     });
 }
 
@@ -180,7 +171,7 @@ fn with_decide(
     state: &mut RuneShellState,
     f: impl FnOnce(
         &mut RuneShellState,
-        &Arc<Mutex<decide_settings::KeyEntryState>>,
+        &mut decide_settings::KeyEntryState,
         decide_settings::Index,
     ),
 ) {
@@ -188,7 +179,11 @@ fn with_decide(
     if let Some(index) = state.with_workspace(|ws| {
         decide_settings::Index::capture(state, ws, Some(&entry_arc))
     }) {
-        f(state, &entry_arc, index);
+        f(
+            state,
+            &mut entry_arc.lock().expect("decide key entry state"),
+            index,
+        );
     }
 }
 
@@ -196,7 +191,7 @@ fn with_agent_keys(
     state: &mut RuneShellState,
     f: impl FnOnce(
         &mut RuneShellState,
-        &Arc<Mutex<agent_keys::KeyEntryState>>,
+        &mut agent_keys::KeyEntryState,
         agent_keys::Index,
     ),
 ) {
@@ -204,7 +199,11 @@ fn with_agent_keys(
     if let Some(index) = state.with_workspace(|ws| {
         agent_keys::Index::capture(state, ws, Some(&entry_arc))
     }) {
-        f(state, &entry_arc, index);
+        f(
+            state,
+            &mut entry_arc.lock().expect("agent keys entry state"),
+            index,
+        );
     }
 }
 
@@ -236,10 +235,9 @@ pub(super) fn try_apply(
             }
         }
         ModelsDispatchEvent::OpenrouterSignIn => {
-            let tracker_arc = Arc::clone(&state.openrouter_signin);
             with_oauth::<OpenRouter>(
                 state,
-                tracker_arc,
+                |s| &s.openrouter_signin,
                 |state, tracker, index| {
                     if index.view.can_sign_in {
                         tracker.on_sign_in(state, None);
@@ -250,22 +248,72 @@ pub(super) fn try_apply(
             );
         }
         ModelsDispatchEvent::OpenrouterCancel { attempt } => {
-            let tracker_arc = Arc::clone(&state.openrouter_signin);
-            dispatch_oauth_cancel(state, tracker_arc, attempt);
+            dispatch_oauth_common(
+                state,
+                |s| &s.openrouter_signin,
+                OAuthCommon::Cancel(attempt),
+            );
         }
         ModelsDispatchEvent::OpenrouterSwitch { id } => {
-            let tracker_arc = Arc::clone(&state.openrouter_signin);
-            dispatch_oauth_switch(state, tracker_arc, id);
+            dispatch_oauth_common(
+                state,
+                |s| &s.openrouter_signin,
+                OAuthCommon::Switch(id),
+            );
         }
         ModelsDispatchEvent::OpenrouterSignOut => {
-            let tracker_arc = Arc::clone(&state.openrouter_signin);
-            dispatch_oauth_sign_out(state, tracker_arc);
+            dispatch_oauth_common(
+                state,
+                |s| &s.openrouter_signin,
+                OAuthCommon::SignOut,
+            );
+        }
+        ModelsDispatchEvent::GoogleCancel { attempt } => {
+            dispatch_oauth_common(
+                state,
+                |s| &s.google_signin,
+                OAuthCommon::Cancel(attempt),
+            );
+        }
+        ModelsDispatchEvent::GoogleSwitch { id } => {
+            dispatch_oauth_common(
+                state,
+                |s| &s.google_signin,
+                OAuthCommon::Switch(id),
+            );
+        }
+        ModelsDispatchEvent::GoogleSignOut => {
+            dispatch_oauth_common(
+                state,
+                |s| &s.google_signin,
+                OAuthCommon::SignOut,
+            );
+        }
+        ModelsDispatchEvent::ChatgptCancel { attempt } => {
+            dispatch_oauth_common(
+                state,
+                |s| &s.chatgpt_signin,
+                OAuthCommon::Cancel(attempt),
+            );
+        }
+        ModelsDispatchEvent::ChatgptSwitch { id } => {
+            dispatch_oauth_common(
+                state,
+                |s| &s.chatgpt_signin,
+                OAuthCommon::Switch(id),
+            );
+        }
+        ModelsDispatchEvent::ChatgptSignOut => {
+            dispatch_oauth_common(
+                state,
+                |s| &s.chatgpt_signin,
+                OAuthCommon::SignOut,
+            );
         }
         ModelsDispatchEvent::GoogleSignIn { force_consent } => {
-            let tracker_arc = Arc::clone(&state.google_signin);
             with_oauth::<Google>(
                 state,
-                tracker_arc,
+                |s| &s.google_signin,
                 |state, tracker, index| {
                     let allowed = if force_consent {
                         index.view.can_retry_force_consent.unwrap_or(false)
@@ -285,23 +333,10 @@ pub(super) fn try_apply(
                 },
             );
         }
-        ModelsDispatchEvent::GoogleCancel { attempt } => {
-            let tracker_arc = Arc::clone(&state.google_signin);
-            dispatch_oauth_cancel(state, tracker_arc, attempt);
-        }
-        ModelsDispatchEvent::GoogleSwitch { id } => {
-            let tracker_arc = Arc::clone(&state.google_signin);
-            dispatch_oauth_switch(state, tracker_arc, id);
-        }
-        ModelsDispatchEvent::GoogleSignOut => {
-            let tracker_arc = Arc::clone(&state.google_signin);
-            dispatch_oauth_sign_out(state, tracker_arc);
-        }
         ModelsDispatchEvent::ChatgptSignIn { account, consent } => {
-            let tracker_arc = Arc::clone(&state.chatgpt_signin);
             with_oauth::<ChatGpt>(
                 state,
-                tracker_arc,
+                |s| &s.chatgpt_signin,
                 |state, tracker, index| {
                     let allowed = if consent {
                         match &account {
@@ -322,13 +357,10 @@ pub(super) fn try_apply(
                         return;
                     }
                     let raw_account = match account {
-                        Some(id) => {
-                            let Some(raw_id) = index.account_ids.get(&id)
-                            else {
-                                return;
-                            };
-                            Some(raw_id.clone())
-                        }
+                        Some(id) => match index.account_ids.get(&id) {
+                            Some(raw_id) => Some(raw_id.clone()),
+                            None => return,
+                        },
                         None => None,
                     };
                     tracker.on_sign_in(state, index.active_account_key);
@@ -343,23 +375,10 @@ pub(super) fn try_apply(
                 },
             );
         }
-        ModelsDispatchEvent::ChatgptCancel { attempt } => {
-            let tracker_arc = Arc::clone(&state.chatgpt_signin);
-            dispatch_oauth_cancel(state, tracker_arc, attempt);
-        }
-        ModelsDispatchEvent::ChatgptSwitch { id } => {
-            let tracker_arc = Arc::clone(&state.chatgpt_signin);
-            dispatch_oauth_switch(state, tracker_arc, id);
-        }
-        ModelsDispatchEvent::ChatgptSignOut => {
-            let tracker_arc = Arc::clone(&state.chatgpt_signin);
-            dispatch_oauth_sign_out(state, tracker_arc);
-        }
         ModelsDispatchEvent::ChatgptContinue => {
-            let tracker_arc = Arc::clone(&state.chatgpt_signin);
             with_oauth::<ChatGpt>(
                 state,
-                tracker_arc,
+                |s| &s.chatgpt_signin,
                 |state, tracker, index| {
                     if index.view.placement == Placement::Setup
                         && index.view.can_continue.unwrap_or(false)
@@ -367,23 +386,22 @@ pub(super) fn try_apply(
                         tracker.on_leave(state);
                         let steps = plugin_setup_meta(state);
                         state.update_workspace(|ws| {
-                            let events = ws.plugin_setup_step_done(
-                                ChatGpt::CONFIG.plugin,
-                                &steps,
-                            );
-                            ((), events)
+                            (
+                                (),
+                                ws.plugin_setup_step_done(
+                                    ChatGpt::CONFIG.plugin,
+                                    &steps,
+                                ),
+                            )
                         });
                     }
                 },
             );
         }
         ModelsDispatchEvent::DecideOpenKeyPage => {
-            with_decide(state, |state, entry_arc, index| {
+            with_decide(state, |state, entry, index| {
                 if index.view.placement == DecidePlacement::Models {
-                    entry_arc
-                        .lock()
-                        .expect("decide key entry state")
-                        .clear(state);
+                    entry.clear(state);
                     state.navigate_workspace(Route::Plugin {
                         plugin: DECIDE_PLUGIN.into(),
                         page: DECIDE_KEY_PAGE.into(),
@@ -393,26 +411,20 @@ pub(super) fn try_apply(
             });
         }
         ModelsDispatchEvent::DecideRequestEntry => {
-            with_decide(state, |state, entry_arc, index| {
+            with_decide(state, |state, entry, index| {
                 if index.view.can_enter_key
                     && index.view.status == DecideKeyStatus::Unconfigured
                 {
-                    entry_arc
-                        .lock()
-                        .expect("decide key entry state")
-                        .open(state, index.scope);
+                    entry.open(state, index.scope);
                 }
             });
         }
         ModelsDispatchEvent::DecideForget => {
-            with_decide(state, |state, entry_arc, index| {
+            with_decide(state, |state, entry, index| {
                 if index.view.can_forget
                     && index.view.status == DecideKeyStatus::Configured
                 {
-                    entry_arc
-                        .lock()
-                        .expect("decide key entry state")
-                        .clear(state);
+                    entry.clear(state);
                     emit_plugin_act(
                         state,
                         DECIDE_PLUGIN,
@@ -422,36 +434,27 @@ pub(super) fn try_apply(
             });
         }
         ModelsDispatchEvent::AgentKeysOpenFull { project_id } => {
-            with_agent_keys(state, |state, entry_arc, index| {
+            with_agent_keys(state, |state, entry, index| {
                 if index.view.placement == AgentKeysPlacement::InspectorPreview
                     && !project_id.is_empty()
                     && index.view.project_id == project_id
                 {
-                    entry_arc
-                        .lock()
-                        .expect("agent keys entry state")
-                        .clear(state);
-                    let mut params = BTreeMap::new();
-                    params.insert("project".to_owned(), project_id);
-                    params.insert(
-                        SECTION_KEY.to_owned(),
-                        KEYS_SECTION.to_owned(),
-                    );
+                    entry.clear(state);
                     state.navigate_workspace(Route::Plugin {
                         plugin: AGENT_KEYS_PLUGIN.into(),
                         page: OVERVIEW_PAGE.into(),
-                        params,
+                        params: BTreeMap::from([
+                            ("project".to_owned(), project_id),
+                            (SECTION_KEY.to_owned(), KEYS_SECTION.to_owned()),
+                        ]),
                     });
                 }
             });
         }
         ModelsDispatchEvent::AgentKeysBack => {
-            with_agent_keys(state, |state, entry_arc, index| {
+            with_agent_keys(state, |state, entry, index| {
                 if index.view.placement == AgentKeysPlacement::FullPage {
-                    entry_arc
-                        .lock()
-                        .expect("agent keys entry state")
-                        .clear(state);
+                    entry.clear(state);
                     state.navigate_workspace(Route::Plugin {
                         plugin: AGENT_KEYS_PLUGIN.into(),
                         page: OVERVIEW_PAGE.into(),
@@ -461,7 +464,7 @@ pub(super) fn try_apply(
             });
         }
         ModelsDispatchEvent::AgentKeysBeginSet { agent, name } => {
-            with_agent_keys(state, |state, entry_arc, index| {
+            with_agent_keys(state, |state, entry, index| {
                 if !index.view.can_manage
                     || !index.scope.matches(state)
                     || index.view.agent != agent
@@ -477,7 +480,7 @@ pub(super) fn try_apply(
                 {
                     return;
                 }
-                entry_arc.lock().expect("agent keys entry state").open(
+                entry.open(
                     state,
                     index.scope,
                     agent_keys::KeyEntryMode::Set { fixed_name: name },
@@ -492,22 +495,17 @@ pub(super) fn try_apply(
                 .clear(state);
         }
         ModelsDispatchEvent::AgentKeysRequestRemove { agent, name } => {
-            with_agent_keys(state, |state, entry_arc, index| {
+            with_agent_keys(state, |state, entry, index| {
                 if !index.view.can_manage
                     || !index.scope.matches(state)
                     || index.view.agent != agent
+                    || !index.view.secrets.iter().any(|row| {
+                        row.name == name && row.is_set && !row.pending
+                    })
                 {
                     return;
                 }
-                if !index
-                    .view
-                    .secrets
-                    .iter()
-                    .any(|row| row.name == name && row.is_set && !row.pending)
-                {
-                    return;
-                }
-                entry_arc.lock().expect("agent keys entry state").open(
+                entry.open(
                     state,
                     index.scope,
                     agent_keys::KeyEntryMode::ConfirmRemove { name },

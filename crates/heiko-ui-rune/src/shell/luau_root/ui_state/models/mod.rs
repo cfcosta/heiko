@@ -4,6 +4,7 @@
 use std::sync::Mutex;
 
 use heiko_ui_state::client_navigation::NavigationSnapshot;
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::{
@@ -22,24 +23,16 @@ pub(crate) mod models_page;
 macro_rules! oauth_provider_module {
     ($mod_name:ident, $marker:ident, $config:ident) => {
         pub(crate) mod $mod_name {
-            use crate::{
-                shell::luau_root::oauth_adapter::{
-                    ProviderIndex,
-                    ProviderTracker,
-                    $config,
-                    $marker,
-                },
-                state::RuneShellState,
+            use crate::shell::luau_root::oauth_adapter::{
+                ProviderIndex,
+                ProviderTracker,
+                $config,
+                $marker,
             };
 
-            pub(crate) const PLUGIN: &str = $config.plugin;
             pub(crate) const SIGNIN_SLOT: &str = $config.signin_slot;
             pub(crate) type Tracker = ProviderTracker<$marker>;
             pub(crate) type Index = ProviderIndex<$marker>;
-
-            pub(crate) fn computer_local(state: &RuneShellState) -> bool {
-                $config.computer_local(state)
-            }
         }
     };
 }
@@ -47,6 +40,10 @@ macro_rules! oauth_provider_module {
 oauth_provider_module!(openrouter_account, OpenRouter, OPENROUTER_CONFIG);
 oauth_provider_module!(google_account, Google, GOOGLE_CONFIG);
 oauth_provider_module!(chatgpt_account, ChatGpt, CHATGPT_CONFIG);
+
+fn insert_view(map: &mut Map<String, Value>, key: &str, view: impl Serialize) {
+    map.insert(key.into(), serde_json::to_value(view).expect(key));
+}
 
 fn populate_oauth<P: OAuthProvider>(
     map: &mut Map<String, Value>,
@@ -58,10 +55,7 @@ fn populate_oauth<P: OAuthProvider>(
     let first = ProviderIndex::<P>::capture(state, &tracker);
     tracker.sync_without_clearing(first.as_ref());
     if let Some(index) = ProviderIndex::<P>::capture(state, &tracker) {
-        map.insert(
-            key.into(),
-            serde_json::to_value(index.view).expect("ui_state oauth account"),
-        );
+        insert_view(map, key, index.view);
     }
 }
 
@@ -74,17 +68,14 @@ pub(super) fn populate(
 ) {
     let project = navigation.project.as_deref();
     let route = state.with_workspace(|ws| ws.route().clone());
-
     let has_accounts =
         models_page::Accounts::capture(state, &route, project).is_some();
+
     if let Some(view) = state.with_workspace(|ws| {
         models_page::Index::capture(ws, has_accounts)
             .map(|index| index.full_view(state.models_page_error))
     }) {
-        map.insert(
-            "models_page".into(),
-            serde_json::to_value(view).expect("ui_state models_page"),
-        );
+        insert_view(map, "models_page", view);
     }
 
     populate_oauth(map, state, &state.openrouter_signin, "openrouter_account");
@@ -98,18 +89,12 @@ pub(super) fn populate(
             Some(&state.decide_key_entry),
         )
     }) {
-        map.insert(
-            "decide_settings".into(),
-            serde_json::to_value(index.view).expect("ui_state decide_settings"),
-        );
+        insert_view(map, "decide_settings", index.view);
     }
 
     if let Some(index) = state.with_workspace(|ws| {
         agent_keys::Index::capture(state, ws, Some(&state.agent_keys_entry))
     }) {
-        map.insert(
-            "agent_keys".into(),
-            serde_json::to_value(index.view).expect("ui_state agent_keys"),
-        );
+        insert_view(map, "agent_keys", index.view);
     }
 }

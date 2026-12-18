@@ -119,13 +119,13 @@ impl Index {
         })
     }
 
-    pub(crate) fn full_view(&self, error: Option<&str>) -> View {
+    pub(crate) fn full_view(self, error: Option<&str>) -> View {
         View {
-            revision: self.revision.clone(),
+            revision: self.revision,
             count: self.rows.len(),
             start: 0,
             anchor_index: None,
-            rows: self.rows.clone(),
+            rows: self.rows,
             has_accounts: self.accounts,
             error: error.map(str::to_owned),
         }
@@ -162,13 +162,9 @@ impl Accounts {
         )
         .into_iter()
         .filter(|(provider, _)| {
-            !(*provider == super::openrouter_account::PLUGIN
-                && super::openrouter_account::computer_local(state))
-                && !(*provider == super::google_account::PLUGIN
-                    && super::google_account::computer_local(state))
-                && !(*provider == super::chatgpt_account::PLUGIN
-                    && super::chatgpt_account::computer_local(state))
-                && *provider != super::decide_settings::PLUGIN_NAME
+            !crate::shell::luau_root::oauth_adapter::is_computer_local_oauth_plugin(
+                state, provider,
+            ) && *provider != super::decide_settings::PLUGIN_NAME
         })
         .collect::<Vec<_>>();
         (!panels.is_empty()).then(|| Self {

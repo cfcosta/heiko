@@ -21,7 +21,7 @@ use heiko_ui_state::{
 };
 use rune::El;
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::{
     RuneShellState,
@@ -54,6 +54,14 @@ pub(crate) const SECTION_KEY: &str = "section";
 pub(crate) const KEYS_SECTION: &str = "keys";
 pub(crate) const SLOT: &str = "native/agent-keys-entry";
 const MAX_SECRETS: usize = 64;
+const MAX_NAME_BYTES: usize = 128;
+const MAX_VALUE_BYTES: usize = 4096;
+const NAME_INPUT_PREFIX: &str = "__heiko-agent-keys-name-";
+const VALUE_INPUT_PREFIX: &str = "__heiko-agent-keys-value-";
+const INVALID_NAME_ERROR: &str =
+    "Enter a key name without spaces or control characters.";
+const INVALID_VALUE_ERROR: &str =
+    "Enter a non-empty secret value without control characters.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -98,19 +106,6 @@ pub(crate) struct View {
     pub(crate) has_entry_slot: bool,
 }
 
-const MAX_NAME_BYTES: usize = 128;
-const MAX_VALUE_BYTES: usize = 4096;
-const NAME_INPUT_PREFIX: &str = "__heiko-agent-keys-name-";
-const VALUE_INPUT_PREFIX: &str = "__heiko-agent-keys-value-";
-
-const INVALID_NAME_ERROR: &str =
-    "Enter a key name without spaces or control characters.";
-const INVALID_VALUE_ERROR: &str =
-    "Enter a non-empty secret value without control characters.";
-const OFFLINE_REASON: &str = "Connect to the host to manage agent keys.";
-const REMOTE_DEVICE_REASON: &str =
-    "Manage agent keys on the computer hosting this agent.";
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ResolvedAgent {
     placement: Placement,
@@ -130,18 +125,26 @@ pub(crate) struct EntryScope {
 }
 
 impl EntryScope {
+    fn from_resolved(
+        state: &RuneShellState,
+        workspace: &HeadlessWorkspace,
+        resolved: &ResolvedAgent,
+    ) -> Self {
+        Self {
+            route: workspace.route().clone(),
+            agent: resolved.agent.clone(),
+            project_id: resolved.project_id.clone(),
+            peer: state.client_scope.clone(),
+            status_revision: resolved.status_revision.clone(),
+        }
+    }
+
     fn capture(
         state: &RuneShellState,
         workspace: &HeadlessWorkspace,
     ) -> Option<Self> {
         let resolved = resolve_agent(workspace)?;
-        Some(Self {
-            route: workspace.route().clone(),
-            agent: resolved.agent,
-            project_id: resolved.project_id,
-            peer: state.client_scope.clone(),
-            status_revision: resolved.status_revision,
-        })
+        Some(Self::from_resolved(state, workspace, &resolved))
     }
 
     pub(crate) fn matches(&self, state: &RuneShellState) -> bool {
@@ -163,9 +166,9 @@ impl KeyEntryMode {
         match self {
             Self::Set {
                 fixed_name: Some(name),
-            } => name.clone(),
+            }
+            | Self::ConfirmRemove { name } => name.clone(),
             Self::Set { fixed_name: None } => "new-key".to_owned(),
-            Self::ConfirmRemove { name } => name.clone(),
         }
     }
 }
@@ -188,35 +191,6 @@ pub(crate) struct KeyEntryState {
 }
 
 impl KeyEntryState {
-    fn is_active_for(&self, scope: &EntryScope) -> bool {
-        self.inner.is_active_for(scope)
-    }
-
-    fn active_entry_for(&self, scope: &EntryScope) -> Option<ActiveEntry> {
-        self.inner.session().and_then(|session| {
-            (&session.scope == scope).then(|| ActiveEntry {
-                target: session.mode.kind.target_label(),
-                phase: session.mode.phase,
-            })
-        })
-    }
-
-    fn is_pending(
-        &self,
-        agent: &str,
-        name: &str,
-        status_revision: &str,
-    ) -> bool {
-        self.pending
-            .get(&(agent.to_owned(), name.to_owned()))
-            .is_some_and(|rev| rev == status_revision)
-    }
-
-    fn matches_ticket(&self, state: &RuneShellState, ticket: MountId) -> bool {
-        self.inner
-            .matches_ticket(state, ticket, EntryScope::matches)
-    }
-
     pub(crate) fn reconcile(&mut self, state: &mut RuneShellState) {
         self.inner.reconcile(state, EntryScope::matches);
         let current_scope =
@@ -267,63 +241,57 @@ impl Index {
         let manage = can_manage_keys(state);
         let can_manage = manage.is_ok();
         let offline_reason = manage.err().map(str::to_owned);
+        let scope = EntryScope::from_resolved(state, workspace, &resolved);
 
-        let scope = EntryScope {
-            route: workspace.route().clone(),
-            agent: resolved.agent.clone(),
-            project_id: resolved.project_id.clone(),
-            peer: state.client_scope.clone(),
-            status_revision: resolved.status_revision.clone(),
-        };
-
-        let (active_entry, has_entry_slot, secrets) = {
-            let guard = entry_state
-                .map(|slot| slot.lock().expect("agent keys entry state"));
-            let active_entry = if can_manage {
-                guard
-                    .as_ref()
-                    .and_then(|slot| slot.active_entry_for(&scope))
-            } else {
-                None
-            };
-            let has_entry_slot = can_manage
-                && guard
-                    .as_ref()
-                    .is_some_and(|slot| slot.is_active_for(&scope));
-            let secrets: Vec<SecretRow> = resolved
-                .secrets
-                .iter()
-                .take(MAX_SECRETS)
-                .map(|(name, is_set)| {
-                    let pending = guard.as_ref().is_some_and(|slot| {
-                        slot.is_pending(
-                            &resolved.agent,
-                            name,
-                            &resolved.status_revision,
-                        )
-                    });
-                    SecretRow {
-                        agent: resolved.agent.clone(),
-                        name: name.clone(),
-                        is_set: *is_set,
-                        pending,
-                    }
+        let guard = entry_state
+            .map(|slot| slot.lock().expect("agent keys entry state"));
+        let active_entry = can_manage
+            .then(|| {
+                guard.as_ref()?.inner.session().and_then(|s| {
+                    (s.scope == scope).then(|| ActiveEntry {
+                        target: s.mode.kind.target_label(),
+                        phase: s.mode.phase,
+                    })
                 })
-                .collect();
-            (active_entry, has_entry_slot, secrets)
-        };
+            })
+            .flatten();
+        let has_entry_slot = can_manage
+            && guard
+                .as_ref()
+                .is_some_and(|slot| slot.inner.is_active_for(&scope));
+        let secrets = resolved
+            .secrets
+            .iter()
+            .take(MAX_SECRETS)
+            .map(|(name, is_set)| {
+                let pending = guard.as_ref().is_some_and(|slot| {
+                    slot.pending
+                        .get(&(resolved.agent.clone(), name.clone()))
+                        .is_some_and(|rev| rev == &resolved.status_revision)
+                });
+                SecretRow {
+                    agent: resolved.agent.clone(),
+                    name: name.clone(),
+                    is_set: *is_set,
+                    pending,
+                }
+            })
+            .collect();
+        drop(guard);
 
-        let view = View {
-            placement: resolved.placement,
-            agent: resolved.agent,
-            project_id: resolved.project_id,
-            can_manage,
-            offline_reason,
-            secrets,
-            active_entry,
-            has_entry_slot,
-        };
-        Some(Self { view, scope })
+        Some(Self {
+            view: View {
+                placement: resolved.placement,
+                agent: resolved.agent,
+                project_id: resolved.project_id,
+                can_manage,
+                offline_reason,
+                secrets,
+                active_entry,
+                has_entry_slot,
+            },
+            scope,
+        })
     }
 }
 
@@ -350,14 +318,18 @@ pub(crate) fn draw(
         )
     };
 
-    let active_state = Arc::clone(entry_state);
+    let (active_state, cancel_state, confirm_state) = (
+        Arc::clone(entry_state),
+        Arc::clone(entry_state),
+        Arc::clone(entry_state),
+    );
     let is_active = move |s: &RuneShellState| {
         active_state
             .lock()
             .expect("agent keys entry state")
-            .matches_ticket(s, ticket)
+            .inner
+            .matches_ticket(s, ticket, EntryScope::matches)
     };
-    let cancel_state = Arc::clone(entry_state);
     let on_cancel = move |s: &mut RuneShellState| {
         cancel_state
             .lock()
@@ -392,7 +364,6 @@ pub(crate) fn draw(
                 secure: true,
                 submit_on_enter: true,
             });
-            let save_state = Arc::clone(entry_state);
             Some(draw_secret_entry_slot(
                 state,
                 frame.theme,
@@ -406,29 +377,26 @@ pub(crate) fn draw(
                     cancel_key: "agent-keys-cancel",
                 },
                 is_active,
-                move |s| confirm_set(s, &save_state, ticket),
+                move |s| confirm_set(s, &confirm_state, ticket),
                 on_cancel,
             ))
         }
-        KeyEntryMode::ConfirmRemove { name } => {
-            let remove_state = Arc::clone(entry_state);
-            Some(draw_secret_entry_slot(
-                state,
-                frame.theme,
-                SecretSlotSpec {
-                    slot_key: "agent-keys-entry-slot",
-                    caption: Some(format!("Remove key {name}?")),
-                    fields: Vec::new(),
-                    error: None,
-                    confirm_label: "Confirm remove",
-                    confirm_key: "agent-keys-confirm-remove",
-                    cancel_key: "agent-keys-cancel",
-                },
-                is_active,
-                move |s| confirm_remove(s, &remove_state, ticket),
-                on_cancel,
-            ))
-        }
+        KeyEntryMode::ConfirmRemove { name } => Some(draw_secret_entry_slot(
+            state,
+            frame.theme,
+            SecretSlotSpec {
+                slot_key: "agent-keys-entry-slot",
+                caption: Some(format!("Remove key {name}?")),
+                fields: Vec::new(),
+                error: None,
+                confirm_label: "Confirm remove",
+                confirm_key: "agent-keys-confirm-remove",
+                cancel_key: "agent-keys-cancel",
+            },
+            is_active,
+            move |s| confirm_remove(s, &confirm_state, ticket),
+            on_cancel,
+        )),
     }
 }
 
@@ -451,22 +419,35 @@ fn extract_matching_ticket(
         if session.ticket != ticket {
             return None;
         }
-        if !session.scope.matches(state) {
-            None
-        } else {
-            Some(ExtractedTicket {
-                agent: session.scope.agent.clone(),
-                kind: session.mode.kind.clone(),
-                name_field_key: session.field_keys[0].clone(),
-                value_field_key: session.field_keys[1].clone(),
-                status_revision: session.scope.status_revision.clone(),
-            })
-        }
+        session.scope.matches(state).then(|| ExtractedTicket {
+            agent: session.scope.agent.clone(),
+            kind: session.mode.kind.clone(),
+            name_field_key: session.field_keys[0].clone(),
+            value_field_key: session.field_keys[1].clone(),
+            status_revision: session.scope.status_revision.clone(),
+        })
     };
     if extracted.is_none() {
         guard.clear(state);
     }
     extracted
+}
+
+fn complete_ticket_mutation(
+    state: &mut RuneShellState,
+    entry_state: &Arc<Mutex<KeyEntryState>>,
+    ticket: MountId,
+    agent: String,
+    name: String,
+    status_revision: String,
+    action: Value,
+) {
+    {
+        let mut guard = entry_state.lock().expect("agent keys entry state");
+        let _ = guard.inner.take_ticket(ticket);
+        guard.pending.insert((agent, name), status_revision);
+    }
+    emit_plugin_act(state, PLUGIN_NAME, action);
 }
 
 fn confirm_set(
@@ -486,10 +467,8 @@ fn confirm_set(
     };
 
     let raw_value = take_and_wipe_input(state, &value_field_key);
-    let raw_name = match fixed_name {
-        Some(name) => name,
-        None => plugin_input_text(state, &name_field_key),
-    };
+    let raw_name =
+        fixed_name.unwrap_or_else(|| plugin_input_text(state, &name_field_key));
 
     let Some(valid_name) =
         validate_no_whitespace_or_control(&raw_name, MAX_NAME_BYTES)
@@ -498,7 +477,6 @@ fn confirm_set(
         set_retry_error(entry_state, ticket, INVALID_NAME_ERROR);
         return;
     };
-
     let Some(valid_value) =
         validate_no_control(&raw_value, MAX_VALUE_BYTES).map(str::to_owned)
     else {
@@ -508,24 +486,20 @@ fn confirm_set(
 
     wipe_input(state, &name_field_key);
     wipe_input(state, &value_field_key);
-
-    {
-        let mut guard = entry_state.lock().expect("agent keys entry state");
-        let _ = guard.inner.take_ticket(ticket);
-        guard
-            .pending
-            .insert((agent.clone(), valid_name.clone()), status_revision);
-    }
-
-    emit_plugin_act(
+    let action = json!({
+        "act": "set_secret",
+        "agent": &agent,
+        "name": &valid_name,
+        "value": valid_value,
+    });
+    complete_ticket_mutation(
         state,
-        PLUGIN_NAME,
-        json!({
-            "act": "set_secret",
-            "agent": agent,
-            "name": valid_name,
-            "value": valid_value,
-        }),
+        entry_state,
+        ticket,
+        agent,
+        valid_name,
+        status_revision,
+        action,
     );
 }
 
@@ -572,38 +546,36 @@ fn confirm_remove(
         })
     });
     if !still_set {
-        let mut guard = entry_state.lock().expect("agent keys entry state");
-        let _ = guard.inner.take_ticket(ticket);
+        let _ = entry_state
+            .lock()
+            .expect("agent keys entry state")
+            .inner
+            .take_ticket(ticket);
         return;
     }
 
-    {
-        let mut guard = entry_state.lock().expect("agent keys entry state");
-        let _ = guard.inner.take_ticket(ticket);
-        guard
-            .pending
-            .insert((agent.clone(), name.clone()), status_revision);
-    }
-
-    emit_plugin_act(
+    let action = json!({
+        "act": "remove_secret",
+        "agent": &agent,
+        "name": &name,
+    });
+    complete_ticket_mutation(
         state,
-        PLUGIN_NAME,
-        json!({
-            "act": "remove_secret",
-            "agent": agent,
-            "name": name,
-        }),
+        entry_state,
+        ticket,
+        agent,
+        name,
+        status_revision,
+        action,
     );
 }
 
-/// Enforces device and host-connection restrictions so disconnected or remote
-/// clients cannot open secret entry or queue secret writes in a general outbox.
 fn can_manage_keys(state: &RuneShellState) -> Result<(), &'static str> {
     if state.remote_connection() == Some(false) {
-        return Err(OFFLINE_REASON);
+        return Err("Connect to the host to manage agent keys.");
     }
     if !is_desktop_local(state, true) {
-        return Err(REMOTE_DEVICE_REASON);
+        return Err("Manage agent keys on the computer hosting this agent.");
     }
     Ok(())
 }
@@ -620,7 +592,7 @@ fn agent_name_for_project(
         .find(|project| !project.hidden && project.id.as_str() == project_id)
         .and_then(|project| project.plugins.get(PLUGIN_NAME))
         .and_then(|value| value.json().get("agent"))
-        .and_then(serde_json::Value::as_str)
+        .and_then(Value::as_str)
         .filter(|name| !name.trim().is_empty())
         .map(str::to_owned)
 }
@@ -639,10 +611,8 @@ fn resolve_agent(workspace: &HeadlessWorkspace) -> Option<ResolvedAgent> {
         {
             let project_id = params.get("project")?.clone();
             let agent_name = agent_name_for_project(workspace, &project_id)?;
-            let agent = overview
-                .agents
-                .iter()
-                .find(|entry| entry.name == agent_name)?;
+            let agent =
+                overview.agents.iter().find(|e| e.name == agent_name)?;
             Some(build_resolved(Placement::FullPage, agent, project_id))
         }
         Route::Run(run_id) => {
@@ -676,10 +646,9 @@ fn build_resolved(
     let mut seen = BTreeSet::new();
     for secret in agent.secrets.iter().take(MAX_SECRETS) {
         let name = display_capped(secret.name.trim(), MAX_NAME_BYTES);
-        if name.is_empty() || !seen.insert(name.clone()) {
-            continue;
+        if !name.is_empty() && seen.insert(name.clone()) {
+            secrets.push((name, secret.set));
         }
-        secrets.push((name, secret.set));
     }
     let status_revision =
         digest((placement, &agent.name, &project_id, &secrets));

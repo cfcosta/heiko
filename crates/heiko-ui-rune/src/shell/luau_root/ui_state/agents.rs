@@ -194,12 +194,33 @@ fn json_arr<'a>(value: &'a Value, key: &str) -> &'a [Value] {
         .unwrap_or(&[])
 }
 
+pub(crate) fn has_listed_project(ws: &HeadlessWorkspace, id: &str) -> bool {
+    ws.synced
+        .catalog
+        .listed_projects()
+        .any(|r| r.id.as_str() == id)
+}
+
+pub(crate) fn listed_project_plugin<'a>(
+    ws: &'a HeadlessWorkspace,
+    id: &str,
+    plugin: &str,
+) -> Option<&'a Value> {
+    ws.synced
+        .catalog
+        .listed_projects()
+        .find(|r| r.id.as_str() == id)?
+        .plugins
+        .get(plugin)
+        .map(|v| v.json())
+}
+
+fn secs_to_ms(secs: i64) -> i64 {
+    secs.saturating_mul(1000)
+}
+
 pub(crate) fn valid_server_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    name.len() <= 64 && heiko_ui_client::contract::valid_server_name(name)
 }
 
 pub(crate) fn is_valid_entry_hash(hash: &str) -> bool {
@@ -409,7 +430,7 @@ fn capture_agents_overview(ws: &HeadlessWorkspace) -> Option<Value> {
         let (allowance_percent, allowance_lit) =
             allowance_meter(agent.used_today, agent.cap_today);
         let last_line = agent.last.as_ref().map(|l| display(&l.line, 160));
-        let last_at_ms = agent.last.as_ref().map(|l| l.at.saturating_mul(1000));
+        let last_at_ms = agent.last.as_ref().map(|l| secs_to_ms(l.at));
 
         rows.push(json!({
             "id": id,
@@ -581,7 +602,7 @@ fn capture_agents_notices_workspace(
                 String::new()
             };
             let text = display(&notice.text, 512);
-            let at_ms = notice.at.saturating_mul(1000);
+            let at_ms = secs_to_ms(notice.at);
             let revision = digest((
                 surface,
                 &agent.name,
@@ -882,7 +903,7 @@ pub(crate) fn scheduled_row_revision(
         .when
         .as_ref()
         .is_some_and(|w| !matches!(w, WhenData::Once { .. }));
-    let next_ms = item.next.saturating_mul(1000);
+    let next_ms = secs_to_ms(item.next);
     let note = scheduled_note(item).map(|t| display(&t, 240));
     let rev =
         digest((agent_name, &item.name, repeats, next_ms, &note, pending));
@@ -922,14 +943,20 @@ fn capture_agent_wakes(
             "label": clipped(&ph::agent_trigger_label(&t.kind), room),
             "connection": trigger_connection(t),
             "live": t.live,
-            "next_ms": t.next.map(|s| s.saturating_mul(1000)),
-            "last_ms": t.last.map(|s| s.saturating_mul(1000)),
+            "next_ms": t.next.map(secs_to_ms),
+            "last_ms": t.last.map(secs_to_ms),
             "error": t.error.as_deref().map(|e| display(e, 200)),
         }));
     }
 
-    let (mut scheduled, mut meta, mut seen_s) =
-        (Vec::new(), Vec::new(), BTreeSet::new());
+    let confirm_state = ph::local_ui_get::<WakeConfirmState>(
+        state,
+        WAKES_UI_NAMESPACE,
+        &wake_confirm_key(&agent.name),
+    )
+    .filter(|c| c.agent == agent.name);
+    let (mut scheduled, mut seen_s, mut confirming) =
+        (Vec::new(), BTreeSet::new(), None);
     for item in agent.scheduled.iter().take(32) {
         if remaining == 0 {
             break;
@@ -946,7 +973,14 @@ fn capture_agent_wakes(
         .is_some();
         let (repeats, next_ms, note, rev) =
             scheduled_row_revision(&agent.name, item, pending);
-        meta.push((item.name.as_str(), rev.clone(), pending));
+        if confirming.is_none()
+            && !pending
+            && confirm_state
+                .as_ref()
+                .is_some_and(|c| c.name == item.name && c.revision == rev)
+        {
+            confirming = Some(item.name.clone());
+        }
         scheduled.push(json!({
             "agent": agent.name,
             "name": item.name,
@@ -957,23 +991,6 @@ fn capture_agent_wakes(
             "pending": pending,
         }));
     }
-
-    let confirming = ph::local_ui_get::<WakeConfirmState>(
-        state,
-        WAKES_UI_NAMESPACE,
-        &wake_confirm_key(&agent.name),
-    )
-    .and_then(|c| {
-        (c.agent == agent.name)
-            .then(|| {
-                meta.iter()
-                    .find(|(n, rev, pend)| {
-                        *n == c.name && rev == &c.revision && !*pend
-                    })
-                    .map(|(n, _, _)| (*n).to_owned())
-            })
-            .flatten()
-    });
 
     let can_open_full =
         placement == "inspector_preview" && !project_id.is_empty();
@@ -1231,23 +1248,24 @@ fn is_own_folder(plugin: &str, folder: &str) -> bool {
 }
 
 fn folder_words(folder: &str) -> String {
-    let under =
-        |r: &str| folder.strip_prefix(r).and_then(|s| s.strip_prefix('/'));
     match folder {
         "workspace" => "reading the run's workspace".to_owned(),
         "package" => "reading its own package".to_owned(),
         "skills" => "reading your skills folder".to_owned(),
         "data" => "reading heiko's data folder".to_owned(),
         "repository" => "reading heiko's folder for the repository".to_owned(),
-        _ if under("package").is_some() => "reading its own package".to_owned(),
-        _ if under("data").is_some() => format!(
-            "reading `{}` in heiko's data folder",
-            display(under("data").unwrap(), 80)
-        ),
-        _ if under("repository").is_some() => format!(
-            "reading `{}` in heiko's folder for the repository",
-            display(under("repository").unwrap(), 80)
-        ),
+        _ if folder.starts_with("package/") => {
+            "reading its own package".to_owned()
+        }
+        _ if let Some(rest) = folder.strip_prefix("data/") => {
+            format!("reading `{}` in heiko's data folder", display(rest, 80))
+        }
+        _ if let Some(rest) = folder.strip_prefix("repository/") => {
+            format!(
+                "reading `{}` in heiko's folder for the repository",
+                display(rest, 80)
+            )
+        }
         _ if is_private_path(folder) => {
             "reading files in [redacted-path]".to_owned()
         }
@@ -1719,19 +1737,15 @@ pub(crate) fn mcp_scoped_plugin_data<'a>(
     if ph::plugin_scope_denied(state, ws, MCP_PLUGIN) {
         return None;
     }
-    let catalog = &ws.synced.catalog;
     match project {
-        None => catalog.plugin_data.get(MCP_PLUGIN).map(|v| v.json()),
+        None => ph::catalog_plugin_data_raw(ws, MCP_PLUGIN),
         Some(project) => {
-            let row = catalog
-                .listed_projects()
-                .find(|r| r.id.as_str() == project)?;
             if ws.active_project_id().as_ref().map(|p| p.as_str())
                 != Some(project)
             {
                 return None;
             }
-            row.plugins.get(MCP_PLUGIN).map(|v| v.json())
+            listed_project_plugin(ws, project, MCP_PLUGIN)
         }
     }
 }
@@ -1768,16 +1782,11 @@ fn capture_mcp_editor(
     let data = mcp_scoped_plugin_data(state, ws, scope.project());
     if let Some(project) = scope.project()
         && data.is_none()
+        && (!has_listed_project(ws, project)
+            || ws.active_project_id().as_ref().map(|p| p.as_str())
+                != Some(project))
     {
-        let listed = ws
-            .synced
-            .catalog
-            .listed_projects()
-            .any(|row| row.id.as_str() == project);
-        let active = ws.active_project_id();
-        if !listed || active.as_ref().map(|p| p.as_str()) != Some(project) {
-            return None;
-        }
+        return None;
     }
 
     let window_id = ws.replica().to_string();
@@ -1963,16 +1972,7 @@ fn is_sensitive_key(key: &str) -> bool {
     let lower = key.to_ascii_lowercase();
     matches!(
         lower.as_str(),
-        "env"
-            | "headers"
-            | "auth"
-            | "bearer"
-            | "cookie"
-            | "set-cookie"
-            | "credentials"
-            | "credential"
-            | "private_key"
-            | "x-api-key"
+        "env" | "headers" | "auth" | "bearer" | "x-api-key"
     ) || [
         "secret",
         "token",
@@ -2326,33 +2326,32 @@ fn capture_mcp_contributions(
     if ph::plugin_scope_denied(state, ws, MCP_PLUGIN) {
         return None;
     }
-    let catalog = &ws.synced.catalog;
     let run = selected.run();
-    let active_project = run
-        .map(|r| r.project.as_str().to_owned())
-        .or_else(|| ws.active_project_id().map(|id| id.0.clone()));
-    let listed = active_project.as_deref().and_then(|pid| {
-        catalog.listed_projects().find(|r| r.id.as_str() == pid)
-    });
-
-    let project = listed.map(|row| row.id.as_str().to_owned());
-    let project_raw = listed.and_then(|row| row.plugins.get(MCP_PLUGIN));
+    let active_pid = ws.active_project_id();
+    let project = run
+        .map(|r| r.project.as_str())
+        .or_else(|| active_pid.as_ref().map(|id| id.as_str()))
+        .filter(|pid| has_listed_project(ws, pid))
+        .map(str::to_owned);
+    let project_raw = project
+        .as_deref()
+        .and_then(|pid| listed_project_plugin(ws, pid, MCP_PLUGIN));
     let effective_raw =
-        project_raw.or_else(|| catalog.plugin_data.get(MCP_PLUGIN));
+        project_raw.or_else(|| ph::catalog_plugin_data_raw(ws, MCP_PLUGIN));
 
     let sidebar = project.as_ref().map(|pid| {
         json!({ "project": pid, "label": "MCP servers", "target_page": MCP_SERVERS_PAGE })
     });
-    let status = effective_raw.and_then(|v| project_mcp_status(v.json()));
+    let status = effective_raw.and_then(project_mcp_status);
     let inbox = match (project.as_deref(), project_raw) {
-        (Some(pid), Some(raw)) => project_mcp_inbox(pid, raw.json()),
+        (Some(pid), Some(raw)) => project_mcp_inbox(pid, raw),
         _ => Vec::new(),
     };
 
     let (mut live_server_ids, mut listed_tools) =
         (BTreeMap::new(), BTreeMap::new());
     if let Some(raw) = effective_raw {
-        for row in json_arr(raw.json(), "servers") {
+        for row in json_arr(raw, "servers") {
             let Some(name) =
                 json_str(row, "name").filter(|n| valid_server_name(n))
             else {

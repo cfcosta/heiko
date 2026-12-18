@@ -43,6 +43,44 @@ const AGENTS_NEW_PAGE: &str = "new-agent";
 const MAX_ANSWER_BYTES: usize = 4096;
 const PENDING_REQ_PREFIX: &str = "pending_req:";
 
+fn emit_tracked_act<R: Serialize, S: Serialize>(
+    state: &mut RuneShellState,
+    plugin: &'static str,
+    namespace: &'static str,
+    pending_req: &R,
+    state_key: String,
+    build_state: impl FnOnce(String) -> S,
+    action: Value,
+) {
+    let request = Uuid::new_v4().to_string();
+    ph::local_ui_set(
+        state,
+        namespace,
+        format!("{PENDING_REQ_PREFIX}{request}"),
+        pending_req,
+    );
+    ph::local_ui_set(
+        state,
+        namespace,
+        state_key,
+        &build_state(request.clone()),
+    );
+    ph::emit_plugin_act_with_request(state, plugin, action, Some(request));
+}
+
+fn clear_mcp_inputs(state: &mut RuneShellState, scope: &st::McpScope) {
+    state.plugin_inputs.remove(&st::mcp_name_input_key(scope));
+    state.plugin_inputs.remove(&st::mcp_entry_input_key(scope));
+}
+
+fn clear_direnv_active_review(state: &mut RuneShellState) {
+    ph::local_ui_remove(
+        state,
+        st::DIRENV_UI_NAMESPACE,
+        st::DIRENV_ACTIVE_REVIEW_KEY,
+    );
+}
+
 fn nav_plugin(
     state: &mut RuneShellState,
     plugin: &str,
@@ -316,26 +354,27 @@ fn apply_inner(state: &mut RuneShellState, v: &Value) -> Option<()> {
             apply_mcp_editor_open_edit(state, &scope()?, s("name")?);
         }
         "mcp_editor_request_save" => {
-            apply_mcp_editor_request_save(
+            apply_mcp_editor_save(
                 state,
                 &scope()?,
                 u("draft_version")?,
+                McpSaveIntent::Request,
             );
         }
         "mcp_editor_confirm_save" => {
-            apply_mcp_editor_submit(
+            apply_mcp_editor_save(
                 state,
                 &scope()?,
                 u("draft_version")?,
-                Some(s("request_token")?),
+                McpSaveIntent::Confirm(s("request_token")?),
             );
         }
         "mcp_editor_retry_save" => {
-            apply_mcp_editor_submit(
+            apply_mcp_editor_save(
                 state,
                 &scope()?,
                 u("draft_version")?,
-                None,
+                McpSaveIntent::Retry,
             );
         }
         "mcp_editor_cancel" => apply_mcp_editor_cancel(state, &scope()?),
@@ -582,31 +621,21 @@ fn apply_notice_act(
         }
         _ => return,
     };
-    let request = Uuid::new_v4().to_string();
-    ph::local_ui_set(
+    emit_tracked_act(
         state,
+        AGENTS_PLUGIN,
         st::NOTICE_UI_NAMESPACE,
-        format!("{PENDING_REQ_PREFIX}{request}"),
         &PendingNotice {
             agent: agent.to_owned(),
             notice_id: notice_id.to_owned(),
             submitted_draft,
         },
-    );
-    ph::local_ui_set(
-        state,
-        st::NOTICE_UI_NAMESPACE,
         st::notice_state_key(agent, notice_id),
-        &st::NoticeLocalState {
-            pending_request: Some(request.clone()),
+        |request| st::NoticeLocalState {
+            pending_request: Some(request),
             error: None,
         },
-    );
-    ph::emit_plugin_act_with_request(
-        state,
-        AGENTS_PLUGIN,
         action,
-        Some(request),
     );
 }
 
@@ -725,29 +754,17 @@ fn apply_wakes_confirm_unschedule(
     {
         return;
     }
-    let request = Uuid::new_v4().to_string();
-    ph::local_ui_set(
+    emit_tracked_act(
         state,
+        AGENTS_PLUGIN,
         st::WAKES_UI_NAMESPACE,
-        format!("{PENDING_REQ_PREFIX}{request}"),
         &WakePendingUnschedule {
             agent: agent.to_owned(),
             name: name.to_owned(),
         },
-    );
-    ph::local_ui_set(
-        state,
-        st::WAKES_UI_NAMESPACE,
         st::wake_pending_item_key(agent, name),
-        &st::WakePendingItemState {
-            pending_request: request.clone(),
-        },
-    );
-    ph::emit_plugin_act_with_request(
-        state,
-        AGENTS_PLUGIN,
+        |pending_request| st::WakePendingItemState { pending_request },
         json!({ "act": "unschedule", "agent": agent, "name": name }),
-        Some(request),
     );
 }
 
@@ -1094,40 +1111,17 @@ fn apply_mcp_editor_open_edit(
     }
 }
 
-fn apply_mcp_editor_request_save(
-    state: &mut RuneShellState,
-    scope: &st::McpScope,
-    draft_version: u64,
-) {
-    if require_mcp_scope(state, scope, true).is_none() {
-        return;
-    }
-    let mut scoped = load_mcp_scoped(state, scope);
-    let Some(mode) = scoped.mode.clone() else {
-        return;
-    };
-    if scoped.draft_version != draft_version
-        || matches!(scoped.phase, st::McpSavePhase::Saving { .. })
-    {
-        return;
-    }
-    match validate_live_mcp_draft(state, scope, &mode) {
-        Ok(_) => {
-            scoped.validation = st::McpValidationState::Valid;
-            scoped.validation_error = None;
-            scoped.phase = st::McpSavePhase::Confirming;
-            scoped.request_token = Some(Uuid::new_v4().to_string());
-        }
-        Err(message) => set_mcp_invalid(&mut scoped, message),
-    }
-    store_mcp_scoped(state, scope, &scoped);
+enum McpSaveIntent<'a> {
+    Request,
+    Confirm(&'a str),
+    Retry,
 }
 
-fn apply_mcp_editor_submit(
+fn apply_mcp_editor_save(
     state: &mut RuneShellState,
     scope: &st::McpScope,
     draft_version: u64,
-    expected_token: Option<&str>,
+    intent: McpSaveIntent<'_>,
 ) {
     let Some(window_id) = require_mcp_scope(state, scope, true) else {
         return;
@@ -1136,47 +1130,59 @@ fn apply_mcp_editor_submit(
     let Some(mode) = scoped.mode.clone() else {
         return;
     };
-    let phase_ok = match expected_token {
-        Some(token) => {
-            matches!(scoped.phase, st::McpSavePhase::Confirming)
+    if scoped.draft_version != draft_version {
+        return;
+    }
+    let phase_ok = match intent {
+        McpSaveIntent::Request => {
+            !matches!(scoped.phase, st::McpSavePhase::Saving { .. })
+        }
+        McpSaveIntent::Confirm(token) => {
+            scoped.pending_save.is_none()
+                && matches!(scoped.phase, st::McpSavePhase::Confirming)
                 && scoped.request_token.as_deref() == Some(token)
         }
-        None => matches!(scoped.phase, st::McpSavePhase::Rejected { .. }),
+        McpSaveIntent::Retry => {
+            scoped.pending_save.is_none()
+                && matches!(scoped.phase, st::McpSavePhase::Rejected { .. })
+        }
     };
-    if scoped.draft_version != draft_version
-        || !phase_ok
-        || scoped.pending_save.is_some()
-    {
+    if !phase_ok {
         return;
     }
     match validate_live_mcp_draft(state, scope, &mode) {
         Ok((name, entry)) => {
-            let request_id = Uuid::new_v4().to_string();
-            let submitted_version = scoped.draft_version;
-            let act = match mode {
-                st::McpEditorMode::Add => "add",
-                st::McpEditorMode::Edit { .. } => "edit",
-            };
             scoped.validation = st::McpValidationState::Valid;
             scoped.validation_error = None;
-            scoped.request_token = None;
-            scoped.phase = st::McpSavePhase::Saving {
-                request_id: request_id.clone(),
-                submitted_version,
-            };
-            scoped.pending_save = Some(st::McpPendingSave {
-                window_id,
-                scope: scope.clone(),
-                request_id: request_id.clone(),
-                submitted_version,
-                abandoned: false,
-            });
-            ph::emit_plugin_act_with_request(
-                state,
-                st::MCP_PLUGIN,
-                json!({ "act": act, "name": name, "entry": entry }),
-                Some(request_id),
-            );
+            if matches!(intent, McpSaveIntent::Request) {
+                scoped.phase = st::McpSavePhase::Confirming;
+                scoped.request_token = Some(Uuid::new_v4().to_string());
+            } else {
+                let request_id = Uuid::new_v4().to_string();
+                let submitted_version = scoped.draft_version;
+                let act = match mode {
+                    st::McpEditorMode::Add => "add",
+                    st::McpEditorMode::Edit { .. } => "edit",
+                };
+                scoped.request_token = None;
+                scoped.phase = st::McpSavePhase::Saving {
+                    request_id: request_id.clone(),
+                    submitted_version,
+                };
+                scoped.pending_save = Some(st::McpPendingSave {
+                    window_id,
+                    scope: scope.clone(),
+                    request_id: request_id.clone(),
+                    submitted_version,
+                    abandoned: false,
+                });
+                ph::emit_plugin_act_with_request(
+                    state,
+                    st::MCP_PLUGIN,
+                    json!({ "act": act, "name": name, "entry": entry }),
+                    Some(request_id),
+                );
+            }
         }
         Err(message) => set_mcp_invalid(&mut scoped, message),
     }
@@ -1191,8 +1197,7 @@ fn apply_mcp_editor_cancel(state: &mut RuneShellState, scope: &st::McpScope) {
     if let Some(pending) = scoped.pending_save.as_mut() {
         pending.abandoned = true;
     }
-    state.plugin_inputs.remove(&st::mcp_name_input_key(scope));
-    state.plugin_inputs.remove(&st::mcp_entry_input_key(scope));
+    clear_mcp_inputs(state, scope);
     reset_mcp_draft(&mut scoped, None, String::new());
     store_mcp_scoped(state, scope, &scoped);
 }
@@ -1315,21 +1320,14 @@ fn mcp_contrib_allowed(state: &RuneShellState) -> bool {
 fn apply_mcp_contrib_open_servers(state: &mut RuneShellState, project: &str) {
     if mcp_contrib_allowed(state)
         && !project.is_empty()
-        && state.with_workspace(|ws| {
-            ws.synced
-                .catalog
-                .listed_projects()
-                .any(|r| r.id.as_str() == project)
-        })
+        && state.with_workspace(|ws| st::has_listed_project(ws, project))
     {
-        state.navigate_workspace(Route::Plugin {
-            plugin: st::MCP_PLUGIN.to_owned(),
-            page: st::MCP_SERVERS_PAGE.to_owned(),
-            params: BTreeMap::from([(
-                "project".to_owned(),
-                project.to_owned(),
-            )]),
-        });
+        nav_plugin(
+            state,
+            st::MCP_PLUGIN,
+            st::MCP_SERVERS_PAGE,
+            BTreeMap::from([("project".to_owned(), project.to_owned())]),
+        );
     }
 }
 
@@ -1349,13 +1347,7 @@ fn apply_mcp_contrib_pending(
         return;
     }
     let ok = state.with_workspace(|ws| {
-        ws.synced
-            .catalog
-            .listed_projects()
-            .find(|p| p.id.as_str() == project)?
-            .plugins
-            .get(st::MCP_PLUGIN)?
-            .json()["pending"]
+        st::listed_project_plugin(ws, project, st::MCP_PLUGIN)?["pending"]
             .as_array()?
             .iter()
             .any(|item| {
@@ -1393,15 +1385,8 @@ fn apply_mcp_contrib_server(
     }
     let ok = state.with_workspace(|ws| {
         let raw = match project {
-            Some(pid) => ws
-                .synced
-                .catalog
-                .listed_projects()
-                .find(|p| p.id.as_str() == pid)?
-                .plugins
-                .get(st::MCP_PLUGIN)?
-                .json(),
-            None => ws.synced.catalog.plugin_data.get(st::MCP_PLUGIN)?.json(),
+            Some(pid) => st::listed_project_plugin(ws, pid, st::MCP_PLUGIN)?,
+            None => ph::catalog_plugin_data_raw(ws, st::MCP_PLUGIN)?,
         };
         raw["servers"]
             .as_array()?
@@ -1631,8 +1616,7 @@ pub(crate) fn finish_mcp_save(
                 };
             }
             None => {
-                state.plugin_inputs.remove(&st::mcp_name_input_key(&scope));
-                state.plugin_inputs.remove(&st::mcp_entry_input_key(&scope));
+                clear_mcp_inputs(state, &scope);
                 scoped.mode = None;
                 scoped.phase = st::McpSavePhase::Saved;
                 clear_mcp_validation(&mut scoped);
@@ -1750,18 +1734,10 @@ pub(crate) fn submit_direnv_reviewed_decision(
             st::direnv_live_asked_matches(ws, project_id, repo, content_digest)
         })
     {
-        ph::local_ui_remove(
-            state,
-            st::DIRENV_UI_NAMESPACE,
-            st::DIRENV_ACTIVE_REVIEW_KEY,
-        );
+        clear_direnv_active_review(state);
         return false;
     }
-    ph::local_ui_remove(
-        state,
-        st::DIRENV_UI_NAMESPACE,
-        st::DIRENV_ACTIVE_REVIEW_KEY,
-    );
+    clear_direnv_active_review(state);
     ph::local_ui_set(
         state,
         st::DIRENV_UI_NAMESPACE,

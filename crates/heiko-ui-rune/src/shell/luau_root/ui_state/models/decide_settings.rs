@@ -1,10 +1,7 @@
 //! Decision service key page and safe usage summary projection, action
 //! handling, and trusted native key-entry slot.
 
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 
 use heiko_ui_client::binding::MountId;
 use heiko_ui_state::{
@@ -68,15 +65,9 @@ pub(crate) struct View {
     pub(crate) can_forget: bool,
     pub(crate) has_key_slot: bool,
 }
+
 const MAX_KEY_BYTES: usize = 4096;
 const KEY_INPUT_PREFIX: &str = "__heiko-decide-key-entry-";
-
-const SUMMARY_CONFIGURED: &str = "Picks efforts on auto, prunes the context, \
-    checks each repository's rules and /goal";
-const SUMMARY_UNCONFIGURED: &str = "Without it, efforts on auto are the \
-    model's, and rules and goals are not checked";
-const SUMMARY_UNREADABLE: &str = "TypeSafe key status could not be read. Key \
-    changes are disabled until status recovers.";
 const INVALID_KEY_ERROR: &str =
     "Enter a valid TypeSafe key without spaces or control characters.";
 
@@ -89,36 +80,42 @@ pub(crate) struct EntryScope {
 }
 
 impl EntryScope {
-    fn capture(
+    fn capture_with(
         state: &RuneShellState,
         workspace: &HeadlessWorkspace,
-    ) -> Option<Self> {
-        let placement = placement_for(workspace.route())?;
-        let parsed = parse_plugin_data(workspace);
-        let manageable = can_manage_key(state);
-        Some(Self {
+        placement: Placement,
+        parsed: &ParsedData,
+        manageable: bool,
+    ) -> Self {
+        let params = match workspace.route() {
+            Route::Plugin { params, .. } => Some(params),
+            _ => None,
+        };
+        Self {
             route: workspace.route().clone(),
             project: workspace.active_project_id().map(|id| id.0),
             peer: state.client_scope.clone(),
-            status_revision: status_revision(
+            status_revision: digest((
                 placement,
                 parsed.status,
                 parsed.stats_line.as_deref(),
                 manageable,
-                route_params(workspace.route()),
-            ),
-        })
+                params,
+            )),
+        }
     }
 
     fn matches(&self, state: &RuneShellState) -> bool {
-        can_manage_key(state)
+        is_desktop_local(state, true)
             && state.with_workspace(|workspace| {
-                let Some(current) = Self::capture(state, workspace) else {
+                let Some(placement) = placement_for(workspace.route()) else {
                     return false;
                 };
-                &current == self
-                    && parse_plugin_data(workspace).status
-                        == KeyStatus::Unconfigured
+                let parsed = parse_plugin_data(workspace);
+                parsed.status == KeyStatus::Unconfigured
+                    && Self::capture_with(
+                        state, workspace, placement, &parsed, true,
+                    ) == *self
             })
     }
 }
@@ -168,19 +165,10 @@ impl Index {
     ) -> Option<Self> {
         let placement = placement_for(workspace.route())?;
         let parsed = parse_plugin_data(workspace);
-        let manageable = can_manage_key(state);
-        let scope = EntryScope {
-            route: workspace.route().clone(),
-            project: workspace.active_project_id().map(|id| id.0),
-            peer: state.client_scope.clone(),
-            status_revision: status_revision(
-                placement,
-                parsed.status,
-                parsed.stats_line.as_deref(),
-                manageable,
-                route_params(workspace.route()),
-            ),
-        };
+        let manageable = is_desktop_local(state, true);
+        let scope = EntryScope::capture_with(
+            state, workspace, placement, &parsed, manageable,
+        );
         let can_enter_key =
             manageable && parsed.status == KeyStatus::Unconfigured;
         let can_forget = manageable && parsed.status == KeyStatus::Configured;
@@ -192,21 +180,32 @@ impl Index {
                     .is_active_for(&scope)
             });
         let summary = match parsed.status {
-            KeyStatus::Configured => SUMMARY_CONFIGURED,
-            KeyStatus::Unconfigured => SUMMARY_UNCONFIGURED,
-            KeyStatus::Unreadable => SUMMARY_UNREADABLE,
+            KeyStatus::Configured => {
+                "Picks efforts on auto, prunes the context, \
+                 checks each repository's rules and /goal"
+            }
+            KeyStatus::Unconfigured => {
+                "Without it, efforts on auto are the \
+                 model's, and rules and goals are not checked"
+            }
+            KeyStatus::Unreadable => {
+                "TypeSafe key status could not be read. Key \
+                 changes are disabled until status recovers."
+            }
         }
         .to_owned();
-        let view = View {
-            placement,
-            status: parsed.status,
-            summary,
-            stats_line: parsed.stats_line,
-            can_enter_key,
-            can_forget,
-            has_key_slot,
-        };
-        Some(Self { view, scope })
+        Some(Self {
+            view: View {
+                placement,
+                status: parsed.status,
+                summary,
+                stats_line: parsed.stats_line,
+                can_enter_key,
+                can_forget,
+                has_key_slot,
+            },
+            scope,
+        })
     }
 }
 
@@ -215,7 +214,7 @@ pub(crate) fn draw(
     frame: &ContentFrame<'_>,
     entry_state: &Arc<Mutex<KeyEntryState>>,
 ) -> Option<El> {
-    if !can_manage_key(state) {
+    if !is_desktop_local(state, true) {
         return None;
     }
     let (ticket, field_key, error) = {
@@ -231,9 +230,11 @@ pub(crate) fn draw(
         )
     };
 
-    let active_state = Arc::clone(entry_state);
-    let save_state = Arc::clone(entry_state);
-    let cancel_state = Arc::clone(entry_state);
+    let (active_state, save_state, cancel_state) = (
+        Arc::clone(entry_state),
+        Arc::clone(entry_state),
+        Arc::clone(entry_state),
+    );
 
     Some(draw_secret_entry_slot(
         state,
@@ -280,27 +281,26 @@ fn confirm_key(
 ) {
     let field_key = {
         let mut guard = entry_state.lock().expect("decide key entry state");
-        let field_key = {
-            let Some(session) = guard.inner.session() else {
-                return;
-            };
-            if session.ticket != ticket {
-                return;
-            }
-            session
-                .scope
-                .matches(state)
-                .then(|| session.field_keys[0].clone())
-        };
-        let Some(field_key) = field_key else {
-            guard.clear(state);
+        let Some(session) = guard.inner.session() else {
             return;
         };
-        field_key
+        if session.ticket != ticket {
+            return;
+        }
+        match session
+            .scope
+            .matches(state)
+            .then(|| session.field_keys[0].clone())
+        {
+            Some(key) => key,
+            None => {
+                guard.clear(state);
+                return;
+            }
+        }
     };
 
     let submitted = take_and_wipe_input(state, &field_key);
-
     let Some(valid_key) =
         validate_no_whitespace_or_control(&submitted, MAX_KEY_BYTES)
             .map(str::to_owned)
@@ -338,27 +338,6 @@ fn placement_for(route: &Route) -> Option<Placement> {
     }
 }
 
-fn route_params(route: &Route) -> Option<&BTreeMap<String, String>> {
-    match route {
-        Route::Plugin { params, .. } => Some(params),
-        _ => None,
-    }
-}
-
-fn can_manage_key(state: &RuneShellState) -> bool {
-    is_desktop_local(state, true)
-}
-
-fn status_revision(
-    placement: Placement,
-    status: KeyStatus,
-    stats_line: Option<&str>,
-    manageable: bool,
-    params: Option<&BTreeMap<String, String>>,
-) -> String {
-    digest((placement, status, stats_line, manageable, params))
-}
-
 /// Strictly parses `plugin_data["heiko-decide"]`. Missing or malformed payloads
 /// map to `KeyStatus::Unreadable`, never guessing unconfigured or auto-replacing.
 fn parse_plugin_data(workspace: &HeadlessWorkspace) -> ParsedData {
@@ -380,7 +359,6 @@ fn parse_plugin_data(workspace: &HeadlessWorkspace) -> ParsedData {
             stats_line: None,
         };
     }
-
     let stats_line = match object.get("stats") {
         None | Some(Value::Null) => None,
         Some(stats_val) => match format_stats_line(stats_val) {
@@ -388,7 +366,6 @@ fn parse_plugin_data(workspace: &HeadlessWorkspace) -> ParsedData {
             None => return unreadable,
         },
     };
-
     ParsedData {
         status: KeyStatus::Configured,
         stats_line,
