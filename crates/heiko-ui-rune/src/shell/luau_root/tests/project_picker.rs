@@ -1,4 +1,4 @@
-use heiko_ui_client::project_picker::{NAME_EDITOR_SLOT, OVERLAY};
+use heiko_ui_client::bridge::project_picker::{NAME_EDITOR_SLOT, OVERLAY};
 
 use super::{harness::*, *};
 

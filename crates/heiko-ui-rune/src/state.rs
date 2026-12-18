@@ -2161,7 +2161,7 @@ impl RuneShellState {
 
     pub(crate) fn dispatch_client_workspace_filter(
         &mut self,
-        binding: &heiko_ui_client::workspace_filter::SelectRepository,
+        binding: &heiko_ui_client::bridge::workspace_filter::SelectRepository,
     ) -> bool {
         let snap = self.with_workspace(|workspace| {
             if !crate::workspace_view::accepts_client_repository_filter(

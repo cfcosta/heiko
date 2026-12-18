@@ -5,6 +5,7 @@
 //! zero dependency on any renderer (`rune`) or scripting engine (`mlua`).
 
 pub mod command;
+pub mod shell;
 pub mod state;
 
 use std::collections::BTreeMap;
@@ -26,6 +27,7 @@ pub use command::{
     WorkspaceEnvelope,
 };
 use serde::{Deserialize, Serialize};
+pub use shell::{project_picker, search, workspace_filter, workspace_terminal};
 
 /// Project summary exposed to Luau navigation and project-picker screens.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,9 +63,9 @@ pub struct UiStateSnapshot {
     pub enabled_plugins: Option<Vec<String>>,
     pub settings_store: serde_json::Value,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub project_picker: Option<crate::project_picker::View>,
+    pub project_picker: Option<project_picker::View>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub search: Option<crate::search::View>,
+    pub search: Option<search::View>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub issues_graph: Option<serde_json::Value>,
     #[serde(flatten)]

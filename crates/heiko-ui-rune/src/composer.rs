@@ -1,5 +1,13 @@
 //! Native composer and run footer mounted by Luau new-run, inbox, and transcript slices.
 
+/// Which surface hosts the composer field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    NewRun,
+    Run,
+    Preview,
+}
+
 use std::rc::Rc;
 
 use heiko_ui_kit_rune::{
@@ -146,20 +154,20 @@ pub(crate) fn draw_inbox_reply(
         Some(permits),
         Some(submit),
         true,
-        heiko_ui_client::composer::Mode::Preview,
+        Mode::Preview,
     )
 }
 
 pub(crate) fn composer_mode(
     workspace: &HeadlessWorkspace,
     run: Option<&RunView>,
-) -> Option<heiko_ui_client::composer::Mode> {
+) -> Option<Mode> {
     match workspace.route() {
         Route::NewRun if workspace.active_project_id().is_some() => {
-            Some(heiko_ui_client::composer::Mode::NewRun)
+            Some(Mode::NewRun)
         }
         Route::Run(_) if run.is_some_and(|run| run.ending.is_none()) => {
-            Some(heiko_ui_client::composer::Mode::Run)
+            Some(Mode::Run)
         }
         Route::Inbox { done: false, .. } => {
             let target = workspace.composer_target_run()?;
@@ -172,7 +180,7 @@ pub(crate) fn composer_mode(
                         && entry.ending.is_none()
                         && workspace.run_in_active_project(entry)
                 })
-                .then_some(heiko_ui_client::composer::Mode::Preview)
+                .then_some(Mode::Preview)
         }
         _ => None,
     }
@@ -188,10 +196,8 @@ pub(crate) fn draw_scoped_composer(
         composer_mode(workspace, workspace.selected_client_run().run())
     })?;
     let (verb, placeholder, look) = match mode {
-        heiko_ui_client::composer::Mode::NewRun => {
-            ("Start", "Describe the task", ComposerLook::New)
-        }
-        heiko_ui_client::composer::Mode::Run => (
+        Mode::NewRun => ("Start", "Describe the task", ComposerLook::New),
+        Mode::Run => (
             "Send",
             "Steer the run",
             if layout.is_phone() {
@@ -200,7 +206,7 @@ pub(crate) fn draw_scoped_composer(
                 ComposerLook::Run
             },
         ),
-        heiko_ui_client::composer::Mode::Preview => {
+        Mode::Preview => {
             ("Send", "Or answer in your own words", ComposerLook::Run)
         }
     };
@@ -394,7 +400,7 @@ fn draw_composer(
     permits: Option<ComposerAuthority>,
     submit: Option<ComposerSubmit>,
     wrap_field: bool,
-    mode: heiko_ui_client::composer::Mode,
+    mode: Mode,
 ) -> El {
     let suggestions = s.slash_suggestions();
     let is_new = look == ComposerLook::New;
@@ -984,7 +990,7 @@ fn workspace_run_footer_for(
             None,
             None,
             true,
-            heiko_ui_client::composer::Mode::Run,
+            Mode::Run,
         )
     };
 

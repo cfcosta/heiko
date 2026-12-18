@@ -4120,7 +4120,6 @@ name = "heiko-ui-client"
 version = "0.1.0"
 dependencies = [
  "hegeltest",
- "heiko-cbor-json",
  "minicbor",
  "serde",
  "serde_json",

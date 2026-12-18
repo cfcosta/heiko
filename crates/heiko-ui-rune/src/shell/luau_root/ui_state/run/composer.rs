@@ -75,11 +75,11 @@ pub(super) fn insert(
     );
 }
 
-fn mode_str(mode: heiko_ui_client::composer::Mode) -> &'static str {
+fn mode_str(mode: crate::composer::Mode) -> &'static str {
     match mode {
-        heiko_ui_client::composer::Mode::NewRun => "new_run",
-        heiko_ui_client::composer::Mode::Run => "run",
-        heiko_ui_client::composer::Mode::Preview => "preview",
+        crate::composer::Mode::NewRun => "new_run",
+        crate::composer::Mode::Run => "run",
+        crate::composer::Mode::Preview => "preview",
     }
 }
 
@@ -114,8 +114,7 @@ fn capture_composer_submit(
                     && workspace.active_project_id().is_some()
             }
         };
-        let selected_issue = if mode == heiko_ui_client::composer::Mode::NewRun
-        {
+        let selected_issue = if mode == crate::composer::Mode::NewRun {
             workspace.new_run_issue().map(str::to_owned)
         } else {
             None
@@ -147,9 +146,7 @@ fn capture_composer_submit(
     let can_send =
         target_available && has_content && !offline_blocked && !enter_owned;
 
-    let save_state = if mode != heiko_ui_client::composer::Mode::NewRun
-        || compact
-    {
+    let save_state = if mode != crate::composer::Mode::NewRun || compact {
         ComposerSaveState::Hidden
     } else {
         match state.composer_save() {
@@ -169,9 +166,8 @@ fn capture_composer_submit(
     };
 
     let send_label = match mode {
-        heiko_ui_client::composer::Mode::NewRun => "Start",
-        heiko_ui_client::composer::Mode::Run
-        | heiko_ui_client::composer::Mode::Preview => "Send",
+        crate::composer::Mode::NewRun => "Start",
+        crate::composer::Mode::Run | crate::composer::Mode::Preview => "Send",
     };
     let target_run_str = target_run.as_ref().map(|id| id.0.to_string());
     let attachment_count = images.len();
@@ -225,7 +221,7 @@ fn capture_composer_context(
             Some((mode, project, picked, run))
         })?;
     let project_name = project.as_ref().map(|id| id.0.clone());
-    let show_issue_picker = mode == heiko_ui_client::composer::Mode::NewRun;
+    let show_issue_picker = mode == crate::composer::Mode::NewRun;
     let issue_picker_open =
         show_issue_picker && state.composer_popover.is(ComposerPopover::Issue);
     let selected_issue_label = if show_issue_picker {
@@ -332,11 +328,11 @@ fn capture_composer_context(
 
 fn resolve_target_run(
     workspace: &heiko_ui_state::workspace::headless::HeadlessWorkspace,
-    mode: heiko_ui_client::composer::Mode,
+    mode: crate::composer::Mode,
 ) -> Option<RunView> {
     match mode {
-        heiko_ui_client::composer::Mode::NewRun => None,
-        heiko_ui_client::composer::Mode::Run => {
+        crate::composer::Mode::NewRun => None,
+        crate::composer::Mode::Run => {
             let Route::Run(run_id) = workspace.route() else {
                 return None;
             };
@@ -349,7 +345,7 @@ fn resolve_target_run(
                 })
                 .cloned()
         }
-        heiko_ui_client::composer::Mode::Preview => {
+        crate::composer::Mode::Preview => {
             let target = workspace.composer_target_run()?;
             workspace
                 .synced

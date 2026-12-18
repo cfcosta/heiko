@@ -8,7 +8,7 @@ use std::{
 
 use heiko_ui_client::{
     binding::MountId,
-    search::{self, Binding, View},
+    bridge::search::{self, Binding, View},
 };
 use heiko_ui_kit_rune::theme::{Theme, Type, radius, size, sp, text_style};
 use heiko_ui_plugin::points::{self, AtApp, AtProject};

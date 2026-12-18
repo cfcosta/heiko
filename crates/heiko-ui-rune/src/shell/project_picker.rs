@@ -1,7 +1,7 @@
 //! The create-project draft belongs to this window and root selection.
 
-use heiko_ui_client::project_picker::{Action, Binding, Phase, View};
-pub(super) use heiko_ui_client::project_picker::{
+use heiko_ui_client::bridge::project_picker::{Action, Binding, Phase, View};
+pub(super) use heiko_ui_client::bridge::project_picker::{
     NAME_EDITOR_SLOT as SLOT,
     OVERLAY,
 };

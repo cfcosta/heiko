@@ -13,7 +13,13 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-pub(crate) use heiko_ui_client::oauth_account::Placement;
+/// Placement of an OAuth account surface (`setup` onboarding or `models` page).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Placement {
+    Setup,
+    Models,
+}
 use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
     theme::{Theme, Type, sp, text_style},

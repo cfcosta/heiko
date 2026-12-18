@@ -45,32 +45,19 @@ impl Event {
     }
 }
 
-macro_rules! define_effect {
-    (
-        fixed { $( $fixed:ident $( ( $fixed_ty:ty ) )? ),* $(,)? }
-        bindings { $( $name:ident => $module:ident ),* $(,)? }
-    ) => {
-        #[derive(Debug, Clone, PartialEq, Eq)]
-        pub enum Effect {
-            $( $fixed $( ( $fixed_ty ) )?, )*
-            $( $name(crate::$module::Binding), )*
-        }
-    };
-}
-
-define_effect! {
-    fixed {
-        Navigate(Route), Back, SelectProject(String),
-        SwitchTab(crate::route::Tab), OpenOverlay(crate::plan::NodeKey),
-        DismissOverlay(crate::plan::NodeKey),
-        LocalWorkspace(crate::workspace_filter::SelectRepository),
-        DesktopWorkspaceTerminal(crate::workspace_terminal::Terminal),
-        Dispatch(Value),
-    }
-    bindings {
-        ProjectPicker => project_picker,
-        Search => search,
-    }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Effect {
+    Navigate(Route),
+    Back,
+    SelectProject(String),
+    SwitchTab(crate::route::Tab),
+    OpenOverlay(crate::plan::NodeKey),
+    DismissOverlay(crate::plan::NodeKey),
+    LocalWorkspace(crate::bridge::workspace_filter::SelectRepository),
+    DesktopWorkspaceTerminal(crate::bridge::workspace_terminal::Terminal),
+    Dispatch(Value),
+    ProjectPicker(crate::bridge::project_picker::Binding),
+    Search(crate::bridge::search::Binding),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -5,11 +5,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use heiko_ui_client::{
-    ClientContribution,
-    ContributionId,
-    points::Point,
-};
+use heiko_ui_client::{ClientContribution, ContributionId};
 use mlua::{Error, ErrorContext, Function, Lua, Table, Value};
 
 use crate::{Cancellation, ClientVm, Failure, Phase, Program, require};
@@ -24,7 +20,7 @@ struct Runtime {
     module: String,
     program: Program,
     ordered: Vec<ClientContribution>,
-    index: BTreeMap<(Point, String), Declaration>,
+    index: BTreeMap<String, Declaration>,
 }
 
 enum Declaration {
@@ -92,10 +88,10 @@ impl Collection {
                             "duplicate contribution identity {id:?}"
                         )));
                     }
-                    let (point, entry) = parse(lua, &descriptor)
+                    let entry = parse(lua, &descriptor)
                         .context(format!("contribution {id:?}"))?;
                     ordered.push(contribution);
-                    index.insert((point, id), entry);
+                    index.insert(id, entry);
                 }
                 Ok((ordered, index))
             })?;
@@ -124,14 +120,11 @@ impl Collection {
 
     pub(crate) fn identity(
         &self,
-        point: Point,
         id: Option<&str>,
     ) -> Result<ClientContribution, Failure> {
         let mut found = self.contributions().iter().filter(|entry| {
             let candidate = entry.contribution.as_str();
-            self.runtime
-                .index
-                .contains_key(&(point, candidate.to_owned()))
+            self.runtime.index.contains_key(candidate)
                 && match id {
                     Some(id) => candidate == id,
                     None => true,
@@ -143,7 +136,7 @@ impl Collection {
                 self.program().package.clone(),
                 format!("src/{}.luau", self.module()),
                 Phase::Load,
-                format!("expected one {point:?} contribution for ID {id:?}"),
+                format!("expected one Root contribution for ID {id:?}"),
             )),
         }
     }
@@ -170,8 +163,7 @@ impl Collection {
         &self,
         id: &str,
     ) -> (&Function, &[crate::root::Shortcut]) {
-        let Declaration::Root { render, shortcuts } =
-            &self.runtime.index[&(Point::Root, id.to_owned())];
+        let Declaration::Root { render, shortcuts } = &self.runtime.index[id];
         (render, shortcuts)
     }
 }
@@ -200,10 +192,8 @@ fn descriptors(entry: Table) -> mlua::Result<Vec<Table>> {
         .collect()
 }
 
-fn parse(lua: &Lua, table: &Table) -> mlua::Result<(Point, Declaration)> {
-    let (point, fields, declaration) = match table
-        .raw_get::<String>("point")?
-        .as_str()
+fn parse(lua: &Lua, table: &Table) -> mlua::Result<Declaration> {
+    let (fields, declaration) = match table.raw_get::<String>("point")?.as_str()
     {
         "root" => {
             let source = table.raw_get::<Value>("shortcuts")?;
@@ -222,7 +212,6 @@ fn parse(lua: &Lua, table: &Table) -> mlua::Result<(Point, Declaration)> {
                 ));
             }
             (
-                Point::Root,
                 field_count,
                 Declaration::Root {
                     render: table.raw_get("render")?,
@@ -239,5 +228,5 @@ fn parse(lua: &Lua, table: &Table) -> mlua::Result<(Point, Declaration)> {
     if table.pairs::<Value, Value>().count() != fields {
         return Err(Error::runtime("unexpected fields in public contribution"));
     }
-    Ok((point, declaration))
+    Ok(declaration)
 }

@@ -699,7 +699,7 @@ fn has_invalid_repo_name(repo_names: &[String]) -> bool {
 pub(crate) fn client_repository_filter(
     workspace: &HeadlessWorkspace,
     ui: &BTreeMap<ProjectId, WorkspaceUiState>,
-) -> Option<heiko_ui_client::workspace_filter::View> {
+) -> Option<heiko_ui_client::bridge::workspace_filter::View> {
     if !matches!(workspace.route(), Route::Workspace) {
         return None;
     }
@@ -716,7 +716,7 @@ pub(crate) fn client_repository_filter(
         .and_then(|view| view.repo_filter.as_ref())
         .filter(|filter| snapshot.repo_names.contains(filter))
         .cloned();
-    Some(heiko_ui_client::workspace_filter::View {
+    Some(heiko_ui_client::bridge::workspace_filter::View {
         project: project.0,
         revision: snapshot.revision.to_string(),
         repositories: snapshot.repo_names.clone(),
@@ -727,7 +727,7 @@ pub(crate) fn client_repository_filter(
 pub(crate) fn accepts_client_repository_filter(
     workspace: &HeadlessWorkspace,
     ui: &BTreeMap<ProjectId, WorkspaceUiState>,
-    action: &heiko_ui_client::workspace_filter::SelectRepository,
+    action: &heiko_ui_client::bridge::workspace_filter::SelectRepository,
 ) -> bool {
     client_repository_filter(workspace, ui)
         .and_then(|view| view.select(action.repository.clone()))
@@ -739,7 +739,7 @@ pub(crate) fn accepts_client_repository_filter(
 pub(crate) fn client_workspace_terminal(
     workspace: &HeadlessWorkspace,
     ui: &BTreeMap<ProjectId, WorkspaceUiState>,
-) -> Option<heiko_ui_client::workspace_terminal::View> {
+) -> Option<heiko_ui_client::bridge::workspace_terminal::View> {
     if !matches!(workspace.route(), Route::Workspace) {
         return None;
     }
@@ -759,7 +759,7 @@ pub(crate) fn client_workspace_terminal(
         && ui
             .get(&project)
             .is_some_and(|view| view.terminal_picker_open);
-    Some(heiko_ui_client::workspace_terminal::View {
+    Some(heiko_ui_client::bridge::workspace_terminal::View {
         project: project.0,
         revision: snapshot.revision.to_string(),
         repositories: snapshot.repo_names.clone(),
@@ -879,9 +879,9 @@ impl RuneShellState {
 
     pub(crate) fn dispatch_client_workspace_terminal(
         &mut self,
-        terminal: &heiko_ui_client::workspace_terminal::Terminal,
+        terminal: &heiko_ui_client::bridge::workspace_terminal::Terminal,
     ) -> bool {
-        use heiko_ui_client::workspace_terminal::Action;
+        use heiko_ui_client::bridge::workspace_terminal::Action;
 
         let Some((view, snap)) = self.with_workspace(|ws| {
             let view = client_workspace_terminal(ws, &self.workspace_ui)?;

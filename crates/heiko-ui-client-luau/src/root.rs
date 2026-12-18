@@ -13,6 +13,7 @@ use heiko_ui_client::{
     RecordId,
     activation::Effect,
     binding::{LocalControl, MountId},
+    bridge::search,
     plan::{
         BindingRef,
         Limits,
@@ -22,9 +23,7 @@ use heiko_ui_client::{
         Plan,
         VirtualViewport,
     },
-    points::Point,
     route::{Route, Tab},
-    search,
 };
 use mlua::{AnyUserData, Error, Lua, LuaSerdeExt, Table, UserData, Value};
 use serde_json::Value as Data;
@@ -151,7 +150,7 @@ impl Root {
         collection: Collection,
         id: Option<&str>,
     ) -> Result<Self, Failure> {
-        let identity = collection.identity(Point::Root, id)?;
+        let identity = collection.identity(id)?;
         Ok(Self {
             collection,
             identity,
@@ -425,7 +424,8 @@ impl Root {
             };
             let (value, definitions, search_definition) = window(value)?;
             let plan = decode(&mut lower, value)?;
-            let editor = heiko_ui_client::project_picker::NAME_EDITOR_SLOT;
+            let editor =
+                heiko_ui_client::bridge::project_picker::NAME_EDITOR_SLOT;
             if lower.used_children().any(|(name, _)| name == editor) {
                 return Err(Error::runtime(
                     "the project name editor requires the create dialog",
@@ -441,7 +441,7 @@ impl Root {
                 // inspector drawer can place its scoped panel slot. The base
                 // body and other named native children remain unavailable.
                 let lent_slot =
-                    if spec.id.0 == heiko_ui_client::project_picker::OVERLAY {
+                    if spec.id.0 == heiko_ui_client::bridge::project_picker::OVERLAY {
                         Some(editor)
                     } else if spec.id.0 == "inspector-drawer" {
                         Some("native/inspector-panel")
@@ -956,7 +956,7 @@ fn navigation(
     }
 
     if let Some(workspace_repositories) = parse_view_prop::<
-        heiko_ui_client::workspace_filter::View,
+        heiko_ui_client::bridge::workspace_filter::View,
     >(view, "workspace_repositories")?
     {
         let current = frame.clone();
@@ -981,7 +981,7 @@ fn navigation(
         )?;
     }
 
-    bind_view_action::<heiko_ui_client::workspace_terminal::View, _>(
+    bind_view_action::<heiko_ui_client::bridge::workspace_terminal::View, _>(
         lua,
         &nav,
         frame,
@@ -989,7 +989,7 @@ fn navigation(
         "workspace_terminal",
         "this workspace terminal action is unavailable",
         |view, action| {
-            use heiko_ui_client::workspace_terminal::Action;
+            use heiko_ui_client::bridge::workspace_terminal::Action;
             let binding = view.bind(action)?;
             let key = match &binding.action {
                 Action::Open {} => "workspace-terminal:open".to_owned(),
@@ -1005,7 +1005,7 @@ fn navigation(
         },
     )?;
 
-    bind_view_action::<heiko_ui_client::project_picker::View, _>(
+    bind_view_action::<heiko_ui_client::bridge::project_picker::View, _>(
         lua,
         &nav,
         frame,

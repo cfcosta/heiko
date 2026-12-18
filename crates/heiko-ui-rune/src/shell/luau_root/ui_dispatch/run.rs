@@ -515,8 +515,7 @@ fn apply_composer_submit(
                     && ws.active_project_id().is_some()
             }
         };
-        let selected_issue = if mode == heiko_ui_client::composer::Mode::NewRun
-        {
+        let selected_issue = if mode == crate::composer::Mode::NewRun {
             ws.new_run_issue().map(str::to_owned)
         } else {
             None
@@ -546,9 +545,7 @@ fn apply_composer_submit(
         if target_available && (!text.trim().is_empty() || !images.is_empty()) {
             state.apply(ShellAction::SubmitPrompt);
         }
-    } else if mode == heiko_ui_client::composer::Mode::NewRun
-        && !text.trim().is_empty()
-    {
+    } else if mode == crate::composer::Mode::NewRun && !text.trim().is_empty() {
         state.apply(ShellAction::SaveForLater);
     }
 }
@@ -571,7 +568,7 @@ fn apply_composer_save_dismiss(
 fn is_new_run_composer(state: &RuneShellState) -> bool {
     state.with_workspace(|ws| {
         composer_mode(ws, ws.selected_client_run().run())
-            == Some(heiko_ui_client::composer::Mode::NewRun)
+            == Some(crate::composer::Mode::NewRun)
     })
 }
 

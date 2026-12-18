@@ -11,9 +11,11 @@ use heiko_ui_client::{
     PackageId,
     activation::{Dispatcher, Effect, Event, Source, Target},
     binding::{Handle, LocalControl, MountId, Owner, Registry},
+    bridge::{
+        project_picker::{Action as PickerAction, Phase as PickerPhase},
+        search as search_contract,
+    },
     plan::{NodeKey, VirtualList, VirtualViewport},
-    project_picker::{Action as PickerAction, Phase as PickerPhase},
-    search as search_contract,
 };
 use heiko_ui_client_luau::root::{Frame, Root};
 use heiko_ui_data::theme::Palette;
@@ -455,10 +457,12 @@ struct Input {
     plugin_details_settings:
         Option<native_slots::agents::PluginDetailsSettingsSlot>,
     // Core / non-migrated slices:
-    workspace_repositories: Option<heiko_ui_client::workspace_filter::View>,
-    workspace_terminal: Option<heiko_ui_client::workspace_terminal::View>,
+    workspace_repositories:
+        Option<heiko_ui_client::bridge::workspace_filter::View>,
+    workspace_terminal:
+        Option<heiko_ui_client::bridge::workspace_terminal::View>,
     search: Option<search::Snapshot>,
-    project_picker: heiko_ui_client::project_picker::View,
+    project_picker: heiko_ui_client::bridge::project_picker::View,
     native_diff: Option<native_diff::Projection>,
     // Native Rune slot backing state (NOT emitted as window.<slice> props):
     selected_run_id: Option<heiko_agent::tool::RunId>,
@@ -597,7 +601,7 @@ macro_rules! impl_typed_window_props {
 
 struct TypedWindowProps<'a> {
     input: &'a Input,
-    search_override: Option<heiko_ui_client::search::View>,
+    search_override: Option<heiko_ui_client::bridge::search::View>,
     ui_state_override: Option<heiko_ui_client::bridge::UiStateSnapshot>,
 }
 
@@ -1107,7 +1111,8 @@ impl Live {
         if let Some(previous) = &self.input {
             let changed_project =
                 previous.ui_state.project != input.ui_state.project;
-            if changed_project || previous.ui_state.route != input.ui_state.route
+            if changed_project
+                || previous.ui_state.route != input.ui_state.route
             {
                 self.suspend_overlays();
                 self.viewports.retain(|key, _| {

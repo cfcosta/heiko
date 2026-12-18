@@ -5,18 +5,11 @@ pub mod activation;
 pub mod binding;
 pub mod bridge;
 pub mod common;
-pub mod composer;
 pub mod diagnostic;
 pub mod luau_sdk;
-pub mod oauth_account;
 pub mod operation;
 pub mod plan;
-pub mod points;
-pub mod project_picker;
 pub mod route;
-pub mod search;
-pub mod workspace_filter;
-pub mod workspace_terminal;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -140,66 +133,6 @@ impl<A> RevisionBinding<A> {
     }
 }
 
-/// A client action bound to both a run identifier and snapshot revision.
-#[derive(
-    Clone,
-    Debug,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-#[serde(deny_unknown_fields)]
-pub struct RunBinding<A> {
-    #[n(0)]
-    pub run: String,
-    #[n(1)]
-    pub revision: String,
-    #[n(2)]
-    pub action: A,
-}
-
-impl<A> RunBinding<A> {
-    pub fn new(
-        run: impl Into<String>,
-        revision: impl Into<String>,
-        action: A,
-    ) -> Self {
-        Self {
-            run: run.into(),
-            revision: revision.into(),
-            action,
-        }
-    }
-}
-
-/// A client action bound to a form instance identifier and snapshot revision.
-#[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
-pub struct InstanceBinding<A> {
-    #[n(0)]
-    pub instance: String,
-    #[n(1)]
-    pub revision: String,
-    #[n(2)]
-    pub action: A,
-}
-
-impl<A> InstanceBinding<A> {
-    pub fn new(
-        instance: impl Into<String>,
-        revision: impl Into<String>,
-        action: A,
-    ) -> Self {
-        Self {
-            instance: instance.into(),
-            revision: revision.into(),
-            action,
-        }
-    }
-}
-
 /// The exact reference for a row, including the revision the client saw.
 #[derive(
     Debug,
@@ -309,57 +242,6 @@ mod tests {
         assert_eq!(twice.revision.as_str(), revision);
     }
 
-    /// A request's `arguments`, as `operation` and `operation::create`
-    /// encode them.
-    #[derive(Debug, PartialEq, minicbor::Encode, minicbor::Decode)]
-    struct Arguments(
-        #[cbor(n(0), with = "heiko_cbor_json::btree")]
-        std::collections::BTreeMap<String, serde_json::Value>,
-    );
-
-    /// The bytes of `{"a": [1, -7, 3.25, "x", true, null], "b": 2}`
-    /// are what they were with this crate's own codec, keys in order.
-    #[test]
-    fn argument_bytes_are_pinned() {
-        let arguments = Arguments(
-            [
-                ("b".to_owned(), serde_json::json!(2)),
-                (
-                    "a".to_owned(),
-                    serde_json::json!([1, -7, 3.25, "x", true, null]),
-                ),
-            ]
-            .into(),
-        );
-        let bytes = minicbor::to_vec(&arguments).unwrap();
-        assert_eq!(
-            bytes,
-            [
-                0x81, 0xa2, 0x61, b'a', 0x86, 0x01, 0x26, 0xfb, 0x40, 0x0a, 0,
-                0, 0, 0, 0, 0, 0x61, b'x', 0xf5, 0xf6, 0x61, b'b', 0x02,
-            ]
-        );
-        assert_eq!(minicbor::decode::<Arguments>(&bytes).unwrap(), arguments);
-    }
-
-    /// An argument named twice is refused, in both length forms and
-    /// inside an argument's value.
-    #[test]
-    fn an_argument_written_twice_is_refused() {
-        let twice: [&[u8]; 3] = [
-            &[0x81, 0xa2, 0x61, b'a', 0x01, 0x61, b'a', 0x02],
-            &[0x81, 0xbf, 0x61, b'a', 0x01, 0x61, b'a', 0x02, 0xff],
-            &[
-                0x81, 0xa1, 0x61, b'p', 0xa2, 0x61, b'a', 0x01, 0x61, b'a',
-                0x02,
-            ],
-        ];
-        for bytes in twice {
-            let error = minicbor::decode::<Arguments>(bytes).unwrap_err();
-            assert!(error.to_string().contains("duplicate map key"), "{error}");
-        }
-    }
-
     #[test]
     fn client_api_version_dependency_boundary() {
         let output = std::process::Command::new(env!("CARGO"))
@@ -385,11 +267,8 @@ mod tests {
         );
         for line in String::from_utf8(output.stdout).unwrap().lines() {
             let name = line.split_whitespace().next().unwrap();
-            // The one heiko crate allowed: the JSON-as-CBOR codec. It
-            // depends on no heiko crate, so it brings none with it.
             assert!(
-                matches!(name, "heiko-ui-client" | "heiko-cbor-json")
-                    || !name.starts_with("heiko-"),
+                name == "heiko-ui-client" || !name.starts_with("heiko-"),
                 "{line}"
             );
             assert!(
