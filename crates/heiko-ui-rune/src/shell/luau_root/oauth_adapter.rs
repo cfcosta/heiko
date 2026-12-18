@@ -18,6 +18,7 @@ use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
     theme::{Theme, Type, sp, text_style},
 };
+use heiko_ui_plugin::client_surface::{bool_field, str_field};
 use heiko_ui_state::{route::Route, setup::SetupStep};
 use rune::{El, TextEdit, col, edit_access, row, text_input};
 use serde::Serialize;
@@ -65,6 +66,7 @@ struct OAuthExternalLink {
 pub(crate) struct OAuthProviderConfig {
     pub(crate) kind: OAuthProviderKind,
     pub(crate) plugin: &'static str,
+    display_name: &'static str,
     pub(crate) signin_slot: &'static str,
     slot_dom_key: &'static str,
     paste_input_id: &'static str,
@@ -104,6 +106,7 @@ define_provider!(ChatGpt, CHATGPT_CONFIG);
 pub(crate) const OPENROUTER_CONFIG: OAuthProviderConfig = OAuthProviderConfig {
     kind: OAuthProviderKind::OpenRouter,
     plugin: "heiko-openrouter",
+    display_name: "OpenRouter",
     signin_slot: "native/openrouter-signin",
     slot_dom_key: "openrouter-signin-slot",
     paste_input_id: "openrouter-paste",
@@ -122,6 +125,7 @@ pub(crate) const OPENROUTER_CONFIG: OAuthProviderConfig = OAuthProviderConfig {
 pub(crate) const GOOGLE_CONFIG: OAuthProviderConfig = OAuthProviderConfig {
     kind: OAuthProviderKind::Google,
     plugin: "heiko-google",
+    display_name: "Google AI Ultra",
     signin_slot: "native/google-signin",
     slot_dom_key: "google-signin-slot",
     paste_input_id: "google-paste",
@@ -147,6 +151,7 @@ pub(crate) const GOOGLE_CONFIG: OAuthProviderConfig = OAuthProviderConfig {
 pub(crate) const CHATGPT_CONFIG: OAuthProviderConfig = OAuthProviderConfig {
     kind: OAuthProviderKind::ChatGpt,
     plugin: "heiko-chatgpt",
+    display_name: "ChatGPT",
     signin_slot: "native/chatgpt-signin",
     slot_dom_key: "chatgpt-signin-slot",
     paste_input_id: "chatgpt-callback",
@@ -777,20 +782,14 @@ fn parse_account_state(raw: Option<&str>) -> AccountState {
     }
 }
 
-fn str_field<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
-    v.get(k).and_then(Value::as_str)
-}
-
-fn bool_field(v: &Value, k: &str) -> bool {
-    v.get(k).and_then(Value::as_bool).unwrap_or(false)
-}
-
 fn project<P: OAuthProvider>(
     config: &OAuthProviderConfig,
     placement: Placement,
     raw: Option<&Value>,
     tracker: &OAuthTracker,
 ) -> ProviderIndex<P> {
+    let is_chatgpt = config.kind == OAuthProviderKind::ChatGpt;
+    let is_google = config.kind == OAuthProviderKind::Google;
     let configured = raw.is_some_and(|v| bool_field(v, "configured"));
     let mut account_ids = BTreeMap::new();
     let mut accounts = Vec::new();
@@ -805,32 +804,25 @@ fn project<P: OAuthProvider>(
             else {
                 continue;
             };
+            let id = digest(raw_id);
+            if account_ids.contains_key(&id) {
+                continue;
+            }
             let label = config.sanitize_label(
                 str_field(entry, "label")
                     .unwrap_or(config.default_account_label),
             );
             let active = bool_field(entry, "active");
-            let id = digest(raw_id);
-            if account_ids.contains_key(&id) {
-                continue;
-            }
             account_ids.insert(id.clone(), raw_id.to_owned());
 
-            if config.kind == OAuthProviderKind::ChatGpt {
+            let (detail, state, signed_in) = if is_chatgpt {
                 let state = parse_account_state(str_field(entry, "state"));
                 if active && active_account_key.is_none() {
                     active_account_key = Some(id.clone());
                     active_account_label = Some(label.clone());
                     active_account_state = Some(state);
                 }
-                accounts.push(AccountRow {
-                    id,
-                    label,
-                    detail: None,
-                    state: Some(state),
-                    active,
-                    signed_in: None,
-                });
+                (None, Some(state), None)
             } else {
                 let signed_in = bool_field(entry, "signed_in");
                 if active && signed_in && active_account_label.is_none() {
@@ -845,15 +837,16 @@ fn project<P: OAuthProvider>(
                         }
                         .to_owned()
                     });
-                accounts.push(AccountRow {
-                    id,
-                    label,
-                    detail,
-                    state: None,
-                    active,
-                    signed_in: Some(signed_in),
-                });
-            }
+                (detail, None, Some(signed_in))
+            };
+            accounts.push(AccountRow {
+                id,
+                label,
+                detail,
+                state,
+                active,
+                signed_in,
+            });
         }
     }
 
@@ -890,9 +883,6 @@ fn project<P: OAuthProvider>(
             Some(AccountState::SignedOut) | None => SignInPhase::Idle,
         },
     };
-
-    let is_chatgpt = config.kind == OAuthProviderKind::ChatGpt;
-    let is_google = config.kind == OAuthProviderKind::Google;
 
     let phase = match raw_state {
         "waiting" => {
@@ -956,7 +946,7 @@ fn project<P: OAuthProvider>(
         .as_deref()
         .or(sign_in_account.as_deref());
     let summary = build_summary(
-        config.kind,
+        config,
         placement,
         phase,
         display_account,
@@ -1043,101 +1033,92 @@ fn project<P: OAuthProvider>(
     }
 }
 
+fn with_optional_account(prefix: &str, account: Option<&str>) -> String {
+    match account {
+        Some(a) => format!("{prefix} ({a})."),
+        None => format!("{prefix}."),
+    }
+}
+
 fn build_summary(
-    kind: OAuthProviderKind,
+    config: &OAuthProviderConfig,
     placement: Placement,
     phase: SignInPhase,
     display_account: Option<&str>,
     active_account_state: Option<AccountState>,
 ) -> String {
-    match kind {
-        OAuthProviderKind::OpenRouter => match (
-            placement,
-            phase,
-            display_account,
-        ) {
-            (Placement::Setup, SignInPhase::Idle, _) => {
-                "Sign in with OpenRouter in your browser to run Claude, \
-                 Gemini, GPT, DeepSeek, and more through one account."
-                    .to_owned()
+    let name = config.display_name;
+    if placement == Placement::Models && phase == SignInPhase::Waiting {
+        return format!("Waiting for {name} sign-in in your browser…");
+    }
+    match config.kind {
+        OAuthProviderKind::OpenRouter | OAuthProviderKind::Google => {
+            if placement == Placement::Models {
+                return match (phase, display_account) {
+                    (_, Some(a)) => format!("Runs use {name} ({a})"),
+                    (SignInPhase::Failed, None) => {
+                        format!("{name} sign-in failed.")
+                    }
+                    (SignInPhase::Unconfigured, None)
+                        if config.kind == OAuthProviderKind::Google =>
+                    {
+                        "Coming soon — pending Google OAuth approval".to_owned()
+                    }
+                    _ => format!("Not signed in to {name}"),
+                };
             }
-            (Placement::Setup, SignInPhase::Waiting, _) => {
-                "Approve access on OpenRouter. If the redirect page does not \
-                 load, copy its full URL and paste it below."
-                    .to_owned()
+            match (config.kind, phase) {
+                (OAuthProviderKind::OpenRouter, SignInPhase::Idle) => {
+                    "Sign in with OpenRouter in your browser to run Claude, \
+                     Gemini, GPT, DeepSeek, and more through one account."
+                        .to_owned()
+                }
+                (OAuthProviderKind::OpenRouter, SignInPhase::Waiting) => {
+                    "Approve access on OpenRouter. If the redirect page does \
+                     not load, copy its full URL and paste it below."
+                        .to_owned()
+                }
+                (OAuthProviderKind::OpenRouter, SignInPhase::Connected) => {
+                    with_optional_account(
+                        "Runs can now use Claude, Gemini, GPT, and other \
+                         models through OpenRouter",
+                        display_account,
+                    )
+                }
+                (OAuthProviderKind::OpenRouter, SignInPhase::Failed) => {
+                    "Try signing in again, or check your OpenRouter account \
+                     credits and keys."
+                        .to_owned()
+                }
+                (OAuthProviderKind::Google, SignInPhase::Unconfigured) => {
+                    "Coming soon — pending Google OAuth approval.".to_owned()
+                }
+                (OAuthProviderKind::Google, SignInPhase::Idle) => {
+                    "Sign in with your Google AI Ultra account to run Gemini \
+                     models on your plan."
+                        .to_owned()
+                }
+                (OAuthProviderKind::Google, SignInPhase::Waiting) => {
+                    "Approve Google AI Ultra access in the browser. If the \
+                     redirect page does not load, copy its full URL and paste \
+                     it below."
+                        .to_owned()
+                }
+                (OAuthProviderKind::Google, SignInPhase::Connected) => {
+                    with_optional_account(
+                        "Runs can now use Gemini models on your Google AI \
+                         Ultra plan",
+                        display_account,
+                    )
+                }
+                (OAuthProviderKind::Google, SignInPhase::Failed) => {
+                    "Try signing in again, or check that your Google account \
+                     is enabled for Google AI Ultra."
+                        .to_owned()
+                }
+                _ => format!("Not signed in to {name}"),
             }
-            (Placement::Setup, SignInPhase::Connected, Some(account)) => {
-                format!(
-                    "Runs can now use Claude, Gemini, GPT, and other models \
-                     through OpenRouter ({account})."
-                )
-            }
-            (Placement::Setup, SignInPhase::Connected, None) => {
-                "Runs can now use Claude, Gemini, GPT, and other models \
-                 through OpenRouter."
-                    .to_owned()
-            }
-            (Placement::Setup, SignInPhase::Failed, _) => {
-                "Try signing in again, or check your OpenRouter account \
-                 credits and keys."
-                    .to_owned()
-            }
-            (Placement::Models, SignInPhase::Waiting, _) => {
-                "Waiting for OpenRouter sign-in in your browser…".to_owned()
-            }
-            (Placement::Models, _, Some(account)) => {
-                format!("Runs use OpenRouter ({account})")
-            }
-            (Placement::Models, SignInPhase::Failed, None) => {
-                "OpenRouter sign-in failed.".to_owned()
-            }
-            _ => "Not signed in to OpenRouter".to_owned(),
-        },
-        OAuthProviderKind::Google => match (placement, phase, display_account) {
-            (Placement::Setup, SignInPhase::Unconfigured, _) => {
-                "Coming soon — pending Google OAuth approval.".to_owned()
-            }
-            (Placement::Setup, SignInPhase::Idle, _) => {
-                "Sign in with your Google AI Ultra account to run Gemini \
-                 models on your plan."
-                    .to_owned()
-            }
-            (Placement::Setup, SignInPhase::Waiting, _) => {
-                "Approve Google AI Ultra access in the browser. If the \
-                 redirect page does not load, copy its full URL and paste it \
-                 below."
-                    .to_owned()
-            }
-            (Placement::Setup, SignInPhase::Connected, Some(account)) => {
-                format!(
-                    "Runs can now use Gemini models on your Google AI Ultra \
-                     plan ({account})."
-                )
-            }
-            (Placement::Setup, SignInPhase::Connected, None) => {
-                "Runs can now use Gemini models on your Google AI Ultra plan."
-                    .to_owned()
-            }
-            (Placement::Setup, SignInPhase::Failed, _) => {
-                "Try signing in again, or check that your Google account is \
-                 enabled for Google AI Ultra."
-                    .to_owned()
-            }
-            (Placement::Models, SignInPhase::Waiting, _) => {
-                "Waiting for Google AI Ultra sign-in in your browser…"
-                    .to_owned()
-            }
-            (Placement::Models, _, Some(account)) => {
-                format!("Runs use Google AI Ultra ({account})")
-            }
-            (Placement::Models, SignInPhase::Failed, None) => {
-                "Google AI Ultra sign-in failed.".to_owned()
-            }
-            (Placement::Models, SignInPhase::Unconfigured, None) => {
-                "Coming soon — pending Google OAuth approval".to_owned()
-            }
-            _ => "Not signed in to Google AI Ultra".to_owned(),
-        },
+        }
         OAuthProviderKind::ChatGpt => {
             match (placement, phase, active_account_state) {
                 (
@@ -1168,9 +1149,6 @@ fn build_summary(
                     "OpenAI says ChatGPT plan use isn't available for this \
                      account or workspace."
                         .to_owned()
-                }
-                (Placement::Models, SignInPhase::Waiting, _) => {
-                    "Waiting for ChatGPT sign-in in your browser…".to_owned()
                 }
                 (Placement::Models, SignInPhase::Connected, _) => {
                     "Runs use your ChatGPT plan".to_owned()

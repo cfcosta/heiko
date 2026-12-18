@@ -5,6 +5,8 @@
 //! per-session [`MountId`] ticket, are wiped on cancel/reconcile/submit, and
 //! never enter Luau props, snapshots, or synced CRDT fields.
 
+use std::sync::{Arc, Mutex};
+
 use heiko_ui_client::binding::MountId;
 use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
@@ -38,33 +40,41 @@ pub(super) fn take_and_wipe_input(
     text
 }
 
-/// Validates a non-empty trimmed token with no whitespace or control
-/// characters, bounded by `max_bytes`.
-pub(super) fn validate_no_whitespace_or_control(
+fn validate_trimmed(
     raw: &str,
     max_bytes: usize,
+    reject_whitespace: bool,
 ) -> Option<&str> {
     let trimmed = raw.trim();
     if trimmed.is_empty()
         || trimmed.len() > max_bytes
-        || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+        || trimmed
+            .chars()
+            .any(|c| c.is_control() || (reject_whitespace && c.is_whitespace()))
     {
         return None;
     }
     Some(trimmed)
 }
 
+/// Validates a non-empty trimmed token with no whitespace or control
+/// characters, bounded by `max_bytes`.
+pub(super) fn validate_no_whitespace_or_control(
+    raw: &str,
+    max_bytes: usize,
+) -> Option<&str> {
+    validate_trimmed(raw, max_bytes, true)
+}
+
 /// Validates a non-empty trimmed value with no control characters, bounded by
 /// `max_bytes`.
 pub(super) fn validate_no_control(raw: &str, max_bytes: usize) -> Option<&str> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty()
-        || trimmed.len() > max_bytes
-        || trimmed.chars().any(char::is_control)
-    {
-        return None;
-    }
-    Some(trimmed)
+    validate_trimmed(raw, max_bytes, false)
+}
+
+/// Scope predicate binding a secret-entry session to a specific route/state.
+pub(crate) trait SecretScope: PartialEq + 'static {
+    fn matches(&self, state: &RuneShellState) -> bool;
 }
 
 /// Active native secret-entry session bound to a scope `S`, a ticket
@@ -79,7 +89,7 @@ pub(super) struct SecretEntrySession<S, M> {
 
 /// Per-root trusted secret-entry state. Never serialized into Luau props,
 /// plans, snapshots, or synced CRDT fields.
-pub(super) struct SecretEntryState<S, M> {
+pub(crate) struct SecretEntryState<S, M> {
     session: Option<SecretEntrySession<S, M>>,
 }
 
@@ -89,15 +99,21 @@ impl<S, M> Default for SecretEntryState<S, M> {
     }
 }
 
+impl<S, M> AsRef<Self> for SecretEntryState<S, M> {
+    fn as_ref(&self) -> &Self {
+        self
+    }
+}
+
+impl<S, M> AsMut<Self> for SecretEntryState<S, M> {
+    fn as_mut(&mut self) -> &mut Self {
+        self
+    }
+}
+
 impl<S, M> SecretEntryState<S, M> {
     pub(super) fn session(&self) -> Option<&SecretEntrySession<S, M>> {
         self.session.as_ref()
-    }
-
-    pub(super) fn session_mut(
-        &mut self,
-    ) -> Option<&mut SecretEntrySession<S, M>> {
-        self.session.as_mut()
     }
 
     pub(super) fn is_active_for(&self, scope: &S) -> bool
@@ -113,33 +129,31 @@ impl<S, M> SecretEntryState<S, M> {
         &self,
         state: &RuneShellState,
         ticket: MountId,
-        scope_matches: impl Fn(&S, &RuneShellState) -> bool,
-    ) -> bool {
+    ) -> bool
+    where
+        S: SecretScope,
+    {
         self.session.as_ref().is_some_and(|session| {
-            session.ticket == ticket && scope_matches(&session.scope, state)
+            session.ticket == ticket && session.scope.matches(state)
         })
     }
 
     /// Wipes and drops any active session whose scope no longer matches `state`.
-    pub(super) fn reconcile(
-        &mut self,
-        state: &mut RuneShellState,
-        scope_matches: impl Fn(&S, &RuneShellState) -> bool,
-    ) {
-        let stale_keys = self.session.as_ref().and_then(|session| {
-            (!scope_matches(&session.scope, state))
-                .then(|| session.field_keys.clone())
-        });
-        if let Some(keys) = stale_keys {
-            for key in &keys {
-                wipe_input(state, key);
-            }
-            self.session = None;
+    pub(crate) fn reconcile(&mut self, state: &mut RuneShellState)
+    where
+        S: SecretScope,
+    {
+        let stale = self
+            .session
+            .as_ref()
+            .is_some_and(|session| !session.scope.matches(state));
+        if stale {
+            self.clear(state);
         }
     }
 
     /// Wipes all buffers for the active session and clears it.
-    pub(super) fn clear(&mut self, state: &mut RuneShellState) {
+    pub(crate) fn clear(&mut self, state: &mut RuneShellState) {
         if let Some(session) = self.session.take() {
             for key in &session.field_keys {
                 wipe_input(state, key);
@@ -174,29 +188,72 @@ impl<S, M> SecretEntryState<S, M> {
         Some(ticket)
     }
 
+    /// Extracts a projection from the active session if its scope still matches
+    /// `state`.
+    pub(super) fn active_session<T>(
+        &self,
+        state: &RuneShellState,
+        extract: impl FnOnce(&SecretEntrySession<S, M>) -> T,
+    ) -> Option<T>
+    where
+        S: SecretScope,
+    {
+        let session = self.session.as_ref()?;
+        session.scope.matches(state).then(|| extract(session))
+    }
+
+    /// Extracts a projection from the active session matching `ticket` if its
+    /// scope still matches `state`; wipes and clears the session if the ticket
+    /// matches but the scope has gone stale.
+    pub(super) fn verify_ticket<T>(
+        &mut self,
+        state: &mut RuneShellState,
+        ticket: MountId,
+        extract: impl FnOnce(&SecretEntrySession<S, M>) -> T,
+    ) -> Option<T>
+    where
+        S: SecretScope,
+    {
+        let session = self.session.as_ref()?;
+        if session.ticket != ticket {
+            return None;
+        }
+        if session.scope.matches(state) {
+            Some(extract(session))
+        } else {
+            self.clear(state);
+            None
+        }
+    }
+
     /// Cancels the session matching `ticket` and wipes its input buffers.
     pub(super) fn cancel_ticket(
         &mut self,
         state: &mut RuneShellState,
         ticket: MountId,
     ) -> bool {
-        let matches = self
+        if self
             .session
             .as_ref()
-            .is_some_and(|session| session.ticket == ticket);
-        if !matches {
-            return false;
+            .is_some_and(|session| session.ticket == ticket)
+        {
+            self.clear(state);
+            true
+        } else {
+            false
         }
-        self.clear(state);
-        true
     }
 
-    /// Records a validation error on the session matching `ticket`.
-    pub(super) fn set_error(&mut self, ticket: MountId, error: String) -> bool {
+    /// Mutates the active session if it matches `ticket`.
+    pub(super) fn with_ticket_mut(
+        &mut self,
+        ticket: MountId,
+        f: impl FnOnce(&mut SecretEntrySession<S, M>),
+    ) -> bool {
         if let Some(session) = self.session.as_mut()
             && session.ticket == ticket
         {
-            session.error = Some(error);
+            f(session);
             return true;
         }
         false
@@ -208,15 +265,11 @@ impl<S, M> SecretEntryState<S, M> {
         &mut self,
         ticket: MountId,
     ) -> Option<SecretEntrySession<S, M>> {
-        if self
-            .session
+        self.session
             .as_ref()
             .is_some_and(|session| session.ticket == ticket)
-        {
-            self.session.take()
-        } else {
-            None
-        }
+            .then(|| self.session.take())
+            .flatten()
     }
 }
 
@@ -232,27 +285,32 @@ pub(super) struct SecretFieldSpec {
 }
 
 /// Layout and copy specification for [`draw_secret_entry_slot`].
-pub(super) struct SecretSlotSpec<'a> {
+pub(super) struct SecretSlotSpec {
     pub(super) slot_key: &'static str,
     pub(super) caption: Option<String>,
     pub(super) fields: Vec<SecretFieldSpec>,
-    pub(super) error: Option<&'a str>,
+    pub(super) error: Option<String>,
     pub(super) confirm_label: &'static str,
     pub(super) confirm_key: &'static str,
     pub(super) cancel_key: &'static str,
 }
 
-/// Renders a trusted native secret-entry slot with optional caption, zero or
-/// more guarded `text_input` fields, optional validation error, and
-/// Confirm/Cancel buttons.
-pub(super) fn draw_secret_entry_slot(
+/// Renders a trusted native secret-entry slot bound to `host` and `ticket`,
+/// with optional caption, zero or more guarded `text_input` fields, optional
+/// validation error, and Confirm/Cancel buttons.
+pub(super) fn draw_secret_entry_slot<H, S, M>(
     state: &RuneShellState,
     theme: &Theme,
-    spec: SecretSlotSpec<'_>,
-    is_active: impl Fn(&RuneShellState) -> bool + Clone + 'static,
+    host: &Arc<Mutex<H>>,
+    ticket: MountId,
+    spec: SecretSlotSpec,
     on_confirm: impl Fn(&mut RuneShellState) + Clone + 'static,
-    on_cancel: impl Fn(&mut RuneShellState) + 'static,
-) -> El {
+) -> El
+where
+    H: AsRef<SecretEntryState<S, M>> + AsMut<SecretEntryState<S, M>> + 'static,
+    S: SecretScope,
+    M: 'static,
+{
     let mut body = col().key(spec.slot_key).w_full().min_w(0.).gap(sp(2.));
 
     if let Some(caption) = spec.caption {
@@ -273,8 +331,8 @@ pub(super) fn draw_secret_entry_slot(
             .plugin_inputs
             .get(&field.field_key)
             .unwrap_or(&fallback);
-        let edit_key = field.field_key.clone();
-        let active_check = is_active.clone();
+        let edit_key = field.field_key;
+        let active_host = Arc::clone(host);
         let secure = field.secure;
 
         let mut input = text_input(edit_ref, text_style(Type::BODY))
@@ -287,7 +345,12 @@ pub(super) fn draw_secret_entry_slot(
             .w_full()
             .min_w(0.)
             .on_edit(edit_access(move |s: &mut RuneShellState| {
-                if !active_check(s) {
+                let active = active_host
+                    .lock()
+                    .expect("secret entry state")
+                    .as_ref()
+                    .matches_ticket(s, ticket);
+                if !active {
                     wipe_input(s, &edit_key);
                     return s.client_editors.ignore();
                 }
@@ -318,7 +381,7 @@ pub(super) fn draw_secret_entry_slot(
         );
     }
 
-    let confirm_cb = on_confirm;
+    let cancel_host = Arc::clone(host);
     let actions = row().gap(sp(2.)).children([
         pieces::btn(
             spec.confirm_label,
@@ -328,12 +391,16 @@ pub(super) fn draw_secret_entry_slot(
         )
         .key(spec.confirm_key)
         .on_press(move |s: &mut RuneShellState| {
-            confirm_cb(s);
+            on_confirm(s);
         }),
         pieces::btn("Cancel", BtnKind::Secondary, BtnSize::Small, theme)
             .key(spec.cancel_key)
             .on_press(move |s: &mut RuneShellState| {
-                on_cancel(s);
+                cancel_host
+                    .lock()
+                    .expect("secret entry state")
+                    .as_mut()
+                    .cancel_ticket(s, ticket);
             }),
     ]);
 

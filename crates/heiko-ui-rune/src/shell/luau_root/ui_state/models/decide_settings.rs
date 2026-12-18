@@ -4,6 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use heiko_ui_client::binding::MountId;
+use heiko_ui_plugin::client_surface::{str_field, u64_field};
 use heiko_ui_state::{
     pairing::ClientScope,
     route::Route,
@@ -27,6 +28,7 @@ use crate::{
         secret_slot::{
             SecretEntryState,
             SecretFieldSpec,
+            SecretScope,
             SecretSlotSpec,
             draw_secret_entry_slot,
             take_and_wipe_input,
@@ -104,7 +106,9 @@ impl EntryScope {
             )),
         }
     }
+}
 
+impl SecretScope for EntryScope {
     fn matches(&self, state: &RuneShellState) -> bool {
         is_desktop_local(state, true)
             && state.with_workspace(|workspace| {
@@ -122,29 +126,14 @@ impl EntryScope {
 
 /// Per-root trusted key-entry state. Never serialized into Luau props, plans,
 /// snapshots, or synced CRDT fields.
-#[derive(Default)]
-pub(crate) struct KeyEntryState {
-    inner: SecretEntryState<EntryScope, ()>,
-}
+pub(crate) type KeyEntryState = SecretEntryState<EntryScope, ()>;
 
-impl KeyEntryState {
-    pub(crate) fn reconcile(&mut self, state: &mut RuneShellState) {
-        self.inner.reconcile(state, EntryScope::matches);
-    }
-
-    pub(crate) fn clear(&mut self, state: &mut RuneShellState) {
-        self.inner.clear(state);
-    }
-
-    pub(crate) fn open(
-        &mut self,
-        state: &mut RuneShellState,
-        scope: EntryScope,
-    ) -> bool {
-        self.inner
-            .open(state, scope, (), &[KEY_INPUT_PREFIX])
-            .is_some()
-    }
+pub(crate) fn open_entry(
+    entry: &mut KeyEntryState,
+    state: &mut RuneShellState,
+    scope: EntryScope,
+) -> bool {
+    entry.open(state, scope, (), &[KEY_INPUT_PREFIX]).is_some()
 }
 
 struct ParsedData {
@@ -176,7 +165,6 @@ impl Index {
             && entry_state.is_some_and(|slot| {
                 slot.lock()
                     .expect("decide key entry state")
-                    .inner
                     .is_active_for(&scope)
             });
         let summary = match parsed.status {
@@ -217,28 +205,19 @@ pub(crate) fn draw(
     if !is_desktop_local(state, true) {
         return None;
     }
-    let (ticket, field_key, error) = {
-        let guard = entry_state.lock().expect("decide key entry state");
-        let session = guard.inner.session()?;
-        if !session.scope.matches(state) {
-            return None;
-        }
-        (
-            session.ticket,
-            session.field_keys[0].clone(),
-            session.error.clone(),
-        )
-    };
+    let (ticket, field_key, error) = entry_state
+        .lock()
+        .expect("decide key entry state")
+        .active_session(state, |s| {
+            (s.ticket, s.field_keys[0].clone(), s.error.clone())
+        })?;
 
-    let (active_state, save_state, cancel_state) = (
-        Arc::clone(entry_state),
-        Arc::clone(entry_state),
-        Arc::clone(entry_state),
-    );
-
+    let save_state = Arc::clone(entry_state);
     Some(draw_secret_entry_slot(
         state,
         frame.theme,
+        entry_state,
+        ticket,
         SecretSlotSpec {
             slot_key: "decide-key-entry-slot",
             caption: None,
@@ -251,26 +230,12 @@ pub(crate) fn draw(
                 secure: true,
                 submit_on_enter: true,
             }],
-            error: error.as_deref(),
+            error,
             confirm_label: "Save key",
             confirm_key: "decide-key-save",
             cancel_key: "decide-key-cancel",
         },
-        move |s| {
-            active_state
-                .lock()
-                .expect("decide key entry state")
-                .inner
-                .matches_ticket(s, ticket, EntryScope::matches)
-        },
         move |s| confirm_key(s, &save_state, ticket),
-        move |s| {
-            cancel_state
-                .lock()
-                .expect("decide key entry state")
-                .inner
-                .cancel_ticket(s, ticket);
-        },
     ))
 }
 
@@ -279,25 +244,12 @@ fn confirm_key(
     entry_state: &Arc<Mutex<KeyEntryState>>,
     ticket: MountId,
 ) {
-    let field_key = {
-        let mut guard = entry_state.lock().expect("decide key entry state");
-        let Some(session) = guard.inner.session() else {
-            return;
-        };
-        if session.ticket != ticket {
-            return;
-        }
-        match session
-            .scope
-            .matches(state)
-            .then(|| session.field_keys[0].clone())
-        {
-            Some(key) => key,
-            None => {
-                guard.clear(state);
-                return;
-            }
-        }
+    let Some(field_key) = entry_state
+        .lock()
+        .expect("decide key entry state")
+        .verify_ticket(state, ticket, |s| s.field_keys[0].clone())
+    else {
+        return;
     };
 
     let submitted = take_and_wipe_input(state, &field_key);
@@ -308,15 +260,15 @@ fn confirm_key(
         entry_state
             .lock()
             .expect("decide key entry state")
-            .inner
-            .set_error(ticket, INVALID_KEY_ERROR.to_owned());
+            .with_ticket_mut(ticket, |s| {
+                s.error = Some(INVALID_KEY_ERROR.to_owned());
+            });
         return;
     };
 
     let _ = entry_state
         .lock()
         .expect("decide key entry state")
-        .inner
         .take_ticket(ticket);
 
     emit_plugin_act(
@@ -373,15 +325,14 @@ fn parse_plugin_data(workspace: &HeadlessWorkspace) -> ParsedData {
 }
 
 fn format_stats_line(value: &Value) -> Option<String> {
-    let obj = value.as_object()?;
-    let model = display_capped(obj.get("model")?.as_str()?, 80);
+    let model = display_capped(str_field(value, "model")?, 80);
     if model.trim().is_empty() {
         return None;
     }
-    let requests = obj.get("requests")?.as_u64()?;
-    let input_tokens = obj.get("input_tokens")?.as_u64()?;
-    let latency_p50_ms = obj.get("latency_p50_ms")?.as_u64()?;
-    let failed = obj.get("failed").and_then(Value::as_u64).unwrap_or(0);
+    let requests = u64_field(value, "requests")?;
+    let input_tokens = u64_field(value, "input_tokens")?;
+    let latency_p50_ms = u64_field(value, "latency_p50_ms")?;
+    let failed = u64_field(value, "failed").unwrap_or(0);
     let mut line = format!(
         "{model} · {requests} requests · {input_tokens} input tokens · p50 {latency_p50_ms} ms"
     );

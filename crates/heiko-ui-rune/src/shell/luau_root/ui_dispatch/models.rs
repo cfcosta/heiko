@@ -6,7 +6,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use heiko_ui_state::{route::Route, workspace::WorkspaceEvent};
+use heiko_ui_state::{
+    route::Route,
+    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+};
 use rune::Tx;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -23,6 +26,7 @@ use super::super::{
         ProviderTracker,
     },
     plugin_helpers::emit_plugin_act,
+    secret_slot::SecretScope,
     ui_state::models::{
         agent_keys::{
             self,
@@ -167,41 +171,23 @@ fn dispatch_oauth_common<P: OAuthProvider>(
     });
 }
 
-fn with_decide(
+fn with_entry<E, I>(
     state: &mut RuneShellState,
-    f: impl FnOnce(
-        &mut RuneShellState,
-        &mut decide_settings::KeyEntryState,
-        decide_settings::Index,
-    ),
+    entry_of: impl FnOnce(&RuneShellState) -> &Arc<Mutex<E>>,
+    capture: impl FnOnce(
+        &RuneShellState,
+        &HeadlessWorkspace,
+        Option<&Arc<Mutex<E>>>,
+    ) -> Option<I>,
+    f: impl FnOnce(&mut RuneShellState, &mut E, I),
 ) {
-    let entry_arc = Arc::clone(&state.decide_key_entry);
-    if let Some(index) = state.with_workspace(|ws| {
-        decide_settings::Index::capture(state, ws, Some(&entry_arc))
-    }) {
+    let entry_arc = Arc::clone(entry_of(state));
+    if let Some(index) =
+        state.with_workspace(|ws| capture(state, ws, Some(&entry_arc)))
+    {
         f(
             state,
-            &mut entry_arc.lock().expect("decide key entry state"),
-            index,
-        );
-    }
-}
-
-fn with_agent_keys(
-    state: &mut RuneShellState,
-    f: impl FnOnce(
-        &mut RuneShellState,
-        &mut agent_keys::KeyEntryState,
-        agent_keys::Index,
-    ),
-) {
-    let entry_arc = Arc::clone(&state.agent_keys_entry);
-    if let Some(index) = state.with_workspace(|ws| {
-        agent_keys::Index::capture(state, ws, Some(&entry_arc))
-    }) {
-        f(
-            state,
-            &mut entry_arc.lock().expect("agent keys entry state"),
+            &mut entry_arc.lock().expect("key entry state"),
             index,
         );
     }
@@ -219,6 +205,31 @@ pub(super) fn try_apply(
     else {
         return false;
     };
+    macro_rules! oauth_common {
+        ($field:ident, $action:expr) => {
+            dispatch_oauth_common(state, |s| &s.$field, $action)
+        };
+    }
+    macro_rules! with_decide {
+        ($body:expr) => {
+            with_entry(
+                state,
+                |s| &s.decide_key_entry,
+                decide_settings::Index::capture,
+                $body,
+            )
+        };
+    }
+    macro_rules! with_agent_keys {
+        ($body:expr) => {
+            with_entry(
+                state,
+                |s| &s.agent_keys_entry,
+                agent_keys::Index::capture,
+                $body,
+            )
+        };
+    }
     match event {
         ModelsDispatchEvent::ModelsSelect { row } => {
             if let Some(index) = state
@@ -248,67 +259,31 @@ pub(super) fn try_apply(
             );
         }
         ModelsDispatchEvent::OpenrouterCancel { attempt } => {
-            dispatch_oauth_common(
-                state,
-                |s| &s.openrouter_signin,
-                OAuthCommon::Cancel(attempt),
-            );
+            oauth_common!(openrouter_signin, OAuthCommon::Cancel(attempt));
         }
         ModelsDispatchEvent::OpenrouterSwitch { id } => {
-            dispatch_oauth_common(
-                state,
-                |s| &s.openrouter_signin,
-                OAuthCommon::Switch(id),
-            );
+            oauth_common!(openrouter_signin, OAuthCommon::Switch(id));
         }
         ModelsDispatchEvent::OpenrouterSignOut => {
-            dispatch_oauth_common(
-                state,
-                |s| &s.openrouter_signin,
-                OAuthCommon::SignOut,
-            );
+            oauth_common!(openrouter_signin, OAuthCommon::SignOut);
         }
         ModelsDispatchEvent::GoogleCancel { attempt } => {
-            dispatch_oauth_common(
-                state,
-                |s| &s.google_signin,
-                OAuthCommon::Cancel(attempt),
-            );
+            oauth_common!(google_signin, OAuthCommon::Cancel(attempt));
         }
         ModelsDispatchEvent::GoogleSwitch { id } => {
-            dispatch_oauth_common(
-                state,
-                |s| &s.google_signin,
-                OAuthCommon::Switch(id),
-            );
+            oauth_common!(google_signin, OAuthCommon::Switch(id));
         }
         ModelsDispatchEvent::GoogleSignOut => {
-            dispatch_oauth_common(
-                state,
-                |s| &s.google_signin,
-                OAuthCommon::SignOut,
-            );
+            oauth_common!(google_signin, OAuthCommon::SignOut);
         }
         ModelsDispatchEvent::ChatgptCancel { attempt } => {
-            dispatch_oauth_common(
-                state,
-                |s| &s.chatgpt_signin,
-                OAuthCommon::Cancel(attempt),
-            );
+            oauth_common!(chatgpt_signin, OAuthCommon::Cancel(attempt));
         }
         ModelsDispatchEvent::ChatgptSwitch { id } => {
-            dispatch_oauth_common(
-                state,
-                |s| &s.chatgpt_signin,
-                OAuthCommon::Switch(id),
-            );
+            oauth_common!(chatgpt_signin, OAuthCommon::Switch(id));
         }
         ModelsDispatchEvent::ChatgptSignOut => {
-            dispatch_oauth_common(
-                state,
-                |s| &s.chatgpt_signin,
-                OAuthCommon::SignOut,
-            );
+            oauth_common!(chatgpt_signin, OAuthCommon::SignOut);
         }
         ModelsDispatchEvent::GoogleSignIn { force_consent } => {
             with_oauth::<Google>(
@@ -399,7 +374,7 @@ pub(super) fn try_apply(
             );
         }
         ModelsDispatchEvent::DecideOpenKeyPage => {
-            with_decide(state, |state, entry, index| {
+            with_decide!(|state, entry, index| {
                 if index.view.placement == DecidePlacement::Models {
                     entry.clear(state);
                     state.navigate_workspace(Route::Plugin {
@@ -411,16 +386,16 @@ pub(super) fn try_apply(
             });
         }
         ModelsDispatchEvent::DecideRequestEntry => {
-            with_decide(state, |state, entry, index| {
+            with_decide!(|state, entry, index| {
                 if index.view.can_enter_key
                     && index.view.status == DecideKeyStatus::Unconfigured
                 {
-                    entry.open(state, index.scope);
+                    decide_settings::open_entry(entry, state, index.scope);
                 }
             });
         }
         ModelsDispatchEvent::DecideForget => {
-            with_decide(state, |state, entry, index| {
+            with_decide!(|state, entry, index| {
                 if index.view.can_forget
                     && index.view.status == DecideKeyStatus::Configured
                 {
@@ -434,7 +409,7 @@ pub(super) fn try_apply(
             });
         }
         ModelsDispatchEvent::AgentKeysOpenFull { project_id } => {
-            with_agent_keys(state, |state, entry, index| {
+            with_agent_keys!(|state, entry, index| {
                 if index.view.placement == AgentKeysPlacement::InspectorPreview
                     && !project_id.is_empty()
                     && index.view.project_id == project_id
@@ -452,7 +427,7 @@ pub(super) fn try_apply(
             });
         }
         ModelsDispatchEvent::AgentKeysBack => {
-            with_agent_keys(state, |state, entry, index| {
+            with_agent_keys!(|state, entry, index| {
                 if index.view.placement == AgentKeysPlacement::FullPage {
                     entry.clear(state);
                     state.navigate_workspace(Route::Plugin {
@@ -464,7 +439,7 @@ pub(super) fn try_apply(
             });
         }
         ModelsDispatchEvent::AgentKeysBeginSet { agent, name } => {
-            with_agent_keys(state, |state, entry, index| {
+            with_agent_keys!(|state, entry, index| {
                 if !index.view.can_manage
                     || !index.scope.matches(state)
                     || index.view.agent != agent
@@ -495,7 +470,7 @@ pub(super) fn try_apply(
                 .clear(state);
         }
         ModelsDispatchEvent::AgentKeysRequestRemove { agent, name } => {
-            with_agent_keys(state, |state, entry, index| {
+            with_agent_keys!(|state, entry, index| {
                 if !index.view.can_manage
                     || !index.scope.matches(state)
                     || index.view.agent != agent

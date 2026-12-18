@@ -38,6 +38,7 @@ use crate::{
         secret_slot::{
             SecretEntryState,
             SecretFieldSpec,
+            SecretScope,
             SecretSlotSpec,
             draw_secret_entry_slot,
             take_and_wipe_input,
@@ -146,8 +147,10 @@ impl EntryScope {
         let resolved = resolve_agent(workspace)?;
         Some(Self::from_resolved(state, workspace, &resolved))
     }
+}
 
-    pub(crate) fn matches(&self, state: &RuneShellState) -> bool {
+impl SecretScope for EntryScope {
+    fn matches(&self, state: &RuneShellState) -> bool {
         can_manage_keys(state).is_ok()
             && state.with_workspace(|workspace| {
                 Self::capture(state, workspace).as_ref() == Some(self)
@@ -190,9 +193,21 @@ pub(crate) struct KeyEntryState {
     pending: BTreeMap<(String, String), String>,
 }
 
+impl AsRef<SecretEntryState<EntryScope, SessionMode>> for KeyEntryState {
+    fn as_ref(&self) -> &SecretEntryState<EntryScope, SessionMode> {
+        &self.inner
+    }
+}
+
+impl AsMut<SecretEntryState<EntryScope, SessionMode>> for KeyEntryState {
+    fn as_mut(&mut self) -> &mut SecretEntryState<EntryScope, SessionMode> {
+        &mut self.inner
+    }
+}
+
 impl KeyEntryState {
     pub(crate) fn reconcile(&mut self, state: &mut RuneShellState) {
-        self.inner.reconcile(state, EntryScope::matches);
+        self.inner.reconcile(state);
         let current_scope =
             state.with_workspace(|ws| EntryScope::capture(state, ws));
         self.pending.retain(|(agent, _), rev| {
@@ -255,10 +270,7 @@ impl Index {
                 })
             })
             .flatten();
-        let has_entry_slot = can_manage
-            && guard
-                .as_ref()
-                .is_some_and(|slot| slot.inner.is_active_for(&scope));
+        let has_entry_slot = active_entry.is_some();
         let secrets = resolved
             .secrets
             .iter()
@@ -303,41 +315,21 @@ pub(crate) fn draw(
     if can_manage_keys(state).is_err() {
         return None;
     }
-    let (ticket, mode, name_field_key, value_field_key, error) = {
-        let guard = entry_state.lock().expect("agent keys entry state");
-        let session = guard.inner.session()?;
-        if !session.scope.matches(state) {
-            return None;
-        }
-        (
-            session.ticket,
-            session.mode.kind.clone(),
-            session.field_keys[0].clone(),
-            session.field_keys[1].clone(),
-            session.error.clone(),
-        )
-    };
+    let (ticket, mode, name_field_key, value_field_key, error) = entry_state
+        .lock()
+        .expect("agent keys entry state")
+        .inner
+        .active_session(state, |s| {
+            (
+                s.ticket,
+                s.mode.kind.clone(),
+                s.field_keys[0].clone(),
+                s.field_keys[1].clone(),
+                s.error.clone(),
+            )
+        })?;
 
-    let (active_state, cancel_state, confirm_state) = (
-        Arc::clone(entry_state),
-        Arc::clone(entry_state),
-        Arc::clone(entry_state),
-    );
-    let is_active = move |s: &RuneShellState| {
-        active_state
-            .lock()
-            .expect("agent keys entry state")
-            .inner
-            .matches_ticket(s, ticket, EntryScope::matches)
-    };
-    let on_cancel = move |s: &mut RuneShellState| {
-        cancel_state
-            .lock()
-            .expect("agent keys entry state")
-            .inner
-            .cancel_ticket(s, ticket);
-    };
-
+    let confirm_state = Arc::clone(entry_state);
     match mode {
         KeyEntryMode::Set { fixed_name } => {
             let mut fields = Vec::new();
@@ -367,23 +359,25 @@ pub(crate) fn draw(
             Some(draw_secret_entry_slot(
                 state,
                 frame.theme,
+                entry_state,
+                ticket,
                 SecretSlotSpec {
                     slot_key: "agent-keys-entry-slot",
                     caption,
                     fields,
-                    error: error.as_deref(),
+                    error,
                     confirm_label: "Save key",
                     confirm_key: "agent-keys-save",
                     cancel_key: "agent-keys-cancel",
                 },
-                is_active,
                 move |s| confirm_set(s, &confirm_state, ticket),
-                on_cancel,
             ))
         }
         KeyEntryMode::ConfirmRemove { name } => Some(draw_secret_entry_slot(
             state,
             frame.theme,
+            entry_state,
+            ticket,
             SecretSlotSpec {
                 slot_key: "agent-keys-entry-slot",
                 caption: Some(format!("Remove key {name}?")),
@@ -393,44 +387,9 @@ pub(crate) fn draw(
                 confirm_key: "agent-keys-confirm-remove",
                 cancel_key: "agent-keys-cancel",
             },
-            is_active,
             move |s| confirm_remove(s, &confirm_state, ticket),
-            on_cancel,
         )),
     }
-}
-
-struct ExtractedTicket {
-    agent: String,
-    kind: KeyEntryMode,
-    name_field_key: String,
-    value_field_key: String,
-    status_revision: String,
-}
-
-fn extract_matching_ticket(
-    state: &mut RuneShellState,
-    entry_state: &Arc<Mutex<KeyEntryState>>,
-    ticket: MountId,
-) -> Option<ExtractedTicket> {
-    let mut guard = entry_state.lock().expect("agent keys entry state");
-    let extracted = {
-        let session = guard.inner.session()?;
-        if session.ticket != ticket {
-            return None;
-        }
-        session.scope.matches(state).then(|| ExtractedTicket {
-            agent: session.scope.agent.clone(),
-            kind: session.mode.kind.clone(),
-            name_field_key: session.field_keys[0].clone(),
-            value_field_key: session.field_keys[1].clone(),
-            status_revision: session.scope.status_revision.clone(),
-        })
-    };
-    if extracted.is_none() {
-        guard.clear(state);
-    }
-    extracted
 }
 
 fn complete_ticket_mutation(
@@ -450,18 +409,40 @@ fn complete_ticket_mutation(
     emit_plugin_act(state, PLUGIN_NAME, action);
 }
 
+type VerifiedTicket = (String, KeyEntryMode, String, String, String);
+
+fn verify_agent_ticket(
+    state: &mut RuneShellState,
+    entry_state: &Arc<Mutex<KeyEntryState>>,
+    ticket: MountId,
+) -> Option<VerifiedTicket> {
+    entry_state
+        .lock()
+        .expect("agent keys entry state")
+        .inner
+        .verify_ticket(state, ticket, |s| {
+            (
+                s.scope.agent.clone(),
+                s.mode.kind.clone(),
+                s.field_keys[0].clone(),
+                s.field_keys[1].clone(),
+                s.scope.status_revision.clone(),
+            )
+        })
+}
+
 fn confirm_set(
     state: &mut RuneShellState,
     entry_state: &Arc<Mutex<KeyEntryState>>,
     ticket: MountId,
 ) {
-    let Some(ExtractedTicket {
+    let Some((
         agent,
-        kind: KeyEntryMode::Set { fixed_name },
+        KeyEntryMode::Set { fixed_name },
         name_field_key,
         value_field_key,
         status_revision,
-    }) = extract_matching_ticket(state, entry_state, ticket)
+    )) = verify_agent_ticket(state, entry_state, ticket)
     else {
         return;
     };
@@ -470,17 +451,28 @@ fn confirm_set(
     let raw_name =
         fixed_name.unwrap_or_else(|| plugin_input_text(state, &name_field_key));
 
+    let set_retry = |message: &str| {
+        entry_state
+            .lock()
+            .expect("agent keys entry state")
+            .inner
+            .with_ticket_mut(ticket, |s| {
+                s.mode.phase = EntryPhase::Retry;
+                s.error = Some(message.to_owned());
+            });
+    };
+
     let Some(valid_name) =
         validate_no_whitespace_or_control(&raw_name, MAX_NAME_BYTES)
             .map(str::to_owned)
     else {
-        set_retry_error(entry_state, ticket, INVALID_NAME_ERROR);
+        set_retry(INVALID_NAME_ERROR);
         return;
     };
     let Some(valid_value) =
         validate_no_control(&raw_value, MAX_VALUE_BYTES).map(str::to_owned)
     else {
-        set_retry_error(entry_state, ticket, INVALID_VALUE_ERROR);
+        set_retry(INVALID_VALUE_ERROR);
         return;
     };
 
@@ -503,32 +495,18 @@ fn confirm_set(
     );
 }
 
-fn set_retry_error(
-    entry_state: &Arc<Mutex<KeyEntryState>>,
-    ticket: MountId,
-    message: &str,
-) {
-    let mut guard = entry_state.lock().expect("agent keys entry state");
-    if let Some(session) = guard.inner.session_mut()
-        && session.ticket == ticket
-    {
-        session.mode.phase = EntryPhase::Retry;
-        session.error = Some(message.to_owned());
-    }
-}
-
 fn confirm_remove(
     state: &mut RuneShellState,
     entry_state: &Arc<Mutex<KeyEntryState>>,
     ticket: MountId,
 ) {
-    let Some(ExtractedTicket {
+    let Some((
         agent,
-        kind: KeyEntryMode::ConfirmRemove { name },
+        KeyEntryMode::ConfirmRemove { name },
         name_field_key,
         value_field_key,
         status_revision,
-    }) = extract_matching_ticket(state, entry_state, ticket)
+    )) = verify_agent_ticket(state, entry_state, ticket)
     else {
         return;
     };

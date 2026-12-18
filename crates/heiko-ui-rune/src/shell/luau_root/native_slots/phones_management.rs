@@ -81,10 +81,6 @@ pub(crate) struct PhonesManagement {
     pairing: Option<PairingSurface>,
 }
 
-fn is_computer_local(state: &RuneShellState) -> bool {
-    is_desktop_local(state, false)
-}
-
 fn current_time_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -103,7 +99,7 @@ impl PhonesManagement {
         let Route::Plugin { plugin, page, .. } = workspace.route() else {
             return None;
         };
-        if plugin != PLUGIN || page != PAGE || !is_computer_local(state) {
+        if plugin != PLUGIN || page != PAGE || !is_desktop_local(state, false) {
             return None;
         }
 
@@ -125,7 +121,7 @@ impl PhonesManagement {
         state: &RuneShellState,
         frame: &ContentFrame<'_>,
     ) -> Option<El> {
-        if !is_computer_local(state) {
+        if !is_desktop_local(state, false) {
             return None;
         }
         let surface = self.pairing.as_ref()?;
@@ -133,46 +129,43 @@ impl PhonesManagement {
         let theme = frame.theme;
         let width = frame.viewport.0.max(220.0);
 
-        let active_code =
-            surface.code.as_ref().filter(|code| code.expires > now_ms);
-
-        let Some(code) = active_code else {
+        let Some(code) =
+            surface.code.as_ref().filter(|code| code.expires > now_ms)
+        else {
             let action = surface.listening.then(|| draw_new_code_button(theme));
             let mut stack = col()
                 .w_full()
                 .min_w(0.0)
                 .gap(sp(2.0))
-                .child(draw_header("Pair a phone", Vec::new(), action, theme));
-            if !surface.listening && !surface.has_error {
+                .child(draw_header(Vec::new(), action, theme));
+            let status_note = if surface.listening {
+                Some((
+                    "Pairing code expired. Generate a new code to pair a phone.",
+                    theme.muted,
+                ))
+            } else if !surface.has_error {
+                Some(("Starting listener…", theme.dim))
+            } else {
+                None
+            };
+            if let Some((msg, color)) = status_note {
                 stack = stack.child(
-                    text("Starting listener…")
+                    text(msg)
                         .font(text_style(Type::SMALL))
-                        .color(theme.dim)
+                        .color(color)
                         .wrap()
                         .shrink(),
-                );
-            } else if surface.listening {
-                stack = stack.child(
-                    text(
-                        "Pairing code expired. Generate a new code to pair a phone.",
-                    )
-                    .font(text_style(Type::SMALL))
-                    .color(theme.muted)
-                    .wrap()
-                    .shrink(),
                 );
             }
             return Some(stack);
         };
 
-        let due_label = ticker::due(code.expires, now_ms);
         let header = draw_header(
-            "Pair a phone",
             vec![
                 text("expires")
                     .font(mono_style(12.0, Weight::NORMAL))
                     .color(theme.dim),
-                text(due_label)
+                text(ticker::due(code.expires, now_ms))
                     .key("code-expires")
                     .font(mono_style(12.0, Weight::NORMAL))
                     .color(theme.dim),
@@ -227,17 +220,16 @@ impl PhonesManagement {
             );
 
         if !code.lines.is_empty() {
-            let mut cert_lines = col().w_full().min_w(0.0).gap(sp(0.5));
-            for groups in code.lines.chunks(CERTIFICATE_GROUPS) {
-                cert_lines = cert_lines.child(
-                    text(groups.join(" "))
-                        .font(mono_style(12.0, Weight::NORMAL))
-                        .color(theme.dim)
-                        .wrap_anywhere()
-                        .shrink(),
-                );
-            }
-            details = details.child(cert_lines);
+            details =
+                details.child(col().w_full().min_w(0.0).gap(sp(0.5)).children(
+                    code.lines.chunks(CERTIFICATE_GROUPS).map(|groups| {
+                        text(groups.join(" "))
+                            .font(mono_style(12.0, Weight::NORMAL))
+                            .color(theme.dim)
+                            .wrap_anywhere()
+                            .shrink()
+                    }),
+                ));
         }
 
         Some(
@@ -259,27 +251,23 @@ fn draw_new_code_button(theme: &Theme) -> El {
     pieces::btn("New code", BtnKind::Ghost, BtnSize::Medium, theme)
         .key("phones-pairing-new-code")
         .on_press(|s: &mut RuneShellState| {
-            if !is_computer_local(s) {
-                return;
+            if is_desktop_local(s, false) {
+                emit_plugin_act(s, PLUGIN, json!({ "act": SHOW_CODE_ACTION }));
             }
-            emit_plugin_act(s, PLUGIN, json!({ "act": SHOW_CODE_ACTION }));
         })
 }
 
-fn draw_header(
-    title: &str,
-    meta: Vec<El>,
-    action: Option<El>,
-    theme: &Theme,
-) -> El {
-    let mut left = row().gap(sp(2.0)).items_center().min_w(0.0).child(
-        text(title)
-            .font(text_style_weighted(Type::BODY, Weight::SEMIBOLD))
-            .color(theme.bright),
-    );
-    for item in meta {
-        left = left.child(item);
-    }
+fn draw_header(meta: Vec<El>, action: Option<El>, theme: &Theme) -> El {
+    let left = row()
+        .gap(sp(2.0))
+        .items_center()
+        .min_w(0.0)
+        .child(
+            text("Pair a phone")
+                .font(text_style_weighted(Type::BODY, Weight::SEMIBOLD))
+                .color(theme.bright),
+        )
+        .children(meta);
     let mut bar = row()
         .w_full()
         .min_w(0.0)
@@ -329,6 +317,17 @@ fn draw_kv_row(
         )
 }
 
+fn finder_module(r: usize, c: usize, tr: usize, tc: usize) -> Option<bool> {
+    if r >= tr && r < tr + 7 && c >= tc && c < tc + 7 {
+        let (dr, dc) = (r - tr, c - tc);
+        let border = dr == 0 || dr == 6 || dc == 0 || dc == 6;
+        let center = (2..=4).contains(&dr) && (2..=4).contains(&dc);
+        Some(border || center)
+    } else {
+        None
+    }
+}
+
 /// Renders a crisp QR-style finder + data matrix box bounded to `available_width`.
 fn draw_qr(
     payload: &str,
@@ -338,41 +337,21 @@ fn draw_qr(
 ) -> El {
     let side = requested_size.clamp(48.0, available_width.max(48.0));
     let modules: usize = 21;
-    let mut seed: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in payload.bytes() {
-        seed ^= u64::from(b);
-        seed = seed.wrapping_mul(0x0100_0000_01b3);
-    }
-    let dark = theme.panel;
-    let light = theme.bright;
+    let seed = payload.bytes().fold(0xcbf2_9ce4_8422_2325u64, |acc, b| {
+        (acc ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    let (dark, light) = (theme.panel, theme.bright);
 
     let matrix = canvas_with(move |[w, h], _scale| {
         let mut shape = Shape::new();
         let pad = 6.0;
-        let inner = (w.min(h) - pad * 2.0).max(1.0);
-        let cell = inner / modules as f32;
+        let cell = (w.min(h) - pad * 2.0).max(1.0) / modules as f32;
         let mut bits = seed;
         for row_i in 0..modules {
             for col_i in 0..modules {
-                let is_finder = |r: usize,
-                                 c: usize,
-                                 tr: usize,
-                                 tc: usize|
-                 -> Option<bool> {
-                    if r >= tr && r < tr + 7 && c >= tc && c < tc + 7 {
-                        let dr = r - tr;
-                        let dc = c - tc;
-                        let border = dr == 0 || dr == 6 || dc == 0 || dc == 6;
-                        let center =
-                            (2..=4).contains(&dr) && (2..=4).contains(&dc);
-                        Some(border || center)
-                    } else {
-                        None
-                    }
-                };
-                let on = is_finder(row_i, col_i, 0, 0)
-                    .or_else(|| is_finder(row_i, col_i, 0, modules - 7))
-                    .or_else(|| is_finder(row_i, col_i, modules - 7, 0))
+                let on = finder_module(row_i, col_i, 0, 0)
+                    .or_else(|| finder_module(row_i, col_i, 0, modules - 7))
+                    .or_else(|| finder_module(row_i, col_i, modules - 7, 0))
                     .unwrap_or_else(|| {
                         bits ^= bits << 13;
                         bits ^= bits >> 7;
