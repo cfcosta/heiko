@@ -36,6 +36,11 @@ local function render_branch_card(card: any, compact: boolean): heiko.Piece
 		table.insert(items, ui.style(ui.text(card.diff_summary), { text = "mono" }))
 	end
 
+	-- Side by side the two cards share the row; stacked on a phone each
+	-- takes the full width (a growing card in a stack collapses instead).
+	if compact then
+		return ui.style(ui.stack(items), { surface = "card", spacing = "small" })
+	end
 	return ui.style(ui.stack(items), { surface = "card", spacing = "small", grow = true })
 end
 
@@ -140,22 +145,36 @@ local function render(
 				elseif file.kind == "removed" then "bad"
 				else "info"
 			local stat = string.format("+%d -%d", file.added, file.removed)
-			table.insert(
-				diff_rows,
-				ui.style(
-					ui.row({
-						ui.style(
-							ui.row({
-								ui.style(ui.text(letter), { text = "mono", tone = tone }),
-								ui.style(ui.text(file.path), { text = "mono" }),
-							}),
-							{ spacing = "small", align = "center" }
-						),
-						ui.style(ui.text(stat), { text = "mono" }),
-					}),
-					{ surface = "inset", justify = "between", align = "center", spacing = "small" }
+			local kind = ui.style(ui.text(letter), { text = "mono", tone = tone })
+			local counts = ui.style(ui.text(stat), { text = "mono" })
+			if compact then
+				-- A path has no place to break: on a phone it takes a
+				-- line of its own, under its kind and counts.
+				table.insert(
+					diff_rows,
+					ui.style(
+						ui.stack({
+							ui.style(ui.row({ kind, counts }), { align = "center", spacing = "small" }),
+							ui.style(ui.text(file.path), { text = "mono" }),
+						}),
+						{ surface = "inset", spacing = "none" }
+					)
 				)
-			)
+			else
+				table.insert(
+					diff_rows,
+					ui.style(
+						ui.row({
+							kind,
+							-- The path takes what is left of the line, so
+							-- the counts stay inside the row.
+							ui.style(ui.text(file.path), { text = "mono", grow = true }),
+							counts,
+						}),
+						{ surface = "inset", align = "center", spacing = "small" }
+					)
+				)
+			end
 		end
 		table.insert(body_items, ui.style(ui.stack(diff_rows), { surface = "panel", spacing = "small" }))
 	end
