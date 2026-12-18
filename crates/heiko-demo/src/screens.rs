@@ -141,12 +141,14 @@ pub static SCREENS: &[(&str, Screen)] = &[
     }),
     ("mcp-add", |ws, _| {
         plugin_page(ws, heiko_mcp::NAME, "servers", "project");
+        let editor_key = match ws.project.as_ref() {
+            Some(project) => format!("editor.{}", project.0),
+            None => "editor".to_owned(),
+        };
         set_ui_state(
             ws,
             heiko_mcp::NAME,
-            heiko_mcp::ui::model::editor_key(
-                ws.project.as_ref().map(|project| project.0.as_str()),
-            ),
+            editor_key,
             json!({ "editing": null, "problem": null }),
         );
     }),

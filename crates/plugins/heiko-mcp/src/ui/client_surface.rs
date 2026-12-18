@@ -1276,9 +1276,7 @@ fn project_mcp_tool_card(
         .filter(|v| v.is_object())
         .and_then(|v| serde_json::from_value::<Annotations>(v.clone()).ok())
         .or_else(|| {
-            listed
-                .filter(|m| m.server == server)
-                .map(|m| m.annotations.clone())
+            listed.filter(|m| m.server == server).map(|m| m.annotations)
         })
         .unwrap_or_default();
     let hints: Vec<Value> = [
@@ -1416,7 +1414,7 @@ impl ClientSurface for McpContributionsSurface {
                             ListedToolMeta {
                                 server: row.name.clone(),
                                 tool: t.tool.clone(),
-                                annotations: t.annotations.clone(),
+                                annotations: t.annotations,
                             },
                         );
                     }

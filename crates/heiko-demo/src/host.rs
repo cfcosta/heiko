@@ -404,6 +404,7 @@ impl DemoHost {
                     PluginValue::typed(heiko_direnv::ProjectData {
                         envrc: vec!["heiko-agent".to_owned()],
                         direnv: true,
+                        ..heiko_direnv::ProjectData::default()
                     }),
                 );
             }
