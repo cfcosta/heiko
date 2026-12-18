@@ -415,13 +415,13 @@ fn draw_composer(
                 }
             });
         let mut popover = popover_box("slash-popover", None, t);
-        for cmd in suggestions {
+        for (idx, cmd) in suggestions.into_iter().enumerate() {
             let cmd_name = cmd.name.to_owned();
             popover = popover.child(
                 popover_option(
                     format!("slash-{}", cmd.name.trim_start_matches('/')),
                     cmd.name,
-                    false,
+                    idx == 0,
                     t,
                     move |state| {
                         state.apply(ShellAction::ApplySlashCommand(

@@ -223,21 +223,18 @@ fn button(
 
 /// A count badge. `hot` highlights items needing attention in violet wash.
 pub fn badge(count: impl Into<String>, hot: bool, t: &Theme) -> El {
-    let mut b = row()
+    row()
         .center()
         .min_w(size::BADGE_MIN)
         .h(size::BADGE)
-        .px(sp(1.25))
-        .radius(radius::SMALL)
+        .px(sp(1.5))
+        .radius(radius::TAG)
+        .fill(if hot { t.accent_soft } else { t.raised })
         .child(text(count).font(text_style(Type::COUNT)).color(if hot {
             t.accent_text
         } else {
             t.dim
-        }));
-    if hot {
-        b = b.fill(t.accent_soft);
-    }
-    b
+        }))
 }
 
 fn pill_frame(t: &Theme) -> El {
@@ -1440,4 +1437,41 @@ pub fn composer_shell(
     shell
         .child(col().w_full().min_w(0.0).child(input))
         .child(footer)
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{Cx, El, Env, Runtime, row};
+
+    use super::*;
+
+    #[test]
+    fn non_hot_badge_renders_raised_pill_fill() {
+        fn badge_view(_: &(), _: &mut Cx<()>) -> El {
+            let t = Theme::heiko();
+            row()
+                .items_start()
+                .child(badge("3", false, &t).key("badge"))
+        }
+
+        let mut rt =
+            Runtime::new((), badge_view, (80.0, 40.0), Env::new(true, 1.0));
+        crate::assets::register_fonts(&mut rt);
+        rt.frame(0.0);
+        let (_, _, rgba) = rt
+            .capture_subtree_pixels("badge")
+            .unwrap()
+            .to_rgba()
+            .unwrap();
+        let opaque = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[3] > 200)
+            .count();
+        assert!(
+            opaque * 2 > rgba.len() / 4,
+            "non-hot badge should have a filled raised pill background"
+        );
+    }
 }

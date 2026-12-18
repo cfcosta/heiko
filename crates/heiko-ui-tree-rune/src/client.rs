@@ -224,7 +224,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                         )
                         .shrink_by(0.0)
                     }
-                    (TextHierarchy::Caption, Chrome::Rail | Chrome::Footer) => {
+                    (TextHierarchy::Caption, Chrome::Footer) => {
                         let quiet = to_rune_color(palette.muted);
                         text_styled(
                             label.clone(),
@@ -232,6 +232,14 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                             tint(quiet).unwrap_or(quiet),
                         )
                         .shrink_by(0.0)
+                    }
+                    (TextHierarchy::Caption, Chrome::Rail) => {
+                        let quiet = to_rune_color(palette.muted);
+                        text_wrapped(
+                            label.clone(),
+                            Type::CAPTION,
+                            tint(quiet).unwrap_or(quiet),
+                        )
                     }
                     (
                         TextHierarchy::Caption,
@@ -958,7 +966,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 } else if is_ghost {
                     if style.grow == Some(true) {
                         button = button
-                            .px(sp(0.0))
+                            .px(sp(if selected { 1.5 } else { 0.0 }))
                             .center_y()
                             .justify_start()
                             .grow(1.0)
@@ -971,6 +979,9 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                             .center()
                             .shrink_by(0.0)
                             .radius(radius::CONTROL);
+                    }
+                    if selected {
+                        button = button.fill(to_rune_color(palette.raised));
                     }
                 } else {
                     button = match chrome {
@@ -1263,9 +1274,10 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         let mut base = row().items_center();
         let split_between =
             style.justify == Some(Justify::Between) && children.len() >= 2;
-        if matches!(chrome, Chrome::Rail | Chrome::Footer)
-            || split_between
-            || style.justify == Some(Justify::End)
+        if style.surface != Some(Surface::Segmented)
+            && (matches!(chrome, Chrome::Rail | Chrome::Footer)
+                || split_between
+                || style.justify == Some(Justify::End))
         {
             base = base.w_full();
         }
@@ -1595,7 +1607,8 @@ fn named_mark(name: &str, t: &Theme) -> Option<El> {
             .fill(t.green_soft)
             .border(1.5, t.green)
             .child(pieces::working_spinner(10.0, t.green)),
-        State::Met | State::Idle => filled_status_mark(t.dim, &MARK_CHECK, t),
+        State::Met => filled_status_mark(t.green, &MARK_CHECK, t),
+        State::Idle => filled_status_mark(t.dim, &MARK_CHECK, t),
         State::ReadyToLand => filled_status_mark(t.green, &MARK_LAND, t),
         State::Asks => filled_status_mark(t.accent_text, &MARK_ASK, t),
         State::Failing | State::Limit => {
@@ -2709,5 +2722,349 @@ mod tests {
         );
         assert_eq!(top_h, size::ROW);
         assert_eq!(footer_h, size::ROW);
+    }
+
+    #[test]
+    fn client_done_and_idle_status_marks_have_distinct_colors() {
+        fn mark_view(name: &&'static str, _: &mut Cx<&'static str>) -> El {
+            let theme = Theme::heiko();
+            row().items_start().child(
+                named_mark(name, &theme)
+                    .unwrap_or_else(|| panic!("missing mark {name}"))
+                    .key("mark"),
+            )
+        }
+
+        let capture = |name: &'static str| {
+            let mut runtime = Runtime::new(
+                name,
+                mark_view,
+                (64.0, 64.0),
+                Env::new(true, 1.0),
+            );
+            runtime.frame(0.0);
+            runtime
+                .capture_subtree_pixels("mark")
+                .unwrap()
+                .to_rgba()
+                .unwrap()
+                .2
+        };
+
+        let done_pixels = capture("done");
+        let idle_pixels = capture("stopped");
+        assert_ne!(
+            done_pixels, idle_pixels,
+            "done (State::Met) mark must visually differ from stopped (State::Idle)"
+        );
+        let has_green = done_pixels.as_chunks::<4>().0.iter().any(|rgba| {
+            rgba[3] > 200 && rgba[1] > rgba[0] + 20 && rgba[1] > rgba[2] + 20
+        });
+        assert!(
+            has_green,
+            "done (State::Met) mark should render with green fill"
+        );
+    }
+
+    #[test]
+    fn client_ghost_selected_button_renders_raised_pill_fill() {
+        for grow in [None, Some(true)] {
+            let mut registry = Registry::<Target>::default();
+            let mount = registry.mount(owner("ghost")).unwrap();
+            let sel_ctrl = LocalControl {
+                key: NodeKey("sel".into()),
+                entity: None,
+            };
+            let unsel_ctrl = LocalControl {
+                key: NodeKey("unsel".into()),
+                entity: None,
+            };
+            registry
+                .paint(
+                    mount,
+                    [
+                        (
+                            sel_ctrl.clone(),
+                            Target {
+                                id: "sel",
+                                revision: "r1",
+                            },
+                        ),
+                        (
+                            unsel_ctrl.clone(),
+                            Target {
+                                id: "unsel",
+                                revision: "r1",
+                            },
+                        ),
+                    ],
+                )
+                .unwrap();
+            let sel_id =
+                control_id(&registry.control_key(mount, &sel_ctrl).unwrap());
+            let unsel_id =
+                control_id(&registry.control_key(mount, &unsel_ctrl).unwrap());
+            let bindings = BTreeMap::from([
+                (BindingRef(1), sel_ctrl),
+                (BindingRef(2), unsel_ctrl),
+            ]);
+            let plan = Plan::new(
+                Node::Stack {
+                    key: None,
+                    children: vec![
+                        Node::Row {
+                            key: None,
+                            children: vec![Node::Styled {
+                                style: Style {
+                                    variant: Some(ButtonVariant::Ghost),
+                                    selected: Some(true),
+                                    grow,
+                                    ..Style::default()
+                                },
+                                content: Box::new(Node::Button {
+                                    key: NodeKey("sel".into()),
+                                    label: "Details".into(),
+                                    binding: BindingRef(1),
+                                }),
+                            }],
+                        },
+                        Node::Row {
+                            key: None,
+                            children: vec![Node::Styled {
+                                style: Style {
+                                    variant: Some(ButtonVariant::Ghost),
+                                    selected: Some(false),
+                                    grow,
+                                    ..Style::default()
+                                },
+                                content: Box::new(Node::Button {
+                                    key: NodeKey("unsel".into()),
+                                    label: "Details".into(),
+                                    binding: BindingRef(2),
+                                }),
+                            }],
+                        },
+                    ],
+                },
+                Limits::default(),
+            )
+            .unwrap();
+            let mut runtime = Runtime::new(
+                StaticPlanFixture {
+                    registry,
+                    mount,
+                    bindings,
+                    plan,
+                    width: 400.0,
+                },
+                static_plan_view,
+                (400.0, 200.0),
+                Env::new(true, 1.0),
+            );
+            heiko_ui_kit_rune::assets::register_fonts(&mut runtime);
+            runtime.frame(0.0);
+            let (_, _, sel_px) = runtime
+                .capture_subtree_pixels(&sel_id)
+                .unwrap()
+                .to_rgba()
+                .unwrap();
+            let (_, _, unsel_px) = runtime
+                .capture_subtree_pixels(&unsel_id)
+                .unwrap()
+                .to_rgba()
+                .unwrap();
+            assert_ne!(
+                sel_px, unsel_px,
+                "selected ghost button (grow={grow:?}) must render raised pill fill"
+            );
+            let opaque_count = sel_px
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|rgba| rgba[3] > 200)
+                .count();
+            let total_px = sel_px.len() / 4;
+            assert!(
+                opaque_count * 2 > total_px,
+                "selected ghost button (grow={grow:?}) should have opaque raised background fill"
+            );
+        }
+    }
+
+    #[test]
+    fn client_rail_segmented_sizes_to_content_and_caption_wraps() {
+        let mut registry = Registry::<Target>::default();
+        let mount = registry.mount(owner("rail-primitives")).unwrap();
+        let off_ctrl = LocalControl {
+            key: NodeKey("seg-off".into()),
+            entity: None,
+        };
+        let on_ctrl = LocalControl {
+            key: NodeKey("seg-on".into()),
+            entity: None,
+        };
+        registry
+            .paint(
+                mount,
+                [
+                    (
+                        off_ctrl.clone(),
+                        Target {
+                            id: "off",
+                            revision: "r1",
+                        },
+                    ),
+                    (
+                        on_ctrl.clone(),
+                        Target {
+                            id: "on",
+                            revision: "r1",
+                        },
+                    ),
+                ],
+            )
+            .unwrap();
+        let off_id =
+            control_id(&registry.control_key(mount, &off_ctrl).unwrap());
+        let on_id = control_id(&registry.control_key(mount, &on_ctrl).unwrap());
+        let bindings = BTreeMap::from([
+            (BindingRef(1), off_ctrl),
+            (BindingRef(2), on_ctrl),
+        ]);
+        let long_caption = "Checks each repository before landing changes to keep branches clean and verifiable.";
+        let plan = Plan::new(
+            Node::Header {
+                header: Box::new(Node::Row {
+                    key: None,
+                    children: vec![Node::Styled {
+                        style: Style {
+                            text: Some(TextHierarchy::Caption),
+                            ..Style::default()
+                        },
+                        content: Box::new(Node::Text {
+                            key: None,
+                            text: "Workspace / Models".into(),
+                        }),
+                    }],
+                }),
+                content: Box::new(Node::Split {
+                    width: 244,
+                    side: SplitSide::Left,
+                    rail: Box::new(Node::Stack {
+                        key: None,
+                        children: vec![
+                            Node::Styled {
+                                style: Style {
+                                    surface: Some(Surface::Segmented),
+                                    ..Style::default()
+                                },
+                                content: Box::new(Node::Row {
+                                    key: None,
+                                    children: vec![
+                                        Node::Styled {
+                                            style: Style {
+                                                variant: Some(
+                                                    ButtonVariant::Segment,
+                                                ),
+                                                selected: Some(true),
+                                                ..Style::default()
+                                            },
+                                            content: Box::new(Node::Button {
+                                                key: NodeKey("seg-off".into()),
+                                                label: "Off".into(),
+                                                binding: BindingRef(1),
+                                            }),
+                                        },
+                                        Node::Styled {
+                                            style: Style {
+                                                variant: Some(
+                                                    ButtonVariant::Segment,
+                                                ),
+                                                selected: Some(false),
+                                                ..Style::default()
+                                            },
+                                            content: Box::new(Node::Button {
+                                                key: NodeKey("seg-on".into()),
+                                                label: "On".into(),
+                                                binding: BindingRef(2),
+                                            }),
+                                        },
+                                    ],
+                                }),
+                            },
+                            Node::Styled {
+                                style: Style {
+                                    text: Some(TextHierarchy::Caption),
+                                    ..Style::default()
+                                },
+                                content: Box::new(Node::Text {
+                                    key: None,
+                                    text: long_caption.into(),
+                                }),
+                            },
+                        ],
+                    }),
+                    content: Box::new(Node::Text {
+                        key: None,
+                        text: "Main".into(),
+                    }),
+                }),
+            },
+            Limits::default(),
+        )
+        .unwrap();
+        let mut runtime = Runtime::new(
+            StaticPlanFixture {
+                registry,
+                mount,
+                bindings,
+                plan,
+                width: 1200.0,
+            },
+            static_plan_view,
+            (1200.0, 600.0),
+            Env::new(true, 1.0),
+        );
+        heiko_ui_kit_rune::assets::register_fonts(&mut runtime);
+        runtime.frame(0.0);
+        let elements = runtime.elements();
+        let off_rect = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some(off_id.as_str()))
+            .unwrap()
+            .rect;
+        let on_rect = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some(on_id.as_str()))
+            .unwrap()
+            .rect;
+        let seg_span = (on_rect[0] + on_rect[2]) - off_rect[0];
+        assert!(
+            seg_span < 160.0,
+            "segmented control in rail should size to content, got span {seg_span}"
+        );
+        let rail_caption = elements
+            .iter()
+            .find(|el| el.text.as_deref() == Some(long_caption))
+            .unwrap();
+        assert!(
+            rail_caption.rect[2] <= 244.0,
+            "rail caption must fit inside rail width, got {}",
+            rail_caption.rect[2]
+        );
+        assert!(
+            rail_caption.rect[3] > Type::CAPTION.size * 2.0,
+            "rail caption should wrap across multiple lines, got height {}",
+            rail_caption.rect[3]
+        );
+        let header_caption = elements
+            .iter()
+            .find(|el| el.text.as_deref() == Some("Workspace / Models"))
+            .unwrap();
+        assert!(
+            header_caption.rect[3] < Type::SMALL.size * 2.0,
+            "header caption must stay single-line, got height {}",
+            header_caption.rect[3]
+        );
     }
 }
