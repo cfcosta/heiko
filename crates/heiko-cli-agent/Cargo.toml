@@ -7,10 +7,22 @@ publish.workspace = true
 
 [features]
 default = ["host"]
-host = ["dep:tokio", "dep:tokio-util", "dep:which"]
+host = [
+  "dep:anyhow",
+  "dep:async-trait",
+  "dep:heiko-agent",
+  "dep:heiko-store",
+  "dep:tokio",
+  "dep:tokio-util",
+  "dep:which",
+]
 
 [dependencies]
+anyhow = { workspace = true, optional = true }
+async-trait = { workspace = true, optional = true }
+heiko-agent = { workspace = true, optional = true }
 heiko-ai.workspace = true
+heiko-store = { workspace = true, optional = true }
 heiko-ui-client.workspace = true
 heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true

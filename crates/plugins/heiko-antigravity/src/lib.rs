@@ -6,18 +6,47 @@
 //! conversation resume, live `agy models` discovery, and first-class Spine
 //! tool cards into heiko.
 
-#[cfg(feature = "host")]
-mod half;
 pub mod protocol;
 #[cfg(feature = "host")]
 mod runner;
-pub mod ui;
 
-#[cfg(feature = "host")]
-pub use half::{AntigravityHost, Host};
 use heiko_ai::responses::request::ReasoningEffort;
-use heiko_ui_plugin::provider::{ModelOption, ModelTier};
-pub use ui::AntigravityUi;
+use heiko_cli_agent::{
+    step::antigravity_step,
+    ui::{CliPlugin, CliUi},
+};
+use heiko_ui_plugin::{
+    CallData,
+    provider::{ModelOption, ModelTier},
+    step::Step,
+};
+
+/// The Antigravity CLI as heiko-cli-agent's shared halves take it: what it
+/// shows here, how it is run in `runner`.
+pub struct Antigravity;
+
+/// UI plugin for Antigravity CLI: Models panel, optional Setup step, and
+/// first-class Spine `points::CARD` steps for its native tools.
+pub type AntigravityUi = CliUi<Antigravity>;
+
+/// Host half registered in `crates/heiko`: detects the `agy` binary and
+/// fills `heiko.provider`.
+#[cfg(feature = "host")]
+pub type AntigravityHost = heiko_cli_agent::host::CliHost<Antigravity>;
+
+impl CliPlugin for Antigravity {
+    const NAME: &'static str = NAME;
+    const LABEL: &'static str = LABEL;
+    const BINARY: &'static str = CLI_BINARY;
+    const SETUP_STEP: &'static str = "antigravity";
+    const SETUP_HEADING: &'static str = "Use Antigravity CLI";
+    const SETUP_DETAIL: &'static str =
+        "Run agents through your local `agy` CLI and its native tools.";
+
+    fn step(tool: &str, data: &CallData) -> Option<Step> {
+        antigravity_step(tool, data)
+    }
+}
 
 /// Plugin name as registered in heiko.
 pub const NAME: &str = "heiko-antigravity";

@@ -1,116 +1,64 @@
-//! Executes a run through the `agy` CLI and streams events into
-//! [`ExternalRunSession`].
+//! What the `agy` CLI is started with and what its lines mean:
+//! [`Antigravity`] as the [`CliBackend`] the shared runner drives.
 
-use std::{collections::HashSet, path::PathBuf};
+use std::{collections::HashSet, path::Path, time::Duration};
 
-use async_trait::async_trait;
-use heiko_agent::{
-    event::StopReason,
-    external::{ExternalAgent, ExternalRunSession},
-    runner::RunResult,
-    tool::ToolOutput,
-};
+use heiko_agent::{external::ExternalRunSession, tool::ToolOutput};
 use heiko_ai::message::{StopReason as MessageStop, Usage};
 use heiko_cli_agent::{
-    config::{effort_flag, saved_record_str},
-    process::NdjsonProcess,
+    config::effort_flag,
+    process::read_stdout,
+    runner::{CliBackend, Invocation, Reported},
 };
 use heiko_store::StoreError;
-use serde_json::json;
+use heiko_ui_plugin::provider::ModelOption;
 
 use crate::{
-    NAME,
+    Antigravity,
+    MODEL_PREFIX,
     cli_model_arg,
+    parse_models_output,
+    plan_models,
     protocol::{AgyEvent, parse_line},
 };
 
-/// External agent backend invoking the local `agy` CLI.
-#[derive(Debug, Clone)]
-pub struct AntigravityAgent {
-    binary: PathBuf,
+/// What reading one `agy` invocation remembers.
+#[derive(Default)]
+pub struct Turn {
+    started_tools: HashSet<u64>,
+    finished_tools: HashSet<u64>,
+    streamed_any_text: bool,
+    final_response: Option<String>,
 }
 
-impl AntigravityAgent {
-    pub fn new(binary: PathBuf) -> Self {
-        Self { binary }
+impl CliBackend for Antigravity {
+    const MODEL_PREFIX: &'static str = MODEL_PREFIX;
+    const CATALOG: &'static str =
+        "Runs agents through the Antigravity CLI and its native tools";
+    const SESSION_KEY: &'static str = "conversation_id";
+
+    type Turn = Turn;
+
+    fn plan_models() -> Vec<ModelOption> {
+        plan_models()
     }
-}
 
-#[async_trait]
-impl ExternalAgent for AntigravityAgent {
-    async fn run(
-        &self,
-        mut session: ExternalRunSession,
-    ) -> Result<RunResult, StoreError> {
-        session.begin().await?;
-        let prior_records = session.load_plugin_records(NAME).await?;
-        let mut conversation_id =
-            saved_record_str(&prior_records, "conversation_id");
-        let mut next_prompt = session.input_text();
-        let mut is_first_invocation = true;
-
-        loop {
-            if session.is_cancelled() {
-                return session.finish(StopReason::Cancelled).await;
-            }
-            let prompt_for_cli = if is_first_invocation
-                && conversation_id.is_none()
-                && !session.resumed()
-                && let Some(sys) = session.instructions()
-                && !sys.trim().is_empty()
-            {
-                format!("{sys}\n\n{next_prompt}")
-            } else {
-                next_prompt.clone()
-            };
-            is_first_invocation = false;
-
-            let args = self.build_args(
-                &session,
-                conversation_id.as_deref(),
-                &prompt_for_cli,
-            );
-
-            let outcome = self
-                .run_one_invocation(&mut session, &args, &mut conversation_id)
-                .await?;
-
-            match outcome {
-                InvocationStop::Done => {}
-                InvocationStop::Cancelled => {
-                    return session.finish(StopReason::Cancelled).await;
-                }
-                InvocationStop::Error(err) => {
-                    return session.finish(StopReason::Error(err)).await;
-                }
-            }
-
-            if let Some(steered) = session.next_steer().await? {
-                next_prompt = steered.text;
-                continue;
-            }
-            if let Some(continued) = session.check_before_stop().await? {
-                next_prompt = continued;
-                continue;
-            }
-            return session.finish(StopReason::Stop).await;
-        }
+    async fn discover_models(
+        binary: &Path,
+    ) -> Result<Vec<ModelOption>, String> {
+        let out =
+            read_stdout(binary, &["models"], Duration::from_secs(15)).await?;
+        Ok(parse_models_output(&out))
     }
-}
 
-enum InvocationStop {
-    Done,
-    Cancelled,
-    Error(String),
-}
-
-impl AntigravityAgent {
-    fn build_args(
-        &self,
+    /// `agy` takes the prompt as an argument and has no flag for a system
+    /// prompt: a new conversation's first prompt carries it.
+    fn invocation(
         session: &ExternalRunSession,
         conversation_id: Option<&str>,
         prompt: &str,
-    ) -> Vec<String> {
+        first: bool,
+    ) -> Invocation {
         let mut args = vec![
             "--output-format".to_owned(),
             "stream-json".to_owned(),
@@ -126,185 +74,111 @@ impl AntigravityAgent {
             args.push("--conversation".to_owned());
             args.push(cid.to_owned());
         }
-        args.push(format!("-p={prompt}"));
-        args
+        if first
+            && conversation_id.is_none()
+            && let Some(sys) = session.instructions()
+            && !sys.trim().is_empty()
+        {
+            args.push(format!("-p={sys}\n\n{prompt}"));
+        } else {
+            args.push(format!("-p={prompt}"));
+        }
+        Invocation { args, stdin: None }
     }
 
-    async fn run_one_invocation(
-        &self,
+    async fn on_line(
+        turn: &mut Turn,
+        line: &str,
         session: &mut ExternalRunSession,
-        args: &[String],
-        conversation_id: &mut Option<String>,
-    ) -> Result<InvocationStop, StoreError> {
-        session.start_turn().await;
-        let cancel = session.cancel_token().clone();
-        let working_dir = session.working_dir().map(PathBuf::from);
-        let mut started_tools: HashSet<u64> = HashSet::new();
-        let mut finished_tools: HashSet<u64> = HashSet::new();
-        let mut streamed_any_text = false;
-        let mut final_usage = Usage::default();
-        let mut final_error: Option<String> = None;
-        let mut final_response: Option<String> = None;
-        let mut new_conversation_id: Option<String> = None;
-
-        let mut proc = match NdjsonProcess::spawn(
-            &self.binary,
-            args,
-            working_dir.as_deref(),
-            None,
-            cancel,
-        ) {
-            Ok(proc) => proc,
-            Err(err) => {
-                session
-                    .end_turn(
-                        final_usage,
-                        MessageStop::Error,
-                        Some(err.clone()),
-                    )
-                    .await?;
-                return Ok(InvocationStop::Error(err));
-            }
+        reported: &mut Reported,
+    ) -> Result<(), StoreError> {
+        let Some(event) = parse_line(line) else {
+            return Ok(());
         };
-
-        while let Some(line) = proc.next_line().await {
-            let Some(event) = parse_line(&line) else {
-                continue;
-            };
-            match event {
-                AgyEvent::Init {
-                    conversation_id: cid,
-                } => {
-                    if conversation_id.as_deref() != Some(cid.as_str()) {
-                        *conversation_id = Some(cid.clone());
-                        new_conversation_id = Some(cid);
-                    }
+        match event {
+            AgyEvent::Init { conversation_id } => {
+                reported.session_id = Some(conversation_id);
+            }
+            AgyEvent::AgentResponse {
+                text_delta,
+                thinking_delta,
+                ..
+            } => {
+                if let Some(thinking) = thinking_delta {
+                    session.thinking_delta(&thinking).await;
                 }
-                AgyEvent::AgentResponse {
-                    text_delta,
-                    thinking_delta,
-                    ..
-                } => {
-                    if let Some(thinking) = thinking_delta {
-                        session.thinking_delta(&thinking).await;
-                    }
-                    if let Some(delta) = text_delta {
-                        streamed_any_text = true;
-                        session.text_delta(&delta).await;
-                    }
+                if let Some(delta) = text_delta {
+                    turn.streamed_any_text = true;
+                    session.text_delta(&delta).await;
                 }
-                AgyEvent::Tool {
-                    step_index,
-                    state,
-                    tool_name,
-                    parameters,
-                    output,
-                    error,
-                } => {
-                    let call_id = format!("agy-step-{step_index}");
-                    if started_tools.insert(step_index) {
-                        session
-                            .tool_start(&call_id, &tool_name, parameters)
-                            .await;
-                    }
-                    let is_terminal = matches!(
-                        state.as_str(),
-                        "DONE" | "ERROR" | "CANCELLED" | "FAILED"
-                    );
-                    if is_terminal && finished_tools.insert(step_index) {
-                        let is_error = state != "DONE" || error.is_some();
-                        let text = error.or(output).unwrap_or_default();
-                        session
-                            .tool_end(
-                                &call_id,
-                                &tool_name,
-                                ToolOutput::text(text),
-                                is_error,
-                            )
-                            .await;
-                        session
-                            .end_turn(
-                                Usage::default(),
-                                MessageStop::ToolUse,
-                                None,
-                            )
-                            .await?;
-                        streamed_any_text = false;
-                    } else if let Some(partial) = output
-                        && !partial.is_empty()
-                    {
-                        session
-                            .tool_update(&call_id, ToolOutput::text(partial))
-                            .await;
-                    }
+            }
+            AgyEvent::Tool {
+                step_index,
+                state,
+                tool_name,
+                parameters,
+                output,
+                error,
+            } => {
+                let call_id = format!("agy-step-{step_index}");
+                if turn.started_tools.insert(step_index) {
+                    session.tool_start(&call_id, &tool_name, parameters).await;
                 }
-                AgyEvent::Result {
-                    conversation_id: cid,
-                    status,
-                    response,
-                    error,
-                    usage,
-                } => {
-                    if let Some(cid) = cid
-                        && conversation_id.as_deref() != Some(cid.as_str())
-                    {
-                        *conversation_id = Some(cid.clone());
-                        new_conversation_id = Some(cid);
-                    }
-                    final_usage = usage;
-                    if status != "SUCCESS" || error.is_some() {
-                        final_error = Some(error.unwrap_or_else(|| {
-                            format!("Antigravity CLI ended with {status}")
-                        }));
-                    } else if !response.is_empty() {
-                        final_response = Some(response);
-                    }
+                let is_terminal = matches!(
+                    state.as_str(),
+                    "DONE" | "ERROR" | "CANCELLED" | "FAILED"
+                );
+                if is_terminal && turn.finished_tools.insert(step_index) {
+                    let is_error = state != "DONE" || error.is_some();
+                    let text = error.or(output).unwrap_or_default();
+                    session
+                        .tool_end(
+                            &call_id,
+                            &tool_name,
+                            ToolOutput::text(text),
+                            is_error,
+                        )
+                        .await;
+                    session
+                        .end_turn(Usage::default(), MessageStop::ToolUse, None)
+                        .await?;
+                    turn.streamed_any_text = false;
+                } else if let Some(partial) = output
+                    && !partial.is_empty()
+                {
+                    session
+                        .tool_update(&call_id, ToolOutput::text(partial))
+                        .await;
+                }
+            }
+            AgyEvent::Result {
+                conversation_id,
+                status,
+                response,
+                error,
+                usage,
+            } => {
+                if conversation_id.is_some() {
+                    reported.session_id = conversation_id;
+                }
+                reported.usage = usage;
+                if status != "SUCCESS" || error.is_some() {
+                    reported.error = Some(error.unwrap_or_else(|| {
+                        format!("Antigravity CLI ended with {status}")
+                    }));
+                } else if !response.is_empty() {
+                    turn.final_response = Some(response);
                 }
             }
         }
+        Ok(())
+    }
 
-        let outcome = proc.finish().await;
-
-        if let Some(cid) = new_conversation_id {
-            session
-                .save_plugin_record(NAME, &json!({ "conversation_id": cid }))
-                .await?;
-        }
-
-        if outcome.cancelled || session.is_cancelled() {
-            session
-                .end_turn(final_usage, MessageStop::Aborted, None)
-                .await?;
-            return Ok(InvocationStop::Cancelled);
-        }
-
-        if let Some(err) = final_error {
-            session
-                .end_turn(final_usage, MessageStop::Error, Some(err.clone()))
-                .await?;
-            return Ok(InvocationStop::Error(err));
-        }
-
-        if outcome.exit_code != Some(0) {
-            let detail = outcome.stderr.trim();
-            let err = if detail.is_empty() {
-                format!("agy exited with code {:?}", outcome.exit_code)
-            } else {
-                format!("agy failed: {detail}")
-            };
-            session
-                .end_turn(final_usage, MessageStop::Error, Some(err.clone()))
-                .await?;
-            return Ok(InvocationStop::Error(err));
-        }
-
-        if !streamed_any_text && let Some(text) = final_response {
-            session.text_delta(&text).await;
-        }
-        session
-            .end_turn(final_usage, MessageStop::Stop, None)
-            .await?;
-        Ok(InvocationStop::Done)
+    fn unstreamed_text(
+        turn: Turn,
+        _session: &ExternalRunSession,
+    ) -> Option<String> {
+        turn.final_response.filter(|_| !turn.streamed_any_text)
     }
 }
 
@@ -324,6 +198,8 @@ mod tests {
         llm::{Llm, LlmError, LlmSession},
         responses::request::Settings,
     };
+    use heiko_agent::event::StopReason;
+    use heiko_cli_agent::runner::CliAgent;
     use heiko_store::Store;
     use heiko_store_sqlite::SqliteStore;
 
@@ -341,7 +217,7 @@ mod tests {
                     > + Send,
             >,
         > {
-            panic!("AntigravityAgent must not call Llm::open");
+            panic!("the agy runner must not call Llm::open");
         }
     }
 
@@ -385,7 +261,7 @@ fi
 
         let store: Store = Arc::new(SqliteStore::memory().await.unwrap());
         let backend: Arc<dyn ExternalAgent> =
-            Arc::new(AntigravityAgent::new(script));
+            Arc::new(CliAgent::<Antigravity>::new(script));
         let agent = Agent::new(UnusedLlm)
             .model("agy/gemini-4-neon-medium")
             .working_dir(&dir)

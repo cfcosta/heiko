@@ -5,18 +5,47 @@
 //! heiko's isolated jj workspaces, while streaming live events, persisted
 //! transcripts, session resume, and first-class Spine tool cards into heiko.
 
-#[cfg(feature = "host")]
-mod half;
 pub mod protocol;
 #[cfg(feature = "host")]
 mod runner;
-pub mod ui;
 
-#[cfg(feature = "host")]
-pub use half::{ClaudeCodeHost, Host};
 use heiko_ai::responses::request::ReasoningEffort;
-use heiko_ui_plugin::provider::{ModelOption, ModelTier};
-pub use ui::ClaudeCodeUi;
+use heiko_cli_agent::{
+    step::claude_code_step,
+    ui::{CliPlugin, CliUi},
+};
+use heiko_ui_plugin::{
+    CallData,
+    provider::{ModelOption, ModelTier},
+    step::Step,
+};
+
+/// The Claude Code CLI as heiko-cli-agent's shared halves take it: what it
+/// shows here, how it is run in `runner`.
+pub struct ClaudeCode;
+
+/// UI plugin for Claude Code CLI: Models panel, optional Setup step, and
+/// first-class Spine `points::CARD` steps for its native tools.
+pub type ClaudeCodeUi = CliUi<ClaudeCode>;
+
+/// Host half registered in `crates/heiko`: detects the `claude` binary and
+/// fills `heiko.provider`.
+#[cfg(feature = "host")]
+pub type ClaudeCodeHost = heiko_cli_agent::host::CliHost<ClaudeCode>;
+
+impl CliPlugin for ClaudeCode {
+    const NAME: &'static str = NAME;
+    const LABEL: &'static str = LABEL;
+    const BINARY: &'static str = CLI_BINARY;
+    const SETUP_STEP: &'static str = "claude-code";
+    const SETUP_HEADING: &'static str = "Use Claude Code";
+    const SETUP_DETAIL: &'static str =
+        "Run agents through your local `claude` CLI and its native tools.";
+
+    fn step(tool: &str, data: &CallData) -> Option<Step> {
+        claude_code_step(tool, data)
+    }
+}
 
 /// Plugin name as registered in heiko.
 pub const NAME: &str = "heiko-claude-code";

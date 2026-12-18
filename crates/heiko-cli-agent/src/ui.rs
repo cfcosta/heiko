@@ -1,16 +1,93 @@
-//! Shared `points::MODELS` and `points::SETUP` UI views for CLI providers.
+//! The UI half every CLI provider plugin has: [`CliUi`], with its
+//! `points::MODELS` panel, its optional `points::SETUP` step and its
+//! `points::CARD` steps, for the plugin a [`CliPlugin`] describes.
+
+use std::marker::PhantomData;
 
 use heiko_ui_client::plan::ButtonVariant;
 use heiko_ui_plugin::{
-    points::{SetupAt, SetupView},
+    CallData,
+    Declaration,
+    Manifest,
+    UiPlugin,
+    ViewCx,
+    points::{self, AtApp, AtCard, AtSetup, SetupAt, SetupView},
+    provider::PROVIDER,
+    step::Step,
     tree::Node,
 };
 use serde_json::{Value, json};
 
-use crate::config::{CliAct, CliData};
+use crate::config::{CliAct, CliData, CliSettings};
+
+/// What one CLI provider plugin differs in on screen. The plugin gives it
+/// on a marker type, and [`CliUi`] of that type is its UI half.
+pub trait CliPlugin: Send + Sync + 'static {
+    /// The plugin's name as registered in heiko.
+    const NAME: &'static str;
+    /// The provider as people read it.
+    const LABEL: &'static str;
+    /// The CLI's executable name on `PATH`.
+    const BINARY: &'static str;
+    /// The plugin's step in Setup.
+    const SETUP_STEP: &'static str;
+    /// That step's heading.
+    const SETUP_HEADING: &'static str;
+    /// The sentence under the heading.
+    const SETUP_DETAIL: &'static str;
+
+    /// The Spine step of a call to `tool`, one of the CLI's own tools;
+    /// none for any other tool.
+    fn step(tool: &str, data: &CallData) -> Option<Step>;
+}
+
+/// The UI half of the CLI provider plugin `P` describes.
+pub struct CliUi<P>(PhantomData<fn() -> P>);
+
+impl<P> Default for CliUi<P> {
+    fn default() -> Self {
+        Self(PhantomData)
+    }
+}
+
+impl<P: CliPlugin> UiPlugin for CliUi<P> {
+    type State = ();
+    type Data = CliData;
+    type ProjectData = ();
+    type Settings = CliSettings;
+
+    fn name(&self) -> &'static str {
+        P::NAME
+    }
+
+    fn declaration(&self) -> Declaration {
+        Declaration::new()
+            .before(&["heiko-google"])
+            .fills(&[PROVIDER.name()])
+            .computer_only()
+    }
+
+    fn manifest(&self) -> Manifest<Self> {
+        Manifest::new()
+            .contribute(points::MODELS, models_view::<P>)
+            .contribute(points::SETUP, setup_step::<P>)
+            .contribute(points::CARD, card_step::<P>)
+    }
+
+    fn on_action(
+        &self,
+        action: &str,
+        args: &Value,
+        view: &mut ViewCx<'_, Self>,
+    ) {
+        if let Some(act) = parse_action(action, args) {
+            view.handle.act(act);
+        }
+    }
+}
 
 /// Renders a concise flat printed card for a CLI provider on the Models page.
-pub fn models_panel(label: &str, cli_name: &str, data: &CliData) -> Node {
+fn models_panel(label: &str, cli_name: &str, data: &CliData) -> Node {
     let status = if !data.enabled {
         "Disabled".to_owned()
     } else if data.available {
@@ -52,31 +129,41 @@ pub fn models_panel(label: &str, cli_name: &str, data: &CliData) -> Node {
     Node::card(children)
 }
 
-/// Builds a `SetupView` entry for onboarding (`SetupAt::Model`, optional).
-pub fn setup_view(
-    step: &'static str,
-    label: &str,
-    cli_name: &str,
-    heading: &str,
-    detail: &str,
-    data: &CliData,
-) -> SetupView {
-    SetupView {
-        step,
+fn models_view<P: CliPlugin>(
+    _: &AtApp,
+    view: &mut ViewCx<'_, CliUi<P>>,
+) -> Option<Node> {
+    Some(models_panel(P::LABEL, P::BINARY, view.data))
+}
+
+/// The plugin's entry in onboarding (`SetupAt::Model`, optional).
+fn setup_step<P: CliPlugin>(
+    _: &AtSetup,
+    view: &mut ViewCx<'_, CliUi<P>>,
+) -> Option<SetupView> {
+    Some(SetupView {
+        step: P::SETUP_STEP,
         at: SetupAt::Model,
-        title: label.to_owned(),
-        tab: Some(label.to_owned()),
-        heading: heading.to_owned(),
-        detail: detail.to_owned(),
-        body: models_panel(label, cli_name, data),
+        title: P::LABEL.to_owned(),
+        tab: Some(P::LABEL.to_owned()),
+        heading: P::SETUP_HEADING.to_owned(),
+        detail: P::SETUP_DETAIL.to_owned(),
+        body: models_panel(P::LABEL, P::BINARY, view.data),
         required: false,
         link: None,
         disabled: None,
-    }
+    })
+}
+
+fn card_step<P: CliPlugin>(
+    at: &AtCard,
+    _: &mut ViewCx<'_, CliUi<P>>,
+) -> Option<Step> {
+    P::step(&at.tool, &at.data)
 }
 
 /// Decodes a UI action name + args into a [`CliAct`].
-pub fn parse_action(action: &str, args: &Value) -> Option<CliAct> {
+fn parse_action(action: &str, args: &Value) -> Option<CliAct> {
     match action {
         "refresh" => Some(CliAct::Refresh),
         "set_enabled" => Some(CliAct::SetEnabled {

@@ -22,12 +22,12 @@ pub fn plugins() -> Registry {
             heiko_openrouter::OpenRouterHost,
         )
         .with_host(
-            heiko_claude_code::ClaudeCodeUi,
-            heiko_claude_code::ClaudeCodeHost,
+            heiko_claude_code::ClaudeCodeUi::default(),
+            heiko_claude_code::ClaudeCodeHost::default(),
         )
         .with_host(
-            heiko_antigravity::AntigravityUi,
-            heiko_antigravity::AntigravityHost,
+            heiko_antigravity::AntigravityUi::default(),
+            heiko_antigravity::AntigravityHost::default(),
         )
         .with_host(heiko_google::GoogleUi, heiko_google::GoogleHost)
         .with_host(

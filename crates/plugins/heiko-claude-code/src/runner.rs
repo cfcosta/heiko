@@ -1,112 +1,55 @@
-//! Executes a run through the `claude` CLI and streams events into
-//! [`ExternalRunSession`].
+//! What the `claude` CLI is started with and what its lines mean:
+//! [`ClaudeCode`] as the [`CliBackend`] the shared runner drives.
 
-use std::{
-    collections::{HashMap, HashSet},
-    path::PathBuf,
-};
+use std::collections::{HashMap, HashSet};
 
-use async_trait::async_trait;
-use heiko_agent::{
-    event::StopReason,
-    external::{ExternalAgent, ExternalRunSession},
-    runner::RunResult,
-    tool::ToolOutput,
-};
+use heiko_agent::{external::ExternalRunSession, tool::ToolOutput};
 use heiko_ai::message::{StopReason as MessageStop, Usage};
 use heiko_cli_agent::{
-    config::{effort_flag, saved_record_str},
-    process::NdjsonProcess,
+    config::effort_flag,
+    runner::{CliBackend, Invocation, Reported},
 };
 use heiko_store::StoreError;
-use serde_json::json;
+use heiko_ui_plugin::provider::ModelOption;
 
 use crate::{
-    NAME,
+    ClaudeCode,
+    MODEL_PREFIX,
     cli_model_arg,
+    plan_models,
     protocol::{ClaudeEvent, parse_line},
 };
 
-/// External agent backend invoking the local `claude` CLI.
-#[derive(Debug, Clone)]
-pub struct ClaudeCodeAgent {
-    binary: PathBuf,
+/// What reading one `claude` invocation remembers.
+#[derive(Default)]
+pub struct Turn {
+    streamed_text_in_msg: bool,
+    streamed_thinking_in_msg: bool,
+    seen_tool_ids: HashSet<String>,
+    tool_names: HashMap<String, String>,
+    final_result_text: Option<String>,
 }
 
-impl ClaudeCodeAgent {
-    pub fn new(binary: PathBuf) -> Self {
-        Self { binary }
+impl CliBackend for ClaudeCode {
+    const MODEL_PREFIX: &'static str = MODEL_PREFIX;
+    const CATALOG: &'static str =
+        "Runs agents through the Claude Code CLI and its native tools";
+    const SESSION_KEY: &'static str = "session_id";
+
+    type Turn = Turn;
+
+    fn plan_models() -> Vec<ModelOption> {
+        plan_models()
     }
-}
 
-#[async_trait]
-impl ExternalAgent for ClaudeCodeAgent {
-    async fn run(
-        &self,
-        mut session: ExternalRunSession,
-    ) -> Result<RunResult, StoreError> {
-        session.begin().await?;
-        let prior_records = session.load_plugin_records(NAME).await?;
-        let mut cli_session_id = saved_record_str(&prior_records, "session_id");
-        let mut next_prompt = session.input_text();
-        let mut is_first_invocation = true;
-
-        loop {
-            if session.is_cancelled() {
-                return session.finish(StopReason::Cancelled).await;
-            }
-            let args = self.build_args(
-                &session,
-                cli_session_id.as_deref(),
-                is_first_invocation && !session.resumed(),
-            );
-            is_first_invocation = false;
-
-            let outcome = self
-                .run_one_invocation(
-                    &mut session,
-                    &args,
-                    &next_prompt,
-                    &mut cli_session_id,
-                )
-                .await?;
-
-            match outcome {
-                InvocationStop::Done => {}
-                InvocationStop::Cancelled => {
-                    return session.finish(StopReason::Cancelled).await;
-                }
-                InvocationStop::Error(err) => {
-                    return session.finish(StopReason::Error(err)).await;
-                }
-            }
-
-            if let Some(steered) = session.next_steer().await? {
-                next_prompt = steered.text;
-                continue;
-            }
-            if let Some(continued) = session.check_before_stop().await? {
-                next_prompt = continued;
-                continue;
-            }
-            return session.finish(StopReason::Stop).await;
-        }
-    }
-}
-
-enum InvocationStop {
-    Done,
-    Cancelled,
-    Error(String),
-}
-
-impl ClaudeCodeAgent {
-    fn build_args(
-        &self,
+    /// `claude` reads the prompt from stdin, and a new session takes the
+    /// system prompt as a flag.
+    fn invocation(
         session: &ExternalRunSession,
         cli_session_id: Option<&str>,
-        include_system_prompt: bool,
-    ) -> Vec<String> {
+        prompt: &str,
+        first: bool,
+    ) -> Invocation {
         let mut args = vec![
             "-p".to_owned(),
             "--output-format".to_owned(),
@@ -124,191 +67,112 @@ impl ClaudeCodeAgent {
         if let Some(sid) = cli_session_id {
             args.push("--resume".to_owned());
             args.push(sid.to_owned());
-        } else if include_system_prompt
+        } else if first
             && let Some(sys) = session.instructions()
             && !sys.trim().is_empty()
         {
             args.push("--append-system-prompt".to_owned());
             args.push(sys.to_owned());
         }
-        args
+        Invocation {
+            args,
+            stdin: Some(prompt.to_owned()),
+        }
     }
 
-    async fn run_one_invocation(
-        &self,
+    async fn on_line(
+        turn: &mut Turn,
+        line: &str,
         session: &mut ExternalRunSession,
-        args: &[String],
-        prompt: &str,
-        cli_session_id: &mut Option<String>,
-    ) -> Result<InvocationStop, StoreError> {
-        session.start_turn().await;
-        let cancel = session.cancel_token().clone();
-        let working_dir = session.working_dir().map(PathBuf::from);
-        let mut streamed_text_in_msg = false;
-        let mut streamed_thinking_in_msg = false;
-        let mut seen_tool_ids: HashSet<String> = HashSet::new();
-        let mut tool_names: HashMap<String, String> = HashMap::new();
-        let mut final_usage = Usage::default();
-        let mut final_error: Option<String> = None;
-        let mut final_result_text: Option<String> = None;
-        let mut new_session_id: Option<String> = None;
-        let mut proc = match NdjsonProcess::spawn(
-            &self.binary,
-            args,
-            working_dir.as_deref(),
-            Some(prompt),
-            cancel,
-        ) {
-            Ok(proc) => proc,
-            Err(err) => {
-                session
-                    .end_turn(
-                        final_usage,
-                        MessageStop::Error,
-                        Some(err.clone()),
-                    )
-                    .await?;
-                return Ok(InvocationStop::Error(err));
-            }
-        };
-
-        while let Some(line) = proc.next_line().await {
-            for event in parse_line(&line) {
-                match event {
-                    ClaudeEvent::Init { session_id } => {
-                        if cli_session_id.as_deref()
-                            != Some(session_id.as_str())
-                        {
-                            *cli_session_id = Some(session_id.clone());
-                            new_session_id = Some(session_id);
-                        }
+        reported: &mut Reported,
+    ) -> Result<(), StoreError> {
+        for event in parse_line(line) {
+            match event {
+                ClaudeEvent::Init { session_id } => {
+                    reported.session_id = Some(session_id);
+                }
+                ClaudeEvent::TextDelta(delta) => {
+                    turn.streamed_text_in_msg = true;
+                    session.text_delta(&delta).await;
+                }
+                ClaudeEvent::ThinkingDelta(delta) => {
+                    turn.streamed_thinking_in_msg = true;
+                    session.thinking_delta(&delta).await;
+                }
+                ClaudeEvent::AssistantText(text) => {
+                    if !turn.streamed_text_in_msg {
+                        session.text_delta(&text).await;
                     }
-                    ClaudeEvent::TextDelta(delta) => {
-                        streamed_text_in_msg = true;
-                        session.text_delta(&delta).await;
+                    turn.streamed_text_in_msg = false;
+                }
+                ClaudeEvent::AssistantThinking(thinking) => {
+                    if !turn.streamed_thinking_in_msg {
+                        session.thinking_delta(&thinking).await;
                     }
-                    ClaudeEvent::ThinkingDelta(delta) => {
-                        streamed_thinking_in_msg = true;
-                        session.thinking_delta(&delta).await;
+                    turn.streamed_thinking_in_msg = false;
+                }
+                ClaudeEvent::ToolUse { id, name, input } => {
+                    if turn.seen_tool_ids.insert(id.clone()) {
+                        turn.tool_names.insert(id.clone(), name.clone());
+                        session.tool_start(&id, &name, input).await;
                     }
-                    ClaudeEvent::AssistantText(text) => {
-                        if !streamed_text_in_msg {
-                            session.text_delta(&text).await;
-                        }
-                        streamed_text_in_msg = false;
+                }
+                ClaudeEvent::ToolResult {
+                    tool_use_id,
+                    text,
+                    details,
+                    is_error,
+                } => {
+                    let name = turn
+                        .tool_names
+                        .get(&tool_use_id)
+                        .map(String::as_str)
+                        .unwrap_or("tool");
+                    let mut output = ToolOutput::text(text);
+                    output.details = details;
+                    session
+                        .tool_end(&tool_use_id, name, output, is_error)
+                        .await;
+                    // Close this turn's assistant+tool_result batch so
+                    // the next assistant response starts a fresh turn.
+                    session
+                        .end_turn(Usage::default(), MessageStop::ToolUse, None)
+                        .await?;
+                    turn.streamed_text_in_msg = false;
+                    turn.streamed_thinking_in_msg = false;
+                }
+                ClaudeEvent::Result {
+                    session_id,
+                    text,
+                    is_error,
+                    usage,
+                } => {
+                    if session_id.is_some() {
+                        reported.session_id = session_id;
                     }
-                    ClaudeEvent::AssistantThinking(thinking) => {
-                        if !streamed_thinking_in_msg {
-                            session.thinking_delta(&thinking).await;
-                        }
-                        streamed_thinking_in_msg = false;
-                    }
-                    ClaudeEvent::ToolUse { id, name, input } => {
-                        if seen_tool_ids.insert(id.clone()) {
-                            tool_names.insert(id.clone(), name.clone());
-                            session.tool_start(&id, &name, input).await;
-                        }
-                    }
-                    ClaudeEvent::ToolResult {
-                        tool_use_id,
-                        text,
-                        details,
-                        is_error,
-                    } => {
-                        let name = tool_names
-                            .get(&tool_use_id)
-                            .map(String::as_str)
-                            .unwrap_or("tool");
-                        let mut output = ToolOutput::text(text);
-                        output.details = details;
-                        session
-                            .tool_end(&tool_use_id, name, output, is_error)
-                            .await;
-                        // Close this turn's assistant+tool_result batch so
-                        // the next assistant response starts a fresh turn.
-                        session
-                            .end_turn(
-                                Usage::default(),
-                                MessageStop::ToolUse,
-                                None,
-                            )
-                            .await?;
-                        streamed_text_in_msg = false;
-                        streamed_thinking_in_msg = false;
-                    }
-                    ClaudeEvent::Result {
-                        session_id,
-                        text,
-                        is_error,
-                        usage,
-                    } => {
-                        if let Some(sid) = session_id
-                            && cli_session_id.as_deref() != Some(sid.as_str())
-                        {
-                            *cli_session_id = Some(sid.clone());
-                            new_session_id = Some(sid);
-                        }
-                        final_usage = usage;
-                        if is_error {
-                            final_error = Some(if text.is_empty() {
-                                "Claude Code returned an error".to_owned()
-                            } else {
-                                text
-                            });
-                        } else if !text.is_empty() {
-                            final_result_text = Some(text);
-                        }
+                    reported.usage = usage;
+                    if is_error {
+                        reported.error = Some(if text.is_empty() {
+                            "Claude Code returned an error".to_owned()
+                        } else {
+                            text
+                        });
+                    } else if !text.is_empty() {
+                        turn.final_result_text = Some(text);
                     }
                 }
             }
         }
+        Ok(())
+    }
 
-        let outcome = proc.finish().await;
-
-        if let Some(sid) = new_session_id {
-            session
-                .save_plugin_record(NAME, &json!({ "session_id": sid }))
-                .await?;
-        }
-
-        if outcome.cancelled || session.is_cancelled() {
-            session
-                .end_turn(final_usage, MessageStop::Aborted, None)
-                .await?;
-            return Ok(InvocationStop::Cancelled);
-        }
-
-        if let Some(err) = final_error {
-            session
-                .end_turn(final_usage, MessageStop::Error, Some(err.clone()))
-                .await?;
-            return Ok(InvocationStop::Error(err));
-        }
-
-        if outcome.exit_code != Some(0) {
-            let detail = outcome.stderr.trim();
-            let err = if detail.is_empty() {
-                format!("claude exited with code {:?}", outcome.exit_code)
-            } else {
-                format!("claude failed: {detail}")
-            };
-            session
-                .end_turn(final_usage, MessageStop::Error, Some(err.clone()))
-                .await?;
-            return Ok(InvocationStop::Error(err));
-        }
-
-        // If the CLI produced a final result text without streaming any text
-        // delta in the last turn, emit it now.
-        if !session.has_active_turn()
-            && let Some(text) = final_result_text
-        {
-            session.text_delta(&text).await;
-        }
-        session
-            .end_turn(final_usage, MessageStop::Stop, None)
-            .await?;
-        Ok(InvocationStop::Done)
+    /// The final result text, when the last turn streamed no text delta.
+    fn unstreamed_text(
+        turn: Turn,
+        session: &ExternalRunSession,
+    ) -> Option<String> {
+        turn.final_result_text
+            .filter(|_| !session.has_active_turn())
     }
 }
 
@@ -328,6 +192,8 @@ mod tests {
         llm::{Llm, LlmError, LlmSession},
         responses::request::Settings,
     };
+    use heiko_agent::event::StopReason;
+    use heiko_cli_agent::runner::CliAgent;
     use heiko_store::Store;
     use heiko_store_sqlite::SqliteStore;
 
@@ -345,7 +211,7 @@ mod tests {
                     > + Send,
             >,
         > {
-            panic!("ClaudeCodeAgent must not call Llm::open");
+            panic!("the claude runner must not call Llm::open");
         }
     }
 
@@ -389,7 +255,7 @@ fi
 
         let store: Store = Arc::new(SqliteStore::memory().await.unwrap());
         let backend: Arc<dyn ExternalAgent> =
-            Arc::new(ClaudeCodeAgent::new(script));
+            Arc::new(CliAgent::<ClaudeCode>::new(script));
         let agent = Agent::new(UnusedLlm)
             .model("claude-code/sonnet")
             .working_dir(&dir)
