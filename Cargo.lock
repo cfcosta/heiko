@@ -3581,6 +3581,8 @@ dependencies = [
  "tokio",
  "tokio-util",
  "toml",
+ "tree-sitter",
+ "tree-sitter-luau",
 ]
 
 [[package]]

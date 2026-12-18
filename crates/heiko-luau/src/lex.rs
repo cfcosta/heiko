@@ -1,196 +1,65 @@
-//! Shared Luau lexical scanners for trivia, comments, quoted and raw
-//! long-bracket strings, backtick interpolated strings, and static `require`
-//! extraction.
+//! Static `require(...)` extraction for Luau sources backed by
+//! `tree-sitter-luau`.
 
-use std::collections::BTreeSet;
+use std::{cell::RefCell, collections::BTreeSet};
 
-/// If `bytes` starts with a Luau long-bracket opener `[=*[`, returns the
-/// count of `=` signs.
-pub fn long_bracket_eqs(bytes: &[u8]) -> Option<usize> {
-    if bytes.first() != Some(&b'[') {
-        return None;
-    }
-    let eqs = bytes[1..].iter().take_while(|&&b| b == b'=').count();
-    (bytes.get(1 + eqs) == Some(&b'[')).then_some(eqs)
+use tree_sitter::{Node, Parser};
+
+thread_local! {
+    static LUAU_PARSER: RefCell<Parser> = RefCell::new({
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_luau::LANGUAGE.into())
+            .expect("tree-sitter-luau grammar should load");
+        parser
+    });
 }
 
-/// Finds the matching `]=*]` closing a long bracket opened at `start` with
-/// `eqs` `=` signs, returning `(content_end, after_close)`.
-pub fn find_long_bracket_end(
-    bytes: &[u8],
-    start: usize,
-    eqs: usize,
-) -> Option<(usize, usize)> {
-    let mut i = start + 2 + eqs;
-    while i < bytes.len() {
-        if bytes[i] == b']'
-            && bytes[i + 1..].iter().take_while(|&&b| b == b'=').count() == eqs
-            && bytes.get(i + 1 + eqs) == Some(&b']')
-        {
-            return Some((i, i + 2 + eqs));
-        }
-        i += 1;
-    }
-    None
-}
-
-/// Advances past a long-bracket literal or comment opened at `start` with
-/// `eqs` `=` signs, returning `bytes.len()` if unterminated.
-pub fn skip_long_bracket(bytes: &[u8], start: usize, eqs: usize) -> usize {
-    find_long_bracket_end(bytes, start, eqs)
-        .map_or(bytes.len(), |(_, after)| after)
-}
-
-/// Advances past a single- or double-quoted string opened at `start`,
-/// stopping after the closing quote, an unescaped newline, or EOF.
-pub fn skip_quoted(bytes: &[u8], start: usize) -> usize {
-    let quote = bytes[start];
-    let mut i = start + 1;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' => i = (i + 2).min(bytes.len()),
-            b if b == quote || b == b'\n' => return (i + 1).min(bytes.len()),
-            _ => i += 1,
-        }
-    }
-    bytes.len()
-}
-
-/// Finds the byte offset immediately after the closing `` ` `` of a Luau
-/// interpolated backtick string opened at `start`, tracking `{...}`
-/// expression interpolations (including nested strings, comments, raw long
-/// brackets, table braces, and nested backtick strings). Returns `None` if
-/// unterminated.
-pub fn find_backtick_end(bytes: &[u8], start: usize) -> Option<usize> {
-    enum State {
-        Template,
-        Code(usize),
-    }
-
-    let mut i = start + 1;
-    let mut state = State::Template;
-    let mut stack: Vec<usize> = Vec::new();
-
-    while i < bytes.len() {
-        match &mut state {
-            State::Template => match bytes[i] {
-                b'\\' => i = (i + 2).min(bytes.len()),
-                b'`' => match stack.pop() {
-                    Some(braces) => {
-                        state = State::Code(braces);
-                        i += 1;
-                    }
-                    None => return Some(i + 1),
-                },
-                b'{' => {
-                    state = State::Code(1);
-                    i += 1;
-                }
-                _ => i += 1,
-            },
-            State::Code(braces) => {
-                let after_trivia = skip_trivia(bytes, i);
-                if after_trivia > i {
-                    i = after_trivia;
-                    continue;
-                }
-                if i >= bytes.len() {
-                    break;
-                }
-                if let Some(eqs) = long_bracket_eqs(&bytes[i..]) {
-                    i = skip_long_bracket(bytes, i, eqs);
-                    continue;
-                }
-                match bytes[i] {
-                    b'"' | b'\'' => i = skip_quoted(bytes, i),
-                    b'`' => {
-                        stack.push(*braces);
-                        state = State::Template;
-                        i += 1;
-                    }
-                    b'{' => {
-                        *braces += 1;
-                        i += 1;
-                    }
-                    b'}' => {
-                        *braces -= 1;
-                        i += 1;
-                        if *braces == 0 {
-                            state = State::Template;
-                        }
-                    }
-                    _ => i += 1,
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Advances past a Luau backtick string opened at `start`, returning
-/// `bytes.len()` if unterminated.
-pub fn skip_backtick(bytes: &[u8], start: usize) -> usize {
-    find_backtick_end(bytes, start).unwrap_or(bytes.len())
-}
-
-/// Advances past ASCII whitespace and `--` line or `--[=[...]=]` block
-/// comments starting at `i`.
-pub fn skip_trivia(bytes: &[u8], mut i: usize) -> usize {
-    while i < bytes.len() {
-        if bytes[i].is_ascii_whitespace() {
-            i += 1;
-        } else if bytes[i..].starts_with(b"--") {
-            if let Some(eqs) = long_bracket_eqs(&bytes[i + 2..]) {
-                i = skip_long_bracket(bytes, i + 2, eqs);
-            } else {
-                i += 2;
-                while i < bytes.len() && bytes[i] != b'\n' {
-                    i += 1;
-                }
-            }
-        } else {
-            break;
-        }
-    }
-    i
-}
-
-pub fn is_ident_start(b: u8) -> bool {
-    b.is_ascii_alphabetic() || b == b'_'
-}
-
-pub fn is_ident_continue(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
-
-/// Parses a closed static string literal (`"..."`, `'...'`, or `[=[...]=]`)
-/// starting at byte offset `start` in `source`, returning its inner slice and
-/// the byte offset immediately after the closing delimiter.
-pub fn string_literal(source: &str, start: usize) -> Option<(&str, usize)> {
-    let bytes = source.as_bytes();
-    match *bytes.get(start)? {
+fn unquote_string_literal(text: &str) -> Option<&str> {
+    match text.as_bytes().first().copied()? {
         quote @ (b'"' | b'\'') => {
-            let mut i = start + 1;
-            while i < bytes.len() {
-                match bytes[i] {
-                    b'\\' => i = (i + 2).min(bytes.len()),
-                    b if b == quote => {
-                        return Some((&source[start + 1..i], i + 1));
-                    }
-                    b'\n' => return None,
-                    _ => i += 1,
-                }
-            }
-            None
+            let quote = char::from(quote);
+            text.strip_prefix(quote)?.strip_suffix(quote)
         }
         b'[' => {
-            let eqs = long_bracket_eqs(&bytes[start..])?;
-            let (content_end, after_close) =
-                find_long_bracket_end(bytes, start, eqs)?;
-            Some((&source[start + 2 + eqs..content_end], after_close))
+            let (eqs, rest) = text.strip_prefix('[')?.split_once('[')?;
+            if !eqs.bytes().all(|b| b == b'=') {
+                return None;
+            }
+            let body = rest
+                .strip_suffix(']')?
+                .strip_suffix(eqs)?
+                .strip_suffix(']')?;
+            Some(
+                body.strip_prefix("\r\n")
+                    .or_else(|| body.strip_prefix('\n'))
+                    .unwrap_or(body),
+            )
         }
         _ => None,
     }
+}
+
+fn extract_require_arg<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
+    if node.kind() != "function_call" {
+        return None;
+    }
+    let callee = node.child_by_field_name("name")?;
+    if callee.kind() != "identifier"
+        || &source[callee.byte_range()] != "require"
+    {
+        return None;
+    }
+    let args_node = node.child_by_field_name("arguments")?;
+    let mut cursor = args_node.walk();
+    let mut args = args_node
+        .named_children(&mut cursor)
+        .filter(|child| !child.is_extra());
+    let arg = args.next()?;
+    if args.next().is_some() || arg.kind() != "string" {
+        return None;
+    }
+    unquote_string_literal(&source[arg.byte_range()])
 }
 
 /// Extracts every static module name passed to a standalone `require` call in
@@ -198,140 +67,22 @@ pub fn string_literal(source: &str, start: usize) -> Option<(&str, usize)> {
 /// commented), visiting both top-level code and `{...}` expressions inside
 /// backtick interpolated strings while skipping comments and string bodies.
 pub fn requires(source: &str) -> BTreeSet<String> {
-    enum Mode {
-        /// Luau expressions/statements; `Some(braces)` inside `{...}` of a
-        /// backtick string (`braces >= 1`), `None` at top level.
-        Code(Option<usize>),
-        /// Literal body of a backtick string `` `...` `` outside `{...}`.
-        Template,
-    }
-
-    let bytes = source.as_bytes();
     let mut names = BTreeSet::new();
-    let mut mode = Mode::Code(None);
-    let mut stack: Vec<Option<usize>> = Vec::new();
-    let mut after_member_op = false;
-    let mut i = 0usize;
+    let tree =
+        LUAU_PARSER.with(|parser| parser.borrow_mut().parse(source, None));
+    let Some(tree) = tree else {
+        return names;
+    };
 
-    while i < bytes.len() {
-        match &mut mode {
-            Mode::Template => match bytes[i] {
-                b'\\' => i = (i + 2).min(bytes.len()),
-                b'{' => {
-                    mode = Mode::Code(Some(1));
-                    after_member_op = false;
-                    i += 1;
-                }
-                b'`' => {
-                    mode = Mode::Code(stack.pop().flatten());
-                    after_member_op = false;
-                    i += 1;
-                }
-                _ => i += 1,
-            },
-            Mode::Code(interp_braces) => {
-                let next = skip_trivia(bytes, i);
-                if next > i {
-                    i = next;
-                    continue;
-                }
-                if i >= bytes.len() {
-                    break;
-                }
-                if let Some(eqs) = long_bracket_eqs(&bytes[i..]) {
-                    i = skip_long_bracket(bytes, i, eqs);
-                    after_member_op = false;
-                    continue;
-                }
-                let b = bytes[i];
-                if b == b'"' || b == b'\'' {
-                    i = skip_quoted(bytes, i);
-                    after_member_op = false;
-                    continue;
-                }
-                if b == b'`' {
-                    stack.push(*interp_braces);
-                    mode = Mode::Template;
-                    after_member_op = false;
-                    i += 1;
-                    continue;
-                }
-                if b == b'{' {
-                    if let Some(braces) = interp_braces {
-                        *braces += 1;
-                    }
-                    after_member_op = false;
-                    i += 1;
-                    continue;
-                }
-                if b == b'}' {
-                    after_member_op = false;
-                    i += 1;
-                    if let Some(braces) = interp_braces {
-                        *braces -= 1;
-                        if *braces == 0 {
-                            mode = Mode::Template;
-                        }
-                    }
-                    continue;
-                }
-                if is_ident_start(b) {
-                    let start = i;
-                    i += 1;
-                    while i < bytes.len() && is_ident_continue(bytes[i]) {
-                        i += 1;
-                    }
-                    let is_field = after_member_op;
-                    after_member_op = false;
-                    if is_field || &source[start..i] != "require" {
-                        continue;
-                    }
-                    let after_ident = skip_trivia(bytes, i);
-                    if bytes.get(after_ident) == Some(&b'(') {
-                        let arg_at = skip_trivia(bytes, after_ident + 1);
-                        if let Some((name, after_arg)) =
-                            string_literal(source, arg_at)
-                        {
-                            let close_at = skip_trivia(bytes, after_arg);
-                            if bytes.get(close_at) == Some(&b')') {
-                                names.insert(name.to_owned());
-                                i = close_at + 1;
-                            }
-                        }
-                    } else if let Some((name, after_arg)) =
-                        string_literal(source, after_ident)
-                    {
-                        names.insert(name.to_owned());
-                        i = after_arg;
-                    }
-                    continue;
-                }
-                if b == b'.' {
-                    if bytes.get(i + 1) == Some(&b'.') {
-                        i += if bytes.get(i + 2) == Some(&b'.') {
-                            3
-                        } else {
-                            2
-                        };
-                        after_member_op = false;
-                    } else {
-                        i += 1;
-                        after_member_op = true;
-                    }
-                    continue;
-                }
-                if b == b':' {
-                    if bytes.get(i + 1) == Some(&b':') {
-                        i += 2;
-                        after_member_op = false;
-                    } else {
-                        i += 1;
-                        after_member_op = true;
-                    }
-                    continue;
-                }
-                after_member_op = false;
-                i += 1;
+    let mut stack = vec![tree.root_node()];
+    while let Some(node) = stack.pop() {
+        if let Some(name) = extract_require_arg(node, source) {
+            names.insert(name.to_owned());
+        }
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            if !child.is_extra() {
+                stack.push(child);
             }
         }
     }
@@ -368,10 +119,37 @@ mod tests {
     }
 
     #[test]
-    fn skip_backtick_stays_in_sync_across_strings_and_comments_in_braces() {
-        let src = b"`a {\"}\"} {--[[ } ` ]] 1}` + 2";
-        let end = skip_backtick(src, 0);
-        assert_eq!(&src[end..], b" + 2");
+    fn requires_stays_in_sync_across_strings_and_comments_in_braces() {
+        let src = r#"local x = `a {"}"} {--[[ } ` ]] require("in_interp")}` .. require("after")"#;
+        assert_eq!(
+            requires(src),
+            BTreeSet::from(["after".to_owned(), "in_interp".to_owned()])
+        );
+    }
+
+    #[test]
+    fn requires_ignores_method_calls_non_literals_and_multi_args() {
+        let src = r#"
+            local a = obj:require("colon_method")
+            local b = require()
+            local c = require("first", "second")
+            local d = require(`interpolated`)
+            local e = require(dynamic_name)
+            local f = require("a" .. "b")
+            local g = require(("parenthesized"))
+            local h = require --[[comment]] "spaced"
+            local i = require([[long]])
+            local j = require [=[
+leading_newline]=]
+        "#;
+        assert_eq!(
+            requires(src),
+            BTreeSet::from([
+                "leading_newline".to_owned(),
+                "long".to_owned(),
+                "spaced".to_owned(),
+            ])
+        );
     }
 
     #[hegel::test(test_cases = 300)]
