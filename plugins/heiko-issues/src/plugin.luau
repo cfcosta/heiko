@@ -60,7 +60,7 @@ local function issue_doc(all, issue)
 		title = issue.title or "",
 		body = table.concat(body_parts, "\n"),
 		status = graph.shown(all, issue.id),
-		labels = issues.copy_array(issue.labels),
+		labels = heiko.values.copy_list(issue.labels),
 		repos = repos,
 		maker = issue.maker or "person",
 	}
@@ -180,7 +180,7 @@ local function brief(all, issue)
 		out.criteria = done .. "/" .. total
 	end
 	if #(issue.runs or {}) > 0 then
-		out.runs = issues.copy_array(issue.runs)
+		out.runs = heiko.values.copy_list(issue.runs)
 	end
 	if #(issue.labels or {}) > 0 then
 		out.labels = issue.labels

@@ -104,6 +104,32 @@ local function non_empty(value: any): string?
 	return nil
 end
 
+-- The card of the call `call_id` among a view's cards, when the view is
+-- there and has one.
+local function find_card<C>(view: { cards: { C } }?, call_id: string): C?
+	if view == nil then
+		return nil
+	end
+	for _, card in view.cards do
+		if (card :: any).call_id == call_id then
+			return card
+		end
+	end
+	return nil
+end
+
+-- The letter a changed file's kind shows as: `A`dded, `D`eleted (removed)
+-- or `M`odified.
+local function change_kind_letter(kind: string): string
+	if kind == "added" then
+		return "A"
+	elseif kind == "removed" then
+		return "D"
+	else
+		return "M"
+	end
+end
+
 local function truncate(raw: string, max_chars: number): string
 	local len = utf8.len(raw)
 	if len == nil or len <= max_chars then
@@ -568,6 +594,8 @@ end
 
 return table.freeze({
 	non_empty = non_empty,
+	change_kind_letter = change_kind_letter,
+	find_card = find_card,
 	truncate = truncate,
 	heading = heading,
 	title = title,

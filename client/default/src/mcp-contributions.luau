@@ -201,21 +201,6 @@ local function render_cards(
 	return ui.style(ui.stack(items), { spacing = "small" })
 end
 
-local function find_card(
-	view: heiko.McpContributions?,
-	call_id: string
-): heiko.McpToolCard?
-	if view == nil then
-		return nil
-	end
-	for _, card in ipairs(view.cards) do
-		if card.call_id == call_id then
-			return card
-		end
-	end
-	return nil
-end
-
 local function render(
 	view: heiko.McpContributions,
 	nav: heiko.Navigation
@@ -250,5 +235,4 @@ return table.freeze({
 	render_inbox = render_inbox,
 	render_card = render_card,
 	render_cards = render_cards,
-	find_card = find_card,
 })

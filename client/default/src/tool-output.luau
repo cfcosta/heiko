@@ -275,18 +275,6 @@ local function render_card(
 	return ui.style(ui.stack(sections), { spacing = "none" })
 end
 
-local function find_card(view: heiko.ToolOutput?, call_id: string): heiko.ToolOutputCard?
-	if view == nil then
-		return nil
-	end
-	for _, card in view.cards do
-		if card.call_id == call_id then
-			return card
-		end
-	end
-	return nil
-end
-
 local function render(
 	view: any,
 	nav: heiko.Navigation,
@@ -302,6 +290,6 @@ end
 return table.freeze({
 	render = render,
 	render_card = render_card,
-	find_card = find_card,
 	supports_tool = supports_tool,
+	tone_for_mark = tone_for_mark,
 })

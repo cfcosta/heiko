@@ -9,16 +9,6 @@ local function landing_selection_key(repo_id: string, landing_id: string): strin
 	return string.format("landed:%s:%s", repo_id, landing_id)
 end
 
-local function file_kind_letter(kind: heiko.VcsLandedFileKind): string
-	if kind == "added" then
-		return "A"
-	elseif kind == "removed" then
-		return "D"
-	else
-		return "M"
-	end
-end
-
 local function plural(count: number, singular: string, plural_word: string): string
 	if count == 1 then
 		return string.format("%d %s", count, singular)
@@ -115,7 +105,7 @@ local function render_file_row(
 	local marker_suffix = if #markers > 0 then " · " .. table.concat(markers, ", ") else ""
 	local label = string.format(
 		"%s %s (+%d -%d)%s",
-		file_kind_letter(file.kind),
+		kit.change_kind_letter(file.kind),
 		file.path,
 		file.added,
 		file.removed,

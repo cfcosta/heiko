@@ -996,15 +996,6 @@ local TRIAGE_LABEL = {
 	end,
 }
 
--- Copies a list (which may carry `array`'s protected metatable) into a fresh array.
-function issues.copy_array(list)
-	local out = array({})
-	for _, item in ipairs(list or {}) do
-		table.insert(out, item)
-	end
-	return out
-end
-
 -- Formats tracked PRs for book/tool projections, or nil when empty.
 function issues.format_prs(list)
 	if #(list or {}) == 0 then
@@ -1059,7 +1050,7 @@ function issues.book(store, now)
 				table.insert(tags, "bugs")
 			end
 			table.insert(tags, "done")
-			local runs = issues.copy_array(issue.runs)
+			local runs = heiko.values.copy_list(issue.runs)
 			-- What the person may do with it by hand, with no run.
 			local triage = array({})
 			for _, to in ipairs(issues.triage_moves(all, id)) do

@@ -5,16 +5,10 @@ local ui = heiko.ui
 local repositories = require("setup-repos")
 local ready = require("setup-ready")
 local registry = require("ui-registry")
+local kit = require("ui-kit")
 
 local function dispatch(payload: { [string]: any }): heiko.Action
 	return payload :: any
-end
-
-local function non_empty(value: any): string?
-	if type(value) == "string" and #value > 0 then
-		return value
-	end
-	return nil
 end
 
 local function welcome_step(num: string, title: string, desc: string): heiko.Piece
@@ -67,7 +61,7 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 		local stage_count: number = #(setup_view.stages :: { string })
 		table.insert(progress, ui.style(ui.text(string.format("%d of %d", active_stage, stage_count)), {text = "caption"}))
 	end
-	local cancel_label = non_empty(setup_view.cancel)
+	local cancel_label = kit.non_empty(setup_view.cancel)
 	if cancel_label then
 		table.insert(progress, ui.style(ui.button(cancel_label, dispatch({kind = "setup_cancel"}), "setup-cancel"), { variant = "ghost" }))
 	end
@@ -144,7 +138,7 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 			if step.kind == "plugin" then
 				local current = setup_view.current
 				local selected = current.kind == "plugin" and current.package == step.package and current.step == step.step
-				local disabled = non_empty(choice.disabled)
+				local disabled = kit.non_empty(choice.disabled)
 				if disabled then
 					table.insert(providers, ui.style(ui.text(choice.label .. " · " .. disabled), {text = "caption"}))
 				else
@@ -177,7 +171,7 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 			end
 		end
 	end
-	local slot = non_empty(setup_view.slot)
+	local slot = kit.non_empty(setup_view.slot)
 	if provider_body == nil and slot then
 		provider_body = children[slot]
 	end
@@ -186,7 +180,7 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 		table.insert(step_items, ui.style(ui.row(providers), { spacing = "small", align = "center" }))
 	end
 	table.insert(step_items, provider_body or ui.text("This setup step is unavailable."))
-	local skip_label = non_empty(setup_view.skip)
+	local skip_label = kit.non_empty(setup_view.skip)
 	if skip_label then
 		table.insert(
 			step_items,

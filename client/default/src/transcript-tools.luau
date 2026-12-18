@@ -1,23 +1,13 @@
 --!strict
 
 local heiko = require("heiko")
+local kit = require("ui-kit")
 local ui = heiko.ui
 local mcp_contributions = require("mcp-contributions")
 local tool_output = require("tool-output")
 local tool_artifacts = require("tool-artifacts")
 local vcs_cards = require("vcs-cards")
 local codemode_card = require("codemode-card")
-
-local function tone_for_mark(mark: string): "neutral" | "good" | "warn" | "bad" | "info"
-	if mark == "failing" then
-		return "bad"
-	elseif mark == "asks" then
-		return "warn"
-	elseif mark == "working" then
-		return "info"
-	end
-	return "neutral"
-end
 
 local function render_fallback(fallback: any): heiko.Piece
 	local sections: { heiko.Piece } = {}
@@ -62,21 +52,21 @@ local function render_row(
 		end
 		local codemode_view: any = (state and state.codemode_card) or window.codemode_card
 		if codemode_view ~= nil and row.tool == "codemode" then
-			local card = codemode_card.find_card(codemode_view, row.call_id)
+			local card = kit.find_card(codemode_view, row.call_id)
 			if card ~= nil then
 				return codemode_card.render_card(card, nav, children)
 			end
 		end
 		local output_view: any = (state and state.tool_output) or window.tool_output
 		if output_view ~= nil and tool_output.supports_tool(output_view, row.tool) then
-			local card = tool_output.find_card(output_view, row.call_id)
+			local card = kit.find_card(output_view, row.call_id)
 			if card ~= nil then
 				return tool_output.render_card(card, nav, children, output_view.page_size)
 			end
 		end
 		local mcp_contrib_view: any = state and state.mcp_contributions
 		if mcp_contrib_view ~= nil then
-			local card = mcp_contributions.find_card(mcp_contrib_view, row.call_id)
+			local card = kit.find_card(mcp_contrib_view, row.call_id)
 			if card ~= nil then
 				return mcp_contributions.render_card(card, mcp_contrib_view, nav)
 			end
@@ -90,7 +80,7 @@ local function render_row(
 	if mark_mount ~= nil then
 		table.insert(left_parts, mark_mount)
 	elseif type(row.mark) == "string" and row.mark ~= "none" and #row.mark > 0 then
-		table.insert(left_parts, ui.style(ui.badge(row.mark), { tone = tone_for_mark(row.mark) }))
+		table.insert(left_parts, ui.style(ui.badge(row.mark), { tone = tool_output.tone_for_mark(row.mark) }))
 	end
 
 	local title = if type(row.subject) == "string" and #row.subject > 0

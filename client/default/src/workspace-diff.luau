@@ -10,16 +10,6 @@ local function dispatch(payload: { [string]: any }): heiko.Action
 	return payload :: any
 end
 
-local function change_kind_letter(kind: string): string
-	if kind == "added" then
-		return "A"
-	elseif kind == "removed" then
-		return "D"
-	else
-		return "M"
-	end
-end
-
 local function render_filters(diff: any, compact: boolean, available: number): { heiko.Piece }
 	local show_repos = #diff.repo_names > 1
 	local show_runs = #diff.runs > 1
@@ -237,7 +227,7 @@ local function render_file_row(
 	local visible_path = if compact then truncate_label(display_path, 30) else display_path
 	local label = string.format(
 		"%s %s (+%d -%d)",
-		change_kind_letter(file.kind),
+		kit.change_kind_letter(file.kind),
 		visible_path,
 		file.added,
 		file.removed

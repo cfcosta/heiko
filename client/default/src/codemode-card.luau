@@ -227,18 +227,6 @@ local function render_card(
 	return ui.style(ui.stack(sections), { spacing = "small" })
 end
 
-local function find_card(view: heiko.CodemodeCard?, call_id: string): heiko.CodemodeCallCard?
-	if view == nil then
-		return nil
-	end
-	for _, card in view.cards do
-		if card.call_id == call_id then
-			return card
-		end
-	end
-	return nil
-end
-
 local function render(
 	view: heiko.CodemodeCard,
 	nav: heiko.Navigation,
@@ -257,5 +245,4 @@ end
 return table.freeze({
 	render = render,
 	render_card = render_card,
-	find_card = find_card,
 })
