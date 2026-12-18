@@ -1,17 +1,14 @@
 --!strict
 
 local heiko = require("heiko")
+local kit = require("ui-kit")
 local ui = heiko.ui
-
-local function dispatch(payload: { [string]: any }): heiko.Action
-	return payload :: any
-end
 
 local function render_write_button(view: heiko.PluginChats, _nav: heiko.Navigation): heiko.Piece?
 	if view.can_write_plugin and view.workspace_available then
 		return ui.button(
 			"Write a plugin",
-			dispatch({ kind = "plugin_chats_write_plugin" }),
+			kit.dispatch({ kind = "plugin_chats_write_plugin" }),
 			"plugin-chats-write"
 		)
 	end
@@ -39,7 +36,7 @@ local function render_scopes(
 		local btn = ui.style(
 			ui.button(
 				scope.label,
-				dispatch({
+				kit.dispatch({
 					kind = "plugin_chats_select_scope",
 					entry = entry,
 					project_id = scope.id,
@@ -86,7 +83,7 @@ local function render_chats(
 			local open_btn = ui.style(
 				ui.button(
 					chat.title,
-					dispatch({
+					kit.dispatch({
 						kind = "plugin_chats_open_chat",
 						run_id = chat.run_id,
 					}),

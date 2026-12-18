@@ -1,10 +1,7 @@
 local heiko = require("heiko")
+local kit = require("ui-kit")
 local ui = heiko.ui
 local KEY = "setup-clones"
-
-local function dispatch(payload: { [string]: any }): heiko.Action
-	return payload :: any
-end
 
 local function clone_row(repo: any): heiko.Piece
 	local state = repo.state
@@ -13,7 +10,7 @@ local function clone_row(repo: any): heiko.Piece
 	}
 	if state.kind == "failed" then
 		table.insert(row, ui.style(ui.text(state.message), {text = "caption", tone = "bad"}))
-		table.insert(row, ui.button("Retry clone", dispatch({kind = "setup_ready_retry", row = repo.id}), "retry"))
+		table.insert(row, ui.button("Retry clone", kit.dispatch({kind = "setup_ready_retry", row = repo.id}), "retry"))
 	elseif state.kind == "progress" then
 		local label = if type(state.detail) == "string" and #state.detail > 0 then state.detail else string.format("%d%%", state.percent)
 		table.insert(row, ui.style(ui.text(label), {text = "caption", tone = "info"}))
@@ -34,8 +31,8 @@ local function render(ready: any, viewport: heiko.VirtualViewport?, _nav: heiko.
 	if type(ready.waiting) == "string" and #ready.waiting > 0 then
 		table.insert(details, ui.style(ui.text(ready.waiting), {text = "caption"}))
 	end
-	local start = ui.style(ui.button("Start run", dispatch({kind = "setup_ready_start"}), "first-run"), {disabled = not ready.can_start})
-	local skip = ui.button("Skip to app", dispatch({kind = "setup_ready_skip"}), "skip")
+	local start = ui.style(ui.button("Start run", kit.dispatch({kind = "setup_ready_start"}), "first-run"), {disabled = not ready.can_start})
+	local skip = ui.button("Skip to app", kit.dispatch({kind = "setup_ready_skip"}), "skip")
 	table.insert(details, ui.style(ui.row({start, skip}), {spacing = "normal"}))
 	local source: heiko.VirtualSource = {
 		key = KEY,

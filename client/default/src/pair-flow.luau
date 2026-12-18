@@ -1,11 +1,8 @@
 --!strict
 
 local heiko = require("heiko")
+local kit = require("ui-kit")
 local ui = heiko.ui
-
-local function dispatch(payload: { [string]: any }): heiko.Action
-	return payload :: any
-end
 
 local function step_row(label: string, mark: string, detail: string?): heiko.Piece
 	local items: { heiko.Piece } = {
@@ -41,14 +38,14 @@ local function render(pair: any, _nav: heiko.Navigation, children: heiko.RootChi
 		table.insert(
 			footer_actions,
 			ui.style(
-				ui.button("Scan QR code", dispatch({ kind = "pair_flow_scan" }), "scan"),
+				ui.button("Scan QR code", kit.dispatch({ kind = "pair_flow_scan" }), "scan"),
 				{ variant = "primary", accessible_name = "Scan QR code" }
 			)
 		)
 		table.insert(
 			footer_actions,
 			ui.style(
-				ui.button("Enter address", dispatch({ kind = "pair_flow_address" }), "address"),
+				ui.button("Enter address", kit.dispatch({ kind = "pair_flow_address" }), "address"),
 				{ variant = "secondary", accessible_name = "Enter address" }
 			)
 		)
@@ -92,7 +89,7 @@ local function render(pair: any, _nav: heiko.Navigation, children: heiko.RootChi
 		table.insert(
 			footer_actions,
 			ui.style(
-				ui.button("Enter address instead", dispatch({ kind = "pair_flow_address" }), "address"),
+				ui.button("Enter address instead", kit.dispatch({ kind = "pair_flow_address" }), "address"),
 				{ variant = "ghost", accessible_name = "Enter address instead" }
 			)
 		)
@@ -123,7 +120,7 @@ local function render(pair: any, _nav: heiko.Navigation, children: heiko.RootChi
 		table.insert(
 			footer_actions,
 			ui.style(
-				ui.button("Done", dispatch({ kind = "pair_flow_done" }), "done"),
+				ui.button("Done", kit.dispatch({ kind = "pair_flow_done" }), "done"),
 				{ variant = "primary", accessible_name = "Done" }
 			)
 		)
@@ -147,7 +144,7 @@ local function render(pair: any, _nav: heiko.Navigation, children: heiko.RootChi
 		table.insert(
 			footer_actions,
 			ui.style(
-				ui.button("Enter address", dispatch({ kind = "pair_flow_address" }), "address"),
+				ui.button("Enter address", kit.dispatch({ kind = "pair_flow_address" }), "address"),
 				{ variant = "secondary", accessible_name = "Enter address" }
 			)
 		)
@@ -158,7 +155,7 @@ local function render(pair: any, _nav: heiko.Navigation, children: heiko.RootChi
 		table.insert(
 			header_row_items,
 			ui.style(
-				ui.button("Back", dispatch({ kind = "pair_flow_back" }), "back"),
+				ui.button("Back", kit.dispatch({ kind = "pair_flow_back" }), "back"),
 				{ variant = "ghost", icon = "back", accessible_name = "Back" }
 			)
 		)
@@ -168,7 +165,7 @@ local function render(pair: any, _nav: heiko.Navigation, children: heiko.RootChi
 		table.insert(
 			header_row_items,
 			ui.style(
-				ui.button("Cancel", dispatch({ kind = "pair_flow_cancel" }), "cancel"),
+				ui.button("Cancel", kit.dispatch({ kind = "pair_flow_cancel" }), "cancel"),
 				{ variant = "ghost", accessible_name = "Cancel" }
 			)
 		)

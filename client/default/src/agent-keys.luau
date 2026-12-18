@@ -1,13 +1,10 @@
 --!strict
 
 local heiko = require("heiko")
+local kit = require("ui-kit")
 local ui = heiko.ui
 
 local SECRET_ENTRY_SLOT = "native/agent-keys-entry"
-
-local function dispatch(payload: any): heiko.Action
-	return payload :: any
-end
 
 local function status_badge(secret: heiko.AgentSecretRow): heiko.Piece
 	if secret.pending then
@@ -39,7 +36,7 @@ local function render_secret_row(
 			actions,
 			ui.button(
 				set_label,
-				dispatch({
+				kit.dispatch({
 					kind = "agent_keys_begin_set",
 					agent = secret.agent,
 					name = secret.name,
@@ -52,7 +49,7 @@ local function render_secret_row(
 				actions,
 				ui.button(
 					"Remove",
-					dispatch({
+					kit.dispatch({
 						kind = "agent_keys_request_remove",
 						agent = secret.agent,
 						name = secret.name,
@@ -117,7 +114,7 @@ local function render_body(
 				ui.row({
 					ui.button(
 						"Add key",
-						dispatch({ kind = "agent_keys_begin_set", agent = view.agent }),
+						kit.dispatch({ kind = "agent_keys_begin_set", agent = view.agent }),
 						"agent-keys-add"
 					),
 				}),
@@ -156,7 +153,7 @@ local function render_preview(
 			head_items,
 			ui.button(
 				"Manage keys",
-				dispatch({ kind = "agent_keys_open_full", project_id = view.project_id }),
+				kit.dispatch({ kind = "agent_keys_open_full", project_id = view.project_id }),
 				"agent-keys-open-full"
 			)
 		)
@@ -183,7 +180,7 @@ local function render(
 	end
 	local compact = window.viewport.width < 720
 	local head_items: { heiko.Piece } = {
-		ui.button("Back", dispatch({ kind = "agent_keys_back" }), "agent-keys-back"),
+		ui.button("Back", kit.dispatch({ kind = "agent_keys_back" }), "agent-keys-back"),
 		ui.style(ui.text(view.agent .. " / Keys"), { text = "heading" }),
 	}
 	if #view.secrets > 0 then

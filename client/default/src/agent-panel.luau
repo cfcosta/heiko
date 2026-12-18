@@ -1,18 +1,8 @@
 --!strict
 
 local heiko = require("heiko")
+local kit = require("ui-kit")
 local ui = heiko.ui
-
-local function status_tone(status: heiko.AgentPanelStatus): "neutral" | "good" | "warn" | "bad" | "info"
-	if status == "working" then
-		return "info"
-	elseif status == "paused" or status == "at_cap" then
-		return "warn"
-	elseif status == "broken" then
-		return "bad"
-	end
-	return "neutral"
-end
 
 local function events_count_label(count: number): string
 	if count == 0 then
@@ -88,7 +78,7 @@ local function render_banner(
 
 	local identity = ui.style(
 		ui.row({
-			ui.style(ui.text(data.agent), { text = "body", tone = status_tone(data.status) }),
+			ui.style(ui.text(data.agent), { text = "body", tone = kit.status_tone(data.status) }),
 			ui.badge(data.status_label, data.status == "at_cap" or data.status == "broken"),
 		}),
 		{ spacing = "small" }

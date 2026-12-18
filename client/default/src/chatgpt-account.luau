@@ -2,24 +2,16 @@
 
 local heiko = require("heiko")
 local card = require("account-card")
+local kit = require("ui-kit")
 local ui = heiko.ui
 
-local function dispatch(payload: any): heiko.Action
-	return payload :: any
-end
-
-local function setup_heading(phase: heiko.ChatGptSignInPhase): string
-	if phase == "waiting" then
-		return "Finish in your browser"
-	elseif phase == "connected" then
-		return "You're using your ChatGPT plan"
-	elseif phase == "plan_disabled" then
-		return "Allow heiko to use your plan"
-	elseif phase == "not_eligible" then
-		return "This account can't share its plan"
-	end
-	return "Connect heiko to ChatGPT"
-end
+local SETUP_HEADINGS: { [string]: string } = {
+	waiting = "Finish in your browser",
+	connected = "You're using your ChatGPT plan",
+	plan_disabled = "Allow heiko to use your plan",
+	not_eligible = "This account can't share its plan",
+	default = "Connect heiko to ChatGPT",
+}
 
 local function account_state_label(state: heiko.ChatGptAccountState): string
 	if state == "plan" then
@@ -46,23 +38,13 @@ local function models_status_label(view: heiko.ChatGptAccount): string
 end
 
 local function account_row(account: heiko.ChatGptAccountRow): heiko.Piece
-	local items: { heiko.Piece } = {
-		ui.style(ui.text(account.label), { text = "body" }),
-		ui.style(ui.text(account_state_label(account.state)), { text = "caption" }),
-	}
-	if account.active then
-		table.insert(items, ui.style(ui.text("Active"), { text = "caption" }))
-	else
-		table.insert(
-			items,
-			card.switch_button(
-				account.label,
-				dispatch({ kind = "chatgpt_switch", id = account.id }),
-				"chatgpt-switch-" .. account.id
-			)
-		)
-	end
-	return ui.style(ui.row(items), { spacing = "small" })
+	return card.account_row({
+		label = account.label,
+		detail = account_state_label(account.state),
+		active_caption = account.active,
+		switch_action = if not account.active then kit.dispatch({ kind = "chatgpt_switch", id = account.id }) else nil,
+		switch_key = "chatgpt-switch-" .. account.id,
+	})
 end
 
 local function render(view_arg: heiko.ChatGptAccount, window: heiko.Window, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
@@ -71,7 +53,7 @@ local function render(view_arg: heiko.ChatGptAccount, window: heiko.Window, _nav
 	local pieces: { heiko.Piece } = {}
 
 	if view.placement == "setup" then
-		table.insert(pieces, ui.style(ui.text(setup_heading(view.phase)), { text = "title" }))
+		table.insert(pieces, ui.style(ui.text(card.setup_heading(view.phase, "ChatGPT", SETUP_HEADINGS)), { text = "title" }))
 		table.insert(pieces, ui.text(view.summary))
 
 		local active = view.active_account
@@ -137,7 +119,7 @@ local function render(view_arg: heiko.ChatGptAccount, window: heiko.Window, _nav
 		if view.can_continue then
 			table.insert(
 				actions,
-				ui.style(ui.button("Continue", dispatch({ kind = "chatgpt_continue" }), "chatgpt-continue"), { variant = "primary" })
+				ui.style(ui.button("Continue", kit.dispatch({ kind = "chatgpt_continue" }), "chatgpt-continue"), { variant = "primary" })
 			)
 		end
 		if view.can_enable_plan_use then
@@ -146,7 +128,7 @@ local function render(view_arg: heiko.ChatGptAccount, window: heiko.Window, _nav
 				ui.style(
 					ui.button(
 						"Enable ChatGPT plan use",
-						dispatch({ kind = "chatgpt_sign_in", consent = true }),
+						kit.dispatch({ kind = "chatgpt_sign_in", consent = true }),
 						"chatgpt-enable-plan-use"
 					),
 					{ variant = "primary" }
@@ -163,7 +145,7 @@ local function render(view_arg: heiko.ChatGptAccount, window: heiko.Window, _nav
 				ui.style(
 					ui.button(
 						label,
-						dispatch({ kind = "chatgpt_sign_in", consent = false }),
+						kit.dispatch({ kind = "chatgpt_sign_in", consent = false }),
 						"chatgpt-sign-in"
 					),
 					{ variant = "primary" }
@@ -176,7 +158,7 @@ local function render(view_arg: heiko.ChatGptAccount, window: heiko.Window, _nav
 				ui.style(
 					ui.button(
 						"Cancel",
-						dispatch({ kind = "chatgpt_cancel", attempt = view.attempt }),
+						kit.dispatch({ kind = "chatgpt_cancel", attempt = view.attempt }),
 						"chatgpt-cancel"
 					),
 					{ variant = "ghost" }
@@ -190,7 +172,7 @@ local function render(view_arg: heiko.ChatGptAccount, window: heiko.Window, _nav
 				actions,
 				ui.button(
 					label,
-					dispatch({ kind = "chatgpt_sign_in", consent = false }),
+					kit.dispatch({ kind = "chatgpt_sign_in", consent = false }),
 					"chatgpt-sign-in"
 				)
 			)
@@ -200,7 +182,7 @@ local function render(view_arg: heiko.ChatGptAccount, window: heiko.Window, _nav
 				actions,
 				ui.button(
 					"Cancel",
-					dispatch({ kind = "chatgpt_cancel", attempt = view.attempt }),
+					kit.dispatch({ kind = "chatgpt_cancel", attempt = view.attempt }),
 					"chatgpt-cancel"
 				)
 			)
@@ -221,7 +203,7 @@ local function render(view_arg: heiko.ChatGptAccount, window: heiko.Window, _nav
 				footer,
 				ui.button(
 					"Enable ChatGPT plan use",
-					dispatch({ kind = "chatgpt_sign_in", consent = true }),
+					kit.dispatch({ kind = "chatgpt_sign_in", consent = true }),
 					"chatgpt-enable-plan-use"
 				)
 			)
@@ -231,7 +213,7 @@ local function render(view_arg: heiko.ChatGptAccount, window: heiko.Window, _nav
 				footer,
 				ui.button(
 					"Sign in again",
-					dispatch({ kind = "chatgpt_sign_in", consent = false }),
+					kit.dispatch({ kind = "chatgpt_sign_in", consent = false }),
 					"chatgpt-reauth"
 				)
 			)
@@ -239,7 +221,7 @@ local function render(view_arg: heiko.ChatGptAccount, window: heiko.Window, _nav
 		if view.can_sign_out then
 			table.insert(
 				footer,
-				ui.button("Sign out", dispatch({ kind = "chatgpt_sign_out" }), "chatgpt-sign-out")
+				ui.button("Sign out", kit.dispatch({ kind = "chatgpt_sign_out" }), "chatgpt-sign-out")
 			)
 		end
 		card.add_actions(pieces, footer)

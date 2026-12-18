@@ -4,10 +4,6 @@ local heiko = require("heiko")
 local ui = heiko.ui
 local kit = require("ui-kit")
 
-local function dispatch(payload: { [string]: any }): heiko.Action
-	return payload :: any
-end
-
 local function render(
 	_discard: any,
 	window: heiko.Window,
@@ -55,7 +51,7 @@ local function render(
 			ui.style(
 				ui.button(
 					"Discard",
-					dispatch({
+					kit.dispatch({
 						kind = "workspace_discard_confirm",
 						project = discard.project,
 						snapshot_revision = discard.snapshot_revision,
@@ -67,7 +63,7 @@ local function render(
 			ui.style(
 				ui.button(
 					"Cancel",
-					dispatch({
+					kit.dispatch({
 						kind = "workspace_discard_cancel",
 						project = discard.project,
 						snapshot_revision = discard.snapshot_revision,
@@ -86,7 +82,7 @@ local function render(
 				ui.style(
 					ui.button(
 						"Discard",
-						dispatch({
+						kit.dispatch({
 							kind = "workspace_discard_offer",
 							project = discard.project,
 							snapshot_revision = discard.snapshot_revision,

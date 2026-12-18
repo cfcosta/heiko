@@ -4,10 +4,6 @@ local heiko = require("heiko")
 local ui = heiko.ui
 local kit = require("ui-kit")
 
-local function dispatch(payload: { [string]: any }): heiko.Action
-	return payload :: any
-end
-
 local add_messages: { [string]: string } = {
 	choosing = "Choosing a folder…",
 	adding = "Adding local repository…",
@@ -45,7 +41,7 @@ local function repository_row(
 		elseif repo.open_prs == 1 then kit.caption("1 open PR")
 		elseif repo.open_prs > 1 then kit.caption(tostring(repo.open_prs) .. " open PRs")
 		else nil
-	local open = dispatch({ kind = "repo_row_toggle", repository = repo.id })
+	local open = kit.dispatch({ kind = "repo_row_toggle", repository = repo.id })
 	local label = ui.style(
 		ui.button(repo.name, open, "open"),
 		{ selected = selected_id == repo.id, icon = "repo", variant = "ghost" }
@@ -152,7 +148,7 @@ local function destination_list(repo: any, page: any, window: heiko.Window): hei
 			if kit.non_empty(repo.pending) then
 				return { id = project.id, content = kit.caption(project.name) }
 			end
-			local action = dispatch({ kind = "repo_row_move", repository = repo.id, project = project.id })
+			local action = kit.dispatch({ kind = "repo_row_move", repository = repo.id, project = project.id })
 			return { id = project.id, content = ui.button("Move to " .. project.name, action, "move") }
 		end,
 	})
@@ -169,10 +165,10 @@ local function render_header(window: heiko.Window, children: heiko.RootChildren,
 			table.insert(actions, target_caption)
 		end
 		if destination.can_choose_folder then
-			local folder = dispatch({ kind = "repo_add_choose_folder" })
+			local folder = kit.dispatch({ kind = "repo_add_choose_folder" })
 			table.insert(actions, kit.button("Add local folder", folder, "folder", "ghost"))
 		end
-		local clone = dispatch({ kind = "repo_add_clone" })
+		local clone = kit.dispatch({ kind = "repo_add_clone" })
 		table.insert(actions, ui.style(ui.button("Add a repository", clone, "clone"), { variant = "secondary", icon = "plus" }))
 
 		local subtitle_items: { heiko.Piece } = {}
@@ -216,7 +212,7 @@ local function render(page: heiko.RepositoryRows, window: heiko.Window, _nav: he
 	local destinations = data.destinations
 	if repo and destinations then
 		local back = ui.style(
-			ui.button("Back to repositories", dispatch({ kind = "repo_row_close_picker", repository = repo.id }), "back"),
+			ui.button("Back to repositories", kit.dispatch({ kind = "repo_row_close_picker", repository = repo.id }), "back"),
 			{ variant = "ghost", icon = "back" }
 		)
 		local picker_head = kit.page_header({
@@ -245,15 +241,15 @@ local function render(page: heiko.RepositoryRows, window: heiko.Window, _nav: he
 			table.insert(details, kit.caption(pending))
 		else
 			local actions: { heiko.Piece } = {
-				kit.button("Update", dispatch({ kind = "repo_row_update", repository = repo.id }), "update", "secondary"),
+				kit.button("Update", kit.dispatch({ kind = "repo_row_update", repository = repo.id }), "update", "secondary"),
 			}
 			if data.can_move then
 				table.insert(
 					actions,
-					kit.button("Move to project", dispatch({ kind = "repo_row_open_picker", repository = repo.id }), "open-picker", "secondary")
+					kit.button("Move to project", kit.dispatch({ kind = "repo_row_open_picker", repository = repo.id }), "open-picker", "secondary")
 				)
 			end
-			table.insert(actions, kit.button("Remove", dispatch({ kind = "repo_row_remove", repository = repo.id }), "remove", "danger"))
+			table.insert(actions, kit.button("Remove", kit.dispatch({ kind = "repo_row_remove", repository = repo.id }), "remove", "danger"))
 			table.insert(details, kit.action_row(actions))
 		end
 		body = ui.with_footer(body, ui.style(ui.stack(details), { spacing = "small", surface = "panel" }))

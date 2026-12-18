@@ -4,10 +4,6 @@ local heiko = require("heiko")
 local ui = heiko.ui
 local kit = require("ui-kit")
 
-local function dispatch(payload: { [string]: any }): heiko.Action
-	return payload :: any
-end
-
 local function render_row(
 	row: heiko.ActiveWorkRow,
 	compact: boolean
@@ -15,7 +11,7 @@ local function render_row(
 	local open_btn = ui.style(
 		ui.button(
 			row.title,
-			dispatch({
+			kit.dispatch({
 				kind = "active_work_open",
 				run = row.run,
 				project = row.project,
@@ -32,13 +28,13 @@ local function render_row(
 	elseif row.live then
 		control = ui.button(
 			"Stop",
-			dispatch({ kind = "active_work_stop", run = row.run }),
+			kit.dispatch({ kind = "active_work_stop", run = row.run }),
 			"active-stop-" .. row.run
 		)
 	else
 		control = ui.button(
 			"Close",
-			dispatch({ kind = "active_work_close", run = row.run }),
+			kit.dispatch({ kind = "active_work_close", run = row.run }),
 			"active-close-" .. row.run
 		)
 	end

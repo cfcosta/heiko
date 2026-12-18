@@ -8,10 +8,6 @@ local workspace_extract = require("workspace-extract")
 local truncate_label = kit.truncate
 local chunk_rows = kit.chunk_rows
 
-local function dispatch(payload: { [string]: any }): heiko.Action
-	return payload :: any
-end
-
 local function render_dependency_prompt(
 	project: string,
 	snapshot_revision: number,
@@ -39,7 +35,7 @@ local function render_dependency_prompt(
 		ui.style(
 			ui.button(
 				"Fork from " .. short_title,
-				dispatch({
+				kit.dispatch({
 					kind = "workspace_move_choose_dependency_fork",
 					project = project,
 					snapshot_revision = snapshot_revision,
@@ -51,7 +47,7 @@ local function render_dependency_prompt(
 		),
 		ui.button(
 			"Move to " .. short_title,
-			dispatch({
+			kit.dispatch({
 				kind = "workspace_move_choose_dependency_move",
 				project = project,
 				snapshot_revision = snapshot_revision,
@@ -62,7 +58,7 @@ local function render_dependency_prompt(
 		ui.style(
 			ui.button(
 				"Cancel",
-				dispatch({
+				kit.dispatch({
 					kind = "workspace_move_dismiss_dependency",
 					project = project,
 					snapshot_revision = snapshot_revision,
@@ -94,7 +90,7 @@ local function render_dirty_file(
 	local select_btn = ui.style(
 		ui.button(
 			letter .. " " .. visible_path,
-			dispatch({
+			kit.dispatch({
 				kind = "workspace_move_select_dirty_file",
 				project = project,
 				snapshot_revision = snapshot_revision,
@@ -113,7 +109,7 @@ local function render_dirty_file(
 		then ui.style(
 			ui.button(
 				"Open in editor",
-				dispatch({
+				kit.dispatch({
 					kind = "workspace_move_open_dirty_in_editor",
 					project = project,
 					snapshot_revision = snapshot_revision,
@@ -202,7 +198,7 @@ local function render(
 				ui.style(
 					ui.button(
 						truncate_label(run.title, 22),
-						dispatch({
+						kit.dispatch({
 							kind = "workspace_move_pick_target_run",
 							project = move.project,
 							snapshot_revision = move.snapshot_revision,
@@ -239,7 +235,7 @@ local function render(
 			ui.style(
 				ui.button(
 					move_label,
-					dispatch({
+					kit.dispatch({
 						kind = "workspace_move_to_run",
 						project = move.project,
 						snapshot_revision = move.snapshot_revision,
@@ -261,7 +257,7 @@ local function render(
 			action_items,
 			ui.button(
 				start_label,
-				dispatch({
+				kit.dispatch({
 					kind = "workspace_move_start_new_run",
 					project = move.project,
 					snapshot_revision = move.snapshot_revision,
@@ -280,7 +276,7 @@ local function render(
 				ui.style(
 					ui.button(
 						"Discard",
-						dispatch({
+						kit.dispatch({
 							kind = "workspace_move_click_discard",
 							project = move.project,
 							snapshot_revision = move.snapshot_revision,
@@ -314,7 +310,7 @@ local function render(
 							ui.style(
 								ui.button(
 									"Discard",
-									dispatch({
+									kit.dispatch({
 										kind = "workspace_move_confirm_discard",
 										project = move.project,
 										snapshot_revision = move.snapshot_revision,
@@ -326,7 +322,7 @@ local function render(
 							ui.style(
 								ui.button(
 									"Cancel",
-									dispatch({
+									kit.dispatch({
 										kind = "workspace_move_cancel_discard",
 										project = move.project,
 										snapshot_revision = move.snapshot_revision,
@@ -356,7 +352,7 @@ local function render(
 					ui.style(
 						ui.button(
 							"Cancel",
-							dispatch({
+							kit.dispatch({
 								kind = "workspace_move_cancel_queued_route",
 								project = move.project,
 								snapshot_revision = move.snapshot_revision,

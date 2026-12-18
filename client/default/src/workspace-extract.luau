@@ -4,16 +4,12 @@ local heiko = require("heiko")
 local ui = heiko.ui
 local kit = require("ui-kit")
 
-local function dispatch(payload: { [string]: any }): heiko.Action
-	return payload :: any
-end
-
 local function render_control(extract: any, _nav: heiko.Navigation?): heiko.Piece
 	local label = if extract.phase == "pending" then "Creating run…" else "Create run from changes"
 	if extract.can_start then
 		return ui.button(
 			label,
-			dispatch({
+			kit.dispatch({
 				kind = "workspace_extract_start",
 				project = extract.project,
 				snapshot_revision = extract.snapshot_revision,
@@ -44,7 +40,7 @@ local function render_outcome(extract: any, _nav: heiko.Navigation?): heiko.Piec
 				ui.text(detail),
 				ui.button(
 					"Open run",
-					dispatch({
+					kit.dispatch({
 						kind = "workspace_extract_open_created_run",
 						project = extract.project,
 						run = created_run,

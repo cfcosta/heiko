@@ -6,10 +6,6 @@ local kit = require("ui-kit")
 local registry = require("ui-registry")
 local KEY = "models-page"
 
-local function dispatch(payload: any): heiko.Action
-	return payload :: any
-end
-
 local function model_row(model: heiko.ModelsPageRow): heiko.Piece
 	local name = model.label
 	-- The name can be shared by distinct models. Identify the choice where it is activated.
@@ -17,7 +13,7 @@ local function model_row(model: heiko.ModelsPageRow): heiko.Piece
 		name ..= " · " .. model.model
 	end
 	local choose = ui.style(
-		ui.button(name, dispatch({ kind = "models_select", row = model.id }), "select"),
+		ui.button(name, kit.dispatch({ kind = "models_select", row = model.id }), "select"),
 		{ selected = model.active }
 	)
 	local detail = model.provider
@@ -36,7 +32,7 @@ local function render(models_arg: heiko.ModelsPage, window: heiko.Window, nav: h
 	local heading = kit.page_header({
 		title = "Models and accounts",
 		actions = {
-			kit.button("Refresh models", dispatch({ kind = "models_refresh" }), "refresh", "secondary"),
+			kit.button("Refresh models", kit.dispatch({ kind = "models_refresh" }), "refresh", "secondary"),
 		},
 		error = if type(models.error) == "string" and #models.error > 0 then models.error else nil,
 		compact = window.viewport.width < 520,

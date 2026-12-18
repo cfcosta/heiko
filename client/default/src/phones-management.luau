@@ -4,17 +4,13 @@ local heiko = require("heiko")
 local ui = heiko.ui
 local kit = require("ui-kit")
 
-local function dispatch(payload: { [string]: any }): heiko.Action
-	return payload :: any
-end
-
 local function render_allow(view: any): heiko.Piece
 	local off_control = ui.style(
-		ui.button("Off", dispatch({ kind = "phones_set_allowed", allowed = false }), "phones-allow-off"),
+		ui.button("Off", kit.dispatch({ kind = "phones_set_allowed", allowed = false }), "phones-allow-off"),
 		{ variant = "segment", selected = not view.allowed, accessible_name = "Off" }
 	)
 	local on_control = ui.style(
-		ui.button("On", dispatch({ kind = "phones_set_allowed", allowed = true }), "phones-allow-on"),
+		ui.button("On", kit.dispatch({ kind = "phones_set_allowed", allowed = true }), "phones-allow-on"),
 		{ variant = "segment", selected = view.allowed, accessible_name = "On" }
 	)
 	local toggle = ui.style(ui.row({ off_control, on_control }), {
@@ -65,7 +61,7 @@ local function render_addresses(view: any, compact: boolean): heiko.Piece
 			else ui.style(
 				ui.button(
 					addr.label,
-					dispatch({ kind = "phones_listen_on", id = addr.id }),
+					kit.dispatch({ kind = "phones_listen_on", id = addr.id }),
 					"phones-listen-" .. addr.id
 				),
 				{ variant = "ghost", mark = "idle" }
@@ -111,7 +107,7 @@ local function render_paired(view: any, compact: boolean): heiko.Piece
 		local revoke_btn = ui.style(
 			ui.button(
 				"Revoke",
-				dispatch({ kind = "phones_revoke", id = device.id, paired_at = device.paired_at }),
+				kit.dispatch({ kind = "phones_revoke", id = device.id, paired_at = device.paired_at }),
 				"phones-revoke-" .. device.id
 			),
 			{ variant = "ghost" }

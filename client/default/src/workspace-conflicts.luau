@@ -6,10 +6,6 @@ local kit = require("ui-kit")
 local chunk_rows = kit.chunk_rows
 local truncate_label = kit.truncate
 
-local function dispatch(payload: { [string]: any }): heiko.Action
-	return payload :: any
-end
-
 local function conflict_key(repo: string, path: string): string
 	return repo .. ":" .. path
 end
@@ -51,7 +47,7 @@ local function render_conflict_block(
 			meta_items,
 			ui.button(
 				"Apply resolution",
-				dispatch({
+				kit.dispatch({
 					kind = "workspace_conflicts_apply_manual_resolution",
 					project = project,
 					snapshot_revision = snapshot_revision,
@@ -67,7 +63,7 @@ local function render_conflict_block(
 			meta_items,
 			ui.button(
 				"Keep file",
-				dispatch({
+				kit.dispatch({
 					kind = "workspace_conflicts_apply_manual_resolution",
 					project = project,
 					snapshot_revision = snapshot_revision,
@@ -82,7 +78,7 @@ local function render_conflict_block(
 			meta_items,
 			ui.button(
 				"Delete file",
-				dispatch({
+				kit.dispatch({
 					kind = "workspace_conflicts_apply_manual_resolution",
 					project = project,
 					snapshot_revision = snapshot_revision,
@@ -100,7 +96,7 @@ local function render_conflict_block(
 			meta_items,
 			ui.button(
 				"Open in editor",
-				dispatch({
+				kit.dispatch({
 					kind = "workspace_conflicts_open_in_editor",
 					project = project,
 					snapshot_revision = snapshot_revision,
@@ -154,7 +150,7 @@ local function render(_conflicts: any, window: heiko.Window, _nav: heiko.Navigat
 			ui.style(
 				ui.button(
 					"Resolve with agent",
-					dispatch({
+					kit.dispatch({
 						kind = "workspace_conflicts_resolve_with_agent",
 						project = conflicts.project,
 						snapshot_revision = conflicts.snapshot_revision,
@@ -187,7 +183,7 @@ local function render(_conflicts: any, window: heiko.Window, _nav: heiko.Navigat
 				quick_buttons,
 				ui.button(
 					"Exclude " .. short,
-					dispatch({
+					kit.dispatch({
 						kind = "workspace_conflicts_exclude_run",
 						project = conflicts.project,
 						snapshot_revision = conflicts.snapshot_revision,

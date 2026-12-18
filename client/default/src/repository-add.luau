@@ -2,10 +2,6 @@ local heiko = require("heiko")
 local ui = heiko.ui
 local kit = require("ui-kit")
 
-local function dispatch(payload: { [string]: any }): heiko.Action
-	return payload :: any
-end
-
 local messages = {
 	choosing = "Choosing a folder…",
 	adding = "Adding local repository…",
@@ -17,10 +13,10 @@ local messages = {
 }
 
 local function render(add: any, _nav: heiko.Navigation): heiko.Piece
-	local clone = dispatch({ kind = "repo_add_clone" })
+	local clone = kit.dispatch({ kind = "repo_add_clone" })
 	local buttons = { ui.button("Add a repository", clone, "clone") }
 	if add.can_choose_folder then
-		local folder = dispatch({ kind = "repo_add_choose_folder" })
+		local folder = kit.dispatch({ kind = "repo_add_choose_folder" })
 		table.insert(buttons, ui.button("Add local folder", folder, "folder"))
 	end
 	local destination = kit.non_empty(add.project)
@@ -44,7 +40,7 @@ local function render_progress(add: any, progress: any, window: heiko.Window, _n
 	local setup_data: any = if state and state.setup then state.setup else window.setup
 	local heading: { heiko.Piece } = { kit.heading("Add repositories") }
 	if setup_data and kit.non_empty(setup_data.cancel) then
-		table.insert(heading, ui.button("Back to repositories", dispatch({ kind = "setup_cancel" }), "setup-cancel"))
+		table.insert(heading, ui.button("Back to repositories", kit.dispatch({ kind = "setup_cancel" }), "setup-cancel"))
 	end
 	local project = kit.non_empty(add_data.project)
 	if not prog.destination_available then
@@ -74,7 +70,7 @@ local function render_progress(add: any, progress: any, window: heiko.Window, _n
 				else "Cloning " .. tostring(clone.percent) .. "%"
 			local detail: { heiko.Piece } = { ui.text(clone.name), kit.caption(status) }
 			if prog.destination_available and clone.state == "failed" then
-				local retry = dispatch({ kind = "repo_add_retry_clone", row = clone.id })
+				local retry = kit.dispatch({ kind = "repo_add_retry_clone", row = clone.id })
 				table.insert(detail, ui.button("Retry " .. clone.name, retry, "retry"))
 			end
 			return { id = clone.id, content = kit.stack(detail, "none") }

@@ -1,19 +1,16 @@
 --!strict
 
 local heiko = require("heiko")
+local kit = require("ui-kit")
 local ui = heiko.ui
 local KEY = "plugin-directory"
-
-local function dispatch(payload: { [string]: any }): heiko.Action
-	return payload :: any
-end
 
 local function compact_card(id: string, entry: heiko.DirectoryPackage): heiko.Piece
 	local open = if entry.can_open
 		then ui.style(
 			ui.button(
 				entry.name,
-				dispatch({ kind = "plugin_directory_open", package = id, revision = entry.revision }),
+				kit.dispatch({ kind = "plugin_directory_open", package = id, revision = entry.revision }),
 				"open"
 			),
 			{ variant = "ghost", selected = entry.selected }
@@ -24,7 +21,7 @@ local function compact_card(id: string, entry: heiko.DirectoryPackage): heiko.Pi
 		then ui.style(
 			ui.button(
 				status,
-				dispatch({
+				kit.dispatch({
 					kind = "plugin_directory_set_enabled",
 					package = id,
 					enabled = not entry.enabled,
@@ -55,7 +52,7 @@ local function rail_package(id: string, entry: heiko.DirectoryPackage): heiko.Pi
 		then ui.style(
 			ui.button(
 				entry.name,
-				dispatch({ kind = "plugin_directory_open", package = id, revision = entry.revision }),
+				kit.dispatch({ kind = "plugin_directory_open", package = id, revision = entry.revision }),
 				"open"
 			),
 			{ variant = "ghost", selected = entry.selected, grow = true }
@@ -68,7 +65,7 @@ local function rail_package(id: string, entry: heiko.DirectoryPackage): heiko.Pi
 	local toggle = ui.style(
 		ui.button(
 			status,
-			dispatch({
+			kit.dispatch({
 				kind = "plugin_directory_set_enabled",
 				package = id,
 				enabled = not entry.enabled,
@@ -107,19 +104,19 @@ local function row(id: string, item: heiko.DirectoryItem, desktop_rail: boolean)
 		return choice(
 			item.candidate,
 			item.preferred,
-			dispatch({ kind = "plugin_directory_choose_role", slot = item.slot, candidate = item.candidate }),
+			kit.dispatch({ kind = "plugin_directory_choose_role", slot = item.slot, candidate = item.candidate }),
 			"choose-role"
 		)
 	elseif item.kind == "title_choice" then
 		return choice(
 			item.package,
 			item.preferred,
-			dispatch({ kind = "plugin_directory_choose_title_policy", package = item.package }),
+			kit.dispatch({ kind = "plugin_directory_choose_title_policy", package = item.package }),
 			"choose-title"
 		)
 	end
 	return ui.style(
-		ui.button("Reset to default", dispatch({ kind = "plugin_directory_reset_title_policy" }), "reset-title"),
+		ui.button("Reset to default", kit.dispatch({ kind = "plugin_directory_reset_title_policy" }), "reset-title"),
 		{variant = "ghost"}
 	)
 end
@@ -156,7 +153,7 @@ end
 
 local function right_pane_summary(directory: heiko.PluginDirectory): heiko.Piece
 	local write_btn: heiko.Piece? = if directory.can_write
-		then ui.style(ui.button("Write a plugin", dispatch({ kind = "plugin_directory_write" }), "write"), {variant = "secondary", icon = "plus"})
+		then ui.style(ui.button("Write a plugin", kit.dispatch({ kind = "plugin_directory_write" }), "write"), {variant = "secondary", icon = "plus"})
 		else nil
 	local selected_id, selected = find_selected_package(directory)
 	if selected_id == nil or selected == nil then
@@ -201,7 +198,7 @@ local function right_pane_summary(directory: heiko.PluginDirectory): heiko.Piece
 		table.insert(actions, ui.style(
 			ui.button(
 				"Open settings",
-				dispatch({ kind = "plugin_directory_open", package = selected_id, revision = selected.revision }),
+				kit.dispatch({ kind = "plugin_directory_open", package = selected_id, revision = selected.revision }),
 				"detail-open"
 			),
 			{ variant = "primary" }
@@ -211,7 +208,7 @@ local function right_pane_summary(directory: heiko.PluginDirectory): heiko.Piece
 		table.insert(actions, ui.style(
 			ui.button(
 				if selected.enabled then "Disable" else "Enable",
-				dispatch({
+				kit.dispatch({
 					kind = "plugin_directory_set_enabled",
 					package = selected_id,
 					enabled = not selected.enabled,
@@ -288,7 +285,7 @@ local function render(
 
 	local heading: {heiko.Piece} = {ui.style(ui.text("Plugins"), {text = "heading"})}
 	if dir.can_write then
-		table.insert(heading, ui.style(ui.button("Write a plugin", dispatch({ kind = "plugin_directory_write" }), "write"), {variant = "secondary", icon = "plus"}))
+		table.insert(heading, ui.style(ui.button("Write a plugin", kit.dispatch({ kind = "plugin_directory_write" }), "write"), {variant = "secondary", icon = "plus"}))
 	end
 	local content = ui.with_header(
 		ui.style(ui.row(heading), {justify = "between", align = "center", spacing = "normal"}),

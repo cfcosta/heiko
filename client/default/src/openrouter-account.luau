@@ -2,48 +2,23 @@
 
 local heiko = require("heiko")
 local card = require("account-card")
+local kit = require("ui-kit")
 local ui = heiko.ui
 
-local function dispatch(payload: any): heiko.Action
-	return payload :: any
-end
-
-local function setup_heading(phase: heiko.OpenRouterSignInPhase): string
-	if phase == "waiting" then
-		return "Finish signing in in your browser"
-	elseif phase == "connected" then
-		return "OpenRouter connected"
-	elseif phase == "failed" then
-		return "OpenRouter sign-in did not finish"
-	end
-	return "Connect OpenRouter"
-end
-
 local function account_row(account: heiko.OpenRouterAccountRow): heiko.Piece
-	local items: { heiko.Piece } = {
-		ui.style(ui.text(account.label), { text = "body" }),
-	}
-	local detail = account.detail
-	if type(detail) == "string" and #detail > 0 then
-		table.insert(items, ui.style(ui.text(detail), { text = "caption" }))
-	end
-	if account.signed_in and not account.active then
-		table.insert(
-			items,
-			card.switch_button(
-				account.label,
-				dispatch({ kind = "openrouter_switch", id = account.id }),
-				"openrouter-switch-" .. account.id
-			)
-		)
-	end
-	return ui.style(ui.row(items), { spacing = "small" })
+	local can_switch = account.signed_in and not account.active
+	return card.account_row({
+		label = account.label,
+		detail = account.detail,
+		switch_action = if can_switch then kit.dispatch({ kind = "openrouter_switch", id = account.id }) else nil,
+		switch_key = "openrouter-switch-" .. account.id,
+	})
 end
 
 local function render(view: heiko.OpenRouterAccountView, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local pieces: { heiko.Piece } = {}
 
-	card.add_head(pieces, view.placement, setup_heading(view.phase), "OpenRouter", view.summary)
+	card.add_head(pieces, view.placement, card.setup_heading(view.phase, "OpenRouter"), "OpenRouter", view.summary)
 
 	card.add_error(pieces, view.error)
 
@@ -55,7 +30,7 @@ local function render(view: heiko.OpenRouterAccountView, _nav: heiko.Navigation,
 			else "Sign in with OpenRouter"
 		table.insert(
 			actions,
-			ui.button(label, dispatch({ kind = "openrouter_sign_in" }), "openrouter-sign-in")
+			ui.button(label, kit.dispatch({ kind = "openrouter_sign_in" }), "openrouter-sign-in")
 		)
 	end
 	if view.can_cancel then
@@ -63,7 +38,7 @@ local function render(view: heiko.OpenRouterAccountView, _nav: heiko.Navigation,
 			actions,
 			ui.button(
 				"Cancel",
-				dispatch({ kind = "openrouter_cancel", attempt = view.attempt }),
+				kit.dispatch({ kind = "openrouter_cancel", attempt = view.attempt }),
 				"openrouter-cancel"
 			)
 		)
@@ -77,7 +52,7 @@ local function render(view: heiko.OpenRouterAccountView, _nav: heiko.Navigation,
 	if view.placement == "models" and view.can_sign_out then
 		table.insert(
 			pieces,
-			ui.button("Sign out", dispatch({ kind = "openrouter_sign_out" }), "openrouter-sign-out")
+			ui.button("Sign out", kit.dispatch({ kind = "openrouter_sign_out" }), "openrouter-sign-out")
 		)
 	end
 

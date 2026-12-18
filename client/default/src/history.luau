@@ -4,15 +4,11 @@ local heiko = require("heiko")
 local ui = heiko.ui
 local kit = require("ui-kit")
 
-local function dispatch(payload: { [string]: any }): heiko.Action
-	return payload :: any
-end
-
 local function row_piece(run: heiko.HistoryRow, page: heiko.History, compact: boolean): heiko.Piece
 	local open = ui.style(
 		ui.button(
 			run.title,
-			dispatch({
+			kit.dispatch({
 				kind = "history_open",
 				run = run.id,
 				project = page.project,

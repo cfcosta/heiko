@@ -1,16 +1,8 @@
 --!strict
 
 local heiko = require("heiko")
+local kit = require("ui-kit")
 local ui = heiko.ui
-
-local function status_tone(tone: heiko.McpStatusTone): "neutral" | "warn" | "bad"
-	if tone == "warn" then
-		return "warn"
-	elseif tone == "danger" then
-		return "bad"
-	end
-	return "neutral"
-end
 
 local function hint_tone(tone: heiko.McpHintTone): "neutral" | "good" | "bad"
 	if tone == "good" then
@@ -52,7 +44,7 @@ local function render_status(
 			ui.style(ui.text(status.owner), { text = "caption" }),
 			ui.style(ui.text(status.state), {
 				text = "caption",
-				tone = status_tone(status.tone),
+				tone = kit.status_tone(status.tone),
 			}),
 		}),
 		{ spacing = "small", align = "center" }

@@ -2,22 +2,12 @@
 
 local heiko = require("heiko")
 local card = require("account-card")
+local kit = require("ui-kit")
 local ui = heiko.ui
 
-local function dispatch(payload: any): heiko.Action
-	return payload :: any
-end
-
-local function setup_heading(phase: heiko.GoogleSignInPhase): string
-	if phase == "waiting" then
-		return "Finish signing in in your browser"
-	elseif phase == "connected" then
-		return "Google AI Ultra connected"
-	elseif phase == "failed" then
-		return "Google sign-in did not finish"
-	end
-	return "Connect Google AI Ultra"
-end
+local SETUP_HEADINGS: { [string]: string } = {
+	failed = "Google sign-in did not finish",
+}
 
 local function account_status(account: heiko.GoogleAccountRow): string
 	if account.active and account.signed_in then
@@ -29,21 +19,13 @@ local function account_status(account: heiko.GoogleAccountRow): string
 end
 
 local function account_row(account: heiko.GoogleAccountRow): heiko.Piece
-	local items: { heiko.Piece } = {
-		ui.style(ui.text(account.label), { text = "body" }),
-		ui.style(ui.text(account_status(account)), { text = "caption" }),
-	}
-	if account.signed_in and not account.active then
-		table.insert(
-			items,
-			card.switch_button(
-				account.label,
-				dispatch({ kind = "google_switch", id = account.id }),
-				"google-switch-" .. account.id
-			)
-		)
-	end
-	return ui.style(ui.row(items), { spacing = "small" })
+	local can_switch = account.signed_in and not account.active
+	return card.account_row({
+		label = account.label,
+		detail = account_status(account),
+		switch_action = if can_switch then kit.dispatch({ kind = "google_switch", id = account.id }) else nil,
+		switch_key = "google-switch-" .. account.id,
+	})
 end
 
 local function render(view_arg: heiko.GoogleAccount, window: heiko.Window, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
@@ -51,7 +33,13 @@ local function render(view_arg: heiko.GoogleAccount, window: heiko.Window, _nav:
 	local view: heiko.GoogleAccount = if state and state.google_account then state.google_account else view_arg
 	local pieces: { heiko.Piece } = {}
 
-	card.add_head(pieces, view.placement, setup_heading(view.phase), "Google AI Ultra", view.summary)
+	card.add_head(
+		pieces,
+		view.placement,
+		card.setup_heading(view.phase, "Google AI Ultra", SETUP_HEADINGS),
+		"Google AI Ultra",
+		view.summary
+	)
 
 	card.add_error(pieces, view.error)
 
@@ -64,7 +52,7 @@ local function render(view_arg: heiko.GoogleAccount, window: heiko.Window, _nav:
 			actions,
 			ui.button(
 				label,
-				dispatch({ kind = "google_sign_in", force_consent = false }),
+				kit.dispatch({ kind = "google_sign_in", force_consent = false }),
 				"google-sign-in"
 			)
 		)
@@ -74,7 +62,7 @@ local function render(view_arg: heiko.GoogleAccount, window: heiko.Window, _nav:
 			actions,
 			ui.button(
 				"Try again",
-				dispatch({ kind = "google_sign_in", force_consent = true }),
+				kit.dispatch({ kind = "google_sign_in", force_consent = true }),
 				"google-retry-consent"
 			)
 		)
@@ -84,7 +72,7 @@ local function render(view_arg: heiko.GoogleAccount, window: heiko.Window, _nav:
 			actions,
 			ui.button(
 				"Cancel",
-				dispatch({ kind = "google_cancel", attempt = view.attempt }),
+				kit.dispatch({ kind = "google_cancel", attempt = view.attempt }),
 				"google-cancel"
 			)
 		)
@@ -98,7 +86,7 @@ local function render(view_arg: heiko.GoogleAccount, window: heiko.Window, _nav:
 	if view.placement == "models" and view.can_sign_out then
 		table.insert(
 			pieces,
-			ui.button("Sign out", dispatch({ kind = "google_sign_out" }), "google-sign-out")
+			ui.button("Sign out", kit.dispatch({ kind = "google_sign_out" }), "google-sign-out")
 		)
 	end
 

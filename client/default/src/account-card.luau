@@ -8,9 +8,61 @@ local heiko = require("heiko")
 local kit = require("ui-kit")
 local ui = heiko.ui
 
+export type AccountRowOptions = {
+	label: string,
+	detail: string?,
+	active_caption: boolean?,
+	switch_action: heiko.Action?,
+	switch_key: string?,
+}
+
 --- The button that makes the account `label` the active one.
 local function switch_button(label: string, action: heiko.Action, key: string): heiko.Piece
 	return ui.style(ui.button("Switch", action, key), { accessible_name = "Switch to " .. label })
+end
+
+--- Heading for a provider's sign-in phase in setup. Uses `overrides[phase]`
+--- when given; otherwise falls back to the standard browser sign-in copy
+--- for `provider` (or `overrides.default` when set).
+local function setup_heading(phase: string, provider: string, overrides: { [string]: string }?): string
+	if overrides ~= nil then
+		local custom = overrides[phase]
+		if custom ~= nil then
+			return custom
+		end
+	end
+	if phase == "waiting" then
+		return "Finish signing in in your browser"
+	elseif phase == "connected" then
+		return provider .. " connected"
+	elseif phase == "failed" then
+		if overrides ~= nil and overrides.default ~= nil then
+			return overrides.default
+		end
+		return provider .. " sign-in did not finish"
+	end
+	if overrides ~= nil and overrides.default ~= nil then
+		return overrides.default
+	end
+	return "Connect " .. provider
+end
+
+--- One row in an account list: label, optional caption detail, and either
+--- an "Active" caption or a Switch button.
+local function account_row(opts: AccountRowOptions): heiko.Piece
+	local items: { heiko.Piece } = {
+		kit.body(opts.label),
+	}
+	local detail = kit.non_empty(opts.detail)
+	if detail ~= nil then
+		table.insert(items, kit.caption(detail))
+	end
+	if opts.active_caption then
+		table.insert(items, kit.caption("Active"))
+	elseif opts.switch_action ~= nil and opts.switch_key ~= nil then
+		table.insert(items, switch_button(opts.label, opts.switch_action, opts.switch_key))
+	end
+	return ui.style(ui.row(items), { spacing = "small" })
 end
 
 --- Adds a card's head: in setup the heading of its phase over the
@@ -64,6 +116,8 @@ end
 
 return table.freeze({
 	switch_button = switch_button,
+	setup_heading = setup_heading,
+	account_row = account_row,
 	add_head = add_head,
 	add_error = add_error,
 	add_actions = add_actions,

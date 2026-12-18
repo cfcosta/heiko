@@ -1,18 +1,8 @@
 --!strict
 
 local heiko = require("heiko")
+local kit = require("ui-kit")
 local ui = heiko.ui
-
-local function status_tone(status: heiko.CodemodeNestedStatus): "neutral" | "good" | "warn" | "bad" | "info"
-	if status == "running" then
-		return "info"
-	elseif status == "ok" then
-		return "good"
-	elseif status == "error" then
-		return "bad"
-	end
-	return "warn"
-end
 
 local function render_nested_row(
 	call_id: string,
@@ -21,7 +11,7 @@ local function render_nested_row(
 	children: heiko.RootChildren
 ): heiko.Piece
 	local header_parts: { heiko.Piece } = {
-		ui.style(ui.badge(row.status), { tone = status_tone(row.status) }),
+		ui.style(ui.badge(row.status), { tone = kit.status_tone(row.status, "warn") }),
 	}
 
 	local title = if row.args_preview ~= "" then row.name .. " " .. row.args_preview else row.name

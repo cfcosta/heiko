@@ -7,10 +7,6 @@ local ready = require("setup-ready")
 local registry = require("ui-registry")
 local kit = require("ui-kit")
 
-local function dispatch(payload: { [string]: any }): heiko.Action
-	return payload :: any
-end
-
 local function welcome_step(num: string, title: string, desc: string): heiko.Piece
 	return ui.style(
 		ui.row({
@@ -65,7 +61,7 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 	end
 	local cancel_label = kit.non_empty(setup_view.cancel)
 	if cancel_label then
-		table.insert(progress, ui.style(ui.button(cancel_label, dispatch({kind = "setup_cancel"}), "setup-cancel"), { variant = "ghost" }))
+		table.insert(progress, ui.style(ui.button(cancel_label, kit.dispatch({kind = "setup_cancel"}), "setup-cancel"), { variant = "ghost" }))
 	end
 
 	local brand_parts: { heiko.Piece } = {
@@ -121,7 +117,7 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 				ui.style(
 					ui.row({
 						ui.style(
-							ui.button("Get started", dispatch({kind = "setup_start"}), "get-started"),
+							ui.button("Get started", kit.dispatch({kind = "setup_start"}), "get-started"),
 							{ variant = "primary" }
 						),
 					}),
@@ -164,7 +160,7 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 				else
 					providers.insert(
 						ui.style(
-							ui.button(choice.label, dispatch({kind = "setup_select", package = step.package, step = step.step}), "setup-provider-" .. step.package .. "-" .. step.step),
+							ui.button(choice.label, kit.dispatch({kind = "setup_select", package = step.package, step = step.step}), "setup-provider-" .. step.package .. "-" .. step.step),
 							{ selected = selected, variant = "tab" }
 						),
 						choice.label
@@ -211,7 +207,7 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 	if skip_label then
 		skip = ui.style(
 			ui.row({
-				ui.style(ui.button(skip_label, dispatch({kind = "setup_skip"}), "setup-skip"), { variant = "ghost" }),
+				ui.style(ui.button(skip_label, kit.dispatch({kind = "setup_skip"}), "setup-skip"), { variant = "ghost" }),
 			}),
 			{ align = "center" }
 		)

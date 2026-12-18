@@ -1,13 +1,10 @@
 --!strict
 
 local heiko = require("heiko")
+local kit = require("ui-kit")
 local sidebar = require("sidebar")
 local ui = heiko.ui
 local DRAWER = "phone-drawer"
-
-local function dispatch(payload: { [string]: any }): heiko.Action
-	return payload :: any
-end
 
 local function initials(name: string): string
 	if type(name) ~= "string" or #name == 0 then
@@ -25,7 +22,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 		then phone.project
 		else "Projects"
 	local leading = if phone.back
-		then ui.style(ui.button(phone.title, dispatch({ kind = "back" }), "phone-back"), {
+		then ui.style(ui.button(phone.title, kit.dispatch({ kind = "back" }), "phone-back"), {
 			accessible_name = "Back",
 			icon = "back",
 			variant = "ghost",
@@ -36,12 +33,12 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 			variant = "ghost",
 		})
 	local actions = ui.style(ui.row({
-		ui.style(ui.button("", dispatch({ kind = "phone_nav", action = "search" }), "phone-search"), {
+		ui.style(ui.button("", kit.dispatch({ kind = "phone_nav", action = "search" }), "phone-search"), {
 			accessible_name = "Search",
 			icon = "search",
 			variant = "ghost",
 		}),
-		ui.style(ui.button("", dispatch({ kind = "navigate", route = "new_run" }), "phone-new-run"), {
+		ui.style(ui.button("", kit.dispatch({ kind = "navigate", route = "new_run" }), "phone-new-run"), {
 			accessible_name = "New run",
 			icon = "plus",
 			variant = "ghost",
@@ -52,16 +49,16 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 	if phone.details then
 		local details_action = if inspector_drawer ~= nil
 			then nav.open_overlay(inspector_drawer)
-			else dispatch({ kind = "phone_nav", action = "details" })
+			else kit.dispatch({ kind = "phone_nav", action = "details" })
 		table.insert(secondary, ui.style(ui.button("Details", details_action, "phone-details"), {variant = "ghost"}))
 	end
 	if phone.cancellation == "available" then
-		table.insert(secondary, ui.style(ui.button("Cancel", dispatch({ kind = "phone_nav", action = "cancel_run" }), "phone-cancel-run"), {variant = "danger"}))
+		table.insert(secondary, ui.style(ui.button("Cancel", kit.dispatch({ kind = "phone_nav", action = "cancel_run" }), "phone-cancel-run"), {variant = "danger"}))
 	elseif phone.cancellation == "pending" then
 		table.insert(secondary, ui.text("Cancelling…"))
 	end
 	if phone.unsent > 0 then
-		table.insert(secondary, ui.button(tostring(phone.unsent) .. " unsent", dispatch({ kind = "phone_nav", action = "outbox" }), "phone-outbox"))
+		table.insert(secondary, ui.button(tostring(phone.unsent) .. " unsent", kit.dispatch({ kind = "phone_nav", action = "outbox" }), "phone-outbox"))
 	end
 	local header_bar = if #secondary > 0
 		then ui.style(ui.stack({primary_row, ui.row(secondary)}), {spacing = "small"})
@@ -73,7 +70,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 		local name = string.upper(string.sub(tab, 1, 1)) .. string.sub(tab, 2)
 		local action = if tab == "more"
 			then nav.open_overlay(DRAWER)
-			else dispatch({ kind = "phone_tab", tab = tab })
+			else kit.dispatch({ kind = "phone_tab", tab = tab })
 		local selected = if phone.drawer_open then tab == "more" else phone.tab == tab
 		local tab_style: heiko.Style = {
 			accessible_name = name,
@@ -88,7 +85,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 
 	local tools: {heiko.Piece} = {
 		ui.button("Close menu", nav.dismiss_overlay(DRAWER), "phone-menu-close"),
-		ui.button("More options", dispatch({ kind = "phone_tab", tab = "more" }), "phone-menu-options"),
+		ui.button("More options", kit.dispatch({ kind = "phone_tab", tab = "more" }), "phone-menu-options"),
 	}
 	if picker then
 		table.insert(tools, picker)

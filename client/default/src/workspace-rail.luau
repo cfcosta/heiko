@@ -9,10 +9,6 @@ local workspace_extract = require("workspace-extract")
 local workspace_move = require("workspace-move")
 local chunk_rows = kit.chunk_rows
 
-local function dispatch(payload: { [string]: any }): heiko.Action
-	return payload :: any
-end
-
 local function format_byte_size(bytes: number): string
 	local mib = 1024 * 1024
 	local kib = 1024
@@ -53,7 +49,7 @@ local function render_header(rail: any, compact: boolean, available: number): he
 			ui.style(
 				ui.button(
 					"Update from main",
-					dispatch({
+					kit.dispatch({
 						kind = "workspace_update_from_main",
 						project = rail.project,
 						snapshot_revision = rail.snapshot_revision,
@@ -73,7 +69,7 @@ local function render_header(rail: any, compact: boolean, available: number): he
 				ui.style(
 					ui.button(
 						editor_label,
-						dispatch({
+						kit.dispatch({
 							kind = "workspace_open_editor",
 							project = rail.project,
 							snapshot_revision = rail.snapshot_revision,
@@ -97,7 +93,7 @@ local function render_header(rail: any, compact: boolean, available: number): he
 					ui.style(
 						ui.button(
 							"Resolve with agent",
-							dispatch({
+							kit.dispatch({
 								kind = "workspace_resolve_with_agent",
 								project = rail.project,
 								snapshot_revision = rail.snapshot_revision,
@@ -115,7 +111,7 @@ local function render_header(rail: any, compact: boolean, available: number): he
 					ui.style(
 						ui.button(
 							"Open terminal",
-							dispatch({
+							kit.dispatch({
 								kind = "workspace_open_terminal",
 								project = rail.project,
 								snapshot_revision = rail.snapshot_revision,
@@ -133,7 +129,7 @@ local function render_header(rail: any, compact: boolean, available: number): he
 					ui.style(
 						ui.button(
 							"Open terminal",
-							dispatch({
+							kit.dispatch({
 								kind = "workspace_open_terminal",
 								project = rail.project,
 								snapshot_revision = rail.snapshot_revision,
@@ -176,7 +172,7 @@ local function render_header(rail: any, compact: boolean, available: number): he
 				ui.style(
 					ui.button(
 						repo,
-						dispatch({
+						kit.dispatch({
 							kind = "workspace_launch_terminal",
 							project = rail.project,
 							snapshot_revision = rail.snapshot_revision,
@@ -193,7 +189,7 @@ local function render_header(rail: any, compact: boolean, available: number): he
 			ui.style(
 				ui.button(
 					"Workspace root",
-					dispatch({
+					kit.dispatch({
 						kind = "workspace_launch_terminal",
 						project = rail.project,
 						snapshot_revision = rail.snapshot_revision,
@@ -208,7 +204,7 @@ local function render_header(rail: any, compact: boolean, available: number): he
 			ui.style(
 				ui.button(
 					"Cancel",
-					dispatch({
+					kit.dispatch({
 						kind = "workspace_close_terminal_picker",
 						project = rail.project,
 						snapshot_revision = rail.snapshot_revision,
@@ -242,7 +238,7 @@ local function render_banners(rail: any, state: any): { heiko.Piece }
 					ui.style(
 						ui.button(
 							"Retry",
-							dispatch({
+							kit.dispatch({
 								kind = "workspace_retry_refresh",
 								project = rail.project,
 								snapshot_revision = rail.snapshot_revision,
@@ -329,7 +325,7 @@ local function render_banners(rail: any, state: any): { heiko.Piece }
 						ui.style(
 							ui.button(
 								"Open run",
-								dispatch({
+								kit.dispatch({
 									kind = "workspace_open_run",
 									project = rail.project,
 									run = feedback.target_run,
@@ -385,7 +381,7 @@ local function render_banners(rail: any, state: any): { heiko.Piece }
 							ui.style(
 								ui.button(
 									"Open run",
-									dispatch({
+									kit.dispatch({
 										kind = "workspace_open_run",
 										project = rail.project,
 										run = outcome.run,
@@ -422,7 +418,7 @@ local function render_run_row(
 	local toggle = ui.style(
 		ui.button(
 			if included then "✓" else "○",
-			dispatch({
+			kit.dispatch({
 				kind = "workspace_toggle_exclude",
 				project = project,
 				snapshot_revision = snapshot_revision,
@@ -439,7 +435,7 @@ local function render_run_row(
 	local open_btn = ui.style(
 		ui.button(
 			row.title,
-			dispatch({
+			kit.dispatch({
 				kind = "workspace_open_run",
 				project = project,
 				run = row.id,
@@ -497,7 +493,7 @@ local function render_run_row(
 			ui.style(
 				ui.button(
 					"Update & resolve",
-					dispatch({
+					kit.dispatch({
 						kind = "workspace_rebase_run",
 						project = project,
 						snapshot_revision = snapshot_revision,
@@ -524,7 +520,7 @@ local function render_run_row(
 					ui.style(
 						ui.button(
 							"Cancel",
-							dispatch({
+							kit.dispatch({
 								kind = "workspace_cancel_queued_route",
 								project = project,
 								snapshot_revision = snapshot_revision,
@@ -643,7 +639,7 @@ local function render(
 			ui.style(
 				ui.button(
 					"Add repositories",
-					dispatch({
+					kit.dispatch({
 						kind = "workspace_add_repositories",
 						project = rail.project,
 					}),

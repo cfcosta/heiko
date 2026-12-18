@@ -1,11 +1,8 @@
 --!strict
 
 local heiko = require("heiko")
+local kit = require("ui-kit")
 local ui = heiko.ui
-
-local function dispatch(payload: any): heiko.Action
-	return payload :: any
-end
 
 local function status_badge(status: heiko.DecideKeyStatus): heiko.Piece
 	if status == "configured" then
@@ -35,19 +32,19 @@ local function render_card(decide: heiko.DecideSettings, _nav: heiko.Navigation,
 	if decide.placement == "models" then
 		table.insert(
 			actions,
-			ui.button("Open key page", dispatch({ kind = "decide_open_key_page" }), "decide-open-key-page")
+			ui.button("Open key page", kit.dispatch({ kind = "decide_open_key_page" }), "decide-open-key-page")
 		)
 	end
 	if decide.can_forget then
 		table.insert(
 			actions,
-			ui.button("Remove", dispatch({ kind = "decide_forget" }), "decide-forget-key")
+			ui.button("Remove", kit.dispatch({ kind = "decide_forget" }), "decide-forget-key")
 		)
 	end
 	if decide.status == "unconfigured" and decide.can_enter_key and not decide.has_key_slot then
 		table.insert(
 			actions,
-			ui.button("Add TypeSafe key", dispatch({ kind = "decide_request_entry" }), "decide-request-key")
+			ui.button("Add TypeSafe key", kit.dispatch({ kind = "decide_request_entry" }), "decide-request-key")
 		)
 	end
 	if #actions > 0 then

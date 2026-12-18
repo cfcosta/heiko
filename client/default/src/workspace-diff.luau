@@ -6,10 +6,6 @@ local kit = require("ui-kit")
 local chunk_rows = kit.chunk_rows
 local truncate_label = kit.truncate
 
-local function dispatch(payload: { [string]: any }): heiko.Action
-	return payload :: any
-end
-
 local function render_filters(diff: any, compact: boolean, available: number): { heiko.Piece }
 	local show_repos = #diff.repo_names > 1
 	local show_runs = #diff.runs > 1
@@ -27,7 +23,7 @@ local function render_filters(diff: any, compact: boolean, available: number): {
 			ui.style(
 				ui.button(
 					"All repos",
-					dispatch({
+					kit.dispatch({
 						kind = "workspace_diff_set_repo_filter",
 						project = diff.project,
 						snapshot_revision = diff.snapshot_revision,
@@ -43,7 +39,7 @@ local function render_filters(diff: any, compact: boolean, available: number): {
 				ui.style(
 					ui.button(
 						repo,
-						dispatch({
+						kit.dispatch({
 							kind = "workspace_diff_set_repo_filter",
 							project = diff.project,
 							snapshot_revision = diff.snapshot_revision,
@@ -63,7 +59,7 @@ local function render_filters(diff: any, compact: boolean, available: number): {
 			ui.style(
 				ui.button(
 					"All runs",
-					dispatch({
+					kit.dispatch({
 						kind = "workspace_diff_set_run_filter",
 						project = diff.project,
 						snapshot_revision = diff.snapshot_revision,
@@ -79,7 +75,7 @@ local function render_filters(diff: any, compact: boolean, available: number): {
 				ui.style(
 					ui.button(
 						truncate_label(run.title, 18),
-						dispatch({
+						kit.dispatch({
 							kind = "workspace_diff_set_run_filter",
 							project = diff.project,
 							snapshot_revision = diff.snapshot_revision,
@@ -117,7 +113,7 @@ local function render_empty_state(diff: any, compact: boolean): heiko.Piece
 				ui.style(
 					ui.button(
 						"Clear filters",
-						dispatch({
+						kit.dispatch({
 							kind = "workspace_diff_clear_filters",
 							project = diff.project,
 							snapshot_revision = diff.snapshot_revision,
@@ -172,7 +168,7 @@ local function render_selected_diff(
 			ui.style(
 				ui.button(
 					"Retry",
-					dispatch({
+					kit.dispatch({
 						kind = "workspace_diff_retry_file_diff",
 						project = diff.project,
 						snapshot_revision = diff.snapshot_revision,
@@ -194,7 +190,7 @@ local function render_selected_diff(
 		ui.style(
 			ui.button(
 				"Retry",
-				dispatch({
+				kit.dispatch({
 					kind = "workspace_diff_retry_file_diff",
 					project = diff.project,
 					snapshot_revision = diff.snapshot_revision,
@@ -236,7 +232,7 @@ local function render_file_row(
 	local file_btn = ui.style(
 		ui.button(
 			label,
-			dispatch({
+			kit.dispatch({
 				kind = "workspace_diff_select_file",
 				project = diff.project,
 				snapshot_revision = diff.snapshot_revision,

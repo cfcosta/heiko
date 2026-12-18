@@ -6,19 +6,11 @@ local ui = heiko.ui
 local kit = require("ui-kit")
 local chunk_rows = kit.chunk_rows
 
-local function dispatch(payload: { [string]: any }): heiko.Action
-	return payload :: any
-end
-
-local function non_empty(value: any): boolean
-	return type(value) == "string" and #value > 0
-end
-
 local function render_dep(relation: string, dep: any, project: string, compact: boolean): heiko.Piece
 	local btn = ui.style(
 		ui.button(
 			dep.title,
-			dispatch({ kind = "issue_detail_open_dep", project = project, issue = dep.id }),
+			kit.dispatch({ kind = "issue_detail_open_dep", project = project, issue = dep.id }),
 			"issue-dep-" .. dep.id
 		),
 		{ accessible_name = dep.title, variant = "ghost" }
@@ -72,15 +64,15 @@ local function render(
 
 	local meta_items: { heiko.Piece } = {
 		ui.style(
-			ui.button("← Issues", dispatch({ kind = "issue_detail_back" }), "issue-back-btn"),
+			ui.button("← Issues", kit.dispatch({ kind = "issue_detail_back" }), "issue-back-btn"),
 			{ variant = "ghost" }
 		),
 		ui.style(ui.text(detail.issue), { text = "caption" }),
 	}
-	if non_empty(detail.column) then
+	if kit.non_empty(detail.column) then
 		table.insert(meta_items, ui.badge(detail.column, false))
 	end
-	if detail.show_priority_pill and non_empty(detail.priority) then
+	if detail.show_priority_pill and kit.non_empty(detail.priority) then
 		table.insert(meta_items, ui.badge(detail.priority, false))
 	end
 
@@ -91,7 +83,7 @@ local function render(
 			ui.style(
 				ui.button(
 					"Edit",
-					dispatch({ kind = "issue_detail_open_edit", project = detail.project, issue = detail.issue }),
+					kit.dispatch({ kind = "issue_detail_open_edit", project = detail.project, issue = detail.issue }),
 					"issue-edit"
 				),
 				{ variant = "secondary" }
@@ -107,7 +99,7 @@ local function render(
 			ui.style(
 				ui.button(
 					launch_label,
-					dispatch({ kind = "issue_detail_start_run", project = detail.project, issue = detail.issue }),
+					kit.dispatch({ kind = "issue_detail_start_run", project = detail.project, issue = detail.issue }),
 					"issue-start-run"
 				),
 				{ variant = "primary" }
@@ -134,7 +126,7 @@ local function render(
 		end
 	end
 
-	if non_empty(detail.launch_error) then
+	if kit.non_empty(detail.launch_error) then
 		table.insert(header_items, ui.style(ui.text(detail.launch_error), { text = "caption", tone = "bad" }))
 	end
 
@@ -162,7 +154,7 @@ local function render(
 		table.insert(body_items, triage)
 	end
 
-	if not non_empty(detail.description) then
+	if not kit.non_empty(detail.description) then
 		table.insert(body_items, ui.style(ui.text("No description provided."), { text = "caption" }))
 	else
 		table.insert(body_items, ui.style(ui.text(detail.description), { text = "body" }))
@@ -185,7 +177,7 @@ local function render(
 		}
 		for _, run in detail.runs do
 			local open = ui.style(
-				ui.button(run.title, dispatch({ kind = "issue_detail_open_run", run = run.id }), "issue-run-" .. run.id),
+				ui.button(run.title, kit.dispatch({ kind = "issue_detail_open_run", run = run.id }), "issue-run-" .. run.id),
 				{ accessible_name = run.title, variant = "ghost" }
 			)
 			if compact then
@@ -228,7 +220,7 @@ local function render(
 		}
 		for _, pr in detail.prs do
 			local label = string.format("%s #%d", pr.repo, pr.number)
-			if non_empty(pr.state) then
+			if kit.non_empty(pr.state) then
 				table.insert(
 					pr_items,
 					ui.style(
@@ -246,7 +238,7 @@ local function render(
 	local main_content = ui.style(ui.stack(body_items), { spacing = "normal", max_width = 760 })
 	if not compact then
 		local rail_items: { heiko.Piece } = {}
-		if non_empty(detail.column) then
+		if kit.non_empty(detail.column) then
 			table.insert(
 				rail_items,
 				ui.style(
@@ -258,7 +250,7 @@ local function render(
 				)
 			)
 		end
-		if non_empty(detail.priority) then
+		if kit.non_empty(detail.priority) then
 			table.insert(
 				rail_items,
 				ui.style(

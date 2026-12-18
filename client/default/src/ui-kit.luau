@@ -109,6 +109,10 @@ local function non_empty(value: any): string?
 	return nil
 end
 
+local function dispatch(payload: any): heiko.Action
+	return payload :: any
+end
+
 -- The card of the call `call_id` among a view's cards, when the view is
 -- there and has one.
 local function find_card<C>(view: { cards: { C } }?, call_id: string): C?
@@ -240,6 +244,22 @@ end
 
 local function run_tone(word: string): Tone
 	return RUN_GROUPS[run_group(word) :: RunGroup].tone
+end
+
+local STATUS_TONES: { [string]: Tone } = {
+	working = "info",
+	running = "info",
+	ok = "good",
+	paused = "warn",
+	at_cap = "warn",
+	warn = "warn",
+	broken = "bad",
+	error = "bad",
+	danger = "bad",
+}
+
+local function status_tone(status: string, fallback: Tone?): Tone
+	return STATUS_TONES[status] or fallback or "neutral"
 end
 
 local function row(items: { heiko.Piece }, spacing: Spacing?, align: Align?): heiko.Piece
@@ -634,6 +654,7 @@ end
 
 return table.freeze({
 	non_empty = non_empty,
+	dispatch = dispatch,
 	change_kind_letter = change_kind_letter,
 	find_card = find_card,
 	truncate = truncate,
@@ -647,6 +668,7 @@ return table.freeze({
 	run_group = run_group,
 	run_label = run_label,
 	run_tone = run_tone,
+	status_tone = status_tone,
 	row = row,
 	stack = stack,
 	between = between,

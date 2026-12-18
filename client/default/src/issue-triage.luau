@@ -1,15 +1,8 @@
 --!strict
 
 local heiko = require("heiko")
+local kit = require("ui-kit")
 local ui = heiko.ui
-
-local function dispatch(payload: { [string]: any }): heiko.Action
-	return payload :: any
-end
-
-local function non_empty(value: any): boolean
-	return type(value) == "string" and #value > 0
-end
 
 local function render(
 	legacy_triage: any,
@@ -30,7 +23,7 @@ local function render(
 				ui.style(
 					ui.button(
 						level,
-						dispatch({
+						kit.dispatch({
 							kind = "issue_triage_set_priority",
 							project = triage.project,
 							issue = triage.issue,
@@ -53,7 +46,7 @@ local function render(
 			ui.style(
 				ui.button(
 					mv.label,
-					dispatch({
+					kit.dispatch({
 						kind = "issue_triage_move",
 						project = triage.project,
 						issue = triage.issue,
@@ -80,7 +73,7 @@ local function render(
 		end
 	end
 
-	if type(triage.feedback) == "table" and non_empty(triage.feedback.message) then
+	if type(triage.feedback) == "table" and kit.non_empty(triage.feedback.message) then
 		table.insert(
 			sections,
 			ui.style(ui.text(triage.feedback.message), { text = "caption", tone = triage.feedback.tone })
@@ -89,10 +82,10 @@ local function render(
 
 	for _, proposal in triage.proposals do
 		local card_items: { heiko.Piece } = {}
-		if non_empty(proposal.title) then
+		if kit.non_empty(proposal.title) then
 			table.insert(card_items, ui.style(ui.text(proposal.title), { text = "body" }))
 		end
-		if non_empty(proposal.line) then
+		if kit.non_empty(proposal.line) then
 			table.insert(card_items, ui.style(ui.text(proposal.line), { text = "caption" }))
 		end
 		table.insert(
@@ -102,7 +95,7 @@ local function render(
 					ui.style(
 						ui.button(
 							proposal.confirm_label,
-							dispatch({
+							kit.dispatch({
 								kind = "issue_triage_confirm_proposal",
 								project = proposal.project,
 								issue = proposal.issue,
@@ -117,7 +110,7 @@ local function render(
 					ui.style(
 						ui.button(
 							proposal.refuse_label,
-							dispatch({
+							kit.dispatch({
 								kind = "issue_triage_refuse_proposal",
 								project = proposal.project,
 								issue = proposal.issue,
