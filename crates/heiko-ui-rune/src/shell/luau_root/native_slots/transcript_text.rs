@@ -20,12 +20,13 @@ use rune::col;
 use crate::{
     DesktopAction,
     RuneShellState,
-    plugins::{contributions_by, plugin_tree_scoped},
+    plugins::contributions_by,
     shell::luau_root::{
         ActiveRoot,
         ContentFrame,
         canonical_digest as digest,
         display_capped as capped,
+        plugin_helpers::draw_scoped_plugin_node,
         scoped_plugin,
         ui_state::run::{logical_item_id, unique_item_id},
     },
@@ -131,8 +132,7 @@ impl SlotMounts {
             self.slots.clear();
             return BTreeMap::new();
         };
-        self.slots.sync(text.slot_names());
-        self.slots.clone_map()
+        self.slots.sync_map(text.slot_names())
     }
 
     pub(crate) fn slot_name(&self, mount: MountId) -> Option<&str> {
@@ -464,14 +464,14 @@ impl TranscriptText {
             if entry.revision != plugin_slot.revision {
                 continue;
             }
-            children.push(plugin_tree_scoped(
+            children.push(draw_scoped_plugin_node(
                 state,
+                plugin_slot.origin.clone(),
                 provider,
                 &format!("{}entry-{index}", entry.mounted.key()),
                 node,
-                plugin_slot.origin.clone(),
                 body_w,
-                entry.mounted.tree_scope(),
+                &entry.mounted,
             ));
         }
         (!children.is_empty()).then(|| {

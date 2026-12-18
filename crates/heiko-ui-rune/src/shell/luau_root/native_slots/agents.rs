@@ -27,7 +27,7 @@ use heiko_ui_state::{
     plugins::{Origin, registry},
     route::Route,
 };
-use rune::{El, TextEdit, col, edit_access, row, text, text_input};
+use rune::{El, TextEdit, col, edit_access, row, text};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -40,8 +40,11 @@ use crate::{
         luau_root::{
             plugin_helpers::{
                 PluginInputBoxSpec,
+                ScopedSlotSpec,
                 catalog_plugin_data_raw,
+                draw_card_text_input,
                 draw_plugin_input_box,
+                draw_scoped_plugin_node,
                 local_ui_get,
                 local_ui_get_or_default,
                 local_ui_set_raw,
@@ -82,50 +85,40 @@ fn mcp_scope_from_state(mcp_editor: &Value) -> Option<McpScope> {
     }
 }
 
-pub(crate) fn draw_mcp_name_input(
+pub(crate) fn draw_mcp_input(
     state: &RuneShellState,
     mcp_editor: &Value,
     theme: &Theme,
+    is_entry: bool,
 ) -> Option<El> {
     let scope = mcp_scope_from_state(mcp_editor)?;
     let scope_for_change = scope.clone();
-    Some(draw_plugin_input_box(
-        state,
-        theme,
-        PluginInputBoxSpec {
-            field_key: mcp_name_input_key(&scope),
-            dom_key: format!("mcp-editor-name-input-{}", scope.key_suffix()),
-            label: "Server name",
-            placeholder: "Server name",
-            secure: false,
-            single_line: true,
-            min_height: None,
-        },
-        Some(move |s: &mut RuneShellState| {
-            ui_dispatch::agents::bump_mcp_draft_version(s, &scope_for_change);
-        }),
-    ))
-}
-
-pub(crate) fn draw_mcp_entry_input(
-    state: &RuneShellState,
-    mcp_editor: &Value,
-    theme: &Theme,
-) -> Option<El> {
-    let scope = mcp_scope_from_state(mcp_editor)?;
-    let scope_for_change = scope.clone();
-    Some(draw_plugin_input_box(
-        state,
-        theme,
+    let suffix = scope.key_suffix();
+    let spec = if is_entry {
         PluginInputBoxSpec {
             field_key: mcp_entry_input_key(&scope),
-            dom_key: format!("mcp-editor-entry-input-{}", scope.key_suffix()),
+            dom_key: format!("mcp-editor-entry-input-{suffix}"),
             label: "Server configuration",
             placeholder: "{\"url\": \"https://...\"}",
             secure: true,
             single_line: false,
             min_height: Some(96.0),
-        },
+        }
+    } else {
+        PluginInputBoxSpec {
+            field_key: mcp_name_input_key(&scope),
+            dom_key: format!("mcp-editor-name-input-{suffix}"),
+            label: "Server name",
+            placeholder: "Server name",
+            secure: false,
+            single_line: true,
+            min_height: None,
+        }
+    };
+    Some(draw_plugin_input_box(
+        state,
+        theme,
+        spec,
         Some(move |s: &mut RuneShellState| {
             ui_dispatch::agents::bump_mcp_draft_version(s, &scope_for_change);
         }),
@@ -226,42 +219,31 @@ impl PluginDetailsSettingsSlot {
         })
     }
 
-    pub(crate) fn mount(
-        &self,
-        state: &RuneShellState,
-        installation: u64,
-    ) -> Option<Mounted> {
-        Mounted::new(
-            state,
-            self.scope.clone(),
-            self.provider,
-            installation,
-            PLUGIN_DETAILS_FETCH_PREFIX,
-        )
-    }
-
-    pub(crate) fn matches(&self, mounted: &Mounted) -> bool {
-        mounted.matches(&self.scope, self.provider)
+    pub(crate) fn mount_spec(&self) -> ScopedSlotSpec<'_> {
+        ScopedSlotSpec {
+            scope: &self.scope,
+            provider: self.provider,
+            fetch_prefix: PLUGIN_DETAILS_FETCH_PREFIX,
+        }
     }
 
     pub(crate) fn draw(
         &self,
         state: &RuneShellState,
         frame: &ContentFrame<'_>,
-        mounted: Option<&Mounted>,
+        mounted: &Mounted,
     ) -> Option<El> {
-        let mounted = mounted?;
-        let body = plugins::plugin_tree_scoped(
+        let body = draw_scoped_plugin_node(
             state,
-            self.provider,
-            mounted.key(),
-            &self.tree,
             Origin {
                 run: None,
                 params: self.params.clone(),
             },
+            self.provider,
+            mounted.key(),
+            &self.tree,
             plugin_page_width(state, frame.layout, true),
-            mounted.tree_scope(),
+            mounted,
         );
         Some(
             col()
@@ -350,12 +332,19 @@ impl DirenvReviewSlot {
     }
 
     pub(crate) fn draw(&self, theme: &Theme) -> Option<El> {
-        let load_project = self.project_id.clone();
-        let load_repo = self.repo.clone();
-        let load_digest = self.content_digest.clone();
-        let decline_project = self.project_id.clone();
-        let decline_repo = self.repo.clone();
-        let decline_digest = self.content_digest.clone();
+        let decision_btn =
+            |label: &str, kind: BtnKind, key: &str, allow: bool| {
+                let project = self.project_id.clone();
+                let repo = self.repo.clone();
+                let digest = self.content_digest.clone();
+                pieces::btn(label, kind, BtnSize::Medium, theme)
+                    .key(key)
+                    .on_press(move |state: &mut RuneShellState| {
+                        ui_dispatch::agents::submit_direnv_reviewed_decision(
+                            state, &project, &repo, &digest, allow,
+                        );
+                    })
+            };
 
         let code = col()
             .key("direnv-review-envrc")
@@ -378,42 +367,18 @@ impl DirenvReviewSlot {
 
         let buttons = row()
             .gap(sp(2.0))
-            .child(
-                pieces::btn(
-                    "Load it",
-                    BtnKind::Primary,
-                    BtnSize::Medium,
-                    theme,
-                )
-                .key("direnv-review-load")
-                .on_press(move |state: &mut RuneShellState| {
-                    ui_dispatch::agents::submit_direnv_reviewed_decision(
-                        state,
-                        &load_project,
-                        &load_repo,
-                        &load_digest,
-                        true,
-                    );
-                }),
-            )
-            .child(
-                pieces::btn(
-                    "Run without it",
-                    BtnKind::Secondary,
-                    BtnSize::Medium,
-                    theme,
-                )
-                .key("direnv-review-decline")
-                .on_press(move |state: &mut RuneShellState| {
-                    ui_dispatch::agents::submit_direnv_reviewed_decision(
-                        state,
-                        &decline_project,
-                        &decline_repo,
-                        &decline_digest,
-                        false,
-                    );
-                }),
-            );
+            .child(decision_btn(
+                "Load it",
+                BtnKind::Primary,
+                "direnv-review-load",
+                true,
+            ))
+            .child(decision_btn(
+                "Run without it",
+                BtnKind::Secondary,
+                "direnv-review-decline",
+                false,
+            ));
 
         Some(
             col()
@@ -497,15 +462,15 @@ impl NoticeAnswerMounts {
             };
             let slot =
                 format!("native/agent-notice-answer/{agent}/{notice_id}");
-            let mount_id = self.table.get_or_insert(
-                &slot,
+            self.table.mount_into(
+                &mut mounts,
+                slot,
                 "agent notice answer mount",
                 || MountedNoticeAnswer {
                     agent: agent.to_owned(),
                     notice_id: notice_id.to_owned(),
                 },
             );
-            mounts.insert(slot, mount_id);
         }
         mounts
     }
@@ -565,57 +530,49 @@ fn draw_notice_answer_field(
     let key_change = input_key.clone();
     let dkey_change = dkey;
 
-    text_input(&edit, text_style(Type::BODY))
-        .key(input_key)
-        .label(format!("{agent} answer for {notice_id}"))
-        .color(theme.text)
-        .placeholder("Your answer", theme.dim)
-        .single_line()
-        .w_full()
-        .min_w(0.0)
-        .padding(sp(2.0))
-        .radius(radius::CARD)
-        .border(size::LINE, theme.border)
-        .on_edit(edit_access(move |s: &mut RuneShellState| {
-            let live_ok = s.with_workspace(|ws| {
-                read_overview(ws).is_some_and(|overview| {
-                    overview.agents.iter().any(|agent| {
-                        agent.name == agent_edit
-                            && agent.notices.iter().any(|notice| {
-                                notice.id == notice_edit
-                                    && matches!(
-                                        notice.choices.as_deref(),
-                                        Some([])
-                                    )
-                            })
-                    })
+    draw_card_text_input(
+        &edit,
+        input_key,
+        format!("{agent} answer for {notice_id}"),
+        "Your answer",
+        true,
+        theme,
+    )
+    .on_edit(edit_access(move |s: &mut RuneShellState| {
+        let live_ok = s.with_workspace(|ws| {
+            read_overview(ws).is_some_and(|overview| {
+                overview.agents.iter().any(|agent| {
+                    agent.name == agent_edit
+                        && agent.notices.iter().any(|notice| {
+                            notice.id == notice_edit
+                                && matches!(notice.choices.as_deref(), Some([]))
+                        })
                 })
-            });
-            let pending = local_ui_get_or_default::<NoticeLocalState>(
+            })
+        });
+        let pending = local_ui_get_or_default::<NoticeLocalState>(
+            s,
+            NOTICE_UI_NAMESPACE,
+            &format!("{NOTICE_STATE_PREFIX}{agent_edit}\u{1f}{notice_edit}"),
+        )
+        .pending_request
+        .is_some();
+        if !live_ok || pending {
+            return s.client_editors.ignore();
+        }
+        s.plugin_inputs
+            .entry(key_edit.clone())
+            .or_insert_with(|| TextEdit::new(initial_draft.clone()))
+    }))
+    .on_input_change(move |s: &mut RuneShellState, _tx| {
+        if let Some(current) = s.plugin_inputs.get(&key_change) {
+            let text = current.text.clone();
+            local_ui_set_raw(
                 s,
-                NOTICE_UI_NAMESPACE,
-                &format!(
-                    "{NOTICE_STATE_PREFIX}{agent_edit}\u{1f}{notice_edit}"
-                ),
-            )
-            .pending_request
-            .is_some();
-            if !live_ok || pending {
-                return s.client_editors.ignore();
-            }
-            s.plugin_inputs
-                .entry(key_edit.clone())
-                .or_insert_with(|| TextEdit::new(initial_draft.clone()))
-        }))
-        .on_input_change(move |s: &mut RuneShellState, _tx| {
-            if let Some(current) = s.plugin_inputs.get(&key_change) {
-                let text = current.text.clone();
-                local_ui_set_raw(
-                    s,
-                    AGENTS_PLUGIN,
-                    dkey_change.clone(),
-                    Value::String(text),
-                );
-            }
-        })
+                AGENTS_PLUGIN,
+                dkey_change.clone(),
+                Value::String(text),
+            );
+        }
+    })
 }

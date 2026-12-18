@@ -6,15 +6,8 @@ use crate::{RuneShellState, plugins::contributions_by};
 
 pub(crate) const TRIAGE_SLOT: &str = "native/issue-detail-triage";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct View {
-    pub(crate) has_triage: bool,
-    pub(crate) has_moves: bool,
-}
-
 #[derive(PartialEq)]
 pub(crate) struct IssueDetail {
-    pub(crate) view: View,
     project: String,
     keeper: Option<(&'static str, Option<String>)>,
     found_issue: Option<IssueHead>,
@@ -56,20 +49,18 @@ impl IssueDetail {
             }
         }
 
-        let has_triage =
-            found_issue.is_some() && !project.is_empty() && keeper.is_some();
-        let has_moves = !matching_moves.is_empty() && !project.is_empty();
-
         Some(Self {
-            view: View {
-                has_triage,
-                has_moves,
-            },
             project,
             keeper,
             found_issue,
             matching_moves,
         })
+    }
+
+    pub(crate) fn has_triage_slot(&self) -> bool {
+        !self.project.is_empty()
+            && ((self.found_issue.is_some() && self.keeper.is_some())
+                || !self.matching_moves.is_empty())
     }
 
     pub(crate) fn draw_triage(

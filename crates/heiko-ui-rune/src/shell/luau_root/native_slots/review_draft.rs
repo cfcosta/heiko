@@ -4,11 +4,17 @@ use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::binding::MountId;
-use heiko_ui_kit_rune::theme::{Theme, Type, radius, size, sp, text_style};
-use rune::{El, TextEdit, edit_access, text_input};
+use heiko_ui_kit_rune::theme::Theme;
+use rune::{El, TextEdit, edit_access};
 use serde_json::Value;
 
-use crate::{RuneShellState, shell::luau_root::slot_mounts::SlotTable};
+use crate::{
+    RuneShellState,
+    shell::luau_root::{
+        plugin_helpers::draw_card_text_input,
+        slot_mounts::SlotTable,
+    },
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DraftFieldKind {
@@ -54,29 +60,22 @@ impl DraftMounts {
             let Some(repo_id) = repo.get("repo").and_then(Value::as_str) else {
                 continue;
             };
-            if let Some(slot) = repo.get("title_slot").and_then(Value::as_str) {
-                let id = self.table.get_or_insert(
-                    slot,
-                    "review draft field mount",
-                    || MountedField {
-                        run: run_id.clone(),
-                        repo: repo_id.to_owned(),
-                        field: DraftFieldKind::Title,
-                    },
-                );
-                out.insert(slot.to_owned(), id);
-            }
-            if let Some(slot) = repo.get("body_slot").and_then(Value::as_str) {
-                let id = self.table.get_or_insert(
-                    slot,
-                    "review draft field mount",
-                    || MountedField {
-                        run: run_id.clone(),
-                        repo: repo_id.to_owned(),
-                        field: DraftFieldKind::Body,
-                    },
-                );
-                out.insert(slot.to_owned(), id);
+            for (key, field) in [
+                ("title_slot", DraftFieldKind::Title),
+                ("body_slot", DraftFieldKind::Body),
+            ] {
+                if let Some(slot) = repo.get(key).and_then(Value::as_str) {
+                    self.table.mount_into(
+                        &mut out,
+                        slot,
+                        "review draft field mount",
+                        || MountedField {
+                            run: run_id.clone(),
+                            repo: repo_id.to_owned(),
+                            field,
+                        },
+                    );
+                }
             }
         }
         out
@@ -138,33 +137,23 @@ fn draw_draft_field(
     let which = if single { "title" } else { "body" };
     let (run_edit, repo_edit) = (run.clone(), repo_id.to_owned());
     let (run_sync, repo_sync) = (run.clone(), repo_id.to_owned());
-    let mut input = text_input(&edit, text_style(Type::BODY))
-        .key(format!("pr-{which}-{repo_id}"))
-        .label(format!(
-            "{} {}",
-            repo_id,
-            if single { "title" } else { "description" }
-        ))
-        .color(t.text)
-        .placeholder(if single { "Title" } else { "Description" }, t.dim)
-        .w_full()
-        .min_w(0.0)
-        .padding(sp(2.0))
-        .radius(radius::CARD)
-        .border(size::LINE, t.border)
-        .on_edit(edit_access(move |s: &mut RuneShellState| {
-            let input = s.pr_input(&run_edit, &repo_edit);
-            if single {
-                &mut input.title
-            } else {
-                &mut input.body
-            }
-        }))
-        .on_input_change(move |s: &mut RuneShellState, _tx| {
-            s.sync_pr_input(&run_sync, &repo_sync);
-        });
-    if single {
-        input = input.single_line();
-    }
-    input
+    draw_card_text_input(
+        &edit,
+        format!("pr-{which}-{repo_id}"),
+        format!("{repo_id} {}", if single { "title" } else { "description" }),
+        if single { "Title" } else { "Description" },
+        single,
+        t,
+    )
+    .on_edit(edit_access(move |s: &mut RuneShellState| {
+        let input = s.pr_input(&run_edit, &repo_edit);
+        if single {
+            &mut input.title
+        } else {
+            &mut input.body
+        }
+    }))
+    .on_input_change(move |s: &mut RuneShellState, _tx| {
+        s.sync_pr_input(&run_sync, &repo_sync);
+    })
 }

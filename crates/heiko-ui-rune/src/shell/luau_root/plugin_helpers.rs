@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 
-use heiko_agent::tool::RunId;
 use heiko_ui_kit_rune::theme::{Theme, Type, radius, size, sp, text_style};
 use heiko_ui_plugin::{
     tree::Node,
@@ -14,7 +13,7 @@ use heiko_ui_state::{
     plugins::Origin,
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
-use rune::{El, TextEdit, edit_access, row, text_input};
+use rune::{El, TextEdit, col, edit_access, row, text_input};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -108,6 +107,46 @@ pub(super) fn plugin_input_set(
         TextEdit::new(value)
     };
     state.plugin_inputs.insert(key.into(), edit);
+}
+
+/// Wraps a `text_input` inside a compact bordered column (`theme.card` +
+/// `theme.border`, `radius::CONTROL`, `px(sp(3.0))`, `py(sp(1.5))`).
+pub(super) fn draw_bordered_input_col(theme: &Theme, child: El) -> El {
+    col()
+        .w_full()
+        .min_w(0.0)
+        .px(sp(3.0))
+        .py(sp(1.5))
+        .fill(theme.card)
+        .border(size::LINE, theme.border)
+        .radius(radius::CONTROL)
+        .child(child)
+}
+
+/// Builds a card-bordered `text_input` (`Type::BODY`, `padding(sp(2.0))`,
+/// `radius::CARD`, `theme.border`) shared by native draft/answer editors.
+pub(super) fn draw_card_text_input(
+    edit: &TextEdit,
+    dom_key: String,
+    label: String,
+    placeholder: &str,
+    single_line: bool,
+    theme: &Theme,
+) -> El {
+    let mut input = text_input(edit, text_style(Type::BODY))
+        .key(dom_key)
+        .label(label)
+        .color(theme.text)
+        .placeholder(placeholder, theme.dim)
+        .w_full()
+        .min_w(0.0)
+        .padding(sp(2.0))
+        .radius(radius::CARD)
+        .border(size::LINE, theme.border);
+    if single_line {
+        input = input.single_line();
+    }
+    input
 }
 
 /// Wraps a `text_input` inside the standard flat bordered control box.
@@ -331,21 +370,78 @@ pub(super) fn is_desktop_local(
 }
 
 // ---------------------------------------------------------------------------
-// `scoped_plugin` draw helper
+// `scoped_plugin` mount & draw helpers
 // ---------------------------------------------------------------------------
+
+pub(super) struct ScopedSlotSpec<'a> {
+    pub(super) scope: &'a scoped_plugin::Scope,
+    pub(super) provider: &'static str,
+    pub(super) fetch_prefix: &'static str,
+}
+
+pub(super) fn reconcile_scoped_mount(
+    mounted: &mut Option<scoped_plugin::Mounted>,
+    slot_active: bool,
+    spec: Option<ScopedSlotSpec<'_>>,
+    state: &RuneShellState,
+    installation: u64,
+) {
+    match spec.filter(|_| slot_active) {
+        Some(spec)
+            if mounted
+                .as_ref()
+                .is_none_or(|m| !m.matches(spec.scope, spec.provider)) =>
+        {
+            *mounted = scoped_plugin::Mounted::new(
+                state,
+                spec.scope.clone(),
+                spec.provider,
+                installation,
+                spec.fetch_prefix,
+            );
+        }
+        None => *mounted = None,
+        Some(_) => {}
+    }
+}
+
+pub(super) fn reconcile_keyed_scoped_mount(
+    mounted: &mut Option<(String, scoped_plugin::Mounted)>,
+    slot_active: bool,
+    spec: Option<(&str, ScopedSlotSpec<'_>)>,
+    state: &RuneShellState,
+    installation: u64,
+) {
+    match spec.filter(|_| slot_active) {
+        Some((id, spec))
+            if mounted.as_ref().is_none_or(|(mid, m)| {
+                mid != id || !m.matches(spec.scope, spec.provider)
+            }) =>
+        {
+            *mounted = scoped_plugin::Mounted::new(
+                state,
+                spec.scope.clone(),
+                spec.provider,
+                installation,
+                spec.fetch_prefix,
+            )
+            .map(|m| (id.to_owned(), m));
+        }
+        None => *mounted = None,
+        Some(_) => {}
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw_scoped_plugin_node(
     state: &RuneShellState,
-    run: Option<RunId>,
-    params: BTreeMap<String, String>,
+    origin: Origin,
     owner: &'static str,
     id: &str,
     node: &Node,
     width: f32,
     mounted: &scoped_plugin::Mounted,
 ) -> El {
-    let origin = Origin { run, params };
     plugin_tree_scoped(
         state,
         owner,

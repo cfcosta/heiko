@@ -10,7 +10,10 @@ use crate::{
     setup_controls::scoped_provider_body,
     shell::{
         ContentFrame,
-        luau_root::scoped_plugin::{Mounted, Scope},
+        luau_root::{
+            plugin_helpers::ScopedSlotSpec,
+            scoped_plugin::{Mounted, Scope},
+        },
     },
 };
 
@@ -46,25 +49,15 @@ impl SetupProviderSlot {
         })
     }
 
-    pub(crate) fn mount(
-        &self,
-        state: &RuneShellState,
-        installation: u64,
-    ) -> Option<Mounted> {
+    pub(crate) fn mount_spec(&self) -> Option<ScopedSlotSpec<'_>> {
         let SetupStep::Plugin { plugin, .. } = self.current else {
             return None;
         };
-        Mounted::new(
-            state,
-            self.scope.clone(),
-            plugin,
-            installation,
-            FETCH_PREFIX,
-        )
-    }
-
-    pub(crate) fn matches(&self, mounted: &Mounted) -> bool {
-        matches!(self.current, SetupStep::Plugin { plugin, .. } if mounted.matches(&self.scope, plugin))
+        Some(ScopedSlotSpec {
+            scope: &self.scope,
+            provider: plugin,
+            fetch_prefix: FETCH_PREFIX,
+        })
     }
 
     pub(crate) fn draw(

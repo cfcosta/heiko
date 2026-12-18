@@ -9,10 +9,12 @@ use rune::{El, col};
 use crate::{
     RuneShellState,
     plugin_page::{local_plugin_page, plugin_page_width},
-    plugins,
     shell::{
         ContentFrame,
-        luau_root::scoped_plugin::{Mounted, Scope},
+        luau_root::{
+            plugin_helpers::{ScopedSlotSpec, draw_scoped_plugin_node},
+            scoped_plugin::{Mounted, Scope},
+        },
     },
 };
 
@@ -59,49 +61,34 @@ impl Page {
         })
     }
 
-    pub(crate) fn native_child(&self) -> bool {
-        true
-    }
-
-    pub(crate) fn mount(
-        &self,
-        state: &RuneShellState,
-        installation: u64,
-    ) -> Option<Mounted> {
-        Mounted::new(
-            state,
-            self.scope.clone(),
-            self.provider,
-            installation,
-            FETCH_PREFIX,
-        )
-    }
-
-    pub(crate) fn matches(&self, mounted: &Mounted) -> bool {
-        mounted.matches(&self.scope, self.provider)
+    pub(crate) fn mount_spec(&self) -> ScopedSlotSpec<'_> {
+        ScopedSlotSpec {
+            scope: &self.scope,
+            provider: self.provider,
+            fetch_prefix: FETCH_PREFIX,
+        }
     }
 
     pub(crate) fn draw(
         &self,
         state: &RuneShellState,
         frame: &ContentFrame<'_>,
-        mounted: Option<&Mounted>,
+        mounted: &Mounted,
     ) -> Option<El> {
         let Route::Plugin { params, .. } = &self.scope.route else {
             return None;
         };
-        let mounted = mounted?;
-        let body = plugins::plugin_tree_scoped(
+        let body = draw_scoped_plugin_node(
             state,
-            self.provider,
-            mounted.key(),
-            &self.tree,
             Origin {
                 run: None,
                 params: params.clone(),
             },
+            self.provider,
+            mounted.key(),
+            &self.tree,
             plugin_page_width(state, frame.layout, self.content_framed),
-            mounted.tree_scope(),
+            mounted,
         );
         Some(
             col()

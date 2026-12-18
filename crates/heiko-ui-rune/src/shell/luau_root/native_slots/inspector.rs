@@ -7,14 +7,14 @@ use heiko_ui_plugin::{
     points::{self, AtRun},
     tree::Node,
 };
-use heiko_ui_state::route::Route;
+use heiko_ui_state::{plugins::Origin, route::Route};
 use rune::{El, ScrollSpec, col};
 
 use crate::{
     RuneShellState,
     shell::luau_root::{
         ContentFrame,
-        plugin_helpers::draw_scoped_plugin_node,
+        plugin_helpers::{ScopedSlotSpec, draw_scoped_plugin_node},
         scoped_plugin,
     },
 };
@@ -25,19 +25,6 @@ pub(crate) const FETCH_PREFIX: &str = "heiko-inspector-panel/";
 
 const MAX_PANELS: usize = 16;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Placement {
-    Pane,
-    Drawer,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct View {
-    pub(crate) placement: Placement,
-    pub(crate) open: bool,
-    pub(crate) has_panel_body: bool,
-}
-
 #[derive(PartialEq)]
 struct SelectedPanel {
     id: String,
@@ -47,7 +34,8 @@ struct SelectedPanel {
 
 #[derive(PartialEq)]
 pub(crate) struct Inspector {
-    pub(crate) view: View,
+    is_pane: bool,
+    open: bool,
     run_id: RunId,
     scope: scoped_plugin::Scope,
     selected_panel: Option<SelectedPanel>,
@@ -74,11 +62,6 @@ impl Inspector {
                 live_run,
             ))
         })?;
-        let placement = if allows_inspector {
-            Placement::Pane
-        } else {
-            Placement::Drawer
-        };
         let open = if allows_inspector {
             state.inspector_open
         } else {
@@ -128,25 +111,35 @@ impl Inspector {
             }
         }
 
-        let view = View {
-            placement,
-            open,
-            has_panel_body: selected_panel.is_some(),
-        };
         Some(Self {
-            view,
+            is_pane: allows_inspector,
+            open,
             run_id: live_run.id,
             scope,
             selected_panel,
         })
     }
 
-    pub(crate) fn panel_mount_spec(
+    pub(crate) fn has_panel_body(&self) -> bool {
+        self.selected_panel.is_some()
+    }
+
+    pub(crate) fn active_panel_spec(
         &self,
-    ) -> Option<(&str, &'static str, &scoped_plugin::Scope)> {
-        self.selected_panel
-            .as_ref()
-            .map(|panel| (panel.id.as_str(), panel.owner, &self.scope))
+        drawer_open: bool,
+    ) -> Option<(&str, ScopedSlotSpec<'_>)> {
+        if !(self.open && (self.is_pane || drawer_open)) {
+            return None;
+        }
+        let panel = self.selected_panel.as_ref()?;
+        Some((
+            panel.id.as_str(),
+            ScopedSlotSpec {
+                scope: &self.scope,
+                provider: panel.owner,
+                fetch_prefix: FETCH_PREFIX,
+            },
+        ))
     }
 
     pub(crate) fn draw_panel(
@@ -163,8 +156,10 @@ impl Inspector {
         };
         let body = draw_scoped_plugin_node(
             state,
-            Some(self.run_id.clone()),
-            Default::default(),
+            Origin {
+                run: Some(self.run_id.clone()),
+                params: Default::default(),
+            },
             panel.owner,
             &format!("{}{}", mounted.key(), panel.id),
             &panel.body,

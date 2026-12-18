@@ -1,7 +1,6 @@
 // Native plugin-row slot backing the Inbox list.
 use std::collections::BTreeSet;
 
-use heiko_ui_client::plan::VirtualViewport;
 use heiko_ui_plugin::points::InboxItem as PluginItem;
 use heiko_ui_state::route::Route;
 
@@ -9,25 +8,19 @@ use crate::RuneShellState;
 
 pub(crate) const PLUGIN_ROWS: &str = "native/inbox-plugin-rows";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct View {
-    pub(crate) has_plugin_rows: bool,
-    has_run_rows: bool,
-}
-
 #[derive(PartialEq)]
 pub(crate) struct Page {
-    pub(crate) view: View,
+    pub(crate) has_plugin_rows: bool,
+    has_run_rows: bool,
     project: String,
     compact: bool,
     plugin_rows: Vec<(&'static str, PluginItem)>,
 }
 
 impl Page {
-    pub(crate) fn capture<'a>(
+    pub(crate) fn capture(
         state: &RuneShellState,
         compact: bool,
-        _viewport: impl FnOnce(&str) -> Option<&'a VirtualViewport>,
     ) -> Option<Self> {
         let (done, project) = state.with_workspace(|workspace| {
             let Route::Inbox { done, .. } = workspace.route() else {
@@ -61,10 +54,8 @@ impl Page {
                 ws.synced.runs.iter().any(|run| ws.run_in_inbox(run))
             });
         Some(Self {
-            view: View {
-                has_plugin_rows: !plugin_rows.is_empty(),
-                has_run_rows,
-            },
+            has_plugin_rows: !plugin_rows.is_empty(),
+            has_run_rows,
             project,
             compact,
             plugin_rows,
@@ -90,7 +81,7 @@ impl Page {
                     theme,
                 )
             }));
-        if self.view.has_run_rows {
+        if self.has_run_rows {
             group = group.max_h(if self.compact { 192.0 } else { 260.0 });
         } else {
             group = group.grow(1.0);

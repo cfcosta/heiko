@@ -6,14 +6,8 @@ use crate::{RuneShellState, plugins::contributions_by};
 
 pub(crate) const MOVES_SLOT: &str = "native/issues-proposed-moves";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct View {
-    pub(crate) has_moves: bool,
-}
-
 #[derive(PartialEq)]
 pub(crate) struct IssuesBoard {
-    pub(crate) view: View,
     project: String,
     moves: Option<(&'static str, Vec<ProposedMove>)>,
 }
@@ -43,13 +37,11 @@ impl IssuesBoard {
             (!book.moves.is_empty()).then_some((book_plugin, book.moves))
         });
 
-        Some(Self {
-            view: View {
-                has_moves: moves.is_some(),
-            },
-            project,
-            moves,
-        })
+        Some(Self { project, moves })
+    }
+
+    pub(crate) fn has_moves(&self) -> bool {
+        self.moves.is_some()
     }
 
     pub(crate) fn draw_moves(

@@ -28,6 +28,7 @@ use heiko_ui_plugin::{
     tree::{Node, Tone as TreeTone},
 };
 use heiko_ui_state::{
+    plugins::Origin,
     route::Route,
     view::{Item, RunView, ToolCard, ToolState},
 };
@@ -50,34 +51,6 @@ pub(crate) const FETCH_PREFIX: &str = "heiko-transcript-tools/";
 const MAX_SUMMARY_BYTES: usize = 2048;
 const MAX_ROWS: usize = 128;
 const MAX_PLUGIN_SLOTS_PER_POINT: usize = 8;
-
-fn mark_slot(call_id: &str) -> String {
-    format!("native/tool-mark/{call_id}")
-}
-
-fn receipt_slot(call_id: &str) -> String {
-    format!("native/tool-receipt/{call_id}")
-}
-
-fn body_slot(call_id: &str) -> String {
-    format!("native/tool-body/{call_id}")
-}
-
-fn action_slot(call_id: &str) -> String {
-    format!("native/tool-action/{call_id}")
-}
-
-fn badge_slot(call_id: &str, index: usize) -> String {
-    format!("native/tool-badge/{call_id}/{index}")
-}
-
-fn card_body_slot(call_id: &str, index: usize) -> String {
-    format!("native/tool-card-body/{call_id}/{index}")
-}
-
-fn stat_slot(call_id: &str, index: usize) -> String {
-    format!("native/tool-stat/{call_id}/{index}")
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct FallbackSummary {
@@ -109,20 +82,8 @@ enum ToolSlot {
         body: Option<Body>,
         fallback: Option<FallbackSummary>,
     },
-    StepAction {
-        call_id: String,
-        owner: &'static str,
-        node: Node,
-    },
-    CardBadge {
-        call_id: String,
-        index: usize,
-        owner: &'static str,
-        node: Node,
-    },
-    CardBody {
-        call_id: String,
-        index: usize,
+    PluginNode {
+        dom_suffix: String,
         owner: &'static str,
         node: Node,
     },
@@ -138,9 +99,7 @@ impl ToolSlot {
     fn plugin_owner(&self) -> Option<&'static str> {
         match self {
             Self::StepBody { owner, .. } => *owner,
-            Self::StepAction { owner, .. }
-            | Self::CardBadge { owner, .. }
-            | Self::CardBody { owner, .. } => Some(*owner),
+            Self::PluginNode { owner, .. } => Some(*owner),
             Self::Mark { .. }
             | Self::Receipt { .. }
             | Self::CardStat { .. } => None,
@@ -217,30 +176,24 @@ impl TranscriptTools {
         let mut slots = BTreeMap::new();
         let mut seen_calls = BTreeSet::new();
         let mut selected: Vec<&ToolCard> = Vec::new();
-
+        let items: Box<dyn Iterator<Item = &Item>> =
+            if state.transcript_follow_tail {
+                Box::new(run.items.iter().rev())
+            } else {
+                Box::new(run.items.iter())
+            };
+        for item in items {
+            if selected.len() >= MAX_ROWS {
+                break;
+            }
+            if let Item::Tool(card) = item
+                && seen_calls.insert(card.call_id.as_str())
+            {
+                selected.push(card.as_ref());
+            }
+        }
         if state.transcript_follow_tail {
-            for item in run.items.iter().rev() {
-                if selected.len() >= MAX_ROWS {
-                    break;
-                }
-                if let Item::Tool(card) = item
-                    && seen_calls.insert(card.call_id.as_str())
-                {
-                    selected.push(card.as_ref());
-                }
-            }
             selected.reverse();
-        } else {
-            for item in &run.items {
-                if selected.len() >= MAX_ROWS {
-                    break;
-                }
-                if let Item::Tool(card) = item
-                    && seen_calls.insert(card.call_id.as_str())
-                {
-                    selected.push(card.as_ref());
-                }
-            }
         }
 
         for card in selected {
@@ -337,7 +290,6 @@ impl TranscriptTools {
                         mounted,
                         body,
                         body_w,
-                        frame,
                         &t,
                     )
                 } else {
@@ -355,8 +307,8 @@ impl TranscriptTools {
                         .child(content),
                 )
             }
-            ToolSlot::StepAction {
-                call_id,
+            ToolSlot::PluginNode {
+                dom_suffix,
                 owner,
                 node,
             } => {
@@ -365,52 +317,9 @@ impl TranscriptTools {
                     state,
                     &self.run_id,
                     owner,
-                    &format!("{}{owner}-card-{call_id}-action", mounted.key()),
+                    &format!("{}{dom_suffix}", mounted.key()),
                     node,
                     thread_w,
-                    frame,
-                    mounted,
-                ))
-            }
-            ToolSlot::CardBadge {
-                call_id,
-                index,
-                owner,
-                node,
-            } => {
-                let mounted = mounts.plugins.get(slot_name)?;
-                Some(draw_card_plugin_node(
-                    state,
-                    &self.run_id,
-                    owner,
-                    &format!(
-                        "{}{owner}-card-{call_id}-badge-{index}",
-                        mounted.key()
-                    ),
-                    node,
-                    thread_w,
-                    frame,
-                    mounted,
-                ))
-            }
-            ToolSlot::CardBody {
-                call_id,
-                index,
-                owner,
-                node,
-            } => {
-                let mounted = mounts.plugins.get(slot_name)?;
-                Some(draw_card_plugin_node(
-                    state,
-                    &self.run_id,
-                    owner,
-                    &format!(
-                        "{}{owner}-card-{call_id}-body-{index}",
-                        mounted.key()
-                    ),
-                    node,
-                    thread_w,
-                    frame,
                     mounted,
                 ))
             }
@@ -529,10 +438,11 @@ fn populate_tool_slots(
             .expanded_cards
             .contains(&(run.id.0.to_string(), card.call_id.clone()));
 
+    let call_id = &card.call_id;
     slots.insert(
-        mark_slot(&card.call_id),
+        format!("native/tool-mark/{call_id}"),
         ToolSlot::Mark {
-            call_id: card.call_id.clone(),
+            call_id: call_id.clone(),
             tool: card.tool.clone(),
             mark_text: mark,
             kind: step.kind,
@@ -541,9 +451,9 @@ fn populate_tool_slots(
 
     if !receipt.is_empty() || (has_body && !always_open) {
         slots.insert(
-            receipt_slot(&card.call_id),
+            format!("native/tool-receipt/{call_id}"),
             ToolSlot::Receipt {
-                call_id: card.call_id.clone(),
+                call_id: call_id.clone(),
                 text: receipt,
                 has_body,
                 always_open,
@@ -554,9 +464,9 @@ fn populate_tool_slots(
 
     if expanded && has_body {
         slots.insert(
-            body_slot(&card.call_id),
+            format!("native/tool-body/{call_id}"),
             ToolSlot::StepBody {
-                call_id: card.call_id.clone(),
+                call_id: call_id.clone(),
                 card: card.clone(),
                 owner: card_owner,
                 body: step.body,
@@ -567,47 +477,35 @@ fn populate_tool_slots(
 
     if let (Some(owner), Some(node)) = (card_owner, step.action) {
         slots.insert(
-            action_slot(&card.call_id),
-            ToolSlot::StepAction {
-                call_id: card.call_id.clone(),
+            format!("native/tool-action/{call_id}"),
+            ToolSlot::PluginNode {
+                dom_suffix: format!("{owner}-card-{call_id}-action"),
                 owner,
                 node,
             },
         );
     }
 
-    for (index, (owner, node)) in
-        contributions_by(state, points::CARD_BADGE, &at)
+    for (point, slot_kind, dom_kind) in [
+        (points::CARD_BADGE, "tool-badge", "badge"),
+        (points::CARD_BODY, "tool-card-body", "body"),
+    ] {
+        for (index, (owner, node)) in contributions_by(state, point, &at)
             .into_iter()
             .take(MAX_PLUGIN_SLOTS_PER_POINT)
             .enumerate()
-    {
-        slots.insert(
-            badge_slot(&card.call_id, index),
-            ToolSlot::CardBadge {
-                call_id: card.call_id.clone(),
-                index,
-                owner,
-                node,
-            },
-        );
-    }
-
-    for (index, (owner, node)) in
-        contributions_by(state, points::CARD_BODY, &at)
-            .into_iter()
-            .take(MAX_PLUGIN_SLOTS_PER_POINT)
-            .enumerate()
-    {
-        slots.insert(
-            card_body_slot(&card.call_id, index),
-            ToolSlot::CardBody {
-                call_id: card.call_id.clone(),
-                index,
-                owner,
-                node,
-            },
-        );
+        {
+            slots.insert(
+                format!("native/{slot_kind}/{call_id}/{index}"),
+                ToolSlot::PluginNode {
+                    dom_suffix: format!(
+                        "{owner}-card-{call_id}-{dom_kind}-{index}"
+                    ),
+                    owner,
+                    node,
+                },
+            );
+        }
     }
 
     for (index, (owner, stat)) in
@@ -617,9 +515,9 @@ fn populate_tool_slots(
             .enumerate()
     {
         slots.insert(
-            stat_slot(&card.call_id, index),
+            format!("native/tool-stat/{call_id}/{index}"),
             ToolSlot::CardStat {
-                call_id: card.call_id.clone(),
+                call_id: call_id.clone(),
                 index,
                 owner,
                 stat,
@@ -776,19 +674,42 @@ fn draw_card_plugin_node(
     id: &str,
     node: &Node,
     width: f32,
-    _frame: &ContentFrame<'_>,
     mounted: &scoped_plugin::Mounted,
 ) -> El {
     draw_scoped_plugin_node(
         state,
-        Some(run_id.clone()),
-        BTreeMap::new(),
+        Origin {
+            run: Some(run_id.clone()),
+            params: BTreeMap::new(),
+        },
         owner,
         id,
         node,
         width,
         mounted,
     )
+}
+
+fn code_text(content: impl Into<String>, color: rune::Color) -> El {
+    text(content.into())
+        .font(text_style(Type::CODE))
+        .color(color)
+        .wrap_anywhere()
+        .selectable(true)
+        .shrink()
+}
+
+fn labeled_section(heading: &str, color: rune::Color, child: El) -> El {
+    col()
+        .w_full()
+        .min_w(0.0)
+        .gap(sp(1.0))
+        .child(
+            text(heading)
+                .font(text_style_weighted(Type::CAPTION, Weight::SEMIBOLD))
+                .color(color),
+        )
+        .child(child)
 }
 
 fn well_box(child: El, t: &Theme) -> El {
@@ -812,7 +733,6 @@ fn render_step_body_scoped(
     mounted: Option<&scoped_plugin::Mounted>,
     body: &Body,
     body_w: f32,
-    frame: &ContentFrame<'_>,
     t: &Theme,
 ) -> El {
     let palette = &Palette::HEIKO;
@@ -852,14 +772,7 @@ fn render_step_body_scoped(
                 } else {
                     t.text_soft
                 };
-                list = list.child(
-                    text(line)
-                        .font(text_style(Type::CODE))
-                        .color(color)
-                        .wrap_anywhere()
-                        .selectable(true)
-                        .shrink(),
-                );
+                list = list.child(code_text(line, color));
             }
             if !foot.is_empty() {
                 list = list.child(
@@ -888,14 +801,7 @@ fn render_step_body_scoped(
                                 .color(t.dim)
                                 .shrink_by(0.0),
                         )
-                        .child(
-                            text(&kv.value)
-                                .font(text_style(Type::CODE))
-                                .color(t.text_soft)
-                                .wrap_anywhere()
-                                .selectable(true)
-                                .shrink(),
-                        ),
+                        .child(code_text(&kv.value, t.text_soft)),
                 );
             }
             well_box(list, t)
@@ -956,8 +862,7 @@ fn render_step_body_scoped(
             }
             for extra in after {
                 stack = stack.child(render_step_body_scoped(
-                    state, run_id, card, owner, mounted, extra, body_w, frame,
-                    t,
+                    state, run_id, card, owner, mounted, extra, body_w, t,
                 ));
             }
             if !foot.is_empty() {
@@ -981,7 +886,6 @@ fn render_step_body_scoped(
                 ),
                 node,
                 body_w,
-                frame,
                 mounted,
             ),
             _ => text("This card body is unavailable.")
@@ -995,30 +899,21 @@ fn render_fallback_summary(fb: &FallbackSummary, t: &Theme) -> El {
     let palette = &Palette::HEIKO;
     let mut sections = col().w_full().min_w(0.0).gap(sp(2.0));
     if let Some(args) = &fb.args {
-        sections = sections.child(
-            col()
-                .w_full()
-                .min_w(0.0)
-                .gap(sp(1.0))
-                .child(
-                    text("Arguments")
-                        .font(text_style_weighted(
-                            Type::CAPTION,
-                            Weight::SEMIBOLD,
-                        ))
-                        .color(t.dim),
-                )
-                .child(heiko_ui_tree_rune::prose::draw_code_block(
-                    Some("json"),
-                    args,
-                    None,
-                    palette,
-                )),
-        );
+        sections = sections.child(labeled_section(
+            "Arguments",
+            t.dim,
+            heiko_ui_tree_rune::prose::draw_code_block(
+                Some("json"),
+                args,
+                None,
+                palette,
+            ),
+        ));
     }
     if let Some(out) = &fb.output {
         let is_err = fb.output_is_error;
         let heading = if is_err { "Error" } else { "Output" };
+        let color = if is_err { t.red } else { t.text_soft };
         let mut box_el = col()
             .w_full()
             .min_w(0.0)
@@ -1027,32 +922,15 @@ fn render_fallback_summary(fb: &FallbackSummary, t: &Theme) -> El {
             .fill(t.well)
             .border(size::LINE, if is_err { t.red } else { t.border })
             .radius(radius::CONTROL)
-            .child(
-                text(out)
-                    .font(text_style(Type::CODE))
-                    .color(if is_err { t.red } else { t.text_soft })
-                    .wrap_anywhere()
-                    .selectable(true)
-                    .shrink(),
-            );
+            .child(code_text(out, color));
         if is_err {
             box_el = box_el.border_sides([0.0, 0.0, 0.0, 2.0], t.red);
         }
-        sections = sections.child(
-            col()
-                .w_full()
-                .min_w(0.0)
-                .gap(sp(1.0))
-                .child(
-                    text(heading)
-                        .font(text_style_weighted(
-                            Type::CAPTION,
-                            Weight::SEMIBOLD,
-                        ))
-                        .color(if is_err { t.red } else { t.dim }),
-                )
-                .child(box_el),
-        );
+        sections = sections.child(labeled_section(
+            heading,
+            if is_err { t.red } else { t.dim },
+            box_el,
+        ));
     }
     if let Some(err) = &fb.error {
         sections = sections.child(
@@ -1071,14 +949,7 @@ fn render_fallback_summary(fb: &FallbackSummary, t: &Theme) -> El {
                         ))
                         .color(t.red),
                 )
-                .child(
-                    text(err)
-                        .font(text_style(Type::CODE))
-                        .color(t.red)
-                        .wrap_anywhere()
-                        .selectable(true)
-                        .shrink(),
-                ),
+                .child(code_text(err, t.red)),
         );
     }
     sections

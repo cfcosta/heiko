@@ -46,11 +46,6 @@ const QR_SIZE: f32 = 180.0;
 const CERTIFICATE_GROUPS: usize = 3;
 const SHOW_CODE_ACTION: &str = "show-code";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct View {
-    pub(crate) has_pairing_slot: bool,
-}
-
 #[derive(Debug, Clone, Default, Deserialize)]
 struct RawPhonesData {
     #[serde(default)]
@@ -58,28 +53,18 @@ struct RawPhonesData {
     #[serde(default)]
     listening: Option<String>,
     #[serde(default)]
-    code: Option<RawShownCode>,
+    code: Option<NativeCode>,
     #[serde(default)]
     error: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-struct RawShownCode {
-    text: String,
-    address: String,
-    secret: String,
-    certificate: String,
-    #[serde(default)]
-    lines: Vec<String>,
-    expires: i64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 struct NativeCode {
     text: String,
     address: String,
     secret: String,
     certificate: String,
+    #[serde(default)]
     lines: Vec<String>,
     expires: i64,
 }
@@ -93,7 +78,6 @@ struct PairingSurface {
 
 #[derive(PartialEq)]
 pub(crate) struct PhonesManagement {
-    pub(crate) view: View,
     pairing: Option<PairingSurface>,
 }
 
@@ -108,6 +92,10 @@ fn current_time_ms() -> i64 {
 }
 
 impl PhonesManagement {
+    pub(crate) fn has_pairing_slot(&self) -> bool {
+        self.pairing.is_some()
+    }
+
     pub(crate) fn capture(
         state: &RuneShellState,
         workspace: &HeadlessWorkspace,
@@ -122,31 +110,14 @@ impl PhonesManagement {
         let now_ms = current_time_ms();
         let raw: RawPhonesData =
             catalog_plugin_data(workspace, PLUGIN).unwrap_or_default();
-        let has_pairing_slot = raw.allowed;
 
-        let pairing = has_pairing_slot.then(|| {
-            let code =
-                raw.code.filter(|code| code.expires > now_ms).map(|code| {
-                    NativeCode {
-                        text: code.text,
-                        address: code.address,
-                        secret: code.secret,
-                        certificate: code.certificate,
-                        lines: code.lines,
-                        expires: code.expires,
-                    }
-                });
-            PairingSurface {
-                listening: raw.listening.is_some(),
-                has_error: raw.error.is_some(),
-                code,
-            }
+        let pairing = raw.allowed.then(|| PairingSurface {
+            listening: raw.listening.is_some(),
+            has_error: raw.error.is_some(),
+            code: raw.code.filter(|code| code.expires > now_ms),
         });
 
-        Some(Self {
-            view: View { has_pairing_slot },
-            pairing,
-        })
+        Some(Self { pairing })
     }
 
     pub(crate) fn draw(

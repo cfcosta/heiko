@@ -33,6 +33,14 @@ impl SlotIds {
         }
     }
 
+    pub(super) fn sync_map<'a>(
+        &mut self,
+        active: impl IntoIterator<Item = &'a str>,
+    ) -> BTreeMap<String, MountId> {
+        self.sync(active);
+        self.ids.clone()
+    }
+
     pub(super) fn get(&self, slot: &str) -> Option<&MountId> {
         self.ids.get(slot)
     }
@@ -45,10 +53,6 @@ impl SlotIds {
         self.ids
             .iter()
             .find_map(|(slot, id)| (*id == mount).then_some(slot.as_str()))
-    }
-
-    pub(super) fn clone_map(&self) -> BTreeMap<String, MountId> {
-        self.ids.clone()
     }
 }
 
@@ -79,20 +83,24 @@ impl<T> SlotTable<T> {
     }
 
     /// Returns the existing mount for `slot` without overwriting its payload,
-    /// or allocates a new mount with `make()`.
-    pub(super) fn get_or_insert(
+    /// or allocates a new mount with `make()`, and records it in `out`.
+    pub(super) fn mount_into(
         &mut self,
-        slot: &str,
+        out: &mut BTreeMap<String, MountId>,
+        slot: impl Into<String>,
         expect_msg: &str,
         make: impl FnOnce() -> T,
-    ) -> MountId {
-        if let Some(&existing) = self.by_slot.get(slot) {
-            return existing;
-        }
-        let id = MountId::allocate().expect(expect_msg);
-        self.by_slot.insert(slot.to_owned(), id);
-        self.by_mount.insert(id, make());
-        id
+    ) {
+        let slot = slot.into();
+        let id = if let Some(&existing) = self.by_slot.get(&slot) {
+            existing
+        } else {
+            let id = MountId::allocate().expect(expect_msg);
+            self.by_slot.insert(slot.clone(), id);
+            self.by_mount.insert(id, make());
+            id
+        };
+        out.insert(slot, id);
     }
 
     /// Retains only slots present in `entries`, allocates IDs for new slots,

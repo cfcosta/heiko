@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use heiko_agent::tool::RunId;
-use heiko_ui_kit_rune::theme::{Theme, Type, radius, size, sp, text_style};
+use heiko_ui_kit_rune::theme::{Theme, Type, size, sp, text_style};
 use heiko_ui_plugin::points::{self, AtRun};
 use heiko_ui_state::route::Route;
 use rune::{El, TextEdit, col, edit_access, text_input};
@@ -11,7 +11,11 @@ use rune::{El, TextEdit, col, edit_access, text_input};
 use crate::{
     RuneShellState,
     pairing_controls as pairing_screen,
-    shell::{ContentFrame, root::ActiveRoot},
+    shell::{
+        ContentFrame,
+        luau_root::plugin_helpers::draw_bordered_input_col,
+        root::ActiveRoot,
+    },
     state::ShellLayout,
 };
 
@@ -44,30 +48,23 @@ pub(crate) struct TranscriptScrollState {
 }
 
 pub(crate) fn draw_commit_title(state: &RuneShellState, theme: &Theme) -> El {
-    col()
-        .w_full()
-        .min_w(0.0)
-        .px(sp(3.0))
-        .py(sp(1.5))
-        .fill(theme.card)
-        .border(size::LINE, theme.border)
-        .radius(radius::CONTROL)
-        .child(
-            text_input(
-                &state.workspace_commit_title.edit,
-                text_style(Type::CONTROL),
-            )
-            .key("ws-commit-title-input")
-            .label("Summary")
-            .single_line()
-            .grow(1.0)
-            .min_w(0.0)
-            .color(theme.text)
-            .placeholder("Summary (optional)", theme.dim)
-            .on_edit(edit_access(|state: &mut RuneShellState| {
-                &mut state.workspace_commit_title.edit
-            })),
+    draw_bordered_input_col(
+        theme,
+        text_input(
+            &state.workspace_commit_title.edit,
+            text_style(Type::CONTROL),
         )
+        .key("ws-commit-title-input")
+        .label("Summary")
+        .single_line()
+        .grow(1.0)
+        .min_w(0.0)
+        .color(theme.text)
+        .placeholder("Summary (optional)", theme.dim)
+        .on_edit(edit_access(|state: &mut RuneShellState| {
+            &mut state.workspace_commit_title.edit
+        })),
+    )
 }
 
 pub(crate) fn draw_issue_triage_reason_input(
@@ -82,38 +79,31 @@ pub(crate) fn draw_issue_triage_reason_input(
     let edit_key = field_key.clone();
     let expected_project = project.to_owned();
     let expected_issue = issue_id.to_owned();
-    col()
-        .w_full()
-        .min_w(0.0)
-        .px(sp(3.0))
-        .py(sp(1.5))
-        .fill(theme.card)
-        .border(size::LINE, theme.border)
-        .radius(radius::CONTROL)
-        .child(
-            text_input(edit_ref, text_style(Type::BODY))
-                .key("issue-triage-reason-input")
-                .label("Block reason")
-                .single_line()
-                .w_full()
-                .min_w(0.0)
-                .color(theme.text)
-                .placeholder("Reason for blocking (optional)", theme.dim)
-                .on_edit(edit_access(move |s: &mut RuneShellState| {
-                    let active_matches = s.with_workspace(|ws| {
-                        ws.active_project_id()
-                            .is_some_and(|id| id.0 == expected_project)
-                            && matches!(
-                                ws.route(),
-                                Route::Issue { issue } if *issue == expected_issue
-                            )
-                    });
-                    if !active_matches {
-                        return s.client_editors.ignore();
-                    }
-                    s.plugin_inputs.entry(edit_key.clone()).or_default()
-                })),
-        )
+    draw_bordered_input_col(
+        theme,
+        text_input(edit_ref, text_style(Type::BODY))
+            .key("issue-triage-reason-input")
+            .label("Block reason")
+            .single_line()
+            .w_full()
+            .min_w(0.0)
+            .color(theme.text)
+            .placeholder("Reason for blocking (optional)", theme.dim)
+            .on_edit(edit_access(move |s: &mut RuneShellState| {
+                let active_matches = s.with_workspace(|ws| {
+                    ws.active_project_id()
+                        .is_some_and(|id| id.0 == expected_project)
+                        && matches!(
+                            ws.route(),
+                            Route::Issue { issue } if *issue == expected_issue
+                        )
+                });
+                if !active_matches {
+                    return s.client_editors.ignore();
+                }
+                s.plugin_inputs.entry(edit_key.clone()).or_default()
+            })),
+    )
 }
 
 pub(crate) fn draw_new_run_composer(

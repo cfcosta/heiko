@@ -6,7 +6,12 @@ use heiko_ui_state::{plugins::Origin, route::Route};
 
 use crate::{
     RuneShellState,
-    shell::luau_root::{ActiveRoot, ContentFrame, scoped_plugin},
+    shell::luau_root::{
+        ActiveRoot,
+        ContentFrame,
+        plugin_helpers::{ScopedSlotSpec, draw_scoped_plugin_node},
+        scoped_plugin,
+    },
     state::{ResolvedInboxItem, WaitingInboxRun, inbox_plugin_resolution_id},
 };
 
@@ -14,14 +19,9 @@ pub(crate) const BODY: &str = "native/inbox-preview-body";
 pub(crate) const REPLY: &str = "native/inbox-preview-reply";
 pub(crate) const FETCH_PREFIX: &str = "heiko-inbox-preview/";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct View {
-    pub(crate) has_reply: bool,
-}
-
 #[derive(PartialEq)]
 pub(crate) struct Preview {
-    pub(crate) view: View,
+    pub(crate) has_reply: bool,
     scope: scoped_plugin::Scope,
     project: Option<String>,
     target: Target,
@@ -95,7 +95,7 @@ impl Preview {
             (target_run.map(|run| run.id.0.to_string()), reply)
         });
         Some(Self {
-            view: View { has_reply },
+            has_reply,
             scope,
             project,
             target,
@@ -103,11 +103,13 @@ impl Preview {
         })
     }
 
-    pub(crate) fn plugin(
-        &self,
-    ) -> Option<(&'static str, &scoped_plugin::Scope)> {
+    pub(crate) fn mount_spec(&self) -> Option<ScopedSlotSpec<'_>> {
         match &self.target {
-            Target::Plugin { owner, .. } => Some((*owner, &self.scope)),
+            Target::Plugin { owner, .. } => Some(ScopedSlotSpec {
+                scope: &self.scope,
+                provider: owner,
+                fetch_prefix: FETCH_PREFIX,
+            }),
             _ => None,
         }
     }
@@ -154,14 +156,14 @@ impl Preview {
                         .grow(1.0)
                         .min_h(0.0)
                         .scroll(Default::default())
-                        .child(crate::plugins::plugin_tree_scoped(
+                        .child(draw_scoped_plugin_node(
                             state,
+                            origin,
                             owner,
                             mounted.key(),
                             &item.detail,
-                            origin,
                             width.max(160.0),
-                            mounted.tree_scope(),
+                            mounted,
                         )),
                 )
             }
@@ -172,7 +174,7 @@ impl Preview {
         &self,
         installation: u64,
     ) -> Option<crate::composer::ComposerAuthority> {
-        if !self.view.has_reply {
+        if !self.has_reply {
             return None;
         }
         let run = self.open_run.clone()?;
