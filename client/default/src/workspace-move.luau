@@ -243,7 +243,7 @@ local function render(
 					}),
 					"ws-btn-move-to-run"
 				),
-				{ selected = true }
+				{ selected = true, variant = "primary" }
 			)
 		)
 	else

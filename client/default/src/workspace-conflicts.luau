@@ -117,7 +117,7 @@ local function render_conflict_block(
 
 	local preview = kit.non_empty(item.diff_preview)
 	if preview then
-		table.insert(block_items, ui.style(ui.text(preview), { text = "caption" }))
+		table.insert(block_items, ui.code(preview, "diff"))
 	end
 
 	return ui.style(ui.stack(block_items), { spacing = "small" })
@@ -139,31 +139,36 @@ local function render(_conflicts: any, window: heiko.Window, _nav: heiko.Navigat
 		ui.style(ui.text("Conflicts"), { text = "heading" }),
 		ui.style(ui.text(string.format("%d %s", count, noun)), { text = "caption", tone = "bad" }),
 	}
-	if conflicts.resolving_with_agent then
-		table.insert(
-			header_items,
-			ui.style(ui.text("Resolving with agent…"), { text = "caption", tone = "info" })
-		)
-	elseif count > 0 then
-		table.insert(
-			header_items,
-			ui.style(
-				ui.button(
-					"Resolve with agent",
-					kit.dispatch({
-						kind = "workspace_conflicts_resolve_with_agent",
-						project = conflicts.project,
-						snapshot_revision = conflicts.snapshot_revision,
-						provider = conflicts.selected_model.provider,
-						model = conflicts.selected_model.model,
-						effort = conflicts.selected_model.effort,
-						speed = conflicts.selected_model.speed,
-					}),
-					"ws-conflicts-resolve-agent"
-				),
-				{ selected = true }
+	local rail_shows_resolve = type(state) == "table"
+		and type(state.workspace_rail) == "table"
+		and state.workspace_rail.primary_action == "resolve_conflicts"
+	if not rail_shows_resolve then
+		if conflicts.resolving_with_agent then
+			table.insert(
+				header_items,
+				ui.style(ui.text("Resolving with agent…"), { text = "caption", tone = "info" })
 			)
-		)
+		elseif count > 0 then
+			table.insert(
+				header_items,
+				ui.style(
+					ui.button(
+						"Resolve with agent",
+						kit.dispatch({
+							kind = "workspace_conflicts_resolve_with_agent",
+							project = conflicts.project,
+							snapshot_revision = conflicts.snapshot_revision,
+							provider = conflicts.selected_model.provider,
+							model = conflicts.selected_model.model,
+							effort = conflicts.selected_model.effort,
+							speed = conflicts.selected_model.speed,
+						}),
+						"ws-conflicts-resolve-agent"
+					),
+					{ selected = true, variant = "primary" }
+				)
+			)
+		end
 	end
 
 	local sections: { heiko.Piece } = {

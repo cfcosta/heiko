@@ -77,7 +77,7 @@ local function render(
 	end
 
 	local action_items: { heiko.Piece } = {}
-	if detail.can_edit and not uses_native_triage then
+	if detail.can_edit and not detail.editing and not uses_native_triage then
 		table.insert(
 			action_items,
 			ui.style(
@@ -154,7 +154,63 @@ local function render(
 		table.insert(body_items, triage)
 	end
 
-	if not kit.non_empty(detail.description) then
+	if detail.editing then
+		local edit_slot = children["native/issue-edit-form"]
+		if edit_slot ~= nil then
+			table.insert(body_items, edit_slot)
+		else
+			local edit_title = if kit.non_empty(detail.edit_title) then detail.edit_title else detail.title
+			local edit_desc = if kit.non_empty(detail.edit_description) then detail.edit_description else detail.description
+			local form_items: { heiko.Piece } = {
+				ui.style(ui.text("Edit issue"), { text = "heading" }),
+				ui.style(
+					ui.stack({
+						ui.style(ui.text("Title"), { text = "caption" }),
+						ui.style(ui.text(edit_title), { text = "body" }),
+					}),
+					{ surface = "inset", spacing = "none" }
+				),
+				ui.style(
+					ui.stack({
+						ui.style(ui.text("Description"), { text = "caption" }),
+						ui.style(
+							ui.text(if kit.non_empty(edit_desc) then edit_desc else "No description provided."),
+							{ text = if kit.non_empty(edit_desc) then "body" else "caption" }
+						),
+					}),
+					{ surface = "inset", spacing = "none" }
+				),
+				ui.style(
+					ui.row({
+						ui.style(
+							ui.button(
+								"Save",
+								kit.dispatch({ kind = "issue_detail_save_edit", project = detail.project, issue = detail.issue }),
+								"issue-edit-save"
+							),
+							{ variant = "primary" }
+						),
+						ui.style(
+							ui.button(
+								"Cancel",
+								kit.dispatch({ kind = "issue_detail_cancel_edit", project = detail.project, issue = detail.issue }),
+								"issue-edit-cancel"
+							),
+							{ variant = "secondary" }
+						),
+					}),
+					{ spacing = "small", align = "center" }
+				),
+			}
+			table.insert(
+				body_items,
+				ui.style(ui.stack(form_items), {
+					surface = "card",
+					spacing = "small",
+				})
+			)
+		end
+	elseif not kit.non_empty(detail.description) then
 		table.insert(body_items, ui.style(ui.text("No description provided."), { text = "caption" }))
 	else
 		table.insert(body_items, ui.style(ui.text(detail.description), { text = "body" }))

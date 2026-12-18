@@ -54,9 +54,9 @@ pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
             let at = AtProject::new(project.clone());
             contributions_by(state, points::ISSUES, &at)
                 .into_iter()
-                .find_map(|(_, book)| {
+                .find_map(|(plugin, book)| {
                     let issue = book.issue(&issue_id)?.clone();
-                    Some((book, issue))
+                    Some((plugin, book, issue))
                 })
         })
         .flatten();
@@ -70,7 +70,7 @@ pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
             found.as_ref(),
         ),
     );
-    if let Some((book, issue)) = &found {
+    if let Some((_, book, issue)) = &found {
         map.insert(
             "issue_triage".into(),
             capture_issue_triage(state, &issue_id, &project, book, issue),
@@ -390,12 +390,13 @@ fn capture_issue_detail(
     issue_id: &str,
     project: &str,
     launch_state_raw: Option<LaunchState>,
-    found: Option<&(IssueBook, IssueHead)>,
+    found: Option<&(&'static str, IssueBook, IssueHead)>,
 ) -> Value {
-    let found_issue = found.map(|(_, issue)| issue);
-    let found_book = found.map(|(book, _)| book);
+    let found_plugin = found.map(|(plugin, _, _)| *plugin);
+    let found_issue = found.map(|(_, _, issue)| issue);
+    let found_book = found.map(|(_, book, _)| book);
     let column = found
-        .map(|(book, issue)| {
+        .map(|(_, book, issue)| {
             let raw = book
                 .columns
                 .iter()
@@ -429,8 +430,61 @@ fn capture_issue_detail(
         .unwrap_or_default();
     let show_priority_pill = !priority.is_empty() && found_book.is_none();
     let tags: Vec<String> = found_issue
-        .map(|i| i.tags.iter().map(|tag| display(tag, 64)).collect())
+        .map(|i| {
+            i.tags
+                .iter()
+                .filter(|tag| tag.as_str() != "done")
+                .map(|tag| display(tag, 64))
+                .collect()
+        })
         .unwrap_or_default();
+    let editing = found_plugin.is_some_and(|plugin| {
+        let edit_key = format!("issue-edit.{issue_id}");
+        state.with_workspace(|ws| {
+            ws.synced
+                .ui_state
+                .get(plugin, &edit_key)
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        })
+    });
+    let draft_field = |field: &str,
+                       fallback: &str,
+                       multiline: bool|
+     -> String {
+        let Some(plugin) = found_plugin else {
+            return fallback.to_owned();
+        };
+        let key = format!("issue-edit.{issue_id}.{field}.draft");
+        let raw = state
+            .plugin_inputs
+            .get(&format!("{plugin}:{key}"))
+            .map(|edit| edit.text.clone())
+            .or_else(|| {
+                state.with_workspace(|ws| {
+                    ws.synced
+                        .ui_state
+                        .get(plugin, &key)
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+            });
+        match raw {
+            Some(text) if multiline => display_multiline_capped(&text, 16_384),
+            Some(text) => display(&text, 240),
+            None => fallback.to_owned(),
+        }
+    };
+    let edit_title = if editing {
+        draft_field("title", &title, false)
+    } else {
+        String::new()
+    };
+    let edit_description = if editing {
+        draft_field("description", &description, true)
+    } else {
+        String::new()
+    };
 
     let mut run_ids = Vec::new();
     let mut runs = Vec::new();
@@ -526,6 +580,10 @@ fn capture_issue_detail(
         is_found,
         &title,
         &column,
+        &tags,
+        editing,
+        &edit_title,
+        &edit_description,
         launch_state,
         can_launch,
         can_edit,
@@ -541,6 +599,9 @@ fn capture_issue_detail(
         "found": is_found,
         "title": title,
         "description": description,
+        "editing": editing,
+        "edit_title": edit_title,
+        "edit_description": edit_description,
         "column": column,
         "priority": priority,
         "show_priority_pill": show_priority_pill,
@@ -668,4 +729,80 @@ fn capture_issue_triage(
         "has_reason_slot": has_reason_slot,
         "feedback": feedback,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_ui_plugin::{
+        Request,
+        points::{IssueBook, IssueHead},
+    };
+    use rune::TextEdit;
+    use serde_json::json;
+
+    use super::capture_issue_detail;
+    use crate::{RuneShellState, plugins::apply_plugin_request};
+
+    fn sample_book_and_issue() -> (IssueBook, IssueHead) {
+        let book: IssueBook = serde_json::from_value(json!({
+            "columns": [
+                { "id": "ready", "title": "Ready" },
+                { "id": "done", "title": "Done" },
+            ],
+            "issues": [{
+                "id": "is-1",
+                "title": "Honor Retry-After",
+                "description": "The hint wins over our backoff.",
+                "column": "ready",
+                "priority": "P2",
+                "tags": ["done", "reliability", "http"],
+            }],
+            "edit": "edit",
+        }))
+        .expect("valid issue book");
+        let issue = book.issue("is-1").expect("issue present").clone();
+        (book, issue)
+    }
+
+    #[test]
+    fn capture_issue_detail_filters_internal_done_tag_and_projects_editing_state()
+     {
+        let mut state = RuneShellState::new_workspace(1280.0);
+        let (book, issue) = sample_book_and_issue();
+        let found = ("test-issues", book, issue);
+
+        let before =
+            capture_issue_detail(&state, "is-1", "heiko", None, Some(&found));
+        assert_eq!(before["tags"], json!(["reliability", "http"]));
+        assert_eq!(before["editing"], json!(false));
+        assert_eq!(before["edit_title"], json!(""));
+        assert_eq!(before["edit_description"], json!(""));
+
+        apply_plugin_request(
+            &mut state,
+            "test-issues",
+            Request::Ui {
+                key: "issue-edit.is-1".to_owned(),
+                value: Some(json!(true)),
+            },
+        );
+        let editing_default =
+            capture_issue_detail(&state, "is-1", "heiko", None, Some(&found));
+        assert_eq!(editing_default["editing"], json!(true));
+        assert_eq!(editing_default["edit_title"], json!("Honor Retry-After"));
+        assert_eq!(
+            editing_default["edit_description"],
+            json!("The hint wins over our backoff.")
+        );
+        assert_ne!(before["revision"], editing_default["revision"]);
+
+        state.plugin_inputs.insert(
+            "test-issues:issue-edit.is-1.title.draft".to_owned(),
+            TextEdit::new("Updated title".to_owned()),
+        );
+        let editing_draft =
+            capture_issue_detail(&state, "is-1", "heiko", None, Some(&found));
+        assert_eq!(editing_draft["edit_title"], json!("Updated title"));
+        assert_ne!(editing_default["revision"], editing_draft["revision"]);
+    }
 }

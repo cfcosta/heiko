@@ -125,8 +125,8 @@ local function issue_list_row(item: any, compact: boolean): heiko.Piece
 		ui.button(item.title, kit.dispatch({ kind = "issues_board_open_issue", issue = item.id }), "issue-" .. item.id),
 		{ accessible_name = item.title, variant = "ghost", grow = true }
 	)
-	local left = ui.style(ui.row({ id_text, open }), { spacing = "normal", align = "center", grow = true })
 	if compact then
+		local left = ui.style(ui.row({ id_text, open }), { spacing = "normal", align = "center", grow = true })
 		local right: { heiko.Piece } = {}
 		if kit.non_empty(item.priority) then
 			table.insert(right, ui.badge(item.priority, false))
@@ -162,45 +162,35 @@ local function issue_list_row(item: any, compact: boolean): heiko.Piece
 		)
 	end
 
-	local right_parts: { heiko.Piece } = {}
-	if run_cell ~= nil then
-		table.insert(right_parts, run_cell)
-	end
-	if kit.non_empty(item.priority) then
-		table.insert(right_parts, ui.badge(item.priority, false))
-	end
-	if #right_parts > 0 then
-		return kit.action_row({
-			left,
-			ui.style(ui.row(right_parts), { spacing = "normal", align = "center" }),
-		})
-	end
-	return kit.action_row({ left })
+	local id_col = ui.style(ui.row({ id_text }), { max_width = 96, align = "center" })
+	local title_col = ui.style(ui.row({ open }), { grow = true, align = "center" })
+	local runs_col = ui.style(ui.row(if run_cell ~= nil then { run_cell } else {}), { max_width = 200, align = "center" })
+	local priority_col = ui.style(
+		ui.row(if kit.non_empty(item.priority) then { ui.badge(item.priority, false) } else {}),
+		{ max_width = 64, justify = "end", align = "center" }
+	)
+
+	return ui.style(
+		ui.row({ id_col, title_col, runs_col, priority_col }),
+		{ surface = "inset", spacing = "normal", align = "center" }
+	)
 end
 
 local function grouped_issue_list(board: any, compact: boolean): heiko.Piece
 	local sections: { heiko.Piece } = {}
 	if not compact then
+		local issue_head = ui.style(ui.row({ kit.caption("Issue") }), { max_width = 96, align = "center" })
+		local title_head = ui.style(ui.row({ kit.caption("Title") }), { grow = true, align = "center" })
+		local runs_head = ui.style(ui.row({ kit.caption("Runs") }), { max_width = 200, align = "center" })
+		local priority_head = ui.style(
+			ui.row({ kit.caption("Priority") }),
+			{ max_width = 64, justify = "end", align = "center" }
+		)
 		table.insert(
 			sections,
 			ui.style(
-				ui.row({
-					ui.style(
-						ui.row({
-							ui.style(ui.text("Issue"), { text = "caption" }),
-							ui.style(ui.text("Title"), { text = "caption" }),
-						}),
-						{ spacing = "normal", align = "center" }
-					),
-					ui.style(
-						ui.row({
-							ui.style(ui.text("Runs"), { text = "caption" }),
-							ui.style(ui.text("Priority"), { text = "caption" }),
-						}),
-						{ spacing = "normal", align = "center" }
-					),
-				}),
-				{ surface = "table_head", justify = "between", align = "center", spacing = "normal" }
+				ui.row({ issue_head, title_head, runs_head, priority_head }),
+				{ surface = "table_head", align = "center", spacing = "normal" }
 			)
 		)
 	end
@@ -226,11 +216,20 @@ local function grouped_issue_list(board: any, compact: boolean): heiko.Piece
 				}),
 				{ spacing = "small", align = "center" }
 			)
-			local rows: { heiko.Piece } = { group_header }
+			local row_pieces: { heiko.Piece } = {}
 			for _, item in items do
-				table.insert(rows, issue_list_row(item, compact))
+				table.insert(row_pieces, issue_list_row(item, compact))
 			end
-			table.insert(sections, ui.style(ui.stack(rows), { spacing = "none" }))
+			table.insert(
+				sections,
+				ui.style(
+					ui.stack({
+						group_header,
+						ui.style(ui.stack(row_pieces), { spacing = "none" }),
+					}),
+					{ spacing = "small" }
+				)
+			)
 		end
 	end
 

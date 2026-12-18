@@ -31,11 +31,11 @@ local function render(
 						}),
 						"issue-priority-" .. level
 					),
-					{ accessible_name = "Priority " .. level }
+					{ accessible_name = "Priority " .. level, variant = "pill", selected = active }
 				)
 			)
 		else
-			table.insert(priority_items, ui.badge(level, active))
+			table.insert(priority_items, ui.badge(level, false))
 		end
 	end
 
@@ -54,7 +54,7 @@ local function render(
 					}),
 					"issue-triage-" .. triage.issue .. "-" .. mv.to
 				),
-				{ accessible_name = mv.label }
+				{ accessible_name = mv.label, variant = "secondary" }
 			)
 		)
 	end
