@@ -90,6 +90,77 @@ impl OpenPr {
             checks_on: self.checks_on.clone(),
         }
     }
+
+    pub fn mark_merged(&mut self) {
+        self.state = PrState::Merged {
+            number: self.number,
+            url: self.url.clone(),
+        };
+        self.draft = false;
+        self.push_error = None;
+    }
+
+    pub fn to_repo_pull_request(&self, force_merged: bool) -> RepoPullRequest {
+        let state = if force_merged {
+            PrState::Merged {
+                number: self.number,
+                url: self.url.clone(),
+            }
+        } else {
+            self.state.clone()
+        };
+        let is_merged = matches!(state, PrState::Merged { .. });
+        RepoPullRequest {
+            repo: self.forge_repo.clone(),
+            repo_name: self.repo_name.clone(),
+            head: self.branch.clone(),
+            base: self.base.clone(),
+            mergeable: true,
+            summary: self.summary.clone(),
+            tests: self.tests.clone(),
+            title: self.title.clone(),
+            body: self.body.clone(),
+            commits: self.commits.clone(),
+            draft: !is_merged && self.draft,
+            push_error: (!is_merged).then(|| self.push_error.clone()).flatten(),
+            state,
+            revisions: self.revisions(),
+        }
+    }
+}
+
+fn pull_request_from_primary(
+    primary: RepoPullRequest,
+    keep_pushing: bool,
+    siblings: Vec<RepoPullRequest>,
+    local_bookmarks: Vec<LocalBookmark>,
+) -> PullRequest {
+    PullRequest {
+        repo: primary.repo,
+        repo_name: primary.repo_name,
+        head: primary.head,
+        base: primary.base,
+        mergeable: primary.mergeable,
+        summary: primary.summary,
+        tests: primary.tests,
+        title: primary.title,
+        body: primary.body,
+        commits: primary.commits,
+        draft: primary.draft,
+        keep_pushing,
+        push_error: primary.push_error,
+        state: primary.state,
+        revisions: primary.revisions,
+        siblings,
+        local_bookmarks,
+    }
+}
+
+fn all_prs_merged(list: &[OpenPr]) -> bool {
+    !list.is_empty()
+        && list
+            .iter()
+            .all(|pr| matches!(pr.state, PrState::Merged { .. }))
 }
 
 /// Per-repository shipping state persisted during a multi-repo ship so
@@ -130,22 +201,7 @@ pub struct RepoShipProgress {
 impl RepoShipProgress {
     pub fn to_repo_pull_request(&self) -> RepoPullRequest {
         match &self.state {
-            RepoShipState::Opened(pr) => RepoPullRequest {
-                repo: pr.forge_repo.clone(),
-                repo_name: pr.repo_name.clone(),
-                head: pr.branch.clone(),
-                base: pr.base.clone(),
-                mergeable: true,
-                summary: pr.summary.clone(),
-                tests: pr.tests.clone(),
-                title: pr.title.clone(),
-                body: pr.body.clone(),
-                commits: pr.commits.clone(),
-                draft: pr.draft,
-                push_error: pr.push_error.clone(),
-                state: pr.state.clone(),
-                revisions: pr.revisions(),
-            },
+            RepoShipState::Opened(pr) => pr.to_repo_pull_request(false),
             RepoShipState::Pending | RepoShipState::Pushed { .. } => {
                 RepoPullRequest {
                     repo: self.forge_repo.clone(),
@@ -188,6 +244,27 @@ pub struct ShippedRecord {
 }
 
 impl ShippedRecord {
+    pub fn open(prs: Vec<OpenPr>, local_bookmarks: Vec<LocalBookmark>) -> Self {
+        Self {
+            prs,
+            local_bookmarks,
+            merged: false,
+            progress: Vec::new(),
+        }
+    }
+
+    pub fn merged(
+        prs: Vec<OpenPr>,
+        local_bookmarks: Vec<LocalBookmark>,
+    ) -> Self {
+        Self {
+            prs,
+            local_bookmarks,
+            merged: true,
+            progress: Vec::new(),
+        }
+    }
+
     /// Builds a partial [`ShippedRecord`] snapshot from in-flight per-repo
     /// shipping progress.
     pub fn from_progress(
@@ -212,92 +289,24 @@ impl ShippedRecord {
     pub fn to_pull_request(&self) -> Option<PullRequest> {
         if !self.progress.is_empty() && self.prs.len() < self.progress.len() {
             let (first, rest) = self.progress.split_first()?;
-            let first_view = first.to_repo_pull_request();
-            return Some(PullRequest {
-                repo: first_view.repo,
-                repo_name: first_view.repo_name,
-                head: first_view.head,
-                base: first_view.base,
-                mergeable: first_view.mergeable,
-                summary: first_view.summary,
-                tests: first_view.tests,
-                title: first_view.title,
-                body: first_view.body,
-                commits: first_view.commits,
-                draft: first_view.draft,
-                keep_pushing: first.keep_pushing,
-                push_error: first_view.push_error,
-                state: first_view.state,
-                revisions: first_view.revisions,
-                siblings: rest
-                    .iter()
+            return Some(pull_request_from_primary(
+                first.to_repo_pull_request(),
+                first.keep_pushing,
+                rest.iter()
                     .map(RepoShipProgress::to_repo_pull_request)
                     .collect(),
-                local_bookmarks: self.local_bookmarks.clone(),
-            });
+                self.local_bookmarks.clone(),
+            ));
         }
         if let Some((first, rest)) = self.prs.split_first() {
-            let state_of = |pr: &OpenPr| {
-                if self.merged {
-                    PrState::Merged {
-                        number: pr.number,
-                        url: pr.url.clone(),
-                    }
-                } else {
-                    pr.state.clone()
-                }
-            };
-            let first_state = state_of(first);
-            let first_merged = matches!(first_state, PrState::Merged { .. });
-            Some(PullRequest {
-                repo: first.forge_repo.clone(),
-                repo_name: first.repo_name.clone(),
-                head: first.branch.clone(),
-                base: first.base.clone(),
-                mergeable: true,
-                summary: first.summary.clone(),
-                tests: first.tests.clone(),
-                title: first.title.clone(),
-                body: first.body.clone(),
-                commits: first.commits.clone(),
-                draft: !first_merged && first.draft,
-                keep_pushing: first.keep_pushing,
-                push_error: if first_merged {
-                    None
-                } else {
-                    first.push_error.clone()
-                },
-                state: first_state,
-                revisions: first.revisions(),
-                siblings: rest
-                    .iter()
-                    .map(|pr| {
-                        let st = state_of(pr);
-                        let is_m = matches!(st, PrState::Merged { .. });
-                        RepoPullRequest {
-                            repo: pr.forge_repo.clone(),
-                            repo_name: pr.repo_name.clone(),
-                            head: pr.branch.clone(),
-                            base: pr.base.clone(),
-                            mergeable: true,
-                            summary: pr.summary.clone(),
-                            tests: pr.tests.clone(),
-                            title: pr.title.clone(),
-                            body: pr.body.clone(),
-                            commits: pr.commits.clone(),
-                            draft: !is_m && pr.draft,
-                            push_error: if is_m {
-                                None
-                            } else {
-                                pr.push_error.clone()
-                            },
-                            state: st,
-                            revisions: pr.revisions(),
-                        }
-                    })
+            Some(pull_request_from_primary(
+                first.to_repo_pull_request(self.merged),
+                first.keep_pushing,
+                rest.iter()
+                    .map(|pr| pr.to_repo_pull_request(self.merged))
                     .collect(),
-                local_bookmarks: self.local_bookmarks.clone(),
-            })
+                self.local_bookmarks.clone(),
+            ))
         } else if !self.local_bookmarks.is_empty() {
             let first = &self.local_bookmarks[0];
             Some(PullRequest {
@@ -732,6 +741,36 @@ impl<'a> ShippingCoordinator<'a> {
         }
     }
 
+    async fn push_with_explain(
+        &self,
+        vcs: &dyn ShipVcs,
+        remote: Remote,
+        branch: String,
+        expected_head: Option<String>,
+        copy: String,
+        forge_repo: &str,
+    ) -> anyhow::Result<String> {
+        match vcs.push_branch(remote, branch, expected_head, copy).await {
+            Ok(head) => Ok(head),
+            Err(error) => Err(self.explain_push(error, forge_repo).await),
+        }
+    }
+
+    async fn persist_open(
+        &self,
+        run: &RunId,
+        prs: &[OpenPr],
+        local_bookmarks: &[LocalBookmark],
+        wake_watcher: bool,
+        notify_stage: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let record =
+            ShippedRecord::open(prs.to_vec(), local_bookmarks.to_vec());
+        self.port
+            .persist_open_record(run, &record, wake_watcher, notify_stage)
+            .await
+    }
+
     /// Captures `(repo_name -> run_head commit_id)` for every mounted
     /// repository of `run` so [`Self::ship_pull_requests`] can detect stale
     /// drafts (issue #37).
@@ -973,12 +1012,7 @@ impl<'a> ShippingCoordinator<'a> {
 
         if progress.is_empty() {
             // Local-only shipping: record as completed.
-            let record = ShippedRecord {
-                prs: Vec::new(),
-                local_bookmarks,
-                merged: true,
-                progress: Vec::new(),
-            };
+            let record = ShippedRecord::merged(Vec::new(), local_bookmarks);
             self.port
                 .persist_finalized_record(
                     run,
@@ -1001,23 +1035,16 @@ impl<'a> ShippingCoordinator<'a> {
             if matches!(progress[idx].state, RepoShipState::Pending) {
                 let ready =
                     ready_pushes[idx].take().expect("preflighted Pending item");
-                let head = match ready
-                    .vcs
-                    .push_branch(
+                let head = self
+                    .push_with_explain(
+                        ready.vcs.as_ref(),
                         ready.remote,
                         progress[idx].branch.clone(),
                         None,
                         ready.copy,
+                        &progress[idx].forge_repo,
                     )
-                    .await
-                {
-                    Ok(head) => head,
-                    Err(error) => {
-                        return Err(self
-                            .explain_push(error, &progress[idx].forge_repo)
-                            .await);
-                    }
-                };
+                    .await?;
                 progress[idx].state = RepoShipState::Pushed {
                     head,
                     change: ready.change,
@@ -1147,12 +1174,7 @@ impl<'a> ShippingCoordinator<'a> {
             }
         }
 
-        let record = ShippedRecord {
-            prs: opened_prs,
-            local_bookmarks,
-            merged: false,
-            progress: Vec::new(),
-        };
+        let record = ShippedRecord::open(opened_prs, local_bookmarks);
         Ok(ShipOutcome::Opened {
             record,
             first_opened,
@@ -1225,23 +1247,16 @@ impl<'a> ShippingCoordinator<'a> {
                     .iter()
                     .map(|c| c.change.commit_id.clone())
                     .collect();
-                let head = match handle
-                    .vcs
-                    .push_branch(
+                let head = self
+                    .push_with_explain(
+                        handle.vcs.as_ref(),
                         remote,
                         branch,
                         Some(expected_head),
                         last.copy.clone(),
+                        &forge_repo,
                     )
-                    .await
-                {
-                    Ok(head) => head,
-                    Err(error) => {
-                        return Err(self
-                            .explain_push(error, &forge_repo)
-                            .await);
-                    }
-                };
+                    .await?;
                 Ok(Some((head, last.change.change_id.clone(), new_commits)))
             }
             .await;
@@ -1253,41 +1268,38 @@ impl<'a> ShippingCoordinator<'a> {
                     open_list[idx].published_commits.extend(new_commits);
                     open_list[idx].push_error = None;
                     any_pushed = true;
-                    let record = ShippedRecord {
-                        prs: open_list.clone(),
-                        local_bookmarks: local_bookmarks.clone(),
-                        merged: false,
-                        progress: Vec::new(),
-                    };
-                    self.port
-                        .persist_open_record(run, &record, true, None)
-                        .await?;
+                    self.persist_open(
+                        run,
+                        &open_list,
+                        &local_bookmarks,
+                        true,
+                        None,
+                    )
+                    .await?;
                 }
                 Ok(None) => {
                     if open_list[idx].push_error.take().is_some() {
-                        let record = ShippedRecord {
-                            prs: open_list.clone(),
-                            local_bookmarks: local_bookmarks.clone(),
-                            merged: false,
-                            progress: Vec::new(),
-                        };
-                        self.port
-                            .persist_open_record(run, &record, false, None)
-                            .await?;
+                        self.persist_open(
+                            run,
+                            &open_list,
+                            &local_bookmarks,
+                            false,
+                            None,
+                        )
+                        .await?;
                     }
                 }
                 Err(error) => {
                     let msg = format!("{error:#}");
                     open_list[idx].push_error = Some(msg.clone());
-                    let record = ShippedRecord {
-                        prs: open_list.clone(),
-                        local_bookmarks: local_bookmarks.clone(),
-                        merged: false,
-                        progress: Vec::new(),
-                    };
-                    self.port
-                        .persist_open_record(run, &record, false, None)
-                        .await?;
+                    self.persist_open(
+                        run,
+                        &open_list,
+                        &local_bookmarks,
+                        false,
+                        None,
+                    )
+                    .await?;
                     errors.push((forge_repo, msg));
                 }
             }
@@ -1312,15 +1324,14 @@ impl<'a> ShippingCoordinator<'a> {
                 }
             }
             if local_changed {
-                let record = ShippedRecord {
-                    prs: open_list.clone(),
-                    local_bookmarks: local_bookmarks.clone(),
-                    merged: false,
-                    progress: Vec::new(),
-                };
-                self.port
-                    .persist_open_record(run, &record, false, None)
-                    .await?;
+                self.persist_open(
+                    run,
+                    &open_list,
+                    &local_bookmarks,
+                    false,
+                    None,
+                )
+                .await?;
             }
         }
 
@@ -1400,10 +1411,7 @@ impl<'a> ShippingCoordinator<'a> {
             }
         }
 
-        let all_merged = !list.is_empty()
-            && list
-                .iter()
-                .all(|pr| matches!(pr.state, PrState::Merged { .. }));
+        let all_merged = all_prs_merged(&list);
         Ok(PollOutcome {
             open_list: list,
             changed,
@@ -1464,29 +1472,20 @@ impl<'a> ShippingCoordinator<'a> {
                     method,
                 )
                 .await?;
-            list[idx].state = PrState::Merged {
-                number: list[idx].number,
-                url: list[idx].url.clone(),
-            };
-            list[idx].draft = false;
-            list[idx].push_error = None;
+            list[idx].mark_merged();
 
             // Issue #28: immediately persist partial merge progress.
-            let partial = ShippedRecord {
-                prs: list.clone(),
-                local_bookmarks: local_bookmarks.clone(),
-                merged: false,
-                progress: Vec::new(),
-            };
-            self.port
-                .persist_open_record(run, &partial, false, Some("updated"))
-                .await?;
+            self.persist_open(
+                run,
+                &list,
+                &local_bookmarks,
+                false,
+                Some("updated"),
+            )
+            .await?;
         }
 
-        let all_merged = !list.is_empty()
-            && list
-                .iter()
-                .all(|pr| matches!(pr.state, PrState::Merged { .. }));
+        let all_merged = all_prs_merged(&list);
         Ok(MergeOutcome {
             open_list: list,
             all_merged,
@@ -1503,12 +1502,7 @@ impl<'a> ShippingCoordinator<'a> {
         local_bookmarks: Vec<LocalBookmark>,
     ) -> anyhow::Result<FinalizeOutcome> {
         for pr in &mut list {
-            pr.state = PrState::Merged {
-                number: pr.number,
-                url: pr.url.clone(),
-            };
-            pr.draft = false;
-            pr.push_error = None;
+            pr.mark_merged();
         }
         let prs_count = list.len();
         let repo_names: Vec<String> =
@@ -1527,24 +1521,14 @@ impl<'a> ShippingCoordinator<'a> {
             .await?
             .is_some()
         {
-            let record = ShippedRecord {
-                prs: list,
-                local_bookmarks,
-                merged: false,
-                progress: Vec::new(),
-            };
+            let record = ShippedRecord::open(list, local_bookmarks);
             self.port
                 .persist_open_record(run, &record, false, Some("merged"))
                 .await?;
             return Ok(FinalizeOutcome::DeferredUnshipped(record));
         }
 
-        let record = ShippedRecord {
-            prs: list,
-            local_bookmarks,
-            merged: true,
-            progress: Vec::new(),
-        };
+        let record = ShippedRecord::merged(list, local_bookmarks);
         let total_prs = prs_count.max(record.local_bookmarks.len());
         self.port
             .persist_finalized_record(run, &record, total_prs, repo_names)

@@ -77,6 +77,21 @@ pub(super) struct KeepPushDirty {
 /// Thin [`ShippingPort`] adapter bridging [`Host`] into [`ShippingCoordinator`].
 struct HostShippingPort<'a>(&'a Host);
 
+impl HostShippingPort<'_> {
+    async fn handle_for(
+        &self,
+        slot: RepoSlot,
+    ) -> anyhow::Result<ShipRepoHandle> {
+        let vcs = slot.repository().await?;
+        let forge_repo = self.0.forge_of(&slot.name);
+        Ok(ShipRepoHandle {
+            repo_name: slot.name,
+            forge_repo,
+            vcs,
+        })
+    }
+}
+
 impl ShippingPort for HostShippingPort<'_> {
     fn is_running(&self, run: &RunId) -> bool {
         self.0.is_running(run)
@@ -90,13 +105,7 @@ impl ShippingPort for HostShippingPort<'_> {
             let (_, mounted) = self.0.mounted_slots_of(run).await?;
             let mut handles = Vec::with_capacity(mounted.len());
             for slot in mounted {
-                let repository = slot.repository().await?;
-                let forge_repo = self.0.forge_of(&slot.name);
-                handles.push(ShipRepoHandle {
-                    repo_name: slot.name,
-                    forge_repo,
-                    vcs: repository,
-                });
+                handles.push(self.handle_for(slot).await?);
             }
             Ok(handles)
         })
@@ -111,13 +120,7 @@ impl ShippingPort for HostShippingPort<'_> {
         Box::pin(async move {
             let slot =
                 self.0.resolve_pr_slot(run, repo_name, forge_repo).await?;
-            let repository = slot.repository().await?;
-            let resolved_forge = self.0.forge_of(&slot.name);
-            Ok(ShipRepoHandle {
-                repo_name: slot.name,
-                forge_repo: resolved_forge,
-                vcs: repository,
-            })
+            self.handle_for(slot).await
         })
     }
 
@@ -815,18 +818,10 @@ impl Host {
         let shipping_lock = self.shipping_lock(run);
         let _guard = shipping_lock.lock().await;
 
-        let Some(open_list) = self
-            .run_table()
-            .get(run)
-            .and_then(|entry| entry.shipping.open_prs().map(ToOwned::to_owned))
-        else {
+        let Some(open_list) = self.open_prs_of(run) else {
             return Ok(false);
         };
-        let local_bookmarks = self
-            .latest_shipped(run)
-            .await
-            .map(|r| r.local_bookmarks)
-            .unwrap_or_default();
+        let local_bookmarks = self.local_bookmarks_of(run).await;
 
         let outcome = ShippingCoordinator::new(&HostShippingPort(self))
             .push_later_commits(run, open_list, local_bookmarks)
@@ -842,6 +837,25 @@ impl Host {
             anyhow::bail!("Follow-up push failed for {summary}");
         }
         Ok(outcome.any_pushed)
+    }
+
+    fn open_prs_of(&self, run: &RunId) -> Option<Vec<OpenPr>> {
+        self.run_table()
+            .get(run)
+            .and_then(|entry| entry.shipping.open_prs().map(ToOwned::to_owned))
+    }
+
+    async fn local_bookmarks_of(&self, run: &RunId) -> Vec<LocalBookmark> {
+        self.latest_shipped(run)
+            .await
+            .map(|r| r.local_bookmarks)
+            .unwrap_or_default()
+    }
+
+    async fn latest_pull_request(&self, run: &RunId) -> Option<PullRequest> {
+        self.latest_shipped(run)
+            .await
+            .and_then(|r| r.to_pull_request())
     }
 
     /// Whether `run` has an open pull request set that takes its later turns.
@@ -939,27 +953,15 @@ impl Host {
             })
         };
         if !still_current {
-            let current = self
-                .latest_shipped(run)
-                .await
-                .and_then(|r| r.to_pull_request());
-            return Ok((current, None));
+            return Ok((self.latest_pull_request(run).await, None));
         }
 
         if all_merged {
             let finalized = self.finalize_merged_run_locked(run, list).await?;
-            let view = self
-                .latest_shipped(run)
-                .await
-                .and_then(|r| r.to_pull_request());
-            return Ok((view, finalized));
+            return Ok((self.latest_pull_request(run).await, finalized));
         }
 
-        let local_bookmarks = self
-            .latest_shipped(run)
-            .await
-            .map(|r| r.local_bookmarks)
-            .unwrap_or_default();
+        let local_bookmarks = self.local_bookmarks_of(run).await;
 
         if changed {
             let applied = self
@@ -967,18 +969,9 @@ impl Host {
                 .entry(run)
                 .try_apply_refresh(epoch, list.clone());
             if !applied {
-                let current = self
-                    .latest_shipped(run)
-                    .await
-                    .and_then(|r| r.to_pull_request());
-                return Ok((current, None));
+                return Ok((self.latest_pull_request(run).await, None));
             }
-            let record = ShippedRecord {
-                prs: list.clone(),
-                local_bookmarks,
-                merged: false,
-                progress: Vec::new(),
-            };
+            let record = ShippedRecord::open(list.clone(), local_bookmarks);
             // Issue #2: propagate store_shipped errors instead of ignoring.
             self.store_shipped(run, &record).await?;
             self.emit_pr_update(run, &record);
@@ -994,12 +987,7 @@ impl Host {
             return Ok((record.to_pull_request(), None));
         }
 
-        let record = ShippedRecord {
-            prs: list,
-            local_bookmarks,
-            merged: false,
-            progress: Vec::new(),
-        };
+        let record = ShippedRecord::open(list, local_bookmarks);
         Ok((record.to_pull_request(), None))
     }
 
@@ -1017,18 +1005,10 @@ impl Host {
         let _guard = shipping_lock.lock().await;
 
         self.settle(run).await;
-        let list = self
-            .run_table()
-            .get(run)
-            .and_then(|entry| entry.shipping.open_prs().map(ToOwned::to_owned))
-            .ok_or_else(|| {
-                anyhow::anyhow!("No open pull requests for {}", run.0)
-            })?;
-        let local_bookmarks = self
-            .latest_shipped(run)
-            .await
-            .map(|r| r.local_bookmarks)
-            .unwrap_or_default();
+        let list = self.open_prs_of(run).ok_or_else(|| {
+            anyhow::anyhow!("No open pull requests for {}", run.0)
+        })?;
+        let local_bookmarks = self.local_bookmarks_of(run).await;
 
         let outcome = ShippingCoordinator::new(&HostShippingPort(self))
             .merge_pull_requests(run, list, local_bookmarks, method)
@@ -1052,11 +1032,7 @@ impl Host {
         run: &RunId,
         list: Vec<OpenPr>,
     ) -> anyhow::Result<Option<usize>> {
-        let local_bookmarks = self
-            .latest_shipped(run)
-            .await
-            .map(|r| r.local_bookmarks)
-            .unwrap_or_default();
+        let local_bookmarks = self.local_bookmarks_of(run).await;
 
         match ShippingCoordinator::new(&HostShippingPort(self))
             .finalize_merged_run(run, list, local_bookmarks)

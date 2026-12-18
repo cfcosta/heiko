@@ -4,7 +4,7 @@ use heiko_crdt::dot::Hlc;
 use heiko_ui_plugin::app::Commit;
 use heiko_ui_state::{
     class_a::ClassAState,
-    project_workspace::WorkspaceOperation,
+    project_workspace::{ProjectWorkspaceSnapshot, WorkspaceOperation},
 };
 
 use super::*;
@@ -35,8 +35,29 @@ impl<'a> EventCtx<'a> {
         }
     }
 
-    fn claim_request(&self, request: Option<&str>) -> bool {
-        request.is_none_or(|req| self.host.claim_request(req))
+    fn try_claim(&mut self, request: Option<&str>) -> bool {
+        if request.is_none_or(|req| self.host.claim_request(req)) {
+            true
+        } else {
+            let _ = self.take_commit();
+            false
+        }
+    }
+
+    fn parse_v4_request(
+        &mut self,
+        request: Option<&str>,
+    ) -> Option<Option<uuid::Uuid>> {
+        match request {
+            Some(req) => match uuid::Uuid::parse_str(req) {
+                Ok(id) if id.get_version_num() == 4 => Some(Some(id)),
+                _ => {
+                    let _ = self.take_commit();
+                    None
+                }
+            },
+            None => Some(None),
+        }
     }
 
     fn take_commit(&mut self) -> Option<Commit> {
@@ -63,6 +84,42 @@ impl<'a> EventCtx<'a> {
         send_alert(self.out, title, error);
     }
 
+    fn send_crdt_and_save(
+        &mut self,
+        delta: ClassAState,
+        save_list: bool,
+        save_ui: bool,
+    ) {
+        save_crdt_bg(self.host, save_list, save_ui, self.take_commit());
+        self.send(HostUpdate::ClassADelta(Box::new(delta)));
+    }
+
+    fn spawn_bg_save<F>(
+        &mut self,
+        err_label: &'static str,
+        count_job: bool,
+        job: impl FnOnce(Arc<Host>) -> F + Send + 'static,
+    ) where
+        F: Future<Output = anyhow::Result<()>> + Send + 'static,
+    {
+        let counted = count_job.then(|| self.host.job());
+        let commit = self.take_commit();
+        self.host.spawn(async move |host| {
+            let _counted = counted;
+            let saved = job(host).await;
+            if let Err(error) = &saved {
+                eprintln!("heiko-ui: {err_label}: {error:#}");
+            }
+            if let Some(commit) = commit {
+                if saved.is_ok() {
+                    commit.confirm();
+                } else {
+                    commit.reject();
+                }
+            }
+        });
+    }
+
     fn spawn_job<T, F>(
         &self,
         job: impl FnOnce(Arc<Host>) -> F + Send + 'static,
@@ -73,6 +130,27 @@ impl<'a> EventCtx<'a> {
         F: Future<Output = anyhow::Result<T>> + Send + 'static,
     {
         spawn_host_job(self.host, self.out, job, done, failed);
+    }
+
+    /// Runs `job`, maps `Result<T, String>` into a single [`HostUpdate`] via
+    /// `build_update`, and sends it to `out` (eliminating duplicate success/error
+    /// cloning and constructors).
+    fn spawn_result<T, F>(
+        &self,
+        job: impl FnOnce(Arc<Host>) -> F + Send + 'static,
+        build_update: impl FnOnce(Result<T, String>) -> HostUpdate + Send + 'static,
+    ) where
+        T: Send + 'static,
+        F: Future<Output = anyhow::Result<T>> + Send + 'static,
+    {
+        let host = self.host.clone();
+        let out = self.out.clone();
+        let counted = self.host.job();
+        self.host.runtime.spawn(async move {
+            let res = job(host).await.map_err(|err| format!("{err:#}"));
+            send_update(&out, build_update(res));
+            drop(counted);
+        });
     }
 
     fn spawn_alert_job<T, F>(
@@ -147,6 +225,18 @@ impl<'a> EventCtx<'a> {
     }
 }
 
+fn send_created_run(
+    request: Option<String>,
+) -> impl FnOnce((Option<RunView>, ProjectWorkspaceSnapshot), &OutTx) + Send + 'static
+{
+    move |(view, _snap), out| {
+        if let Some(mut view) = view {
+            view.fork_request = request;
+            send_update(out, HostUpdate::Run(Box::new(view)));
+        }
+    }
+}
+
 /// Dispatches one [`WorkspaceEvent`] against `handler`, sending resulting
 /// [`HostOut`] updates to `out`.
 pub(super) fn handle_workspace_event(
@@ -159,94 +249,6 @@ pub(super) fn handle_workspace_event(
     let mut ctx = EventCtx::new(handler, out, incoming, commit);
     match event {
         // Repositories, setup & projects
-        event @ (WorkspaceEvent::UpdateRepo { .. }
-        | WorkspaceEvent::RefreshRepos
-        | WorkspaceEvent::RefreshModels
-        | WorkspaceEvent::AddLocalRepo { .. }
-        | WorkspaceEvent::CloneRepos { .. }
-        | WorkspaceEvent::SetupFinished { .. }
-        | WorkspaceEvent::HideProject { .. }
-        | WorkspaceEvent::CreateProject { .. }
-        | WorkspaceEvent::RenameProject { .. }
-        | WorkspaceEvent::RemoveRepo { .. }
-        | WorkspaceEvent::MoveRepo { .. }
-        | WorkspaceEvent::OpenProjects(_)) => {
-            handle_repo_event(&mut ctx, event);
-        }
-
-        // Runs, turns, forks, landings & conflict resolution
-        event @ (WorkspaceEvent::NewRun { .. }
-        | WorkspaceEvent::CloseRun { .. }
-        | WorkspaceEvent::Say { .. }
-        | WorkspaceEvent::ResumeCutOff { .. }
-        | WorkspaceEvent::Fork { .. }
-        | WorkspaceEvent::CompareCode { .. }
-        | WorkspaceEvent::PreviewLanding { .. }
-        | WorkspaceEvent::Land { .. }
-        | WorkspaceEvent::Unqueue { .. }
-        | WorkspaceEvent::DismissConflicts { .. }
-        | WorkspaceEvent::ResolveAgain { .. }
-        | WorkspaceEvent::DropChild { .. }
-        | WorkspaceEvent::KeepBranch { .. }
-        | WorkspaceEvent::Cancel { .. }) => {
-            handle_run_event(&mut ctx, event);
-        }
-
-        // Pull request shipping
-        event @ (WorkspaceEvent::PreparePullRequest { .. }
-        | WorkspaceEvent::CreatePullRequest { .. }
-        | WorkspaceEvent::MergePullRequest { .. }) => {
-            handle_shipping_event(&mut ctx, event);
-        }
-
-        // Plugins, settings, UI state & Class A CRDT
-        event @ (WorkspaceEvent::Query { .. }
-        | WorkspaceEvent::Picture { .. }
-        | WorkspaceEvent::PluginFetch { .. }
-        | WorkspaceEvent::PluginAct { .. }
-        | WorkspaceEvent::PluginSettings { .. }
-        | WorkspaceEvent::PluginRecord { .. }
-        | WorkspaceEvent::SetDefaultModel { .. }
-        | WorkspaceEvent::HideModel { .. }
-        | WorkspaceEvent::SetAppModel { .. }
-        | WorkspaceEvent::SetPluginModel { .. }
-        | WorkspaceEvent::PatchSetting { .. }
-        | WorkspaceEvent::Ui { .. }
-        | WorkspaceEvent::SyncClassA(_)) => {
-            handle_plugin_and_settings_event(&mut ctx, event);
-        }
-
-        // Always-on project megamerge workspace
-        event @ (WorkspaceEvent::SetRunWorkspaceExcluded { .. }
-        | WorkspaceEvent::RefreshProjectWorkspace { .. }
-        | WorkspaceEvent::MoveWorkspaceToRun { .. }
-        | WorkspaceEvent::CancelQueuedWorkspaceRoute { .. }
-        | WorkspaceEvent::StartRunFromWorkspace { .. }
-        | WorkspaceEvent::ForkRunFromWorkspaceDependency { .. }
-        | WorkspaceEvent::DismissWorkspaceDependency { .. }
-        | WorkspaceEvent::DiscardWorkspaceEdits { .. }
-        | WorkspaceEvent::UpdateProjectFromMain { .. }
-        | WorkspaceEvent::RebaseConflictedWorkspaceRun { .. }
-        | WorkspaceEvent::ResolveWorkspaceConflictsWithAgent {
-            ..
-        }
-        | WorkspaceEvent::ApplyManualWorkspaceResolution { .. }
-        | WorkspaceEvent::LoadProjectWorkspaceFileDiff { .. }
-        | WorkspaceEvent::OpenProjectTerminal { .. }
-        | WorkspaceEvent::OpenProjectInEditor { .. }) => {
-            handle_megamerge_event(&mut ctx, event);
-        }
-
-        WorkspaceEvent::PluginCall { .. }
-        | WorkspaceEvent::AskViews(_)
-        | WorkspaceEvent::DropViews(_)
-        | WorkspaceEvent::Pair(_) => {}
-    }
-    ctx.finish();
-}
-
-fn handle_repo_event(ctx: &mut EventCtx<'_>, event: WorkspaceEvent) {
-    match event {
         WorkspaceEvent::UpdateRepo { repo, scope } => {
             let request = scope.map(|scope| (scope, ctx.take_commit()));
             update_in_background(ctx.host, &repo, true, request, ctx.out);
@@ -403,19 +405,9 @@ fn handle_repo_event(ctx: &mut EventCtx<'_>, event: WorkspaceEvent) {
             );
         }
         WorkspaceEvent::CreateProject { name, request } => {
-            let operation = match &request {
-                Some(request) => {
-                    let Ok(id) = uuid::Uuid::parse_str(request) else {
-                        let _ = ctx.take_commit();
-                        return;
-                    };
-                    if id.get_version_num() != 4 {
-                        let _ = ctx.take_commit();
-                        return;
-                    }
-                    Some(id)
-                }
-                None => None,
+            let Some(operation) = ctx.parse_v4_request(request.as_deref())
+            else {
+                return;
             };
             let tracked = request.is_some();
             let commit = ctx.take_commit();
@@ -488,29 +480,14 @@ fn handle_repo_event(ctx: &mut EventCtx<'_>, event: WorkspaceEvent) {
             );
         }
         WorkspaceEvent::OpenProjects(open) => {
-            let commit = ctx.take_commit();
-            ctx.host.spawn(async move |host| {
-                let saved = host.set_open_projects(open).await;
-                if let Err(error) = &saved {
-                    eprintln!(
-                        "heiko-ui: cannot save the project list: {error:#}"
-                    );
-                }
-                if let Some(commit) = commit {
-                    if saved.is_ok() {
-                        commit.confirm();
-                    } else {
-                        commit.reject();
-                    }
-                }
-            });
+            ctx.spawn_bg_save(
+                "cannot save the project list",
+                false,
+                async move |host| host.set_open_projects(open).await,
+            );
         }
-        _ => unreachable!(),
-    }
-}
 
-fn handle_run_event(ctx: &mut EventCtx<'_>, event: WorkspaceEvent) {
-    match event {
+        // Runs, turns, forks, landings & conflict resolution
         // The run is of the project its repository is in now: `project`
         // says where the person was, and the list says where it is.
         WorkspaceEvent::NewRun {
@@ -521,8 +498,7 @@ fn handle_run_event(ctx: &mut EventCtx<'_>, event: WorkspaceEvent) {
             issue,
             request,
         } => {
-            if !ctx.claim_request(request.as_deref()) {
-                let _ = ctx.take_commit();
+            if !ctx.try_claim(request.as_deref()) {
                 return;
             }
             let job_prompt = Prompt::new(&prompt).images(images);
@@ -543,8 +519,7 @@ fn handle_run_event(ctx: &mut EventCtx<'_>, event: WorkspaceEvent) {
             if let Ok((_, delta)) =
                 ctx.host.mark_closed_crdt(&run, true, ctx.incoming.clone())
             {
-                save_crdt_bg(ctx.host, true, false, ctx.take_commit());
-                ctx.send(HostUpdate::ClassADelta(Box::new(delta)));
+                ctx.send_crdt_and_save(delta, true, false);
             } else {
                 ctx.reject_now();
             }
@@ -557,15 +532,13 @@ fn handle_run_event(ctx: &mut EventCtx<'_>, event: WorkspaceEvent) {
             images,
             ..
         } => {
-            if !ctx.claim_request(request.as_deref()) {
-                let _ = ctx.take_commit();
+            if !ctx.try_claim(request.as_deref()) {
                 return;
             }
             if let Ok((_, delta)) =
                 ctx.host.mark_closed_crdt(&run, false, ctx.incoming.clone())
             {
-                save_crdt_bg(ctx.host, true, false, ctx.take_commit());
-                ctx.send(HostUpdate::ClassADelta(Box::new(delta)));
+                ctx.send_crdt_and_save(delta, true, false);
             }
             let mut said = Prompt::new(&text).images(images);
             said.request.clone_from(&request);
@@ -650,8 +623,7 @@ fn handle_run_event(ctx: &mut EventCtx<'_>, event: WorkspaceEvent) {
             model,
             images,
         } => {
-            if !ctx.claim_request(request.as_deref()) {
-                let _ = ctx.take_commit();
+            if !ctx.try_claim(request.as_deref()) {
                 return;
             }
             let job_prompt = Prompt::new(&prompt).images(images);
@@ -679,53 +651,23 @@ fn handle_run_event(ctx: &mut EventCtx<'_>, event: WorkspaceEvent) {
         }
         WorkspaceEvent::CompareCode { main, fork } => {
             let (job_main, job_fork) = (main.clone(), fork.clone());
-            let (failed_main, failed_fork) = (main.clone(), fork.clone());
-            ctx.spawn_job(
+            ctx.spawn_result(
                 async move |host| host.branch_code(&job_main, &job_fork).await,
-                move |ready, out| {
-                    send_update(
-                        out,
-                        HostUpdate::BranchCode {
-                            main,
-                            fork,
-                            code: CodeState::Ready(ready),
-                        },
-                    );
-                },
-                move |error, out| {
-                    send_update(
-                        out,
-                        HostUpdate::BranchCode {
-                            main: failed_main,
-                            fork: failed_fork,
-                            code: CodeState::Unavailable(error),
-                        },
-                    );
+                move |res| HostUpdate::BranchCode {
+                    main,
+                    fork,
+                    code: match res {
+                        Ok(ready) => CodeState::Ready(ready),
+                        Err(error) => CodeState::Unavailable(error),
+                    },
                 },
             );
         }
         WorkspaceEvent::PreviewLanding { run } => {
-            let (job_run, failed_run) = (run.clone(), run.clone());
-            ctx.spawn_job(
+            let job_run = run.clone();
+            ctx.spawn_result(
                 async move |host| host.preview_landing(&job_run).await,
-                move |landing, out| {
-                    send_update(
-                        out,
-                        HostUpdate::LandingPreview {
-                            run,
-                            preview: Ok(landing),
-                        },
-                    );
-                },
-                move |error, out| {
-                    send_update(
-                        out,
-                        HostUpdate::LandingPreview {
-                            run: failed_run,
-                            preview: Err(error),
-                        },
-                    );
-                },
+                move |preview| HostUpdate::LandingPreview { run, preview },
             );
         }
         WorkspaceEvent::Land { run } => {
@@ -862,12 +804,8 @@ fn handle_run_event(ctx: &mut EventCtx<'_>, event: WorkspaceEvent) {
             );
         }
         WorkspaceEvent::Cancel { run } => ctx.host.cancel(&run),
-        _ => unreachable!(),
-    }
-}
 
-fn handle_shipping_event(ctx: &mut EventCtx<'_>, event: WorkspaceEvent) {
-    match event {
+        // Pull request shipping
         WorkspaceEvent::PreparePullRequest { run } => {
             let (job_run, failed_run) = (run.clone(), run.clone());
             ctx.spawn_job(
@@ -992,49 +930,29 @@ fn handle_shipping_event(ctx: &mut EventCtx<'_>, event: WorkspaceEvent) {
                 },
             );
         }
-        _ => unreachable!(),
-    }
-}
 
-fn handle_plugin_and_settings_event(
-    ctx: &mut EventCtx<'_>,
-    event: WorkspaceEvent,
-) {
-    match event {
+        // Plugins, settings, UI state & Class A CRDT
         WorkspaceEvent::Query { sql } => {
-            ctx.spawn_job(
+            ctx.spawn_result(
                 async move |host| Ok(host.store.query(&sql, 200).await?),
-                |table, out| {
-                    send_update(out, HostUpdate::QueryResult(Ok(table)))
-                },
-                |error, out| {
-                    send_update(out, HostUpdate::QueryResult(Err(error)))
-                },
+                HostUpdate::QueryResult,
             );
         }
         WorkspaceEvent::Picture { run, picture } => {
-            let (job_picture, failed) = (picture.clone(), picture.clone());
-            ctx.spawn_job(
+            let job_picture = picture.clone();
+            ctx.spawn_result(
                 async move |host| host.picture(&run, &job_picture).await,
-                move |data, out| {
-                    send_update(
-                        out,
-                        HostUpdate::Picture {
-                            picture,
-                            data: Some(data),
-                            error: None,
-                        },
-                    );
-                },
-                move |error, out| {
-                    send_update(
-                        out,
-                        HostUpdate::Picture {
-                            picture: failed,
-                            data: None,
-                            error: Some(error),
-                        },
-                    );
+                move |res| match res {
+                    Ok(data) => HostUpdate::Picture {
+                        picture,
+                        data: Some(data),
+                        error: None,
+                    },
+                    Err(error) => HostUpdate::Picture {
+                        picture,
+                        data: None,
+                        error: Some(error),
+                    },
                 },
             );
         }
@@ -1043,29 +961,16 @@ fn handle_plugin_and_settings_event(
             key,
             action,
         } => {
-            let (job_plugin, failed_plugin, failed_key) =
-                (plugin.clone(), plugin.clone(), key.clone());
-            ctx.spawn_job(
+            let job_plugin = plugin.clone();
+            ctx.spawn_result(
                 async move |host| host.plugin_act(&job_plugin, action).await,
-                move |reply, out| {
-                    send_update(
-                        out,
-                        HostUpdate::PluginFetched {
-                            plugin,
-                            key,
-                            reply: reply.unwrap_or_default(),
-                        },
-                    );
-                },
-                move |error, out| {
-                    send_update(
-                        out,
-                        HostUpdate::PluginFetched {
-                            plugin: failed_plugin,
-                            key: failed_key,
-                            reply: serde_json::json!({ "error": error }),
-                        },
-                    );
+                move |res| HostUpdate::PluginFetched {
+                    plugin,
+                    key,
+                    reply: match res {
+                        Ok(reply) => reply.unwrap_or_default(),
+                        Err(error) => serde_json::json!({ "error": error }),
+                    },
                 },
             );
         }
@@ -1241,46 +1146,26 @@ fn handle_plugin_and_settings_event(
         WorkspaceEvent::Ui { event, .. } => {
             if heiko_ui_state::update::computer_only(&event.plugin) {
                 ctx.host.apply_ui(&event);
-                let counted = ctx.host.job();
-                let commit = ctx.take_commit();
-                ctx.host.spawn(async move |host| {
-                    let _counted = counted;
-                    let saved = host.save_ui().await;
-                    if let Err(error) = &saved {
-                        eprintln!(
-                            "heiko-ui: cannot save the interface's state: \
-                             {error:#}"
-                        );
-                    }
-                    if let Some(commit) = commit {
-                        if saved.is_ok() {
-                            commit.confirm();
-                        } else {
-                            commit.reject();
-                        }
-                    }
-                });
+                ctx.spawn_bg_save(
+                    "cannot save the interface's state",
+                    true,
+                    async move |host| host.save_ui().await,
+                );
                 ctx.send(HostUpdate::Ui(event));
             } else {
                 let delta =
                     ctx.host.apply_ui_crdt(&event, ctx.incoming.clone());
-                save_crdt_bg(ctx.host, false, true, ctx.take_commit());
-                ctx.send(HostUpdate::ClassADelta(Box::new(delta)));
+                ctx.send_crdt_and_save(delta, false, true);
             }
         }
         WorkspaceEvent::SyncClassA(remote) => {
             let (changed, joined) = ctx.host.merge_class_a_crdt(*remote);
             if changed {
-                save_crdt_bg(ctx.host, true, true, ctx.take_commit());
-                ctx.send(HostUpdate::ClassADelta(Box::new(joined)));
+                ctx.send_crdt_and_save(joined, true, true);
             }
         }
-        _ => unreachable!(),
-    }
-}
 
-fn handle_megamerge_event(ctx: &mut EventCtx<'_>, event: WorkspaceEvent) {
-    match event {
+        // Always-on project megamerge workspace
         WorkspaceEvent::SetRunWorkspaceExcluded {
             project,
             run,
@@ -1360,12 +1245,7 @@ fn handle_megamerge_event(ctx: &mut EventCtx<'_>, event: WorkspaceEvent) {
                     )
                     .await
                 },
-                move |(view, _snap), out| {
-                    if let Some(mut view) = view {
-                        view.fork_request = done_request;
-                        send_update(out, HostUpdate::Run(Box::new(view)));
-                    }
-                },
+                send_created_run(done_request),
             );
         }
         WorkspaceEvent::ForkRunFromWorkspaceDependency {
@@ -1385,12 +1265,7 @@ fn handle_megamerge_event(ctx: &mut EventCtx<'_>, event: WorkspaceEvent) {
                     )
                     .await
                 },
-                move |(view, _snap), out| {
-                    if let Some(mut view) = view {
-                        view.fork_request = request;
-                        send_update(out, HostUpdate::Run(Box::new(view)));
-                    }
-                },
+                send_created_run(request),
                 alert_handler("Could not fork from the sibling run"),
             );
         }
@@ -1481,9 +1356,7 @@ fn handle_megamerge_event(ctx: &mut EventCtx<'_>, event: WorkspaceEvent) {
                 path.clone(),
                 diff_key.clone(),
             );
-            let (err_project, err_repo, err_path) =
-                (project.clone(), repo.clone(), path.clone());
-            ctx.spawn_job(
+            ctx.spawn_result(
                 async move |host| {
                     let (loaded_key, diff) = host
                         .load_project_workspace_file_diff(
@@ -1498,9 +1371,8 @@ fn handle_megamerge_event(ctx: &mut EventCtx<'_>, event: WorkspaceEvent) {
                     );
                     Ok((loaded_key, diff))
                 },
-                move |(diff_key, diff), out| {
-                    send_update(
-                        out,
+                move |res| match res {
+                    Ok((diff_key, diff)) => {
                         HostUpdate::ProjectWorkspaceFileDiff {
                             project,
                             repo,
@@ -1508,22 +1380,21 @@ fn handle_megamerge_event(ctx: &mut EventCtx<'_>, event: WorkspaceEvent) {
                             diff_key,
                             diff,
                             error: None,
-                        },
-                    );
-                },
-                move |error, out| {
-                    eprintln!("heiko-ui: cannot load Workspace diff: {error}");
-                    send_update(
-                        out,
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!(
+                            "heiko-ui: cannot load Workspace diff: {error}"
+                        );
                         HostUpdate::ProjectWorkspaceFileDiff {
-                            project: err_project,
-                            repo: err_repo,
-                            path: err_path,
+                            project,
+                            repo,
+                            path,
                             diff_key,
                             diff: None,
                             error: Some(error),
-                        },
-                    );
+                        }
+                    }
                 },
             );
         }
@@ -1551,6 +1422,10 @@ fn handle_megamerge_event(ctx: &mut EventCtx<'_>, event: WorkspaceEvent) {
                 alert_handler("Could not open Workspace in editor"),
             );
         }
-        _ => unreachable!(),
+        WorkspaceEvent::PluginCall { .. }
+        | WorkspaceEvent::AskViews(_)
+        | WorkspaceEvent::DropViews(_)
+        | WorkspaceEvent::Pair(_) => {}
     }
+    ctx.finish();
 }
