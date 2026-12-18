@@ -10,7 +10,12 @@ use heiko_ui_state::{
 };
 use serde_json::{Map, Value, json};
 
-use super::{ended_bar_for, logical_item_id, unique_item_id};
+use super::{
+    ended_bar_for,
+    logical_item_id,
+    stamp_row_revisions,
+    unique_item_id,
+};
 use crate::{
     RuneShellState,
     shell::luau_root::{
@@ -178,10 +183,6 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<Value> {
                 "title": "",
                 "can_cancel": false,
                 "cancelling": false,
-                "fork_origin": Value::Null,
-                "review": Value::Null,
-                "alert": Value::Null,
-                "fork_failure": Value::Null,
             }));
         };
         let project_label = (!run.project.0.is_empty())
@@ -191,11 +192,9 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<Value> {
                 workspace
                     .synced
                     .catalog
-                    .projects
-                    .iter()
-                    .find(|entry| entry.id.0.as_str() == id)
-                    .map(|entry| entry.name.clone())
-                    .unwrap_or_else(|| id.to_owned())
+                    .project(&heiko_ui_plugin::ProjectId::from(id))
+                    .map_or(id, |entry| entry.name.as_str())
+                    .to_owned()
             })
             .unwrap_or_default();
         let branch = run
@@ -424,11 +423,7 @@ fn capture_run_fork(state: &RuneShellState) -> Option<Value> {
             &checkpoint_positions,
             failure.is_some(),
         ));
-        for cp in &mut checkpoints {
-            if let Some(obj) = cp.as_object_mut() {
-                obj.insert("revision".into(), json!(revision));
-            }
-        }
+        stamp_row_revisions(&mut checkpoints, &revision);
 
         Some(json!({
             "run": run.id.0.as_ref(),

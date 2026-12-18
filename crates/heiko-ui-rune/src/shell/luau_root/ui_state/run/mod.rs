@@ -59,27 +59,16 @@ pub(super) fn insert(
     transcript::insert(&mut domain, state, allows_inspector);
     composer::insert(&mut domain, state, compact);
     for (k, mut v) in domain {
-        strip_nulls(&mut v);
+        super::nav::strip_nulls_in_place(&mut v);
         map.insert(k, v);
     }
 }
 
-/// Recursively removes `Value::Null` entries from JSON objects so optional
-/// fields arrive in Luau as `nil` rather than `mlua::null` userdata.
-fn strip_nulls(value: &mut Value) {
-    match value {
-        Value::Object(obj) => {
-            obj.retain(|_, v| !v.is_null());
-            for v in obj.values_mut() {
-                strip_nulls(v);
-            }
+pub(super) fn stamp_row_revisions(rows: &mut [Value], revision: &str) {
+    for row in rows {
+        if let Some(obj) = row.as_object_mut() {
+            obj.insert("revision".into(), serde_json::json!(revision));
         }
-        Value::Array(arr) => {
-            for v in arr.iter_mut() {
-                strip_nulls(v);
-            }
-        }
-        _ => {}
     }
 }
 
@@ -314,7 +303,7 @@ pub(crate) fn inspector_tab_ids(
         crate::plugins::contributions_by(state, points::PANE, &at_run)
     {
         let title = if pane.title.trim().is_empty() {
-            display_owner(owner)
+            display_owner(owner, "Panel", 64)
         } else {
             capped(pane.title.trim(), 64)
         };
@@ -329,7 +318,7 @@ fn inspector_node_title(node: &Node, owner: &str) -> String {
     {
         return capped(title.trim(), 64);
     }
-    display_owner(owner)
+    display_owner(owner, "Panel", 64)
 }
 
 fn extract_node_title(node: &Node) -> Option<&str> {
@@ -357,15 +346,15 @@ fn extract_plan_title(node: &heiko_ui_client::plan::Node) -> Option<&str> {
     }
 }
 
-fn display_owner(owner: &str) -> String {
-    let trimmed = owner.strip_prefix("heiko-").unwrap_or(owner);
+pub(super) fn display_owner(raw: &str, fallback: &str, limit: usize) -> String {
+    let trimmed = raw.strip_prefix("heiko-").unwrap_or(raw).trim();
     let mut chars = trimmed.chars();
     match chars.next() {
         Some(first) => {
             let mut label = first.to_uppercase().to_string();
             label.push_str(chars.as_str());
-            capped(&label, 64)
+            capped(&label, limit)
         }
-        None => "Panel".to_owned(),
+        None => fallback.to_owned(),
     }
 }

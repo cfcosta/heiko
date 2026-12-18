@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use heiko_agent::event::StopReason;
+use heiko_ui_data::format::counted;
 use heiko_ui_plugin::{ENTRY, points::SetupAt};
 use heiko_ui_state::{
     attention::Attention,
@@ -14,12 +15,13 @@ use heiko_ui_state::{
     view::{Item, Origin, RunStatus, RunView},
     workspace::{
         AddTo,
-        headless::{HeadlessWorkspace, PluginSetupStep, run_attention},
+        headless::{HeadlessWorkspace, run_attention},
     },
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use super::nav::strip_nulls;
 use crate::{
     RuneShellState,
     plugin_page::local_plugin_page,
@@ -42,44 +44,44 @@ const SETTINGS_SLOT: &str = "native/plugin-settings";
 
 pub(super) fn populate(
     state: &RuneShellState,
-    navigation: &NavigationSnapshot,
+    _navigation: &NavigationSnapshot,
     map: &mut Map<String, Value>,
 ) {
-    let project = navigation.project.as_deref();
-    let route = state.with_workspace(|ws| ws.route().clone());
+    let mut put = |k: &str, v: Option<Value>| {
+        if let Some(v) = v {
+            map.insert(k.into(), strip_nulls(v));
+        }
+    };
+    let model = state.active_model_choice();
+    let (
+        route,
+        setup_repos,
+        setup_ready,
+        pair_flow,
+        phones,
+        repo_rows,
+        repo_add,
+    ) = state.with_workspace(|ws| {
+        let route = ws.route().clone();
+        (
+            route,
+            capture_setup_repos(state, ws),
+            capture_setup_ready(state, ws, &model),
+            capture_pair_flow(ws),
+            capture_phones_management(state, ws),
+            capture_repository_rows(state, ws),
+            capture_repository_add(state, ws),
+        )
+    });
 
-    if let Some(setup) = capture_setup(state, &route) {
-        map.insert("setup".into(), setup);
-    }
-    if let Some(setup_repos) =
-        state.with_workspace(|ws| capture_setup_repos(state, ws))
-    {
-        map.insert("setup_repos".into(), setup_repos);
-    }
-    if let Some(setup_ready) = capture_setup_ready(state, &route) {
-        map.insert("setup_ready".into(), setup_ready);
-    }
-    if let Some(pair_flow) = capture_pair_flow(state) {
-        map.insert("pair_flow".into(), pair_flow);
-    }
-    if let Some(phones) =
-        state.with_workspace(|ws| capture_phones_management(state, ws))
-    {
-        map.insert("phones_management".into(), phones);
-    }
-    if let Some(repo_rows) =
-        state.with_workspace(|ws| capture_repository_rows(state, ws))
-    {
-        map.insert("repository_rows".into(), repo_rows);
-    }
-    if let Some(repo_add) =
-        state.with_workspace(|ws| capture_repository_add(state, ws))
-    {
-        map.insert("repository_add".into(), repo_add);
-    }
-    if let Some(settings) = capture_settings(state, &route, project) {
-        map.insert("settings".into(), settings);
-    }
+    put("setup", capture_setup(state, &route));
+    put("setup_repos", setup_repos);
+    put("setup_ready", setup_ready);
+    put("pair_flow", pair_flow);
+    put("phones_management", phones);
+    put("repository_rows", repo_rows);
+    put("repository_add", repo_add);
+    put("settings", capture_settings(state, &route));
 }
 
 fn step_json(step: SetupStep) -> Value {
@@ -100,44 +102,33 @@ fn capture_setup(state: &RuneShellState, route: &Route) -> Option<Value> {
         return None;
     };
     let contributions = plugin_setup_steps(state);
-    let meta = contributions
-        .iter()
-        .map(|(step, view)| PluginSetupStep {
-            step: *step,
-            title: view.title.clone(),
-            at: view.at,
-            disabled: view.disabled.is_some(),
-        })
-        .collect::<Vec<_>>();
     let stages = Stage::all(
-        meta.iter()
-            .map(|entry| (entry.step, entry.title.clone(), entry.at)),
+        contributions
+            .iter()
+            .map(|(step, view)| (*step, view.title.clone(), view.at)),
     );
     let active = contributions
         .iter()
         .find(|(step, _)| *step == current)
         .map(|(_, view)| view);
-    let providers = if active.is_some_and(|view| view.at == SetupAt::Model) {
-        contributions
-            .iter()
-            .filter(|(_, view)| view.at == SetupAt::Model)
-            .map(|(step, view)| {
-                let mut obj = Map::new();
-                obj.insert("step".into(), step_json(*step));
-                obj.insert("label".into(), json!(provider_name(view)));
-                if let Some(disabled) = &view.disabled {
-                    obj.insert("disabled".into(), json!(disabled));
-                }
-                Value::Object(obj)
-            })
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
-    let provider = contributions.into_iter().find_map(|(step, view)| {
-        (step == current && view.disabled.is_none()).then_some(view)
-    });
-    let skip = match (&current, &provider) {
+    let providers: Vec<Value> =
+        if active.is_some_and(|view| view.at == SetupAt::Model) {
+            contributions
+                .iter()
+                .filter(|(_, view)| view.at == SetupAt::Model)
+                .map(|(step, view)| {
+                    json!({
+                        "step": step_json(*step),
+                        "label": provider_name(view),
+                        "disabled": view.disabled,
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+    let provider = active.filter(|view| view.disabled.is_none());
+    let skip = match (&current, provider) {
         (SetupStep::Plugin { .. }, None) => Some("Continue"),
         (SetupStep::Plugin { .. }, Some(view)) if !view.required => {
             Some("Skip for now")
@@ -154,28 +145,18 @@ fn capture_setup(state: &RuneShellState, route: &Route) -> Option<Value> {
         })
     });
     let active_stage = current.stage(&stages).map(|index| index + 1);
-    let stage_names = stages
-        .into_iter()
-        .map(|stage| stage.name)
-        .collect::<Vec<_>>();
-    let mut obj = Map::new();
-    obj.insert("current".into(), step_json(current));
-    obj.insert("revision".into(), json!(state.setup_revision.to_string()));
-    if let Some(idx) = active_stage {
-        obj.insert("active_stage".into(), json!(idx));
-    }
-    obj.insert("stages".into(), json!(stage_names));
-    obj.insert("providers".into(), Value::Array(providers));
-    if let Some(label) = cancel {
-        obj.insert("cancel".into(), json!(label));
-    }
-    if let Some(label) = skip {
-        obj.insert("skip".into(), json!(label));
-    }
-    if provider.is_some() {
-        obj.insert("slot".into(), json!(SETUP_PROVIDER_SLOT));
-    }
-    Some(Value::Object(obj))
+    let stage_names: Vec<String> =
+        stages.into_iter().map(|stage| stage.name).collect();
+    Some(json!({
+        "current": step_json(current),
+        "revision": state.setup_revision.to_string(),
+        "active_stage": active_stage,
+        "stages": stage_names,
+        "providers": providers,
+        "cancel": cancel,
+        "skip": skip,
+        "slot": provider.map(|_| SETUP_PROVIDER_SLOT),
+    }))
 }
 
 fn capture_setup_repos(
@@ -235,8 +216,7 @@ fn capture_setup_repos(
         (AddTo::New(_), 0) => "Create project".into(),
         (AddTo::Project(_), 0) => "Add repositories".into(),
         (_, 0) => "Clone repositories".into(),
-        (_, 1) => "Clone 1 repository".into(),
-        (_, count) => format!("Clone {count} repositories"),
+        (_, count) => format!("Clone {}", counted(count, "repository")),
     };
     let fetch_state = match &workspace.setup.repos_state {
         ReposState::Idle => json!({ "kind": "idle" }),
@@ -288,122 +268,112 @@ fn capture_setup_repos(
     } else {
         (hidden > 0).then(|| format!("Show {hidden} more"))
     };
-    let revision = digest(&row_ids);
-    let mut obj = Map::new();
-    obj.insert("revision".into(), json!(revision));
-    obj.insert("count".into(), json!(rows.len()));
-    obj.insert("start".into(), json!(0));
-    obj.insert("rows".into(), Value::Array(rows));
-    obj.insert("total_repositories".into(), json!(total));
-    obj.insert("selected".into(), json!(selected.len()));
-    obj.insert("unavailable_selected".into(), json!(unavailable_selected));
-    obj.insert("title".into(), json!(title));
-    obj.insert("show_project_name".into(), json!(show_project_name));
-    obj.insert("state".into(), fetch_state);
-    if let Some(label) = more {
-        obj.insert("more".into(), json!(label));
-    }
-    obj.insert("submit".into(), json!(submit));
-    obj.insert("can_submit".into(), json!(can_submit));
-    obj.insert("can_skip".into(), json!(can_skip));
-    Some(Value::Object(obj))
+    Some(json!({
+        "revision": digest(&row_ids),
+        "count": rows.len(),
+        "start": 0,
+        "rows": rows,
+        "total_repositories": total,
+        "selected": selected.len(),
+        "unavailable_selected": unavailable_selected,
+        "title": title,
+        "show_project_name": show_project_name,
+        "state": fetch_state,
+        "more": more,
+        "submit": submit,
+        "can_submit": can_submit,
+        "can_skip": can_skip,
+    }))
 }
 
-fn capture_setup_ready(state: &RuneShellState, route: &Route) -> Option<Value> {
-    if route != &Route::Setup(SetupStep::Ready) {
+fn capture_setup_ready(
+    state: &RuneShellState,
+    workspace: &HeadlessWorkspace,
+    model: &heiko_ui_state::models::ModelChoice,
+) -> Option<Value> {
+    if workspace.route() != &Route::Setup(SetupStep::Ready) {
         return None;
     }
-    let model = state.active_model_choice();
-    state.with_workspace(|workspace| {
-        if workspace.route() != &Route::Setup(SetupStep::Ready) {
-            return None;
+    let prompt = state.setup_first_task.text();
+    let into = workspace
+        .adding_into()
+        .unwrap_or_else(|| workspace.adding_to.clone());
+    let mut seen = BTreeSet::new();
+    let mut clone_ids = Vec::new();
+    let mut clones = Vec::new();
+    for clone in &workspace.setup.clones {
+        let id = digest((&into, state.setup_revision, &clone.name));
+        if !seen.insert(id.clone()) {
+            continue;
         }
-        let prompt = state.setup_first_task.text();
-        let into = workspace
-            .adding_into()
-            .unwrap_or_else(|| workspace.adding_to.clone());
-        let mut seen = BTreeSet::new();
-        let mut clone_ids = Vec::new();
-        let mut clones = Vec::new();
-        for clone in &workspace.setup.clones {
-            let id = digest((&into, state.setup_revision, &clone.name));
-            if !seen.insert(id.clone()) {
-                continue;
-            }
-            let phase = match &clone.state {
-                CloneState::Ready => json!({ "kind": "ready" }),
-                CloneState::Failed(message) => json!({
-                    "kind": "failed",
-                    "message": capped(message, 180),
-                }),
-                CloneState::Cloning { share, detail } => json!({
-                    "kind": "progress",
-                    "percent": (share.clamp(0.0, 1.0) * 100.0).round() as u8,
-                    "detail": capped(detail, 100),
-                }),
-            };
-            clone_ids.push(id.clone());
-            clones.push(json!({
-                "id": id,
-                "name": capped(&clone.name, 128),
-                "state": phase,
-            }));
-        }
-        let clone_revision = digest(&clone_ids);
-        let waiting = workspace
-            .first_run_wait()
-            .map(|wait| capped(&first_run_wait_text(wait), 220));
-        let model_label = if workspace.synced.catalog.models.access.signed_in
-            && !model.model.is_empty()
-        {
-            capped(&model.model, 128)
-        } else {
-            "no model yet".into()
+        let phase = match &clone.state {
+            CloneState::Ready => json!({ "kind": "ready" }),
+            CloneState::Failed(message) => json!({
+                "kind": "failed",
+                "message": capped(message, 180),
+            }),
+            CloneState::Cloning { share, detail } => json!({
+                "kind": "progress",
+                "percent": (share.clamp(0.0, 1.0) * 100.0).round() as u8,
+                "detail": capped(detail, 100),
+            }),
         };
-        let mut obj = Map::new();
-        obj.insert("count".into(), json!(clones.len()));
-        obj.insert("clone_revision".into(), json!(clone_revision));
-        obj.insert("start".into(), json!(0));
-        obj.insert("clones".into(), Value::Array(clones));
-        obj.insert("model".into(), json!(model_label));
-        if let Some(wait) = waiting {
-            obj.insert("waiting".into(), json!(wait));
-        }
-        obj.insert("can_start".into(), json!(!prompt.trim().is_empty()));
-        Some(Value::Object(obj))
-    })
+        clone_ids.push(id.clone());
+        clones.push(json!({
+            "id": id,
+            "name": capped(&clone.name, 128),
+            "state": phase,
+        }));
+    }
+    let waiting = workspace
+        .first_run_wait()
+        .map(|wait| capped(&first_run_wait_text(wait), 220));
+    let model_label = if workspace.synced.catalog.models.access.signed_in
+        && !model.model.is_empty()
+    {
+        capped(&model.model, 128)
+    } else {
+        "no model yet".into()
+    };
+    Some(json!({
+        "count": clones.len(),
+        "clone_revision": digest(&clone_ids),
+        "start": 0,
+        "clones": clones,
+        "model": model_label,
+        "waiting": waiting,
+        "can_start": !prompt.trim().is_empty(),
+    }))
 }
 
-fn capture_pair_flow(state: &RuneShellState) -> Option<Value> {
-    state.with_workspace(|ws| {
-        let Route::Pair(step) = ws.route() else {
-            return None;
-        };
-        let step_name = match step {
-            PairStep::Welcome => "welcome",
-            PairStep::Scan => "scan",
-            PairStep::Address => "address",
-            PairStep::Paired => "paired",
-            PairStep::Unreachable => "unreachable",
-        };
-        let progress = ws.pairing.progress();
-        let can_back = *step == PairStep::Scan
-            || (*step == PairStep::Address
-                && !matches!(progress, PairProgress::Compare { .. }));
-        let can_cancel = *step == PairStep::Address
-            && matches!(
-                progress,
-                PairProgress::Connecting { .. }
-                    | PairProgress::Compare { .. }
-                    | PairProgress::Pairing { .. }
-            );
-        Some(json!({
-            "step": step_name,
-            "has_native_controls": *step != PairStep::Welcome,
-            "can_back": can_back,
-            "can_cancel": can_cancel,
-        }))
-    })
+fn capture_pair_flow(ws: &HeadlessWorkspace) -> Option<Value> {
+    let Route::Pair(step) = ws.route() else {
+        return None;
+    };
+    let step_name = match step {
+        PairStep::Welcome => "welcome",
+        PairStep::Scan => "scan",
+        PairStep::Address => "address",
+        PairStep::Paired => "paired",
+        PairStep::Unreachable => "unreachable",
+    };
+    let progress = ws.pairing.progress();
+    let can_back = *step == PairStep::Scan
+        || (*step == PairStep::Address
+            && !matches!(progress, PairProgress::Compare { .. }));
+    let can_cancel = *step == PairStep::Address
+        && matches!(
+            progress,
+            PairProgress::Connecting { .. }
+                | PairProgress::Compare { .. }
+                | PairProgress::Pairing { .. }
+        );
+    Some(json!({
+        "step": step_name,
+        "has_native_controls": *step != PairStep::Welcome,
+        "can_back": can_back,
+        "can_cancel": can_cancel,
+    }))
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -485,34 +455,22 @@ fn capture_phones_management(
         if !seen_devices.insert(id.clone()) {
             continue;
         }
-        let mut row = Map::new();
-        row.insert("id".into(), json!(id));
-        row.insert("name".into(), json!(capped(&device.name, 120)));
-        row.insert(
-            "paired_at".into(),
-            json!(capped(&format_when(&device.paired_at), 64)),
-        );
-        if let Some(seen) = device.last_seen.as_deref() {
-            row.insert(
-                "last_seen".into(),
-                json!(capped(&format_when(seen), 64)),
-            );
-        }
-        paired.push(Value::Object(row));
+        paired.push(json!({
+            "id": id,
+            "name": capped(&device.name, 120),
+            "paired_at": capped(&format_when(&device.paired_at), 64),
+            "last_seen": device.last_seen.as_deref().map(|s| capped(&format_when(s), 64)),
+        }));
     }
 
-    let mut obj = Map::new();
-    obj.insert("allowed".into(), json!(raw.allowed));
-    if let Some(listening) = raw.listening.as_deref() {
-        obj.insert("listening".into(), json!(capped(listening, 120)));
-    }
-    if let Some(error) = raw.error.as_deref() {
-        obj.insert("error".into(), json!(capped(error, 240)));
-    }
-    obj.insert("addresses".into(), Value::Array(addresses));
-    obj.insert("paired".into(), Value::Array(paired));
-    obj.insert("has_pairing_slot".into(), json!(raw.allowed));
-    Some(Value::Object(obj))
+    Some(json!({
+        "allowed": raw.allowed,
+        "listening": raw.listening.as_deref().map(|l| capped(l, 120)),
+        "error": raw.error.as_deref().map(|e| capped(e, 240)),
+        "addresses": addresses,
+        "paired": paired,
+        "has_pairing_slot": raw.allowed,
+    }))
 }
 
 fn capture_repository_rows(
@@ -532,31 +490,19 @@ fn capture_repository_rows(
     let revision =
         digest(repos.iter().map(|repo| &repo.id).collect::<Vec<_>>());
     let build_row = |repo: &Repo| {
-        let mut obj = Map::new();
-        obj.insert("id".into(), json!(repo.id.0.to_string()));
-        obj.insert("name".into(), json!(capped(&repo.name, 120)));
-        obj.insert(
-            "branch".into(),
-            json!(capped(repo.trunk.as_deref().unwrap_or("main"), 120)),
-        );
-        obj.insert(
-            "project".into(),
-            json!(
-                catalog
-                    .project(&repo.project)
-                    .map_or_else(String::new, |p| capped(&p.name, 120))
-            ),
-        );
-        obj.insert("open_prs".into(), json!(repo.open_prs));
-        obj.insert("runs".into(), Value::Array(repo_runs(workspace, repo)));
-        obj.insert("unpushed".into(), json!(repo_unpushed(workspace, repo)));
-        if let Some(pending) = operations.pending(catalog, repo) {
-            obj.insert("pending".into(), json!(pending));
-        }
-        if let Some(error) = operations.error(repo) {
-            obj.insert("error".into(), json!(error));
-        }
-        Value::Object(obj)
+        json!({
+            "id": repo.id.0.to_string(),
+            "name": capped(&repo.name, 120),
+            "branch": capped(repo.trunk.as_deref().unwrap_or("main"), 120),
+            "project": catalog
+                .project(&repo.project)
+                .map_or_else(String::new, |p| capped(&p.name, 120)),
+            "open_prs": repo.open_prs,
+            "runs": repo_runs(workspace, repo),
+            "unpushed": repo_unpushed(workspace, repo),
+            "pending": operations.pending(catalog, repo),
+            "error": operations.error(repo),
+        })
     };
     let mut can_move = false;
     let destinations = active.and_then(|repo| {
@@ -593,19 +539,15 @@ fn capture_repository_rows(
         }))
     });
     let rows = repos.iter().map(|repo| build_row(repo)).collect::<Vec<_>>();
-    let mut obj = Map::new();
-    obj.insert("revision".into(), json!(revision));
-    obj.insert("count".into(), json!(rows.len()));
-    obj.insert("start".into(), json!(0));
-    obj.insert("rows".into(), Value::Array(rows));
-    if let Some(selected) = active {
-        obj.insert("selected".into(), build_row(selected));
-    }
-    if let Some(dest) = destinations {
-        obj.insert("destinations".into(), dest);
-    }
-    obj.insert("can_move".into(), json!(can_move));
-    Some(Value::Object(obj))
+    Some(json!({
+        "revision": revision,
+        "count": rows.len(),
+        "start": 0,
+        "rows": rows,
+        "selected": active.map(build_row),
+        "destinations": destinations,
+        "can_move": can_move,
+    }))
 }
 
 fn repo_runs(workspace: &HeadlessWorkspace, repo: &Repo) -> Vec<Value> {
@@ -764,25 +706,15 @@ fn capture_repository_add(
             "rows": rows,
         })
     });
-    let mut obj = Map::new();
-    if let Some(name) = name {
-        obj.insert("project".into(), json!(name));
-    }
-    obj.insert("can_choose_folder".into(), json!(can_choose_folder));
-    if let Some(status) = status {
-        obj.insert("status".into(), json!(status));
-    }
-    if let Some(clones) = clones {
-        obj.insert("clones".into(), clones);
-    }
-    Some(Value::Object(obj))
+    Some(json!({
+        "project": name,
+        "can_choose_folder": can_choose_folder,
+        "status": status,
+        "clones": clones,
+    }))
 }
 
-fn capture_settings(
-    state: &RuneShellState,
-    route: &Route,
-    _project: Option<&str>,
-) -> Option<Value> {
+fn capture_settings(state: &RuneShellState, route: &Route) -> Option<Value> {
     let Route::Plugin {
         plugin,
         page,
@@ -801,16 +733,12 @@ fn capture_settings(
                  framed: bool,
                  slot: Option<&str>,
                  message: Option<String>| {
-        let mut obj = Map::new();
-        obj.insert("title".into(), json!(title));
-        obj.insert("framed".into(), json!(framed));
-        if let Some(slot) = slot {
-            obj.insert("slot".into(), json!(slot));
-        }
-        if let Some(message) = message {
-            obj.insert("message".into(), json!(message));
-        }
-        Value::Object(obj)
+        json!({
+            "title": title,
+            "framed": framed,
+            "slot": slot,
+            "message": message,
+        })
     };
 
     if state.remote_connection().is_some() {

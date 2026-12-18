@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use heiko_agent::tool::RunId;
-use heiko_ui_data::diff::ChangeKind;
+use heiko_ui_data::{diff::ChangeKind, format::counted};
 use heiko_ui_state::{
     project_workspace::{
         ConflictResolutionState,
@@ -17,10 +17,13 @@ use heiko_ui_state::{
 };
 use serde_json::{Map, Value, json};
 
-use super::super::{
-    display_capped as display,
-    native_diff,
-    plugin_helpers::{map_model_ref, map_provider_model_ref},
+use super::{
+    super::{
+        display_capped as display,
+        native_diff,
+        plugin_helpers::{map_model_ref, map_provider_model_ref},
+    },
+    nav::strip_nulls,
 };
 use crate::{
     RuneShellState,
@@ -91,23 +94,19 @@ fn discard_confirm_prompt(snap: &ProjectWorkspaceSnapshot) -> String {
     let files = snap.dirty_files.len();
     let repos = dirty_repo_count(snap);
     let saved = snap.user_commits_above_megamerge;
-    let file_noun = if files == 1 { "file" } else { "files" };
-    let saved_noun = if saved == 1 { "change" } else { "changes" };
+    let file_part = counted(files, "file");
+    let saved_part = counted(saved, "saved change");
 
     match (files > 0, saved > 0) {
         (true, true) if repos > 1 => format!(
-            "Discard {files} {file_noun} across {repos} repositories and {saved} saved {saved_noun}?"
+            "Discard {file_part} across {repos} repositories and {saved_part}?"
         ),
-        (true, true) => {
-            format!(
-                "Discard {files} {file_noun} and {saved} saved {saved_noun}?"
-            )
-        }
+        (true, true) => format!("Discard {file_part} and {saved_part}?"),
         (true, false) if repos > 1 => {
-            format!("Discard {files} {file_noun} across {repos} repositories?")
+            format!("Discard {file_part} across {repos} repositories?")
         }
-        (true, false) => format!("Discard {files} {file_noun}?"),
-        (false, true) => format!("Discard {saved} saved {saved_noun}?"),
+        (true, false) => format!("Discard {file_part}?"),
+        (false, true) => format!("Discard {saved_part}?"),
         (false, false) => "Discard workspace changes?".to_owned(),
     }
 }
@@ -152,240 +151,183 @@ fn notice_for(
         .map(|n| display(n, 320))
 }
 
-fn put_opt(obj: &mut Map<String, Value>, key: &str, val: Option<Value>) {
-    if let Some(v) = val {
-        obj.insert(key.into(), v);
-    }
-}
-
 fn build_rail(
-    state: &RuneShellState,
     snap: Option<&ProjectWorkspaceSnapshot>,
     ui: &WorkspaceUiState,
     project: &str,
     loading_repos: &[String],
-    compact: bool,
+    surface: ProjectWorkspaceSurface,
+    can_launch: bool,
 ) -> Value {
-    let snapshot_loaded = snap.is_some();
-    let surface = match snap {
-        Some(s) => s.surface(),
-        None if loading_repos.is_empty() => {
-            ProjectWorkspaceSurface::EmptyNoRepos
-        }
-        None => ProjectWorkspaceSurface::CombinedDiff,
+    let Some(s) = snap else {
+        return json!({
+            "project": project,
+            "snapshot_revision": 0,
+            "snapshot_loaded": false,
+            "surface": surface_str(surface),
+            "can_open_terminal": can_launch,
+            "can_open_editor": can_launch,
+            "resolving_with_agent": false,
+            "terminal_picker_open": false,
+            "has_dirty": false,
+            "dirty_added": 0,
+            "dirty_removed": 0,
+            "user_commits_above_megamerge": 0,
+            "repo_names": loading_repos,
+            "included_run_count": 0,
+            "runs": [],
+            "origin_sync": { "up_to_date": true, "behind_commits": 0 },
+            "repo_errors": [],
+            "omitted_large_files": [],
+            "has_surface": surface != ProjectWorkspaceSurface::EmptyNoRepos,
+        });
     };
-    let can_launch = state.supports_client_workspace_terminal() && !compact;
-    let repo_names: Vec<String> = snap
-        .map(|s| s.repo_names.clone())
-        .unwrap_or_else(|| loading_repos.to_vec());
-    let queued_route = snap.and_then(|s| ui.effective_queued_route(s));
 
+    let queued_route = ui.effective_queued_route(s);
     let mut included_run_count = 0usize;
-    let runs: Vec<Value> = snap
-        .map(|s| {
-            s.runs
+    let runs: Vec<Value> = s
+        .runs
+        .iter()
+        .map(|row| {
+            let excluded = ui.effective_excluded(s, &row.run);
+            if !excluded {
+                included_run_count += 1;
+            }
+            let optimistic_pending = ui
+                .optimistic_excluded
+                .get(&row.run)
+                .is_some_and(|(_, ex)| *ex != row.excluded);
+            let status = match row.status {
+                WorkspaceRunStatus::InProgress => "in_progress",
+                WorkspaceRunStatus::InReview => "in_review",
+            };
+            let main_conflict_paths = s
+                .origin_sync
+                .main_conflicted_runs
                 .iter()
-                .map(|row| {
-                    let excluded = ui.effective_excluded(s, &row.run);
-                    if !excluded {
-                        included_run_count += 1;
-                    }
-                    let optimistic_pending = ui
-                        .optimistic_excluded
-                        .get(&row.run)
-                        .is_some_and(|(_, ex)| *ex != row.excluded);
-                    let status = match row.status {
-                        WorkspaceRunStatus::InProgress => "in_progress",
-                        WorkspaceRunStatus::InReview => "in_review",
-                    };
-                    let needs_rebase =
-                        s.origin_sync.un_rebased_runs.contains(&row.run);
-                    let main_conflict_paths: Vec<String> = s
-                        .origin_sync
-                        .main_conflicted_runs
-                        .iter()
-                        .find(|(r, _)| r == &row.run)
-                        .map(|(_, paths)| paths.clone())
-                        .unwrap_or_default();
-                    let mut entry = json!({
-                        "id": row.run.0.as_ref(),
-                        "title": display(&row.title, 180),
-                        "status": status,
-                        "running": row.running,
-                        "excluded": excluded,
-                        "optimistic_pending": optimistic_pending,
-                        "touched_repos": row.touched_repos,
-                        "conflicted": row.conflicted,
-                        "needs_rebase": needs_rebase,
-                        "main_conflict_paths": main_conflict_paths,
-                    });
-                    if let Some(q) =
-                        queued_route.filter(|q| q.target_run == row.run)
-                    {
-                        entry["queued_route"] = json!({
-                            "target_run": q.target_run.0.as_ref(),
-                            "commit_title": display(&q.commit_title, 180),
-                            "file_count": q.file_count,
-                        });
-                    }
-                    entry
-                })
-                .collect()
+                .find(|(r, _)| r == &row.run)
+                .map(|(_, paths)| paths.as_slice())
+                .unwrap_or(&[]);
+            let queued = queued_route
+                .filter(|q| q.target_run == row.run)
+                .map(|q| {
+                    json!({
+                        "target_run": q.target_run.0.as_ref(),
+                        "commit_title": display(&q.commit_title, 180),
+                        "file_count": q.file_count,
+                    })
+                });
+            json!({
+                "id": row.run.0.as_ref(),
+                "title": display(&row.title, 180),
+                "status": status,
+                "running": row.running,
+                "excluded": excluded,
+                "optimistic_pending": optimistic_pending,
+                "touched_repos": row.touched_repos,
+                "conflicted": row.conflicted,
+                "needs_rebase": s.origin_sync.un_rebased_runs.contains(&row.run),
+                "main_conflict_paths": main_conflict_paths,
+                "queued_route": queued,
+            })
         })
-        .unwrap_or_default();
+        .collect();
 
-    let (
-        snapshot_revision,
-        has_dirty,
-        dirty_added,
-        dirty_removed,
-        user_commits,
-        resolving_with_agent,
-        up_to_date,
-        behind_commits,
-        repo_errors,
-        omitted_large_files,
-        last_notice,
-        move_feedback,
-        extract_outcome,
-        terminal_picker_open,
-    ) = if let Some(s) = snap {
-        let errors: Vec<Value> = s
-            .repo_errors
-            .iter()
-            .map(|(repo, msg)| {
-                json!({ "repo": display(repo, 120), "message": display(msg, 240) })
+    let repo_errors: Vec<Value> = s
+        .repo_errors
+        .iter()
+        .map(|(repo, msg)| {
+            json!({ "repo": display(repo, 120), "message": display(msg, 240) })
+        })
+        .collect();
+    let omitted_large_files: Vec<Value> = s
+        .omitted_large_files
+        .iter()
+        .map(|f| {
+            json!({
+                "repo": f.repo,
+                "path": f.path,
+                "size": f.size,
+                "max_size": f.max_size,
             })
-            .collect();
-        let omitted: Vec<Value> = s
-            .omitted_large_files
-            .iter()
-            .map(|f| {
-                json!({
-                    "repo": f.repo,
-                    "path": f.path,
-                    "size": f.size,
-                    "max_size": f.max_size,
-                })
-            })
-            .collect();
-        let mf = ui.move_feedback.as_ref().map(|fb| match fb {
-            MoveFeedback::Pending { target_run } => json!({
-                "kind": "pending",
-                "target_run": target_run.0.as_ref(),
-                "target_title": run_title_for(&s.runs, target_run),
-            }),
-            MoveFeedback::Queued {
-                target_run,
-                file_count,
-            } => json!({
-                "kind": "queued",
-                "target_run": target_run.0.as_ref(),
-                "target_title": run_title_for(&s.runs, target_run),
-                "file_count": file_count,
-            }),
-            MoveFeedback::Applied { target_run } => json!({
-                "kind": "applied",
-                "target_run": target_run.0.as_ref(),
-                "target_title": run_title_for(&s.runs, target_run),
-            }),
-            MoveFeedback::Failed {
-                target_run,
-                message,
-            } => json!({
-                "kind": "failed",
-                "target_run": target_run.0.as_ref(),
-                "target_title": run_title_for(&s.runs, target_run),
-                "message": display(message, 240),
-            }),
-        });
-        let eo = ui.extract_outcome.as_ref().map(|out| match out {
-            ExtractOutcome::Pending => json!({ "kind": "pending" }),
-            ExtractOutcome::Created {
-                run,
-                title,
-                file_count,
-            } => json!({
-                "kind": "created",
-                "run": run.0.as_ref(),
-                "title": display(title, 180),
-                "file_count": file_count,
-            }),
-            ExtractOutcome::Failed { message } => json!({
-                "kind": "failed",
-                "message": display(message, 240),
-            }),
-        });
-        (
-            s.revision,
-            s.is_dirty(),
-            s.dirty_added,
-            s.dirty_removed,
-            s.user_commits_above_megamerge,
-            s.resolving_with_agent,
-            s.origin_sync.up_to_date,
-            s.origin_sync.behind_commits,
-            errors,
-            omitted,
-            notice_for(s, ui),
-            mf,
-            eo,
-            ui.terminal_picker_open && s.repo_names.len() > 1,
-        )
-    } else {
-        (
-            0,
-            false,
-            0,
-            0,
-            0,
-            false,
-            true,
-            0,
-            Vec::new(),
-            Vec::new(),
-            None,
-            None,
-            None,
-            false,
-        )
-    };
+        })
+        .collect();
+    let move_feedback = ui.move_feedback.as_ref().map(|fb| match fb {
+        MoveFeedback::Pending { target_run } => json!({
+            "kind": "pending",
+            "target_run": target_run.0.as_ref(),
+            "target_title": run_title_for(&s.runs, target_run),
+        }),
+        MoveFeedback::Queued {
+            target_run,
+            file_count,
+        } => json!({
+            "kind": "queued",
+            "target_run": target_run.0.as_ref(),
+            "target_title": run_title_for(&s.runs, target_run),
+            "file_count": file_count,
+        }),
+        MoveFeedback::Applied { target_run } => json!({
+            "kind": "applied",
+            "target_run": target_run.0.as_ref(),
+            "target_title": run_title_for(&s.runs, target_run),
+        }),
+        MoveFeedback::Failed {
+            target_run,
+            message,
+        } => json!({
+            "kind": "failed",
+            "target_run": target_run.0.as_ref(),
+            "target_title": run_title_for(&s.runs, target_run),
+            "message": display(message, 240),
+        }),
+    });
+    let extract_outcome = ui.extract_outcome.as_ref().map(|out| match out {
+        ExtractOutcome::Pending => json!({ "kind": "pending" }),
+        ExtractOutcome::Created {
+            run,
+            title,
+            file_count,
+        } => json!({
+            "kind": "created",
+            "run": run.0.as_ref(),
+            "title": display(title, 180),
+            "file_count": file_count,
+        }),
+        ExtractOutcome::Failed { message } => json!({
+            "kind": "failed",
+            "message": display(message, 240),
+        }),
+    });
 
-    let mut obj = Map::new();
-    obj.insert("project".into(), json!(project));
-    obj.insert("snapshot_revision".into(), json!(snapshot_revision));
-    obj.insert("snapshot_loaded".into(), json!(snapshot_loaded));
-    obj.insert("surface".into(), json!(surface_str(surface)));
-    put_opt(
-        &mut obj,
-        "primary_action",
-        primary_action_str(surface, snapshot_loaded).map(Value::from),
-    );
-    obj.insert("can_open_terminal".into(), json!(can_launch));
-    obj.insert("can_open_editor".into(), json!(can_launch));
-    obj.insert("resolving_with_agent".into(), json!(resolving_with_agent));
-    obj.insert("terminal_picker_open".into(), json!(terminal_picker_open));
-    obj.insert("has_dirty".into(), json!(has_dirty));
-    obj.insert("dirty_added".into(), json!(dirty_added));
-    obj.insert("dirty_removed".into(), json!(dirty_removed));
-    obj.insert("user_commits_above_megamerge".into(), json!(user_commits));
-    obj.insert("repo_names".into(), json!(repo_names));
-    obj.insert("included_run_count".into(), json!(included_run_count));
-    obj.insert("runs".into(), json!(runs));
-    obj.insert(
-        "origin_sync".into(),
-        json!({ "up_to_date": up_to_date, "behind_commits": behind_commits }),
-    );
-    put_opt(&mut obj, "last_notice", last_notice.map(Value::from));
-    obj.insert("repo_errors".into(), json!(repo_errors));
-    obj.insert("omitted_large_files".into(), json!(omitted_large_files));
-    put_opt(&mut obj, "move_feedback", move_feedback);
-    put_opt(&mut obj, "extract_outcome", extract_outcome);
-    obj.insert(
-        "has_surface".into(),
-        json!(surface != ProjectWorkspaceSurface::EmptyNoRepos),
-    );
-    Value::Object(obj)
+    strip_nulls(json!({
+        "project": project,
+        "snapshot_revision": s.revision,
+        "snapshot_loaded": true,
+        "surface": surface_str(surface),
+        "primary_action": primary_action_str(surface, true),
+        "can_open_terminal": can_launch,
+        "can_open_editor": can_launch,
+        "resolving_with_agent": s.resolving_with_agent,
+        "terminal_picker_open": ui.terminal_picker_open && s.repo_names.len() > 1,
+        "has_dirty": s.is_dirty(),
+        "dirty_added": s.dirty_added,
+        "dirty_removed": s.dirty_removed,
+        "user_commits_above_megamerge": s.user_commits_above_megamerge,
+        "repo_names": s.repo_names,
+        "included_run_count": included_run_count,
+        "runs": runs,
+        "origin_sync": {
+            "up_to_date": s.origin_sync.up_to_date,
+            "behind_commits": s.origin_sync.behind_commits,
+        },
+        "last_notice": notice_for(s, ui),
+        "repo_errors": repo_errors,
+        "omitted_large_files": omitted_large_files,
+        "move_feedback": move_feedback,
+        "extract_outcome": extract_outcome,
+        "has_surface": surface != ProjectWorkspaceSurface::EmptyNoRepos,
+    }))
 }
 
 fn build_diff(
@@ -456,19 +398,13 @@ fn build_diff(
             json!({ "kind": "loaded", "slot": native_diff::SLOT })
         } else if let Some(outcome) = ui.diff_outcome_for(s, repo, path) {
             match outcome {
-                DiffOutcome::Unavailable { reason } => {
-                    let mut m = Map::new();
-                    m.insert("kind".into(), json!("unavailable"));
-                    put_opt(
-                        &mut m,
-                        "reason",
-                        reason
-                            .as_deref()
-                            .filter(|r| !r.is_empty())
-                            .map(|r| Value::from(display(r, 240))),
-                    );
-                    Value::Object(m)
-                }
+                DiffOutcome::Unavailable { reason } => json!({
+                    "kind": "unavailable",
+                    "reason": reason
+                        .as_deref()
+                        .filter(|r| !r.is_empty())
+                        .map(|r| display(r, 240)),
+                }),
                 DiffOutcome::Failed { message } => json!({
                     "kind": "failed",
                     "message": display(message, 240),
@@ -479,27 +415,27 @@ fn build_diff(
         }
     });
 
-    let mut obj = Map::new();
-    obj.insert("project".into(), json!(project));
-    obj.insert("snapshot_revision".into(), json!(s.revision));
-    obj.insert("snapshot_loaded".into(), json!(true));
-    obj.insert("repo_names".into(), json!(s.repo_names));
-    put_opt(&mut obj, "repo_filter", repo_filter.map(Value::from));
-    obj.insert("runs".into(), json!(runs));
-    put_opt(
-        &mut obj,
-        "run_filter",
-        run_filter.map(|id| Value::from(id.0.as_ref())),
-    );
-    obj.insert("total_file_count".into(), json!(s.combined_files.len()));
-    obj.insert("has_repo_errors".into(), json!(!s.repo_errors.is_empty()));
-    obj.insert(
-        "has_omitted_files".into(),
-        json!(!s.omitted_large_files.is_empty()),
-    );
-    obj.insert("files".into(), json!(files));
-    put_opt(&mut obj, "selected_state", selected_state);
-    Value::Object(obj)
+    strip_nulls(json!({
+        "project": project,
+        "snapshot_revision": s.revision,
+        "snapshot_loaded": true,
+        "repo_names": s.repo_names,
+        "repo_filter": repo_filter,
+        "runs": runs,
+        "run_filter": run_filter.map(|id| id.0),
+        "total_file_count": s.combined_files.len(),
+        "has_repo_errors": !s.repo_errors.is_empty(),
+        "has_omitted_files": !s.omitted_large_files.is_empty(),
+        "files": files,
+        "selected_state": selected_state,
+    }))
+}
+
+fn active_model_json(state: &RuneShellState) -> Value {
+    map_model_ref(
+        &state.active_model_choice(),
+        |model, effort, speed| json!({ "model": model, "effort": effort, "speed": speed }),
+    )
 }
 
 fn build_conflicts(
@@ -507,10 +443,8 @@ fn build_conflicts(
     snap: &ProjectWorkspaceSnapshot,
     ui: &WorkspaceUiState,
     project: &str,
-    compact: bool,
+    can_open_editor: bool,
 ) -> Value {
-    let can_open_editor =
-        state.supports_client_workspace_terminal() && !compact;
     let model_choice = state.active_model_choice();
     let (provider, model) =
         map_provider_model_ref(&model_choice, |p, m| (p, m));
@@ -555,7 +489,7 @@ fn build_conflicts(
                 } else {
                     (0, 0, None)
                 };
-            let mut item = json!({
+            json!({
                 "repo": conflict.repo,
                 "path": conflict.path,
                 "colliding_runs": item_runs,
@@ -563,39 +497,26 @@ fn build_conflicts(
                 "added": added,
                 "removed": removed,
                 "can_open_editor": can_open_editor,
-            });
-            if let Some(preview) = diff_preview {
-                item["diff_preview"] = Value::from(preview);
-            }
-            item
+                "diff_preview": diff_preview,
+            })
         })
         .collect();
 
-    let mut obj = Map::new();
-    obj.insert("project".into(), json!(project));
-    obj.insert("snapshot_revision".into(), json!(snap.revision));
-    obj.insert("multi_repo".into(), json!(snap.repo_names.len() > 1));
-    obj.insert(
-        "resolving_with_agent".into(),
-        json!(snap.resolving_with_agent),
-    );
-    obj.insert(
-        "selected_model".into(),
-        json!({
+    strip_nulls(json!({
+        "project": project,
+        "snapshot_revision": snap.revision,
+        "multi_repo": snap.repo_names.len() > 1,
+        "resolving_with_agent": snap.resolving_with_agent,
+        "selected_model": {
             "provider": provider,
             "model": model,
             "effort": effort,
             "speed": speed,
-        }),
-    );
-    obj.insert("colliding_runs".into(), json!(colliding_runs));
-    obj.insert("conflicts".into(), json!(conflicts));
-    put_opt(
-        &mut obj,
-        "local_error",
-        notice_for(snap, ui).map(Value::from),
-    );
-    Value::Object(obj)
+        },
+        "colliding_runs": colliding_runs,
+        "conflicts": conflicts,
+        "local_error": notice_for(snap, ui),
+    }))
 }
 
 fn build_move(
@@ -603,10 +524,8 @@ fn build_move(
     snap: &ProjectWorkspaceSnapshot,
     ui: &WorkspaceUiState,
     project: &str,
-    compact: bool,
+    can_open_editor: bool,
 ) -> Value {
-    let can_open_editor =
-        state.supports_client_workspace_terminal() && !compact;
     let target_run_id = ui.sanitized_target_run(snap);
     let selected_file = ui.sanitized_selected_file(snap, None, None);
     let target_runs: Vec<Value> = snap
@@ -639,10 +558,6 @@ fn build_move(
     let discard_prompt =
         confirming_discard.then(|| discard_confirm_prompt(snap));
 
-    let active_model = map_model_ref(
-        &state.active_model_choice(),
-        |model, effort, speed| json!({ "model": model, "effort": effort, "speed": speed }),
-    );
     let dependency = ui.effective_dependency_block(snap).and_then(|block| {
         let first_run = block.blocking_runs.first()?;
         let blocking_runs: Vec<String> = block
@@ -657,7 +572,7 @@ fn build_move(
             "first_run_id": first_run.0.as_ref(),
             "first_run_title": run_title_for(&snap.runs, first_run),
             "paths": paths,
-            "selected_model": active_model,
+            "selected_model": active_model_json(state),
         }))
     });
     let queued_slip = ui.effective_queued_route(snap).map(|queued| {
@@ -685,36 +600,29 @@ fn build_move(
         })
         .collect();
 
-    let mut obj = Map::new();
-    obj.insert("project".into(), json!(project));
-    obj.insert("snapshot_revision".into(), json!(snap.revision));
-    obj.insert("multi_repo".into(), json!(snap.repo_names.len() > 1));
-    obj.insert("dirty_file_count".into(), json!(snap.dirty_files.len()));
-    obj.insert("dirty_repo_count".into(), json!(dirty_repo_count(snap)));
-    obj.insert("dirty_added".into(), json!(snap.dirty_added));
-    obj.insert("dirty_removed".into(), json!(snap.dirty_removed));
-    obj.insert(
-        "user_commits_above_megamerge".into(),
-        json!(snap.user_commits_above_megamerge),
-    );
-    obj.insert("target_runs".into(), json!(target_runs));
-    put_opt(&mut obj, "target_run", target_run.map(Value::from));
-    put_opt(&mut obj, "target_title", target_title.map(Value::from));
-    obj.insert("can_move_to_run".into(), json!(can_move_to_run));
-    obj.insert("can_start_new_run".into(), json!(can_act));
-    obj.insert("can_discard".into(), json!(can_act));
-    obj.insert("confirming_discard".into(), json!(confirming_discard));
-    put_opt(&mut obj, "discard_prompt", discard_prompt.map(Value::from));
-    put_opt(
-        &mut obj,
-        "move_pending_title",
-        move_pending_title.map(Value::from),
-    );
-    obj.insert("extract_pending".into(), json!(extract_pending));
-    put_opt(&mut obj, "dependency", dependency);
-    put_opt(&mut obj, "queued_slip", queued_slip);
-    obj.insert("dirty_files".into(), json!(dirty_files));
-    Value::Object(obj)
+    strip_nulls(json!({
+        "project": project,
+        "snapshot_revision": snap.revision,
+        "multi_repo": snap.repo_names.len() > 1,
+        "dirty_file_count": snap.dirty_files.len(),
+        "dirty_repo_count": dirty_repo_count(snap),
+        "dirty_added": snap.dirty_added,
+        "dirty_removed": snap.dirty_removed,
+        "user_commits_above_megamerge": snap.user_commits_above_megamerge,
+        "target_runs": target_runs,
+        "target_run": target_run,
+        "target_title": target_title,
+        "can_move_to_run": can_move_to_run,
+        "can_start_new_run": can_act,
+        "can_discard": can_act,
+        "confirming_discard": confirming_discard,
+        "discard_prompt": discard_prompt,
+        "move_pending_title": move_pending_title,
+        "extract_pending": extract_pending,
+        "dependency": dependency,
+        "queued_slip": queued_slip,
+        "dirty_files": dirty_files,
+    }))
 }
 
 fn build_extract(
@@ -723,12 +631,8 @@ fn build_extract(
     ui: &WorkspaceUiState,
     project: &str,
 ) -> Value {
-    let choice = state.active_model_choice();
-    let model = (!choice.model.is_empty()).then(|| {
-        map_model_ref(&choice, |model, effort, speed| {
-            json!({ "model": model, "effort": effort, "speed": speed })
-        })
-    });
+    let model = (!state.active_model_choice().model.is_empty())
+        .then(|| active_model_json(state));
     let dirty_count = snap.map(|s| s.dirty_files.len()).unwrap_or(0);
     let (phase, created_run, created_title, file_count, error) =
         if let Some(pending) = &ui.pending_extract {
@@ -763,20 +667,17 @@ fn build_extract(
         && phase != "pending"
         && !project.is_empty();
 
-    let mut obj = Map::new();
-    obj.insert("project".into(), json!(project));
-    obj.insert(
-        "snapshot_revision".into(),
-        json!(snap.map(|s| s.revision).unwrap_or(0)),
-    );
-    obj.insert("can_start".into(), json!(can_start));
-    obj.insert("phase".into(), json!(phase));
-    put_opt(&mut obj, "model", model);
-    put_opt(&mut obj, "created_run", created_run.map(Value::from));
-    put_opt(&mut obj, "created_title", created_title.map(Value::from));
-    obj.insert("file_count".into(), json!(file_count));
-    put_opt(&mut obj, "error", error.map(Value::from));
-    Value::Object(obj)
+    strip_nulls(json!({
+        "project": project,
+        "snapshot_revision": snap.map(|s| s.revision).unwrap_or(0),
+        "can_start": can_start,
+        "phase": phase,
+        "model": model,
+        "created_run": created_run,
+        "created_title": created_title,
+        "file_count": file_count,
+        "error": error,
+    }))
 }
 
 fn build_discard(
@@ -786,8 +687,6 @@ fn build_discard(
 ) -> Value {
     let scope = snap.discard_scope();
     let confirming = ui.confirming_discard_valid(snap);
-    let can_offer = ui.can_act_on_dirty(snap) && !confirming;
-    let prompt = confirming.then(|| discard_confirm_prompt(snap));
     let repos: Vec<Value> = scope
         .repo_identities
         .iter()
@@ -814,23 +713,17 @@ fn build_discard(
         })
         .collect();
 
-    let mut obj = Map::new();
-    obj.insert("project".into(), json!(project));
-    obj.insert("snapshot_revision".into(), json!(snap.revision));
-    obj.insert(
-        "phase".into(),
-        json!(if confirming { "confirming" } else { "idle" }),
-    );
-    obj.insert("can_offer".into(), json!(can_offer));
-    put_opt(&mut obj, "prompt", prompt.map(Value::from));
-    put_opt(&mut obj, "notice", notice_for(snap, ui).map(Value::from));
-    obj.insert("repos".into(), json!(repos));
-    obj.insert("files".into(), json!(files));
-    obj.insert(
-        "user_commits_above_megamerge".into(),
-        json!(scope.user_commits_above_megamerge),
-    );
-    Value::Object(obj)
+    strip_nulls(json!({
+        "project": project,
+        "snapshot_revision": snap.revision,
+        "phase": if confirming { "confirming" } else { "idle" },
+        "can_offer": ui.can_act_on_dirty(snap) && !confirming,
+        "prompt": confirming.then(|| discard_confirm_prompt(snap)),
+        "notice": notice_for(snap, ui),
+        "repos": repos,
+        "files": files,
+        "user_commits_above_megamerge": scope.user_commits_above_megamerge,
+    }))
 }
 
 /// Inserts workspace & diff screen states into `window.state` when on
@@ -879,16 +772,7 @@ pub(super) fn insert(
         (None, Some(id)) if !loading_repos.is_empty() => id.0.clone(),
         _ => String::new(),
     };
-
-    map.insert(
-        "workspace_rail".into(),
-        build_rail(state, snap.as_ref(), ui, &project, &loading_repos, compact),
-    );
-    map.insert(
-        "workspace_extract".into(),
-        build_extract(state, snap.as_ref(), ui, &project),
-    );
-
+    let can_launch = state.supports_client_workspace_terminal() && !compact;
     let surface = match &snap {
         Some(s) => s.surface(),
         None if loading_repos.is_empty() => {
@@ -896,6 +780,23 @@ pub(super) fn insert(
         }
         None => ProjectWorkspaceSurface::CombinedDiff,
     };
+
+    map.insert(
+        "workspace_rail".into(),
+        build_rail(
+            snap.as_ref(),
+            ui,
+            &project,
+            &loading_repos,
+            surface,
+            can_launch,
+        ),
+    );
+    map.insert(
+        "workspace_extract".into(),
+        build_extract(state, snap.as_ref(), ui, &project),
+    );
+
     match surface {
         ProjectWorkspaceSurface::CombinedDiff => {
             map.insert(
@@ -907,7 +808,7 @@ pub(super) fn insert(
             if let Some(s) = snap.as_ref() {
                 map.insert(
                     "workspace_conflicts".into(),
-                    build_conflicts(state, s, ui, &project, compact),
+                    build_conflicts(state, s, ui, &project, can_launch),
                 );
             }
         }
@@ -915,7 +816,7 @@ pub(super) fn insert(
             if let Some(s) = snap.as_ref() {
                 map.insert(
                     "workspace_move".into(),
-                    build_move(state, s, ui, &project, compact),
+                    build_move(state, s, ui, &project, can_launch),
                 );
                 map.insert(
                     "workspace_discard".into(),

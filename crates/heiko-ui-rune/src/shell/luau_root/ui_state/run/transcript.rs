@@ -18,9 +18,11 @@ use serde_json::{Map, Value, json};
 
 use super::{
     DETAILS_SECTION,
+    display_owner,
     inspector_tab_ids,
     is_permitted_url,
     logical_item_id,
+    stamp_row_revisions,
     unique_item_id,
 };
 use crate::{
@@ -96,14 +98,6 @@ pub(super) fn insert(
     );
 }
 
-fn stamp_row_revisions(rows: &mut [Value], revision: &str) {
-    for row in rows {
-        if let Some(obj) = row.as_object_mut() {
-            obj.insert("revision".into(), json!(revision));
-        }
-    }
-}
-
 fn stop_notice_parts(
     stop: &heiko_agent::event::StopReason,
     ended: bool,
@@ -140,7 +134,7 @@ fn capture_transcript_page(
     let mut rows = Vec::with_capacity(end - start);
     let mut row_ids = Vec::with_capacity(end - start);
 
-    for (idx, item) in run.items[start..end].iter().enumerate() {
+    for item in &run.items[start..end] {
         let id = unique_item_id(logical_item_id(&run.id, item), &mut seen_ids);
         let row_selected = selected_item == Some(id.as_str());
         row_ids.push(id.clone());
@@ -148,7 +142,7 @@ fn capture_transcript_page(
             "id": id,
             "revision": "",
             "selected": row_selected,
-            "item": project_page_row_kind(item, start + idx, ended, fork_status),
+            "item": project_page_row_kind(item, ended, fork_status),
         }));
     }
 
@@ -170,7 +164,6 @@ fn capture_transcript_page(
         "revision": revision,
         "count": count,
         "start": start,
-        "anchor_index": Value::Null,
         "follow_tail": follow_tail,
         "complete": true,
         "missing_count": 0,
@@ -180,7 +173,6 @@ fn capture_transcript_page(
 
 fn project_page_row_kind(
     item: &Item,
-    _index: usize,
     ended: bool,
     fork_status: Option<&str>,
 ) -> Value {
@@ -401,7 +393,11 @@ fn capture_transcript_text(
                 let anchor_revision =
                     digest((&id, idx, plugin, key, by, &entries));
                 let slot = format!("native/transcript-anchor/{id}");
-                let label = source_label(by.as_deref().unwrap_or(plugin));
+                let label = display_owner(
+                    by.as_deref().unwrap_or(plugin),
+                    "Plugin",
+                    MAX_LABEL_BYTES,
+                );
                 push_row(
                     id,
                     anchor_revision.clone(),
@@ -549,17 +545,6 @@ fn plain_preview(blocks: &[Block]) -> String {
     capped(&out, MAX_PREVIEW_BYTES)
 }
 
-fn source_label(raw: &str) -> String {
-    let stripped = raw.strip_prefix("heiko-").unwrap_or(raw).trim();
-    let mut chars = stripped.chars();
-    let Some(first) = chars.next() else {
-        return "Plugin".to_owned();
-    };
-    let mut label: String = first.to_uppercase().collect();
-    label.push_str(chars.as_str());
-    capped(&label, MAX_LABEL_BYTES)
-}
-
 fn capture_transcript_tools(
     state: &RuneShellState,
     project: Option<&str>,
@@ -567,30 +552,24 @@ fn capture_transcript_tools(
 ) -> Value {
     let mut selected: Vec<(&Item, &ToolCard)> = Vec::new();
     let mut seen_calls = BTreeSet::new();
-
-    if state.transcript_follow_tail {
-        for item in run.items.iter().rev() {
-            if selected.len() >= MAX_TOOL_ROWS {
-                break;
-            }
-            if let Item::Tool(card) = item
-                && seen_calls.insert(card.call_id.as_str())
-            {
-                selected.push((item, card.as_ref()));
-            }
-        }
-        selected.reverse();
+    let items: Box<dyn Iterator<Item = &Item>> = if state.transcript_follow_tail
+    {
+        Box::new(run.items.iter().rev())
     } else {
-        for item in &run.items {
-            if selected.len() >= MAX_TOOL_ROWS {
-                break;
-            }
-            if let Item::Tool(card) = item
-                && seen_calls.insert(card.call_id.as_str())
-            {
-                selected.push((item, card.as_ref()));
-            }
+        Box::new(run.items.iter())
+    };
+    for item in items {
+        if selected.len() >= MAX_TOOL_ROWS {
+            break;
         }
+        if let Item::Tool(card) = item
+            && seen_calls.insert(card.call_id.as_str())
+        {
+            selected.push((item, card.as_ref()));
+        }
+    }
+    if state.transcript_follow_tail {
+        selected.reverse();
     }
 
     let mut rows = Vec::with_capacity(selected.len());

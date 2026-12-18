@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
+use heiko_ui_data::format::counted;
 use heiko_ui_state::{
     pull_request::{Checks, PrCommit, PrState, PullRequest, Review, Revisions},
     route::Route,
@@ -124,7 +125,7 @@ fn push_validation(
     vouches: bool,
 ) {
     if validations.len() < MAX_VALIDATIONS {
-        validations.push(strip_nulls(json!({
+        validations.push(json!({
             "repo": display(name, 120),
             "kind": kind,
             "outcome": outcome,
@@ -132,8 +133,37 @@ fn push_validation(
             "on_short": on.map_or("-", short),
             "freshness": freshness,
             "vouches": vouches,
-        })));
+        }));
     }
+}
+
+fn pr_repo_entries(pr: &PullRequest) -> impl Iterator<Item = PrRepoEntry<'_>> {
+    std::iter::once(PrRepoEntry {
+        repo: pr.repo.as_str(),
+        name: repo_display_name(&pr.repo, &pr.repo_name),
+        head: pr.head.as_str(),
+        base: pr.base.as_str(),
+        title: pr.title.as_str(),
+        body: pr.body.as_str(),
+        draft: pr.draft,
+        tests: pr.tests.as_deref(),
+        state: &pr.state,
+        revisions: &pr.revisions,
+        commits: &pr.commits,
+    })
+    .chain(pr.siblings.iter().map(|s| PrRepoEntry {
+        repo: s.repo.as_str(),
+        name: repo_display_name(&s.repo, &s.repo_name),
+        head: s.head.as_str(),
+        base: s.base.as_str(),
+        title: s.title.as_str(),
+        body: s.body.as_str(),
+        draft: s.draft,
+        tests: s.tests.as_deref(),
+        state: &s.state,
+        revisions: &s.revisions,
+        commits: &s.commits,
+    }))
 }
 
 fn summarize_review(
@@ -151,26 +181,15 @@ fn summarize_review(
     let mut all_checks_vouch = true;
 
     if let Some(pr) = pr {
-        let iter = std::iter::once((
-            repo_display_name(&pr.repo, &pr.repo_name),
-            pr.repo.as_str(),
-            pr.draft,
-            pr.tests.as_deref(),
-            &pr.state,
-            &pr.revisions,
-        ))
-        .chain(pr.siblings.iter().map(|s| {
-            (
-                repo_display_name(&s.repo, &s.repo_name),
-                s.repo.as_str(),
-                s.draft,
-                s.tests.as_deref(),
-                &s.state,
-                &s.revisions,
-            )
-        }));
-
-        for (name, repo, draft, tests, state, revisions) in iter {
+        for entry in pr_repo_entries(pr) {
+            let (name, repo, draft, tests, state, revisions) = (
+                entry.name,
+                entry.repo,
+                entry.draft,
+                entry.tests,
+                entry.state,
+                entry.revisions,
+            );
             let settled = matches!(
                 state,
                 PrState::Merged { .. } | PrState::Closed { .. }
@@ -529,6 +548,8 @@ pub(in crate::shell::luau_root) struct PrRepoEntry<'a> {
     pub base: &'a str,
     pub title: &'a str,
     pub body: &'a str,
+    draft: bool,
+    tests: Option<&'a str>,
     pub state: &'a PrState,
     pub revisions: &'a Revisions,
     pub commits: &'a [PrCommit],
@@ -538,32 +559,30 @@ pub(in crate::shell::luau_root) fn collect_pr_repos(
     pr: &PullRequest,
     max_repos: usize,
 ) -> Vec<PrRepoEntry<'_>> {
-    let primary = (!pr.repo.is_empty()).then(|| PrRepoEntry {
-        repo: pr.repo.as_str(),
-        name: repo_display_name(&pr.repo, &pr.repo_name),
-        head: pr.head.as_str(),
-        base: pr.base.as_str(),
-        title: pr.title.as_str(),
-        body: pr.body.as_str(),
-        state: &pr.state,
-        revisions: &pr.revisions,
-        commits: &pr.commits,
-    });
-    primary
-        .into_iter()
-        .chain(pr.siblings.iter().map(|s| PrRepoEntry {
-            repo: s.repo.as_str(),
-            name: repo_display_name(&s.repo, &s.repo_name),
-            head: s.head.as_str(),
-            base: s.base.as_str(),
-            title: s.title.as_str(),
-            body: s.body.as_str(),
-            state: &s.state,
-            revisions: &s.revisions,
-            commits: &s.commits,
-        }))
+    let skip_primary = usize::from(pr.repo.is_empty());
+    pr_repo_entries(pr)
+        .skip(skip_primary)
         .take(max_repos)
         .collect()
+}
+
+fn resolved_pr_text(
+    workspace: &HeadlessWorkspace,
+    ship_requests: &BTreeMap<RunId, ShipRequest>,
+    run_id: &RunId,
+    entry: &PrRepoEntry<'_>,
+) -> (String, String) {
+    pull_request_text(workspace, ship_requests, run_id, entry.repo)
+        .unwrap_or_else(|| (entry.title.to_owned(), entry.body.to_owned()))
+}
+
+fn pr_count_outcome(verb: &str, count: usize) -> String {
+    let count = count.max(1);
+    if count > 1 {
+        format!("{verb} {count} pull requests")
+    } else {
+        format!("{verb} pull request")
+    }
 }
 
 fn head_revision_for(
@@ -654,7 +673,7 @@ fn build_review_status(
                 active_review = Some(review_label(*review));
             }
         }
-        repos.push(strip_nulls(json!({
+        repos.push(json!({
             "repo": entry.repo,
             "name": display(entry.name, 120),
             "head_branch": display(entry.head, 120),
@@ -665,7 +684,7 @@ fn build_review_status(
             "pushed": entry.revisions.pushed,
             "head_revision": head_revision,
             "link": link,
-        })));
+        }));
     }
 
     if active_review.is_none()
@@ -746,10 +765,7 @@ fn build_review_draft(
         .into_iter()
         .map(|entry| {
             let (title, body) =
-                pull_request_text(workspace, ship_requests, run_id, entry.repo)
-                    .unwrap_or_else(|| {
-                        (entry.title.to_owned(), entry.body.to_owned())
-                    });
+                resolved_pr_text(workspace, ship_requests, run_id, &entry);
             json!({
                 "repo": entry.repo,
                 "name": display(entry.name, 120),
@@ -834,15 +850,8 @@ fn evaluate_review_open_with(
                     }
                     _ => false,
                 };
-                let (title, body) = pull_request_text(
-                    workspace,
-                    ship_requests,
-                    run_id,
-                    entry.repo,
-                )
-                .unwrap_or_else(|| {
-                    (entry.title.to_owned(), entry.body.to_owned())
-                });
+                let (title, body) =
+                    resolved_pr_text(workspace, ship_requests, run_id, &entry);
                 let snapshot = OpenRepoSnapshot {
                     repo: entry.repo.to_owned(),
                     head_revision,
@@ -901,13 +910,14 @@ fn build_review_open(
     ) {
         ("unavailable", false, false, "Open pull request", None, None)
     } else if pr_open {
-        let count = repos.len().max(1);
-        let text = if count > 1 {
-            format!("Opened {count} pull requests")
-        } else {
-            "Opened pull request".to_owned()
-        };
-        ("opened", false, false, "Opened", None, Some(text))
+        (
+            "opened",
+            false,
+            false,
+            "Opened",
+            None,
+            Some(pr_count_outcome("Opened", repos.len())),
+        )
     } else if summary.stage == Stage::Opening {
         ("opening", false, false, "Opening...", None, None)
     } else if pr.is_some() && run_error.is_some() {
@@ -1016,13 +1026,14 @@ fn build_review_merge(
 
     let (state, can_merge, can_retry, label, error, outcome) =
         if summary.stage == Stage::Merged {
-            let count = revisions.len().max(1);
-            let text = if count > 1 {
-                format!("Merged {count} pull requests")
-            } else {
-                "Merged pull request".to_owned()
-            };
-            ("merged", false, false, "Merged", None, Some(text))
+            (
+                "merged",
+                false,
+                false,
+                "Merged",
+                None,
+                Some(pr_count_outcome("Merged", revisions.len())),
+            )
         } else if summary.stage == Stage::Merging {
             ("merging", false, false, "Merging...", None, None)
         } else if pr_open && run_error.is_some() {
@@ -1055,12 +1066,13 @@ fn branch_files_summary(files: &[FileStat]) -> String {
     }
     let added: usize = files.iter().map(|f| f.added).sum();
     let removed: usize = files.iter().map(|f| f.removed).sum();
-    let noun = if files.len() == 1 { "file" } else { "files" };
-    format!("{} {noun} changed (+{added} -{removed})", files.len())
+    format!(
+        "{} changed (+{added} -{removed})",
+        counted(files.len(), "file")
+    )
 }
 
 fn build_branch_card(
-    _state: &RuneShellState,
     role: &'static str,
     run_id: &RunId,
     run_view: Option<&RunView>,
@@ -1083,12 +1095,11 @@ fn build_branch_card(
         .filter(|m| !m.is_empty())
         .unwrap_or("");
     let turn_summary = match run_view {
-        Some(r) => {
-            let reply_count = replies(r);
-            let turn_noun = if r.turn == 1 { "turn" } else { "turns" };
-            let reply_noun = if reply_count == 1 { "reply" } else { "replies" };
-            format!("{} {turn_noun} · {reply_count} {reply_noun}", r.turn)
-        }
+        Some(r) => format!(
+            "{} · {}",
+            counted(r.turn as usize, "turn"),
+            counted(replies(r), "reply")
+        ),
         None => format!("Run {}", run_id.0),
     };
     json!({
@@ -1187,8 +1198,8 @@ fn capture_compare_forks(state: &RuneShellState) -> Option<Value> {
     Some(strip_nulls(json!({
         "main_id": main_id.0.as_ref(),
         "fork_id": fork_id.0.as_ref(),
-        "main_card": build_branch_card(state, "main", &main_id, main_view.as_ref(), &main_diff),
-        "fork_card": build_branch_card(state, "fork", &fork_id, fork_view.as_ref(), &fork_diff),
+        "main_card": build_branch_card("main", &main_id, main_view.as_ref(), &main_diff),
+        "fork_card": build_branch_card("fork", &fork_id, fork_view.as_ref(), &fork_diff),
         "diff_state": diff_state,
         "pending_confirm": pending_confirm,
         "can_back": can_back,

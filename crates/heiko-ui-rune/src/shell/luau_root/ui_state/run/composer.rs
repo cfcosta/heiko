@@ -129,29 +129,25 @@ fn capture_composer_submit(
     let can_send =
         target_available && has_content && !offline_blocked && !enter_owned;
 
-    let save_state =
-        if mode != heiko_ui_client::composer::Mode::NewRun || compact {
-            json!({ "kind": "hidden" })
-        } else if let Some(save) = state.composer_save()
-            && save.pending()
-        {
-            json!({
+    let save_state = if mode != heiko_ui_client::composer::Mode::NewRun
+        || compact
+    {
+        json!({ "kind": "hidden" })
+    } else {
+        match state.composer_save() {
+            Some(save) if save.pending() => json!({
                 "kind": "saving",
                 "request": digest((&draft_key, save.submitted_text())),
-            })
-        } else if let Some(save) = state.composer_save()
-            && let Some(error) = &save.error
-        {
-            json!({
+            }),
+            Some(save) if save.error.is_some() => json!({
                 "kind": "failed",
-                "error": capped(error, MAX_ERROR_LEN),
+                "error": capped(save.error.as_deref().unwrap_or_default(), MAX_ERROR_LEN),
                 "can_restore": state.composer_text() != save.submitted_text(),
-            })
-        } else if !text.trim().is_empty() {
-            json!({ "kind": "ready" })
-        } else {
-            json!({ "kind": "hidden" })
-        };
+            }),
+            _ if !text.trim().is_empty() => json!({ "kind": "ready" }),
+            _ => json!({ "kind": "hidden" }),
+        }
+    };
 
     let send_label = match mode {
         heiko_ui_client::composer::Mode::NewRun => "Start",
@@ -511,8 +507,7 @@ fn capture_composer_slash(state: &RuneShellState, compact: bool) -> Value {
                     "name": name,
                     "hint": cmd.hint,
                     "summary": cmd.summary,
-                    "owner": { "package": BUILTIN_PACKAGE, "plugin": Value::Null },
-                    "popover_mount": Value::Null,
+                    "owner": { "package": BUILTIN_PACKAGE },
                 }),
                 false,
             ));
@@ -554,12 +549,11 @@ fn capture_composer_slash(state: &RuneShellState, compact: bool) -> Value {
         }
 
         let toolbar_open = state.composer_popover == ComposerPopover::Slash;
-        let dismissed = state.slash_dismissed.as_ref().is_some_and(
-            |(key, text)| {
+        let dismissed =
+            state.slash_dismissed.as_ref().is_some_and(|(key, text)| {
                 key.as_deref() == draft_key.as_deref()
                     && text == &state.composer.text
-            },
-        );
+            });
         let trimmed = state.composer.text.trim_start();
         let builtin_active = !state.slash_suggestions().is_empty();
 
