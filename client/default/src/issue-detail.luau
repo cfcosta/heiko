@@ -154,17 +154,18 @@ local function render(
 	end
 
 	local body_items: { heiko.Piece } = {
-		ui.style(ui.text(detail.title), { text = "heading" }),
+		ui.row({ ui.badge(detail.issue, false) }),
+		ui.style(ui.text(detail.title), { text = "title" }),
 	}
 
-	if triage then
+	if compact and triage then
 		table.insert(body_items, triage)
 	end
 
 	if not non_empty(detail.description) then
 		table.insert(body_items, ui.style(ui.text("No description provided."), { text = "caption" }))
 	else
-		table.insert(body_items, ui.text(detail.description))
+		table.insert(body_items, ui.style(ui.text(detail.description), { text = "body" }))
 	end
 
 	if #detail.tags > 0 then
@@ -191,8 +192,8 @@ local function render(
 				table.insert(
 					run_items,
 					ui.style(
-						ui.stack({ open, ui.style(ui.text(run.kind), { text = "caption" }) }),
-						{ surface = "inset", spacing = "none" }
+						ui.row({ open, ui.style(ui.text(run.kind), { text = "caption" }) }),
+						{ surface = "inset", spacing = "small", align = "center", justify = "between" }
 					)
 				)
 			else
@@ -242,7 +243,43 @@ local function render(
 		table.insert(body_items, ui.style(ui.stack(pr_items), { surface = "panel", spacing = "small" }))
 	end
 
-	return ui.with_header(header, ui.style(ui.stack(body_items), { spacing = "normal" }))
+	local main_content = ui.style(ui.stack(body_items), { spacing = "normal", max_width = 760 })
+	if not compact then
+		local rail_items: { heiko.Piece } = {}
+		if non_empty(detail.column) then
+			table.insert(
+				rail_items,
+				ui.style(
+					ui.row({
+						ui.style(ui.text("Column"), { text = "caption" }),
+						ui.badge(detail.column, false),
+					}),
+					{ justify = "between", align = "center", spacing = "small" }
+				)
+			)
+		end
+		if non_empty(detail.priority) then
+			table.insert(
+				rail_items,
+				ui.style(
+					ui.row({
+						ui.style(ui.text("Priority"), { text = "caption" }),
+						ui.badge(detail.priority, false),
+					}),
+					{ justify = "between", align = "center", spacing = "small" }
+				)
+			)
+		end
+		if triage then
+			table.insert(rail_items, triage)
+		end
+		if #rail_items > 0 then
+			local rail = ui.style(ui.stack(rail_items), { spacing = "normal" })
+			return ui.with_header(header, ui.split(rail, main_content, 280, "right"))
+		end
+	end
+
+	return ui.with_header(header, main_content)
 end
 
 return table.freeze({ render = render })

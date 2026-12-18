@@ -58,17 +58,18 @@ local function render_preview(
 	end
 	local reply = if preview.has_reply then children["native/inbox-preview-reply"] else nil
 	if reply then
-		table.insert(footer_items, reply)
+		local send_btn = ui.style(ui.button("Send", dispatch({kind = "inbox_preview_send"}), "send"), {
+			disabled = not preview.can_send,
+			variant = "primary",
+		})
 		table.insert(
 			footer_items,
 			ui.style(
 				ui.row({
-					ui.style(ui.button("Send", dispatch({kind = "inbox_preview_send"}), "send"), {
-						disabled = not preview.can_send,
-						variant = "primary",
-					}),
+					ui.style(ui.stack({reply}), {grow = true}),
+					send_btn,
 				}),
-				{justify = "end"}
+				{align = "end", spacing = "small"}
 			)
 		)
 	end
@@ -123,7 +124,7 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 				local entry = inbox_view.rows[index - inbox_view.start + 1]
 				if entry ~= nil then
 					local name_style: heiko.Style = if entry.selectable
-						then {selected = entry.selected}
+						then {selected = entry.selected, variant = "ghost"}
 						else {}
 					if type(entry.mark) == "string" and #entry.mark > 0 then
 						if entry.mark == "repo" or entry.mark == "issues" or entry.mark == "plug" then
@@ -166,11 +167,12 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 	local mcp_inbox = if state ~= nil and state.mcp_contributions ~= nil
 		then mcp_contributions.render_inbox(state.mcp_contributions, nav)
 		else nil
+	local plugins = children["native/inbox-plugin-rows"]
 	local inbox_banners: { heiko.Piece } = {}
 	if notices_inbox ~= nil then
 		table.insert(inbox_banners, notices_inbox)
 	end
-	if mcp_inbox ~= nil then
+	if mcp_inbox ~= nil and plugins == nil then
 		table.insert(inbox_banners, mcp_inbox)
 	end
 	if direnv_inbox ~= nil then
@@ -180,7 +182,6 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 		then inbox_banners[1]
 		elseif #inbox_banners > 1 then ui.style(ui.stack(inbox_banners), { spacing = "small" })
 		else nil
-	local plugins = children["native/inbox-plugin-rows"]
 	local body = if inbox_view.count > 0 then ui.virtual_list(source, window.virtual_lists[source.key]) else top_banners or plugins or ui.text(waiting)
 	if inbox_view.count > 0 and top_banners then
 		body = ui.with_header(top_banners, body)

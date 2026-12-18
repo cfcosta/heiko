@@ -125,24 +125,122 @@ local function issue_piece(item: any, show_column: boolean): heiko.Piece
 	return ui.style(ui.stack(card_items), { surface = "card", spacing = "small" })
 end
 
-local function issue_list_row(item: any, show_column: boolean, compact: boolean): heiko.Piece
+local function issue_list_row(item: any, compact: boolean): heiko.Piece
 	local id_text = kit.mono(item.id)
 	local open = ui.style(
 		ui.button(item.title, dispatch({ kind = "issues_board_open_issue", issue = item.id }), "issue-" .. item.id),
 		{ accessible_name = item.title, variant = "ghost", grow = true }
 	)
-	local cells: { heiko.Piece } = { id_text, open }
-	if not compact then
-		if show_column and non_empty(item.column_title) then
-			table.insert(cells, kit.caption(item.column_title))
-		end
+	local left = ui.style(ui.row({ id_text, open }), { spacing = "normal", align = "center", grow = true })
+	if compact then
+		local right: { heiko.Piece } = {}
 		if non_empty(item.priority) then
-			table.insert(cells, kit.caption(item.priority))
+			table.insert(right, ui.badge(item.priority, false))
 		end
-	elseif show_column and non_empty(item.column_title) then
-		table.insert(cells, kit.caption(item.column_title))
+		if #right > 0 then
+			return kit.action_row({ left, ui.style(ui.row(right), { spacing = "small", align = "center" }) })
+		end
+		return kit.action_row({ left })
 	end
-	return kit.action_row(cells)
+
+	local run_cell: heiko.Piece? = nil
+	if item.can_start_run then
+		run_cell = ui.style(
+			ui.button(
+				"Start a run",
+				dispatch({ kind = "issues_board_start_run", id = item.id }),
+				"issue-start-run-" .. item.id
+			),
+			{ variant = "secondary" }
+		)
+	elseif non_empty(item.run_title) then
+		local status_mark = if non_empty(item.run_status)
+			then item.run_status
+			else run_status_mark(item.column)
+		run_cell = ui.style(ui.text(item.run_title), { text = "caption", mark = status_mark })
+	elseif non_empty(item.blocked_by) then
+		run_cell = ui.style(
+			ui.row({
+				ui.style(ui.text("Waits on"), { text = "caption" }),
+				ui.style(ui.text(item.blocked_by), { text = "mono" }),
+			}),
+			{ spacing = "small", align = "center" }
+		)
+	end
+
+	local right_parts: { heiko.Piece } = {}
+	if run_cell ~= nil then
+		table.insert(right_parts, run_cell)
+	end
+	if non_empty(item.priority) then
+		table.insert(right_parts, ui.badge(item.priority, false))
+	end
+	if #right_parts > 0 then
+		return kit.action_row({
+			left,
+			ui.style(ui.row(right_parts), { spacing = "normal", align = "center" }),
+		})
+	end
+	return kit.action_row({ left })
+end
+
+local function grouped_issue_list(board: any, compact: boolean): heiko.Piece
+	local sections: { heiko.Piece } = {}
+	if not compact then
+		table.insert(
+			sections,
+			ui.style(
+				ui.row({
+					ui.style(
+						ui.row({
+							ui.style(ui.text("Issue"), { text = "caption" }),
+							ui.style(ui.text("Title"), { text = "caption" }),
+						}),
+						{ spacing = "normal", align = "center" }
+					),
+					ui.style(
+						ui.row({
+							ui.style(ui.text("Runs"), { text = "caption" }),
+							ui.style(ui.text("Priority"), { text = "caption" }),
+						}),
+						{ spacing = "normal", align = "center" }
+					),
+				}),
+				{ surface = "table_head", justify = "between", align = "center", spacing = "normal" }
+			)
+		)
+	end
+
+	local by_column: { [string]: { any } } = {}
+	for _, col in board.columns do
+		by_column[col.id] = {}
+	end
+	for _, item in board.issues do
+		local bucket = by_column[item.column]
+		if bucket then
+			table.insert(bucket, item)
+		end
+	end
+
+	for _, col in board.columns do
+		local items = by_column[col.id] or {}
+		if #items > 0 then
+			local group_header = ui.style(
+				ui.row({
+					ui.style(ui.text(col.title), { text = "body" }),
+					ui.style(ui.text(tostring(#items)), { text = "caption" }),
+				}),
+				{ spacing = "small", align = "center" }
+			)
+			local rows: { heiko.Piece } = { group_header }
+			for _, item in items do
+				table.insert(rows, issue_list_row(item, compact))
+			end
+			table.insert(sections, ui.style(ui.stack(rows), { spacing = "none" }))
+		end
+	end
+
+	return ui.style(ui.stack(sections), { spacing = "normal" })
 end
 
 local function virtual_issues(
@@ -165,7 +263,7 @@ local function virtual_issues(
 		viewport = window.virtual_lists[key],
 		render_row = function(item: any)
 			local content = if list_style
-				then issue_list_row(item, show_column, compact)
+				then issue_list_row(item, compact)
 				else issue_piece(item, show_column)
 			return { id = item.id, content = content }
 		end,
@@ -335,6 +433,9 @@ local function render(
 	end
 
 	if board.mode == "list" or #board.columns == 0 then
+		if #board.columns > 0 and #board.issues <= 64 then
+			return ui.with_header(header, grouped_issue_list(board, compact))
+		end
 		local show_column = board.mode == "list" and #board.columns > 0
 		return ui.with_header(
 			header,

@@ -81,10 +81,6 @@ local function render_pending(
 		table.insert(items, ui.style(ui.text(meta), { text = "caption" }))
 	end
 
-	if item.entry_preview ~= "" then
-		table.insert(items, ui.style(ui.text(item.entry_preview), { text = "caption" }))
-	end
-
 	table.insert(
 		items,
 		ui.style(

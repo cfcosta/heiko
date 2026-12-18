@@ -103,7 +103,46 @@ fn capture_new_run(state: &RuneShellState) -> Option<Value> {
     };
 
     let project_id = project.as_ref().map_or("", |id| id.0.as_str());
-    let revision = digest((project_id, launches.len(), recent_runs.len()));
+    let ready_issues: Vec<Value> = if !project_id.is_empty() {
+        let at = heiko_ui_plugin::points::AtProject::new(project_id.to_owned());
+        crate::plugins::contributions_by(
+            state,
+            heiko_ui_plugin::points::ISSUES,
+            &at,
+        )
+        .into_iter()
+        .next()
+        .map(|(_, book)| {
+            let ready_col = book
+                .columns
+                .iter()
+                .find(|c| c.id.eq_ignore_ascii_case("ready"))
+                .map(|c| c.id.as_str())
+                .unwrap_or("ready");
+            book.issues
+                .iter()
+                .filter(|issue| issue.column.eq_ignore_ascii_case(ready_col))
+                .take(MAX_RECENT_RUNS)
+                .map(|issue| {
+                    json!({
+                        "id": capped(&issue.id, 48),
+                        "title": capped(&issue.title, 200),
+                        "priority": capped(&issue.priority, 16),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
+    let revision = digest((
+        project_id,
+        launches.len(),
+        recent_runs.len(),
+        ready_issues.len(),
+    ));
 
     Some(json!({
         "project": project_id,
@@ -111,6 +150,7 @@ fn capture_new_run(state: &RuneShellState) -> Option<Value> {
         "headline": NEW_RUN_HEADLINE,
         "has_composer_slot": true,
         "launches": launches,
+        "ready_issues": ready_issues,
         "recent_runs": recent_runs,
     }))
 }

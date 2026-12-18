@@ -92,6 +92,33 @@ local function render_recent_row(
 	return ui.style(ui.row({ open_btn, meta }), { justify = "between", align = "center", spacing = "small", surface = "inset" })
 end
 
+local function render_ready_issue_row(
+	issue: any,
+	compact: boolean
+): heiko.Piece
+	local id_text = ui.style(ui.text(issue.id), { text = "mono" })
+	local open_btn = ui.style(
+		ui.button(
+			issue.title,
+			{
+				kind = "issues_board_open_issue",
+				issue = issue.id,
+			},
+			"ready-issue-" .. issue.id
+		),
+		{ variant = "ghost", grow = true }
+	)
+	local left = ui.style(ui.row({ id_text, open_btn }), { spacing = "small", align = "center", grow = true })
+	if type(issue.priority) == "string" and #issue.priority > 0 then
+		local pri = ui.badge(issue.priority, false)
+		if compact then
+			return ui.style(ui.stack({ left, pri }), { spacing = "none", surface = "inset" })
+		end
+		return ui.style(ui.row({ left, pri }), { justify = "between", align = "center", spacing = "small", surface = "inset" })
+	end
+	return ui.style(ui.row({ left }), { align = "center", spacing = "small", surface = "inset" })
+end
+
 local function render(
 	view_arg: any,
 	window: any,
@@ -130,7 +157,23 @@ local function render(
 		table.insert(body_items, ui.style(ui.stack(launch_items), { spacing = "small" }))
 	end
 
-	if #view.recent_runs > 0 then
+	local ready_issues = if type(view.ready_issues) == "table" then view.ready_issues else {}
+	if #ready_issues > 0 then
+		local issue_rows: { heiko.Piece } = {}
+		for _, issue in ready_issues do
+			table.insert(issue_rows, render_ready_issue_row(issue, compact))
+		end
+		table.insert(
+			body_items,
+			ui.style(
+				ui.stack({
+					ui.style(ui.text("Ready to pick up"), { text = "caption" }),
+					ui.style(ui.stack(issue_rows), { surface = "card", spacing = "none" }),
+				}),
+				{ spacing = "small" }
+			)
+		)
+	elseif #view.recent_runs > 0 then
 		local recent_rows: { heiko.Piece } = {}
 		for _, recent in view.recent_runs do
 			table.insert(recent_rows, render_recent_row(recent, view.revision, compact))
@@ -139,7 +182,7 @@ local function render(
 			body_items,
 			ui.style(
 				ui.stack({
-					ui.style(ui.text("Ready to pick up"), { text = "caption" }),
+					ui.style(ui.text("Recent runs"), { text = "caption" }),
 					ui.style(ui.stack(recent_rows), { surface = "card", spacing = "none" }),
 				}),
 				{ spacing = "small" }
@@ -147,7 +190,7 @@ local function render(
 		)
 	end
 
-	local main_column = ui.style(ui.stack(body_items), { max_width = 680, spacing = "normal" })
+	local main_column = ui.style(ui.stack(body_items), { max_width = 680, spacing = "large" })
 	return ui.with_header(header, ui.style(ui.stack({ main_column }), { spacing = "none" }))
 end
 
