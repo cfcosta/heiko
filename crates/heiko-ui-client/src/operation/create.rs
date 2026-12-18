@@ -35,7 +35,7 @@ pub struct Request {
     #[n(2)]
     pub method: String,
     #[serde(deserialize_with = "unique_names")]
-    #[cbor(n(3), with = "crate::cbor_json::map")]
+    #[cbor(n(3), with = "heiko_cbor_json::btree")]
     pub arguments: BTreeMap<String, Value>,
     #[serde(deserialize_with = "unique_names")]
     #[cbor(n(4), with = "crate::cbor_unique_map")]

@@ -134,213 +134,6 @@ pub(crate) mod cbor_unique_map {
     }
 }
 
-pub(crate) mod cbor_json {
-    use std::collections::BTreeMap;
-
-    use minicbor::{Decoder, Encoder, data::Type};
-    use serde_json::{Map, Number, Value};
-
-    const MAX_DEPTH: usize = 64;
-
-    pub fn encode<C, W>(
-        value: &Value,
-        e: &mut Encoder<W>,
-        _ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>>
-    where
-        W: minicbor::encode::Write,
-    {
-        encode_value(value, e)
-    }
-
-    pub fn decode<'b, C>(
-        d: &mut Decoder<'b>,
-        _ctx: &mut C,
-    ) -> Result<Value, minicbor::decode::Error> {
-        decode_value(d, 0)
-    }
-
-    fn encode_value<W: minicbor::encode::Write>(
-        value: &Value,
-        e: &mut Encoder<W>,
-    ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        match value {
-            Value::Null => {
-                e.null()?;
-            }
-            Value::Bool(b) => {
-                e.bool(*b)?;
-            }
-            Value::Number(n) => {
-                if let Some(u) = n.as_u64() {
-                    e.u64(u)?;
-                } else if let Some(i) = n.as_i64() {
-                    e.i64(i)?;
-                } else if let Some(f) = n.as_f64() {
-                    e.f64(if f == 0.0 { 0.0 } else { f })?;
-                } else {
-                    return Err(minicbor::encode::Error::message(
-                        "unsupported JSON number representation",
-                    ));
-                }
-            }
-            Value::String(s) => {
-                e.str(s)?;
-            }
-            Value::Array(items) => {
-                e.array(items.len() as u64)?;
-                for item in items {
-                    encode_value(item, e)?;
-                }
-            }
-            Value::Object(map) => {
-                e.map(map.len() as u64)?;
-                for (k, val) in map {
-                    e.str(k)?;
-                    encode_value(val, e)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn decode_value(
-        d: &mut Decoder<'_>,
-        depth: usize,
-    ) -> Result<Value, minicbor::decode::Error> {
-        if depth > MAX_DEPTH {
-            return Err(minicbor::decode::Error::message(
-                "CBOR value exceeds maximum nesting depth",
-            ));
-        }
-        match d.datatype()? {
-            Type::Null | Type::Undefined => {
-                d.skip()?;
-                Ok(Value::Null)
-            }
-            Type::Bool => Ok(Value::Bool(d.bool()?)),
-            Type::U8 | Type::U16 | Type::U32 | Type::U64 => {
-                Ok(Value::Number(d.u64()?.into()))
-            }
-            Type::I8 | Type::I16 | Type::I32 | Type::I64 => {
-                Ok(Value::Number(d.i64()?.into()))
-            }
-            Type::F16 | Type::F32 | Type::F64 => {
-                let f = d.f64()?;
-                Number::from_f64(f).map(Value::Number).ok_or_else(|| {
-                    minicbor::decode::Error::message(
-                        "non-finite float in JSON value",
-                    )
-                })
-            }
-            Type::String => Ok(Value::String(d.str()?.to_owned())),
-            Type::StringIndef => {
-                let mut s = String::new();
-                for chunk in d.str_iter()? {
-                    s.push_str(chunk?);
-                }
-                Ok(Value::String(s))
-            }
-            Type::Array | Type::ArrayIndef => {
-                let len = d.array()?;
-                let mut items = Vec::new();
-                match len {
-                    Some(n) => {
-                        for _ in 0..n {
-                            items.push(decode_value(d, depth + 1)?);
-                        }
-                    }
-                    None => {
-                        while d.datatype()? != Type::Break {
-                            items.push(decode_value(d, depth + 1)?);
-                        }
-                        d.skip()?;
-                    }
-                }
-                Ok(Value::Array(items))
-            }
-            Type::Map | Type::MapIndef => {
-                let len = d.map()?;
-                let mut map = Map::new();
-                match len {
-                    Some(n) => {
-                        for _ in 0..n {
-                            let k = d.str()?.to_owned();
-                            let v = decode_value(d, depth + 1)?;
-                            map.insert(k, v);
-                        }
-                    }
-                    None => {
-                        while d.datatype()? != Type::Break {
-                            let k = d.str()?.to_owned();
-                            let v = decode_value(d, depth + 1)?;
-                            map.insert(k, v);
-                        }
-                        d.skip()?;
-                    }
-                }
-                Ok(Value::Object(map))
-            }
-            other => Err(minicbor::decode::Error::message(format!(
-                "unsupported CBOR type {other:?} for JSON value"
-            ))),
-        }
-    }
-
-    pub mod map {
-        use super::*;
-
-        pub fn encode<C, W>(
-            map: &BTreeMap<String, Value>,
-            e: &mut Encoder<W>,
-            ctx: &mut C,
-        ) -> Result<(), minicbor::encode::Error<W::Error>>
-        where
-            W: minicbor::encode::Write,
-        {
-            e.map(map.len() as u64)?;
-            for (key, value) in map {
-                e.str(key)?;
-                super::encode(value, e, ctx)?;
-            }
-            Ok(())
-        }
-
-        pub fn decode<'b, C>(
-            d: &mut Decoder<'b>,
-            ctx: &mut C,
-        ) -> Result<BTreeMap<String, Value>, minicbor::decode::Error> {
-            let mut entries = BTreeMap::new();
-            match d.map()? {
-                Some(len) => {
-                    for _ in 0..len {
-                        let key = d.str()?.to_owned();
-                        let value = super::decode(d, ctx)?;
-                        if entries.insert(key, value).is_some() {
-                            return Err(minicbor::decode::Error::message(
-                                "duplicate map key",
-                            ));
-                        }
-                    }
-                }
-                None => {
-                    while d.datatype()? != minicbor::data::Type::Break {
-                        let key = d.str()?.to_owned();
-                        let value = super::decode(d, ctx)?;
-                        if entries.insert(key, value).is_some() {
-                            return Err(minicbor::decode::Error::message(
-                                "duplicate map key",
-                            ));
-                        }
-                    }
-                    d.skip()?;
-                }
-            }
-            Ok(entries)
-        }
-    }
-}
-
 macro_rules! string_identifier {
     ($name:ident) => {
         #[derive(
@@ -585,6 +378,60 @@ mod tests {
         assert_eq!(twice.revision.as_str(), revision);
     }
 
+    /// A request's `arguments`, as `operation` and `operation::create`
+    /// encode them.
+    #[derive(Debug, PartialEq, minicbor::Encode, minicbor::Decode)]
+    struct Arguments(
+        #[cbor(n(0), with = "heiko_cbor_json::btree")]
+        std::collections::BTreeMap<String, serde_json::Value>,
+    );
+
+    /// The bytes of `{"a": [1, -7, 3.25, "x", true, null], "b": 2}`
+    /// are what they were with this crate's own codec, keys in order.
+    #[test]
+    fn argument_bytes_are_pinned() {
+        let arguments = Arguments(
+            [
+                ("b".to_owned(), serde_json::json!(2)),
+                (
+                    "a".to_owned(),
+                    serde_json::json!([1, -7, 3.25, "x", true, null]),
+                ),
+            ]
+            .into(),
+        );
+        let bytes = minicbor::to_vec(&arguments).unwrap();
+        assert_eq!(
+            bytes,
+            [
+                0x81, 0xa2, 0x61, b'a', 0x86, 0x01, 0x26, 0xfb, 0x40, 0x0a, 0,
+                0, 0, 0, 0, 0, 0x61, b'x', 0xf5, 0xf6, 0x61, b'b', 0x02,
+            ]
+        );
+        assert_eq!(minicbor::decode::<Arguments>(&bytes).unwrap(), arguments);
+    }
+
+    /// An argument named twice is refused, in both length forms and
+    /// inside an argument's value.
+    #[test]
+    fn an_argument_written_twice_is_refused() {
+        let twice: [&[u8]; 3] = [
+            &[0x81, 0xa2, 0x61, b'a', 0x01, 0x61, b'a', 0x02],
+            &[0x81, 0xbf, 0x61, b'a', 0x01, 0x61, b'a', 0x02, 0xff],
+            &[
+                0x81, 0xa1, 0x61, b'p', 0xa2, 0x61, b'a', 0x01, 0x61, b'a',
+                0x02,
+            ],
+        ];
+        for bytes in twice {
+            let error = minicbor::decode::<Arguments>(bytes).unwrap_err();
+            assert!(
+                error.to_string().contains("duplicate map key"),
+                "{error}"
+            );
+        }
+    }
+
     #[test]
     fn client_api_version_dependency_boundary() {
         let output = std::process::Command::new(env!("CARGO"))
@@ -610,8 +457,11 @@ mod tests {
         );
         for line in String::from_utf8(output.stdout).unwrap().lines() {
             let name = line.split_whitespace().next().unwrap();
+            // The one heiko crate allowed: the JSON-as-CBOR codec. It
+            // depends on no heiko crate, so it brings none with it.
             assert!(
-                name == "heiko-ui-client" || !name.starts_with("heiko-"),
+                matches!(name, "heiko-ui-client" | "heiko-cbor-json")
+                    || !name.starts_with("heiko-"),
                 "{line}"
             );
             assert!(

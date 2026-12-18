@@ -3,9 +3,15 @@
 //! rather than UTF-8 JSON wrapped inside a byte string.
 //!
 //! The bytes are a wire and storage format: the tests below pin them
-//! for each codec.
+//! for each codec. A map that writes a key twice is refused by every
+//! codec, at any depth: no writer here makes one, so such bytes are
+//! damaged or foreign.
 
-use std::{collections::BTreeMap, fmt};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
 
 use minicbor::{
     Decoder,
@@ -154,38 +160,86 @@ fn encode_serde<T: Serialize + ?Sized, W: mc_encode::Write>(
     Ok(())
 }
 
-/// Iteratively validates nesting depth (preventing stack overflow on malicious
-/// input) and rejects non-finite floats before `minicbor-serde` deserializes
-/// the CBOR item at `d.position()`.
-fn validate_cbor(
-    d: &Decoder<'_>,
-    max_depth: usize,
-) -> Result<(), mc_decode::Error> {
-    enum Frame {
-        Definite(u64),
-        Indefinite,
+/// An array, map or tag being walked: the items left in it (`None` for
+/// an indefinite length), and for a map the keys read so far.
+struct Frame<'b> {
+    left: Option<u64>,
+    keys: Option<Keys<'b>>,
+}
+
+struct Keys<'b> {
+    seen: BTreeSet<Cow<'b, str>>,
+    key_next: bool,
+}
+
+impl<'b> Frame<'b> {
+    fn items(left: Option<u64>) -> Self {
+        Self { left, keys: None }
     }
 
+    fn map(left: Option<u64>) -> Self {
+        let keys = Keys {
+            seen: BTreeSet::new(),
+            key_next: true,
+        };
+        Self {
+            left,
+            keys: Some(keys),
+        }
+    }
+}
+
+/// Iteratively validates nesting depth (preventing stack overflow on malicious
+/// input), rejects non-finite floats and refuses a map that writes a text
+/// key twice, before `minicbor-serde` deserializes the CBOR item at
+/// `d.position()`.
+fn validate_cbor<'b>(
+    d: &Decoder<'b>,
+    max_depth: usize,
+) -> Result<(), mc_decode::Error> {
     let mut probe = d.clone();
-    let mut stack: Vec<Frame> = Vec::new();
+    let mut stack: Vec<Frame<'b>> = Vec::new();
     let mut remaining_root = true;
 
     loop {
         if let Some(top) = stack.last_mut() {
-            match top {
-                Frame::Definite(0) => {
+            match &mut top.left {
+                Some(0) => {
                     stack.pop();
                     continue;
                 }
-                Frame::Definite(n) => {
+                Some(n) => {
                     *n -= 1;
                 }
-                Frame::Indefinite => {
+                None => {
                     if probe.datatype()? == Type::Break {
                         probe.skip()?;
                         stack.pop();
                         continue;
                     }
+                }
+            }
+            if let Some(keys) = &mut top.keys {
+                let is_key = keys.key_next;
+                keys.key_next = !is_key;
+                let key = match probe.datatype()? {
+                    Type::String if is_key => Some(Cow::Borrowed(probe.str()?)),
+                    Type::StringIndef if is_key => {
+                        let mut key = String::new();
+                        for chunk in probe.str_iter()? {
+                            key.push_str(chunk?);
+                        }
+                        Some(Cow::Owned(key))
+                    }
+                    _ => None,
+                };
+                if let Some(key) = key {
+                    if !keys.seen.insert(key) {
+                        return Err(mc_decode::Error::message(
+                            "duplicate map key",
+                        ));
+                    }
+                    continue;
                 }
             }
         } else if remaining_root {
@@ -202,9 +256,8 @@ fn validate_cbor(
                     ));
                 }
                 match probe.array()? {
-                    Some(n) if n > 0 => stack.push(Frame::Definite(n)),
-                    Some(_) => {}
-                    None => stack.push(Frame::Indefinite),
+                    Some(0) => {}
+                    left => stack.push(Frame::items(left)),
                 }
             }
             Type::Map | Type::MapIndef => {
@@ -220,10 +273,10 @@ fn validate_cbor(
                                 "CBOR map length overflow",
                             )
                         })?;
-                        stack.push(Frame::Definite(items));
+                        stack.push(Frame::map(Some(items)));
                     }
                     Some(_) => {}
-                    None => stack.push(Frame::Indefinite),
+                    None => stack.push(Frame::map(None)),
                 }
             }
             Type::F32 | Type::F64 => {
@@ -240,7 +293,7 @@ fn validate_cbor(
                         "CBOR value exceeds maximum nesting depth",
                     ));
                 }
-                stack.push(Frame::Definite(1));
+                stack.push(Frame::items(Some(1)));
             }
             _ => {
                 probe.skip()?;
@@ -340,7 +393,6 @@ pub mod vec {
 }
 
 /// Codec for `BTreeMap<String, serde_json::Value>` as a native CBOR map.
-/// Of a key written twice, the last value is kept.
 pub mod btree {
     use super::*;
 
@@ -546,12 +598,132 @@ mod tests {
         );
     }
 
-    /// `{"a": 1, "a": 2}`: the last value is kept.
+    /// `{"a": 1, "a": 2}`, in both length forms.
+    const TWICE: [&[u8]; 2] = [
+        &[0xa2, 0x61, b'a', 0x01, 0x61, b'a', 0x02],
+        &[0xbf, 0x61, b'a', 0x01, 0x61, b'a', 0x02, 0xff],
+    ];
+
+    fn refused<T>(rest: &[u8])
+    where
+        T: for<'b> Decode<'b, ()> + std::fmt::Debug,
+    {
+        let bytes = [&[0x81], rest].concat();
+        let error = minicbor::decode::<T>(&bytes).unwrap_err();
+        assert!(error.to_string().contains("duplicate map key"), "{error}");
+    }
+
+    /// A key written twice is refused by every codec that reads a map:
+    /// at the top, inside an array, and inside another map.
     #[test]
-    fn a_key_written_twice_keeps_the_last() {
-        let bytes = [0x81, 0xa2, 0x61, b'a', 0x01, 0x61, b'a', 0x02];
-        let kept: OneBtree = minicbor::decode(&bytes).unwrap();
-        assert_eq!(kept.0, BTreeMap::from([("a".to_owned(), json!(2))]));
+    fn a_key_written_twice_is_refused() {
+        for twice in TWICE {
+            refused::<OneValue>(twice);
+            refused::<OneMap>(twice);
+            refused::<OneBtree>(twice);
+            // `[twice]` and `{"p": twice}`.
+            let listed = [&[0x81], twice].concat();
+            let keyed = [&[0xa1, 0x61, b'p'], twice].concat();
+            refused::<OneValue>(&listed);
+            refused::<OneVec>(&listed);
+            refused::<OneOption>(&listed);
+            refused::<OneValue>(&keyed);
+            refused::<OneMap>(&keyed);
+            refused::<OneBtree>(&keyed);
+            refused::<OneNested>(&keyed);
+        }
+        // `{"p": {}, "p": {}}`: the outer map of a map of maps.
+        refused::<OneNested>(&[0xa2, 0x61, b'p', 0xa0, 0x61, b'p', 0xa0]);
+        // `{"a": 1, (_ "a"): 2}`: a key in chunks is the same key.
+        refused::<OneValue>(&[
+            0xa2, 0x61, b'a', 0x01, 0x7f, 0x61, b'a', 0xff, 0x02,
+        ]);
+    }
+
+    /// Arrays nest to depth 64 and no deeper; a map, even an empty one,
+    /// is refused inside 64 arrays and read inside 63.
+    #[test]
+    fn the_depth_limit_is_pinned() {
+        let nested = |arrays: usize, last: u8| {
+            let mut bytes = vec![0x81; arrays];
+            bytes.push(last);
+            let mut d = minicbor::Decoder::new(&bytes);
+            super::decode(&mut d, &mut ())
+        };
+        assert!(nested(64, 0xf6).is_ok());
+        assert!(nested(65, 0xf6).is_err());
+        assert!(nested(63, 0xa0).is_ok());
+        let error = nested(64, 0xa0).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("CBOR map exceeds maximum nesting depth"),
+            "{error}"
+        );
+    }
+
+    fn drawn(tc: &hegel::TestCase, depth: usize) -> Value {
+        use hegel::generators as gs;
+
+        if depth == 0 || tc.draw(gs::booleans()) {
+            return match tc.draw(gs::integers::<u8>().max_value(5)) {
+                0 => Value::Null,
+                1 => Value::Bool(tc.draw(gs::booleans())),
+                2 => Value::from(tc.draw(gs::integers::<i64>())),
+                3 => Value::from(tc.draw(gs::integers::<u64>())),
+                4 => Value::from(tc.draw(
+                    gs::floats::<f64>().allow_nan(false).allow_infinity(false),
+                )),
+                _ => Value::String(tc.draw(gs::text().max_size(6))),
+            };
+        }
+        let n = tc.draw(gs::integers::<usize>().max_value(3));
+        if tc.draw(gs::booleans()) {
+            Value::Array((0..n).map(|_| drawn(tc, depth - 1)).collect())
+        } else {
+            Value::Object(
+                (0..n)
+                    .map(|_| {
+                        let key = tc.draw(gs::text().max_size(3));
+                        (key, drawn(tc, depth - 1))
+                    })
+                    .collect(),
+            )
+        }
+    }
+
+    /// `value` as this crate writes it, alone.
+    fn written(value: &Value) -> Vec<u8> {
+        minicbor::to_vec(OneValue(value.clone())).unwrap()[1..].to_vec()
+    }
+
+    /// What is written reads back as it was; and a map that gives one key
+    /// two values, at any depth inside arrays and maps, is refused.
+    #[hegel::test(test_cases = 300)]
+    fn values_round_trip_and_a_second_key_is_refused(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+
+        let value = drawn(&tc, 3);
+        let bytes = minicbor::to_vec(OneValue(value.clone())).unwrap();
+        let back: OneValue = minicbor::decode(&bytes).unwrap();
+        // `-0.0` is written as `0.0`: compare what is written.
+        assert_eq!(written(&back.0), written(&value));
+
+        let key = written(&Value::String(tc.draw(gs::text().max_size(3))));
+        let mut twice = vec![0xa2];
+        for part in [&value, &drawn(&tc, 1)] {
+            twice.extend(&key);
+            twice.extend(written(part));
+        }
+        let wraps = tc.draw(gs::integers::<usize>().max_value(4));
+        for _ in 0..wraps {
+            twice = if tc.draw(gs::booleans()) {
+                [&[0x81][..], &twice].concat()
+            } else {
+                [&[0xa1, 0x61, b'k'][..], &twice].concat()
+            };
+        }
+        refused::<OneValue>(&twice);
     }
 
     /// Both length forms decode alike, for arrays and maps.
