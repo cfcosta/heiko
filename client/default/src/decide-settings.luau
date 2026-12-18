@@ -17,8 +17,8 @@ end
 local function render_card(decide: heiko.DecideSettings, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local items: { heiko.Piece } = {
 		ui.style(ui.row({
-			status_badge(decide.status),
 			ui.style(ui.text("TypeSafe"), { text = "heading" }),
+			status_badge(decide.status),
 		}), { spacing = "normal" }),
 		ui.style(ui.text(decide.summary), { text = "caption" }),
 	}

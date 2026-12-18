@@ -254,7 +254,7 @@ local function render(models_arg: ModelsPageView, window: heiko.Window, nav: hei
 	if models.has_accounts then
 		local native_accounts = children["native/model-accounts"]
 		if native_accounts then
-			table.insert(account_pieces, kit.card({ native_accounts }))
+			table.insert(account_pieces, native_accounts)
 		end
 	end
 	local app_and_plugins = render_app_and_plugin_models(models, compact)

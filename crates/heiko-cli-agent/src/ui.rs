@@ -108,7 +108,7 @@ fn models_panel(label: &str, data: &CliData) -> Node {
 
     let mut children = vec![Node::row([
         Node::heading(label),
-        Node::badge(status, data.available && data.enabled),
+        Node::badge(status, false),
     ])];
 
     if let Some(path) = &data.binary_path {
@@ -180,5 +180,84 @@ fn parse_action(action: &str, args: &Value) -> Option<CliAct> {
                 .unwrap_or(true),
         }),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_ui_client::plan::Node as PlanNode;
+
+    use super::*;
+
+    fn find_badges<'a>(node: &'a PlanNode, out: &mut Vec<(&'a str, bool)>) {
+        match node {
+            PlanNode::Badge { text, hot, .. } => {
+                out.push((text.as_str(), *hot))
+            }
+            PlanNode::Stack { children, .. }
+            | PlanNode::Row { children, .. } => {
+                for child in children {
+                    find_badges(child, out);
+                }
+            }
+            PlanNode::Styled { content, .. } => find_badges(content, out),
+            PlanNode::Header { header, content } => {
+                find_badges(header, out);
+                find_badges(content, out);
+            }
+            PlanNode::Footer { footer, content } => {
+                find_badges(footer, out);
+                find_badges(content, out);
+            }
+            PlanNode::Split { rail, content, .. } => {
+                find_badges(rail, out);
+                find_badges(content, out);
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn ready_status_badge_is_not_hot() {
+        let ready = models_panel(
+            "Antigravity",
+            &CliData {
+                available: true,
+                enabled: true,
+                version: Some("1.5.21".to_owned()),
+                model_count: 3,
+                ..CliData::default()
+            },
+        );
+        let (root, _, _) = ready.plan_parts().expect("expected Plan node");
+        let mut badges = Vec::new();
+        find_badges(root, &mut badges);
+        assert_eq!(badges, vec![("Ready · 1.5.21", false)]);
+
+        let disabled = models_panel(
+            "Antigravity",
+            &CliData {
+                available: true,
+                enabled: false,
+                ..CliData::default()
+            },
+        );
+        let (root, _, _) = disabled.plan_parts().expect("expected Plan node");
+        badges.clear();
+        find_badges(root, &mut badges);
+        assert_eq!(badges, vec![("Disabled", false)]);
+
+        let not_ready = models_panel(
+            "Antigravity",
+            &CliData {
+                available: false,
+                enabled: true,
+                ..CliData::default()
+            },
+        );
+        let (root, _, _) = not_ready.plan_parts().expect("expected Plan node");
+        badges.clear();
+        find_badges(root, &mut badges);
+        assert_eq!(badges, vec![("Not ready", false)]);
     }
 }
