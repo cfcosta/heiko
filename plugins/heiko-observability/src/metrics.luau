@@ -135,7 +135,7 @@ function M.classify_verification(call)
 		return nil
 	end
 	local cmd = type(call.args) == "table" and call.args.cmd or nil
-	local summary = heiko.text.test_summary(call.text)
+	local summary = heiko.tests.summary(call.text)
 	if summary == nil and not M.is_verify_command(cmd) then
 		return nil
 	end

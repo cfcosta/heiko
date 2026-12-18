@@ -541,8 +541,9 @@ so far, to count steps without reading it.
 - `heiko.cmd`, the commands; `heiko.await(command)`, `heiko.try(command)`,
   `heiko.all(commands)`, `heiko.give(command)` and `heiko.log(text)` (above).
 - `heiko.secret(name)`: a secret in an HTTP request (above).
-- `heiko.text`, `heiko.count`, `heiko.values`, `heiko.store`, `heiko.search`, `heiko.files`,
-  `heiko.http`, `heiko.time`, `heiko.decide`, `heiko.compaction`,
+- `heiko.text`, `heiko.tests`, `heiko.count`, `heiko.values`, `heiko.store`,
+  `heiko.search`, `heiko.files`, `heiko.http`, `heiko.time`, `heiko.decide`,
+  `heiko.compaction`,
   `heiko.infer`, `heiko.infer_all`, `heiko.find_model`, `heiko.now` and
   `heiko.now_ms`: the standard part (below).
 - `heiko.machine(spec)`: a lifecycle as data (below).
@@ -571,8 +572,8 @@ What most plugins need and should not write again. It is part of
 | `heiko.text.codes(s)`                                                                                 | its characters as an array of code points                                                                                                                              |
 | `heiko.text.escape_rich(s)`                                                                           | escapes markdown metacharacters for safe interpolation inside `ui.rich`                                                                                                |
 | `heiko.text.strip_ansi(s)`                                                                            | removes ANSI CSI/SGR escape sequences from command output                                                                                                              |
-| `heiko.text.test_summary(s)`                                                                          | `{ passed, total }` from the last test-runner summary in a command's output; nil when it has none                                                                      |
 | `heiko.text.list(items)`                                                                              | joins items in English (`""`, `"a"`, `"a and b"`, `"a, b and c"`)                                                                                                      |
+| `heiko.tests.summary(s)`                                                                              | `{ passed, total }` from the last test-runner summary in a command's output; nil when it has none                                                                      |
 | `heiko.count.plural(n, one, many)`                                                                    | `1 note`, `3 notes`; `many` is `one` with an `s` unless given                                                                                                          |
 | `heiko.count.tokens(n)`                                                                               | `900`, `184k`, `1.2M`, rounded down                                                                                                                                    |
 | `heiko.values.count(map)`                                                                             | how many keys                                                                                                                                                          |

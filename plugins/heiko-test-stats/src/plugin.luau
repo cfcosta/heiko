@@ -11,7 +11,7 @@ return heiko.plugin({
 		if call.name ~= "exec_command" or type(call.id) ~= "string" or call.id == "" then
 			return
 		end
-		local stat = heiko.text.test_summary(call.text)
+		local stat = heiko.tests.summary(call.text)
 		if stat == nil then
 			return
 		end

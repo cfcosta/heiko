@@ -80,7 +80,7 @@ t.case("all std exports and cmd namespaces are documented", function()
     end
   end
 
-  local std_namespaces = {{ "text", "count", "values", "store", "files", "http", "time", "decide", "compaction" }}
+  local std_namespaces = {{ "text", "tests", "count", "values", "store", "files", "http", "time", "decide", "compaction" }}
   for _, ns in ipairs(std_namespaces) do
     for name, fn in pairs(heiko[ns]) do
       if type(fn) == "function" and string.sub(name, 1, 1) ~= "_" then
@@ -177,7 +177,7 @@ t.case("all public exports are declared in heiko.d.luau", function()
   end
 
   check_table("heiko", heiko)
-  for _, ns in ipairs({{ "text", "count", "values", "store", "files", "http", "time", "decide", "compaction", "cmd", "ui", "test" }}) do
+  for _, ns in ipairs({{ "text", "tests", "count", "values", "store", "files", "http", "time", "decide", "compaction", "cmd", "ui", "test" }}) do
     check_table("heiko." .. ns, heiko[ns])
   end
 

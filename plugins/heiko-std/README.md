@@ -7,7 +7,7 @@ are, and installed into the `heiko` module of every plugin's VM.
 
 | File                  | Gives                                                                                                                                                                                                                                          |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------                 |
-| `src/text.luau`       | `heiko.text`: `is_space`, `trim`, `trim_start`, `trim_end`, `blank`, `one_line`, `first_line`, `lines`, `starts_with`, `ends_with`, `prefix`, `tail`, `cut`, `cut_bytes`, `clip`, `codes`, `escape_rich`, `strip_ansi`, `test_summary`, `list` |
+| `src/text.luau`       | `heiko.text`: `is_space`, `trim`, `trim_start`, `trim_end`, `blank`, `one_line`, `first_line`, `lines`, `starts_with`, `ends_with`, `prefix`, `tail`, `cut`, `cut_bytes`, `clip`, `codes`, `escape_rich`, `strip_ansi`, `list`                 |
 | `src/count.luau`      | `heiko.count`: `plural`, `tokens`                                                                                                                                                                                                              |
 | `src/values.luau`     | `heiko.values`: `count`, `copy`, `shallow_copy`, `copy_list`, `same`, `same_entries`, `is_array`, `contains`, `opt`, `strip_nulls`, `sorted_keys`                                                                                              |
 | `src/store.luau`      | `heiko.store`: `get`, `get_many`, `list`, `search`, `put`, `delete`, `commit`, `transact` (`tx.bump`), `bump`, `app`, `of(project)`, `projects`                                                                                                |
@@ -18,6 +18,7 @@ are, and installed into the `heiko` module of every plugin's VM.
 | `src/infer.luau`      | `heiko.infer`, `heiko.infer_all`, `heiko.find_model`                                                                                                                                                                                           |
 | `src/clock.luau`      | `heiko.now`, `heiko.now_ms`, `heiko.time`: `SOONEST`, `FURTHEST`, `format`, `parse`, `duration`, `parse_duration`, `valid_wake_name`, `check_horizon`                                                                                          |
 | `src/compaction.luau` | `heiko.compaction`: `window_of`, `overfull`, `backoff_turn`, `cut_tail`, `format_call_args`, `format_call_json`, `transcript`                                                                                                                  |
+| `src/tests.luau`      | `heiko.tests`: `summary` (the test harness is `heiko.test`)                                                                                                                                                                                    |
 
 Each file returns a function that takes `heiko` and adds its part.
 `src/plugin.luau` is an empty plugin, there so the tests have a store,

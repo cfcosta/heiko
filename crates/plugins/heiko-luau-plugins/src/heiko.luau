@@ -1447,8 +1447,8 @@ require("heiko_actor")(heiko, { tool_text = tool_text })
 -- The standard part (`plugins/heiko-std`): `heiko.text`, `heiko.count`,
 -- `heiko.values`, `heiko.store`, `heiko.files`, `heiko.http`, `heiko.decide`,
 -- `heiko.infer`, `heiko.find_model`, `heiko.now`, `heiko.now_ms`,
--- `heiko.time`, and `heiko.compaction`.
-for _, part in ipairs({ "text", "count", "values", "store", "search", "files", "http", "decide", "infer", "clock", "compaction" }) do
+-- `heiko.time`, `heiko.compaction`, and `heiko.tests`.
+for _, part in ipairs({ "text", "count", "values", "store", "search", "files", "http", "decide", "infer", "clock", "compaction", "tests" }) do
 	require("heiko_" .. part)(heiko)
 end
 

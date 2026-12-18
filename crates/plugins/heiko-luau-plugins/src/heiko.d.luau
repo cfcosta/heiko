@@ -270,8 +270,12 @@ type HeikoText = {
 	codes: (s: string) -> { number },
 	escape_rich: (s: any) -> string,
 	strip_ansi: (s: string?) -> string,
-	test_summary: (s: any) -> { passed: number, total: number }?,
 	list: (items: { any }?) -> string,
+}
+
+-- What a test runner's output says; the test harness is `heiko.test`.
+type HeikoTests = {
+	summary: (s: any) -> { passed: number, total: number }?,
 }
 
 type HeikoCount = {
@@ -752,6 +756,7 @@ type Heiko = {
 	cmd: HeikoCmd,
 	ui: HeikoUi,
 	text: HeikoText,
+	tests: HeikoTests,
 	count: HeikoCount,
 	values: HeikoValues,
 	store: HeikoStore,
