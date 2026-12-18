@@ -244,38 +244,3 @@ failed creation, retry and delayed scheduling. [Workspace](workspace_workflow.lu
 covers selection, pending actions, host rejection and refreshed files.
 The [fork machine](regression_fork_workflow.luau) repeats submission
 while a fork is pending.
-
-### Measuring transitions
-
-From the repository root, run the same sweep as Nightly.
-
-```sh
-export HEIKO_PLUGINS_DIR="$PWD/plugins"
-nix develop -c cargo run --profile release-tests -p heiko-plugin \
-  --example ui_transitions > ui-transitions.json
-jq '.counts' ui-transitions.json
-jq -r '.starts[] | . as $s | .edges | to_entries[] |
-  select(.value.contract == null) | [$s.screen, $s.mode, .key] | @tsv' ui-transitions.json
-```
-
-Each start is a registered fixture at 1440×900 or 390×844. The denominator
-is distinct control IDs per start for buttons, tabs, links, segments,
-checkboxes, switches and radios exposed by the driver. Duplicate IDs,
-offscreen centers and intercepted clicks are listed under `excluded`.
-Each eligible control gets one isolated click after reset. The driver
-checks horizontal layout, records element changes and workspace event
-kinds, and compares supported selectors against an expected route,
-overlay, local selection or command. Some command checks also validate
-the destination and arguments, including issue identity, plan version
-and which scheduled item is being cancelled. Other checks cover only
-the command kind. Failures include the viewport, fixture and selector.
-Use workflow tests for full payloads and response ordering.
-
-Divide `route + overlay + command + selection` by `clicked` for the fraction of clicks
-with a passing outcome check. `unmodeled` clicks still get a layout check.
-`navigated` counts changes to the full route, including parameters.
-`navigation_pairs` groups these by source and destination route family.
-Repeated sidebar controls count once per start, so the ratio is sensitive
-to shell changes. This bounds the scan to one click from a fixture.
-Scrolling, typing, keyboard shortcuts, later states and host responses
-require separate histories. A changed element alone cannot prove success.
