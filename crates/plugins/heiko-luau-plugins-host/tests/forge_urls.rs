@@ -4,6 +4,7 @@
 
 use hegel::{TestCase, generators as gs};
 use heiko_luau_plugins_host::slots::repository_of;
+use heiko_testing::generators::repo_name;
 
 /// A URL, and the GitHub repository it names, when it names one.
 #[derive(Debug, Clone, hegel::PrettyPrintable)]
@@ -24,19 +25,6 @@ fn owner(tc: &TestCase) -> String {
         gs::from_regex("[A-Za-z0-9]([A-Za-z0-9-]{0,6}[A-Za-z0-9])?")
             .fullmatch(true),
     )
-}
-
-/// A GitHub repository name, never `.`, `..` or ending in `.git`.
-#[hegel::composite]
-fn repo_name(tc: &TestCase) -> String {
-    let name: String = tc.draw(
-        gs::from_regex("[A-Za-z0-9_][A-Za-z0-9._-]{0,9}").fullmatch(true),
-    );
-    if name.ends_with(".git") {
-        format!("{name}x")
-    } else {
-        name
-    }
 }
 
 /// A URL on GitHub in one of the forms Git takes, or one that is not on

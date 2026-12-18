@@ -57,6 +57,19 @@ pub fn id(tc: &TestCase, prefix: &'static str) -> String {
     format!("{prefix}{suffix}")
 }
 
+/// A GitHub repository name, never `.`, `..` or ending in `.git`.
+#[hegel::composite]
+pub fn repo_name(tc: &TestCase) -> String {
+    let name: String = tc.draw(
+        gs::from_regex("[A-Za-z0-9_][A-Za-z0-9._-]{0,9}").fullmatch(true),
+    );
+    if name.ends_with(".git") {
+        format!("{name}x")
+    } else {
+        name
+    }
+}
+
 /// A JSON number that survives a text round trip.
 #[hegel::composite]
 pub fn json_number(tc: &TestCase) -> Number {

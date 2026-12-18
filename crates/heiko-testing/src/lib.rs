@@ -1,8 +1,9 @@
-//! Scripted model, fake servers, generators and git fixtures for testing
+//! Scripted model, fake servers, generators, git and file fixtures for testing
 //! heiko agents.
 
 pub mod fake_chatgpt;
 pub mod fake_openai;
+pub mod files;
 pub mod generators;
 pub mod git;
 pub mod openai;

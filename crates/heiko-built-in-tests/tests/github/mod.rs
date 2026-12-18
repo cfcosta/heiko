@@ -5,7 +5,7 @@
 mod fake;
 mod real;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use heiko_luau_plugins_host::runtime::{
     Context,
@@ -16,7 +16,7 @@ use heiko_luau_plugins_host::runtime::{
     StoreRef,
     load,
 };
-use heiko_testing::block_on_io;
+use heiko_testing::{block_on_io, files::copy_dir_all};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -30,24 +30,11 @@ pub struct Luau {
     _dir: tempfile::TempDir,
 }
 
-/// Copies `from` into `to`, and all under it.
-fn copy(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            copy(&path, &to.join(path.file_name().unwrap()));
-        } else {
-            std::fs::copy(&path, to.join(path.file_name().unwrap())).unwrap();
-        }
-    }
-}
-
 impl Luau {
     pub fn at(base: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let package = dir.path().join("heiko-github");
-        copy(
+        copy_dir_all(
             &heiko_luau_plugins::packages::find()
                 .unwrap()
                 .join(heiko_luau_plugins::names::GITHUB),

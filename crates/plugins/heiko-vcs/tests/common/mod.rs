@@ -28,7 +28,12 @@ use heiko_agent::{
 };
 use heiko_ai::message::InputBlock;
 use heiko_sub_agents::{ChildFuture, ChildModel, Ending, SubAgents};
-use heiko_testing::{block_on_io, git::git, scripted::ScriptedModel};
+use heiko_testing::{
+    block_on_io,
+    files::copy_dir_all,
+    git::git,
+    scripted::ScriptedModel,
+};
 use heiko_tools_host::{path::Root, plugin::CodingTools};
 use heiko_ui_plugin::{
     RunKind,
@@ -84,21 +89,6 @@ pub fn catch_up_main(checkout: &CheckoutRepo, identity: Identity) -> Vcs {
     block_on_io(main.move_onto(trunk, checkout.trunk_name().unwrap(), true))
         .unwrap();
     main
-}
-
-/// Recursively copies `src` into `dst`.
-pub fn copy_dir_all(src: &Path, dst: &Path) {
-    std::fs::create_dir_all(dst).unwrap();
-    for entry in std::fs::read_dir(src).unwrap() {
-        let entry = entry.unwrap();
-        let path = entry.path();
-        let target = dst.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_dir_all(&path, &target);
-        } else {
-            std::fs::copy(&path, &target).unwrap();
-        }
-    }
 }
 
 /// Copies a pre-imported `(src, p)` template directory into `home`, rewrites

@@ -41,7 +41,7 @@ use std::{
 };
 
 use hegel::{TestCase, generators as gs};
-use heiko_testing::block_on_io;
+use heiko_testing::{block_on_io, files::copy_dir_all};
 use heiko_vcs::{
     CheckoutRepo,
     Layout,
@@ -1017,20 +1017,6 @@ fn a_half_made_main_worktree_is_taken_away_by_the_next(tc: TestCase) {
     });
 }
 
-/// Copies the folder `from` to `to`, files, folders and modes.
-fn copy(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), &target).unwrap();
-        }
-    }
-}
-
 /// What jj shows of a repository, the index aside: read without a
 /// snapshot or an import.
 fn jj_view(jj: &Path, person: &Person, folder: &Path) -> Vec<String> {
@@ -1178,7 +1164,7 @@ fn matches_jj_git_init_colocate(world: &World) {
     let person = Person::new(&base.path().join("person"));
     let folder = build(&person, base.path(), world, None);
     let copied = base.path().join("copy");
-    copy(&folder, &copied);
+    copy_dir_all(&folder, &copied);
     let found = found(&person, &folder);
     CheckoutRepo::setup_local(
         &found,
