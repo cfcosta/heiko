@@ -77,7 +77,7 @@ t.screen("client_pairing_flow retries the saved recipient and returns from the p
 		app:assert_text("Reconnecting to ")
 		app:open("client-pairing-paired")
 		owner(app, "Paired")
-		app:assert_text("Connected to your computer.")
+		app:assert_text("Connected to your computer")
 		t.equal(app:take_events(), {})
 		click(app, "Done")
 		app:assert_route("Inbox { done: false, item: None }")

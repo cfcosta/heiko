@@ -2,6 +2,18 @@ local t = require("heiko").test
 local ui = require("ui")
 local click, owner, quiet = ui.click, ui.assert_default_root, ui.quiet
 
+-- The header names the active stage after the brand: "heiko Setup / <stage>".
+local function assert_stage(app, stage)
+	local elements = app:elements()
+	for index, element in ipairs(elements) do
+		if element.text == "/" then
+			t.equal(elements[index + 1].text, stage)
+			return
+		end
+	end
+	error("the setup header shows no active stage")
+end
+
 local function provider(app, package, step)
 	owner(app, string.format('Setup(Plugin { plugin: "%s", step: "%s" })', package, step))
 end
@@ -12,7 +24,7 @@ t.screen("client_setup_steps shares Model progress while switching providers and
 		app:resize(width, 900)
 		app:open("client-setup-welcome")
 		owner(app)
-		app:assert_text("Set up heiko")
+		app:assert_text("Coding agents on your repositories")
 		app:take_events()
 		click(app, "Get started")
 		if app:root().platform == "phone" then
@@ -21,12 +33,12 @@ t.screen("client_setup_steps shares Model progress while switching providers and
 			quiet(app)
 		else
 			provider(app, "heiko-chatgpt", "sign-in")
-			app:assert_text("Current stage: Model")
+			assert_stage(app, "Model")
 			quiet(app)
 			for _ = 1, 2 do
 				click(app, "OpenRouter")
 				provider(app, "heiko-openrouter", "sign-in")
-				app:assert_text("Current stage: Model")
+				assert_stage(app, "Model")
 				app:assert_layout_clean()
 				quiet(app)
 				click(app, "ChatGPT")
@@ -53,6 +65,12 @@ t.screen("client_setup_steps shares Model progress while switching providers and
 			t.equal(events[1].PluginAct.action, { ["do"] = "cancel" })
 			click(app, "OpenRouter")
 			provider(app, "heiko-openrouter", "sign-in")
+			-- Skipping offers the next provider while none is signed in; past
+			-- the last one it reaches the next stage.
+			click(app, "Skip for now")
+			provider(app, "heiko-antigravity", "antigravity")
+			click(app, "Skip for now")
+			provider(app, "heiko-claude-code", "claude-code")
 			click(app, "Skip for now")
 			app:assert_route("Setup(Repos)")
 			owner(app)

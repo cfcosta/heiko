@@ -2,6 +2,18 @@ local t = require("heiko").test
 local ui = require("ui")
 local click = ui.click
 
+-- The header names the active stage after the brand: "heiko Setup / <stage>".
+local function assert_stage(app, stage)
+	local elements = app:elements()
+	for index, element in ipairs(elements) do
+		if element.text == "/" then
+			t.equal(elements[index + 1].text, stage)
+			return
+		end
+	end
+	error("the setup header shows no active stage")
+end
+
 local function start(app, width)
 	app:fresh()
 	app:resize(width, 900)
@@ -16,7 +28,7 @@ local function start(app, width)
 		},
 	})
 	ui.assert_default_root(app, "Setup(Ready)")
-	app:assert_text("Current stage: Ready")
+	assert_stage(app, "Ready")
 	app:take_events()
 end
 
