@@ -4,6 +4,7 @@ mod composer;
 pub mod effect;
 mod format;
 pub mod machines;
+mod plugin_draw;
 pub mod plugins;
 pub use heiko_ui_shell::sample;
 pub mod screen_runner;
