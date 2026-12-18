@@ -3246,6 +3246,7 @@ name = "heiko-ai"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "bytes",
  "etcetera",
  "futures-util",
  "getrandom 0.4.3",
@@ -3253,8 +3254,11 @@ dependencies = [
  "heiko-cbor-json",
  "heiko-testing",
  "hex",
- "httparse",
+ "http",
+ "http-body-util",
  "httpdate",
+ "hyper",
+ "hyper-util",
  "jiff",
  "minicbor",
  "ring",

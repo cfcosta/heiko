@@ -1,22 +1,35 @@
-//! Just enough HTTP/1.1 for OAuth and a few JSON endpoints: one request
-//! per connection, `Connection: close`, the body read whole or streamed
-//! (for server-sent events), chunked bodies decoded.
+//! HTTP/1.1 client for OAuth and JSON/SSE endpoints: one request per
+//! connection, `Connection: close`, the body read whole or streamed
+//! (for server-sent events), backed by `hyper`.
 //!
-//! The WebSocket already needs TLS; a general HTTP client would bring a
-//! second stack for a handful of small requests. The byte stream comes
-//! from a [`Dialer`]: [`Tls`] reaches the real hosts (the WebSocket
-//! dials through it too), tests dial a simulated network.
+//! The byte stream comes from a [`Dialer`]: [`Tls`] reaches the real
+//! hosts (the WebSocket dials through it too), tests dial a simulated
+//! network.
 
 use std::{
+    error::Error as _,
     fmt,
     future::Future,
     io,
+    marker::PhantomData,
+    pin::Pin,
     sync::{Arc, LazyLock},
+    task::{Context, Poll},
 };
 
+use bytes::Bytes;
+use http::{
+    Method,
+    Uri,
+    header::{CONNECTION, HOST, HeaderName, HeaderValue, USER_AGENT},
+};
+use http_body_util::{BodyExt, Full};
+use hyper::body::Incoming;
+use hyper_util::rt::TokioIo;
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    io::{AsyncRead, AsyncWrite, ReadBuf},
     net::TcpStream,
+    task::JoinHandle,
 };
 use tokio_rustls::{
     TlsConnector,
@@ -171,36 +184,46 @@ impl Request {
         self.header("Authorization", &format!("Bearer {token}"))
     }
 
-    /// The request line and headers. Refused when a header's name or
-    /// value holds a CR or an LF: it would end its line early, and what
-    /// followed would be read as headers of its own.
-    fn head(&self) -> io::Result<String> {
+    /// Converts into a validated `http::Request` for `hyper`. Refuses
+    /// invalid methods, URIs, and header names/values (including CR/LF
+    /// injection).
+    fn to_hyper(&self) -> io::Result<http::Request<Full<Bytes>>> {
+        let method = Method::from_bytes(self.method.as_bytes())
+            .map_err(|e| invalid(&format!("invalid HTTP method: {e}")))?;
+        let target = match self.url.query() {
+            Some(query) => format!("{}?{query}", self.url.path()),
+            None => self.url.path().to_owned(),
+        };
+        let uri = Uri::try_from(target.as_str())
+            .map_err(|e| invalid(&format!("invalid request URI: {e}")))?;
         let host = match (self.url.host_str(), self.url.port()) {
             (Some(host), Some(port)) => format!("{host}:{port}"),
             (Some(host), None) => host.to_owned(),
             (None, _) => String::new(),
         };
-        let target = match self.url.query() {
-            Some(query) => format!("{}?{query}", self.url.path()),
-            None => self.url.path().to_owned(),
-        };
-        let mut head = format!(
-            "{} {target} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {}\r\n",
-            self.method,
-            user_agent()
-        );
+        let host_value = HeaderValue::from_str(&host)
+            .map_err(|e| invalid(&format!("invalid Host header: {e}")))?;
+        let ua_value = HeaderValue::from_str(&user_agent())
+            .map_err(|e| invalid(&format!("invalid User-Agent header: {e}")))?;
+
+        let mut req = http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .body(Full::new(Bytes::copy_from_slice(&self.body)))
+            .map_err(|e| invalid(&format!("invalid HTTP request: {e}")))?;
+
+        let headers = req.headers_mut();
+        headers.append(HOST, host_value);
+        headers.append(USER_AGENT, ua_value);
         for (name, value) in &self.headers {
-            let breaks = |text: &str| text.contains(['\r', '\n']);
-            if breaks(name) || breaks(value) {
-                return Err(invalid("a header holds a line break"));
-            }
-            head.push_str(&format!("{name}: {value}\r\n"));
+            let header_name = HeaderName::from_bytes(name.as_bytes())
+                .map_err(|e| invalid(&format!("invalid header name: {e}")))?;
+            let header_value = HeaderValue::from_str(value)
+                .map_err(|e| invalid(&format!("invalid header value: {e}")))?;
+            headers.append(header_name, header_value);
         }
-        if self.method != "GET" || !self.body.is_empty() {
-            head.push_str(&format!("Content-Length: {}\r\n", self.body.len()));
-        }
-        head.push_str("Connection: close\r\n\r\n");
-        Ok(head)
+        headers.append(CONNECTION, HeaderValue::from_static("close"));
+        Ok(req)
     }
 }
 
@@ -208,7 +231,7 @@ impl Request {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Response {
     pub status: u16,
-    /// In arrival order, names as sent.
+    /// Response headers (lowercase names).
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
@@ -263,38 +286,54 @@ pub async fn open<D: Dialer>(
     dialer: &D,
     request: &Request,
 ) -> io::Result<Streaming<D::Stream>> {
-    let mut stream = dialer.dial(&request.url).await?;
-    stream.write_all(request.head()?.as_bytes()).await?;
-    stream.write_all(&request.body).await?;
-    stream.flush().await?;
-    let mut buffer = Vec::new();
-    let (status, headers, start) = loop {
-        if let Some(head) = parse_head(&buffer)? {
-            break head;
-        }
-        if read_more(&mut stream, &mut buffer).await? == 0 {
-            return Err(invalid("the connection closed before the head"));
-        }
-    };
-    buffer.drain(..start);
-    let framing = framing(&headers);
+    let http_request = request.to_hyper()?;
+    let stream = dialer.dial(&request.url).await?;
+    let io = TokioIo::new(CloseOnUnexpectedEof(stream));
+    let (mut sender, conn) = hyper::client::conn::http1::handshake(io)
+        .await
+        .map_err(hyper_error)?;
+    let response_fut = sender.send_request(http_request);
+    let driver = AbortOnDrop(tokio::spawn(async move {
+        let _ = conn.await;
+    }));
+    let response = response_fut.await.map_err(hyper_error)?;
+    let (parts, body) = response.into_parts();
+    let status = parts.status.as_u16();
+    let headers = parts
+        .headers
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.as_str().to_owned(),
+                String::from_utf8_lossy(value.as_bytes()).into_owned(),
+            )
+        })
+        .collect();
     Ok(Streaming {
         status,
         headers,
-        stream,
-        buffer,
-        framing,
+        body,
+        _driver: driver,
+        _stream: PhantomData,
     })
+}
+
+/// Aborts the background HTTP/1.1 connection driver when dropped.
+struct AbortOnDrop(JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 /// A response whose body is still arriving.
 pub struct Streaming<S> {
     pub status: u16,
     pub headers: Vec<(String, String)>,
-    stream: S,
-    /// Bytes read but not yet returned.
-    buffer: Vec<u8>,
-    framing: Framing,
+    body: Incoming,
+    _driver: AbortOnDrop,
+    _stream: PhantomData<fn() -> S>,
 }
 
 impl<S> fmt::Debug for Streaming<S> {
@@ -305,36 +344,7 @@ impl<S> fmt::Debug for Streaming<S> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Framing {
-    Length(usize),
-    /// In a chunk with this many bytes left, or between chunks.
-    Chunked {
-        left: usize,
-        done: bool,
-    },
-    UntilClose {
-        done: bool,
-    },
-}
-
-fn framing(headers: &[(String, String)]) -> Framing {
-    if header(headers, "transfer-encoding")
-        .is_some_and(|value| value.to_ascii_lowercase().contains("chunked"))
-    {
-        return Framing::Chunked {
-            left: 0,
-            done: false,
-        };
-    }
-    match header(headers, "content-length").and_then(|v| v.trim().parse().ok())
-    {
-        Some(length) => Framing::Length(length),
-        None => Framing::UntilClose { done: false },
-    }
-}
-
-impl<S: AsyncRead + Unpin> Streaming<S> {
+impl<S> Streaming<S> {
     pub fn is_success(&self) -> bool {
         (200..300).contains(&self.status)
     }
@@ -350,104 +360,65 @@ impl<S: AsyncRead + Unpin> Streaming<S> {
     /// The next piece of the body, `None` at its end.
     pub async fn chunk(&mut self) -> io::Result<Option<Vec<u8>>> {
         loop {
-            match self.framing {
-                Framing::Length(0)
-                | Framing::Chunked { done: true, .. }
-                | Framing::UntilClose { done: true } => return Ok(None),
-                Framing::Length(left) => {
-                    if self.buffer.is_empty()
-                        && read_more(&mut self.stream, &mut self.buffer).await?
-                            == 0
+            match self.body.frame().await {
+                Some(Ok(frame)) => {
+                    if let Ok(data) = frame.into_data()
+                        && !data.is_empty()
                     {
-                        return Err(invalid("the body was cut short"));
-                    }
-                    let take = left.min(self.buffer.len());
-                    self.framing = Framing::Length(left - take);
-                    return Ok(Some(self.buffer.drain(..take).collect()));
-                }
-                Framing::UntilClose { .. } => {
-                    if !self.buffer.is_empty() {
-                        return Ok(Some(std::mem::take(&mut self.buffer)));
-                    }
-                    if read_more(&mut self.stream, &mut self.buffer).await? == 0
-                    {
-                        self.framing = Framing::UntilClose { done: true };
+                        return Ok(Some(data.to_vec()));
                     }
                 }
-                Framing::Chunked { left: 0, .. } => {
-                    // A size line.
-                    if let Some(end) =
-                        self.buffer.windows(2).position(|w| w == b"\r\n")
-                    {
-                        let line = &self.buffer[..end];
-                        let size = std::str::from_utf8(line)
-                            .ok()
-                            .and_then(|line| line.split(';').next())
-                            .and_then(|size| {
-                                usize::from_str_radix(size.trim(), 16).ok()
-                            })
-                            .ok_or_else(|| invalid("malformed chunked body"))?;
-                        self.buffer.drain(..end + 2);
-                        self.framing = Framing::Chunked {
-                            left: size,
-                            done: size == 0,
-                        };
-                        continue;
-                    }
-                    if read_more(&mut self.stream, &mut self.buffer).await? == 0
-                    {
-                        return Err(invalid("malformed chunked body"));
-                    }
-                }
-                Framing::Chunked { left, .. } => {
-                    if self.buffer.is_empty()
-                        && read_more(&mut self.stream, &mut self.buffer).await?
-                            == 0
-                    {
-                        return Err(invalid("malformed chunked body"));
-                    }
-                    let take = left.min(self.buffer.len());
-                    self.framing = Framing::Chunked {
-                        left: left - take,
-                        done: false,
-                    };
-                    let piece: Vec<u8> = self.buffer.drain(..take).collect();
-                    if left - take == 0 {
-                        // The CRLF after the data must come next.
-                        while self.buffer.len() < 2 {
-                            if read_more(&mut self.stream, &mut self.buffer)
-                                .await?
-                                == 0
-                            {
-                                return Err(invalid("malformed chunked body"));
-                            }
-                        }
-                        if !self.buffer.starts_with(b"\r\n") {
-                            return Err(invalid("malformed chunked body"));
-                        }
-                        self.buffer.drain(..2);
-                    }
-                    return Ok(Some(piece));
-                }
+                Some(Err(error)) => return Err(hyper_error(error)),
+                None => return Ok(None),
             }
         }
     }
 }
 
-/// Reads what is available into `buffer`; 0 at the end of the stream.
-/// A TLS peer that closes without `close_notify` ends the stream too.
-async fn read_more<S: AsyncRead + Unpin>(
-    stream: &mut S,
-    buffer: &mut Vec<u8>,
-) -> io::Result<usize> {
-    let mut piece = [0; 8192];
-    match stream.read(&mut piece).await {
-        Ok(read) => {
-            buffer.extend_from_slice(&piece[..read]);
-            Ok(read)
+/// Treats `UnexpectedEof` on read as clean EOF so a TLS peer that closes
+/// without `close_notify` still ends an EOF-delimited response cleanly
+/// (while hyper still rejects truncated heads, `Content-Length`, and
+/// chunked bodies).
+struct CloseOnUnexpectedEof<S>(S);
+
+impl<S: AsyncRead + Unpin> AsyncRead for CloseOnUnexpectedEof<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        match Pin::new(&mut self.0).poll_read(cx, buf) {
+            Poll::Ready(Err(error))
+                if error.kind() == io::ErrorKind::UnexpectedEof =>
+            {
+                Poll::Ready(Ok(()))
+            }
+            other => other,
         }
-        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(0),
-        Err(error) => Err(error),
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for CloseOnUnexpectedEof<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.0).poll_write(cx, buf)
+    }
+
+    fn poll_flush(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_shutdown(cx)
     }
 }
 
@@ -455,32 +426,19 @@ fn invalid(why: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, why.to_owned())
 }
 
-type Head = (u16, Vec<(String, String)>, usize);
-
-fn parse_head(raw: &[u8]) -> io::Result<Option<Head>> {
-    let mut headers = [httparse::EMPTY_HEADER; 64];
-    let mut response = httparse::Response::new(&mut headers);
-    match response
-        .parse(raw)
-        .map_err(|error| invalid(&error.to_string()))?
+fn hyper_error(error: hyper::Error) -> io::Error {
+    if error.is_incomplete_message()
+        || error.is_parse()
+        || error.is_parse_status()
     {
-        httparse::Status::Partial => Ok(None),
-        httparse::Status::Complete(start) => {
-            let status =
-                response.code.ok_or_else(|| invalid("no status code"))?;
-            let headers = response
-                .headers
-                .iter()
-                .map(|header| {
-                    (
-                        header.name.to_owned(),
-                        String::from_utf8_lossy(header.value).into_owned(),
-                    )
-                })
-                .collect();
-            Ok(Some((status, headers, start)))
-        }
+        return io::Error::new(io::ErrorKind::InvalidData, error);
     }
+    if let Some(io_err) =
+        error.source().and_then(|s| s.downcast_ref::<io::Error>())
+    {
+        return io::Error::new(io_err.kind(), error);
+    }
+    io::Error::new(io::ErrorKind::InvalidData, error)
 }
 
 #[cfg(test)]
@@ -489,100 +447,117 @@ fn parse_head(raw: &[u8]) -> io::Result<Option<Head>> {
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 mod tests {
-    use std::{
-        pin::Pin,
-        task::{Context, Poll},
-    };
-
-    use tokio::io::ReadBuf;
+    use std::{sync::Mutex, task::Waker};
 
     use super::*;
 
-    /// Parses a whole HTTP/1.1 response: the oracle for [`Streaming`].
-    fn parse(raw: &[u8]) -> io::Result<Response> {
-        let (status, headers, start) = parse_head(raw)?
-            .ok_or_else(|| invalid("incomplete response head"))?;
-        let rest = &raw[start..];
-        let body = match framing(&headers) {
-            Framing::Chunked { .. } => dechunk(rest)
-                .ok_or_else(|| invalid("malformed chunked body"))?,
-            Framing::Length(length) => rest[..length.min(rest.len())].to_vec(),
-            Framing::UntilClose { .. } => rest.to_vec(),
-        };
-        Ok(Response {
-            status,
-            headers,
-            body,
-        })
-    }
-
-    fn dechunk(mut raw: &[u8]) -> Option<Vec<u8>> {
-        let mut body = Vec::new();
-        loop {
-            let line_end = raw.windows(2).position(|w| w == b"\r\n")?;
-            let size_text = std::str::from_utf8(&raw[..line_end]).ok()?;
-            // Chunk extensions follow a `;`.
-            let size_text = size_text.split(';').next()?.trim();
-            let size = usize::from_str_radix(size_text, 16).ok()?;
-            raw = &raw[line_end + 2..];
-            if size == 0 {
-                return Some(body);
-            }
-            body.extend_from_slice(raw.get(..size)?);
-            raw = raw.get(size + 2..)?;
-        }
-    }
-
-    /// A stream that hands out its bytes `step` at a time.
+    /// A stream that hands out its response bytes `step` at a time once
+    /// the request has been written, and optionally ends with
+    /// `UnexpectedEof` (like a TLS peer closing without `close_notify`).
     struct Trickle {
         data: Vec<u8>,
         at: usize,
         step: usize,
+        eof_error: bool,
+        written: Arc<Mutex<Vec<u8>>>,
+        read_waker: Option<Waker>,
     }
 
     impl AsyncRead for Trickle {
         fn poll_read(
             mut self: Pin<&mut Self>,
-            _: &mut Context<'_>,
+            cx: &mut Context<'_>,
             buf: &mut ReadBuf<'_>,
         ) -> Poll<io::Result<()>> {
-            let end = (self.at + self.step).min(self.data.len());
-            let piece = self.data[self.at..end].to_vec();
-            buf.put_slice(&piece);
-            self.at = end;
+            if self.written.lock().unwrap().is_empty() {
+                self.read_waker = Some(cx.waker().clone());
+                return Poll::Pending;
+            }
+            if self.at >= self.data.len() {
+                if self.eof_error {
+                    return Poll::Ready(Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "peer closed without close_notify",
+                    )));
+                }
+                return Poll::Ready(Ok(()));
+            }
+            let take = self
+                .step
+                .min(self.data.len() - self.at)
+                .min(buf.remaining());
+            buf.put_slice(&self.data[self.at..self.at + take]);
+            self.at += take;
             Poll::Ready(Ok(()))
         }
     }
 
-    async fn stream_all(raw: &[u8], step: usize) -> io::Result<Vec<u8>> {
-        let mut stream = Trickle {
-            data: raw.to_vec(),
-            at: 0,
-            step,
-        };
-        let mut buffer = Vec::new();
-        let (status, headers, start) = loop {
-            if let Some(head) = parse_head(&buffer)? {
-                break head;
+    impl AsyncWrite for Trickle {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            self.written.lock().unwrap().extend_from_slice(buf);
+            if let Some(waker) = self.read_waker.take() {
+                waker.wake();
             }
-            if read_more(&mut stream, &mut buffer).await? == 0 {
-                return Err(invalid("cut"));
-            }
-        };
-        buffer.drain(..start);
-        let framing = framing(&headers);
-        let mut streaming = Streaming {
-            status,
-            headers,
-            stream,
-            buffer,
-            framing,
-        };
-        let mut body = Vec::new();
-        while let Some(chunk) = streaming.chunk().await? {
-            body.extend_from_slice(&chunk);
+            Poll::Ready(Ok(buf.len()))
         }
-        Ok(body)
+
+        fn poll_flush(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_shutdown(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    struct TrickleDialer {
+        data: Vec<u8>,
+        step: usize,
+        eof_error: bool,
+        written: Arc<Mutex<Vec<u8>>>,
+    }
+
+    impl TrickleDialer {
+        fn new(data: Vec<u8>, step: usize) -> Self {
+            Self {
+                data,
+                step,
+                eof_error: false,
+                written: Arc::new(Mutex::new(Vec::new())),
+            }
+        }
+    }
+
+    impl Dialer for TrickleDialer {
+        type Stream = Trickle;
+
+        async fn dial(&self, _url: &Url) -> io::Result<Self::Stream> {
+            Ok(Trickle {
+                data: self.data.clone(),
+                at: 0,
+                step: self.step,
+                eof_error: self.eof_error,
+                written: Arc::clone(&self.written),
+                read_waker: None,
+            })
+        }
+    }
+
+    async fn stream_all(raw: &[u8], step: usize) -> io::Result<Vec<u8>> {
+        let dialer = TrickleDialer::new(raw.to_vec(), step);
+        let url = Url::parse("https://example.test/").unwrap();
+        let response = send(&dialer, &Request::get(url)).await?;
+        Ok(response.body)
     }
 
     /// A response as a server frames its body: by length, in chunks of
@@ -649,14 +624,13 @@ mod tests {
     }
 
     /// However the bytes arrive, one at a time or a few, the stream
-    /// yields the body the whole-response oracle finds.
+    /// yields the expected body.
     #[hegel::test(test_cases = 200)]
     fn streaming_matches_the_whole_parse_at_any_read_size(tc: hegel::TestCase) {
         use hegel::generators as gs;
         let (_, raw, body) = tc.draw(response());
         let step =
             tc.draw(gs::integers::<usize>().min_value(1).max_value(raw.len()));
-        assert_eq!(parse(&raw).unwrap().body, body);
         assert_eq!(run(stream_all(&raw, step)).unwrap(), body);
     }
 
@@ -685,20 +659,49 @@ mod tests {
         }
     }
 
+    /// A TLS peer that closes without `close_notify` (`UnexpectedEof`)
+    /// still finishes an EOF-delimited response cleanly, while a
+    /// truncated `Content-Length` response remains an error.
+    #[test]
+    fn unexpected_eof_ends_until_close_but_rejects_truncated_length() {
+        let url = Url::parse("https://example.test/").unwrap();
+        let until_close = TrickleDialer {
+            data: b"HTTP/1.1 200 OK\r\n\r\nhello".to_vec(),
+            step: 4,
+            eof_error: true,
+            written: Arc::new(Mutex::new(Vec::new())),
+        };
+        let resp = run(send(&until_close, &Request::get(url.clone()))).unwrap();
+        assert_eq!(resp.body, b"hello");
+
+        let truncated = TrickleDialer {
+            data: b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhello"
+                .to_vec(),
+            step: 4,
+            eof_error: true,
+            written: Arc::new(Mutex::new(Vec::new())),
+        };
+        let err = run(send(&truncated, &Request::get(url)))
+            .expect_err("truncated Content-Length must fail");
+        assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
     /// The property's shrunk case, a lone CR in a value, and a bearer
     /// token that would add a header of its own: both are refused.
     #[test]
     fn a_header_with_a_line_break_is_refused() {
         let url = Url::parse("https://auth.openai.com/oauth/token").unwrap();
         let lone = Request::get(url.clone()).header("A", "\r");
-        let err = lone.head().expect_err("lone CR must be refused");
+        let err = lone.to_hyper().expect_err("lone CR must be refused");
         assert!(
             err.to_string().contains("line break")
                 || err.to_string().contains("header"),
             "unexpected error: {err}"
         );
         let injected = Request::get(url).bearer("tok\r\nX-Evil: 1");
-        let err = injected.head().expect_err("CRLF injection must be refused");
+        let err = injected
+            .to_hyper()
+            .expect_err("CRLF injection must be refused");
         assert!(
             err.to_string().contains("line break")
                 || err.to_string().contains("header"),
@@ -724,12 +727,10 @@ mod tests {
         (name, value)
     }
 
-    /// A request head has exactly the lines it was given: the request
-    /// line, `Host`, `User-Agent`, one line a header, `Content-Length`
-    /// when there is a body or the method is not GET, `Connection`, and
-    /// the empty line. A header that would break a line (a CR or an LF
-    /// in its name or value) is refused, so nothing in it can add a
-    /// header of its own.
+    /// A request head serializes the request line, `Host`, `User-Agent`,
+    /// every given header, `Content-Length` when there is a body or the
+    /// method is not GET, and `Connection: close`. Any header containing
+    /// CR or LF in its name or value is refused before dialing.
     #[hegel::test(test_cases = 300)]
     fn a_request_head_has_exactly_the_lines_it_was_given(tc: hegel::TestCase) {
         use hegel::generators as gs;
@@ -749,30 +750,54 @@ mod tests {
         let broken = headers
             .iter()
             .any(|(name, value)| breaks(name) || breaks(value));
-        let head = request.head();
+        let built = request.to_hyper();
         if broken {
-            assert!(head.is_err(), "{head:?}");
+            assert!(built.is_err(), "{built:?}");
             return;
         }
-        let head = head.unwrap();
-        let mut expected = vec![
-            "POST /oauth/token HTTP/1.1".to_owned(),
-            "Host: auth.openai.com".to_owned(),
-            format!("User-Agent: {}", user_agent()),
+        assert!(built.is_ok(), "{built:?}");
+
+        let dialer = TrickleDialer::new(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_vec(),
+            64,
+        );
+        run(send(&dialer, &request)).unwrap();
+        let wire = String::from_utf8(dialer.written.lock().unwrap().clone())
+            .expect("valid UTF-8 request");
+        let (head, body) = wire.split_once("\r\n\r\n").expect("head separator");
+        assert_eq!(body.as_bytes(), request.body.as_slice());
+
+        let mut lines = head.split("\r\n");
+        let expected_line = if post {
+            "POST /oauth/token HTTP/1.1"
+        } else {
+            "GET /oauth/token HTTP/1.1"
+        };
+        assert_eq!(lines.next(), Some(expected_line));
+
+        let mut actual_headers: Vec<(String, String)> = lines
+            .map(|line| {
+                let (k, v) = line.split_once(": ").expect("header line");
+                (k.to_ascii_lowercase(), v.to_owned())
+            })
+            .collect();
+        actual_headers.sort();
+
+        let mut expected_headers: Vec<(String, String)> = vec![
+            ("host".to_owned(), "auth.openai.com".to_owned()),
+            ("user-agent".to_owned(), user_agent()),
+            ("connection".to_owned(), "close".to_owned()),
         ];
-        if !post {
-            expected[0] = "GET /oauth/token HTTP/1.1".to_owned();
-        }
         for (name, value) in given.iter().chain(&headers) {
-            expected.push(format!("{name}: {value}"));
+            expected_headers.push((name.to_ascii_lowercase(), value.clone()));
         }
         if post {
-            expected.push(format!("Content-Length: {}", request.body.len()));
+            expected_headers.push((
+                "content-length".to_owned(),
+                request.body.len().to_string(),
+            ));
         }
-        expected.push("Connection: close".to_owned());
-        expected.push(String::new());
-        expected.push(String::new());
-        let lines: Vec<&str> = head.split("\r\n").collect();
-        assert_eq!(lines, expected);
+        expected_headers.sort();
+        assert_eq!(actual_headers, expected_headers);
     }
 }
