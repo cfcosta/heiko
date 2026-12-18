@@ -1,0 +1,170 @@
+//! Typed bridge state structs for `agents_overview`, `agents_notices`,
+//! `agent_panel`, and `agent_wakes`.
+
+use serde::Serialize;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AgentWakeChip {
+    pub kind: &'static str,
+    pub label: String,
+    pub error: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AgentOverviewRow {
+    pub id: String,
+    pub revision: String,
+    pub name: String,
+    pub purpose: String,
+    pub status: &'static str,
+    pub status_label: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sandbox_warning: Option<String>,
+    pub wakes: Vec<AgentWakeChip>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_line: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_at_ms: Option<i64>,
+    pub allowance_percent: String,
+    pub allowance_lit: u32,
+    pub allowance_total: u32,
+    pub allowance_hot: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat_run_id: Option<String>,
+    pub has_chat: bool,
+    pub can_allow_more: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AgentsOverviewState {
+    pub revision: String,
+    pub total: usize,
+    pub waits: usize,
+    pub can_create: bool,
+    pub has_needs_you: bool,
+    pub rows: Vec<AgentOverviewRow>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AgentNoticeRow {
+    pub agent: String,
+    pub notice_id: String,
+    pub revision: String,
+    pub kind: &'static str,
+    pub text: String,
+    pub at_ms: i64,
+    pub choices: Vec<String>,
+    pub draft: String,
+    pub pending: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub input_key: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AgentsNoticesState {
+    pub revision: String,
+    pub surface: &'static str,
+    pub waiting_count: usize,
+    pub notices: Vec<AgentNoticeRow>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AgentEventEntry {
+    pub kind: String,
+    pub trigger: String,
+    pub id: String,
+    pub data_preview: String,
+    pub time: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AgentEventCard {
+    pub count: usize,
+    pub span: String,
+    pub events: Vec<AgentEventEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AgentVersionRow {
+    pub commit_short: String,
+    pub summary: String,
+    pub state: &'static str,
+    pub passed_tests: usize,
+    pub total_tests: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AgentPanelState {
+    pub revision: String,
+    pub run_id: String,
+    pub agent: String,
+    pub status: &'static str,
+    pub status_label: &'static str,
+    pub model: String,
+    pub effort: String,
+    pub queued: usize,
+    pub waits: usize,
+    pub allowance_percent: String,
+    pub allowance_lit: u32,
+    pub allowance_total: u32,
+    pub can_pause: bool,
+    pub can_resume: bool,
+    pub can_allow_more: bool,
+    pub can_open_details: bool,
+    pub versions: Vec<AgentVersionRow>,
+    pub latest_events: Vec<AgentEventCard>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sandbox_warning: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub broken_error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AgentTriggerRow {
+    pub name: String,
+    pub kind_label: &'static str,
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connection: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AgentScheduledRow {
+    pub agent: String,
+    pub name: String,
+    pub revision: String,
+    pub repeats: bool,
+    pub next_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    pub pending: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AgentWakesState {
+    pub revision: String,
+    pub placement: &'static str,
+    pub agent: String,
+    pub project_id: String,
+    pub total_count: usize,
+    pub preview_limit: usize,
+    pub triggers: Vec<AgentTriggerRow>,
+    pub scheduled: Vec<AgentScheduledRow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confirming: Option<String>,
+    pub can_open_full: bool,
+    pub can_go_back: bool,
+}

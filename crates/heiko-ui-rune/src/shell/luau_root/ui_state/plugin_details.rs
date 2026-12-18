@@ -3,18 +3,20 @@
 
 use std::collections::BTreeSet;
 
+use heiko_ui_client::bridge::state::plugin_details::{
+    PluginDetailView,
+    PluginDetailsState,
+    PluginPackageSummary,
+    PluginTestView,
+};
 use heiko_ui_plugin::{
     ENTRY,
-    client_surface::{
-        array_slice as array_field,
-        bool_field,
-        str_field,
-        strip_null_fields,
-    },
+    client_surface::{array_slice as array_field, bool_field, str_field},
 };
 use heiko_ui_state::plugins::registry;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
+use super::insert_opt;
 use crate::{
     RuneShellState,
     plugins,
@@ -33,9 +35,7 @@ pub(crate) const LUAU_PLUGINS_PAGE: &str = "luau-plugins";
 pub(crate) const PACKAGE_ID_PARAM: &str = "package_id";
 
 pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
-    if let Some(val) = capture_plugin_details(state) {
-        map.insert("plugin_details".to_owned(), strip_null_fields(val));
-    }
+    insert_opt(map, "plugin_details", capture_plugin_details(state));
 }
 
 pub(crate) fn plugin_entry_id(entry: &Value) -> String {
@@ -266,7 +266,7 @@ fn reaches_from_json(decl: &Value, plugin: &str) -> Vec<String> {
 
 fn project_package_summary(
     entry: &Value,
-) -> Option<(Value, String, &'static str)> {
+) -> Option<(PluginPackageSummary, String)> {
     let name = str_field(entry, "name")?.trim();
     if name.is_empty() {
         return None;
@@ -307,27 +307,28 @@ fn project_package_summary(
         failed_tests,
     ));
     Some((
-        json!({
-            "id": id,
-            "revision": revision,
-            "name": display(name, 128),
-            "description": description,
-            "version": version,
-            "standing": standing,
-            "standing_label": standing_label,
-            "keeps_earlier": keeps_earlier,
-            "overrides_built_in": overrides_built_in,
-            "built_in": built_in,
-            "passed_tests": passed_tests,
-            "failed_tests": failed_tests,
-            "total_tests": total_tests,
-        }),
+        PluginPackageSummary {
+            id,
+            revision,
+            name: display(name, 128),
+            description,
+            version,
+            standing,
+            standing_label,
+            keeps_earlier,
+            overrides_built_in,
+            built_in,
+            passed_tests,
+            failed_tests,
+            total_tests,
+        },
         name.to_owned(),
-        standing,
     ))
 }
 
-fn capture_plugin_details(state: &RuneShellState) -> Option<Value> {
+fn capture_plugin_details(
+    state: &RuneShellState,
+) -> Option<PluginDetailsState> {
     let expanded_tests: BTreeSet<String> = ph::local_ui_get_or_default(
         state,
         PLUGIN_DETAILS_UI_NAMESPACE,
@@ -368,25 +369,23 @@ fn capture_plugin_details(state: &RuneShellState) -> Option<Value> {
 
         let (mut packages, mut active, mut failing, mut disabled) =
             (Vec::new(), 0usize, 0usize, 0usize);
-        let mut matched_raw: Option<(&Value, Value, String)> = None;
+        let mut matched_raw: Option<(&Value, PluginPackageSummary, String)> =
+            None;
 
         for entry in raw_entries.iter().take(64) {
-            let Some((summary, name, standing)) =
-                project_package_summary(entry)
-            else {
+            let Some((summary, name)) = project_package_summary(entry) else {
                 continue;
             };
-            match standing {
+            match summary.standing {
                 "active" => active += 1,
                 "failing" | "broken" => failing += 1,
                 "disabled" => disabled += 1,
                 _ => {}
             }
-            let id = summary["id"].as_str().unwrap_or_default();
             if let Some(entry_name) = req_entry
                 && matched_raw.is_none()
                 && name == entry_name
-                && req_id.is_none_or(|w| id == w)
+                && req_id.is_none_or(|w| summary.id == w)
             {
                 matched_raw = Some((entry, summary.clone(), name));
             }
@@ -396,15 +395,10 @@ fn capture_plugin_details(state: &RuneShellState) -> Option<Value> {
         let mut pending_settings = None;
         let detail = req_entry.map(|entry_name| {
             let Some((raw, summary, summary_name)) = matched_raw else {
-                return json!({
-                    "package": Value::Null,
-                    "broken_error": Value::Null,
-                    "steps_in": [],
-                    "reaches": [],
-                    "tests": [],
-                    "has_settings_slot": false,
-                    "missing_entry": display(entry_name, 128),
-                });
+                return PluginDetailView {
+                    missing_entry: Some(display(entry_name, 128)),
+                    ..Default::default()
+                };
             };
             let broken_error = raw
                 .get("standing")
@@ -413,8 +407,8 @@ fn capture_plugin_details(state: &RuneShellState) -> Option<Value> {
                 .filter(|e| !e.trim().is_empty())
                 .map(|e| sanitize_plugin_diagnostic(e, 320));
             let decl = raw.get("declaration");
-            let pkg_id = summary["id"].as_str().unwrap_or_default();
-            let tests: Vec<Value> = array_field(raw, "tests")
+            let pkg_id = summary.id.as_str();
+            let tests: Vec<PluginTestView> = array_field(raw, "tests")
                 .iter()
                 .take(128)
                 .enumerate()
@@ -439,14 +433,15 @@ fn capture_plugin_details(state: &RuneShellState) -> Option<Value> {
                         .filter(|e| !e.trim().is_empty())
                         .map(|e| sanitize_plugin_diagnostic(e, 320));
                     let id = digest((pkg_id, index, &file, &name));
-                    json!({
-                        "id": id,
-                        "file": file,
-                        "name": name,
-                        "passed": bool_field(t, "passed"),
-                        "error": error,
-                        "expanded": expanded_tests.contains(&id),
-                    })
+                    let expanded = expanded_tests.contains(&id);
+                    PluginTestView {
+                        id,
+                        file,
+                        name,
+                        passed: bool_field(t, "passed"),
+                        error,
+                        expanded,
+                    }
                 })
                 .collect();
 
@@ -492,16 +487,18 @@ fn capture_plugin_details(state: &RuneShellState) -> Option<Value> {
                 )
             });
 
-            json!({
-                "package": summary,
-                "broken_error": broken_error,
-                "steps_in": decl.map(steps_in_from_json).unwrap_or_default(),
-                "reaches": decl.map(|d| reaches_from_json(d, &summary_name)).unwrap_or_default(),
-                "tests": tests,
-                "has_settings_slot": false,
-                "model_selector": model_selector,
-                "missing_entry": Value::Null,
-            })
+            PluginDetailView {
+                package: Some(summary),
+                broken_error,
+                steps_in: decl.map(steps_in_from_json).unwrap_or_default(),
+                reaches: decl
+                    .map(|d| reaches_from_json(d, &summary_name))
+                    .unwrap_or_default(),
+                tests,
+                has_settings_slot: false,
+                model_selector,
+                missing_entry: None,
+            }
         });
 
         let total = packages.len();
@@ -514,17 +511,17 @@ fn capture_plugin_details(state: &RuneShellState) -> Option<Value> {
             req_id,
         ));
         Some((
-            json!({
-                "revision": revision,
-                "repo_label": "heiko-plugins",
-                "overview_error": overview_error,
-                "total": total,
-                "active_count": active,
-                "failing_count": failing,
-                "disabled_count": disabled,
-                "packages": packages,
-                "detail": detail,
-            }),
+            PluginDetailsState {
+                revision,
+                repo_label: "heiko-plugins",
+                overview_error,
+                total,
+                active_count: active,
+                failing_count: failing,
+                disabled_count: disabled,
+                packages,
+                detail,
+            },
             pending_settings,
         ))
     })?;
@@ -540,10 +537,9 @@ fn capture_plugin_details(state: &RuneShellState) -> Option<Value> {
         )
         .0
         .is_some()
-        && let Some(detail) =
-            view.get_mut("detail").and_then(Value::as_object_mut)
+        && let Some(detail) = view.detail.as_mut()
     {
-        detail.insert("has_settings_slot".to_owned(), Value::Bool(true));
+        detail.has_settings_slot = true;
     }
 
     Some(view)

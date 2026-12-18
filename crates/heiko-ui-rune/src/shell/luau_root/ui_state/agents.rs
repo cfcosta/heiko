@@ -5,8 +5,21 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_agent::tool::RunId;
+use heiko_ui_client::bridge::state::agents::{
+    AgentEventCard,
+    AgentEventEntry,
+    AgentNoticeRow,
+    AgentOverviewRow,
+    AgentPanelState,
+    AgentScheduledRow,
+    AgentTriggerRow,
+    AgentVersionRow,
+    AgentWakeChip,
+    AgentWakesState,
+    AgentsNoticesState,
+    AgentsOverviewState,
+};
 use heiko_ui_plugin::{
-    client_surface::strip_null_fields,
     points::{self, AtApp},
     tree::draft_key,
     wire_dto::agents::{
@@ -27,8 +40,9 @@ use heiko_ui_state::{
     workspace::headless::HeadlessWorkspace,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
+use super::insert_opt;
 use crate::{
     RuneShellState,
     plugins,
@@ -65,37 +79,32 @@ const EVENT_KINDS: [&str; 9] = [
 
 /// Inserts direct-bridge state keys for Agents into `window.state`.
 pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
-    let (entries, notices_capture) = state.with_workspace(|ws| {
-        (
-            [
-                ("agents_overview", capture_agents_overview(ws)),
-                ("agent_panel", capture_agent_panel(ws)),
-                ("agent_wakes", capture_agent_wakes(state, ws)),
-            ],
-            capture_agents_notices_workspace(state, ws),
-        )
-    });
+    let (overview, panel, wakes, notices_capture) =
+        state.with_workspace(|ws| {
+            (
+                capture_agents_overview(ws),
+                capture_agent_panel(ws),
+                capture_agent_wakes(state, ws),
+                capture_agents_notices_workspace(state, ws),
+            )
+        });
 
-    let agents_notices =
+    let notices =
         notices_capture.map(|(surface, filter, overview, notices)| {
             let waiting_count =
                 provider_waiting_count(state, &overview, filter.as_deref());
-            json!({
-                "revision": digest((surface, waiting_count, &notices)),
-                "surface": surface,
-                "waiting_count": waiting_count,
-                "notices": notices,
-            })
+            AgentsNoticesState {
+                revision: digest((surface, waiting_count, &notices)),
+                surface,
+                waiting_count,
+                notices,
+            }
         });
 
-    for (key, value) in entries
-        .into_iter()
-        .chain([("agents_notices", agents_notices)])
-    {
-        if let Some(val) = value {
-            map.insert(key.to_owned(), strip_null_fields(val));
-        }
-    }
+    insert_opt(map, "agents_overview", overview);
+    insert_opt(map, "agent_panel", panel);
+    insert_opt(map, "agent_wakes", wakes);
+    insert_opt(map, "agents_notices", notices);
 }
 
 pub(crate) fn plugin_route_params<'a>(
@@ -193,7 +202,9 @@ pub(crate) fn is_overview_route(ws: &HeadlessWorkspace) -> bool {
         .is_some_and(|p| !p.contains_key(SECTION_PARAM))
 }
 
-fn capture_agents_overview(ws: &HeadlessWorkspace) -> Option<Value> {
+fn capture_agents_overview(
+    ws: &HeadlessWorkspace,
+) -> Option<AgentsOverviewState> {
     if !is_overview_route(ws) {
         return None;
     }
@@ -241,55 +252,54 @@ fn capture_agents_overview(ws: &HeadlessWorkspace) -> Option<Value> {
             (StatusData::Waiting, Some(_)) => Some("scheduled".to_owned()),
             _ => None,
         };
-        let wakes: Vec<Value> = agent
+        let wakes = agent
             .triggers
             .iter()
             .take(8)
-            .map(|t| {
-                json!({
-                    "kind": ph::agent_trigger_kind_label(&t.kind),
-                    "label": display(&ph::agent_trigger_label(&t.kind), 120),
-                    "error": t.error.is_some(),
-                })
+            .map(|t| AgentWakeChip {
+                kind: ph::agent_trigger_kind_label(&t.kind),
+                label: display(&ph::agent_trigger_label(&t.kind), 120),
+                error: t.error.is_some(),
             })
             .collect();
         let (allowance_percent, allowance_lit) =
             allowance_meter(agent.used_today, agent.cap_today);
         let last_line = agent.last.as_ref().map(|l| display(&l.line, 160));
         let last_at_ms = agent.last.as_ref().map(|l| secs_to_ms(l.at));
+        let has_chat = project_id.is_some() && chat_run_id.is_some();
 
-        rows.push(json!({
-            "id": id,
-            "revision": revision,
-            "name": display(&agent.name, 80),
-            "purpose": display(&agent.purpose, 240),
-            "status": status,
-            "status_label": ph::agent_status_label(&agent.status),
-            "caption": caption,
-            "sandbox_warning": agent.sandbox.as_deref().map(|w| display(w, 200)),
-            "wakes": wakes,
-            "last_line": last_line,
-            "last_at_ms": last_at_ms,
-            "allowance_percent": allowance_percent,
-            "allowance_lit": allowance_lit,
-            "allowance_total": ALLOWANCE_BARS,
-            "allowance_hot": can_allow_more,
-            "project_id": project_id,
-            "chat_run_id": chat_run_id,
-            "has_chat": project_id.is_some() && chat_run_id.is_some(),
-            "can_allow_more": can_allow_more,
-        }));
+        rows.push(AgentOverviewRow {
+            id,
+            revision,
+            name: display(&agent.name, 80),
+            purpose: display(&agent.purpose, 240),
+            status,
+            status_label: ph::agent_status_label(&agent.status),
+            caption,
+            sandbox_warning: agent.sandbox.as_deref().map(|w| display(w, 200)),
+            wakes,
+            last_line,
+            last_at_ms,
+            allowance_percent,
+            allowance_lit,
+            allowance_total: ALLOWANCE_BARS,
+            allowance_hot: can_allow_more,
+            project_id,
+            chat_run_id,
+            has_chat,
+            can_allow_more,
+        });
     }
 
     let total = rows.len();
-    Some(json!({
-        "revision": digest((total, waits, &rows)),
-        "total": total,
-        "waits": waits,
-        "can_create": true,
-        "has_needs_you": waits > 0,
-        "rows": rows,
-    }))
+    Some(AgentsOverviewState {
+        revision: digest((total, waits, &rows)),
+        total,
+        waits,
+        can_create: true,
+        has_needs_you: waits > 0,
+        rows,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -388,7 +398,12 @@ fn provider_waiting_count(
 fn capture_agents_notices_workspace(
     state: &RuneShellState,
     ws: &HeadlessWorkspace,
-) -> Option<(&'static str, Option<String>, OverviewData, Vec<Value>)> {
+) -> Option<(
+    &'static str,
+    Option<String>,
+    OverviewData,
+    Vec<AgentNoticeRow>,
+)> {
     let overview = ph::read_overview(ws)?;
     let (surface, agent_filter) = notice_surface_and_filter(ws, &overview)?;
     let mut seen = BTreeSet::new();
@@ -439,19 +454,19 @@ fn capture_agents_notices_workspace(
                 &choices,
                 pending,
             ));
-            notices.push(json!({
-                "agent": agent.name,
-                "notice_id": notice.id,
-                "revision": revision,
-                "kind": kind,
-                "text": text,
-                "at_ms": at_ms,
-                "choices": choices,
-                "draft": draft,
-                "pending": pending,
-                "error": local.error,
-                "input_key": answer_input_id(&agent.name, &notice.id),
-            }));
+            notices.push(AgentNoticeRow {
+                agent: agent.name.clone(),
+                notice_id: notice.id.clone(),
+                revision,
+                kind,
+                text,
+                at_ms,
+                choices,
+                draft,
+                pending,
+                error: local.error,
+                input_key: answer_input_id(&agent.name, &notice.id),
+            });
         }
     }
 
@@ -470,7 +485,7 @@ fn sanitize_panel_diagnostic(raw: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| display(trimmed, 240))
 }
 
-fn parse_event_card(text: &str) -> Option<Value> {
+fn parse_event_card(text: &str) -> Option<AgentEventCard> {
     let mut lines = text.lines();
     let header = lines
         .next()?
@@ -498,20 +513,23 @@ fn parse_event_card(text: &str) -> Option<Value> {
                     data.chars().filter(|ch| !ch.is_control()).collect();
                 display(single.trim(), 200)
             };
-            events.push(json!({
-                "kind": kind,
-                "trigger": display(trigger, 80),
-                "id": display(id, 120),
-                "data_preview": data_preview,
-                "time": display(time, 32),
-            }));
+            events.push(AgentEventEntry {
+                kind: kind.to_owned(),
+                trigger: display(trigger, 80),
+                id: display(id, 120),
+                data_preview,
+                time: display(time, 32),
+            });
         }
     }
-    (parsed == count)
-        .then(|| json!({ "count": count, "span": display(span, 64), "events": events }))
+    (parsed == count).then(|| AgentEventCard {
+        count,
+        span: display(span, 64),
+        events,
+    })
 }
 
-fn project_versions(versions: &[VersionData]) -> Vec<Value> {
+fn project_versions(versions: &[VersionData]) -> Vec<AgentVersionRow> {
     versions
         .iter()
         .take(16)
@@ -523,13 +541,13 @@ fn project_versions(versions: &[VersionData]) -> Vec<Value> {
             } else {
                 "earlier"
             };
-            json!({
-                "commit_short": v.commit.chars().take(8).collect::<String>(),
-                "summary": display(&v.summary, 160),
-                "state": state,
-                "passed_tests": v.tests.iter().filter(|t| t.passed).count(),
-                "total_tests": v.tests.len(),
-            })
+            AgentVersionRow {
+                commit_short: v.commit.chars().take(8).collect(),
+                summary: display(&v.summary, 160),
+                state,
+                passed_tests: v.tests.iter().filter(|t| t.passed).count(),
+                total_tests: v.tests.len(),
+            }
         })
         .collect()
 }
@@ -552,7 +570,7 @@ pub(crate) fn live_panel_run_and_agent(
     Some((live_run, agent))
 }
 
-fn capture_agent_panel(ws: &HeadlessWorkspace) -> Option<Value> {
+fn capture_agent_panel(ws: &HeadlessWorkspace) -> Option<AgentPanelState> {
     let (live_run, agent) = live_panel_run_and_agent(ws)?;
     let run_str = live_run.id.0.as_ref();
     let status = status_str(&agent.status);
@@ -561,7 +579,7 @@ fn capture_agent_panel(ws: &HeadlessWorkspace) -> Option<Value> {
         allowance_meter(agent.used_today, agent.cap_today);
     let waits = waits_on_you(&agent, true);
     let versions = project_versions(&agent.versions);
-    let mut latest_events: Vec<Value> = live_run
+    let mut latest_events: Vec<AgentEventCard> = live_run
         .items
         .iter()
         .filter_map(|item| match item {
@@ -597,28 +615,28 @@ fn capture_agent_panel(ws: &HeadlessWorkspace) -> Option<Value> {
         &broken_error,
     ));
 
-    Some(json!({
-        "revision": revision,
-        "run_id": run_str,
-        "agent": agent.name,
-        "status": status,
-        "status_label": ph::agent_status_label(&agent.status),
-        "model": model,
-        "effort": effort,
-        "queued": agent.queued,
-        "waits": waits,
-        "allowance_percent": allowance_percent,
-        "allowance_lit": allowance_lit,
-        "allowance_total": ALLOWANCE_BARS,
-        "can_pause": !paused,
-        "can_resume": paused,
-        "can_allow_more": status == "at_cap",
-        "can_open_details": true,
-        "versions": versions,
-        "latest_events": latest_events,
-        "sandbox_warning": sandbox_warning,
-        "broken_error": broken_error,
-    }))
+    Some(AgentPanelState {
+        revision,
+        run_id: run_str.to_owned(),
+        agent: agent.name,
+        status,
+        status_label: ph::agent_status_label(&agent.status),
+        model,
+        effort,
+        queued: agent.queued,
+        waits,
+        allowance_percent,
+        allowance_lit,
+        allowance_total: ALLOWANCE_BARS,
+        can_pause: !paused,
+        can_resume: paused,
+        can_allow_more: status == "at_cap",
+        can_open_details: true,
+        versions,
+        latest_events,
+        sandbox_warning,
+        broken_error,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -739,7 +757,7 @@ pub(crate) fn scheduled_row_revision(
 fn capture_agent_wakes(
     state: &RuneShellState,
     ws: &HeadlessWorkspace,
-) -> Option<Value> {
+) -> Option<AgentWakesState> {
     let overview = ph::read_overview(ws)?;
     let (placement, agent_name, project_id) =
         wakes_active_placement(ws, &overview)?;
@@ -763,16 +781,16 @@ fn capture_agent_wakes(
             continue;
         }
         remaining -= 1;
-        triggers.push(json!({
-            "name": display(&t.name, 80),
-            "kind_label": ph::agent_trigger_kind_label(&t.kind),
-            "label": clipped(&ph::agent_trigger_label(&t.kind), room),
-            "connection": trigger_connection(t),
-            "live": t.live,
-            "next_ms": t.next.map(secs_to_ms),
-            "last_ms": t.last.map(secs_to_ms),
-            "error": t.error.as_deref().map(|e| display(e, 200)),
-        }));
+        triggers.push(AgentTriggerRow {
+            name: display(&t.name, 80),
+            kind_label: ph::agent_trigger_kind_label(&t.kind),
+            label: clipped(&ph::agent_trigger_label(&t.kind), room),
+            connection: trigger_connection(t),
+            live: t.live,
+            next_ms: t.next.map(secs_to_ms),
+            last_ms: t.last.map(secs_to_ms),
+            error: t.error.as_deref().map(|e| display(e, 200)),
+        });
     }
 
     let confirm_state = ph::local_ui_get::<WakeConfirmState>(
@@ -807,15 +825,15 @@ fn capture_agent_wakes(
         {
             confirming = Some(item.name.clone());
         }
-        scheduled.push(json!({
-            "agent": agent.name,
-            "name": item.name,
-            "revision": rev,
-            "repeats": repeats,
-            "next_ms": next_ms,
-            "note": note,
-            "pending": pending,
-        }));
+        scheduled.push(AgentScheduledRow {
+            agent: agent.name.clone(),
+            name: item.name.clone(),
+            revision: rev,
+            repeats,
+            next_ms,
+            note,
+            pending,
+        });
     }
 
     let can_open_full =
@@ -834,17 +852,17 @@ fn capture_agent_wakes(
         can_go_back,
     ));
 
-    Some(json!({
-        "revision": revision,
-        "placement": placement,
-        "agent": agent.name,
-        "project_id": project_id,
-        "total_count": total_count,
-        "preview_limit": preview_limit,
-        "triggers": triggers,
-        "scheduled": scheduled,
-        "confirming": confirming,
-        "can_open_full": can_open_full,
-        "can_go_back": can_go_back,
-    }))
+    Some(AgentWakesState {
+        revision,
+        placement,
+        agent: agent.name.clone(),
+        project_id,
+        total_count,
+        preview_limit,
+        triggers,
+        scheduled,
+        confirming,
+        can_open_full,
+        can_go_back,
+    })
 }

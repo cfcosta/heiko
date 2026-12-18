@@ -4,9 +4,9 @@
 use std::sync::Mutex;
 
 use heiko_ui_state::client_navigation::NavigationSnapshot;
-use serde::Serialize;
 use serde_json::{Map, Value};
 
+use super::insert_view;
 use crate::{
     RuneShellState,
     shell::luau_root::oauth_adapter::{
@@ -40,10 +40,6 @@ macro_rules! oauth_provider_module {
 oauth_provider_module!(openrouter_account, OpenRouter, OPENROUTER_CONFIG);
 oauth_provider_module!(google_account, Google, GOOGLE_CONFIG);
 oauth_provider_module!(chatgpt_account, ChatGpt, CHATGPT_CONFIG);
-
-fn insert_view(map: &mut Map<String, Value>, key: &str, view: impl Serialize) {
-    map.insert(key.into(), serde_json::to_value(view).expect(key));
-}
 
 fn populate_oauth<P: OAuthProvider>(
     map: &mut Map<String, Value>,

@@ -2,6 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) use heiko_ui_client::bridge::state::models::{
+    AppModelSelector,
+    PickerOption,
+    PluginModelSelector,
+};
 use heiko_ui_state::{
     models::{AppModel, Models, PluginModelChoice},
     route::Route,
@@ -14,33 +19,6 @@ use crate::{
     format::format_tokens,
     shell::luau_root::{canonical_digest as digest, display_capped as capped},
 };
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct PickerOption {
-    pub(crate) kind: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) model: Option<String>,
-    pub(crate) label: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) detail: Option<String>,
-    pub(crate) selected: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct AppModelSelector {
-    pub(crate) current_label: String,
-    pub(crate) open: bool,
-    pub(crate) options: Vec<PickerOption>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct PluginModelSelector {
-    pub(crate) plugin: String,
-    pub(crate) title: String,
-    pub(crate) current_label: String,
-    pub(crate) open: bool,
-    pub(crate) options: Vec<PickerOption>,
-}
 
 pub(crate) fn app_model_label(models: &Models) -> String {
     match &models.settings.app_model {

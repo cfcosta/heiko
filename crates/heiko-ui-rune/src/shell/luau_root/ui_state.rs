@@ -27,6 +27,24 @@ pub(crate) mod setup;
 pub(crate) mod setup_helpers;
 mod workspace;
 
+pub(super) fn insert_view(
+    map: &mut Map<String, Value>,
+    key: &str,
+    view: impl serde::Serialize,
+) {
+    map.insert(key.into(), serde_json::to_value(view).expect(key));
+}
+
+pub(super) fn insert_opt(
+    map: &mut Map<String, Value>,
+    key: &str,
+    view: Option<impl serde::Serialize>,
+) {
+    if let Some(view) = view {
+        insert_view(map, key, view);
+    }
+}
+
 /// Captures the typed direct-bridge state snapshot exposed to Luau as `window.state`.
 pub(super) fn capture(
     state: &RuneShellState,

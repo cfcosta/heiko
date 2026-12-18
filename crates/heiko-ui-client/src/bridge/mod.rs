@@ -5,6 +5,7 @@
 //! zero dependency on any renderer (`rune`) or scripting engine (`mlua`).
 
 pub mod command;
+pub mod state;
 
 use std::collections::BTreeMap;
 
