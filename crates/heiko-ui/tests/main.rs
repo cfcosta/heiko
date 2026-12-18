@@ -2,7 +2,6 @@
 //! binary: linking one rather than one per file is most of what building the
 //! tests costs (docs/reference/testing.md, "One binary per crate").
 
-mod client_agent_roundtrip;
 mod common;
 mod headless_workspace;
 mod phone_views;

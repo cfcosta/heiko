@@ -142,9 +142,6 @@ impl HeadlessWorkspace {
                 ..RemoteApplied::of(ReplicaOutcome::Unchanged)
             },
             out @ RemoteOut::ClientScopeChanged(_) => {
-                if let RemoteOut::ClientScopeChanged(scope) = &out {
-                    self.bind_client_graph_peer(scope.clone());
-                }
                 RemoteApplied::of(ReplicaOutcome::Frontend(Box::new(out)))
             }
             RemoteOut::Pairing(update) => RemoteApplied {

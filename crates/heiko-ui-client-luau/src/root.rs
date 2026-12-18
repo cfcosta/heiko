@@ -25,7 +25,6 @@ use heiko_ui_client::{
     points::Point,
     route::{Route, Tab},
     search,
-    secret_entry,
 };
 use mlua::{AnyUserData, Error, Lua, LuaSerdeExt, Table, UserData, Value};
 use serde_json::Value as Data;
@@ -252,7 +251,7 @@ impl Root {
         view: &V,
         children: &BTreeMap<String, MountId>,
     ) -> Result<Frame, Failure> {
-        self.render_window(view, children, &BTreeMap::new(), None)
+        self.render_window(view, children, &BTreeMap::new())
     }
 
     pub fn render_window<V: WindowView>(
@@ -260,7 +259,6 @@ impl Root {
         view: &V,
         children: &BTreeMap<String, MountId>,
         viewports: &BTreeMap<NodeKey, VirtualViewport>,
-        secret: Option<&secret_entry::Offer>,
     ) -> Result<Frame, Failure> {
         let id = self.identity.contribution.as_str();
         self.collection.render(id, Cancellation::default(), |lua| {
@@ -286,14 +284,8 @@ impl Root {
             let search_view: Option<search::View> =
                 parse_view_prop(view, "search")?;
             let value = render.call((
-                snapshot_window_props(lua, view, viewports, secret)?,
-                navigation(
-                    lua,
-                    &frame,
-                    view,
-                    secret.cloned(),
-                    search_view.clone(),
-                )?,
+                snapshot_window_props(lua, view, viewports)?,
+                navigation(lua, &frame, view, search_view.clone())?,
                 sealed,
                 slots,
             ))?;
@@ -835,7 +827,6 @@ fn snapshot_window_props<V: WindowView>(
     lua: &Lua,
     view: &V,
     viewports: &BTreeMap<NodeKey, VirtualViewport>,
-    secret: Option<&secret_entry::Offer>,
 ) -> mlua::Result<Value> {
     fn freeze(value: &Value) -> mlua::Result<()> {
         if let Value::Table(table) = value {
@@ -850,11 +841,6 @@ fn snapshot_window_props<V: WindowView>(
     let value = lua.to_value(view)?;
     if let Value::Table(ref table) = value {
         table.raw_set("virtual_lists", lua.to_value(viewports)?)?;
-        if let Some(secret) = secret {
-            table.raw_set("secret_entry", lua.to_value(&secret.view)?)?;
-        } else {
-            table.raw_set("secret_entry", Value::Nil)?;
-        }
     }
     freeze(&value)?;
     Ok(value)
@@ -923,7 +909,6 @@ fn absent_nav_unavailable(name: &str) -> Option<&'static str> {
         "workspace_terminal" => {
             Some("this workspace terminal action is unavailable")
         }
-        "secret_entry" => Some("this credential prompt action is unavailable"),
         "project_picker" => Some("project creation is not available"),
         "search" => Some("this search action is unavailable"),
         _ => None,
@@ -966,7 +951,6 @@ fn navigation(
     lua: &Lua,
     frame: &Arc<()>,
     view: &impl WindowView,
-    secret: Option<secret_entry::Offer>,
     search: Option<search::View>,
 ) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
@@ -1102,35 +1086,6 @@ fn navigation(
             Some((key, Effect::DesktopWorkspaceTerminal(binding)))
         },
     )?;
-
-    if let Some(secret) = secret {
-        let current = frame.clone();
-        nav.raw_set(
-            "secret_entry",
-            lua.create_function(move |lua, action: String| {
-                let action = match action.as_str() {
-                    "request" => secret_entry::Action::Request,
-                    "cancel" => secret_entry::Action::Cancel,
-                    _ => {
-                        return Err(Error::runtime(
-                            "unknown credential prompt action",
-                        ));
-                    }
-                };
-                let binding = secret.bind(action).ok_or_else(|| {
-                    Error::runtime(
-                        "this credential prompt action is unavailable",
-                    )
-                })?;
-                nav_effect(
-                    lua,
-                    &current,
-                    format!("secret-entry:{action:?}"),
-                    Effect::SecretEntry(binding),
-                )
-            })?,
-        )?;
-    }
 
     bind_view_action::<heiko_ui_client::project_picker::View, _>(
         lua,
@@ -1576,19 +1531,13 @@ return ui.root { id = "window", render = function(window, nav)
     assert(nav.nonexistent_slice == nil, "unknown nav key must be nil")
     assert(type(nav.agent_form) == "function", "absent manual slice stays callable")
     assert(type(nav.project_picker) == "function", "absent custom slice stays callable")
-    assert(type(nav.secret_entry) == "function", "absent secret_entry stays callable")
     if window.call_absent == "agent_form" then
         nav.agent_form({ kind = "cancel" })
-    elseif window.call_absent == "secret_entry" then
-        nav.secret_entry("request")
     elseif window.call_absent == "mutate_nav" then
         nav.back = function() end
-    elseif window.call_absent == "mutate_secret" then
-        window.secret_entry.phase = "saved"
     end
-    local has_secret = window.secret_entry ~= nil
     local has_vl = window.virtual_lists ~= nil and window.virtual_lists.list1 ~= nil
-    return ui.text(tostring(has_secret) .. ":" .. tostring(has_vl))
+    return ui.text(tostring(has_vl))
 end }
 "#;
         let root = Root::load(
@@ -1600,13 +1549,10 @@ end }
         )
         .unwrap();
 
-        // Null slice values in view must not trigger serde deserialization errors,
-        // and spoofed `secret_entry` in `view` must be stripped when `secret` is None.
         let view = json!({
             "agent_form": null,
             "project_picker": null,
             "search": null,
-            "secret_entry": { "target": "spoof", "phase": "offered" },
         });
         let mut viewports = BTreeMap::new();
         viewports.insert(
@@ -1619,52 +1565,27 @@ end }
             },
         );
         let frame = root
-            .render_window(&view, &BTreeMap::new(), &viewports, None)
+            .render_window(&view, &BTreeMap::new(), &viewports)
             .unwrap();
         assert!(
-            matches!(frame.plan.root(), Node::Text { text, .. } if text == "false:true"),
+            matches!(frame.plan.root(), Node::Text { text, .. } if text == "true"),
             "unexpected root: {:?}",
             frame.plan.root()
         );
 
-        // Calling absent slice actions still rejects with the slice's unavailable error.
-        for (mode, expected) in [
-            ("agent_form", "this Agent form action is unavailable"),
-            (
-                "secret_entry",
-                "this credential prompt action is unavailable",
-            ),
-        ] {
-            let err = root
-                .render(&json!({ "call_absent": mode }))
-                .err()
-                .expect("absent slice call must fail");
-            assert!(
-                err.to_string().contains(expected),
-                "mode={mode} expected {expected:?}, got: {err}"
-            );
-        }
+        let err = root
+            .render(&json!({ "call_absent": "agent_form" }))
+            .err()
+            .expect("absent slice call must fail");
+        assert!(
+            err.to_string()
+                .contains("this Agent form action is unavailable"),
+            "unexpected error: {err}"
+        );
 
-        // `nav` and injected `window.secret_entry` remain readonly.
         assert!(
             root.render(&json!({ "call_absent": "mutate_nav" }))
                 .is_err()
-        );
-        let offer = secret_entry::Offer {
-            ticket: MountId::allocate().unwrap(),
-            view: secret_entry::View {
-                target: "openai".into(),
-                phase: secret_entry::Phase::Offered,
-            },
-        };
-        assert!(
-            root.render_window(
-                &json!({ "call_absent": "mutate_secret" }),
-                &BTreeMap::new(),
-                &BTreeMap::new(),
-                Some(&offer),
-            )
-            .is_err()
         );
     }
 

@@ -25,11 +25,7 @@ pub use machines::{
     SyncedField,
 };
 pub use screen_runner::RuneScreenRunner;
-pub use shell::{
-    client_fields::Change as ClientTextFieldChange,
-    handle_key,
-    view,
-};
+pub use shell::{handle_key, view};
 pub use state::{
     BuiltInSlashCommand,
     ComposerImage,

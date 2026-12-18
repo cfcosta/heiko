@@ -285,7 +285,6 @@ struct NavigationEntry {
 
 /// The workspace's state without a toolkit (see the module's docs).
 pub struct HeadlessWorkspace {
-    client_graph: crate::client_graph_replica::Replica,
     pub(super) client_peer: Option<heiko_remote::outbox::ClientScope>,
     /// What every interface of one heiko shows alike.
     pub synced: crate::client_navigation::WorkspaceReplica,
@@ -374,7 +373,6 @@ impl HeadlessWorkspace {
     /// Class A edits carry `replica`.
     pub fn new(replica: ReplicaId) -> Self {
         let mut workspace = Self {
-            client_graph: crate::client_graph_replica::Replica::default(),
             client_peer: None,
             synced: crate::client_navigation::WorkspaceReplica::default(),
             navigation: std::sync::Mutex::default(),
@@ -439,104 +437,19 @@ impl HeadlessWorkspace {
     /// Snapshots this workspace into a [`PersistedReplica`] for atomic CBOR
     /// persistence (`replica.cbor`).
     pub fn persisted_replica(&self) -> PersistedReplica {
-        let mut replica = PersistedReplica::new(
-            self.hlc,
-            self.synced.clone(),
-            self.views.clone(),
-        );
-        replica.client_graph = self.client_graph.clone();
-        replica
+        PersistedReplica::new(self.hlc, self.synced.clone(), self.views.clone())
     }
 
     pub fn bind_client_graph_peer(
         &mut self,
         peer: Option<heiko_remote::outbox::ClientScope>,
     ) {
-        self.client_graph.retain_peer(peer.as_ref());
         self.client_peer = peer;
     }
 
     /// The paired scope currently bound to the workspace replica.
     pub fn client_peer(&self) -> Option<&crate::pairing::ClientScope> {
         self.client_peer.as_ref()
-    }
-
-    /// Sets the authority for the selected graph independently of its catalog values.
-    pub fn bind_client_graph_access(
-        &mut self,
-        access: Option<heiko_ui_client::graph::shared::Access>,
-    ) {
-        if let Some(peer) = &self.client_peer {
-            self.client_graph.bind(peer, access);
-            self.observe_shared_client_graph();
-        }
-    }
-
-    pub fn client_graph_view(
-        &self,
-        epic: Option<&heiko_ui_client::RecordId>,
-        offline: bool,
-    ) -> crate::client_graph_replica::View<'_> {
-        if self.client_peer.is_none() {
-            return crate::client_graph_replica::View::Waiting;
-        }
-        self.client_graph.view(epic, offline)
-    }
-
-    /// Public Graph data for the exact project visible in this window.
-    /// Phones use the independently authorized replica, including offline.
-    pub fn client_graph_page(
-        &self,
-        project: &str,
-        epic: Option<&heiko_ui_client::RecordId>,
-        phone_online: Option<bool>,
-    ) -> crate::client_graph_replica::Page {
-        use crate::client_graph_replica::{Page, PageState};
-
-        if self.active_project_id().as_ref().map(ProjectId::as_str)
-            != Some(project)
-        {
-            return Page::new(project, epic, PageState::Denied);
-        }
-        if let Some(online) = phone_online {
-            if let Some(scope) = self.client_graph.scope() {
-                if self.client_peer.is_none() || scope.project != project {
-                    return Page::new(project, epic, PageState::Denied);
-                }
-                return self.client_graph.page(
-                    Page::new(project, epic, PageState::Loading),
-                    !online,
-                );
-            }
-            let state =
-                if self.synced.catalog.shared_client_graph(project).is_some() {
-                    PageState::Denied
-                } else {
-                    PageState::Missing
-                };
-            return Page::new(project, epic, state);
-        }
-        let page = Page::new(project, epic, PageState::Missing);
-        match self.synced.catalog.shared_client_graph(project) {
-            Some(published) => {
-                page.observe(&published, Some(&published), false)
-            }
-            None => page,
-        }
-    }
-
-    fn observe_shared_client_graph(&mut self) {
-        let Some(access) = self.client_graph.scope() else {
-            return;
-        };
-        match self.synced.catalog.shared_client_graph(&access.project) {
-            Some(graph) if graph.access() == access => {
-                self.client_graph.observe(graph);
-            }
-            Some(_) | None => {
-                self.client_graph.remove();
-            }
-        }
     }
 
     /// Restores a persisted offline phone replica (`replica.cbor`), replacing
@@ -548,17 +461,8 @@ impl HeadlessWorkspace {
         now: u64,
     ) -> Vec<WorkspaceEvent> {
         let PersistedReplica {
-            hlc,
-            synced,
-            views,
-            mut client_graph,
-            ..
+            hlc, synced, views, ..
         } = replica;
-        client_graph.validate();
-        if let Some(peer) = &self.client_peer {
-            client_graph.retain_peer(Some(peer));
-        }
-        self.client_graph = client_graph;
         self.hlc = hlc;
         self.synced = crate::client_navigation::WorkspaceReplica::default();
         self.flows = RunFlows::default();
@@ -595,7 +499,6 @@ impl HeadlessWorkspace {
     /// state and cached plugin views, composer draft, and causal HLC clock)
     /// when forgetting or switching paired computers.
     pub fn reset_replica(&mut self) {
-        self.client_graph = Default::default();
         self.synced = crate::client_navigation::WorkspaceReplica::default();
         self.flows = RunFlows::default();
         self.hlc = HlcClock::new(ReplicaId::random());
@@ -1001,7 +904,6 @@ impl HeadlessWorkspace {
             }
             HostUpdate::Setup(setup) => self.setup.update(setup.clone()),
             HostUpdate::Catalog(_) => {
-                self.observe_shared_client_graph();
                 self.restore_projects();
             }
             HostUpdate::History(_) => {
@@ -1013,7 +915,6 @@ impl HeadlessWorkspace {
             }
             HostUpdate::Snapshot(_) => {
                 self.inbox_history_loaded = true;
-                self.observe_shared_client_graph();
                 self.restore_projects();
                 self.sync_composer_draft();
             }
@@ -2260,85 +2161,6 @@ impl HeadlessWorkspace {
         self.entered()
     }
 
-    /// Opens or joins a collaborative editor in the active project.
-    pub fn open_client_edit_session(
-        &mut self,
-        scope: crate::client_fields::Scope,
-        base: heiko_ui_client::Revision,
-        initial: &BTreeMap<String, String>,
-        now: u64,
-    ) -> Result<
-        (crate::client_edit_sessions::Open, Option<WorkspaceEvent>),
-        crate::client_edit_sessions::Error,
-    > {
-        use crate::client_edit_sessions::{Error, Open};
-
-        if !self.client_edit_project(&scope) {
-            return Err(Error::Invalid);
-        }
-        let stamp = self.hlc.tick(now);
-        let opened = self.synced.crdt.open_shared_edit_session(
-            scope,
-            base,
-            initial,
-            self.hlc.replica(),
-            stamp,
-        )?;
-        let event = match &opened {
-            Open::Created { session, delta } => Some(client_edit_event(
-                session.index_key(),
-                stamp,
-                (**delta).clone(),
-            )),
-            _ => None,
-        };
-        Ok((opened, event))
-    }
-
-    pub fn change_client_edit_text(
-        &mut self,
-        session: &crate::client_edit_sessions::Session,
-        name: &str,
-        text: String,
-        now: u64,
-    ) -> Option<WorkspaceEvent> {
-        if !self.client_edit_project(session.scope()) {
-            return None;
-        }
-        let key = session.field_key(name)?;
-        let stamp = self.hlc.tick(now);
-        let delta = self.synced.crdt.set_shared_edit_text(
-            session,
-            name,
-            text,
-            self.hlc.replica(),
-            stamp,
-        )?;
-        Some(client_edit_event(key, stamp, delta))
-    }
-
-    pub fn cancel_client_edit_session(
-        &mut self,
-        session: &crate::client_edit_sessions::Session,
-        now: u64,
-    ) -> Option<WorkspaceEvent> {
-        if !self.client_edit_project(session.scope()) {
-            return None;
-        }
-        let stamp = self.hlc.tick(now);
-        let delta = self.synced.crdt.cancel_shared_edit_session(
-            session,
-            self.hlc.replica(),
-            stamp,
-        )?;
-        Some(client_edit_event(session.index_key(), stamp, delta))
-    }
-
-    fn client_edit_project(&self, scope: &crate::client_fields::Scope) -> bool {
-        self.active_project_id().as_ref().map(ProjectId::as_str)
-            == Some(scope.project.as_str())
-    }
-
     // The collaborative composer draft.
 
     /// The key of the draft the composer writes on this screen
@@ -2588,21 +2410,6 @@ impl HeadlessWorkspace {
             event,
             class_a: Some(ClassAStamp::new(stamp, Some(delta))),
         })
-    }
-}
-
-fn client_edit_event(
-    key: String,
-    stamp: heiko_crdt::dot::Hlc,
-    delta: ClassAState,
-) -> WorkspaceEvent {
-    WorkspaceEvent::Ui {
-        event: UiEvent {
-            plugin: crate::client_edit_sessions::NAMESPACE.to_owned(),
-            key,
-            value: None,
-        },
-        class_a: Some(ClassAStamp::new(stamp, Some(delta))),
     }
 }
 

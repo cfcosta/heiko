@@ -47,15 +47,6 @@ pub(super) fn render(
     let layout = ShellLayout::from_width(effective_width);
     cx.foreground(t.text);
 
-    if let Some(prompt) = super::create_confirmation::prompt(s, cx, &t) {
-        super::luau_root::suspend_overlays(s);
-        return prompt;
-    }
-    if let Some(prompt) = super::secret_entry::prompt(s, &t) {
-        super::luau_root::suspend_overlays(s);
-        return prompt;
-    }
-
     let titlebar_inset = if s.phone_preview {
         0.0
     } else {
@@ -213,7 +204,6 @@ mod tests {
                 let height = 900.0;
                 let mut state = RuneShellState::new(width);
                 state.phone_preview = preview;
-                state.reconcile_secret_entry();
                 let mut runtime = Runtime::new(
                     state,
                     fixture,

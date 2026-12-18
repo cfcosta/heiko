@@ -22,7 +22,6 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-mod agent_form;
 mod scripted_demo;
 
 use clap::{Parser, Subcommand};
@@ -227,7 +226,6 @@ struct LiveBridge {
     updates_rx: std_mpsc::Receiver<HostOut>,
     waker_slot: Arc<Mutex<Option<Waker>>>,
     closed: CancellationToken,
-    agent_forms: agent_form::Driver,
     _instance_lock: Option<std::fs::File>,
 }
 
@@ -281,7 +279,6 @@ impl LiveBridge {
             updates_rx: std_rx,
             waker_slot,
             closed,
-            agent_forms: Default::default(),
             _instance_lock: instance_lock,
         }
     }
@@ -307,12 +304,6 @@ impl LiveBridge {
         while let Ok(out) = self.updates_rx.try_recv() {
             changed |= apply_host_out(state, &self.publisher, out);
         }
-        changed |= self.agent_forms.poll(
-            state,
-            &self.host,
-            &self.events_tx,
-            &self.waker_slot,
-        );
         changed |=
             forward_desktop_events(state, |event| self.events_tx.send(event));
         changed
@@ -575,7 +566,7 @@ fn poll_live_bridge(
     _now: f64,
     tx: &mut Tx,
 ) -> bool {
-    let mut changed = state.poll_secret_entry(tx);
+    let mut changed = false;
     if let Ok(mut slot) = live_bridge_slot().lock()
         && let Some(bridge) = slot.as_mut()
         && bridge.poll(state)

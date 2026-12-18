@@ -37,7 +37,7 @@ return ui.root { id = "window", render = function(view, nav)
 end }
 "#;
 
-fn fixture(width: f32) -> (RuneScreenRunner, Arc<Mutex<Live>>, FieldChanges) {
+fn fixture(width: f32) -> (RuneScreenRunner, Arc<Mutex<Live>>) {
     let id = identity("modal-root");
     let root = Root::load(
         heiko_ui_client_luau::Program::v1(
@@ -58,10 +58,8 @@ fn fixture(width: f32) -> (RuneScreenRunner, Arc<Mutex<Live>>, FieldChanges) {
         render: prepared.render,
         client: prepared.client,
     };
-    let mut runner = RuneScreenRunner::new(state, (width, 900.));
-    let changes = Arc::new(Mutex::new(Vec::new()));
-    grant_editor(&mut runner, "issue-a", 1, "Draft", &changes);
-    (runner, live, changes)
+    let runner = RuneScreenRunner::new(state, (width, 900.));
+    (runner, live)
 }
 
 fn find(runner: &RuneScreenRunner, key: &str) -> Option<ElementInfo> {
@@ -129,8 +127,7 @@ fn replay(runner: &mut RuneScreenRunner, live: &Mutex<Live>, handle: Handle) {
 #[test]
 fn client_overlay_focus_tracks_its_anchor_and_dismisses_one_layer() {
     for width in [390.0, 1200.0] {
-        let (mut runner, live, changes) = fixture(width);
-        let field = field(&live);
+        let (mut runner, live) = fixture(width);
         click(&mut runner, "Open options");
         let original = dialog(&runner, "options", "Options");
         runner.resize(width, 780.);
@@ -155,7 +152,6 @@ fn client_overlay_focus_tracks_its_anchor_and_dismisses_one_layer() {
                 .iter()
                 .any(|label| button(&runner, label).focused)
             );
-            assert!(!textbox(&runner, &field).focused);
             assert!(!button(&runner, "Review draft").focused);
         }
         click(&mut runner, "Try a third dialog");
@@ -193,7 +189,6 @@ fn client_overlay_focus_tracks_its_anchor_and_dismisses_one_layer() {
         keypress(&mut runner, Key::Escape);
         assert!(find(&runner, "client-overlay-options").is_none());
         assert!(button(&runner, "Open options").focused);
-        assert!(changes.lock().unwrap().is_empty());
         assert!(runner.state_mut().take_workspace_events().is_empty());
     }
 }
@@ -201,7 +196,7 @@ fn client_overlay_focus_tracks_its_anchor_and_dismisses_one_layer() {
 #[test]
 fn client_overlay_focus_expires_handles_on_opener_loss_and_native_permission() {
     for width in [390.0, 1200.0] {
-        let (mut runner, live, _) = fixture(width);
+        let (mut runner, live) = fixture(width);
         click(&mut runner, "Open options");
         click(&mut runner, "Review draft");
         let child = handle(&live, "overlay-route");
@@ -209,66 +204,10 @@ fn client_overlay_focus_expires_handles_on_opener_loss_and_native_permission() {
         assert!(find(&runner, "client-overlay-options").is_none());
         assert!(find(&runner, "client-overlay-review").is_none());
         keypress(&mut runner, Key::Tab);
-        assert!(
-            button(&runner, "Underlying route").focused
-                || textbox(&runner, &field(&live)).focused
-        );
+        assert!(button(&runner, "Underlying route").focused);
         replay(&mut runner, &live, child);
         assert_eq!(route(runner.state()), Route::inbox());
         assert!(runner.state_mut().take_workspace_events().is_empty());
-    }
-}
-
-#[test]
-fn client_overlay_focus_preserves_native_preedit_without_publishing_it() {
-    for width in [390.0, 1200.0] {
-        let (mut runner, live, changes) = fixture(width);
-        let field = field(&live);
-        runner.click(&field.key()).unwrap();
-        runner.ime(Ime::Preedit("にほ".into(), Some((6, 6)), Vec::new()));
-        assert_eq!(
-            runner
-                .state()
-                .client_editors
-                .native(&field)
-                .unwrap()
-                .preedit(),
-            Some(("にほ", Some((6, 6))))
-        );
-        click(&mut runner, "Open options");
-        dialog(&runner, "options", "Options");
-        click(&mut runner, "Review draft");
-        dialog(&runner, "review", "Review");
-        assert_eq!(
-            runner.state().client_editors.native(&field).unwrap().text,
-            "Draft"
-        );
-        assert!(changes.lock().unwrap().is_empty());
-
-        keypress(&mut runner, Key::Escape);
-        dialog(&runner, "options", "Options");
-        let outside = button(&runner, "Underlying route").rect;
-        runner.click_xy(
-            outside[0] + outside[2] / 2.0,
-            outside[1] + outside[3] / 2.0,
-        );
-        assert!(find(&runner, "client-overlay-options").is_none());
-        assert_eq!(route(runner.state()), Route::inbox());
-        assert!(textbox(&runner, &field).focused);
-        let editor = runner.state().client_editors.native(&field).unwrap();
-        assert_eq!(editor.preedit(), Some(("にほ", Some((6, 6)))));
-        assert!(changes.lock().unwrap().is_empty());
-        runner.ime(Ime::Commit("日本".into()));
-        assert_eq!(changes.lock().unwrap().len(), 1);
-        assert!(
-            runner
-                .state()
-                .client_editors
-                .native(&field)
-                .unwrap()
-                .text
-                .contains("日本")
-        );
     }
 }
 
@@ -295,239 +234,4 @@ end }
             .message
             .contains("mount token")
     );
-}
-
-#[test]
-fn client_effect_confirmation_keeps_native_choices_above_custom_overlays() {
-    use std::time::{Duration, Instant};
-
-    use heiko_ui_client::{
-        ContributionId,
-        binding::{MountId, Owner},
-        contract::ServiceContract,
-        imports::ServiceImport,
-        operation::{
-            OperationId,
-            create::{
-                Frozen,
-                confirmation::{
-                    Context,
-                    Gate,
-                    GrantRevision,
-                    Refusal,
-                    Summary,
-                },
-            },
-        },
-        resolve::{PublishedService, Resolution, Resolutions, resolve},
-    };
-
-    use crate::shell::{EffectDecision, EffectWindow};
-
-    const CANARY: &str = "private-create-argument-canary";
-    let contract = ServiceContract::parse_json(r#"{
-        "manage": {"version":1, "scope":"host", "row":{}, "commands":{
-            "create":{"target":"create", "returns":"repository", "handler":"effect",
-                "arguments":{"name":"nonempty_string","purpose":"nonempty_string"}}
-        }}
-    }"#).unwrap();
-    let schema = &contract.0["manage"];
-    let package = PackageId::new("modal-root");
-    let resolved = resolve(
-        &package,
-        &[],
-        &[PublishedService {
-            provider: PackageId::new("agents-provider"),
-            name: "agents.manage".into(),
-            schema: schema.clone(),
-        }],
-        &BTreeMap::new(),
-        [(
-            "agents".into(),
-            ServiceImport {
-                service: "agents.manage".into(),
-                version: schema.version,
-                queries: Default::default(),
-                commands: ["create".into()].into(),
-                optional: false,
-            },
-        )],
-        &Resolutions::new(),
-    )
-    .unwrap();
-    let Resolution::Available(pin) = &resolved["agents"] else {
-        panic!("expected available effect provider");
-    };
-    let pin = &pin.public;
-    let request = |name: &str| {
-        Frozen::submit(
-            OperationId::new(),
-            pin,
-            "create",
-            &[
-                ("name".into(), serde_json::json!(name)),
-                ("purpose".into(), serde_json::json!(CANARY)),
-            ]
-            .into(),
-            &BTreeMap::new(),
-        )
-        .unwrap()
-    };
-    let owner = Owner {
-        window: 1,
-        surface: "root".into(),
-        package,
-        contribution: ContributionId::new("window"),
-        project: None,
-    };
-    let context = Context {
-        host: "native-computer".into(),
-        principal: "paired-phone".into(),
-        owner,
-        mount: MountId::allocate().unwrap(),
-        grant_revision: GrantRevision::new(),
-    };
-    let window = EffectWindow {
-        window: context.owner.window,
-        host: context.host.clone(),
-        principal: context.principal.clone(),
-    };
-    let a = request("Agent A");
-    let b = request("Agent B");
-    let mut host = Gate::default();
-    let now = Instant::now();
-    let summary = |target: &str| Summary {
-        purpose: "Create an agent",
-        target: target.to_owned(),
-        options: 2,
-    };
-    let review_a = host
-        .review(context.clone(), pin, a.clone(), summary("Agent A"), now)
-        .unwrap();
-    let review_b = host
-        .review(context.clone(), pin, b.clone(), summary("Agent B"), now)
-        .unwrap();
-    let (mut runner, live, _) = fixture(390.0);
-    runner.state_mut().navigate_workspace(Route::Runs);
-    runner.state_mut().navigate_workspace(Route::inbox());
-    runner.invalidate();
-    runner.settle();
-    click(&mut runner, "Open options");
-    click(&mut runner, "Review draft");
-    let imitation = handle(&live, "overlay-route");
-    runner.state_mut().bind_effect_window(Some(window.clone()));
-    assert!(
-        runner
-            .state_mut()
-            .present_effect_confirmation(review_a.clone())
-    );
-    assert!(
-        runner
-            .state_mut()
-            .present_effect_confirmation(review_b.clone())
-    );
-    runner.invalidate();
-    runner.settle();
-
-    let native = find(&runner, "effect-confirmation-dialog").unwrap();
-    assert_eq!(native.role, "dialog");
-    assert!(find(&runner, "client-overlay-review").is_none());
-    for element in runner.elements() {
-        for text in [element.text, element.label].into_iter().flatten() {
-            assert!(!text.contains(CANARY));
-        }
-    }
-    let depth = runner
-        .state()
-        .with_workspace(|workspace| workspace.back_stack().len());
-    assert!(depth > 0);
-    runner.state_mut().apply(ShellAction::GoBack);
-    runner.invalidate();
-    runner.settle();
-    assert!(find(&runner, "effect-confirmation-dialog").is_some());
-    assert_eq!(
-        runner
-            .state()
-            .with_workspace(|workspace| workspace.back_stack().len()),
-        depth
-    );
-    replay(&mut runner, &live, imitation);
-    assert!(runner.state_mut().take_effect_decisions().is_empty());
-    assert_eq!(route(runner.state()), Route::inbox());
-    keypress(&mut runner, Key::Tab);
-    assert!(runner.elements().iter().any(|element| {
-        element.focused
-            && element
-                .key
-                .as_deref()
-                .is_some_and(|key| key.starts_with("effect-"))
-    }));
-    runner
-        .click(&format!("effect-confirm-{}", b.request().id))
-        .unwrap();
-    let [EffectDecision::Confirm(confirmed)] =
-        runner.state_mut().take_effect_decisions()[..]
-    else {
-        panic!("expected only B's native confirmation");
-    };
-    assert_eq!(confirmed, review_b.decision());
-    let approved = host.approve(confirmed, &context, pin, &b, now).unwrap();
-    assert_eq!(approved.request(), &b);
-    assert!(approved.is_current(now));
-    assert!(matches!(
-        host.approve(confirmed, &context, pin, &b, now),
-        Err(Refusal::Retired)
-    ));
-
-    keypress(&mut runner, Key::Escape);
-    let [EffectDecision::Cancel(canceled)] =
-        runner.state_mut().take_effect_decisions()[..]
-    else {
-        panic!("expected only A's native cancellation");
-    };
-    assert_eq!(canceled, review_a.decision());
-    host.decline(canceled, &context, now).unwrap();
-    assert!(matches!(
-        host.approve(canceled, &context, pin, &a, now),
-        Err(Refusal::Retired)
-    ));
-    assert!(find(&runner, "effect-confirmation-dialog").is_none());
-    assert!(runner.state_mut().take_workspace_events().is_empty());
-
-    let c = request("Agent C");
-    let review = host
-        .review(context.clone(), pin, c.clone(), summary("Agent C"), now)
-        .unwrap();
-    runner.state_mut().bind_effect_window(Some(EffectWindow {
-        window: 2,
-        ..window.clone()
-    }));
-    assert!(
-        !runner
-            .state_mut()
-            .present_effect_confirmation(review.clone())
-    );
-    runner.state_mut().bind_effect_window(Some(window));
-    assert!(
-        runner
-            .state_mut()
-            .present_effect_confirmation(review.clone())
-    );
-    assert!(matches!(
-        host.approve(
-            review.decision(),
-            &context,
-            pin,
-            &c,
-            now + Duration::from_secs(121)
-        ),
-        Err(Refusal::Retired)
-    ));
-    runner.state_mut().bind_effect_window(None);
-    host.disconnect();
-    assert!(!approved.is_current(now));
-    runner.invalidate();
-    runner.settle();
-    assert!(find(&runner, "effect-confirmation-dialog").is_none());
-    assert!(runner.state_mut().take_effect_decisions().is_empty());
 }

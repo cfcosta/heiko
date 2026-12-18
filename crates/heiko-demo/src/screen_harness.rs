@@ -34,7 +34,6 @@ use heiko_ui_state::{
 use rune::{ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
 
-mod agent_form;
 mod mcp_summary;
 mod phone_lists;
 mod phone_navigation;
@@ -222,8 +221,8 @@ impl ScreenProfile {
         match &self.root {
             ScreenRoot::Native => Ok(()),
             ScreenRoot::Automatic => {
-                let verified = client_graph::packaged()?;
-                self.activate_packaged(state, &verified)
+                heiko_ui_rune::shell::packaged_root::activate(state)?;
+                Ok(())
             }
             ScreenRoot::Packaged(verified) => {
                 self.activate_packaged(state, verified)
@@ -371,8 +370,6 @@ fn start_worker<S: FnMut(Value) -> Result<Value, String> + 'static>(
     Ok(Box::new(ChannelSession { tx }))
 }
 
-mod client_graph;
-
 impl ScreenSession for ChannelSession {
     fn call(&mut self, args: Value) -> Result<Value, String> {
         let (reply_tx, reply_rx) = mpsc::channel();
@@ -430,7 +427,6 @@ struct RuneSession {
     initial: Arc<crate::Catalog>,
     pairing_events_seen: usize,
     typed_pairing: Option<Address>,
-    agent_form: agent_form::Fixture,
     tree: Option<Runtime<TreeSandboxState>>,
     in_tree: bool,
     width: f32,
@@ -491,7 +487,6 @@ impl RuneSession {
             profile,
             pairing_events_seen: 0,
             typed_pairing: None,
-            agent_form: agent_form::Fixture::default(),
             tree: None,
             in_tree: false,
             width,
@@ -565,7 +560,6 @@ impl RuneSession {
                 tree.frame(1.0 / 60.0);
             }
         } else {
-            self.runner.state_mut().open_created_agent_chat();
             self.runner.invalidate();
             self.runner.settle();
         }
@@ -771,11 +765,9 @@ impl RuneSession {
         if matches!(self.profile.root, ScreenRoot::Automatic)
             && self.runner.state().selected_root() == root::Choice::Bundled
         {
-            ScreenProfile {
-                root: ScreenRoot::Packaged(client_graph::packaged()?),
-                platform: self.profile.platform,
-            }
-            .activate(self.runner.state_mut())?;
+            heiko_ui_rune::shell::packaged_root::activate(
+                self.runner.state_mut(),
+            )?;
         }
         Ok(())
     }
@@ -785,7 +777,6 @@ impl RuneSession {
             .as_str()
             .ok_or_else(|| "missing `op` in tools.ui call".to_owned())?;
         match op {
-            "agent_form" => self.handle_agent_form(&args),
             "screens" => {
                 let names: Vec<&str> =
                     crate::SCREENS.iter().map(|(name, _)| *name).collect();
@@ -798,12 +789,6 @@ impl RuneSession {
                     .ok_or_else(|| "open requires `screen`".to_owned())?;
                 let phone = self.is_phone();
                 let opened = if let Some(scenario) =
-                    client_graph::Scenario::parse(screen)
-                {
-                    self.ensure_packaged_fixture_root()?;
-                    scenario.open(self.runner.state_mut(), phone);
-                    true
-                } else if let Some(scenario) =
                     mcp_summary::Scenario::parse(screen)
                 {
                     self.ensure_packaged_fixture_root()?;

@@ -8,7 +8,6 @@ use heiko_ui_client_luau::root::{
     OverlayKind,
 };
 use heiko_ui_kit_rune::theme::{Theme, radius, size, sp};
-use heiko_ui_state::client_fields::FieldHandle;
 use rune::{Align, El, ScrollSpec, Side, col, el};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -16,7 +15,6 @@ struct Open {
     id: NodeKey,
     anchor: LocalControl,
     kind: OverlayKind,
-    restore_field: Option<FieldHandle>,
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -79,13 +77,11 @@ impl Stack {
         id: NodeKey,
         overlay: &Overlay,
         anchor: LocalControl,
-        restore_field: Option<FieldHandle>,
     ) {
         self.0.push(Open {
             id,
             anchor,
             kind: overlay.kind,
-            restore_field,
         });
     }
 
@@ -97,8 +93,8 @@ impl Stack {
         self.0.last().map(|open| &open.id)
     }
 
-    pub(super) fn pop(&mut self) -> Option<FieldHandle> {
-        self.0.pop().and_then(|open| open.restore_field)
+    pub(super) fn pop(&mut self) -> bool {
+        self.0.pop().is_some()
     }
 
     pub(super) fn clear(&mut self) {

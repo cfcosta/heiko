@@ -420,7 +420,7 @@ pub(crate) struct PrInput {
 pub struct RuneShellState {
     pub(crate) project_picker: crate::shell::project_picker::Picker,
     pub(crate) window_root: crate::shell::root::ActiveRoot,
-    pub(crate) client_editors: crate::shell::client_fields::LocalEditors,
+    pub(crate) ignored_edit: TextEdit,
     pub(crate) packaged_root_recovery: bool,
     pub(crate) packaged_root_recovery_reason: Option<String>,
     /// Authoritative toolkit-free workspace state (`heiko-ui-state`).
@@ -508,10 +508,6 @@ pub struct RuneShellState {
         Option<heiko_ui_state::pairing::Computer>,
     )>,
     pub(crate) pair_revision: u64,
-    pub(crate) agent_form: crate::shell::agent_form::Form,
-    pub(crate) secret_entry: crate::shell::secret_entry::Entry,
-    pub(crate) effect_confirmations:
-        crate::shell::create_confirmation::Confirmations,
     /// Collapsed root branches in the sidebar, shared with the phone drawer.
     pub(crate) collapsed_run_trees: HashSet<RunId>,
     /// Runs for which a `Cancel` request is currently in flight.
@@ -609,7 +605,7 @@ impl RuneShellState {
     ) -> Self {
         let mut state = Self {
             window_root: crate::shell::root::ActiveRoot::Bundled,
-            client_editors: Default::default(),
+            ignored_edit: TextEdit::new(""),
             packaged_root_recovery: false,
             packaged_root_recovery_reason: None,
             workspace: Arc::new(Mutex::new(workspace)),
@@ -657,9 +653,6 @@ impl RuneShellState {
             setup_revision: 0,
             pair_scope: None,
             pair_revision: 0,
-            agent_form: Default::default(),
-            effect_confirmations: Default::default(),
-            secret_entry: Default::default(),
             collapsed_run_trees: HashSet::new(),
             cancelling_runs: HashSet::new(),
             edit_buffers: EditBuffers::default(),
@@ -1410,7 +1403,6 @@ impl RuneShellState {
         if ws.route() != &Route::Models {
             self.models_page_error = None;
         }
-        self.client_editors.reconcile(&ws.synced.crdt);
         if self.pending_open_fork.as_ref().is_some_and(
             |(source, project, _)| !matches_fork_scope(&ws, source, project),
         ) {
@@ -1537,8 +1529,6 @@ impl RuneShellState {
             }
         }
         drop(ws);
-        self.sync_agent_form();
-        self.reconcile_secret_entry();
         crate::shell::reconcile_account_slices(self);
     }
 

@@ -1204,12 +1204,6 @@ pub struct PersistedReplica {
     pub synced: Synced,
     #[n(3)]
     pub views: BTreeMap<ViewKey, Built>,
-    #[n(4)]
-    #[serde(
-        default,
-        skip_serializing_if = "crate::client_graph_replica::Replica::is_empty"
-    )]
-    pub client_graph: crate::client_graph_replica::Replica,
 }
 
 impl PersistedReplica {
@@ -1224,7 +1218,6 @@ impl PersistedReplica {
             hlc,
             synced,
             views,
-            client_graph: Default::default(),
         }
     }
 
@@ -1244,7 +1237,6 @@ impl PersistedReplica {
             }
         };
         persisted.hlc = persisted.hlc.with_fresh_replica();
-        persisted.client_graph.validate();
         Some(persisted)
     }
 
@@ -1395,7 +1387,6 @@ mod tests {
             hlc,
             synced,
             views,
-            client_graph: Default::default(),
         };
         persisted.store(dir.path()).unwrap();
         let loaded = PersistedReplica::load(dir.path()).unwrap();
@@ -1584,7 +1575,6 @@ mod tests {
             hlc: HlcClock::new(replica),
             synced: synced_out,
             views: views_out,
-            client_graph: Default::default(),
         };
         persisted.store(dir.path()).unwrap();
         let loaded = PersistedReplica::load(dir.path()).unwrap();

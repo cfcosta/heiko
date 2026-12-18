@@ -352,7 +352,7 @@ where
                     .matches_ticket(s, ticket);
                 if !active {
                     wipe_input(s, &edit_key);
-                    return s.client_editors.ignore();
+                    return &mut s.ignored_edit;
                 }
                 s.plugin_inputs.entry(edit_key.clone()).or_insert_with(|| {
                     if secure {

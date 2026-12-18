@@ -10,7 +10,6 @@ pub mod common;
 pub mod composer;
 pub mod contract;
 pub mod diagnostic;
-pub mod graph;
 pub mod imports;
 pub mod luau_sdk;
 pub mod mcp_summary;
@@ -23,7 +22,6 @@ pub mod release;
 pub mod resolve;
 pub mod route;
 pub mod search;
-pub mod secret_entry;
 pub mod workspace_filter;
 pub mod workspace_terminal;
 

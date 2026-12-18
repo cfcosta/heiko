@@ -336,7 +336,7 @@ fn draw_composer_field(
             if may_edit.as_ref().is_none_or(|allows| allows(state)) {
                 &mut state.composer
             } else {
-                state.client_editors.ignore()
+                &mut state.ignored_edit
             }
         }))
         .on_input_change(move |state: &mut RuneShellState, _tx| {

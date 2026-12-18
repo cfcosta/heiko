@@ -84,7 +84,7 @@ define_effect! {
     }
     bindings {
         AgentForm => agent_form,
-        SecretEntry => secret_entry, ProjectPicker => project_picker,
+        ProjectPicker => project_picker,
         Search => search,
     }
 }

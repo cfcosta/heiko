@@ -732,24 +732,7 @@ impl Catalog {
             settings.retain(kept);
         }
         for project in &mut self.projects {
-            use heiko_ui_client::graph::shared::{KEY, Published};
-
             project.plugins.retain(kept);
-            if let Some(shared) = project.plugins.get(KEY)
-                && (project.hidden
-                    || shared
-                        .json()
-                        .as_str()
-                        .and_then(|encoded| Published::decode(encoded).ok())
-                        .is_none_or(|graph| {
-                            graph.access().project != project.id.as_str()
-                                || computer_only(
-                                    graph.access().pin.provider.as_str(),
-                                )
-                        }))
-            {
-                project.plugins.remove(KEY);
-            }
         }
         self.jobs.retain(|job| !computer_only(&job.plugin));
     }

@@ -381,7 +381,7 @@ fn draw_notice_answer_field(
         .pending_request
         .is_some();
         if !live_ok || pending {
-            return s.client_editors.ignore();
+            return &mut s.ignored_edit;
         }
         s.plugin_inputs
             .entry(key_edit.clone())

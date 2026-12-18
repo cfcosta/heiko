@@ -182,7 +182,7 @@ impl RuneShellState {
                 if allow_edit(state) {
                     &mut state.project_picker.name
                 } else {
-                    state.client_editors.ignore()
+                    &mut state.ignored_edit
                 }
             }))
             .on_input_change(move |state: &mut RuneShellState, _| {

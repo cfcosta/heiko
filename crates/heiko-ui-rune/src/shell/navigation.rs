@@ -250,7 +250,6 @@ fn destination(
         Effect::LocalWorkspace(_)
         | Effect::DesktopWorkspaceTerminal(_)
         | Effect::AgentForm(_)
-        | Effect::SecretEntry(_)
         | Effect::ProjectPicker(_)
         | Effect::Search(_)
         | Effect::Service(_)

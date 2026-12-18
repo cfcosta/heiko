@@ -103,7 +103,7 @@ pub(crate) fn draw_issue_triage_reason_input(
                         )
                 });
                 if !active_matches {
-                    return s.client_editors.ignore();
+                    return &mut s.ignored_edit;
                 }
                 s.plugin_inputs.entry(edit_key.clone()).or_default()
             })),

@@ -707,7 +707,7 @@ fn draw_plugin_tree(
             .min_w(0.0)
             .on_edit(edit_access(move |s: &mut RuneShellState| {
                 if may_edit.as_ref().is_some_and(|allows| !allows(s)) {
-                    return s.client_editors.ignore();
+                    return &mut s.ignored_edit;
                 }
                 if shared {
                     s.synced_plugin_inputs

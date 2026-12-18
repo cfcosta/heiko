@@ -690,7 +690,7 @@ fn draw_signin_slot<P: OAuthProvider>(
             .on_edit(edit_access(move |s: &mut RuneShellState| {
                 if !can_accept_input(s, &tr_edit, attempt, acc_edit.as_deref())
                 {
-                    return s.client_editors.ignore();
+                    return &mut s.ignored_edit;
                 }
                 s.plugin_inputs
                     .entry(config.paste_buffer_key.to_owned())

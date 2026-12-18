@@ -7,21 +7,13 @@ use heiko_ui_kit_rune::{
     theme::{IconSize, Theme, Type, radius, size, sp, text_style},
 };
 use heiko_ui_state::route::Route;
-use rune::{Cursor, Cx, El, Key, KeyEvent, Tx, col, row, text, tok};
+use rune::{Cursor, Cx, El, KeyEvent, Tx, col, row, text, tok};
 
 use crate::{
     plugins::plugin_setup_meta,
     state::{RuneShellState, ShellAction, ShellLayout},
 };
 
-pub(crate) mod agent_form;
-pub use agent_form::{
-    Connection as AgentFormConnection,
-    Submission as AgentFormSubmission,
-};
-pub(crate) mod create_confirmation;
-pub use create_confirmation::{Decision as EffectDecision, EffectWindow};
-pub(crate) mod client_fields;
 mod frame;
 pub(crate) mod luau_root;
 pub(crate) use luau_root::{
@@ -40,7 +32,6 @@ mod point_inventory_tests;
 pub(crate) mod project_picker;
 pub mod root;
 mod search;
-pub(crate) mod secret_entry;
 mod shortcuts;
 pub use frame::ContentFrame;
 pub(crate) use luau_root::{
@@ -49,7 +40,6 @@ pub(crate) use luau_root::{
     is_setup_input,
     reconcile_account_slices,
 };
-pub use secret_entry::Submission as SecretEntrySubmission;
 
 /// Top-level Rune view function for Heiko's shell.
 pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
@@ -137,17 +127,6 @@ fn recovery_shell(s: &RuneShellState, frame: ContentFrame<'_>) -> El {
 
 /// Native Rune dispatch offers the focused control the key before this hook.
 pub fn handle_key(s: &mut RuneShellState, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if s.secret_entry_active() {
-        if ev.key == Key::Escape {
-            s.cancel_secret_entry();
-            tx.instant();
-            return true;
-        }
-        return false;
-    }
-    if s.effect_confirmations.is_active() {
-        return false;
-    }
     shortcuts::activate_client(s, ev, tx) || shortcuts::handle(s, ev)
 }
 
@@ -156,13 +135,6 @@ pub(crate) fn phone_back(s: &mut RuneShellState) -> bool {
     if !s.phone_preview && !ShellLayout::from_width(s.window_size.0).is_phone()
     {
         return false;
-    }
-    if s.effect_confirmations.is_active() {
-        return true;
-    }
-    if s.secret_entry_active() {
-        s.cancel_secret_entry();
-        return true;
     }
     if s.overlay != crate::ShellOverlay::None {
         s.apply(ShellAction::DismissTopOverlay);

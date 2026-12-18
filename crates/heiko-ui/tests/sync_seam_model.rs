@@ -581,16 +581,12 @@ impl SyncSeamHarness {
         step: heiko_ui_state::remote::machine::MachineStep,
     ) {
         let mut follow_up_ups = Vec::new();
-        let mut edit_events = Vec::new();
+        let edit_events: Vec<WorkspaceEvent> = Vec::new();
         for out in step.outs {
             // The phone frontends' own reducer (#86).
             let now = self.tick_hlc();
             let applied = self.phone_ws.apply_remote(out, now);
             follow_up_ups.extend(applied.ups);
-            edit_events.extend(applied.events.into_iter().filter(|event| {
-                matches!(event, WorkspaceEvent::Ui { event, .. }
-                    if event.plugin == heiko_ui_state::client_edit_sessions::NAMESPACE)
-            }));
             if applied.persist_replica {
                 self.phone_disk_replica = Some(
                     canonical::encode(&self.phone_ws.persisted_replica())
@@ -766,14 +762,6 @@ impl SyncSeamHarness {
         let now = self.tick_hlc();
         let shared = match event {
             WorkspaceEvent::SyncClassA(state) => Some(state.clone()),
-            WorkspaceEvent::Ui {
-                event,
-                class_a: Some(stamp),
-            } if event.plugin
-                == heiko_ui_state::client_edit_sessions::NAMESPACE =>
-            {
-                stamp.delta.clone()
-            }
             _ => None,
         };
         if let Some(delta) = shared {

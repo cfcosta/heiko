@@ -260,7 +260,6 @@ impl RuneShellState {
     }
 
     pub fn publish_staged_root(&mut self, root: StagedRelease) {
-        self.revoke_secret_entry();
         self.window_root = root.root;
         self.packaged_root_recovery = false;
         self.packaged_root_recovery_reason = None;
@@ -275,7 +274,6 @@ impl RuneShellState {
 
     /// Returns to the minimal crash-recovery banner and expires installed callbacks.
     pub fn recover_client_release(&mut self, failed: bool) {
-        self.revoke_secret_entry();
         self.window_root = ActiveRoot::Bundled;
         self.packaged_root_recovery = failed;
         if !failed {
@@ -313,7 +311,6 @@ impl RuneShellState {
         let installation = NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
         let Prepared { render, client } =
             super::luau_root::prepare(self, root, installation)?;
-        self.revoke_secret_entry();
         self.window_root = ActiveRoot::Installed {
             id,
             digest: None,
@@ -324,7 +321,6 @@ impl RuneShellState {
         };
         self.packaged_root_recovery = false;
         self.packaged_root_recovery_reason = None;
-        self.sync_agent_form();
         Ok(())
     }
 
@@ -354,7 +350,6 @@ impl RuneShellState {
                 &id,
                 installation,
             )?;
-        self.revoke_secret_entry();
         self.window_root = ActiveRoot::Installed {
             id,
             digest: Some(verified.digest().to_owned()),
@@ -365,7 +360,6 @@ impl RuneShellState {
         };
         self.packaged_root_recovery = false;
         self.packaged_root_recovery_reason = None;
-        self.sync_agent_form();
         Ok(())
     }
 
@@ -375,7 +369,6 @@ impl RuneShellState {
         let installation = NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
         let Prepared { render, client } =
             super::luau_root::prepare(self, root, installation)?;
-        self.revoke_secret_entry();
         self.window_root = ActiveRoot::Installed {
             id,
             digest: None,
@@ -395,7 +388,6 @@ impl RuneShellState {
         choice: &Choice,
     ) -> Result<(), Error> {
         let root = catalog.resolve(choice, self)?;
-        self.revoke_secret_entry();
         if matches!(root, ActiveRoot::Installed { .. }) {
             self.packaged_root_recovery = false;
             self.packaged_root_recovery_reason = None;

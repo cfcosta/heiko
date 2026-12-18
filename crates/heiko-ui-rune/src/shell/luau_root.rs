@@ -11,7 +11,6 @@ use std::{
 use heiko_ui_client::{
     PackageId,
     activation::{Dispatcher, Effect, Event, Source, Target},
-    agent_form,
     binding::{Handle, LocalControl, MountId, Owner, Registry},
     plan::{NodeKey, VirtualList, VirtualViewport},
     project_picker::{Action as PickerAction, Phase as PickerPhase},
@@ -23,16 +22,12 @@ use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
     theme::sp,
 };
-use heiko_ui_state::{
-    client_graph_replica::Page,
-    client_navigation::{MAX_RUN_PAGE, NavigationSnapshot},
-};
+use heiko_ui_state::client_navigation::{MAX_RUN_PAGE, NavigationSnapshot};
 use heiko_ui_tree_rune::client::{Draw, control_id};
-use rune::{El, Key, Tx, col, edit_access, row, text, text_input};
+use rune::{El, Key, Tx, col, row, text};
 
 use super::{
     ContentFrame,
-    client_fields::{self, Context, Control, Mounted},
     navigation::KnownPages,
     project_picker,
     root::{ActiveRoot, Prepared, Render},
@@ -144,35 +139,6 @@ const NAVIGATION_LISTS: [&str; 6] = [
     native_slots::widgets::HISTORY_LIST_KEY,
 ];
 
-fn unique_agent_start<'a>(
-    targets: &BTreeMap<LocalControl, Effect>,
-    exposed: &'a BTreeSet<LocalControl>,
-    view: &agent_form::View,
-) -> Option<&'a LocalControl> {
-    let mut starts =
-        exposed
-            .iter()
-            .filter(|control| match targets.get(*control) {
-                Some(Effect::AgentForm(binding)) => {
-                    matches!(binding.action, agent_form::Action::Start {})
-                        && view.admits(binding)
-                }
-                Some(Effect::Dispatch(value)) => {
-                    value.get("kind").and_then(serde_json::Value::as_str)
-                        == Some("agent_form")
-                        && value
-                            .get("action")
-                            .and_then(|a| a.get("kind"))
-                            .and_then(serde_json::Value::as_str)
-                            == Some("start")
-                        && view.bind(agent_form::Action::Start {}).is_some()
-                }
-                _ => false,
-            });
-    let start = starts.next()?;
-    starts.next().is_none().then_some(start)
-}
-
 fn phone_layout(state: &RuneShellState) -> bool {
     state.phone_preview
         || crate::ShellLayout::from_width(state.window_size.0).is_phone()
@@ -206,8 +172,6 @@ fn handle_slash_key_preview(
     if !matches!(event.key, Key::Escape | Key::Down | Key::Up | Key::Enter)
         || state.composer.is_composing()
         || state.overlay != crate::ShellOverlay::None
-        || state.secret_entry_active()
-        || state.effect_confirmations.is_active()
     {
         return false;
     }
@@ -540,7 +504,6 @@ impl NativeMounts {
 #[derive(PartialEq)]
 struct Input {
     navigation: NavigationSnapshot,
-    issues_graph: Option<Page>,
     run_header: Option<heiko_ui_client::common::RunHeaderRead>,
     // 11 unmigrated B8b slices:
     plugin_details_settings:
@@ -551,8 +514,6 @@ struct Input {
     mcp_summary: Option<heiko_ui_client::mcp_summary::View>,
     search: Option<search::Snapshot>,
     project_picker: heiko_ui_client::project_picker::View,
-    agent_form: Option<heiko_ui_client::agent_form::View>,
-    secret_entry: Option<heiko_ui_client::secret_entry::Offer>,
     native_diff: Option<native_diff::Projection>,
     // Native Rune slot backing state (NOT emitted as window.<slice> props):
     selected_run_id: Option<heiko_agent::tool::RunId>,
@@ -574,7 +535,6 @@ struct Input {
         Option<native_slots::transcript_tools::TranscriptTools>,
     client_surfaces: client_surfaces::CapturedClientSurfaces,
     viewport: (f32, f32),
-    fields: Option<Context>,
     ui_state: heiko_ui_client::bridge::UiStateSnapshot,
 }
 
@@ -664,10 +624,6 @@ macro_rules! impl_typed_window_props {
                         },
                     )?;
                 }
-                if let Some(fields) = &self.input.fields {
-                    let names: Vec<_> = fields.names().collect();
-                    map.serialize_entry("text_fields", &names)?;
-                }
                 map.end()
             }
         }
@@ -702,12 +658,10 @@ struct TypedWindowProps<'a> {
 }
 
 impl_typed_window_props!(
-    issues_graph,
     run_header,
     workspace_repositories,
     workspace_terminal,
     mcp_summary,
-    agent_form,
 );
 
 const DEDICATED_STATE_KEYS: &[&str] = &[
@@ -776,7 +730,7 @@ impl Input {
         state: &RuneShellState,
         viewport: (f32, f32),
         mounting: Option<(&heiko_ui_client::ClientContribution, u64)>,
-        selected: &PackageId,
+        _selected: &PackageId,
         ctx: Option<CaptureContext<'_>>,
     ) -> Self {
         let ctx = ctx.unwrap_or(CaptureContext {
@@ -796,14 +750,12 @@ impl Input {
         let (
             navigation,
             route,
-            issues_graph,
             run_header,
             selected_run_id,
             workspace_repositories,
             workspace_terminal,
             mcp_summary,
             native_diff,
-            fields,
         ) = state.with_workspace(|workspace| {
             let navigation = workspace
                 .client_navigation(
@@ -811,29 +763,6 @@ impl Input {
                     None,
                 )
                 .expect("initial navigation snapshot");
-            let graph = workspace.route().issues_graph().map(|address| {
-                workspace.client_graph_page(
-                    address.project,
-                    address.epic.as_ref(),
-                    state.remote_connection(),
-                )
-            });
-            let fields = mounting.and_then(|(identity, installation)| {
-                let owner = client_fields::owner(
-                    identity,
-                    installation,
-                    navigation.project.clone(),
-                );
-                state
-                    .client_editors
-                    .context
-                    .as_ref()
-                    .filter(|context| {
-                        context.applicable(workspace.route(), &owner)
-                            && context.accepts_peer(state)
-                    })
-                    .cloned()
-            });
             let selected_run = workspace.selected_client_run();
             let run_header = client_run_header(
                 workspace,
@@ -846,7 +775,6 @@ impl Input {
             (
                 navigation,
                 workspace.route().clone(),
-                graph,
                 run_header,
                 selected_run_id,
                 crate::workspace_view::client_repository_filter(
@@ -864,7 +792,6 @@ impl Input {
                     .flatten(),
                 super::mcp_summary::capture(state, workspace),
                 native_diff,
-                fields,
             )
         });
         let project = navigation.project.as_deref();
@@ -920,17 +847,10 @@ impl Input {
         let project_picker = state.project_picker_view(
             mounting.map_or(0, |(_, installation)| installation),
         );
-        let agent_form = state.agent_form_view(selected);
         ui_state.project_picker = Some(project_picker.clone());
         ui_state.search = search.as_ref().map(|s| s.view.clone());
         ui_state.mcp_summary = mcp_summary.clone();
-        ui_state.agent_form = agent_form.clone();
-        ui_state.issues_graph = issues_graph
-            .as_ref()
-            .and_then(|g| serde_json::to_value(g).ok());
         let dedicated_plugin_route = mcp_summary.is_some()
-            || agent_form.is_some()
-            || issues_graph.is_some()
             || client_surfaces.has_dedicated_plugin_route()
             || DEDICATED_STATE_KEYS
                 .iter()
@@ -956,7 +876,6 @@ impl Input {
             );
         Self {
             navigation,
-            issues_graph,
             run_header,
             plugin_details_settings,
             workspace_repositories,
@@ -964,11 +883,6 @@ impl Input {
             mcp_summary,
             search,
             project_picker,
-            agent_form,
-            secret_entry: mounting.and_then(|(id, installation)| {
-                matches!(&state.window_root, ActiveRoot::Installed { id: active, installation: current, .. } if active == id && *current == installation)
-                    .then(|| state.secret_entry_offer().cloned()).flatten()
-            }),
             native_diff,
             selected_run_id,
             settings_slot,
@@ -987,7 +901,6 @@ impl Input {
             transcript_tools_slot,
             client_surfaces,
             viewport,
-            fields,
             ui_state,
         }
     }
@@ -1122,7 +1035,6 @@ pub(crate) struct Live {
     failure: Option<String>,
     registry: Registry<Target>,
     dispatcher: Dispatcher,
-    fields: Mounted,
     shortcut_specs: Result<Vec<Specification>, String>,
     overlays: overlays::Stack,
     overlay_changed: bool,
@@ -1149,10 +1061,6 @@ struct Rendered {
 }
 
 impl Live {
-    pub(super) fn agent_form_root(&self) -> Root {
-        self.root.clone()
-    }
-
     fn new(root: Root, installation: u64) -> Self {
         let shortcut_specs = Specification::parse(root.shortcuts());
         Self {
@@ -1176,7 +1084,6 @@ impl Live {
             failure: None,
             registry: Registry::default(),
             dispatcher: Dispatcher::default(),
-            fields: Mounted::default(),
             shortcut_specs,
             overlays: overlays::Stack::default(),
             overlay_changed: false,
@@ -1303,14 +1210,6 @@ impl Live {
         }
         if self.input.as_ref().is_some_and(|previous| {
             previous.navigation.project != input.navigation.project
-                || previous.fields != input.fields
-                || previous.issues_graph.as_ref().is_some_and(|old| {
-                    old.projection.is_some()
-                        && input.issues_graph.as_ref().is_none_or(|graph| {
-                            graph.projection.is_none()
-                                || !old.same_authority(graph)
-                        })
-                })
         }) {
             self.expire_frame();
         }
@@ -1351,7 +1250,6 @@ impl Live {
         if let Some(current) = self.rendered.take() {
             self.registry.unmount(current.mount);
         }
-        self.fields.clear();
     }
 
     fn has_native_slot(&self, slot: &'static str) -> bool {
@@ -1497,12 +1395,7 @@ impl Live {
         let mounts = input.mounts(self.native_diff.as_ref(), &mut self.mounts);
         let frame = self
             .root
-            .render_window(
-                &props,
-                &mounts,
-                &self.viewports,
-                input.secret_entry.as_ref(),
-            )
+            .render_window(&props, &mounts, &self.viewports)
             .map_err(|error| error.safe_summary())?;
         if let Some(native) = &self.native_diff
             && let Some(current) = &self.rendered
@@ -1559,21 +1452,16 @@ impl Live {
             let current = self.rendered.take().expect("previous root");
             self.registry.unmount(current.mount);
         }
-        let owner = client_fields::owner(
-            self.root.identity(),
-            self.installation,
-            project.clone(),
-        );
+        let id = self.root.identity();
+        let owner = Owner {
+            window: self.installation,
+            surface: "window".to_owned(),
+            package: id.package.clone(),
+            contribution: id.contribution.clone(),
+            project: project.clone(),
+        };
         self.overlays.reconcile(&frame);
         let visible = self.overlays.visible(&frame);
-        self.fields
-            .paint(
-                input.fields.clone(),
-                std::iter::once(frame.plan.root()).chain(
-                    visible.clone().map(|(_, overlay, _)| overlay.plan.root()),
-                ),
-            )
-            .map_err(|_| self.root.validation_summary())?;
         let mount = match &self.rendered {
             Some(current)
                 if current.overlays == self.overlays
@@ -1980,7 +1868,6 @@ impl Live {
         let modals = RefCell::new(Vec::new());
         let collect_modal = |modal| modals.borrow_mut().push(modal);
         let child_frame = frame.with_modal_mount(&collect_modal);
-        let editing = state.client_editors.has_focused_editor();
         let remember_sidebar_scroll =
             |key: &NodeKey, list: &VirtualList, view: El| {
                 self.wrap_virtual_scroll(key, list, view)
@@ -2037,29 +1924,20 @@ impl Live {
                     true
                 },
             )),
-            preserve_focus: Some(&|handle| {
-                editing
-                    && matches!(
-                        self.registry.resolve(&current.owner, handle),
-                        Some(Target::Direct(Effect::OpenOverlay(_)))
-                    )
-            }),
+            preserve_focus: None,
             on_press: Rc::new(move |state: &mut RuneShellState, handle, tx| {
                 if let Some(live) = live.upgrade() {
-                    {
-                        let mut live = live.lock().expect("client root");
-                        if state.overlay.is_search() {
-                            live.activate_search(
-                                state,
-                                handle,
-                                Source::Pointer,
-                                tx,
-                            );
-                        } else {
-                            live.press_with_tx(state, handle, tx);
-                        }
+                    let mut live = live.lock().expect("client root");
+                    if state.overlay.is_search() {
+                        live.activate_search(
+                            state,
+                            handle,
+                            Source::Pointer,
+                            tx,
+                        );
+                    } else {
+                        live.press_with_tx(state, handle, tx);
                     }
-                    state.sync_agent_form();
                 }
             }),
             child: &|token| {
@@ -2100,18 +1978,7 @@ impl Live {
             compact: frame.layout.is_phone(),
             width: frame.viewport.0,
         };
-        let agent_form =
-            state.agent_form_view(&current.owner.package).is_some();
-        let input = |key: &NodeKey, label: &str| {
-            let field = self.fields.control(key)?.clone();
-            Some(draw_text_field(
-                state,
-                &controller,
-                field,
-                label,
-                agent_form,
-            ))
-        };
+        let input = |_key: &NodeKey, _label: &str| None;
         let hint = |handle| self.shortcut_for(handle);
         let drawn = (|| {
             let base =
@@ -2174,9 +2041,6 @@ impl Live {
                     || input.ui_state.contains_key("pair_flow")
             }) {
                 view = view.pt(frame.titlebar_inset).px(sp(4.)).pb(sp(4.));
-            }
-            if agent_form {
-                view = view.px(sp(4.)).py(sp(3.)).scroll(Default::default());
             }
             let search = current
                 .frame
@@ -2419,7 +2283,6 @@ impl Live {
     fn search_live(&self, state: &RuneShellState, mount: MountId) -> bool {
         self.activation_context(state)
             && state.overlay.is_search()
-            && !state.effect_confirmations.is_active()
             && self.rendered.as_ref().is_some_and(|current| {
                 current.mount == mount && current.frame.search.is_some()
             })
@@ -2607,20 +2470,6 @@ impl Live {
         });
     }
 
-    fn submit_agent_editor(&mut self, state: &mut RuneShellState) {
-        if let Some(current) = &self.rendered
-            && let Some(view) = state.agent_form_view(&current.owner.package)
-            && let Some(control) = unique_agent_start(
-                &current.frame.targets,
-                current.overlays.exposed(&current.frame),
-                &view,
-            )
-            && let Some(handle) = self.registry.handle(current.mount, control)
-        {
-            self.activate(state, handle, Source::Keyboard);
-        }
-    }
-
     fn submit_setup_task(
         &mut self,
         state: &mut RuneShellState,
@@ -2708,21 +2557,7 @@ impl Live {
                 }
                 return;
             }
-            Effect::AgentForm(binding) => {
-                let valid = state
-                    .agent_form_view(&owner.package)
-                    .is_some_and(|view| view.admits(binding));
-                if valid && self.activate_direct(&owner, &event, &effect) {
-                    state.apply_agent_form(binding.clone());
-                }
-                return;
-            }
-            Effect::SecretEntry(binding) => {
-                if state.allows_secret_entry(*binding)
-                    && self.activate_direct(&owner, &event, &effect)
-                {
-                    state.apply_secret_entry(*binding);
-                }
+            Effect::AgentForm(_) => {
                 return;
             }
             Effect::OpenOverlay(id) => {
@@ -2748,19 +2583,13 @@ impl Live {
                     if id.0 == project_picker::OVERLAY {
                         state.begin_project_picker(self.installation);
                     }
-                    let restore_field = state.client_editors.suspend_preedit();
                     let overlay = &self
                         .rendered
                         .as_ref()
                         .expect("rendered frame")
                         .frame
                         .overlays[id];
-                    self.overlays.open(
-                        id.clone(),
-                        overlay,
-                        anchor,
-                        restore_field,
-                    );
+                    self.overlays.open(id.clone(), overlay, anchor);
                     self.overlay_changed = true;
                 }
                 return;
@@ -2807,21 +2636,6 @@ impl Live {
                                     self.installation,
                                     &binding,
                                 );
-                            }
-                            return;
-                        }
-                        "agent_form" => {
-                            if let Ok(
-                                heiko_ui_client::bridge::ShellCommand::AgentForm {
-                                    action,
-                                },
-                            ) = serde_json::from_value(value.clone())
-                                && let Some(binding) = state
-                                    .agent_form_view(&owner.package)
-                                    .and_then(|view| view.bind(action))
-                                && self.activate_direct(&owner, &event, &effect)
-                            {
-                                state.apply_agent_form(binding);
                             }
                             return;
                         }
@@ -2905,7 +2719,6 @@ impl Live {
                 .window_root
                 .release_owner()
                 .is_none_or(|owner| owner.peer == state.client_scope)
-            && !state.secret_entry_active()
             && self.input.as_ref().is_some_and(|input| {
                 state.with_workspace(|workspace| {
                     heiko_ui_client::route::Route::from(workspace.route())
@@ -2957,123 +2770,9 @@ impl Live {
         {
             state.close_project_picker();
         }
-        if let Some(field) = self.overlays.pop() {
-            state.client_editors.focus_suspended_editor(field);
-        }
+        self.overlays.pop();
         self.overlay_changed = true;
     }
-}
-
-fn draw_text_field(
-    state: &RuneShellState,
-    live: &Arc<Mutex<Live>>,
-    field: Control,
-    label: &str,
-    agent_form: bool,
-) -> El {
-    use heiko_ui_kit_rune::theme::{Theme, Type, radius, size, sp, text_style};
-
-    let theme = Theme::heiko();
-    let edit = state.client_editors.view(&field);
-    let key = field.key();
-    let edit_control = field.clone();
-    let resumed = field.clone();
-    let edit_live = Arc::downgrade(live);
-    let change_live = edit_live.clone();
-    let restore_live = edit_live.clone();
-    let mut input = text_input(&edit, text_style(Type::BODY))
-        .key(key)
-        .label(label)
-        .color(theme.text)
-        .w_full()
-        .min_w(0.)
-        .min_h(sp(8.))
-        .on_edit(edit_access(move |state: &mut RuneShellState| {
-            edit_field(state, &edit_live, &edit_control)
-        }))
-        .on_focus_change(move |state: &mut RuneShellState, focused, _| {
-            if focused
-                && authorized_field(&restore_live, state, &resumed).is_some()
-            {
-                state.client_editors.restore_preedit(&resumed);
-            }
-        })
-        .on_input_change({
-            let field = field.clone();
-            move |state: &mut RuneShellState, _| {
-                commit_field(state, &change_live, &field);
-            }
-        });
-    if field.multiline {
-        input = input.return_inserts_newline(true);
-    } else {
-        input = input.single_line();
-    }
-    if agent_form {
-        let submit_live = Arc::downgrade(live);
-        input = input
-            .px(sp(3.))
-            .py(sp(2.))
-            .radius(radius::CONTROL)
-            .fill(theme.card)
-            .border(
-                size::LINE,
-                if edit.focused {
-                    theme.text_soft
-                } else {
-                    theme.border
-                },
-            )
-            .on_submit(move |state: &mut RuneShellState, tx| {
-                if !tx.key_repeat()
-                    && authorized_field(&submit_live, state, &field).is_some()
-                    && let Some(live) = submit_live.upgrade()
-                {
-                    live.lock()
-                        .expect("client root")
-                        .submit_agent_editor(state);
-                }
-            });
-    }
-    input
-}
-
-fn edit_field<'a>(
-    state: &'a mut RuneShellState,
-    live: &std::sync::Weak<Mutex<Live>>,
-    field: &Control,
-) -> &'a mut rune::TextEdit {
-    if authorized_field(live, state, field).is_some() {
-        state.client_editors.edit(field)
-    } else {
-        state.client_editors.ignore()
-    }
-}
-
-fn commit_field(
-    state: &mut RuneShellState,
-    live: &std::sync::Weak<Mutex<Live>>,
-    field: &Control,
-) {
-    if let Some(context) = authorized_field(live, state, field)
-        && let Some(change) = state.client_editors.commit(field)
-    {
-        context.publish(state, field, change);
-    }
-}
-
-fn authorized_field(
-    live: &std::sync::Weak<Mutex<Live>>,
-    state: &RuneShellState,
-    field: &Control,
-) -> Option<Context> {
-    let context = state.active_client_text_fields()?;
-    live.upgrade()?
-        .lock()
-        .expect("client text field")
-        .fields
-        .authorized(field, Some(context))
-        .then(|| context.clone())
 }
 
 #[cfg(test)]
@@ -3102,90 +2801,6 @@ mod tests {
         ShellAction,
         shell::root::{Catalog as Roots, Choice, Error},
     };
-
-    #[test]
-    fn client_agent_form_enter_requires_one_exposed_current_start() {
-        let view = agent_form::View {
-            instance: "current-form".into(),
-            revision: "2".into(),
-            phase: agent_form::Phase::Editing,
-            connected: true,
-            name: "release-check".into(),
-            purpose: "Check the release".into(),
-            candidate_name: "release-check".into(),
-            name_taken: false,
-            models: vec!["model".into()],
-            model: "model".into(),
-            model_unavailable: false,
-            servers: Vec::new(),
-            selected_servers: BTreeSet::new(),
-            daily_cap: "1000000".into(),
-            window_secs: "30".into(),
-        };
-        let active = view.bind(agent_form::Action::Start {}).unwrap();
-        let cancel = view.bind(agent_form::Action::Cancel {}).unwrap();
-        let stale = agent_form::Binding {
-            revision: "1".into(),
-            ..active.clone()
-        };
-        let detached = agent_form::Binding {
-            instance: "previous-form".into(),
-            ..active.clone()
-        };
-        let key = |name: &str| LocalControl {
-            entity: None,
-            key: NodeKey(name.into()),
-        };
-
-        for (first, second) in [
-            ("aaa-primary", "zzz-primary"),
-            ("zzz-primary", "aaa-primary"),
-        ] {
-            let candidates = [key(first), key(second)];
-            for count in 0..=2 {
-                for show_cancel in [false, true] {
-                    let mut targets = BTreeMap::from([
-                        (
-                            key("new-agent-start"),
-                            Effect::AgentForm(cancel.clone()),
-                        ),
-                        (
-                            key("stale-revision"),
-                            Effect::AgentForm(stale.clone()),
-                        ),
-                        (
-                            key("detached-form"),
-                            Effect::AgentForm(detached.clone()),
-                        ),
-                        (
-                            key("covered-by-overlay"),
-                            Effect::AgentForm(active.clone()),
-                        ),
-                    ]);
-                    let mut exposed = BTreeSet::from([
-                        key("stale-revision"),
-                        key("detached-form"),
-                        key("unbound"),
-                    ]);
-                    if show_cancel {
-                        exposed.insert(key("new-agent-start"));
-                    }
-                    for control in &candidates[..count] {
-                        targets.insert(
-                            control.clone(),
-                            Effect::AgentForm(active.clone()),
-                        );
-                        exposed.insert(control.clone());
-                    }
-                    let expected = (count == 1).then_some(&candidates[0]);
-                    assert_eq!(
-                        unique_agent_start(&targets, &exposed, &view),
-                        expected
-                    );
-                }
-            }
-        }
-    }
 
     fn choice(package: &str) -> Choice {
         Choice::Installed(identity(package))
@@ -3959,253 +3574,6 @@ end }
         assert_eq!(route(runner.state()), Route::Run(RunId("run-a".into())));
     }
 
-    fn editor_runner() -> (RuneScreenRunner, Arc<Mutex<Live>>) {
-        let id = identity("native-field");
-        let program = heiko_ui_client_luau::Program::v1(
-            id.package.clone(),
-            [(
-                "client".to_owned(),
-                r#"
-local ui = require("heiko").ui
-return ui.root {id = "window", render = function(window)
-    if not window.text_fields or window.viewport.width < 450 then
-        return ui.text("No editing form")
-    end
-    assert(#window.text_fields == 1 and window.text_fields[1] == "title")
-    local input = ui.input("title-editor", "Issue title", "title")
-    local marker = ui.text("Place indicator")
-    if window.viewport.width >= 1000 then
-        return ui.stack({marker, input})
-    end
-    return ui.row({input, marker})
-end}
-"#
-                .to_owned(),
-            )]
-            .into(),
-        );
-        let root = Root::load(program, "client".to_owned()).unwrap();
-        let live = Arc::new(Mutex::new(Live::new(root, 9190)));
-        let mut state = workspace(1440.);
-        state.window_root = ActiveRoot::Installed {
-            id,
-            digest: None,
-            release: None,
-            render: Live::renderer(Arc::clone(&live)),
-            client: None,
-            installation: 9190,
-        };
-        (RuneScreenRunner::new(state, (1440., 900.)), live)
-    }
-
-    type FieldChanges = Arc<Mutex<Vec<crate::ClientTextFieldChange>>>;
-
-    fn grant_editor(
-        runner: &mut RuneScreenRunner,
-        entity: &str,
-        revision: u64,
-        initial: &str,
-        changes: &FieldChanges,
-    ) {
-        use heiko_ui_state::client_fields::{Grant, Placement, Scope};
-
-        let state = runner.state_mut();
-        let owner = state.client_text_field_owner().unwrap();
-        let grant = Grant::new(
-            owner,
-            Scope {
-                host: "desktop".to_owned(),
-                workflow: "issues/edit".to_owned(),
-                project: "work".to_owned(),
-                entity: heiko_ui_client::RecordId::new(entity),
-                schema: "issue/v1".to_owned(),
-                edit_session: None,
-            },
-            std::num::NonZeroU64::new(revision).unwrap(),
-            [("title".to_owned(), Placement::Window)].into(),
-        )
-        .unwrap();
-        let changes = Arc::clone(changes);
-        state
-            .bind_client_text_fields(
-                grant,
-                [("title".to_owned(), initial.to_owned())].into(),
-                move |change| {
-                    changes.lock().unwrap().push(change);
-                },
-            )
-            .unwrap();
-        runner.invalidate();
-        runner.settle();
-    }
-
-    fn field(live: &Mutex<Live>) -> Control {
-        live.lock()
-            .unwrap()
-            .fields
-            .control(&heiko_ui_client::plan::NodeKey("title-editor".to_owned()))
-            .unwrap()
-            .clone()
-    }
-
-    fn textbox(runner: &RuneScreenRunner, field: &Control) -> ElementInfo {
-        runner
-            .elements()
-            .into_iter()
-            .find(|el| !el.exiting && el.key.as_deref() == Some(&field.key()))
-            .expect("the native textbox is mounted")
-    }
-
-    #[test]
-    fn client_native_field_retains_ime_selection_and_focus_across_luau_layouts()
-    {
-        use rune::accesskit::{Action, ActionData};
-
-        let (mut runner, live) = editor_runner();
-        let changes = FieldChanges::default();
-        grant_editor(&mut runner, "issue-a", 1, "abcDEF", &changes);
-        let control = field(&live);
-        let element = textbox(&runner, &control);
-        assert_eq!(element.role, "textbox");
-        assert_eq!(element.label.as_deref(), Some("Issue title"));
-        assert!(element.rect[2] > 0. && element.rect[3] > 0.);
-        runner.send_key(KeyEvent {
-            key: Key::Tab,
-            mods: Mods::default(),
-        });
-        assert!(textbox(&runner, &control).focused, "keyboard entry");
-        runner.send_key(KeyEvent {
-            key: Key::End,
-            mods: Mods::default(),
-        });
-        for _ in 0..3 {
-            runner.send_key(KeyEvent {
-                key: Key::Left,
-                mods: Mods {
-                    shift: true,
-                    ..Default::default()
-                },
-            });
-        }
-        let selection = runner.state().client_editors.native(&control).unwrap();
-        assert_eq!((selection.anchor, selection.focus), (6, 3));
-        runner.ime(Ime::Preedit("にほ".into(), Some((6, 6)), Vec::new()));
-        for width in [840., 500., 1440., 840.] {
-            runner.resize(width, 900.);
-            let current = field(&live);
-            assert_eq!(current.handle, control.handle);
-            let visible = textbox(&runner, &control);
-            assert!(visible.focused, "focus lost at width {width}");
-            assert!(
-                visible
-                    .text
-                    .as_deref()
-                    .is_some_and(|text| text.contains("にほ")),
-                "the composing text was not drawn at width {width}: {:?}",
-                visible.text,
-            );
-            let edit = runner.state().client_editors.native(&current).unwrap();
-            assert_eq!(edit.text, "abcDEF");
-            assert_eq!((edit.anchor, edit.focus), (6, 3));
-            assert_eq!(edit.preedit(), Some(("にほ", Some((6, 6)))));
-            assert!(
-                changes.lock().unwrap().is_empty(),
-                "preedit escaped native state"
-            );
-        }
-        runner.ime(Ime::Commit("日本".into()));
-        let committed = runner.state().client_editors.native(&control).unwrap();
-        assert_eq!(committed.text, "abc日本");
-        assert_eq!((committed.anchor, committed.focus), (9, 9));
-        assert_eq!(committed.preedit(), None);
-        assert_eq!(
-            changes
-                .lock()
-                .unwrap()
-                .iter()
-                .map(|change| change.text.as_str())
-                .collect::<Vec<_>>(),
-            ["abc日本"]
-        );
-        runner.paste_content(rune::ClipboardContent::new("🧪é"));
-        assert!(runner.accessibility_action(
-            &control.key(),
-            Action::SetValue,
-            Some(ActionData::Value("Accessibility β".into()))
-        ));
-        assert_eq!(
-            changes
-                .lock()
-                .unwrap()
-                .iter()
-                .map(|change| change.text.as_str())
-                .collect::<Vec<_>>(),
-            ["abc日本", "abc日本🧪é", "Accessibility β"]
-        );
-        assert!(runner.state_mut().take_workspace_events().is_empty());
-    }
-
-    #[test]
-    fn client_native_field_expires_stale_callbacks_on_replacement_and_unmount()
-    {
-        let (mut runner, live) = editor_runner();
-        let changes = FieldChanges::default();
-        grant_editor(&mut runner, "issue-a", 1, "First", &changes);
-        let old = field(&live);
-        let weak = Arc::downgrade(&live);
-        runner.click(&old.key()).unwrap();
-        runner.ime(Ime::Preedit("編集中".into(), Some((9, 9)), Vec::new()));
-        assert!(
-            runner
-                .state()
-                .client_editors
-                .native(&old)
-                .unwrap()
-                .is_composing()
-        );
-
-        grant_editor(&mut runner, "issue-b", 2, "Second", &changes);
-        let replacement = field(&live);
-        assert_ne!(old.handle, replacement.handle);
-        assert!(!textbox(&runner, &replacement).focused);
-        runner.ime(Ime::Commit("期限切れ".into()));
-        edit_field(runner.state_mut(), &weak, &old)
-            .replace_text("Old callback");
-        commit_field(runner.state_mut(), &weak, &old);
-        assert_eq!(
-            runner.state().client_editors.view(&replacement).text,
-            "Second"
-        );
-        assert!(changes.lock().unwrap().is_empty());
-
-        runner.click(&replacement.key()).unwrap();
-        runner.ime(Ime::Preedit("別".into(), Some((3, 3)), Vec::new()));
-        assert!(
-            runner
-                .state()
-                .client_editors
-                .native(&replacement)
-                .unwrap()
-                .is_composing()
-        );
-        runner.resize(430., 900.);
-        assert!(
-            authorized_field(&weak, runner.state(), &replacement).is_none()
-        );
-        runner.resize(800., 900.);
-        let remounted = field(&live);
-        assert_ne!(replacement.handle, remounted.handle);
-        assert!(!textbox(&runner, &remounted).focused);
-        edit_field(runner.state_mut(), &weak, &replacement)
-            .replace_text("Unmounted callback");
-        commit_field(runner.state_mut(), &weak, &replacement);
-        let fresh = runner.state().client_editors.view(&remounted);
-        assert_eq!(fresh.text, "Second");
-        assert!(fresh.preedit().is_none());
-        assert!(changes.lock().unwrap().is_empty());
-        assert!(runner.state_mut().take_workspace_events().is_empty());
-    }
-
     mod direct_bridge;
     mod harness;
     mod management_ownership;
@@ -4216,7 +3584,6 @@ end}
     mod project_picker;
     mod run_ownership;
     mod setup_ownership;
-    mod shared_fields;
     mod theme_tokens;
     mod virtual_rows;
     mod workspace_repositories;
