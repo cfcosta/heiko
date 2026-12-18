@@ -29,6 +29,7 @@ use serde_json::{Value, json};
 
 use crate::common::{
     active_plugin as active,
+    any_object,
     blocks_text as text,
     error_count,
     last_state,
@@ -98,9 +99,7 @@ impl AgentTool for ExecCommand {
     }
 
     fn parameters(&self) -> &Value {
-        static SCHEMA: std::sync::LazyLock<Value> =
-            std::sync::LazyLock::new(|| json!({ "type": "object" }));
-        &SCHEMA
+        any_object()
     }
 
     async fn call(
@@ -389,9 +388,7 @@ impl AgentTool for Swap {
     }
 
     fn parameters(&self) -> &Value {
-        static SCHEMA: std::sync::LazyLock<Value> =
-            std::sync::LazyLock::new(|| json!({ "type": "object" }));
-        &SCHEMA
+        any_object()
     }
 
     async fn call(
@@ -418,9 +415,7 @@ impl AgentTool for Relay {
     }
 
     fn parameters(&self) -> &Value {
-        static SCHEMA: std::sync::LazyLock<Value> =
-            std::sync::LazyLock::new(|| json!({ "type": "object" }));
-        &SCHEMA
+        any_object()
     }
 
     async fn call(
@@ -655,9 +650,7 @@ impl AgentTool for Click {
     }
 
     fn parameters(&self) -> &Value {
-        static SCHEMA: std::sync::LazyLock<Value> =
-            std::sync::LazyLock::new(|| json!({ "type": "object" }));
-        &SCHEMA
+        any_object()
     }
 
     async fn call(
@@ -2593,9 +2586,7 @@ impl AgentTool for Mystery {
     }
 
     fn parameters(&self) -> &Value {
-        static SCHEMA: std::sync::LazyLock<Value> =
-            std::sync::LazyLock::new(|| json!({ "type": "object" }));
-        &SCHEMA
+        any_object()
     }
 
     async fn call(

@@ -23,13 +23,10 @@ use heiko_ai::{
     event::{AssistantEvent, DoneReason},
     llm::{EventStream, Llm, LlmError, LlmSession},
     message::{
-        InputBlock,
         Message,
         TextContent,
         Timestamp,
         ToolResultMessage,
-        Usage,
-        UsageCost,
         UserContent,
     },
     responses::request::{ReasoningEffort, Settings},
@@ -55,60 +52,23 @@ use heiko_codemode_host::{
         PositiveFiniteUsd,
     },
 };
-use heiko_store::{Entry, Store};
 use heiko_testing::{block_on_io as block_on, scripted::ScriptedModel};
 use serde_json::{Value, json};
 use tokio::sync::Barrier;
 
-async fn results(store: &Store, run: &str) -> Vec<ToolResultMessage> {
-    store
-        .transcript(run)
-        .await
-        .unwrap()
-        .into_iter()
-        .filter_map(|entry| match entry {
-            Entry::Message { body, .. } => {
-                match serde_json::from_str::<Message>(&body).unwrap() {
-                    Message::ToolResult(result) => Some(result),
-                    _ => None,
-                }
-            }
-            _ => None,
-        })
-        .collect()
+use crate::common::{outer_call, result_text, results, usage};
+
+/// Runs `agent` on `go` in a store of its own: the run's stored tool
+/// results.
+async fn go(agent: &Agent) -> Vec<ToolResultMessage> {
+    let store = heiko_store_sqlite::memory().await.unwrap();
+    let outcome = agent.run("go", &store).await.unwrap();
+    results(&store, &outcome.run.0).await
 }
 
-fn result_text(result: &ToolResultMessage) -> String {
-    result
-        .content
-        .iter()
-        .skip(1)
-        .find_map(|block| match block {
-            InputBlock::Text(text) => Some(text.text.clone()),
-            InputBlock::Image(_) => None,
-        })
-        .expect("script text")
-}
-
-fn outer_call(
-    script: &str,
-) -> impl FnOnce(
-    heiko_testing::scripted::TurnBuilder,
-) -> heiko_testing::scripted::TurnBuilder
-+ '_ {
-    move |turn| turn.tool_call("codemode", json!({"code": script}))
-}
-
-fn usage(tokens: u64, cost: f64) -> Usage {
-    Usage {
-        input: tokens,
-        total_tokens: tokens,
-        cost: UsageCost {
-            total: cost,
-            ..UsageCost::default()
-        },
-        ..Usage::default()
-    }
+/// What the script of `result` returned, read as JSON.
+fn body(result: &ToolResultMessage) -> Value {
+    serde_json::from_str(&result_text(result)).unwrap()
 }
 
 /// Custom LLM that routes outer agent turns to a `ScriptedModel` and handles
@@ -321,14 +281,12 @@ return {
             peak_in_flight: Arc::new(AtomicUsize::new(0)),
             seen_models: Arc::new(Mutex::new(Vec::new())),
         };
-        let store = heiko_store_sqlite::memory().await.unwrap();
         let agent = Agent::new(llm.clone())
             .model("host-deep")
             .plugin(Codemode::new(None).with_fast_model("fast-luna"));
-        let outcome = agent.run("go", &store).await.unwrap();
-        let res = results(&store, &outcome.run.0).await;
+        let res = go(&agent).await;
         assert!(!res[0].is_error, "result={:?}", res[0]);
-        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        let body = body(&res[0]);
         assert_eq!(body["ok"], true);
         assert_eq!(body["values"], json!(["item-0", "item-1", "item-2"]));
         assert_eq!(body["tokens"], 30);
@@ -373,17 +331,15 @@ return {
             peak_in_flight: Arc::new(AtomicUsize::new(0)),
             seen_models: Arc::new(Mutex::new(Vec::new())),
         };
-        let store = heiko_store_sqlite::memory().await.unwrap();
         let agent = Agent::new(llm.clone())
             .model("host-deep")
             .plugin(Codemode::new(None));
-        let outcome = agent.run("go", &store).await.unwrap();
-        let res = results(&store, &outcome.run.0).await;
+        let res = go(&agent).await;
         assert!(
             !res[0].is_error,
             "script should read structured batch failure"
         );
-        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        let body = body(&res[0]);
         assert_eq!(body["ok"], false);
         assert_eq!(body["r1"], json!([true, "item-0"]));
         assert_eq!(body["r2"], json!([false, true]));
@@ -411,14 +367,12 @@ return { a.value, b.value }
             .turn(|turn| turn.text("fast-ans"))
             .turn(|turn| turn.text("explicit-ans"))
             .turn(|turn| turn.text("done"));
-        let store = heiko_store_sqlite::memory().await.unwrap();
         let agent = Agent::new(model.clone())
             .model("deep-host")
             .plugin(Codemode::new(None).with_fast_model("fast-luna"));
-        let outcome = agent.run("go", &store).await.unwrap();
-        let res = results(&store, &outcome.run.0).await;
+        let res = go(&agent).await;
         assert_eq!(
-            serde_json::from_str::<Value>(&result_text(&res[0])).unwrap(),
+            body(&res[0]),
             json!(["fast-ans", "explicit-ans"])
         );
         let reqs = model.requests();
@@ -484,7 +438,7 @@ return { tools_ok = tools_ok, leaf = leaf.value }
         let res = results(&store, &outcome.run.0).await;
         assert!(!res[0].is_error, "result={:?}", res[0]);
         assert_eq!(
-            serde_json::from_str::<Value>(&result_text(&res[0])).unwrap(),
+            body(&res[0]),
             json!({"ok": true, "value": "d2-got-d1-got-leaf-43"})
         );
 
@@ -583,16 +537,14 @@ return leaf.value
             // Depth-1 turn 2 would be call #3 -> rejected by max_calls = 2!
             .turn(|t| t.text("done"));
 
-        let store = heiko_store_sqlite::memory().await.unwrap();
         let agent = Agent::new(model.clone()).plugin(
             Codemode::new(None).with_inference_limits(Limits {
                 max_calls: 2,
                 ..Limits::default()
             }),
         );
-        let outcome = agent.run("go", &store).await.unwrap();
-        let res = results(&store, &outcome.run.0).await;
-        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        let res = go(&agent).await;
+        let body = body(&res[0]);
         assert_eq!(body["ok"], false);
         assert!(
             body["error"].as_str().unwrap().contains("call limit"),
@@ -721,11 +673,9 @@ return { w = w, batch_ok = b.ok, after_warn = after.warning ~= nil }
             .turn(|t| t.text("b2"))
             .turn(|t| t.text("after"))
             .turn(|t| t.text("done"));
-        let store = heiko_store_sqlite::memory().await.unwrap();
         let agent = Agent::new(model.clone()).plugin(Codemode::new(None));
-        let outcome = agent.run("go", &store).await.unwrap();
-        let res = results(&store, &outcome.run.0).await;
-        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        let res = go(&agent).await;
+        let body = body(&res[0]);
         assert_eq!(body["w"], json!([false, false, false, true]));
         assert_eq!(body["batch_ok"], true);
         assert_eq!(body["after_warn"], false);
@@ -756,11 +706,9 @@ return { len = #ctx }
             })
             .turn(|t| t.text("4500"))
             .turn(|t| t.text("done"));
-        let store = heiko_store_sqlite::memory().await.unwrap();
         let agent = Agent::new(model.clone()).plugin(Codemode::new(None));
-        let outcome = agent.run("go", &store).await.unwrap();
-        let res = results(&store, &outcome.run.0).await;
-        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        let res = go(&agent).await;
+        let body = body(&res[0]);
         assert_eq!(body["ok"], true);
         assert_eq!(body["value"], "4500");
 
@@ -819,12 +767,10 @@ return { read = slice.data }
             })
             .turn(|t| t.text("artifact_ready"))
             .turn(|t| t.text("done"));
-        let store = heiko_store_sqlite::memory().await.unwrap();
         let agent = Agent::new(model.clone())
             .plugin(Codemode::new(None).with_artifacts(bytes));
-        let outcome = agent.run("go", &store).await.unwrap();
-        let res = results(&store, &outcome.run.0).await;
-        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        let res = go(&agent).await;
+        let body = body(&res[0]);
         assert_eq!(body["ok"], true);
         assert_eq!(body["value"], "artifact_ready");
         // The caller reads the worker's artifact without the worker having
@@ -923,12 +869,10 @@ return { rev = listed.rev, files = listed.files, content = file.content }
             })
             .turn(|t| t.text("verified_tree"))
             .turn(|t| t.text("done"));
-        let store = heiko_store_sqlite::memory().await.unwrap();
         let agent = Agent::new(model.clone())
             .plugin(Codemode::new(None).with_repo_tree(Arc::new(StubTree)));
-        let outcome = agent.run("go", &store).await.unwrap();
-        let res = results(&store, &outcome.run.0).await;
-        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        let res = go(&agent).await;
+        let body = body(&res[0]);
         assert_eq!(body["ok"], true);
         assert_eq!(body["value"], "verified_tree");
 
@@ -1117,12 +1061,10 @@ return { seen = ctx.secret }
             })
             .turn(|t| t.text("done_answer"))
             .turn(|t| t.text("done"));
-        let store = heiko_store_sqlite::memory().await.unwrap();
         let agent = Agent::new(model.clone())
             .plugin(Codemode::new(None).with_workspace(ws.path()));
-        let outcome = agent.run("go", &store).await.unwrap();
-        let res = results(&store, &outcome.run.0).await;
-        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        let res = go(&agent).await;
+        let body = body(&res[0]);
         assert_eq!(body["ok"], true);
         assert_eq!(body["value"], "done_answer");
         let trace_id = body["trace_id"].as_str().unwrap();
@@ -1186,12 +1128,10 @@ return { found = string.find(slice.data, "deadlock_timeout", 1, true) ~= nil, li
             })
             .turn(|t| t.text("found_in_child"))
             .turn(|t| t.text("done"));
-        let store = heiko_store_sqlite::memory().await.unwrap();
         let agent = Agent::new(model.clone())
             .plugin(Codemode::new(None).with_artifacts(bytes));
-        let outcome = agent.run("go", &store).await.unwrap();
-        let res = results(&store, &outcome.run.0).await;
-        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        let res = go(&agent).await;
+        let body = body(&res[0]);
         assert_eq!(body["top_count"], 1);
         assert!(body["top_handle"].as_str().unwrap().starts_with("art:"));
         assert_eq!(body["top_start"], 41);
@@ -1246,12 +1186,10 @@ return { sum = sum, count = #ctx.values }
             })
             .turn(|t| t.text(r#"{"sum":60,"count":3,"label":"ok"}"#))
             .turn(|t| t.text("done"));
-        let store = heiko_store_sqlite::memory().await.unwrap();
         let agent = Agent::new(model.clone()).plugin(Codemode::new(None));
-        let outcome = agent.run("go", &store).await.unwrap();
-        let res = results(&store, &outcome.run.0).await;
+        let res = go(&agent).await;
         assert!(!res[0].is_error, "result={:?}", res[0]);
-        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        let body = body(&res[0]);
         assert_eq!(
             body,
             json!({
@@ -1319,12 +1257,10 @@ return {
                     .cost(0.012)
             })
             .turn(|t| t.text("done"));
-        let store = heiko_store_sqlite::memory().await.unwrap();
         let agent = Agent::new(model.clone()).plugin(Codemode::new(None));
-        let outcome = agent.run("go", &store).await.unwrap();
-        let res = results(&store, &outcome.run.0).await;
+        let res = go(&agent).await;
         assert!(!res[0].is_error, "result={:?}", res[0]);
-        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        let body = body(&res[0]);
         assert_eq!(
             body,
             json!({
@@ -1385,12 +1321,10 @@ return {
             // Retry 2/2: still invalid JSON (missing required field)
             .turn(|t| t.text(r#"{"wrong":2}"#))
             .turn(|t| t.text("done"));
-        let store = heiko_store_sqlite::memory().await.unwrap();
         let agent = Agent::new(model.clone()).plugin(Codemode::new(None));
-        let outcome = agent.run("go", &store).await.unwrap();
-        let res = results(&store, &outcome.run.0).await;
+        let res = go(&agent).await;
         assert!(!res[0].is_error, "result={:?}", res[0]);
-        let body: Value = serde_json::from_str(&result_text(&res[0])).unwrap();
+        let body = body(&res[0]);
         assert_eq!(body["ok"], false, "{body}");
         assert!(body["value"].is_null(), "{body}");
         assert_eq!(body["value_is_null"], true, "{body}");

@@ -10,15 +10,7 @@ use heiko_ai::message::{ImageContent, InputBlock, TextContent};
 use heiko_mcp::results::{TEXT_TOKENS, error_text, map_result};
 use serde_json::{Value, json};
 
-fn texts(blocks: &[InputBlock]) -> Vec<&str> {
-    blocks
-        .iter()
-        .filter_map(|block| match block {
-            InputBlock::Text(text) => Some(text.text.as_str()),
-            InputBlock::Image(_) => None,
-        })
-        .collect()
-}
+use crate::common::texts;
 
 fn spill() -> (tempfile::TempDir, Spill) {
     let dir = tempfile::tempdir().unwrap();

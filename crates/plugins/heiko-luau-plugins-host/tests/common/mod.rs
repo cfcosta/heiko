@@ -159,6 +159,13 @@ pub fn run_with_events(
     })
 }
 
+/// The schema of a tool that takes any object.
+pub fn any_object() -> &'static Value {
+    static SCHEMA: std::sync::LazyLock<Value> =
+        std::sync::LazyLock::new(|| json!({ "type": "object" }));
+    &SCHEMA
+}
+
 /// Concatenate all text blocks from an `InputBlock` slice.
 pub fn blocks_text(blocks: &[InputBlock]) -> String {
     blocks

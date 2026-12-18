@@ -13,14 +13,14 @@
 use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use common::{State as Fixture, plugin, plugin_builder, stream};
+use common::{State as Fixture, plugin, plugin_builder, stream, text};
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{
     agent::Agent,
     error::ToolError,
     tool::{AgentTool, ToolCtx, ToolOutput},
 };
-use heiko_ai::message::{InputBlock, Message, UserContent};
+use heiko_ai::message::{Message, UserContent};
 use heiko_mcp::{
     DESCRIPTION_LIMIT,
     McpPlugin,
@@ -35,16 +35,6 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::common;
-
-fn text(blocks: &[InputBlock]) -> String {
-    blocks
-        .iter()
-        .filter_map(|block| match block {
-            InputBlock::Text(text) => Some(text.text.as_str()),
-            InputBlock::Image(_) => None,
-        })
-        .collect()
-}
 
 /// The tools request `n` declared.
 fn declared(llm: &ScriptedModel, n: usize) -> Vec<String> {

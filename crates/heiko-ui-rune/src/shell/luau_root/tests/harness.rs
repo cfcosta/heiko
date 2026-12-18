@@ -232,13 +232,18 @@ pub(super) fn button_by_label(
     })
 }
 
+/// Sends `key` without modifiers.
+pub(super) fn keypress(runner: &mut RuneScreenRunner, key: Key) {
+    runner.send_key(KeyEvent {
+        key,
+        mods: Mods::default(),
+    });
+}
+
 /// Sends `text` as character `Key::Text` events without modifiers.
 pub(super) fn type_text(runner: &mut RuneScreenRunner, text: &str) {
     for ch in text.chars() {
-        runner.send_key(KeyEvent {
-            key: Key::Text(ch.to_string()),
-            mods: Mods::default(),
-        });
+        keypress(runner, Key::Text(ch.to_string()));
     }
 }
 

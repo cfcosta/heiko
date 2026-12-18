@@ -9,7 +9,7 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 
 use heiko_agent::launch::Launch;
 use heiko_direnv::{
@@ -18,21 +18,7 @@ use heiko_direnv::{
 };
 use heiko_ui_plugin::{RepoCtx, SavedSettings, Services, UnscopedHostCx};
 
-fn run(launch: &Launch, dir: &Path, script: &str) -> String {
-    let (program, args) = launch.argv("/bin/sh".as_ref(), ["-c", script]);
-    let out = std::process::Command::new(program)
-        .args(args)
-        .envs(launch.env.iter().map(|(k, v)| (k, v)))
-        .current_dir(dir)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
-}
+use crate::common::run;
 
 #[test]
 fn the_real_direnv_loads_through_heikos_whitelist() {

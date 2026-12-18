@@ -38,6 +38,7 @@ use std::{
     time::Duration,
 };
 
+use heiko_ai::message::InputBlock;
 use heiko_mcp::config::Dial;
 use rmcp::{
     Peer,
@@ -976,4 +977,20 @@ impl ServerHandler for Server {
         };
         Ok(CallToolResponse::Complete(result))
     }
+}
+
+/// The text blocks among `blocks`, in order.
+pub fn texts(blocks: &[InputBlock]) -> Vec<&str> {
+    blocks
+        .iter()
+        .filter_map(|block| match block {
+            InputBlock::Text(text) => Some(text.text.as_str()),
+            InputBlock::Image(_) => None,
+        })
+        .collect()
+}
+
+/// The text of `blocks`, joined with nothing between.
+pub fn text(blocks: &[InputBlock]) -> String {
+    texts(blocks).concat()
 }

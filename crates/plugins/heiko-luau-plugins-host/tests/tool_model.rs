@@ -33,6 +33,7 @@ use serde_json::{Value, json};
 
 use crate::common::{
     active_plugin as active,
+    any_object,
     last_state_of,
     memory_store,
     plugin_records,
@@ -163,9 +164,7 @@ impl AgentTool for Echo {
     }
 
     fn parameters(&self) -> &Value {
-        static SCHEMA: std::sync::LazyLock<Value> =
-            std::sync::LazyLock::new(|| json!({ "type": "object" }));
-        &SCHEMA
+        any_object()
     }
 
     async fn call(

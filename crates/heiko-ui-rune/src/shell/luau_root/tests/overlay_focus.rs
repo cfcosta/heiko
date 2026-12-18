@@ -1,4 +1,4 @@
-use super::*;
+use super::{harness::keypress, *};
 
 const ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -71,13 +71,6 @@ fn find(runner: &RuneScreenRunner, key: &str) -> Option<ElementInfo> {
         .find(|element| element.key.as_deref() == Some(key) && !element.exiting)
 }
 
-fn key(runner: &mut RuneScreenRunner, key: Key) {
-    runner.send_key(KeyEvent {
-        key,
-        mods: Mods::default(),
-    });
-}
-
 fn desktop_escape(runner: &mut RuneScreenRunner) {
     for pressed in [true, false] {
         runner.send_physical_key(
@@ -143,7 +136,7 @@ fn client_overlay_focus_tracks_its_anchor_and_dismisses_one_layer() {
         runner.resize(width, 780.);
         let moved = dialog(&runner, "options", "Options");
         assert!(moved[1] + 20. < original[1], "{original:?} -> {moved:?}");
-        key(&mut runner, Key::Tab);
+        keypress(&mut runner, Key::Tab);
         assert!(
             button(&runner, "Review draft").focused
                 || button(&runner, "Close options").focused
@@ -151,7 +144,7 @@ fn client_overlay_focus_tracks_its_anchor_and_dismisses_one_layer() {
         click(&mut runner, "Review draft");
         dialog(&runner, "review", "Review");
         for _ in 0..5 {
-            key(&mut runner, Key::Tab);
+            keypress(&mut runner, Key::Tab);
             assert!(
                 [
                     "Close review",
@@ -197,7 +190,7 @@ fn client_overlay_focus_tracks_its_anchor_and_dismisses_one_layer() {
         assert_eq!(route(runner.state()), Route::inbox());
 
         // Rune's Android host dispatches Back as an unmodified logical Escape.
-        key(&mut runner, Key::Escape);
+        keypress(&mut runner, Key::Escape);
         assert!(find(&runner, "client-overlay-options").is_none());
         assert!(button(&runner, "Open options").focused);
         assert!(changes.lock().unwrap().is_empty());
@@ -215,7 +208,7 @@ fn client_overlay_focus_expires_handles_on_opener_loss_and_native_permission() {
         runner.resize(width, 600.);
         assert!(find(&runner, "client-overlay-options").is_none());
         assert!(find(&runner, "client-overlay-review").is_none());
-        key(&mut runner, Key::Tab);
+        keypress(&mut runner, Key::Tab);
         assert!(
             button(&runner, "Underlying route").focused
                 || textbox(&runner, &field(&live)).focused
@@ -252,7 +245,7 @@ fn client_overlay_focus_preserves_native_preedit_without_publishing_it() {
         );
         assert!(changes.lock().unwrap().is_empty());
 
-        key(&mut runner, Key::Escape);
+        keypress(&mut runner, Key::Escape);
         dialog(&runner, "options", "Options");
         let outside = button(&runner, "Underlying route").rect;
         runner.click_xy(
@@ -461,7 +454,7 @@ fn client_effect_confirmation_keeps_native_choices_above_custom_overlays() {
     replay(&mut runner, &live, imitation);
     assert!(runner.state_mut().take_effect_decisions().is_empty());
     assert_eq!(route(runner.state()), Route::inbox());
-    key(&mut runner, Key::Tab);
+    keypress(&mut runner, Key::Tab);
     assert!(runner.elements().iter().any(|element| {
         element.focused
             && element
@@ -486,7 +479,7 @@ fn client_effect_confirmation_keeps_native_choices_above_custom_overlays() {
         Err(Refusal::Retired)
     ));
 
-    key(&mut runner, Key::Escape);
+    keypress(&mut runner, Key::Escape);
     let [EffectDecision::Cancel(canceled)] =
         runner.state_mut().take_effect_decisions()[..]
     else {

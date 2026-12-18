@@ -12,6 +12,13 @@ use std::{
 };
 
 use async_trait::async_trait;
+use heiko_ai::message::{
+    InputBlock,
+    Message,
+    ToolResultMessage,
+    Usage,
+    UsageCost,
+};
 use heiko_codemode::store::Snapshot;
 use heiko_codemode_host::{
     CancellationToken,
@@ -26,6 +33,8 @@ use heiko_codemode_host::{
     run,
 };
 use heiko_decide::Decider;
+use heiko_store::{Entry, Store};
+use heiko_testing::scripted::TurnBuilder;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
@@ -285,4 +294,57 @@ pub async fn beside<T: std::fmt::Debug>(
         early = &mut work => panic!("it ended before the test let it: {early:?}"),
     }
     work.await
+}
+
+/// The run's stored tool results.
+pub async fn results(store: &Store, run: &str) -> Vec<ToolResultMessage> {
+    store
+        .transcript(run)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter_map(|entry| match entry {
+            Entry::Message { body, .. } => {
+                match serde_json::from_str::<Message>(&body).unwrap() {
+                    Message::ToolResult(result) => Some(result),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The first text a script printed: the result's first text item after
+/// the header.
+pub fn result_text(result: &ToolResultMessage) -> String {
+    result
+        .content
+        .iter()
+        .skip(1)
+        .find_map(|block| match block {
+            InputBlock::Text(text) => Some(text.text.clone()),
+            InputBlock::Image(_) => None,
+        })
+        .expect("script text")
+}
+
+/// A scripted turn that calls `codemode` with `script`.
+pub fn outer_call(
+    script: &str,
+) -> impl FnOnce(TurnBuilder) -> TurnBuilder + '_ {
+    move |turn| turn.tool_call("codemode", json!({"code": script}))
+}
+
+/// Usage of `tokens` input tokens that cost `cost` in all.
+pub fn usage(tokens: u64, cost: f64) -> Usage {
+    Usage {
+        input: tokens,
+        total_tokens: tokens,
+        cost: UsageCost {
+            total: cost,
+            ..UsageCost::default()
+        },
+        ..Usage::default()
+    }
 }

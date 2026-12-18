@@ -26,7 +26,7 @@ use heiko_agent::{
 use heiko_ai::message::{InputBlock, Message, ToolResultMessage, UserContent};
 use heiko_codemode_host::{CancellationToken, Codemode, PLUGIN};
 use heiko_decide::fake::FakeDecider;
-use heiko_store::{Entry, Store};
+use heiko_store::Store;
 use heiko_testing::{block_on, scripted::ScriptedModel};
 use serde_json::{Value, json};
 use tokio::{
@@ -34,7 +34,7 @@ use tokio::{
     time::Instant,
 };
 
-use crate::common::beside;
+use crate::common::{beside, results};
 
 /// The id the scripted model gives the first tool call.
 const FIRST: &str = "call_0|fc_0";
@@ -175,25 +175,6 @@ fn model(scripts: &[&str]) -> ScriptedModel {
             .turn(|t| t.text("done"));
     }
     model
-}
-
-/// The run's stored tool results.
-async fn results(store: &Store, run: &str) -> Vec<ToolResultMessage> {
-    store
-        .transcript(run)
-        .await
-        .unwrap()
-        .into_iter()
-        .filter_map(|entry| match entry {
-            Entry::Message { body, .. } => {
-                match serde_json::from_str(&body).unwrap() {
-                    Message::ToolResult(result) => Some(result),
-                    _ => None,
-                }
-            }
-            _ => None,
-        })
-        .collect()
 }
 
 /// A result's text items after the header.

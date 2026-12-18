@@ -33,6 +33,8 @@ use heiko_ui_plugin::{
 };
 use serde_json::json;
 
+use crate::common::run;
+
 const FAKE: &str = include_str!("fixtures/fake-direnv.sh");
 
 /// A repository with workspaces, a fake direnv and a host over them.
@@ -129,23 +131,6 @@ impl Fixture {
     fn launch(&self, launcher: &Arc<dyn Launcher>, dir: &Path) -> Launch {
         self.runtime.block_on(launcher.launch(dir))
     }
-}
-
-/// What `script` prints, run in `dir` the way `launch` says.
-fn run(launch: &Launch, dir: &Path, script: &str) -> String {
-    let (program, args) = launch.argv("/bin/sh".as_ref(), ["-c", script]);
-    let out = std::process::Command::new(program)
-        .args(args)
-        .envs(launch.env.iter().map(|(k, v)| (k, v)))
-        .current_dir(dir)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
 }
 
 const PROBE: &str = "export HEIKO_PROBE=1\n";

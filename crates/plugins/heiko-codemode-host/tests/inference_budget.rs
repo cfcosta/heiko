@@ -17,7 +17,6 @@
 use std::time::Duration;
 
 use hegel::{TestCase, generators as gs};
-use heiko_ai::message::{Usage, UsageCost};
 use heiko_codemode_host::{
     CancellationToken,
     inference_budget::{
@@ -30,20 +29,10 @@ use heiko_codemode_host::{
     },
 };
 
+use crate::common::usage;
+
 fn limits() -> Limits {
     Limits::default()
-}
-
-fn usage(tokens: u64, cost: f64) -> Usage {
-    Usage {
-        input: tokens,
-        total_tokens: tokens,
-        cost: UsageCost {
-            total: cost,
-            ..UsageCost::default()
-        },
-        ..Usage::default()
-    }
 }
 
 #[tokio::test(start_paused = true)]

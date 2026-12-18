@@ -8,7 +8,7 @@ use heiko_ui_state::{
     },
 };
 
-use super::*;
+use super::{harness::keypress, *};
 
 const ROOT: &str = r#"
 local ui = require("heiko").ui
@@ -148,13 +148,6 @@ fn shown(runner: &RuneScreenRunner, value: &str) -> bool {
 fn repaint(runner: &mut RuneScreenRunner) {
     runner.invalidate();
     runner.settle();
-}
-
-fn keypress(runner: &mut RuneScreenRunner, key: Key) {
-    runner.send_key(KeyEvent {
-        key,
-        mods: Mods::default(),
-    });
 }
 
 #[test]

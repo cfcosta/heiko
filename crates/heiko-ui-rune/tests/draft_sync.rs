@@ -28,6 +28,43 @@ use crate::common::{
     type_str,
 };
 
+/// Whether `event` is a causal write to `key` of `plugin`'s interface
+/// state: of the text `value`, or a clear when there is none.
+fn is_causal_write(
+    event: &WorkspaceEvent,
+    plugin: &str,
+    key: &str,
+    value: Option<&str>,
+) -> bool {
+    matches!(
+        event,
+        WorkspaceEvent::Ui {
+            event,
+            class_a: Some(_),
+        } if event.plugin == plugin
+            && event.key == key
+            && match value {
+                Some(text) => {
+                    event.value.as_ref().and_then(|v| v.as_str())
+                        == Some(text)
+                }
+                None => event.value.is_none(),
+            }
+    )
+}
+
+/// Whether one of `events` is that write ([`is_causal_write`]).
+fn has_causal_write(
+    events: &[WorkspaceEvent],
+    plugin: &str,
+    key: &str,
+    value: Option<&str>,
+) -> bool {
+    events
+        .iter()
+        .any(|event| is_causal_write(event, plugin, key, value))
+}
+
 fn extract_class_a_deltas(events: &[WorkspaceEvent]) -> Vec<ClassAState> {
     events
         .iter()
@@ -55,15 +92,12 @@ fn issue_54_live_composer_typing_delete_paste_and_unrelated_host_update() {
     type_str(&mut runner, "Draft beforeX");
     let type_events = runner.state_mut().take_workspace_events();
     assert!(
-        type_events.iter().any(|ev| matches!(
-            ev,
-            WorkspaceEvent::Ui {
-                event,
-                class_a: Some(_),
-            } if event.plugin == COMPOSER_DRAFT_PLUGIN
-                && event.key == "draft.new.alpha"
-                && event.value.as_ref().and_then(|v| v.as_str()) == Some("Draft beforeX")
-        )),
+        has_causal_write(
+            &type_events,
+            COMPOSER_DRAFT_PLUGIN,
+            "draft.new.alpha",
+            Some("Draft beforeX"),
+        ),
         "typing in Rune composer must emit causal heiko-composer draft edit, got {type_events:?}"
     );
 
@@ -71,15 +105,12 @@ fn issue_54_live_composer_typing_delete_paste_and_unrelated_host_update() {
     runner.send_key(key_backspace());
     let del_events = runner.state_mut().take_workspace_events();
     assert!(
-        del_events.iter().any(|ev| matches!(
-            ev,
-            WorkspaceEvent::Ui {
-                event,
-                class_a: Some(_),
-            } if event.plugin == COMPOSER_DRAFT_PLUGIN
-                && event.key == "draft.new.alpha"
-                && event.value.as_ref().and_then(|v| v.as_str()) == Some("Draft before")
-        )),
+        has_causal_write(
+            &del_events,
+            COMPOSER_DRAFT_PLUGIN,
+            "draft.new.alpha",
+            Some("Draft before"),
+        ),
         "deleting in Rune composer must emit causal draft edit, got {del_events:?}"
     );
 
@@ -88,16 +119,12 @@ fn issue_54_live_composer_typing_delete_paste_and_unrelated_host_update() {
     let paste_events = runner.state_mut().take_workspace_events();
     assert_eq!(runner.state().composer_text(), "Draft before a host update");
     assert!(
-        paste_events.iter().any(|ev| matches!(
-            ev,
-            WorkspaceEvent::Ui {
-                event,
-                class_a: Some(_),
-            } if event.plugin == COMPOSER_DRAFT_PLUGIN
-                && event.key == "draft.new.alpha"
-                && event.value.as_ref().and_then(|v| v.as_str())
-                    == Some("Draft before a host update")
-        )),
+        has_causal_write(
+            &paste_events,
+            COMPOSER_DRAFT_PLUGIN,
+            "draft.new.alpha",
+            Some("Draft before a host update"),
+        ),
         "pasting in Rune composer must emit causal draft edit, got {paste_events:?}"
     );
 
@@ -226,15 +253,12 @@ fn issue_55_submit_fork_and_slash_clear_shared_draft_across_peers() {
     desktop.click("composer-submit").expect("click submit");
     let submit_events = desktop.state_mut().take_workspace_events();
     assert!(
-        submit_events.iter().any(|ev| matches!(
-            ev,
-            WorkspaceEvent::Ui {
-                event,
-                class_a: Some(_),
-            } if event.plugin == COMPOSER_DRAFT_PLUGIN
-                && event.key == "draft.new.alpha"
-                && event.value.is_none()
-        )),
+        has_causal_write(
+            &submit_events,
+            COMPOSER_DRAFT_PLUGIN,
+            "draft.new.alpha",
+            None,
+        ),
         "submit must emit causal clear for draft.new.alpha, got {submit_events:?}"
     );
     assert!(
@@ -299,15 +323,12 @@ fn issue_55_submit_fork_and_slash_clear_shared_draft_across_peers() {
     desktop.click("composer-submit").expect("submit /clear");
     let clear_events = desktop.state_mut().take_workspace_events();
     assert!(
-        clear_events.iter().any(|ev| matches!(
-            ev,
-            WorkspaceEvent::Ui {
-                event,
-                class_a: Some(_),
-            } if event.plugin == COMPOSER_DRAFT_PLUGIN
-                && event.key == "draft.new.alpha"
-                && event.value.is_none()
-        )),
+        has_causal_write(
+            &clear_events,
+            COMPOSER_DRAFT_PLUGIN,
+            "draft.new.alpha",
+            None,
+        ),
         "/clear must emit causal clear, got {clear_events:?}"
     );
     for delta in extract_class_a_deltas(&clear_events) {
@@ -352,15 +373,12 @@ fn issue_55_submit_fork_and_slash_clear_shared_draft_across_peers() {
     desktop.state_mut().apply(ShellAction::ForkActiveRun);
     let fork_events = desktop.state_mut().take_workspace_events();
     assert!(
-        fork_events.iter().any(|ev| matches!(
-            ev,
-            WorkspaceEvent::Ui {
-                event,
-                class_a: Some(_),
-            } if event.plugin == COMPOSER_DRAFT_PLUGIN
-                && event.key == "draft.run.r-fork"
-                && event.value.is_none()
-        )),
+        has_causal_write(
+            &fork_events,
+            COMPOSER_DRAFT_PLUGIN,
+            "draft.run.r-fork",
+            None,
+        ),
         "ForkActiveRun must emit causal clear for draft.run.r-fork, got {fork_events:?}"
     );
     assert!(
@@ -429,15 +447,12 @@ fn issue_56_inbox_preview_replies_and_draft_keys_use_previewed_run() {
     type_str(&mut runner, "Reply to first");
     let draft_events = runner.state_mut().take_workspace_events();
     assert!(
-        draft_events.iter().any(|ev| matches!(
-            ev,
-            WorkspaceEvent::Ui {
-                event,
-                class_a: Some(_),
-            } if event.plugin == COMPOSER_DRAFT_PLUGIN
-                && event.key == "draft.run.r-ask-1"
-                && event.value.as_ref().and_then(|v| v.as_str()) == Some("Reply to first")
-        )),
+        has_causal_write(
+            &draft_events,
+            COMPOSER_DRAFT_PLUGIN,
+            "draft.run.r-ask-1",
+            Some("Reply to first"),
+        ),
         "typing in Inbox preview must write draft.run.r-ask-1, got {draft_events:?}"
     );
 
@@ -490,15 +505,12 @@ fn issue_56_inbox_preview_replies_and_draft_keys_use_previewed_run() {
         "Inbox preview Send must never emit NewRun, got {send_events:?}"
     );
     assert!(
-        send_events.iter().any(|ev| matches!(
-            ev,
-            WorkspaceEvent::Ui {
-                event,
-                class_a: Some(_),
-            } if event.plugin == COMPOSER_DRAFT_PLUGIN
-                && event.key == "draft.run.r-ask-2"
-                && event.value.is_none()
-        )),
+        has_causal_write(
+            &send_events,
+            COMPOSER_DRAFT_PLUGIN,
+            "draft.run.r-ask-2",
+            None,
+        ),
         "Inbox preview Send must clear draft.run.r-ask-2"
     );
 }
@@ -781,12 +793,12 @@ fn live_native_field_scopes_focus_edits_and_ime_across_resize_and_remount(
                     && element.rect[0] + element.rect[2] <= width
             );
             let events = rt.state.take_workspace_events();
-            assert!(events.iter().any(|event| matches!(
-                event,
-                WorkspaceEvent::Ui { event, class_a: Some(_) } if event.plugin == EDITOR_OWNER
-                    && event.key == EDITOR_DRAFT
-                    && event.value.as_ref().and_then(serde_json::Value::as_str) == Some(suffix)
-            )));
+            assert!(has_causal_write(
+                &events,
+                EDITOR_OWNER,
+                EDITOR_DRAFT,
+                Some(suffix)),
+            );
             let phone_events: Vec<PhoneEvent> = events
                 .into_iter()
                 .map(|event| {
@@ -850,11 +862,7 @@ fn live_native_field_scopes_focus_edits_and_ime_across_resize_and_remount(
     }
     settle_rt(&mut rt);
     let events = rt.state.take_workspace_events();
-    assert!(events.iter().any(|event| matches!(
-        event,
-        WorkspaceEvent::Ui { event, class_a: Some(_) }
-            if event.plugin == EDITOR_OWNER && event.key == EDITOR_DRAFT && event.value.is_none()
-    )));
+    assert!(has_causal_write(&events, EDITOR_OWNER, EDITOR_DRAFT, None));
     let phone_events: Vec<PhoneEvent> = events
         .into_iter()
         .map(|event| {
@@ -953,15 +961,12 @@ fn issue_58_non_secret_plugin_input_syncs_and_secret_stays_local() {
     }
     let a_events = rt_a.state.take_workspace_events();
     assert!(
-        a_events.iter().any(|ev| matches!(
-            ev,
-            WorkspaceEvent::Ui {
-                event,
-                class_a: Some(_),
-            } if event.plugin == "heiko-constitution"
-                && event.key == "rule.draft"
-                && event.value.as_ref().and_then(|v| v.as_str()) == Some("Keep diffs flat")
-        )),
+        has_causal_write(
+            &a_events,
+            "heiko-constitution",
+            "rule.draft",
+            Some("Keep diffs flat"),
+        ),
         "typing in non-secret plugin input must emit causal draft delta, got {a_events:?}"
     );
 
@@ -1688,10 +1693,12 @@ fn slash_suggestions_clear_only_the_source_draft_on_both_replicas() {
         let events = desktop.state_mut().take_workspace_events();
         assert_eq!(events.len(), 1, "one causal clear, got {events:?}");
         assert!(
-            matches!(&events[0], WorkspaceEvent::Ui { event, class_a: Some(_) }
-            if event.plugin == COMPOSER_DRAFT_PLUGIN
-                && event.key == "draft.new.alpha"
-                && event.value.is_none())
+            is_causal_write(
+                &events[0],
+                COMPOSER_DRAFT_PLUGIN,
+                "draft.new.alpha",
+                None,
+            )
         );
         for delta in extract_class_a_deltas(&events).into_iter().chain(seed) {
             phone.state_mut().apply_host_update(

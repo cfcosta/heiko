@@ -23,10 +23,8 @@ use heiko_agent::{
 use heiko_ai::{
     llm::{Llm, LlmError, LlmSession},
     message::{
-        InputBlock,
         Message,
         StopReason,
-        ToolResultMessage,
         UserContent,
     },
     responses::request::{ReasoningEffort, Settings},
@@ -36,9 +34,11 @@ use heiko_codemode_host::{
     PLUGIN,
     inference_budget::{BoundedConcurrency, BoundedTimeout, Limits},
 };
-use heiko_store::{Entry, Store};
+use heiko_store::Store;
 use heiko_testing::{block_on_io as block_on, scripted::ScriptedModel};
 use serde_json::{Value, json};
+
+use crate::common::{outer_call, result_text, results};
 
 #[derive(Default, Clone)]
 struct Events {
@@ -100,24 +100,6 @@ fn nested(events: &Events) -> Vec<(Value, bool, Value)> {
         .collect()
 }
 
-async fn results(store: &Store, run: &str) -> Vec<ToolResultMessage> {
-    store
-        .transcript(run)
-        .await
-        .unwrap()
-        .into_iter()
-        .filter_map(|entry| match entry {
-            Entry::Message { body, .. } => {
-                match serde_json::from_str::<Message>(&body).unwrap() {
-                    Message::ToolResult(result) => Some(result),
-                    _ => None,
-                }
-            }
-            _ => None,
-        })
-        .collect()
-}
-
 async fn trace_records(store: &Store, run: &str) -> Vec<Value> {
     store
         .records(run, PLUGIN)
@@ -127,27 +109,6 @@ async fn trace_records(store: &Store, run: &str) -> Vec<Value> {
         .map(|body| serde_json::from_str(&body).unwrap())
         .filter(|body: &Value| body["kind"] == "inference")
         .collect()
-}
-
-fn result_text(result: &ToolResultMessage) -> String {
-    result
-        .content
-        .iter()
-        .skip(1)
-        .find_map(|block| match block {
-            InputBlock::Text(text) => Some(text.text.clone()),
-            InputBlock::Image(_) => None,
-        })
-        .expect("script text")
-}
-
-fn outer_call(
-    script: &str,
-) -> impl FnOnce(
-    heiko_testing::scripted::TurnBuilder,
-) -> heiko_testing::scripted::TurnBuilder
-+ '_ {
-    move |turn| turn.tool_call("codemode", json!({"code": script}))
 }
 
 fn infer_requests(

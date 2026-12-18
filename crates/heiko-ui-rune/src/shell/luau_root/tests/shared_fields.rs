@@ -1,4 +1,4 @@
-use super::*;
+use super::{harness::keypress, *};
 
 fn shared_scope() -> heiko_ui_state::client_fields::Scope {
     use heiko_crdt::dot::ReplicaId;
@@ -112,13 +112,6 @@ fn receive_edit(
     );
 }
 
-fn key(runner: &mut RuneScreenRunner, key: Key) {
-    runner.send_key(KeyEvent {
-        key,
-        mods: Mods::default(),
-    });
-}
-
 fn durable_text(
     runner: &RuneScreenRunner,
     session: &heiko_ui_state::client_edit_sessions::Session,
@@ -155,19 +148,19 @@ fn client_shared_field_merges_actual_rune_edits_without_echo_and_keeps_local_ime
     let right = field(&phone_live);
 
     desktop.click(&left.key()).unwrap();
-    key(&mut desktop, Key::Home);
-    key(&mut desktop, Key::Text("前".into()));
+    keypress(&mut desktop, Key::Home);
+    keypress(&mut desktop, Key::Text("前".into()));
     let insertion = edit_delta(&mut desktop, Some(&field_key));
     desktop.paste_content(rune::ClipboardContent::new("α"));
     let paste = edit_delta(&mut desktop, Some(&field_key));
     assert_eq!(durable_text(&desktop, &session).as_deref(), Some("前αbase"));
-    key(&mut desktop, Key::Backspace);
+    keypress(&mut desktop, Key::Backspace);
     let deletion = edit_delta(&mut desktop, Some(&field_key));
     assert_eq!(durable_text(&desktop, &session).as_deref(), Some("前base"));
 
     phone.click(&right.key()).unwrap();
-    key(&mut phone, Key::End);
-    key(&mut phone, Key::Text("後".into()));
+    keypress(&mut phone, Key::End);
+    keypress(&mut phone, Key::Text("後".into()));
     let phone_text = edit_delta(&mut phone, Some(&field_key));
     phone.ime(Ime::Preedit("にほ".into(), Some((6, 6)), Vec::new()));
     assert!(phone.state_mut().take_workspace_events().is_empty());
@@ -301,8 +294,8 @@ fn client_shared_field_switch_rejects_stale_ime_and_keeps_both_session_values()
     );
 
     first.click(&current.key()).unwrap();
-    key(&mut first, Key::End);
-    key(&mut first, Key::Text("✓".into()));
+    keypress(&mut first, Key::End);
+    keypress(&mut first, Key::Text("✓".into()));
     let delta =
         edit_delta(&mut first, replacement.field_key("title").as_deref());
     receive_edit(&mut other, delta);
