@@ -462,6 +462,36 @@ fn capture_plugin_details(state: &RuneShellState) -> Option<Value> {
                 pending_settings = Some(sp);
             }
 
+            let uses_infer = decl
+                .and_then(|d| d.get("uses"))
+                .and_then(|u| u.get("infer"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                || ws
+                    .synced
+                    .catalog
+                    .models
+                    .infer_plugins
+                    .iter()
+                    .any(|p| p.id == summary_name);
+            let model_selector = uses_infer.then(|| {
+                let title = ws
+                    .synced
+                    .catalog
+                    .models
+                    .infer_plugins
+                    .iter()
+                    .find(|p| p.id == summary_name)
+                    .map(|p| p.title.as_str())
+                    .unwrap_or(summary_name.as_str());
+                super::models::models_page::capture_plugin_model(
+                    &ws.synced.catalog.models,
+                    &summary_name,
+                    title,
+                    state.open_model_selector.as_deref(),
+                )
+            });
+
             json!({
                 "package": summary,
                 "broken_error": broken_error,
@@ -469,6 +499,7 @@ fn capture_plugin_details(state: &RuneShellState) -> Option<Value> {
                 "reaches": decl.map(|d| reaches_from_json(d, &summary_name)).unwrap_or_default(),
                 "tests": tests,
                 "has_settings_slot": false,
+                "model_selector": model_selector,
                 "missing_entry": Value::Null,
             })
         });

@@ -55,6 +55,20 @@ enum ModelsDispatchEvent {
         row: String,
     },
     ModelsRefresh,
+    ModelsToggleSelector {
+        target: String,
+    },
+    ModelsSetAppModel {
+        choice: String,
+        #[serde(default)]
+        model: Option<String>,
+    },
+    ModelsSetPluginModel {
+        plugin: String,
+        choice: String,
+        #[serde(default)]
+        model: Option<String>,
+    },
     OpenrouterSignIn,
     OpenrouterCancel {
         attempt: u64,
@@ -232,9 +246,9 @@ pub(super) fn try_apply(
     }
     match event {
         ModelsDispatchEvent::ModelsSelect { row } => {
-            if let Some(index) = state
-                .with_workspace(|ws| models_page::Index::capture(ws, false))
-            {
+            if let Some(index) = state.with_workspace(|ws| {
+                models_page::Index::capture(ws, false, None)
+            }) {
                 index.select_row(state, &row);
             }
         }
@@ -243,6 +257,43 @@ pub(super) fn try_apply(
                 state
                     .pending_workspace_events
                     .push(WorkspaceEvent::RefreshModels);
+            }
+        }
+        ModelsDispatchEvent::ModelsToggleSelector { target } => {
+            state.toggle_model_selector(&target);
+        }
+        ModelsDispatchEvent::ModelsSetAppModel { choice, model } => {
+            let parsed = match choice.as_str() {
+                "auto" => Some(heiko_ui_state::models::AppModel::Auto),
+                "off" => Some(heiko_ui_state::models::AppModel::Off),
+                "model" => model
+                    .filter(|id| !id.trim().is_empty())
+                    .map(heiko_ui_state::models::AppModel::Model),
+                _ => None,
+            };
+            if let Some(app_model) = parsed {
+                state.request_app_model(app_model);
+            }
+        }
+        ModelsDispatchEvent::ModelsSetPluginModel {
+            plugin,
+            choice,
+            model,
+        } => {
+            let parsed = match choice.as_str() {
+                "app_default" => {
+                    Some(heiko_ui_state::models::PluginModelChoice::AppDefault)
+                }
+                "off" => Some(heiko_ui_state::models::PluginModelChoice::Off),
+                "model" => model
+                    .filter(|id| !id.trim().is_empty())
+                    .map(heiko_ui_state::models::PluginModelChoice::Model),
+                _ => None,
+            };
+            if !plugin.trim().is_empty()
+                && let Some(plugin_model) = parsed
+            {
+                state.request_plugin_model(&plugin, plugin_model);
             }
         }
         ModelsDispatchEvent::OpenrouterSignIn => {

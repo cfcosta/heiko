@@ -26,16 +26,136 @@ local function model_row(model: heiko.ModelsPageRow): heiko.Piece
 	return kit.stack({ choose, kit.caption(detail) }, "none")
 end
 
+local function render_picker_options(
+	options: { any },
+	key_prefix: string,
+	make_action: (option: any) -> heiko.Action
+): heiko.Piece
+	local items: { heiko.Piece } = {}
+	for index, option in ipairs(options) do
+		local label = option.label
+		if type(option.detail) == "string" and #option.detail > 0 then
+			label ..= " · " .. option.detail
+		end
+		local key = key_prefix .. "-" .. tostring(index) .. "-" .. tostring(option.kind)
+		if type(option.model) == "string" then
+			key ..= "-" .. option.model
+		end
+		table.insert(
+			items,
+			ui.style(
+				ui.button(label, make_action(option), key),
+				{
+					variant = "ghost",
+					selected = option.selected == true,
+					accessible_name = option.label,
+				}
+			)
+		)
+	end
+	return ui.style(ui.stack(items), { surface = "inset", spacing = "none" })
+end
+
+local function render_selector_row(
+	title: string,
+	subtitle: string?,
+	target: string,
+	selector: any,
+	compact: boolean,
+	make_action: (option: any) -> heiko.Action
+): heiko.Piece
+	local trigger_label = if selector.open then selector.current_label .. " ▴" else selector.current_label .. " ▾"
+	local trigger = ui.style(
+		ui.button(trigger_label, dispatch({ kind = "models_toggle_selector", target = target }), "toggle-" .. target),
+		{
+			variant = "secondary",
+			selected = selector.open == true,
+			accessible_name = title .. ": " .. selector.current_label,
+		}
+	)
+	local label_col: heiko.Piece = if type(subtitle) == "string" and #subtitle > 0
+		then ui.style(
+			ui.stack({
+				ui.style(ui.text(title), { text = "body" }),
+				ui.style(ui.text(subtitle), { text = "caption" }),
+			}),
+			{ spacing = "none", grow = true }
+		)
+		else ui.style(ui.text(title), { text = "body", grow = true })
+	local header = if compact
+		then ui.style(ui.stack({ label_col, trigger }), { spacing = "small" })
+		else ui.style(ui.row({ label_col, trigger }), { justify = "between", align = "center", spacing = "normal" })
+	if selector.open and type(selector.options) == "table" and #selector.options > 0 then
+		return ui.style(
+			ui.stack({
+				header,
+				render_picker_options(selector.options, target, make_action),
+			}),
+			{ spacing = "small" }
+		)
+	end
+	return header
+end
+
+local function render_app_and_plugin_models(models: any, compact: boolean): heiko.Piece?
+	local app_model = models.app_model
+	if type(app_model) ~= "table" then
+		return nil
+	end
+	local items: { heiko.Piece } = {
+		ui.style(ui.text("App & plugin models"), { text = "heading" }),
+		render_selector_row(
+			"App / background model",
+			"Used by background jobs and plugins unless overridden",
+			"app",
+			app_model,
+			compact,
+			function(option: any)
+				return dispatch({
+					kind = "models_set_app_model",
+					choice = option.kind,
+					model = option.model,
+				})
+			end
+		),
+	}
+	local plugins = models.plugin_models
+	if type(plugins) == "table" and #plugins > 0 then
+		for _, plugin_sel in ipairs(plugins) do
+			table.insert(
+				items,
+				render_selector_row(
+					plugin_sel.title,
+					plugin_sel.plugin,
+					"plugin:" .. plugin_sel.plugin,
+					plugin_sel,
+					compact,
+					function(option: any)
+						return dispatch({
+							kind = "models_set_plugin_model",
+							plugin = plugin_sel.plugin,
+							choice = option.kind,
+							model = option.model,
+						})
+					end
+				)
+			)
+		end
+	end
+	return kit.card({ ui.style(ui.stack(items), { spacing = "small" }) })
+end
+
 local function render(models_arg: heiko.ModelsPage, window: heiko.Window, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local state: any = (window :: any).state
 	local models: heiko.ModelsPage = if state and state.models_page then state.models_page else models_arg
+	local compact = window.viewport.width < 520
 	local heading = kit.page_header({
 		title = "Models and accounts",
 		actions = {
 			kit.button("Refresh models", kit.dispatch({ kind = "models_refresh" }), "refresh", "secondary"),
 		},
 		error = if type(models.error) == "string" and #models.error > 0 then models.error else nil,
-		compact = window.viewport.width < 520,
+		compact = compact,
 	})
 	local body = kit.virtual_list({
 		key = KEY,
@@ -72,6 +192,10 @@ local function render(models_arg: heiko.ModelsPage, window: heiko.Window, nav: h
 		if native_accounts then
 			table.insert(account_pieces, kit.card({ native_accounts }))
 		end
+	end
+	local app_and_plugins = render_app_and_plugin_models(models, compact)
+	if app_and_plugins then
+		table.insert(account_pieces, app_and_plugins)
 	end
 	local accounts: heiko.Piece? = nil
 	if #account_pieces == 1 then

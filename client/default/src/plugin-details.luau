@@ -284,6 +284,65 @@ local function render_section(title: string, items: { string }): heiko.Piece
 	return ui.style(ui.stack(lines), { surface = "card", spacing = "none" })
 end
 
+local function render_plugin_model_selector(selector: any, compact: boolean): heiko.Piece
+	local target = "plugin:" .. selector.plugin
+	local trigger_label = if selector.open then selector.current_label .. " ▴" else selector.current_label .. " ▾"
+	local trigger = ui.style(
+		ui.button(trigger_label, ({ kind = "models_toggle_selector", target = target } :: any), "toggle-" .. target),
+		{
+			variant = "secondary",
+			selected = selector.open == true,
+			accessible_name = "Model: " .. selector.current_label,
+		}
+	)
+	local label_col = ui.style(
+		ui.stack({
+			ui.style(ui.text("Model"), { text = "heading" }),
+			ui.style(ui.text("Defaults to the app / background model"), { text = "caption" }),
+		}),
+		{ spacing = "none", grow = true }
+	)
+	local header = if compact
+		then ui.style(ui.stack({ label_col, trigger }), { spacing = "small" })
+		else ui.style(ui.row({ label_col, trigger }), { justify = "between", align = "center", spacing = "normal" })
+	local items: { heiko.Piece } = { header }
+	if selector.open and type(selector.options) == "table" and #selector.options > 0 then
+		local opt_items: { heiko.Piece } = {}
+		for index, option in ipairs(selector.options) do
+			local label = option.label
+			if type(option.detail) == "string" and #option.detail > 0 then
+				label ..= " · " .. option.detail
+			end
+			local key = target .. "-" .. tostring(index) .. "-" .. tostring(option.kind)
+			if type(option.model) == "string" then
+				key ..= "-" .. option.model
+			end
+			table.insert(
+				opt_items,
+				ui.style(
+					ui.button(
+						label,
+						({
+							kind = "models_set_plugin_model",
+							plugin = selector.plugin,
+							choice = option.kind,
+							model = option.model,
+						} :: any),
+						key
+					),
+					{
+						variant = "ghost",
+						selected = option.selected == true,
+						accessible_name = option.label,
+					}
+				)
+			)
+		end
+		table.insert(items, ui.style(ui.stack(opt_items), { surface = "inset", spacing = "none" }))
+	end
+	return ui.style(ui.stack(items), { surface = "card", spacing = "small" })
+end
+
 local function render_detail(
 	detail: heiko.PluginDetailView,
 	window: heiko.Window,
@@ -363,7 +422,9 @@ local function render_detail(
 	local summary_tone: "neutral" | "good" | "warn" | "bad" | "info" = if pkg.description ~= "" then "neutral" else standing_tone(pkg.standing)
 
 	local settings_slot = children[SETTINGS_SLOT]
-	local has_settings = detail.has_settings_slot and settings_slot ~= nil
+	local model_selector = (detail :: any).model_selector
+	local has_settings_slot = detail.has_settings_slot and settings_slot ~= nil
+	local has_settings = has_settings_slot or model_selector ~= nil
 	local active_tab = detail_tab(window, has_settings)
 
 	local header_lines: { heiko.Piece } = {
@@ -412,11 +473,16 @@ local function render_detail(
 		end
 	end
 
-	if active_tab == "settings" and has_settings and settings_slot ~= nil then
-		table.insert(
-			body_items,
-			ui.style(ui.stack({ settings_slot }), { surface = "card", spacing = "none" })
-		)
+	if active_tab == "settings" and has_settings then
+		if model_selector ~= nil then
+			table.insert(body_items, render_plugin_model_selector(model_selector, compact))
+		end
+		if has_settings_slot and settings_slot ~= nil then
+			table.insert(
+				body_items,
+				ui.style(ui.stack({ settings_slot }), { surface = "card", spacing = "none" })
+			)
+		end
 	else
 		local tests_text, tests_tone = test_summary(pkg)
 		table.insert(body_items, ui.style(ui.text(tests_text), { text = "caption", tone = tests_tone }))

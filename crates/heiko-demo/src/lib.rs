@@ -1112,7 +1112,12 @@ pub fn branch_code() -> BranchCode {
         ],
         between: vec![
             change(
-                stat("crates/heiko-ai/src/retry.rs", ChangeKind::Modified, 6, 12),
+                stat(
+                    "crates/heiko-ai/src/retry.rs",
+                    ChangeKind::Modified,
+                    6,
+                    12,
+                ),
                 "@@ -27,4 +27,5 @@\n\
                  \x20pub fn delay(&self, attempt: u32, hint: Option<Duration>) -> Duration {\n\
                  -    hint.map(|wait| wait.min(self.max_delay))\n\
@@ -1270,7 +1275,12 @@ pub fn chatgpt_accounts() -> Vec<heiko_chatgpt::ui::Account> {
 /// The models the demo offers: the plan's, from the model table, matching
 /// [`heiko_ui::host::Host::models`].
 pub fn models() -> heiko_ui_state::models::Models {
-    use heiko_ui_state::models::{AccessInfo, ModelSettings, Models};
+    use heiko_ui_state::models::{
+        AccessInfo,
+        InferPlugin,
+        ModelSettings,
+        Models,
+    };
     Models {
         options: heiko_chatgpt::plan_models(),
         settings: ModelSettings::default(),
@@ -1281,12 +1291,31 @@ pub fn models() -> heiko_ui_state::models::Models {
                 id: heiko_chatgpt::NAME.into(),
                 label: "ChatGPT plan".into(),
                 signed_in: true,
+                supports_infer: true,
             }],
         },
         agents: vec![(
             "coder".into(),
             "Runs you start from the composer.".into(),
         )],
+        infer_plugins: vec![
+            InferPlugin {
+                id: heiko_luau_plugins::names::TITLES.into(),
+                title: "Titles".into(),
+            },
+            InferPlugin {
+                id: heiko_luau_plugins::names::MEMORY.into(),
+                title: "Memory".into(),
+            },
+            InferPlugin {
+                id: heiko_luau_plugins::names::SUGGESTIONS.into(),
+                title: "Suggestions".into(),
+            },
+            InferPlugin {
+                id: heiko_luau_plugins::names::COMPACTION.into(),
+                title: "Compaction".into(),
+            },
+        ],
     }
 }
 

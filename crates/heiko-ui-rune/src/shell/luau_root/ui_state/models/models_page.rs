@@ -2,7 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
+use heiko_ui_state::{
+    models::{AppModel, Models, PluginModelChoice},
+    route::Route,
+    workspace::headless::HeadlessWorkspace,
+};
 use serde::Serialize;
 
 use crate::{
@@ -10,6 +14,163 @@ use crate::{
     format::format_tokens,
     shell::luau_root::{canonical_digest as digest, display_capped as capped},
 };
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct PickerOption {
+    pub(crate) kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) model: Option<String>,
+    pub(crate) label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) detail: Option<String>,
+    pub(crate) selected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct AppModelSelector {
+    pub(crate) current_label: String,
+    pub(crate) open: bool,
+    pub(crate) options: Vec<PickerOption>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct PluginModelSelector {
+    pub(crate) plugin: String,
+    pub(crate) title: String,
+    pub(crate) current_label: String,
+    pub(crate) open: bool,
+    pub(crate) options: Vec<PickerOption>,
+}
+
+pub(crate) fn app_model_label(models: &Models) -> String {
+    match &models.settings.app_model {
+        AppModel::Auto => "Auto (plugin default)".to_owned(),
+        AppModel::Off => "Off".to_owned(),
+        AppModel::Model(id) => models
+            .infer_options()
+            .into_iter()
+            .find(|option| option.id == *id)
+            .map(|option| capped(option.label(), 128))
+            .unwrap_or_else(|| capped(id, 128)),
+    }
+}
+
+pub(crate) fn capture_app_model(
+    models: &Models,
+    open_selector: Option<&str>,
+) -> AppModelSelector {
+    let current = &models.settings.app_model;
+    let mut options = vec![
+        PickerOption {
+            kind: "auto".to_owned(),
+            model: None,
+            label: "Auto (plugin default)".to_owned(),
+            detail: Some("Let each plugin choose its tier".to_owned()),
+            selected: matches!(current, AppModel::Auto),
+        },
+        PickerOption {
+            kind: "off".to_owned(),
+            model: None,
+            label: "Off".to_owned(),
+            detail: Some("Disable background & plugin model calls".to_owned()),
+            selected: matches!(current, AppModel::Off),
+        },
+    ];
+    for option in models.infer_options() {
+        let label = capped(option.label(), 128);
+        let provider = capped(
+            if option.provider_label.is_empty() {
+                &option.provider
+            } else {
+                &option.provider_label
+            },
+            80,
+        );
+        options.push(PickerOption {
+            kind: "model".to_owned(),
+            model: Some(option.id.clone()),
+            label: if label.trim().is_empty() {
+                capped(&option.id, 128)
+            } else {
+                label
+            },
+            detail: (!provider.trim().is_empty()).then_some(provider),
+            selected: matches!(current, AppModel::Model(id) if id == &option.id),
+        });
+    }
+    AppModelSelector {
+        current_label: app_model_label(models),
+        open: open_selector == Some("app"),
+        options,
+    }
+}
+
+pub(crate) fn capture_plugin_model(
+    models: &Models,
+    plugin: &str,
+    title: &str,
+    open_selector: Option<&str>,
+) -> PluginModelSelector {
+    let current = models.settings.plugin_model(plugin);
+    let app_summary = app_model_label(models);
+    let default_label = format!("App default ({app_summary})");
+    let current_label = match &current {
+        PluginModelChoice::AppDefault => default_label.clone(),
+        PluginModelChoice::Off => "Off".to_owned(),
+        PluginModelChoice::Model(id) => models
+            .infer_options()
+            .into_iter()
+            .find(|option| option.id == *id)
+            .map(|option| capped(option.label(), 128))
+            .unwrap_or_else(|| capped(id, 128)),
+    };
+    let mut options = vec![
+        PickerOption {
+            kind: "app_default".to_owned(),
+            model: None,
+            label: default_label,
+            detail: None,
+            selected: matches!(current, PluginModelChoice::AppDefault),
+        },
+        PickerOption {
+            kind: "off".to_owned(),
+            model: None,
+            label: "Off".to_owned(),
+            detail: Some("Disable model calls for this plugin".to_owned()),
+            selected: matches!(current, PluginModelChoice::Off),
+        },
+    ];
+    for option in models.infer_options() {
+        let label = capped(option.label(), 128);
+        let provider = capped(
+            if option.provider_label.is_empty() {
+                &option.provider
+            } else {
+                &option.provider_label
+            },
+            80,
+        );
+        options.push(PickerOption {
+            kind: "model".to_owned(),
+            model: Some(option.id.clone()),
+            label: if label.trim().is_empty() {
+                capped(&option.id, 128)
+            } else {
+                label
+            },
+            detail: (!provider.trim().is_empty()).then_some(provider),
+            selected: matches!(&current, PluginModelChoice::Model(id) if id == &option.id),
+        });
+    }
+    let target = format!("plugin:{plugin}");
+    PluginModelSelector {
+        plugin: plugin.to_owned(),
+        title: capped(title, 80),
+        current_label,
+        open: open_selector == Some(target.as_str()),
+        options,
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct View {
@@ -20,6 +181,8 @@ pub(crate) struct View {
     pub(crate) anchor_index: Option<usize>,
     pub(crate) rows: Vec<Row>,
     pub(crate) has_accounts: bool,
+    pub(crate) app_model: AppModelSelector,
+    pub(crate) plugin_models: Vec<PluginModelSelector>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) error: Option<String>,
 }
@@ -41,12 +204,15 @@ pub(crate) struct Index {
     rows: Vec<Row>,
     choices: BTreeMap<String, (String, String)>,
     accounts: bool,
+    app_model: AppModelSelector,
+    plugin_models: Vec<PluginModelSelector>,
 }
 
 impl Index {
     pub(crate) fn capture(
         workspace: &HeadlessWorkspace,
         accounts: bool,
+        open_selector: Option<&str>,
     ) -> Option<Self> {
         if workspace.route() != &Route::Models {
             return None;
@@ -109,13 +275,31 @@ impl Index {
                 })
             })
             .collect::<Vec<_>>();
-        let revision =
-            digest(rows.iter().map(|row| &row.id).collect::<Vec<_>>());
+        let app_model = capture_app_model(models, open_selector);
+        let plugin_models = models
+            .infer_plugins
+            .iter()
+            .map(|plugin| {
+                capture_plugin_model(
+                    models,
+                    &plugin.id,
+                    &plugin.title,
+                    open_selector,
+                )
+            })
+            .collect::<Vec<_>>();
+        let revision = digest((
+            rows.iter().map(|row| &row.id).collect::<Vec<_>>(),
+            &app_model,
+            &plugin_models,
+        ));
         Some(Self {
             revision,
             rows,
             choices,
             accounts,
+            app_model,
+            plugin_models,
         })
     }
 
@@ -127,6 +311,8 @@ impl Index {
             anchor_index: None,
             rows: self.rows,
             has_accounts: self.accounts,
+            app_model: self.app_model,
+            plugin_models: self.plugin_models,
             error: error.map(str::to_owned),
         }
     }

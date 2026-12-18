@@ -72,8 +72,12 @@ pub(super) fn populate(
         models_page::Accounts::capture(state, &route, project).is_some();
 
     if let Some(view) = state.with_workspace(|ws| {
-        models_page::Index::capture(ws, has_accounts)
-            .map(|index| index.full_view(state.models_page_error))
+        models_page::Index::capture(
+            ws,
+            has_accounts,
+            state.open_model_selector.as_deref(),
+        )
+        .map(|index| index.full_view(state.models_page_error))
     }) {
         insert_view(map, "models_page", view);
     }
