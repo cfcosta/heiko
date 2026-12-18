@@ -544,3 +544,57 @@ impl State {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::FONTS;
+
+    fn table_slice<'a>(ttf: &'a [u8], tag: &[u8; 4]) -> &'a [u8] {
+        let num_tables = u16::from_be_bytes([ttf[4], ttf[5]]) as usize;
+        for i in 0..num_tables {
+            let off = 12 + i * 16;
+            if &ttf[off..off + 4] == tag {
+                let start = u32::from_be_bytes(
+                    ttf[off + 8..off + 12].try_into().unwrap(),
+                ) as usize;
+                let len = u32::from_be_bytes(
+                    ttf[off + 12..off + 16].try_into().unwrap(),
+                ) as usize;
+                return &ttf[start..start + len];
+            }
+        }
+        panic!("missing OpenType table {:?}", std::str::from_utf8(tag));
+    }
+
+    #[test]
+    fn embedded_fonts_mark_upright_and_italic_faces_honestly() {
+        // Indices 0..=2 are upright Instrument Sans; 3..=5 are italic; 6..=7 are upright JetBrains Mono.
+        let expected_italic =
+            [false, false, false, true, true, true, false, false];
+        for (idx, (bytes, want_italic)) in
+            FONTS.iter().zip(expected_italic).enumerate()
+        {
+            let head = table_slice(bytes, b"head");
+            let os2 = table_slice(bytes, b"OS/2");
+            let mac_style = u16::from_be_bytes([head[44], head[45]]);
+            let fs_selection = u16::from_be_bytes([os2[62], os2[63]]);
+            let head_italic = (mac_style & 0x0002) != 0;
+            let os2_italic = (fs_selection & 0x0001) != 0;
+            let os2_regular = (fs_selection & 0x0040) != 0;
+            assert_eq!(
+                head_italic, want_italic,
+                "FONTS[{idx}] head.macStyle italic bit mismatch (0x{mac_style:04x})"
+            );
+            assert_eq!(
+                os2_italic, want_italic,
+                "FONTS[{idx}] OS/2.fsSelection italic bit mismatch (0x{fs_selection:04x})"
+            );
+            if want_italic {
+                assert!(
+                    !os2_regular,
+                    "FONTS[{idx}] italic face must not set OS/2.fsSelection REGULAR bit (0x{fs_selection:04x})"
+                );
+            }
+        }
+    }
+}
