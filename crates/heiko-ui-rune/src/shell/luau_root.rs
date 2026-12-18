@@ -2718,7 +2718,14 @@ fn apply_navigation_effect(state: &mut RuneShellState, effect: &Effect) {
             state.workspace_back();
         }
         Effect::SelectProject(project) => {
-            state.apply(crate::ShellAction::SelectProject(project.clone()));
+            if state.with_workspace(|ws| {
+                ws.synced
+                    .catalog
+                    .listed_projects()
+                    .any(|p| p.id.0 == *project)
+            }) {
+                state.apply(crate::ShellAction::SelectProject(project.clone()));
+            }
         }
         Effect::SwitchTab(tab) => {
             let tab = match tab {
@@ -2732,10 +2739,10 @@ fn apply_navigation_effect(state: &mut RuneShellState, effect: &Effect) {
         Effect::LocalWorkspace(select) => {
             let _ = state.dispatch_client_workspace_filter(select);
         }
-        Effect::DesktopWorkspaceTerminal(binding) => {
-            if state.supports_client_workspace_terminal() {
-                let _ = state.dispatch_client_workspace_terminal(binding);
-            }
+        Effect::DesktopWorkspaceTerminal(binding)
+            if state.supports_client_workspace_terminal() =>
+        {
+            let _ = state.dispatch_client_workspace_terminal(binding);
         }
         _ => {}
     }
@@ -2791,10 +2798,11 @@ return ui.root {{ id = "window", render = function(view, nav, body, children)
         table.insert(controls, ui.button(project.name, nav.project(project.id)))
     end
     local sb = view.state.sidebar or view.state.phone_drawer
+    local is_phone = view.state.phone_drawer ~= nil
     if sb and sb.rows then
         for _, row in ipairs(sb.rows) do
             if row.kind and row.kind.kind == "run" then
-                table.insert(controls, ui.button(row.label, nav.run(row.kind.id)))
+                table.insert(controls, ui.button(row.label, {{ kind = "sidebar_open", row = row.id, compact = is_phone }}))
             end
         end
     end

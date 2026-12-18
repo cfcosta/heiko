@@ -17,15 +17,12 @@ local BEFORE_WORK_ROUTES: { RouteMatcher } = {
 	{ id = "models-page", active = function(_, s) return s ~= nil and s.models_page ~= nil end },
 	{ id = "plugin-directory", active = function(_, s) return s ~= nil and s.plugin_directory ~= nil end },
 	{ id = "phone-lists", active = function(_, s) return s ~= nil and s.phone_list ~= nil end },
-	{ id = "mcp-summary", active = function(_, s) return s ~= nil and s.mcp_summary ~= nil end },
-	{ id = "new-agent-form", active = function(_, s) return s ~= nil and s.agent_form ~= nil end },
 	{ id = "issues-board", active = function(_, s) return s ~= nil and s.issues_board ~= nil end },
 	{ id = "workspace-rail", active = function(_, s) return s ~= nil and s.workspace_rail ~= nil end },
 	{ id = "review-status", active = function(_, s) return s ~= nil and s.review_status ~= nil end },
 }
 
 local AFTER_WORK_ROUTES: { RouteMatcher } = {
-	{ id = "issues_graph", active = function(_, s) return s ~= nil and type(s.issues_graph) == "table" end },
 	{ id = "issue-detail", active = function(_, s) return s ~= nil and s.issue_detail ~= nil end },
 	{ id = "compare-forks", active = function(_, s) return s ~= nil and s.compare_forks ~= nil end },
 	{ id = "phones-management", active = function(_, s) return s ~= nil and s.phones_management ~= nil end },

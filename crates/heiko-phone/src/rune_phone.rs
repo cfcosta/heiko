@@ -662,8 +662,6 @@ fn with_phone_runner<T>(
 }
 
 #[cfg(test)]
-
-#[cfg(test)]
 mod tests {
     use std::sync::Arc;
 

@@ -216,7 +216,7 @@ impl RuneShellState {
     ) -> Result<(), String> {
         let id = default_identity();
         let program = Program::v1(id.package.clone(), modules);
-        let root = Root::load(program, "main".to_owned())
+        let root = Root::load(program, "client".to_owned())
             .map_err(|error| error.safe_summary())?;
         let installation = NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
         let prepared = super::luau_root::prepare(self, root, installation)?;
@@ -366,7 +366,7 @@ mod tests {
         assert_eq!(state.packaged_root_recovery_reason(), None);
 
         // Broken override enters native recovery with reason.
-        std::fs::write(dir.path().join("main.luau"), "syntax error (((")
+        std::fs::write(dir.path().join("client.luau"), "syntax error (((")
             .expect("write broken override");
         let mut broken = RuneShellState::new(1280.0);
         assert!(activate_with_override(&mut broken, Some(dir.path())).is_err());

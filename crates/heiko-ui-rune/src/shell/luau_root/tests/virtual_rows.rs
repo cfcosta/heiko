@@ -9,7 +9,13 @@ local function id(number)
     return "entry-" .. tostring(number)
 end
 return ui.root { id = "window", render = function(window, nav)
-    local revision = #window.navigation.runs
+    local revision = 0
+    local sb = window.state and (window.state.sidebar or window.state.phone_drawer)
+    if sb and sb.rows then
+        for _, row in ipairs(sb.rows) do
+            if row.kind and row.kind.kind == "run" then revision += 1 end
+        end
+    end
     local inserted = revision >= 3
     local deleted = revision >= 4
     local late = revision == 4
