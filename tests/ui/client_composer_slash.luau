@@ -2,13 +2,10 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local composer_text = ui.composer_text
 local element = ui.find_by_id
 local click_button = ui.click_button
 local require_client_root = ui.assert_default_root
-
-local function composer_text(app)
-	return assert(element(app, "composer-input"), "missing composer-input").text
-end
 
 local function assert_no_send_or_launch(events)
 	for _, ev in ipairs(events) do

@@ -1,5 +1,6 @@
 local t = require("heiko").test
 local ui = require("ui")
+local fixtures = require("fixtures")
 local click, owner, quiet = ui.click, ui.assert_default_root, ui.quiet
 
 local ACCESS_TOKEN_CANARY = "ya29.a0secret-google-canary-ui-88123"
@@ -8,37 +9,7 @@ local AUTH_URL_CANARY = "https://accounts.google.com/o/oauth2/v2/auth?redirect_u
 local CALLBACK_CANARY = "http://127.0.0.1:8787/oauth2callback?code=synthetic-google-ok-code"
 
 local function publish_google(app, data)
-	local empty = json.decode("[]")
-	app:host_update({
-		Catalog = {
-			agent = "coder",
-			plugins = { { name = "heiko-google", description = "Google AI Ultra", ui = true } },
-			slots = empty,
-			plugin_data = { ["heiko-google"] = data },
-			repos = empty,
-			open_projects = empty,
-			closed_runs = empty,
-			store = { path = "", size = "", sample_query = "" },
-			pull_requests = false,
-			checkout = "Unknown",
-			models = {
-				options = empty,
-				settings = { hidden = empty },
-				agents = empty,
-				access = { label = "", signed_in = false },
-			},
-		},
-	})
-end
-
-local function google_acts(app)
-	local out = {}
-	for _, event in ipairs(app:take_events()) do
-		if type(event) == "table" and event.PluginAct and event.PluginAct.plugin == "heiko-google" then
-			table.insert(out, event.PluginAct.action)
-		end
-	end
-	return out
+	fixtures.publish_plugin(app, "heiko-google", "Google AI Ultra", data)
 end
 
 local function assert_no_canary(app, canary)
@@ -69,7 +40,7 @@ t.screen("client_google_account_signin_consent_cancel_and_switch_with_fake_provi
 
 		-- Normal sign-in preserves force_consent = false.
 		click(app, "Sign in with Google")
-		t.equal(google_acts(app), { { ["do"] = "sign_in", force_consent = false } })
+		t.equal(ui.plugin_actions(app, "heiko-google"), { { ["do"] = "sign_in", force_consent = false } })
 
 		-- Waiting -> Cancel.
 		publish_google(app, {
@@ -80,7 +51,7 @@ t.screen("client_google_account_signin_consent_cancel_and_switch_with_fake_provi
 		app:assert_text("Finish signing in in your browser")
 		assert_no_canary(app, AUTH_URL_CANARY)
 		click(app, "Cancel")
-		t.equal(google_acts(app), { { ["do"] = "cancel" } })
+		t.equal(ui.plugin_actions(app, "heiko-google"), { { ["do"] = "cancel" } })
 
 		-- Failed -> Retry preserves force_consent = true across provider tab round-trip.
 		publish_google(app, {
@@ -94,7 +65,7 @@ t.screen("client_google_account_signin_consent_cancel_and_switch_with_fake_provi
 		owner(app, 'Setup(Plugin { plugin: "heiko-google", step: "sign-in" })')
 		app:take_events()
 		click(app, "Try again")
-		t.equal(google_acts(app), { { ["do"] = "sign_in", force_consent = true } })
+		t.equal(ui.plugin_actions(app, "heiko-google"), { { ["do"] = "sign_in", force_consent = true } })
 
 		-- Waiting -> Paste callback.
 		publish_google(app, {
@@ -105,7 +76,7 @@ t.screen("client_google_account_signin_consent_cancel_and_switch_with_fake_provi
 		click(app, "google-paste")
 		app:type(CALLBACK_CANARY)
 		app:key("Enter")
-		t.equal(google_acts(app), { { ["do"] = "callback", url = CALLBACK_CANARY } })
+		t.equal(ui.plugin_actions(app, "heiko-google"), { { ["do"] = "callback", url = CALLBACK_CANARY } })
 		app:assert_layout_clean()
 
 		-- Models placement: summary, switch between same-label accounts, sign out.
@@ -123,10 +94,10 @@ t.screen("client_google_account_signin_consent_cancel_and_switch_with_fake_provi
 		app:take_events()
 		app:assert_text("Runs use Google AI Ultra (me@example.com)")
 		click(app, "Switch to me@example.com")
-		t.equal(google_acts(app), { { ["do"] = "switch", account = "acc-second" } })
+		t.equal(ui.plugin_actions(app, "heiko-google"), { { ["do"] = "switch", account = "acc-second" } })
 
 		click(app, "Sign out")
-		t.equal(google_acts(app), { { ["do"] = "sign_out" } })
+		t.equal(ui.plugin_actions(app, "heiko-google"), { { ["do"] = "sign_out" } })
 		app:assert_layout_clean()
 	end
 end)

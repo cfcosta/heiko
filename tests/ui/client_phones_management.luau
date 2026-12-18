@@ -2,6 +2,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
 
 local empty = json.decode("[]")
 local PAIRING_URL = "heiko://pair?host=100.84.12.7:7443&secret=PAIR-SECRET-9041"
@@ -11,30 +12,14 @@ local FRESH_EXPIRES_MS = 4102444800000
 local EXPIRED_MS = 1000
 
 local function make_phones_catalog(phones_data)
-	return {
-		Catalog = {
-			agent = "coder",
-			plugins = empty,
-			projects = {
-				{ id = "heiko", name = "heiko", repos = empty, hidden = false },
-			},
-			repos = empty,
-			open_projects = empty,
-			closed_runs = empty,
-			plugin_data = {
-				["heiko-phones"] = phones_data,
-			},
-			store = { path = "", size = "", sample_query = "" },
-			pull_requests = false,
-			checkout = "Unknown",
-			models = {
-				options = empty,
-				settings = { hidden = empty },
-				agents = empty,
-				access = { label = "", signed_in = false },
-			},
+	return fixtures.catalog({
+		projects = {
+			{ id = "heiko", name = "heiko", repos = empty, hidden = false },
 		},
-	}
+		plugin_data = {
+			["heiko-phones"] = phones_data,
+		},
+	})
 end
 
 local function sample_code(expires)

@@ -1,0 +1,143 @@
+-- Shared host payloads and seeding for `tests/ui/*.luau` (`require("fixtures")`).
+local ui = require("ui")
+
+local fixtures = {}
+
+local empty = json.decode("[]")
+fixtures.empty = empty
+
+local function with(defaults, fields)
+	for key, value in pairs(fields or {}) do
+		defaults[key] = value
+	end
+	return defaults
+end
+
+-- A `Catalog` host update: an empty catalog with `fields` laid over it.
+function fixtures.catalog(fields)
+	return {
+		Catalog = with({
+			agent = "coder",
+			plugins = empty,
+			repos = empty,
+			open_projects = empty,
+			closed_runs = empty,
+			store = { path = "", size = "", sample_query = "" },
+			pull_requests = false,
+			checkout = "Unknown",
+			models = {
+				options = empty,
+				settings = { hidden = empty },
+				agents = empty,
+				access = { label = "", signed_in = false },
+			},
+		}, fields),
+	}
+end
+
+-- A catalog whose projects are `projects` and nothing else.
+function fixtures.project_catalog(projects)
+	return fixtures.catalog({ projects = projects })
+end
+
+-- Publishes a catalog with one plugin that has a UI and this data.
+function fixtures.publish_plugin(app, name, description, data)
+	app:host_update(fixtures.catalog({
+		plugins = { { name = name, description = description, ui = true } },
+		slots = empty,
+		plugin_data = { [name] = data },
+	}))
+end
+
+-- A run's full state: a fresh root run with `fields` laid over it.
+function fixtures.run(fields)
+	return with({
+		agent = "coder",
+		turn = 1,
+		items = empty,
+		plan = empty,
+		limits = { elapsed = { secs = 0, nanos = 0 } },
+		usage = { tokens = 0, cost = 0, plugin_cost = 0 },
+		context = { used = 0 },
+		plugins = empty,
+		children = empty,
+		origin = "Root",
+		started = "just now",
+		log = empty,
+		cost_before = 0,
+	}, fields)
+end
+
+-- A running run titled by its id.
+function fixtures.live_run(id, project)
+	return fixtures.run({
+		id = id,
+		title = id,
+		model = "gpt-6-luna",
+		project = project,
+		status = "Running",
+	})
+end
+
+-- A finished run titled by its id that handed over `outputs`.
+function fixtures.outputs_run(id, project, outputs)
+	return fixtures.run({
+		id = id,
+		title = id,
+		model = "test",
+		project = project,
+		status = { Finished = "Stop" },
+		plugin_states = {
+			["heiko-outputs"] = {
+				outputs = outputs,
+			},
+		},
+	})
+end
+
+function fixtures.seed_alpha(app)
+	app:seed_catalog({
+		projects = {
+			{ id = "proj-a", name = "Alpha" },
+		},
+	})
+end
+
+function fixtures.seed_alpha_beta(app)
+	app:seed_catalog({
+		projects = {
+			{ id = "proj-a", name = "Alpha" },
+			{ id = "proj-b", name = "Beta" },
+		},
+	})
+end
+
+function fixtures.seed_waiting(app, id, title, prompt, project)
+	app:seed_run({
+		id = id,
+		title = title,
+		project = project or "proj-a",
+		inbox_status = "waiting",
+		prompt = prompt,
+	})
+end
+
+-- Opens the dirty workspace under the client root in `mode`
+-- ("desktop" or "phone").
+function fixtures.open_client_dirty(app, mode)
+	app[mode](app)
+	app:open("client-inbox")
+	app:open("workspace-dirty")
+	app:take_events()
+	ui.assert_default_root(app, "Workspace")
+end
+
+-- The host's answer to a New run request: the run it asked for.
+function fixtures.answer_new_run(app, ask)
+	app:seed_run({
+		id = "reply-" .. ask.prompt, title = ask.prompt, project = "heiko-agent",
+		model = ask.model.model, prompt = ask.prompt, request = ask.request,
+	})
+end
+
+return fixtures

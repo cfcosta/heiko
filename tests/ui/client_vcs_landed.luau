@@ -2,6 +2,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
 local click_button, has_text, require_client_root =
 	ui.click_button, ui.has_text, ui.assert_default_root
 
@@ -89,14 +90,12 @@ end
 
 local function make_run_with_landings(run_id)
 	return {
-		Run = {
+		Run = fixtures.run({
 			id = run_id,
 			project = "proj-vcs",
 			title = "Landed changes test",
-			agent = "coder",
 			model = "gpt-6-luna",
 			status = { Finished = "Stop" },
-			turn = 1,
 			items = {
 				{
 					Tool = {
@@ -113,21 +112,11 @@ local function make_run_with_landings(run_id)
 					},
 				},
 			},
-			plan = empty,
-			limits = { elapsed = { secs = 0, nanos = 0 } },
-			usage = { tokens = 0, cost = 0, plugin_cost = 0 },
-			context = { used = 0 },
-			plugins = empty,
 			plugin_states = {
 				["heiko-vcs"] = landed_state(),
 			},
-			children = empty,
-			origin = "Root",
-			started = "just now",
-			log = empty,
-			cost_before = 0,
 			heads = {},
-		},
+		}),
 	}
 end
 

@@ -2,18 +2,9 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local history_buttons = ui.find_buttons
 local click_button, find_button, has_text, require_client_root =
 	ui.click_button, ui.find_button, ui.has_text, ui.assert_default_root
-
-local function history_buttons(app, label, min_x)
-	local out = {}
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and el.text == label and (min_x == nil or el.x >= min_x) then
-			table.insert(out, el)
-		end
-	end
-	return out
-end
 
 local function seed_projects_and_runs(app)
 	app:seed_catalog({

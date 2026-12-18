@@ -2,6 +2,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local count_events = ui.count_events
 local find_button, click_button, require_client_root =
 	ui.find_button, ui.click_button, ui.assert_default_root
 
@@ -9,25 +10,6 @@ local REPO_AGENT = "cfcosta/heiko-agent"
 local REPO_PLUGINS = "cfcosta/heiko-plugins"
 local REV_AGENT = "3f2a91c0aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 local REV_PLUGINS = "9c4d10e2cccccccccccccccccccccccccccccccc"
-
-local function count_events(events, key)
-	local n = 0
-	for _, ev in ipairs(events) do
-		if type(ev) == "table" and ev[key] ~= nil then
-			n = n + 1
-		end
-	end
-	return n
-end
-
-local function find_create_pr(events)
-	for _, ev in ipairs(events) do
-		if type(ev) == "table" and ev.CreatePullRequest ~= nil then
-			return ev.CreatePullRequest
-		end
-	end
-	return nil
-end
 
 local function make_multi_repo_pr(primary_first, agent_title, agent_body, plugins_title, plugins_body)
 	local agent = {
@@ -173,7 +155,7 @@ t.screen(
 		click_button(app, "Open pull request", 244)
 		local open_events = app:take_events()
 		t.equal(count_events(open_events, "CreatePullRequest"), 1, "ship-open emits CreatePullRequest")
-		local created = find_create_pr(open_events)
+		local created = ui.first_event(open_events, "CreatePullRequest")
 		assert(created ~= nil, "expected CreatePullRequest payload")
 		t.equal(created.run, "retry-after", "CreatePullRequest targets retry-after")
 		t.equal(created.title, "Honor retry-after v2", "primary title matches edit")
@@ -252,7 +234,7 @@ t.screen(
 		click_button(app, "Open pull request", 244)
 		local open_events = app:take_events()
 		t.equal(count_events(open_events, "CreatePullRequest"), 1, "explicit Open emits one CreatePullRequest")
-		local created = find_create_pr(open_events)
+		local created = ui.first_event(open_events, "CreatePullRequest")
 		assert(created ~= nil, "expected CreatePullRequest payload")
 		t.equal(created.title, "Plugins initial [edited]", "plugins title preserved after reorder")
 		t.equal(created.body, "Plugins body. Keep plugins.", "plugins body preserved after reorder")

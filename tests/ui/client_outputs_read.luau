@@ -2,33 +2,14 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
+local make_run = fixtures.outputs_run
+local make_catalog = fixtures.project_catalog
 local has_text, require_client_root = ui.has_text, ui.assert_default_root
 
 local empty = json.decode("[]")
 local BLOB_CANARY = "SECRET_BLOB_ID_NEVER_LEAK_306"
 local HOST_PATH_CANARY = "/home/secret-user/private/Downloads"
-
-local function make_catalog(projects)
-	return {
-		Catalog = {
-			agent = "coder",
-			plugins = empty,
-			projects = projects,
-			repos = empty,
-			open_projects = empty,
-			closed_runs = empty,
-			store = { path = "", size = "", sample_query = "" },
-			pull_requests = false,
-			checkout = "Unknown",
-			models = {
-				options = empty,
-				settings = { hidden = empty },
-				agents = empty,
-				access = { label = "", signed_in = false },
-			},
-		},
-	}
-end
 
 local function make_output(run, path, title, note, at, version, saved)
 	return {
@@ -47,34 +28,6 @@ local function make_output(run, path, title, note, at, version, saved)
 		version = version,
 		state = saved ~= nil and "saved" or "handed",
 		saved = saved,
-	}
-end
-
-local function make_run(id, project, outputs)
-	return {
-		id = id,
-		title = id,
-		agent = "coder",
-		model = "test",
-		project = project,
-		status = { Finished = "Stop" },
-		turn = 1,
-		items = empty,
-		plan = empty,
-		limits = { elapsed = { secs = 0, nanos = 0 } },
-		usage = { tokens = 0, cost = 0, plugin_cost = 0 },
-		context = { used = 0 },
-		plugins = empty,
-		plugin_states = {
-			["heiko-outputs"] = {
-				outputs = outputs,
-			},
-		},
-		children = empty,
-		origin = "Root",
-		started = "just now",
-		log = empty,
-		cost_before = 0,
 	}
 end
 

@@ -2,21 +2,15 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local find_button = ui.find_button
+local click_btn = ui.click_button
+local assert_btn_hittable = ui.assert_button_hittable
+local assert_btn_absent = ui.assert_button_absent
 local require_client_root = ui.assert_default_root
 
 local CONFIG_A = '{"url":"https://a.example.invalid/mcp"}'
 local CONFIG_NEWER = '{"url":"https://newer.example.invalid/mcp"}'
 local SECRET_CANARY = "mcp-secret-canary-98231"
-
-local function plugin_acts(events)
-	local out = {}
-	for _, ev in ipairs(events) do
-		if type(ev) == "table" and ev.PluginAct ~= nil then
-			table.insert(out, ev.PluginAct)
-		end
-	end
-	return out
-end
 
 local function field(app, kind)
 	local prefix = "mcp-editor-" .. kind .. "-input-"
@@ -26,33 +20,6 @@ local function field(app, kind)
 		end
 	end
 	error("missing client MCP editor " .. kind .. " input")
-end
-
-local function find_button(app, label)
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and el.text == label then
-			return el
-		end
-	end
-	return nil
-end
-
-local function click_btn(app, label)
-	local btn = find_button(app, label)
-	assert(btn ~= nil, "missing button " .. label)
-	app:assert_hittable(btn.id)
-	app:click(btn.id)
-end
-
-local function assert_btn_hittable(app, label)
-	local btn = find_button(app, label)
-	assert(btn ~= nil, "missing button " .. label)
-	app:assert_hittable(btn.id)
-end
-
-local function assert_btn_absent(app, label)
-	local btn = find_button(app, label)
-	t.equal(btn, nil, "expected button to be absent: " .. label)
 end
 
 local function fill(app, kind, text)
@@ -92,15 +59,15 @@ t.screen(
 		click_btn(app, "Add a server")
 		fill(app, "name", "temp")
 		fill(app, "entry", CONFIG_A)
-		t.equal(#plugin_acts(app:take_events()), 0, "typing in native editor emits no shared events")
+		t.equal(#ui.events(app, "PluginAct"), 0, "typing in native editor emits no shared events")
 
 		-- RequestSave enters explicit confirmation before emitting PluginAct.
 		click_btn(app, "Save")
-		t.equal(#plugin_acts(app:take_events()), 0, "RequestSave waits for ConfirmSave")
+		t.equal(#ui.events(app, "PluginAct"), 0, "RequestSave waits for ConfirmSave")
 		assert_btn_hittable(app, "Confirm save")
 
 		click_btn(app, "Confirm save")
-		local first_acts = plugin_acts(app:take_events())
+		local first_acts = ui.events(app, "PluginAct")
 		t.equal(#first_acts, 1, "ConfirmSave emits exactly one PluginAct")
 		local first = first_acts[1]
 		t.equal(first.plugin, "heiko-mcp")
@@ -120,7 +87,7 @@ t.screen(
 
 		-- Retry save -> emits second PluginAct with distinct request id.
 		click_btn(app, "Retry save")
-		local retry_acts = plugin_acts(app:take_events())
+		local retry_acts = ui.events(app, "PluginAct")
 		t.equal(#retry_acts, 1, "RetrySave emits exactly one PluginAct")
 		local retry = retry_acts[1]
 		t.equal(retry.action, first.action)
@@ -138,7 +105,7 @@ t.screen(
 		-- Final save with no intervening edit settles and clears the draft.
 		click_btn(app, "Save")
 		click_btn(app, "Confirm save")
-		local final_acts = plugin_acts(app:take_events())
+		local final_acts = ui.events(app, "PluginAct")
 		t.equal(#final_acts, 1)
 		t.equal(final_acts[1].action.entry, { url = "https://newer.example.invalid/mcp" })
 		finish(app, final_acts[1])
@@ -161,7 +128,7 @@ t.screen(
 		fill(app, "name", "temp")
 		fill(app, "entry", '{"url":"https://example.invalid/mcp","headers":{"Authorization":"Bearer ' .. SECRET_CANARY .. '"')
 		click_btn(app, "Save")
-		t.equal(#plugin_acts(app:take_events()), 0, "malformed JSON emits zero writes")
+		t.equal(#ui.events(app, "PluginAct"), 0, "malformed JSON emits zero writes")
 		for _, el in ipairs(app:elements()) do
 			if el.kind ~= "textbox" and type(el.text) == "string" then
 				t.equal(string.find(el.text, SECRET_CANARY, 1, true), nil, "secret must never echo into UI text")
@@ -172,7 +139,7 @@ t.screen(
 		fill(app, "entry", CONFIG_A)
 		click_btn(app, "Save")
 		click_btn(app, "Confirm save")
-		local acts = plugin_acts(app:take_events())
+		local acts = ui.events(app, "PluginAct")
 		t.equal(#acts, 1)
 		local save = acts[1]
 
@@ -188,7 +155,7 @@ t.screen(
 		finish(app, save)
 		t.equal(field(app, "name").text, "docbert-srv")
 		assert_btn_hittable(app, "Save")
-		t.equal(#plugin_acts(app:take_events()), 0, "stale reply emits no follow-up write")
+		t.equal(#ui.events(app, "PluginAct"), 0, "stale reply emits no follow-up write")
 		app:assert_layout_clean()
 	end
 )

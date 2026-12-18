@@ -2,6 +2,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local has_text_substr = ui.has_text_substr
 local click_button, find_by_id, find_button, has_text = ui.click_button, ui.find_by_id, ui.find_button, ui.has_text
 
 local function setup_catalog(app)
@@ -16,20 +17,6 @@ local function setup_catalog(app)
 			},
 		},
 	})
-end
-
-local function has_text_substr(app, needle, min_x, max_x)
-	for _, el in ipairs(app:elements()) do
-		if
-			el.text ~= nil
-			and string.find(el.text, needle, 1, true) ~= nil
-			and (min_x == nil or el.x >= min_x)
-			and (max_x == nil or el.x <= max_x)
-		then
-			return true
-		end
-	end
-	return false
 end
 
 local function click_button_prefix(app, prefix, min_x)

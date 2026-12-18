@@ -2,6 +2,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
 local find_button, has_text, require_client_root =
 	ui.find_button, ui.has_text, ui.assert_default_root
 
@@ -21,16 +22,6 @@ local PNG_1X1_B64 =
 local DIFF_ROOT_A =
 	"@@ -1,2 +1,3 @@\n fn root_a() {\n-    old_a();\n+    new_a();\n+    extra_a();\n }\n"
 local DIFF_ROOT_B = "@@ -0,0 +1,2 @@\n+fn root_b() {\n+    created_b();\n+}\n"
-
-local function tool_acts(events)
-	local out = {}
-	for _, ev in ipairs(events) do
-		if type(ev) == "table" and ev.PluginAct ~= nil and ev.PluginAct.plugin == "heiko-tools" then
-			table.insert(out, ev.PluginAct.action)
-		end
-	end
-	return out
-end
 
 local function make_edit_item(call_id, tool, root, path, diff, created)
 	return {
@@ -109,33 +100,21 @@ end
 
 local function make_run(id, include_text)
 	return {
-		Run = {
+		Run = fixtures.run({
 			id = id,
 			project = "heiko-agent",
 			title = "Edit two roots",
-			agent = "coder",
 			model = "gpt-6-luna",
 			status = { Finished = "Stop" },
-			turn = 1,
 			items = {
 				make_edit_item("call-edit-a", "edit", "root-alpha", "src/lib.rs", DIFF_ROOT_A, false),
 				make_edit_item("call-write-b", "write", "root-beta", "src/lib.rs", DIFF_ROOT_B, true),
 			},
-			plan = empty,
-			limits = { elapsed = { secs = 0, nanos = 0 } },
-			usage = { tokens = 0, cost = 0, plugin_cost = 0 },
-			context = { used = 0 },
-			plugins = empty,
 			plugin_states = {
 				["heiko-tools"] = { grants = make_grants(id, include_text) },
 			},
-			children = empty,
-			origin = "Root",
-			started = "just now",
-			log = empty,
-			cost_before = 0,
 			heads = {},
-		},
+		}),
 	}
 end
 
@@ -198,7 +177,7 @@ t.screen(
 		app:resize(390, 844)
 		app:assert_text("src/lib.rs")
 		app:assert_layout_clean()
-		t.equal(#tool_acts(app:take_events()), 0, "layout switch emits zero PluginAct")
+		t.equal(#ui.plugin_actions(app, "heiko-tools"), 0, "layout switch emits zero PluginAct")
 
 		app:resize(1280, 860)
 		app:assert_layout_clean()
@@ -207,7 +186,7 @@ t.screen(
 		local open_btn = find_button(app, "Open", 244)
 		assert(open_btn ~= nil, "Open button visible on edit card")
 		app:click(open_btn.id)
-		local acts = tool_acts(app:take_events())
+		local acts = ui.plugin_actions(app, "heiko-tools")
 		t.equal(#acts, 1, "Open emits exactly one heiko-tools PluginAct")
 		t.equal(acts[1].action, "open_resource", "action kind is open_resource")
 		t.equal(acts[1].run, "run-artifacts", "open targets active run")
@@ -239,6 +218,6 @@ t.screen(
 		t.equal(has_text(app, "report.log"), false, "removed artifact no longer rendered")
 		app:assert_text("shot.png")
 		app:assert_layout_clean()
-		t.equal(#tool_acts(app:take_events()), 0, "removal emits zero PluginAct")
+		t.equal(#ui.plugin_actions(app, "heiko-tools"), 0, "removal emits zero PluginAct")
 	end
 )

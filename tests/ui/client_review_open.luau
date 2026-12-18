@@ -2,6 +2,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
 local find_button, click_button, has_text, require_client_root =
 	ui.find_button, ui.click_button, ui.has_text, ui.assert_default_root
 
@@ -14,16 +15,6 @@ local empty = json.decode("[]")
 
 local function find_open_button(app, min_x)
 	return find_button(app, "Open pull request", min_x) or find_button(app, "Retry open", min_x)
-end
-
-local function create_events(events)
-	local out = {}
-	for _, ev in ipairs(events) do
-		if type(ev) == "table" and ev.CreatePullRequest ~= nil then
-			table.insert(out, ev.CreatePullRequest)
-		end
-	end
-	return out
 end
 
 local function make_multi_repo_draft(with_sibling, state_agent, state_plugins)
@@ -101,29 +92,16 @@ local function make_opened_multi_repo_pr()
 end
 
 local function make_run(id, status)
-	return {
+	return fixtures.run({
 		id = id,
 		title = "Honor retry-after",
-		agent = "coder",
 		model = "gpt-6-luna",
 		status = status,
-		turn = 1,
-		items = empty,
-		plan = empty,
-		limits = { elapsed = { secs = 0, nanos = 0 } },
-		usage = { tokens = 0, cost = 0, plugin_cost = 0 },
-		context = { used = 0 },
-		plugins = empty,
-		children = empty,
-		origin = "Root",
-		started = "just now",
-		log = empty,
-		cost_before = 0,
 		heads = {
 			["heiko-agent"] = REV_AGENT_A,
 			["heiko-plugins"] = REV_PLUGINS_A,
 		},
-	}
+	})
 end
 
 t.screen(
@@ -168,7 +146,7 @@ t.screen(
 
 		-- Accept Open -> emits exactly one CreatePullRequest with exact sibling_edits.
 		click_button(app, "Open pull request", 244)
-		local sent = create_events(app:take_events())
+		local sent = ui.events(app, "CreatePullRequest")
 		t.equal(#sent, 1, "clicking Open pull request emits exactly one CreatePullRequest")
 		t.equal(sent[1].run, "retry-after", "CreatePullRequest targets retry-after")
 		t.equal(sent[1].title, "Honor retry-after v2", "primary title matches edit")
@@ -187,7 +165,7 @@ t.screen(
 		app:assert_text("Opening pull request...")
 		t.equal(find_open_button(app), nil, "phone: Open button disabled while Opening")
 		app:assert_layout_clean()
-		t.equal(#create_events(app:take_events()), 0, "resize while Opening must not emit CreatePullRequest")
+		t.equal(#ui.events(app, "CreatePullRequest"), 0, "resize while Opening must not emit CreatePullRequest")
 
 		app:resize(1280, 860)
 		app:assert_layout_clean()
@@ -210,7 +188,7 @@ t.screen(
 		app:assert_text("Open failed")
 		assert(find_button(app, "Retry open") ~= nil, "phone: Retry open button visible")
 		app:assert_layout_clean()
-		t.equal(#create_events(app:take_events()), 0, "resize on Failed must not emit CreatePullRequest")
+		t.equal(#ui.events(app, "CreatePullRequest"), 0, "resize on Failed must not emit CreatePullRequest")
 
 		app:resize(1280, 860)
 		local retry_after_resize = find_button(app, "Retry open", 244)
@@ -219,7 +197,7 @@ t.screen(
 
 		-- Intentional retry emits one CreatePullRequest with exact edited payload.
 		click_button(app, "Retry open", 244)
-		local retried = create_events(app:take_events())
+		local retried = ui.events(app, "CreatePullRequest")
 		t.equal(#retried, 1, "Retry open emits exactly one CreatePullRequest")
 		t.equal(retried[1].run, "retry-after", "retry targets retry-after")
 		t.equal(retried[1].title, "Honor retry-after v2", "retry preserves primary title")
@@ -237,7 +215,7 @@ t.screen(
 		app:assert_text("Opened 2 pull requests")
 		t.equal(find_open_button(app, 244), nil, "Opened state never offers ship-open")
 		app:assert_layout_clean()
-		t.equal(#create_events(app:take_events()), 0, "Opened state emits no further CreatePullRequest")
+		t.equal(#ui.events(app, "CreatePullRequest"), 0, "Opened state emits no further CreatePullRequest")
 	end
 )
 
@@ -319,14 +297,14 @@ t.screen(
 		})
 		t.equal(find_open_button(app, 244), nil, "expired open grant (live run) must remove ship-open")
 		app:assert_layout_clean()
-		t.equal(#create_events(app:take_events()), 0, "no CreatePullRequest emitted on drift or expired grant")
+		t.equal(#ui.events(app, "CreatePullRequest"), 0, "no CreatePullRequest emitted on drift or expired grant")
 
 		-- 4. Unrelated PR response while Opening cannot settle in-flight Open request.
 		app:host_update({
 			Run = make_run("retry-after", { Finished = "Stop" }),
 		})
 		click_button(app, "Open pull request", 244)
-		t.equal(#create_events(app:take_events()), 1, "Open emits one CreatePullRequest")
+		t.equal(#ui.events(app, "CreatePullRequest"), 1, "Open emits one CreatePullRequest")
 		app:assert_text("Opening pull request...")
 
 		app:host_update({
@@ -338,6 +316,6 @@ t.screen(
 		app:assert_text("Opening pull request...")
 		t.equal(has_text(app, "Opened 2 pull requests", 244), false, "peer response must not settle Opening")
 		t.equal(find_open_button(app, 244), nil, "Open stays disabled while Opening")
-		t.equal(#create_events(app:take_events()), 0, "no extra CreatePullRequest on peer response")
+		t.equal(#ui.events(app, "CreatePullRequest"), 0, "no extra CreatePullRequest on peer response")
 	end
 )

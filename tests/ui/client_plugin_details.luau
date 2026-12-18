@@ -1,52 +1,17 @@
 local t = require("heiko").test
 local ui = require("ui")
+local fixtures = require("fixtures")
+local button = ui.only_hittable_button
+local visible_text = ui.visible_text
 
 local function publish(app, overview)
 	local empty = json.decode("[]")
-	app:host_update({
-		Catalog = {
-			agent = "coder",
-			plugins = { { name = "heiko-luau-plugins", description = "Luau plugins", ui = true } },
-			projects = { { id = "work", name = "Work", repos = empty, hidden = false } },
-			slots = empty,
-			plugin_data = { ["heiko-luau-plugins"] = overview },
-			repos = empty,
-			open_projects = empty,
-			closed_runs = empty,
-			store = { path = "", size = "", sample_query = "" },
-			pull_requests = false,
-			checkout = "Unknown",
-			models = {
-				options = empty,
-				settings = { hidden = empty },
-				agents = empty,
-				access = { label = "", signed_in = false },
-			},
-		},
-	})
-end
-
-local function button(app, label)
-	local matches = {}
-	for _, element in app:elements() do
-		if element.kind == "button" and element.text == label and pcall(function()
-			app:assert_hittable(element.id)
-		end) then
-			table.insert(matches, element.id)
-		end
-	end
-	t.equal(#matches, 1, label)
-	return matches[1]
-end
-
-local function visible_text(app)
-	local lines = {}
-	for _, element in app:elements() do
-		if element.text and element.text ~= "" then
-			table.insert(lines, element.text)
-		end
-	end
-	return table.concat(lines, "\n")
+	app:host_update(fixtures.catalog({
+		plugins = { { name = "heiko-luau-plugins", description = "Luau plugins", ui = true } },
+		projects = { { id = "work", name = "Work", repos = empty, hidden = false } },
+		slots = empty,
+		plugin_data = { ["heiko-luau-plugins"] = overview },
+	}))
 end
 
 t.screen(

@@ -77,6 +77,15 @@ Name tests for an action and an observable result. Open the smallest fixture
 that fits the test, or start fresh for an onboarding journey. Scope setup
 helpers to the suite that owns them.
 
+A helper that two files need lives in `helpers/`, and a test file requires it
+by its file name. Look there before writing a local one:
+
+- `require("ui")`: finding elements, clicks, text and button checks, and
+  filters over the events the app sent.
+- `require("fixtures")`: `Catalog` and `Run` host payloads with their
+  defaults filled in, and the seeding several suites share.
+- `require("transcript")`: checks on transcript rows.
+
 ## Writing a test
 
 Register tests with `t.screen(name, function(app) ... end)` (available both

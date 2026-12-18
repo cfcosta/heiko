@@ -2,6 +2,8 @@
 local heiko = require("heiko")
 local t = heiko.test
 local find_by_id = require("ui").find_by_id
+local ui = require("ui")
+local has_text_substr = ui.has_text_substr
 
 local g = t.gen
 
@@ -142,20 +144,6 @@ local function find_issue_button(app, needle)
 	return find_button_matching(app, function(e)
 		return e.text ~= nil and string.find(e.text, needle, 1, true) ~= nil
 	end, needle)
-end
-
-local function has_text_substr(app, needle, min_x, max_x)
-	for _, el in ipairs(app:elements()) do
-		if
-			el.text ~= nil
-			and string.find(el.text, needle, 1, true) ~= nil
-			and (min_x == nil or el.x >= min_x)
-			and (max_x == nil or el.x <= max_x)
-		then
-			return true
-		end
-	end
-	return false
 end
 
 -- Positive witness that coordinate clicks (`click_xy`, as used by the layout

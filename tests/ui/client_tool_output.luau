@@ -2,43 +2,15 @@
 -- spans, long listing pagination, malformed details fallback, and inert command
 -- text proofs (#375).
 local heiko = require("heiko")
+local transcript = require("transcript")
+local ui = require("ui")
+local fixtures = require("fixtures")
+local background_rows_hold = transcript.background_rows_hold
+local has_text_substr = ui.has_text_substr
+local click_button = ui.click_button
+local setup_catalog = fixtures.seed_alpha
+local find_by_id = ui.find_by_id
 local t = heiko.test
-
-local function setup_catalog(app)
-	app:seed_catalog({
-		projects = {
-			{ id = "proj-a", name = "Alpha" },
-		},
-	})
-end
-
-local function click_button(app, label, min_x)
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and el.text == label and (min_x == nil or el.x >= min_x) then
-			app:click(el.id)
-			return
-		end
-	end
-	error("missing button " .. label)
-end
-
-local function find_by_id(app, id)
-	for _, el in ipairs(app:elements()) do
-		if el.id == id then
-			return el
-		end
-	end
-	return nil
-end
-
-local function has_text_substr(app, needle, min_x)
-	for _, el in ipairs(app:elements()) do
-		if el.text ~= nil and string.find(el.text, needle, 1, true) ~= nil and (min_x == nil or el.x >= min_x) then
-			return true
-		end
-	end
-	return false
-end
 
 local function has_button_containing(app, needle)
 	for _, el in ipairs(app:elements()) do
@@ -72,37 +44,6 @@ local function end_tool(app, run_id, call_id, text, details, is_error)
 			is_error = is_error or false,
 		},
 	})
-end
-
-local function background_rows_hold(app, width)
-	app:assert_layout_clean()
-	local marks, receipts = {}, {}
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "mark" then
-			marks[el.id] = el
-		elseif el.kind == "receipt" then
-			receipts[el.id] = el
-		end
-	end
-	local want = {
-		bg1 = { said = "exit 0 · 12 s", mark = "none" },
-		bg2 = { said = "exit 1 · 2 m 05 s", mark = "failing" },
-		bg3 = { said = "process 7", mark = "working" },
-	}
-	for call, row in pairs(want) do
-		local mark, receipt = marks["mark-" .. call], receipts["receipt-" .. call]
-		t.equal(mark ~= nil, true, call .. " has its mark")
-		t.equal(receipt ~= nil, true, call .. " has its receipt")
-		t.equal(receipt.text, row.said, call .. "'s receipt")
-		t.equal(mark.text, row.mark, call .. "'s mark")
-		t.equal(string.find(receipt.text, "running", 1, true), nil, call .. " never says running")
-		t.equal(receipt.w > 0 and receipt.h > 0, true, call .. "'s receipt shows")
-		t.equal(receipt.x >= 0 and receipt.x + receipt.w <= width + 1, true, call .. "'s receipt is on screen")
-		t.equal(receipt.x >= mark.x + mark.w, true, call .. "'s receipt comes after its mark")
-		local mark_mid = mark.y + mark.h / 2
-		local receipt_mid = receipt.y + receipt.h / 2
-		t.equal(math.abs(receipt_mid - mark_mid) < 12, true, call .. "'s receipt is on its mark's line")
-	end
 end
 
 local function open_run(app, id, title)

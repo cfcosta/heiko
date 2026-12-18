@@ -2,36 +2,10 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
+local setup_catalog = fixtures.seed_alpha_beta
+local seed_waiting = fixtures.seed_waiting
 local click_button = ui.click_button
-
-local function setup_catalog(app)
-	app:seed_catalog({
-		projects = {
-			{ id = "proj-a", name = "Alpha" },
-			{ id = "proj-b", name = "Beta" },
-		},
-	})
-end
-
-local function seed_waiting(app, id, title, prompt, project)
-	app:seed_run({
-		id = id,
-		title = title,
-		project = project or "proj-a",
-		inbox_status = "waiting",
-		prompt = prompt,
-	})
-end
-
-local function say_events(events)
-	local out = {}
-	for _, ev in ipairs(events) do
-		if type(ev) == "table" and ev.Say ~= nil then
-			table.insert(out, ev.Say)
-		end
-	end
-	return out
-end
 
 t.screen("client_composer_media_draft_ownership_remove_switch_submit_retry", function(app)
 	app:desktop()
@@ -79,7 +53,7 @@ t.screen("client_composer_media_draft_ownership_remove_switch_submit_retry", fun
 	app:click("composer-input")
 	app:type("Inspect second image")
 	app:click("composer-submit")
-	local sent = say_events(app:take_events())
+	local sent = ui.events(app, "Say")
 	t.equal(#sent, 1, "submitting emits one Say event")
 	t.equal(sent[1].text, "Inspect second image")
 	t.equal(#sent[1].images, 1, "Say carries only the remaining attachment")

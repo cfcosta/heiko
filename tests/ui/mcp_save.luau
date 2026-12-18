@@ -1,6 +1,10 @@
 -- Server entries stay in the editing window until a matching save completes.
 local t = require("heiko").test
 local ui = require("ui")
+local find_button = ui.find_button
+local click_btn = ui.click_button
+local assert_btn_hittable = ui.assert_button_hittable
+local assert_btn_absent = ui.assert_button_absent
 local config = '{"url":"https://example.invalid/mcp"}'
 
 local click = ui.click
@@ -11,30 +15,6 @@ local function field(app, kind)
 		if string.sub(el.id, 1, #prefix) == prefix then return el end
 	end
 	error("missing MCP " .. kind .. " input")
-end
-
-local function find_button(app, label)
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and el.text == label then return el end
-	end
-	return nil
-end
-
-local function click_btn(app, label)
-	local btn = find_button(app, label)
-	assert(btn ~= nil, "missing button " .. label)
-	app:assert_hittable(btn.id)
-	app:click(btn.id)
-end
-
-local function assert_btn_hittable(app, label)
-	local btn = find_button(app, label)
-	assert(btn ~= nil, "missing button " .. label)
-	app:assert_hittable(btn.id)
-end
-
-local function assert_btn_absent(app, label)
-	t.equal(find_button(app, label), nil, "expected button to be absent: " .. label)
 end
 
 local function fill(app, kind, text)

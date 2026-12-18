@@ -2,26 +2,11 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
+local setup_catalog = fixtures.seed_alpha_beta
+local seed_waiting = fixtures.seed_waiting
+local composer_text = ui.composer_text
 local click_button = ui.click_button
-
-local function setup_catalog(app)
-	app:seed_catalog({
-		projects = {
-			{ id = "proj-a", name = "Alpha" },
-			{ id = "proj-b", name = "Beta" },
-		},
-	})
-end
-
-local function seed_waiting(app, id, title, prompt, project)
-	app:seed_run({
-		id = id,
-		title = title,
-		project = project or "proj-a",
-		inbox_status = "waiting",
-		prompt = prompt,
-	})
-end
 
 local function count_composer_inputs(app)
 	local count = 0
@@ -31,10 +16,6 @@ local function count_composer_inputs(app)
 		end
 	end
 	return count
-end
-
-local function composer_text(app)
-	return assert(ui.find_by_id(app, "composer-input"), "missing composer-input").text
 end
 
 local function say_or_new_run(events)

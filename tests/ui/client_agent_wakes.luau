@@ -2,6 +2,9 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
+local make_run = fixtures.live_run
+local find_button = ui.find_button
 local has_text, require_client_root = ui.has_text, ui.assert_default_root
 
 local SECRET_CANARY = "SECRET_WAKES_KEY_MUST_NOT_LEAK_363"
@@ -24,29 +27,6 @@ local function seed_projects()
 			hidden = false,
 			plugins = { ["heiko-agents"] = { agent = "beta" } },
 		},
-	}
-end
-
-local function make_run(id, project)
-	return {
-		id = id,
-		title = id,
-		agent = "coder",
-		model = "gpt-6-luna",
-		project = project,
-		status = "Running",
-		turn = 1,
-		items = empty,
-		plan = empty,
-		limits = { elapsed = { secs = 0, nanos = 0 } },
-		usage = { tokens = 0, cost = 0, plugin_cost = 0 },
-		context = { used = 0 },
-		plugins = empty,
-		children = empty,
-		origin = "Root",
-		started = "just now",
-		log = empty,
-		cost_before = 0,
 	}
 end
 
@@ -93,37 +73,12 @@ local function agent_entry(name, chat, triggers, scheduled)
 end
 
 local function publish(app, agents)
-	app:host_update({
-		Catalog = {
-			agent = "coder",
-			plugins = empty,
-			projects = seed_projects(),
-			repos = empty,
-			open_projects = empty,
-			closed_runs = empty,
-			store = { path = "", size = "", sample_query = "" },
-			pull_requests = false,
-			checkout = "Unknown",
-			plugin_data = {
-				["heiko-agents"] = { agents = agents },
-			},
-			models = {
-				options = empty,
-				settings = { hidden = empty },
-				agents = empty,
-				access = { label = "", signed_in = false },
-			},
+	app:host_update(fixtures.catalog({
+		projects = seed_projects(),
+		plugin_data = {
+			["heiko-agents"] = { agents = agents },
 		},
-	})
-end
-
-local function find_button(app, label, min_x)
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and el.text == label and (min_x == nil or el.x >= min_x) then
-			return el
-		end
-	end
-	return nil
+	}))
 end
 
 local function find_row_button(app, row_text, button_label, min_x)

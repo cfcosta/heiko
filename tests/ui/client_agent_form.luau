@@ -1,5 +1,7 @@
 local t = require("heiko").test
 local ui = require("ui")
+local focus = ui.focus_agent_field
+local type_into = ui.type_into_agent_field
 local button, press = ui.button_id, ui.click_button
 
 local function window(app, id)
@@ -22,17 +24,6 @@ local function open(app)
 	assert(root.owner.contribution == "window" and #root.digest == 64)
 	assert(not root.body_adapter, "New Agent rendered through the Rust page adapter")
 	app:assert_visible("New agent")
-end
-
-local function focus(app, label)
-	local field = app:agent_form("field", { label = label })
-	app:assert_hittable(field)
-	app:click(field)
-end
-
-local function type_into(app, label, value)
-	focus(app, label)
-	app:type(value)
 end
 
 local function review(app)

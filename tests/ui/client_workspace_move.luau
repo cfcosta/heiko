@@ -3,20 +3,14 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
+local open_client_dirty = fixtures.open_client_dirty
 local g = t.gen
 local find_button, click_button, has_text, require_client_root =
 	ui.find_button, ui.click_button, ui.has_text, ui.assert_default_root
 
 local project = "heiko-agent"
 local targets = { "retry-after", "mutants-triage", "rotation-jitter" }
-
-local function open_client_dirty(app, mode)
-	app[mode](app)
-	app:open("client-inbox")
-	app:open("workspace-dirty")
-	app:take_events()
-	require_client_root(app, "Workspace")
-end
 
 local function make_runs(order)
 	local out = {}

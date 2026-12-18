@@ -2,6 +2,9 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
+local make_run = fixtures.live_run
+local assert_no_canary = ui.assert_no_canary
 local click_button = ui.click_button
 
 local CANARY_ADD = "sk-agent-keys-canary-364-add-never-leak"
@@ -29,92 +32,36 @@ local function agent_entry(name, chat, secrets)
 	}
 end
 
-local function make_run(id, project)
-	return {
-		id = id,
-		title = id,
-		agent = "coder",
-		model = "gpt-6-luna",
-		project = project,
-		status = "Running",
-		turn = 1,
-		items = empty,
-		plan = empty,
-		limits = { elapsed = { secs = 0, nanos = 0 } },
-		usage = { tokens = 0, cost = 0, plugin_cost = 0 },
-		context = { used = 0 },
-		plugins = empty,
-		children = empty,
-		origin = "Root",
-		started = "just now",
-		log = empty,
-		cost_before = 0,
-	}
-end
-
 local function publish_agents(app, triage_secrets, release_secrets)
-	app:host_update({
-		Catalog = {
-			agent = "coder",
-			plugins = empty,
-			projects = {
-				{ id = "home", name = "Home", repos = empty, hidden = false },
-				{
-					id = "proj-triage",
-					name = "triage-bot",
-					repos = empty,
-					hidden = false,
-					plugins = { ["heiko-agents"] = { agent = "triage-bot" } },
-				},
-				{
-					id = "proj-release",
-					name = "release-bot",
-					repos = empty,
-					hidden = false,
-					plugins = { ["heiko-agents"] = { agent = "release-bot" } },
-				},
+	app:host_update(fixtures.catalog({
+		projects = {
+			{ id = "home", name = "Home", repos = empty, hidden = false },
+			{
+				id = "proj-triage",
+				name = "triage-bot",
+				repos = empty,
+				hidden = false,
+				plugins = { ["heiko-agents"] = { agent = "triage-bot" } },
 			},
-			repos = empty,
-			open_projects = empty,
-			closed_runs = empty,
-			store = { path = "", size = "", sample_query = "" },
-			pull_requests = false,
-			checkout = "Unknown",
-			plugin_data = {
-				["heiko-agents"] = {
-					agents = {
-						agent_entry("triage-bot", "agent-pr-triage", triage_secrets),
-						agent_entry("release-bot", "run-release", release_secrets),
-					},
-				},
-			},
-			models = {
-				options = empty,
-				settings = { hidden = empty },
-				agents = empty,
-				access = { label = "", signed_in = false },
+			{
+				id = "proj-release",
+				name = "release-bot",
+				repos = empty,
+				hidden = false,
+				plugins = { ["heiko-agents"] = { agent = "release-bot" } },
 			},
 		},
-	})
+		plugin_data = {
+			["heiko-agents"] = {
+				agents = {
+					agent_entry("triage-bot", "agent-pr-triage", triage_secrets),
+					agent_entry("release-bot", "run-release", release_secrets),
+				},
+			},
+		},
+	}))
 	app:host_update({ Run = make_run("agent-pr-triage", "proj-triage") })
 	app:host_update({ Run = make_run("run-release", "proj-release") })
-end
-
-local function assert_no_canary(app, canary)
-	for _, el in ipairs(app:elements()) do
-		assert(not string.find(el.text, canary, 1, true), "secret canary exposed in element text")
-		assert(not string.find(el.id, canary, 1, true), "secret canary exposed in element id")
-	end
-end
-
-local function take_agent_acts(app)
-	local out = {}
-	for _, act in ipairs(ui.events(app, "PluginAct")) do
-		if act.plugin == "heiko-agents" then
-			table.insert(out, act.action)
-		end
-	end
-	return out
 end
 
 local function open_triage_chat(app)
@@ -175,7 +122,7 @@ t.screen("client_agent_keys adds replaces cancels and removes through trusted sl
 	assert_no_canary(app, CANARY_ADD)
 	click_button(app, "Save key")
 
-	local added = take_agent_acts(app)
+	local added = ui.plugin_actions(app, "heiko-agents")
 	t.equal(#added, 1, "add key emits one PluginAct")
 	t.equal(added[1], {
 		act = "set_secret",
@@ -210,7 +157,7 @@ t.screen("client_agent_keys adds replaces cancels and removes through trusted sl
 	assert_no_canary(app, CANARY_REPLACE)
 	click_button(app, "Save key")
 
-	local replaced = take_agent_acts(app)
+	local replaced = ui.plugin_actions(app, "heiko-agents")
 	t.equal(#replaced, 1, "replace key emits one PluginAct")
 	t.equal(replaced[1], {
 		act = "set_secret",
@@ -239,15 +186,15 @@ t.screen("client_agent_keys adds replaces cancels and removes through trusted sl
 	app:type(CANARY_CANCEL)
 	assert_no_canary(app, CANARY_CANCEL)
 	click_button(app, "Cancel")
-	t.equal(#take_agent_acts(app), 0, "cancel must not emit PluginAct")
+	t.equal(#ui.plugin_actions(app, "heiko-agents"), 0, "cancel must not emit PluginAct")
 	ui.assert_not_hittable(app, "agent-keys-value-input", "cancel must close secret input")
 
 	-- Remove key through native confirmation.
 	app:take_events()
 	click_button(app, "Remove")
-	t.equal(#take_agent_acts(app), 0, "request_remove must require confirmation")
+	t.equal(#ui.plugin_actions(app, "heiko-agents"), 0, "request_remove must require confirmation")
 	click_button(app, "Confirm remove")
-	local removed = take_agent_acts(app)
+	local removed = ui.plugin_actions(app, "heiko-agents")
 	t.equal(#removed, 1, "confirm remove emits one PluginAct")
 	t.equal(removed[1], {
 		act = "remove_secret",
@@ -282,7 +229,7 @@ t.screen("client_agent_keys cancels cleanly on navigation and never leaks secret
 
 	-- Navigating away before confirm cancels entry with zero emitted actions.
 	click_button(app, "Back")
-	t.equal(#take_agent_acts(app), 0, "navigating away must not emit PluginAct")
+	t.equal(#ui.plugin_actions(app, "heiko-agents"), 0, "navigating away must not emit PluginAct")
 	assert_no_canary(app, CANARY_CANCEL)
 	assert_no_canary(app, CANARY_INJECTED)
 	ui.assert_not_hittable(app, "agent-keys-value-input", "navigation must close secret input")

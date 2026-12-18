@@ -1,5 +1,6 @@
 local t = require("heiko").test
 local ui = require("ui")
+local type_into = ui.type_into_agent_field
 local name = "daily-review"
 
 local press = ui.click_button
@@ -16,17 +17,6 @@ local function open_form(app)
 	app:agent_form("open")
 	app:agent_form("catalog")
 	app:assert_visible("New agent")
-end
-
-local function focus(app, label)
-	local field = app:agent_form("field", { label = label })
-	app:assert_hittable(field)
-	app:click(field)
-end
-
-local function type_into(app, label, value)
-	focus(app, label)
-	app:type(value)
 end
 
 local function start_and_confirm(app, caption)

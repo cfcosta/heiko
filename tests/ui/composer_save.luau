@@ -1,11 +1,6 @@
 local t = require("heiko").test
-
-local function composer(app)
-	for _, el in ipairs(app:elements()) do
-		if el.id == "composer-input" then return el.text end
-	end
-	error("missing composer")
-end
+local ui = require("ui")
+local composer = ui.composer_text
 
 local function write(app, text)
 	app:click("composer-input")

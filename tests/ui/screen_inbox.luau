@@ -256,16 +256,6 @@ t.screen("client_inbox_list keeps offscreen preview bodies out of the list", fun
 	t.equal(#app:take_events(), 0)
 end)
 
-local function say_events(events)
-	local out = {}
-	for _, ev in ipairs(events) do
-		if type(ev) == "table" and ev.Say ~= nil then
-			table.insert(out, ev.Say)
-		end
-	end
-	return out
-end
-
 local function has_new_run(events)
 	for _, ev in ipairs(events) do
 		if type(ev) == "table" and ev.NewRun ~= nil then
@@ -273,16 +263,6 @@ local function has_new_run(events)
 		end
 	end
 	return false
-end
-
-local function plugin_act_events(events)
-	local out = {}
-	for _, ev in ipairs(events) do
-		if type(ev) == "table" and ev.PluginAct ~= nil then
-			table.insert(out, ev.PluginAct)
-		end
-	end
-	return out
 end
 
 t.screen("client_inbox_preview isolates drafts across A/B/C, replies only to B, and opens B", function(app)
@@ -322,7 +302,7 @@ t.screen("client_inbox_preview isolates drafts across A/B/C, replies only to B, 
 	app:take_events()
 	click(app, "Send")
 	local sent = app:take_events()
-	local says = say_events(sent)
+	local says = ui.pick(sent, "Say")
 	t.equal(#says, 1, "only one Say event emitted")
 	t.equal(says[1].run, "run-b", "only previewed run B receives the reply")
 	t.equal(says[1].text, "reply for B", "B receives its own draft text")
@@ -331,14 +311,14 @@ t.screen("client_inbox_preview isolates drafts across A/B/C, replies only to B, 
 	-- Redraws after send must not repeat a send.
 	app:resize(720, 900)
 	app:resize(1440, 900)
-	t.equal(#say_events(app:take_events()), 0, "redraws must not repeat a send")
+	t.equal(#ui.events(app, "Say"), 0, "redraws must not repeat a send")
 
 	-- C's draft is preserved independently.
 	click_row(app, "Run C other", true)
 	app:assert_route('Inbox { done: false, item: Some("inbox-run-c") }')
 	app:take_events()
 	click(app, "Send")
-	local c_says = say_events(app:take_events())
+	local c_says = ui.events(app, "Say")
 	t.equal(#c_says, 1, "C still has its independent draft ready to send")
 	t.equal(c_says[1].run, "run-c")
 	t.equal(c_says[1].text, "draft for C")
@@ -373,7 +353,7 @@ t.screen("client_inbox_preview guards removed items, disabled Enter, and preserv
 	app:take_events()
 	app:key("enter")
 	local empty_enter = app:take_events()
-	t.equal(#say_events(empty_enter), 0, "disabled Send cannot fire through Enter")
+	t.equal(#ui.pick(empty_enter, "Say"), 0, "disabled Send cannot fire through Enter")
 	t.equal(has_new_run(empty_enter), false, "disabled Send Enter never emits NewRun")
 
 	-- Save draft for C, then start typing in B and remove B mid-typing.
@@ -391,14 +371,14 @@ t.screen("client_inbox_preview guards removed items, disabled Enter, and preserv
 	ui.assert_not_hittable(app, "Send")
 	app:key("enter")
 	local after_remove = app:take_events()
-	t.equal(#say_events(after_remove), 0, "removed B cannot emit Say to A or C")
+	t.equal(#ui.pick(after_remove, "Say"), 0, "removed B cannot emit Say to A or C")
 	t.equal(has_new_run(after_remove), false, "removed B cannot emit NewRun")
 
 	-- Switching to C confirms C's draft is untouched.
 	click_row(app, "Run C other", true)
 	app:take_events()
 	click(app, "Send")
-	local c_says = say_events(app:take_events())
+	local c_says = ui.events(app, "Say")
 	t.equal(#c_says, 1)
 	t.equal(c_says[1].run, "run-c")
 	t.equal(c_says[1].text, "preserve C")
@@ -424,7 +404,7 @@ t.screen("client_inbox_preview dispatches plugin preview actions without redraw 
 	app:take_events()
 	app:resize(720, 900)
 	app:resize(1440, 900)
-	t.equal(#plugin_act_events(app:take_events()), 0, "redraws must not fire plugin actions")
+	t.equal(#ui.events(app, "PluginAct"), 0, "redraws must not fire plugin actions")
 
 	local row_act = nil
 	for _, el in ipairs(app:elements()) do
@@ -444,7 +424,7 @@ t.screen("client_inbox_preview dispatches plugin preview actions without redraw 
 	end
 	assert(answer_btn, "Luau Inbox preview renders plugin answer button")
 	click(app, answer_btn.id)
-	local acts = plugin_act_events(app:take_events())
+	local acts = ui.events(app, "PluginAct")
 	t.equal(#acts, 1, "clicking plugin preview answer emits one PluginAct")
 	t.equal(acts[1].plugin == "heiko-luau-plugins" or acts[1].plugin == "heiko-mcp", true, "plugin preview action emits PluginAct")
 	app:assert_layout_clean()
@@ -470,7 +450,7 @@ for _, width in ipairs({390, 719}) do
 		app:type("phone reply B")
 		app:take_events()
 		click(app, "Send")
-		local says = say_events(app:take_events())
+		local says = ui.events(app, "Say")
 		t.equal(#says, 1)
 		t.equal(says[1].run, "phone-b")
 		t.equal(says[1].text, "phone reply B")

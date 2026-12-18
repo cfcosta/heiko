@@ -5,6 +5,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
 
 local SECRET_CANARY = "mgmt-secret-canary-406-never-leak"
 local provider_slot = "heiko.provider"
@@ -30,61 +31,46 @@ end
 
 local function publish_management_catalog(app, providers, servers)
 	local empty = json.decode("[]")
-	app:host_update({
-		Catalog = {
-			agent = "coder",
-			plugins = {
-				{ name = chatgpt, description = "Provider", ui = true },
-				{ name = openrouter, description = "Provider", ui = true },
-				{ name = "heiko-decide", description = "TypeSafe", ui = true },
-				{ name = "heiko-mcp", description = "MCP", ui = true },
-			},
-			projects = {
-				{
-					id = "heiko-agent",
-					name = "Heiko",
-					repos = empty,
-					hidden = false,
-					plugins = {
-						["heiko-mcp"] = {
-							started = true,
-							servers = servers,
-							pending = empty,
-						},
+	app:host_update(fixtures.catalog({
+		plugins = {
+			{ name = chatgpt, description = "Provider", ui = true },
+			{ name = openrouter, description = "Provider", ui = true },
+			{ name = "heiko-decide", description = "TypeSafe", ui = true },
+			{ name = "heiko-mcp", description = "MCP", ui = true },
+		},
+		projects = {
+			{
+				id = "heiko-agent",
+				name = "Heiko",
+				repos = empty,
+				hidden = false,
+				plugins = {
+					["heiko-mcp"] = {
+						started = true,
+						servers = servers,
+						pending = empty,
 					},
 				},
-			},
-			slots = { { name = provider_slot, candidates = providers } },
-			plugin_data = {
-				["heiko-decide"] = { keyed = false },
-				["heiko-mcp"] = { servers = servers },
-				["heiko-luau-plugins"] = {
-					plugins = {
-						{
-							name = "heiko-memory",
-							description = "Memory",
-							version = "1.0.0",
-							standing = { state = "active" },
-							tests = empty,
-							keeps_earlier = false,
-						},
-					},
-				},
-			},
-			repos = empty,
-			open_projects = empty,
-			closed_runs = empty,
-			store = { path = "", size = "", sample_query = "" },
-			pull_requests = false,
-			checkout = "Unknown",
-			models = {
-				options = empty,
-				settings = { hidden = empty },
-				agents = empty,
-				access = { label = "", signed_in = false },
 			},
 		},
-	})
+		slots = { { name = provider_slot, candidates = providers } },
+		plugin_data = {
+			["heiko-decide"] = { keyed = false },
+			["heiko-mcp"] = { servers = servers },
+			["heiko-luau-plugins"] = {
+				plugins = {
+					{
+						name = "heiko-memory",
+						description = "Memory",
+						version = "1.0.0",
+						standing = { state = "active" },
+						tests = empty,
+						keeps_earlier = false,
+					},
+				},
+			},
+		},
+	}))
 end
 
 t.screen("client_management_ownership_plugins_roles_mcp_and_settings_parity", function(app)

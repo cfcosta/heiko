@@ -2,6 +2,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
 local has_text, require_client_root = ui.has_text, ui.assert_default_root
 
 local empty = json.decode("[]")
@@ -44,31 +45,18 @@ local function make_catalog(projects_spec, decisions)
 			},
 		})
 	end
-	return {
-		Catalog = {
-			agent = "coder",
-			plugins = { { name = "heiko-direnv", description = "direnv", ui = true } },
-			projects = projects,
-			repos = if #repos == 0 then empty else repos,
-			open_projects = { "proj-alpha" },
-			closed_runs = empty,
-			store = { path = "", size = "", sample_query = "" },
-			pull_requests = false,
-			checkout = "Unknown",
-			plugin_data = {},
-			plugin_settings = {
-				["heiko-direnv"] = {
-					repos = decisions,
-				},
-			},
-			models = {
-				options = empty,
-				settings = { hidden = empty },
-				agents = empty,
-				access = { label = "", signed_in = false },
+	return fixtures.catalog({
+		plugins = { { name = "heiko-direnv", description = "direnv", ui = true } },
+		projects = projects,
+		repos = if #repos == 0 then empty else repos,
+		open_projects = { "proj-alpha" },
+		plugin_data = {},
+		plugin_settings = {
+			["heiko-direnv"] = {
+				repos = decisions,
 			},
 		},
-	}
+	})
 end
 
 local function take_direnv_decisions(app)

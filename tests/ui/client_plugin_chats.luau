@@ -1,5 +1,9 @@
 -- Plugin workspace links, scope switching, chats, and Write a plugin (#372).
 local t = require("heiko").test
+local ui = require("ui")
+local fixtures = require("fixtures")
+local button = ui.only_hittable_button
+local visible_text = ui.visible_text
 local empty = json.decode("[]")
 
 local function publish(app, own_project, with_manager)
@@ -9,104 +13,54 @@ local function publish(app, own_project, with_manager)
 			{ name = "heiko-luau-plugins", description = "Luau plugins", ui = true },
 		}
 	end
-	app:host_update({
-		Catalog = {
-			agent = "coder",
-			agent_source = "/home/alice/.config/heiko/agent-secret-cfg.toml",
-			plugins = plugins,
-			slots = empty,
-			projects = {
-				{ id = "acme-app", name = "Acme", repos = empty },
-				{ id = "acme-api", name = "Acme API", repos = empty },
-				{ id = "plugins-ws", name = "Plugins", repos = empty },
-			},
-			plugin_data = {
-				["heiko-luau-plugins"] = {
-					own_project = own_project,
-					plugins = {
-						{
-							name = "todo-helper",
-							description = "Tracks todos",
-							version = "1.0.0",
-							standing = { state = "active" },
-							keeps_earlier = false,
-							tests = {
-								{ file = "tests/todo.luau", name = "adds item", passed = true },
-							},
+	app:host_update(fixtures.catalog({
+		agent_source = "/home/alice/.config/heiko/agent-secret-cfg.toml",
+		plugins = plugins,
+		slots = empty,
+		projects = {
+			{ id = "acme-app", name = "Acme", repos = empty },
+			{ id = "acme-api", name = "Acme API", repos = empty },
+			{ id = "plugins-ws", name = "Plugins", repos = empty },
+		},
+		plugin_data = {
+			["heiko-luau-plugins"] = {
+				own_project = own_project,
+				plugins = {
+					{
+						name = "todo-helper",
+						description = "Tracks todos",
+						version = "1.0.0",
+						standing = { state = "active" },
+						keeps_earlier = false,
+						tests = {
+							{ file = "tests/todo.luau", name = "adds item", passed = true },
 						},
 					},
 				},
 			},
-			repos = {
-				{
-					id = "heiko-plugins",
-					project = "plugins-ws",
-					name = "heiko-plugins",
-					path = "/home/alice/secret/heiko-plugins",
-				},
-			},
-			open_projects = empty,
-			closed_runs = empty,
-			store = { path = "", size = "", sample_query = "" },
-			pull_requests = false,
-			checkout = "Unknown",
-			models = {
-				options = empty,
-				settings = { hidden = empty },
-				agents = empty,
-				access = { label = "", signed_in = false },
+		},
+		repos = {
+			{
+				id = "heiko-plugins",
+				project = "plugins-ws",
+				name = "heiko-plugins",
+				path = "/home/alice/secret/heiko-plugins",
 			},
 		},
-	})
+	}))
 end
 
 local function publish_run(app, id, project, title)
 	app:host_update({
-		Run = {
+		Run = fixtures.run({
 			id = id,
 			title = title,
-			agent = "coder",
 			model = "gpt-6.2-sol",
 			project = project,
 			repos = empty,
 			status = "Interrupted",
-			turn = 1,
-			items = empty,
-			plan = empty,
-			limits = { elapsed = { secs = 0, nanos = 0 } },
-			usage = { tokens = 0, cost = 0, plugin_cost = 0 },
-			context = { used = 0 },
-			plugins = empty,
-			children = empty,
-			origin = "Root",
-			started = "just now",
-			log = empty,
-			cost_before = 0.0,
-		},
+		}),
 	})
-end
-
-local function button(app, label, min_x)
-	local matches = {}
-	for _, element in app:elements() do
-		if element.kind == "button" and element.text == label and (min_x == nil or element.x >= min_x) and pcall(function()
-			app:assert_hittable(element.id)
-		end) then
-			table.insert(matches, element.id)
-		end
-	end
-	t.equal(#matches, 1, label)
-	return matches[1]
-end
-
-local function visible_text(app)
-	local lines = {}
-	for _, element in app:elements() do
-		if element.text and element.text ~= "" then
-			table.insert(lines, element.text)
-		end
-	end
-	return table.concat(lines, "\n")
 end
 
 t.screen(

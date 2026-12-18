@@ -56,6 +56,17 @@ function ui.find_button(app, label, min_x)
 	return nil
 end
 
+-- Every button with this label, in drawing order.
+function ui.find_buttons(app, label, min_x)
+	local out = {}
+	for _, el in ipairs(app:elements()) do
+		if el.kind == "button" and el.text == label and (min_x == nil or el.x >= min_x) then
+			table.insert(out, el)
+		end
+	end
+	return out
+end
+
 function ui.button_id(app, label, min_x)
 	local el = ui.find_button(app, label, min_x)
 	return el and el.id or nil
@@ -82,6 +93,96 @@ function ui.has_text(app, expected, min_x)
 	return ui.count_text(app, expected, min_x) > 0
 end
 
+function ui.assert_button_hittable(app, label)
+	local btn = assert(ui.find_button(app, label), "missing button " .. label)
+	app:assert_hittable(btn.id)
+end
+
+function ui.assert_button_absent(app, label)
+	t.equal(ui.find_button(app, label), nil, "expected button to be absent: " .. label)
+end
+
+-- The id of the one button with this label that receives a click.
+function ui.only_hittable_button(app, label, min_x)
+	local matches = {}
+	for _, el in ipairs(app:elements()) do
+		if
+			el.kind == "button"
+			and el.text == label
+			and (min_x == nil or el.x >= min_x)
+			and pcall(function() app:assert_hittable(el.id) end)
+		then
+			table.insert(matches, el.id)
+		end
+	end
+	t.equal(#matches, 1, label)
+	return matches[1]
+end
+
+-- Clicks the button with this label that comes after the search palette.
+function ui.click_search_result(app, label)
+	local in_search = false
+	for _, el in ipairs(app:elements()) do
+		if el.id == "search-palette-dialog" then
+			in_search = true
+		elseif in_search and el.kind == "button" and el.text == label then
+			app:assert_hittable(el.id)
+			app:click(el.id)
+			return
+		end
+	end
+	error("missing search result " .. label)
+end
+
+function ui.has_text_substr(app, needle, min_x, max_x)
+	for _, el in ipairs(app:elements()) do
+		if
+			el.text ~= nil
+			and string.find(el.text, needle, 1, true) ~= nil
+			and (min_x == nil or el.x >= min_x)
+			and (max_x == nil or el.x <= max_x)
+		then
+			return true
+		end
+	end
+	return false
+end
+
+-- Every non-empty text on screen, one per line.
+function ui.visible_text(app)
+	local lines = {}
+	for _, el in ipairs(app:elements()) do
+		if el.text and el.text ~= "" then
+			table.insert(lines, el.text)
+		end
+	end
+	return table.concat(lines, "\n")
+end
+
+function ui.composer_text(app)
+	return assert(ui.find_by_id(app, "composer-input"), "missing composer-input").text
+end
+
+-- Types at the end of what the composer already holds.
+function ui.write_composer(app, text)
+	app:click("composer-input")
+	for _ = 1, #ui.composer_text(app) do
+		app:key("right")
+	end
+	app:type(text)
+end
+
+function ui.focus_agent_field(app, label)
+	local field = app:agent_form("field", { label = label })
+	app:assert_hittable(field)
+	app:click(field)
+end
+
+function ui.type_into_agent_field(app, label, value)
+	ui.focus_agent_field(app, label)
+	app:type(value)
+end
+
 function ui.probed(app, kind, prefix)
 	local out = {}
 	for _, el in ipairs(app:elements()) do
@@ -92,14 +193,51 @@ function ui.probed(app, kind, prefix)
 	return out
 end
 
-function ui.events(app, key)
+-- The payloads under `key` in events already taken from the app.
+function ui.pick(events, key)
 	local out = {}
-	for _, ev in ipairs(app:take_events()) do
+	for _, ev in ipairs(events) do
 		if type(ev) == "table" and ev[key] ~= nil then
 			table.insert(out, ev[key])
 		end
 	end
 	return out
+end
+
+function ui.count_events(events, key)
+	return #ui.pick(events, key)
+end
+
+function ui.first_event(events, key)
+	return ui.pick(events, key)[1]
+end
+
+function ui.events(app, key)
+	return ui.pick(app:take_events(), key)
+end
+
+-- The actions sent to one plugin among events already taken from the app.
+function ui.actions_for(events, plugin)
+	local out = {}
+	for _, send in ipairs(ui.pick(events, "PluginAct")) do
+		if send.plugin == plugin then
+			table.insert(out, send.action)
+		end
+	end
+	return out
+end
+
+-- The actions the app sent to one plugin since events were last taken.
+function ui.plugin_actions(app, plugin)
+	return ui.actions_for(app:take_events(), plugin)
+end
+
+-- Fails when a secret shows in any element's text or id.
+function ui.assert_no_canary(app, canary)
+	for _, el in ipairs(app:elements()) do
+		assert(not string.find(el.text, canary, 1, true), "secret canary exposed in element text")
+		assert(not string.find(el.id, canary, 1, true), "secret canary exposed in element id")
+	end
 end
 
 function ui.quiet(app)

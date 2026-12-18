@@ -2,16 +2,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
-
-local function events_of(events, key)
-	local out = {}
-	for _, ev in ipairs(events) do
-		if type(ev) == "table" and ev[key] ~= nil then
-			table.insert(out, ev[key])
-		end
-	end
-	return out
-end
+local events_of = ui.pick
 
 t.screen("client_composer_context_issue_pick_answer_and_goal_band", function(app)
 	-- 1. New run issue picker: pick an active-project issue and verify NewRun.issue.

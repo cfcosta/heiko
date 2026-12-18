@@ -14,16 +14,6 @@ local REV_AGENT_B = "3f2a91c0bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 local REV_PLUGINS_A = "9c4d10e2cccccccccccccccccccccccccccccccc"
 local REV_PLUGINS_B = "9c4d10e2dddddddddddddddddddddddddddddddd"
 
-local function merge_events(events)
-	local out = {}
-	for _, ev in ipairs(events) do
-		if type(ev) == "table" and ev.MergePullRequest ~= nil then
-			table.insert(out, ev.MergePullRequest)
-		end
-	end
-	return out
-end
-
 local function make_multi_repo_pr(agent_rev, agent_pushed, agent_checks_on, plugins_rev, plugins_pushed, plugins_checks_on)
 	return {
 		repo = "cfcosta/heiko-agent",
@@ -129,7 +119,7 @@ t.screen(
 
 		-- Click Merge -> emits exactly one MergePullRequest and disables repeats.
 		click_button(app, "Merge", 244)
-		local sent = merge_events(app:take_events())
+		local sent = ui.events(app, "MergePullRequest")
 		t.equal(#sent, 1, "clicking Merge emits exactly one MergePullRequest")
 		t.equal(sent[1].run, "retry-after", "MergePullRequest targets retry-after")
 
@@ -156,7 +146,7 @@ t.screen(
 		app:assert_text("Merge failed")
 		assert(find_button(app, "Retry merge") ~= nil, "phone: Retry merge button visible")
 		app:assert_layout_clean()
-		t.equal(#merge_events(app:take_events()), 0, "resize must not emit MergePullRequest")
+		t.equal(#ui.events(app, "MergePullRequest"), 0, "resize must not emit MergePullRequest")
 
 		app:resize(1280, 860)
 		app:assert_text("Merge failed")
@@ -167,7 +157,7 @@ t.screen(
 
 		-- Retry merge -> emits one MergePullRequest and enters Merging again.
 		click_button(app, "Retry merge", 244)
-		local retried = merge_events(app:take_events())
+		local retried = ui.events(app, "MergePullRequest")
 		t.equal(#retried, 1, "retrying Merge emits exactly one MergePullRequest")
 		t.equal(retried[1].run, "retry-after", "retry targets retry-after")
 		t.equal(find_merge_button(app, 244), nil, "Merge button disappears while retry is in flight")
@@ -193,7 +183,7 @@ t.screen(
 		app:assert_text("Merged")
 		t.equal(find_merge_button(app, 244), nil, "Merged state never offers ship-merge")
 		app:assert_layout_clean()
-		t.equal(#merge_events(app:take_events()), 0, "merged state emits no further MergePullRequest")
+		t.equal(#ui.events(app, "MergePullRequest"), 0, "merged state emits no further MergePullRequest")
 	end
 )
 
@@ -292,6 +282,6 @@ t.screen(
 		})
 		t.equal(has_text(app, "Merged 2 pull requests", 244), false, "peer merge must not show merged outcome")
 		t.equal(find_merge_button(app, 244), nil, "peer merge must not enable ship-merge")
-		t.equal(#merge_events(app:take_events()), 0, "no MergePullRequest emitted across invalid states")
+		t.equal(#ui.events(app, "MergePullRequest"), 0, "no MergePullRequest emitted across invalid states")
 	end
 )

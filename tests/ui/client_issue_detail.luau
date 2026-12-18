@@ -2,6 +2,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
 local find_button, click_button, find_kind, has_text, require_client_root =
 	ui.find_button, ui.click_button, ui.find_kind, ui.has_text, ui.assert_default_root
 
@@ -32,46 +33,30 @@ local function make_issue_project(id, issues)
 end
 
 local function make_issues_catalog(projects)
-	return {
-		Catalog = {
-			agent = "coder",
-			plugins = empty,
-			plugin_data = {
-				["heiko-luau-plugins"] = {
-					plugins = {
-						{
+	return fixtures.catalog({
+		plugin_data = {
+			["heiko-luau-plugins"] = {
+				plugins = {
+					{
+						name = "heiko-issues",
+						description = "Issues",
+						version = "1.0.0",
+						standing = { state = "active" },
+						keeps_earlier = false,
+						built_in = true,
+						overrides_built_in = false,
+						tests = empty,
+						declaration = {
 							name = "heiko-issues",
 							description = "Issues",
-							version = "1.0.0",
-							standing = { state = "active" },
-							keeps_earlier = false,
-							built_in = true,
-							overrides_built_in = false,
-							tests = empty,
-							declaration = {
-								name = "heiko-issues",
-								description = "Issues",
-							},
 						},
 					},
 				},
 			},
-			projects = projects,
-			repos = empty,
-			open_projects = empty,
-			closed_runs = empty,
-			store = { path = "", size = "", sample_query = "" },
-			pull_requests = false,
-			checkout = "Unknown",
-			plugin_settings = {},
-			models = {
-				options = empty,
-				settings = { hidden = empty },
-				agents = empty,
-				access = { label = "", signed_in = false },
-			},
 		},
-	}
+		projects = projects,
+		plugin_settings = {},
+	})
 end
 
 local function make_issue(id, project)

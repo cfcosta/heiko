@@ -2,16 +2,9 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
+local setup_catalog = fixtures.seed_alpha_beta
 local click_button, find_button, has_text = ui.click_button, ui.find_button, ui.has_text
-
-local function setup_catalog(app)
-	app:seed_catalog({
-		projects = {
-			{ id = "proj-a", name = "Alpha" },
-			{ id = "proj-b", name = "Beta" },
-		},
-	})
-end
 
 local function send_steer(app, expected_run, text)
 	app:take_events()

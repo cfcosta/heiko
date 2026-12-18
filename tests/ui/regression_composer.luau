@@ -1,14 +1,10 @@
 local t = require("heiko").test
 local ui = require("ui")
+local fixtures = require("fixtures")
+local draft = ui.composer_text
+local answer = fixtures.answer_new_run
 
 local click = ui.click
-
-local function draft(app)
-	for _, el in ipairs(app:elements()) do
-		if el.id == "composer-input" then return el.text end
-	end
-	error("missing composer")
-end
 
 local function submit(app)
 	click(app, "composer-submit")
@@ -16,13 +12,6 @@ local function submit(app)
 		if event.NewRun then return event.NewRun end
 	end
 	error("missing NewRun")
-end
-
-local function answer(app, ask)
-	app:seed_run({
-		id = "reply-" .. ask.prompt, title = ask.prompt, project = "heiko-agent",
-		model = ask.model.model, prompt = ask.prompt, request = ask.request,
-	})
 end
 
 for _, mode in ipairs({ "desktop", "phone" }) do

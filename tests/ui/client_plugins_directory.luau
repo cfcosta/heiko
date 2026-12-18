@@ -1,5 +1,6 @@
 local t = require("heiko").test
 local ui = require("ui")
+local button = ui.only_hittable_button
 local slot = "heiko.provider"
 
 local function publish(app, entries, choices)
@@ -26,19 +27,6 @@ local function entry(name, state, version)
 		standing = standing, tests = json.decode("[]"), keeps_earlier = false,
 		built_in = name == "disabled-override", overrides_built_in = name == "disabled-override",
 	}
-end
-
-local function button(app, label)
-	local matches = {}
-	for _, element in app:elements() do
-		if element.kind == "button" and element.text == label and pcall(function()
-			app:assert_hittable(element.id)
-		end) then
-			table.insert(matches, element.id)
-		end
-	end
-	t.equal(#matches, 1, label)
-	return matches[1]
 end
 
 local function open(app)

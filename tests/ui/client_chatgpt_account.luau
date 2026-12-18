@@ -1,5 +1,6 @@
 local t = require("heiko").test
 local ui = require("ui")
+local fixtures = require("fixtures")
 local click, owner, quiet = ui.click, ui.assert_default_root, ui.quiet
 
 local TOKEN_CANARY = "sk-chatgpt-secret-canary-ui-77410"
@@ -7,37 +8,7 @@ local AUTH_URL_CANARY = "https://auth.openai.com/oauth/authorize?redirect_uri=ht
 local CALLBACK_CANARY = "http://localhost:1455/auth/callback?code=synthetic-chatgpt-code"
 
 local function publish_chatgpt(app, data)
-	local empty = json.decode("[]")
-	app:host_update({
-		Catalog = {
-			agent = "coder",
-			plugins = { { name = "heiko-chatgpt", description = "ChatGPT", ui = true } },
-			slots = empty,
-			plugin_data = { ["heiko-chatgpt"] = data },
-			repos = empty,
-			open_projects = empty,
-			closed_runs = empty,
-			store = { path = "", size = "", sample_query = "" },
-			pull_requests = false,
-			checkout = "Unknown",
-			models = {
-				options = empty,
-				settings = { hidden = empty },
-				agents = empty,
-				access = { label = "", signed_in = false },
-			},
-		},
-	})
-end
-
-local function chatgpt_acts(app)
-	local out = {}
-	for _, event in ipairs(app:take_events()) do
-		if type(event) == "table" and event.PluginAct and event.PluginAct.plugin == "heiko-chatgpt" then
-			table.insert(out, event.PluginAct.action)
-		end
-	end
-	return out
+	fixtures.publish_plugin(app, "heiko-chatgpt", "ChatGPT", data)
 end
 
 local function assert_no_canary(app, canary)
@@ -64,7 +35,7 @@ t.screen("client_chatgpt_account_three_states_switch_reauth_consent_and_cancel",
 		-- Setup: Continue with ChatGPT uses consent=false; Waiting -> Cancel.
 		local NULL = json.decode("null")
 		click(app, "Continue with ChatGPT →")
-		t.equal(chatgpt_acts(app), { { ["do"] = "sign_in", account = NULL, consent = false } })
+		t.equal(ui.plugin_actions(app, "heiko-chatgpt"), { { ["do"] = "sign_in", account = NULL, consent = false } })
 
 		publish_chatgpt(app, {
 			sign_in = { state = "waiting", url = AUTH_URL_CANARY },
@@ -73,7 +44,7 @@ t.screen("client_chatgpt_account_three_states_switch_reauth_consent_and_cancel",
 		app:assert_text("Finish in your browser")
 		assert_no_canary(app, AUTH_URL_CANARY)
 		click(app, "Cancel")
-		t.equal(chatgpt_acts(app), { { ["do"] = "cancel" } })
+		t.equal(ui.plugin_actions(app, "heiko-chatgpt"), { { ["do"] = "cancel" } })
 
 		-- Setup PlanDisabled: explicit Enable ChatGPT plan use sets consent=true;
 		-- Use another account keeps consent=false.
@@ -83,9 +54,9 @@ t.screen("client_chatgpt_account_three_states_switch_reauth_consent_and_cancel",
 		})
 		app:assert_text("Allow heiko to use your plan")
 		click(app, "Enable ChatGPT plan use")
-		t.equal(chatgpt_acts(app), { { ["do"] = "sign_in", account = NULL, consent = true } })
+		t.equal(ui.plugin_actions(app, "heiko-chatgpt"), { { ["do"] = "sign_in", account = NULL, consent = true } })
 		click(app, "Use another account")
-		t.equal(chatgpt_acts(app), { { ["do"] = "sign_in", account = NULL, consent = false } })
+		t.equal(ui.plugin_actions(app, "heiko-chatgpt"), { { ["do"] = "sign_in", account = NULL, consent = false } })
 		app:assert_layout_clean()
 
 		-- Models placement: seed Plan, PlanDisabled, SignedOut; switch to second account,
@@ -104,7 +75,7 @@ t.screen("client_chatgpt_account_three_states_switch_reauth_consent_and_cancel",
 		app:assert_text("Runs use your ChatGPT plan")
 
 		click(app, "Switch to personal@example.com")
-		t.equal(chatgpt_acts(app), { { ["do"] = "switch", account = "acc-disabled" } })
+		t.equal(ui.plugin_actions(app, "heiko-chatgpt"), { { ["do"] = "switch", account = "acc-disabled" } })
 
 		publish_chatgpt(app, {
 			sign_in = { state = "none" },
@@ -116,7 +87,7 @@ t.screen("client_chatgpt_account_three_states_switch_reauth_consent_and_cancel",
 		})
 		app:assert_text("Plan use isn't enabled. Enable it to run tasks.")
 		click(app, "Enable ChatGPT plan use")
-		t.equal(chatgpt_acts(app), { { ["do"] = "sign_in", account = NULL, consent = true } })
+		t.equal(ui.plugin_actions(app, "heiko-chatgpt"), { { ["do"] = "sign_in", account = NULL, consent = true } })
 
 		publish_chatgpt(app, {
 			sign_in = { state = "none" },
@@ -128,10 +99,10 @@ t.screen("client_chatgpt_account_three_states_switch_reauth_consent_and_cancel",
 		})
 		app:assert_text("Sign in again to run tasks.")
 		click(app, "Sign in again")
-		t.equal(chatgpt_acts(app), { { ["do"] = "sign_in", account = NULL, consent = false } })
+		t.equal(ui.plugin_actions(app, "heiko-chatgpt"), { { ["do"] = "sign_in", account = NULL, consent = false } })
 
 		click(app, "Sign out")
-		t.equal(chatgpt_acts(app), { { ["do"] = "sign_out" } })
+		t.equal(ui.plugin_actions(app, "heiko-chatgpt"), { { ["do"] = "sign_out" } })
 		app:assert_layout_clean()
 	end
 end)
@@ -168,7 +139,7 @@ t.screen("client_chatgpt_account_drops_stale_attempt_and_blocks_consent_escalati
 
 			-- Switch active account during sign-in: pasted callback must not submit to old attempt.
 			click(app, "Switch to bob@example.com")
-			t.equal(chatgpt_acts(app), { { ["do"] = "switch", account = "acc-b" } })
+			t.equal(ui.plugin_actions(app, "heiko-chatgpt"), { { ["do"] = "switch", account = "acc-b" } })
 			publish_chatgpt(app, {
 				sign_in = { state = "none" },
 				accounts = {

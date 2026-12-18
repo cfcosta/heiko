@@ -1,4 +1,9 @@
 local t = require("heiko").test
+local ui = require("ui")
+local find_button = ui.find_button
+local click_btn = ui.click_button
+local assert_btn_hittable = ui.assert_button_hittable
+local assert_btn_absent = ui.assert_button_absent
 
 local function remove_events(app)
 	local removals = {}
@@ -10,30 +15,6 @@ local function remove_events(app)
 		t.equal(event.Ui ~= nil and event.Ui.event.key == "removing", false)
 	end
 	return removals
-end
-
-local function find_button(app, label)
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and el.text == label then return el end
-	end
-	return nil
-end
-
-local function click_btn(app, label)
-	local btn = find_button(app, label)
-	assert(btn ~= nil, "missing button " .. label)
-	app:assert_hittable(btn.id)
-	app:click(btn.id)
-end
-
-local function assert_btn_hittable(app, label)
-	local btn = find_button(app, label)
-	assert(btn ~= nil, "missing button " .. label)
-	app:assert_hittable(btn.id)
-end
-
-local function assert_btn_absent(app, label)
-	t.equal(find_button(app, label), nil, "expected button to be absent: " .. label)
 end
 
 for _, mode in ipairs({ "desktop", "phone" }) do

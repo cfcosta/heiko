@@ -2,22 +2,13 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
 local find_button, click_button, has_text, require_client_root =
 	ui.find_button, ui.click_button, ui.has_text, ui.assert_default_root
 
 local empty = json.decode("[]")
 local SECRET_CANARY = "mcp-ui-env-secret-canary-77301"
 local HEADER_CANARY = "tok-ui-header-canary-66209"
-
-local function mcp_acts(events)
-	local out = {}
-	for _, ev in ipairs(events) do
-		if type(ev) == "table" and ev.PluginAct ~= nil and ev.PluginAct.plugin == "heiko-mcp" then
-			table.insert(out, ev.PluginAct.action)
-		end
-	end
-	return out
-end
 
 local function assert_no_secrets(app)
 	local encoded = json.encode(app:elements())
@@ -26,40 +17,24 @@ local function assert_no_secrets(app)
 end
 
 local function make_catalog(servers, pending)
-	return {
-		Catalog = {
-			agent = "coder",
-			plugins = empty,
-			projects = {
-				{
-					id = "proj-a",
-					name = "Alpha Project",
-					repos = empty,
-					hidden = false,
-					plugins = {
-						["heiko-mcp"] = {
-							started = true,
-							servers = servers,
-							pending = pending,
-						},
+	return fixtures.catalog({
+		projects = {
+			{
+				id = "proj-a",
+				name = "Alpha Project",
+				repos = empty,
+				hidden = false,
+				plugins = {
+					["heiko-mcp"] = {
+						started = true,
+						servers = servers,
+						pending = pending,
 					},
 				},
 			},
-			repos = empty,
-			open_projects = empty,
-			closed_runs = empty,
-			store = { path = "", size = "", sample_query = "" },
-			pull_requests = false,
-			checkout = "Unknown",
-			plugin_settings = {},
-			models = {
-				options = empty,
-				settings = { hidden = empty },
-				agents = empty,
-				access = { label = "", signed_in = false },
-			},
 		},
-	}
+		plugin_settings = {},
+	})
 end
 
 local function make_server(name, state, tool_full, tool_short, annotations)
@@ -100,27 +75,14 @@ end
 
 local function make_live_run(id, project)
 	return {
-		Run = {
+		Run = fixtures.run({
 			id = id,
 			project = project,
 			title = "MCP tool run",
-			agent = "coder",
 			model = "gpt-6-luna",
 			status = "Running",
-			turn = 1,
-			items = empty,
-			plan = empty,
-			limits = { elapsed = { secs = 0, nanos = 0 } },
-			usage = { tokens = 0, cost = 0, plugin_cost = 0 },
-			context = { used = 0 },
-			plugins = empty,
-			children = empty,
-			origin = "Root",
-			started = "just now",
-			log = empty,
-			cost_before = 0,
 			heads = {},
-		},
+		}),
 	}
 end
 
@@ -147,7 +109,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			-- Contributed Inbox approval row: Approve & Not now emit exact heiko-mcp Acts.
 			if find_button(app, "Approve") ~= nil then
 				click_button(app, "Approve")
-				local acts = mcp_acts(app:take_events())
+				local acts = ui.plugin_actions(app, "heiko-mcp")
 				t.equal(#acts, 1, "Approve emits exactly one heiko-mcp PluginAct")
 				t.equal(acts[1].act, "approve")
 				t.equal(acts[1].project, "proj-a")
@@ -157,7 +119,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 
 			if find_button(app, "Not now") ~= nil then
 				click_button(app, "Not now")
-				local acts = mcp_acts(app:take_events())
+				local acts = ui.plugin_actions(app, "heiko-mcp")
 				t.equal(#acts, 1, "Not now emits exactly one heiko-mcp PluginAct")
 				t.equal(acts[1].act, "later")
 				t.equal(acts[1].project, "proj-a")

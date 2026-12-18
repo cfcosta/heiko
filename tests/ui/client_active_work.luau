@@ -2,6 +2,8 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
+local make_catalog = fixtures.project_catalog
 local click_button, has_text, require_client_root =
 	ui.click_button, ui.has_text, ui.assert_default_root
 
@@ -59,54 +61,20 @@ local function find_row_control_button(app, context, label, min_x)
 	return nil
 end
 
-local function make_catalog(projects)
-	return {
-		Catalog = {
-			agent = "coder",
-			plugins = empty,
-			projects = projects,
-			repos = empty,
-			open_projects = empty,
-			closed_runs = empty,
-			store = { path = "", size = "", sample_query = "" },
-			pull_requests = false,
-			checkout = "Unknown",
-			models = {
-				options = empty,
-				settings = { hidden = empty },
-				agents = empty,
-				access = { label = "", signed_in = false },
-			},
-		},
-	}
-end
-
 local function make_run(id, title, project, issue, status, with_unread_reply)
 	local items = { { User = TRANSCRIPT_SECRET } }
 	if with_unread_reply then
 		table.insert(items, { Text = "reply:" .. TRANSCRIPT_SECRET })
 	end
-	return {
+	return fixtures.run({
 		id = id,
 		title = title,
-		agent = "coder",
 		model = "test",
 		project = project,
 		issue = issue,
 		status = status,
-		turn = 1,
 		items = items,
-		plan = empty,
-		limits = { elapsed = { secs = 0, nanos = 0 } },
-		usage = { tokens = 0, cost = 0, plugin_cost = 0 },
-		context = { used = 0 },
-		plugins = empty,
-		children = empty,
-		origin = "Root",
-		started = "just now",
-		log = empty,
-		cost_before = 0,
-	}
+	})
 end
 
 local function seed_cross_project(app)

@@ -2,37 +2,14 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
-
-local function setup_catalog(app)
-	app:seed_catalog({
-		projects = {
-			{ id = "proj-a", name = "Alpha" },
-		},
-	})
-end
+local fixtures = require("fixtures")
+local click_button = ui.click_button
+local setup_catalog = fixtures.seed_alpha
+local has_text = ui.has_text
 
 local function has_button(app, label, min_x)
 	for _, el in ipairs(app:elements()) do
 		if el.kind == "button" and el.text == label and (min_x == nil or el.x >= min_x) then
-			return true
-		end
-	end
-	return false
-end
-
-local function click_button(app, label, min_x)
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button" and el.text == label and (min_x == nil or el.x >= min_x) then
-			app:click(el.id)
-			return
-		end
-	end
-	error("missing button " .. label)
-end
-
-local function has_text(app, expected, min_x)
-	for _, el in ipairs(app:elements()) do
-		if el.text == expected and (min_x == nil or el.x >= min_x) then
 			return true
 		end
 	end

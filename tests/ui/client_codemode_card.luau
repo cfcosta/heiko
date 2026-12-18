@@ -2,19 +2,11 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local has_text_substr = ui.has_text_substr
 local click_button, find_button, require_client_root =
 	ui.click_button, ui.find_button, ui.assert_default_root
 
 local INERT_SCRIPT = '-- INERT_MARKER_DO_NOT_EVAL\nerror("must never execute")\n'
-
-local function has_text_substr(app, needle, min_x)
-	for _, el in ipairs(app:elements()) do
-		if el.text ~= nil and string.find(el.text, needle, 1, true) ~= nil and (min_x == nil or el.x >= min_x) then
-			return true
-		end
-	end
-	return false
-end
 
 local function setup_run(app, run_id, title)
 	app:seed_catalog({

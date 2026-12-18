@@ -1,5 +1,6 @@
 local t = require("heiko").test
 local ui = require("ui")
+local click_search_result = ui.click_search_result
 local g = t.gen
 
 local click = ui.click
@@ -100,20 +101,6 @@ local function open_schedule_inspector(app)
 		ui.click_button(app, "Details")
 	end
 	ui.click_button(app, "Follow-ups")
-end
-
-local function click_search_result(app, label)
-	local in_search = false
-	for _, el in ipairs(app:elements()) do
-		if el.id == "search-palette-dialog" then
-			in_search = true
-		elseif in_search and el.kind == "button" and el.text == label then
-			app:assert_hittable(el.id)
-			app:click(el.id)
-			return
-		end
-	end
-	error("missing search result " .. label)
 end
 
 t.screen_property("schedule workflow targets the displayed run with the selected delay", function(draw, app)

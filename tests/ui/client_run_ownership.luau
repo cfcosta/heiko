@@ -4,6 +4,9 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
+local composer_text = ui.composer_text
+local write_composer = ui.write_composer
 
 local empty = json.decode("[]")
 
@@ -13,18 +16,6 @@ local function assert_no_legacy_body_when_luau(app)
 		t.equal(root.owner.package, "heiko-default-root", "packaged root owns inbox/new-run/run")
 		t.equal(root.body_adapter, false, "inbox/new-run/run route must not use legacy-root-body")
 	end
-end
-
-local function composer_text(app)
-	return assert(ui.find_by_id(app, "composer-input"), "missing composer-input").text
-end
-
-local function write_composer(app, text)
-	app:click("composer-input")
-	for _ = 1, #composer_text(app) do
-		app:key("right")
-	end
-	app:type(text)
 end
 
 local function click_inspector_events(app, min_x)
@@ -50,56 +41,32 @@ local function click_inspector_events(app, min_x)
 end
 
 local function make_outputs_catalog(offline)
-	return {
-		Catalog = {
-			agent = "coder",
-			plugins = empty,
-			projects = {
-				{
-					id = "heiko-agent",
-					name = "heiko-agent",
-					repos = empty,
-					hidden = false,
-					plugins = {
-						["heiko-outputs"] = {
-							host_id = "host-desk-408",
-							host_label = "cfcosta-desk",
-							offline = offline,
-						},
+	return fixtures.catalog({
+		projects = {
+			{
+				id = "heiko-agent",
+				name = "heiko-agent",
+				repos = empty,
+				hidden = false,
+				plugins = {
+					["heiko-outputs"] = {
+						host_id = "host-desk-408",
+						host_label = "cfcosta-desk",
+						offline = offline,
 					},
 				},
 			},
-			repos = empty,
-			open_projects = empty,
-			closed_runs = empty,
-			store = { path = "", size = "", sample_query = "" },
-			pull_requests = false,
-			checkout = "Unknown",
-			models = {
-				options = empty,
-				settings = { hidden = empty },
-				agents = empty,
-				access = { label = "", signed_in = false },
-			},
 		},
-	}
+	})
 end
 
 local function make_outputs_run(id)
-	return {
+	return fixtures.run({
 		id = id,
 		title = id,
-		agent = "coder",
 		model = "test",
 		project = "heiko-agent",
 		status = { Finished = "Stop" },
-		turn = 1,
-		items = empty,
-		plan = empty,
-		limits = { elapsed = { secs = 0, nanos = 0 } },
-		usage = { tokens = 0, cost = 0, plugin_cost = 0 },
-		context = { used = 0 },
-		plugins = empty,
 		plugin_states = {
 			["heiko-outputs"] = {
 				outputs = {
@@ -120,79 +87,61 @@ local function make_outputs_run(id)
 				},
 			},
 		},
-		children = empty,
-		origin = "Root",
-		started = "just now",
-		log = empty,
-		cost_before = 0,
-	}
+	})
 end
 
 local function make_direnv_catalog(decisions)
-	return {
-		Catalog = {
-			agent = "coder",
-			plugins = { { name = "heiko-direnv", description = "direnv", ui = true } },
-			projects = {
-				{
-					id = "proj-alpha",
-					name = "proj-alpha",
-					repos = { "repo-service-1", "repo-service-2" },
-					hidden = false,
-					plugins = {
-						["heiko-direnv"] = {
-							envrc = { "repo-service-1", "repo-service-2" },
-							direnv = true,
-							digests = {
-								["repo-service-1"] = "digest-a1",
-								["repo-service-2"] = "digest-a2",
-							},
-							labels = {
-								["repo-service-1"] = "service",
-								["repo-service-2"] = "service",
-							},
+	return fixtures.catalog({
+		plugins = { { name = "heiko-direnv", description = "direnv", ui = true } },
+		projects = {
+			{
+				id = "proj-alpha",
+				name = "proj-alpha",
+				repos = { "repo-service-1", "repo-service-2" },
+				hidden = false,
+				plugins = {
+					["heiko-direnv"] = {
+						envrc = { "repo-service-1", "repo-service-2" },
+						direnv = true,
+						digests = {
+							["repo-service-1"] = "digest-a1",
+							["repo-service-2"] = "digest-a2",
 						},
-					},
-				},
-				{
-					id = "proj-beta",
-					name = "proj-beta",
-					repos = { "repo-beta-1" },
-					hidden = false,
-					plugins = {
-						["heiko-direnv"] = {
-							envrc = { "repo-beta-1" },
-							direnv = true,
-							digests = { ["repo-beta-1"] = "digest-b1" },
-							labels = { ["repo-beta-1"] = "worker" },
+						labels = {
+							["repo-service-1"] = "service",
+							["repo-service-2"] = "service",
 						},
 					},
 				},
 			},
-			repos = {
-				{ id = "repo-service-1", project = "proj-alpha", name = "service", path = "/tmp/fake/repo-service-1" },
-				{ id = "repo-service-2", project = "proj-alpha", name = "service", path = "/tmp/fake/repo-service-2" },
-				{ id = "repo-beta-1", project = "proj-beta", name = "worker", path = "/tmp/fake/repo-beta-1" },
-			},
-			open_projects = { "proj-alpha" },
-			closed_runs = empty,
-			store = { path = "", size = "", sample_query = "" },
-			pull_requests = false,
-			checkout = "Unknown",
-			plugin_data = {},
-			plugin_settings = {
-				["heiko-direnv"] = {
-					repos = decisions,
+			{
+				id = "proj-beta",
+				name = "proj-beta",
+				repos = { "repo-beta-1" },
+				hidden = false,
+				plugins = {
+					["heiko-direnv"] = {
+						envrc = { "repo-beta-1" },
+						direnv = true,
+						digests = { ["repo-beta-1"] = "digest-b1" },
+						labels = { ["repo-beta-1"] = "worker" },
+					},
 				},
-			},
-			models = {
-				options = empty,
-				settings = { hidden = empty },
-				agents = empty,
-				access = { label = "", signed_in = false },
 			},
 		},
-	}
+		repos = {
+			{ id = "repo-service-1", project = "proj-alpha", name = "service", path = "/tmp/fake/repo-service-1" },
+			{ id = "repo-service-2", project = "proj-alpha", name = "service", path = "/tmp/fake/repo-service-2" },
+			{ id = "repo-beta-1", project = "proj-beta", name = "worker", path = "/tmp/fake/repo-beta-1" },
+		},
+		open_projects = { "proj-alpha" },
+		plugin_data = {},
+		plugin_settings = {
+			["heiko-direnv"] = {
+				repos = decisions,
+			},
+		},
+	})
 end
 
 t.screen("client_run_ownership_inbox_item_b_run_inspector_draft_layout_new_run_back", function(app)

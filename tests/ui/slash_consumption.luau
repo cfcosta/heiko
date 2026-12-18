@@ -1,13 +1,7 @@
 local t = require("heiko").test
 local ui = require("ui")
+local draft = ui.composer_text
 local g = t.gen
-
-local function draft(app)
-	for _, item in ipairs(app:elements()) do
-		if item.id == "composer-input" then return item.text end
-	end
-	error("missing composer")
-end
 
 local function inspect_commands(app)
 	for _, event in ipairs(app:take_events()) do

@@ -2,6 +2,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
 local has_text, require_client_root = ui.has_text, ui.assert_default_root
 
 local SECRET_CANARY = "SECRET_NOTICE_KEY_MUST_NOT_LEAK_361"
@@ -38,30 +39,14 @@ local function agent_entry(name, notices)
 end
 
 local function publish(app, agents)
-	app:host_update({
-		Catalog = {
-			agent = "coder",
-			plugins = empty,
-			projects = {
-				{ id = "home", name = "Home", repos = empty, hidden = false },
-			},
-			repos = empty,
-			open_projects = empty,
-			closed_runs = empty,
-			store = { path = "", size = "", sample_query = "" },
-			pull_requests = false,
-			checkout = "Unknown",
-			plugin_data = {
-				["heiko-agents"] = { agents = agents },
-			},
-			models = {
-				options = empty,
-				settings = { hidden = empty },
-				agents = empty,
-				access = { label = "", signed_in = false },
-			},
+	app:host_update(fixtures.catalog({
+		projects = {
+			{ id = "home", name = "Home", repos = empty, hidden = false },
 		},
-	})
+		plugin_data = {
+			["heiko-agents"] = { agents = agents },
+		},
+	}))
 end
 
 local function find_notice_button(app, agent_name, button_label, min_x)

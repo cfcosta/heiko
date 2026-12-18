@@ -6,6 +6,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
 
 local empty = json.decode("[]")
 
@@ -18,69 +19,54 @@ local function assert_no_legacy_body_when_luau(app)
 end
 
 local function publish_audit_catalog(app)
-	app:host_update({
-		Catalog = {
-			agent = "coder",
-			plugins = {
-				-- Migrated Luau-owned providers (Tools, VCS, Codemode, MCP)
-				{ name = "heiko-tools", description = "Tools", ui = true },
-				{ name = "heiko-vcs", description = "VCS", ui = true },
-				{ name = "heiko-codemode", description = "Codemode", ui = true },
-				{ name = "heiko-mcp", description = "MCP", ui = true },
-				-- External legacy compatibility package
-				{ name = "external-legacy-audit-pkg", description = "External legacy plugin", ui = true },
-				-- Service-only store declaration (zero visual callbacks)
-				{ name = "heiko-sqlite", description = "SQLite store", ui = false },
-			},
-			projects = {
-				{
-					id = "proj-audit",
-					name = "Audit Project",
-					repos = empty,
-					hidden = false,
-					plugins = {
-						["heiko-mcp"] = {
-							started = true,
-							servers = {
-								{
-									name = "docs",
-									defined = "settings",
-									enabled = true,
-									state = "connected",
-								},
+	app:host_update(fixtures.catalog({
+		plugins = {
+			-- Migrated Luau-owned providers (Tools, VCS, Codemode, MCP)
+			{ name = "heiko-tools", description = "Tools", ui = true },
+			{ name = "heiko-vcs", description = "VCS", ui = true },
+			{ name = "heiko-codemode", description = "Codemode", ui = true },
+			{ name = "heiko-mcp", description = "MCP", ui = true },
+			-- External legacy compatibility package
+			{ name = "external-legacy-audit-pkg", description = "External legacy plugin", ui = true },
+			-- Service-only store declaration (zero visual callbacks)
+			{ name = "heiko-sqlite", description = "SQLite store", ui = false },
+		},
+		projects = {
+			{
+				id = "proj-audit",
+				name = "Audit Project",
+				repos = empty,
+				hidden = false,
+				plugins = {
+					["heiko-mcp"] = {
+						started = true,
+						servers = {
+							{
+								name = "docs",
+								defined = "settings",
+								enabled = true,
+								state = "connected",
 							},
-							pending = empty,
 						},
+						pending = empty,
 					},
 				},
-			},
-			slots = empty,
-			plugin_data = {
-				["heiko-mcp"] = {
-					servers = {
-						{
-							name = "docs",
-							defined = "settings",
-							enabled = true,
-							state = "connected",
-						},
-					},
-				},
-			},
-			repos = empty,
-			open_projects = empty,
-			closed_runs = empty,
-			store = { path = "", size = "", sample_query = "" },
-			pull_requests = false,
-			checkout = "Unknown",
-			models = {
-				options = empty,
-				settings = { hidden = empty },
-				agents = empty,
-				access = { label = "", signed_in = false },
 			},
 		},
-	})
+		slots = empty,
+		plugin_data = {
+			["heiko-mcp"] = {
+				servers = {
+					{
+						name = "docs",
+						defined = "settings",
+						enabled = true,
+						state = "connected",
+					},
+				},
+			},
+		},
+	}))
 end
 
 local function seed_audit_run(app, run_id)

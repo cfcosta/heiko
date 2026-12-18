@@ -1,5 +1,6 @@
 local t = require("heiko").test
 local ui = require("ui")
+local fixtures = require("fixtures")
 local click, owner, quiet = ui.click, ui.assert_default_root, ui.quiet
 
 local TOKEN_CANARY = "sk-or-v1-secret-canary-ui-99182"
@@ -7,37 +8,7 @@ local AUTH_URL_CANARY = "https://openrouter.ai/auth?callback_url=http://127.0.0.
 local CALLBACK_CANARY = "http://127.0.0.1:8788/oauth2callback?code=synthetic-ok-code"
 
 local function publish_openrouter(app, data)
-	local empty = json.decode("[]")
-	app:host_update({
-		Catalog = {
-			agent = "coder",
-			plugins = { { name = "heiko-openrouter", description = "OpenRouter", ui = true } },
-			slots = empty,
-			plugin_data = { ["heiko-openrouter"] = data },
-			repos = empty,
-			open_projects = empty,
-			closed_runs = empty,
-			store = { path = "", size = "", sample_query = "" },
-			pull_requests = false,
-			checkout = "Unknown",
-			models = {
-				options = empty,
-				settings = { hidden = empty },
-				agents = empty,
-				access = { label = "", signed_in = false },
-			},
-		},
-	})
-end
-
-local function openrouter_acts(app)
-	local out = {}
-	for _, event in ipairs(app:take_events()) do
-		if type(event) == "table" and event.PluginAct and event.PluginAct.plugin == "heiko-openrouter" then
-			table.insert(out, event.PluginAct.action)
-		end
-	end
-	return out
+	fixtures.publish_plugin(app, "heiko-openrouter", "OpenRouter", data)
 end
 
 local function assert_no_canary(app, canary)
@@ -64,7 +35,7 @@ t.screen("client_openrouter_account_replays_setup_and_models_lifecycle_and_same_
 
 		-- Start -> Waiting -> Cancel -> Retry -> Callback
 		click(app, "Sign in with OpenRouter")
-		t.equal(openrouter_acts(app), { { ["do"] = "sign_in" } })
+		t.equal(ui.plugin_actions(app, "heiko-openrouter"), { { ["do"] = "sign_in" } })
 
 		publish_openrouter(app, {
 			sign_in = { state = "waiting", url = AUTH_URL_CANARY },
@@ -73,11 +44,11 @@ t.screen("client_openrouter_account_replays_setup_and_models_lifecycle_and_same_
 		app:assert_text("Finish signing in in your browser")
 		assert_no_canary(app, AUTH_URL_CANARY)
 		click(app, "Cancel")
-		t.equal(openrouter_acts(app), { { ["do"] = "cancel" } })
+		t.equal(ui.plugin_actions(app, "heiko-openrouter"), { { ["do"] = "cancel" } })
 
 		publish_openrouter(app, { sign_in = { state = "none" }, accounts = json.decode("[]") })
 		click(app, "Sign in with OpenRouter")
-		t.equal(openrouter_acts(app), { { ["do"] = "sign_in" } })
+		t.equal(ui.plugin_actions(app, "heiko-openrouter"), { { ["do"] = "sign_in" } })
 
 		publish_openrouter(app, {
 			sign_in = { state = "waiting", url = AUTH_URL_CANARY },
@@ -86,7 +57,7 @@ t.screen("client_openrouter_account_replays_setup_and_models_lifecycle_and_same_
 		click(app, "openrouter-paste")
 		app:type(CALLBACK_CANARY)
 		app:key("Enter")
-		t.equal(openrouter_acts(app), { { ["do"] = "callback", url = CALLBACK_CANARY } })
+		t.equal(ui.plugin_actions(app, "heiko-openrouter"), { { ["do"] = "callback", url = CALLBACK_CANARY } })
 		app:assert_layout_clean()
 
 		-- Models placement: switch between two same-label accounts, then sign out.
@@ -102,10 +73,10 @@ t.screen("client_openrouter_account_replays_setup_and_models_lifecycle_and_same_
 		app:take_events()
 		app:assert_text("Runs use OpenRouter (Work)")
 		click(app, "Switch to Work")
-		t.equal(openrouter_acts(app), { { ["do"] = "switch", account = "acc-second" } })
+		t.equal(ui.plugin_actions(app, "heiko-openrouter"), { { ["do"] = "switch", account = "acc-second" } })
 
 		click(app, "Sign out")
-		t.equal(openrouter_acts(app), { { ["do"] = "sign_out" } })
+		t.equal(ui.plugin_actions(app, "heiko-openrouter"), { { ["do"] = "sign_out" } })
 		app:assert_layout_clean()
 	end
 end)

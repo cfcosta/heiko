@@ -2,16 +2,9 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
+local setup_catalog = fixtures.seed_alpha_beta
 local click_button, count_text, has_text = ui.click_button, ui.count_text, ui.has_text
-
-local function setup_catalog(app)
-	app:seed_catalog({
-		projects = {
-			{ id = "proj-a", name = "Alpha" },
-			{ id = "proj-b", name = "Beta" },
-		},
-	})
-end
 
 t.screen("client_run_header updates title and review state, activates review, and ignores unrelated runs", function(app)
 	app:desktop()
