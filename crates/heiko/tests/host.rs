@@ -2209,6 +2209,86 @@ fn a_cli_provider_is_ready_only_where_the_host_looks_for_its_cli() {
     assert!(hermetic.models().options.is_empty());
 }
 
+// The CLI providers' saved settings were never read: a provider was on
+// whenever its CLI was found by name. Saved while the host runs, they
+// count from the catalog the save asks for.
+#[cfg(unix)]
+#[test]
+fn a_cli_provider_turned_off_in_its_settings_fits_no_run() {
+    let clis = tempfile::tempdir().unwrap();
+    fake_cli(clis.path(), heiko_claude_code::CLI_BINARY);
+    let (host, _events) = host_with_clis(
+        ScriptedModel::new(),
+        &own_dir(),
+        CliSearchPath(clis.path().as_os_str().to_owned()),
+    );
+    assert_eq!(ready_providers(&host), [heiko_claude_code::NAME]);
+
+    let save = |settings: serde_json::Value| {
+        host.block_on(host.save_plugin_settings(
+            heiko_claude_code::NAME,
+            None,
+            Some(settings),
+        ))
+        .unwrap();
+        host.block_on(host.catalog())
+    };
+    let catalog = save(serde_json::json!({ "enabled": false }));
+    assert_eq!(ready_providers(&host), [] as [&str; 0]);
+    assert!(catalog.models.options.is_empty());
+    let fitted = catalog.models.default_for("coder").model;
+    assert!(!fitted.starts_with("claude-code/"), "{fitted}");
+
+    let catalog = save(serde_json::json!({ "enabled": true }));
+    assert_eq!(ready_providers(&host), [heiko_claude_code::NAME]);
+    assert!(
+        catalog
+            .models
+            .default_for("coder")
+            .model
+            .starts_with("claude-code/")
+    );
+}
+
+// A test's host looks for CLIs nowhere, and a configured binary is still
+// the CLI: its path is taken as it is. The catalog that carries the
+// saved path is the one that says it runs.
+#[cfg(unix)]
+#[test]
+fn a_cli_provider_runs_the_binary_its_settings_name() {
+    let clis = tempfile::tempdir().unwrap();
+    fake_cli(clis.path(), "my-claude");
+    let (host, _events) = host_with_clis(
+        ScriptedModel::new(),
+        &own_dir(),
+        CliSearchPath::nowhere(),
+    );
+    assert_eq!(ready_providers(&host), [] as [&str; 0]);
+
+    let save = |binary: &Path| {
+        host.block_on(host.save_plugin_settings(
+            heiko_claude_code::NAME,
+            None,
+            Some(serde_json::json!({ "binary": binary })),
+        ))
+        .unwrap();
+        host.block_on(host.catalog())
+    };
+    let catalog = save(&clis.path().join("my-claude"));
+    assert_eq!(ready_providers(&host), [heiko_claude_code::NAME]);
+    assert!(
+        catalog
+            .models
+            .default_for("coder")
+            .model
+            .starts_with("claude-code/")
+    );
+
+    let catalog = save(&clis.path().join("gone"));
+    assert_eq!(ready_providers(&host), [] as [&str; 0]);
+    assert!(catalog.models.options.is_empty());
+}
+
 /// The instructions a request was sent with.
 fn instructions_of(request: &heiko_testing::scripted::Request) -> String {
     request.settings.instructions.clone().unwrap_or_default()

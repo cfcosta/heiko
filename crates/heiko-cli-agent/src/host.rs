@@ -1,8 +1,16 @@
 //! The host half every CLI provider plugin has: [`CliHost`] detects the
 //! binary, fills `heiko.provider` with a [`CliAgent`] and serves the
 //! Models and Setup actions, for the plugin a [`CliBackend`] describes.
+//!
+//! Whether the provider is on, and which binary it runs, are the
+//! person's saved [`CliSettings`]. The provider reads them each time it
+//! is asked, so a change counts from the next question on, with no
+//! restart: a provider turned off is not ready and offers no model, and
+//! one whose binary changed is not ready until that binary was probed,
+//! which the next catalog does. A run that started keeps the agent, and
+//! so the binary, it started with.
 
-use std::{marker::PhantomData, sync::Arc};
+use std::{marker::PhantomData, path::PathBuf, sync::Arc};
 
 use heiko_agent::external::ExternalAgent;
 use heiko_ai::llm::Llm;
@@ -49,10 +57,13 @@ pub struct Host<P> {
 
 impl<P: CliBackend> PluginHost for Host<P> {
     async fn new(cx: &ScopedHostCx) -> anyhow::Result<Self> {
-        let probe = probe_binary(P::BINARY, None, search(cx)).await;
+        let CliSettings { binary, .. } = cx.settings(P::NAME);
+        let probe =
+            probe_binary(P::BINARY, binary.as_deref(), search(cx)).await;
         Ok(Self {
             provider: Arc::new(CliProvider {
-                core: CliProviderCore::new(probe),
+                core: CliProviderCore::new(probe, binary),
+                cx: cx.clone(),
                 plugin: PhantomData,
             }),
             cx: cx.clone(),
@@ -66,17 +77,28 @@ fn search(cx: &ScopedHostCx) -> Option<&CliSearchPath> {
 }
 
 impl<P: CliBackend> Host<P> {
-    async fn refresh(&self) {
-        let custom = self.provider.core.custom_binary();
+    /// What the plugin fills `heiko.provider` with.
+    pub fn provider(&self) -> Arc<dyn Provider> {
+        self.provider.clone()
+    }
+
+    /// Looks for the CLI again: the binary the saved settings name, else
+    /// the CLI by its name where the host looks for CLIs.
+    async fn probe(&self) {
+        let CliSettings { binary, .. } = self.provider.settings();
         let probe =
-            probe_binary(P::BINARY, custom.as_deref(), search(&self.cx)).await;
+            probe_binary(P::BINARY, binary.as_deref(), search(&self.cx)).await;
         let discovered = match &probe.path {
             Some(path) if probe.error.is_none() => {
                 P::discover_models(path).await.unwrap_or_default()
             }
             _ => Vec::new(),
         };
-        self.provider.core.update_probe(probe, custom, discovered);
+        self.provider.core.update_probe(probe, binary, discovered);
+    }
+
+    async fn refresh(&self) {
+        self.probe().await;
         self.cx.refresh();
     }
 }
@@ -93,17 +115,27 @@ impl<P: CliBackend> HostHalf for CliHost<P> {
         host.refresh().await;
     }
 
+    /// The host builds a catalog after every save of settings, and asks
+    /// each plugin for its entry before it asks the providers for their
+    /// models: a binary the settings name since the last probe is
+    /// probed here, so the catalog that carries the change says whether
+    /// it runs.
     async fn catalog(
         &self,
         host: &Host<P>,
         _cx: &ScopedHostCx,
         _settings: &CliSettings,
     ) -> PluginInfo {
+        if !host.provider.core.probed_for(&host.provider.settings()) {
+            host.probe().await;
+        }
         provider_catalog_info(host.provider.is_ready(), P::CATALOG)
     }
 
     async fn data(&self, host: &Host<P>, _cx: &ScopedHostCx) -> CliData {
-        host.provider.core.data(P::plan_models().len())
+        host.provider
+            .core
+            .data(&host.provider.settings(), P::plan_models().len())
     }
 
     async fn act(
@@ -114,9 +146,13 @@ impl<P: CliBackend> HostHalf for CliHost<P> {
     ) -> anyhow::Result<Option<Value>> {
         match serde_json::from_value::<CliAct>(action)? {
             CliAct::Refresh => host.refresh().await,
+            // Saving asks for the catalog again, which carries it.
             CliAct::SetEnabled { enabled } => {
-                host.provider.core.set_enabled(enabled);
-                host.cx.refresh();
+                let settings = CliSettings {
+                    enabled,
+                    ..host.provider.settings()
+                };
+                host.cx.save_settings(&settings).await?;
             }
         }
         Ok(None)
@@ -125,12 +161,25 @@ impl<P: CliBackend> HostHalf for CliHost<P> {
 
 struct CliProvider<P> {
     core: CliProviderCore,
+    cx: ScopedHostCx,
     plugin: PhantomData<fn() -> P>,
+}
+
+impl<P: CliBackend> CliProvider<P> {
+    /// The person's settings for this provider, as saved now.
+    fn settings(&self) -> CliSettings {
+        self.cx.settings(P::NAME)
+    }
+
+    /// The CLI to run, when the provider is on and its CLI runs.
+    fn active_binary(&self) -> Option<PathBuf> {
+        self.core.active_binary(&self.settings())
+    }
 }
 
 impl<P: CliBackend> Provider for CliProvider<P> {
     fn label(&self) -> Option<String> {
-        self.core.active_binary().map(|_| P::LABEL.to_owned())
+        self.active_binary().map(|_| P::LABEL.to_owned())
     }
 
     fn llm(&self) -> Option<Arc<dyn Llm>> {
@@ -138,13 +187,13 @@ impl<P: CliBackend> Provider for CliProvider<P> {
     }
 
     fn external_agent(&self) -> Option<Arc<dyn ExternalAgent>> {
-        self.core.active_binary().map(|bin| {
+        self.active_binary().map(|bin| {
             Arc::new(CliAgent::<P>::new(bin)) as Arc<dyn ExternalAgent>
         })
     }
 
     fn models(&self) -> Vec<ModelOption> {
-        self.core.models(P::plan_models)
+        self.core.models(&self.settings(), P::plan_models)
     }
 
     fn owns_model(&self, model: &str) -> bool {
@@ -164,7 +213,7 @@ impl<P: CliBackend> Provider for CliProvider<P> {
         _saved_model_ids: &'a [String],
     ) -> SyncModels<'a> {
         Box::pin(async move {
-            let Some(bin) = self.core.active_binary() else {
+            let Some(bin) = self.active_binary() else {
                 return Ok(false);
             };
             let models = P::discover_models(&bin).await?;

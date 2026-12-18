@@ -39,6 +39,7 @@ tokio-util = { workspace = true, optional = true }
 which = { workspace = true, optional = true }
 
 [dev-dependencies]
+hegeltest.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = [
   "macros",

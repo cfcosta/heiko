@@ -51,25 +51,44 @@ fn find(name: &str, search: Option<&CliSearchPath>) -> Option<PathBuf> {
     }
 }
 
-/// Resolves a CLI executable from an optional user override or by name
-/// (in `search`'s directories, else `PATH`'s), then runs
-/// `<bin> --version` with a short timeout to confirm it executes.
+/// The file the configured path `custom` names, when it can be run. A
+/// configured binary is a path, taken as it is: it is not looked for by
+/// name, wherever CLIs are looked for.
+fn configured(custom: &str) -> Result<PathBuf, String> {
+    let path = PathBuf::from(custom);
+    if !path.is_file() {
+        return Err(format!("Configured binary `{custom}` was not found"));
+    }
+    if !executable(&path) {
+        return Err(format!("Configured binary `{custom}` is not executable"));
+    }
+    Ok(path)
+}
+
+/// Whether anyone may run the file at `path`.
+#[cfg(unix)]
+fn executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path)
+        .is_ok_and(|file| file.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn executable(_path: &Path) -> bool {
+    true
+}
+
+/// Resolves a CLI executable, the path the person configured
+/// (`custom_path`) in place of any lookup, else by name (in `search`'s
+/// directories, else `PATH`'s), then runs `<bin> --version` with a short
+/// timeout to confirm it executes.
 pub async fn probe_binary(
     default_name: &str,
     custom_path: Option<&str>,
     search: Option<&CliSearchPath>,
 ) -> BinaryProbe {
     let resolved = match custom_path.map(str::trim).filter(|p| !p.is_empty()) {
-        Some(custom) => {
-            let path = PathBuf::from(custom);
-            if path.is_file() {
-                Ok(path)
-            } else {
-                find(custom, search).ok_or_else(|| {
-                    format!("Configured binary `{custom}` was not found")
-                })
-            }
-        }
+        Some(custom) => configured(custom),
         None => find(default_name, search)
             .ok_or_else(|| format!("`{default_name}` was not found on PATH")),
     };
@@ -295,9 +314,40 @@ mod tests {
         let probe = probe_binary("sh", None, Some(&nowhere)).await;
         assert_eq!(probe.path, None);
         assert_eq!(probe.error.as_deref(), Some("`sh` was not found on PATH"));
-        // A configured name is looked for in the same place.
-        let probe = probe_binary("other", Some("sh"), Some(&nowhere)).await;
+    }
+
+    // A configured binary was looked for by name when no file was at
+    // its path, so a name on `PATH` stood in for a path that is not
+    // there. It is a path, used in place of the lookup.
+    #[tokio::test]
+    async fn a_configured_binary_is_not_looked_for_by_name() {
+        assert!(which::which("sh").is_ok(), "`sh` is on PATH");
+        for search in [None, Some(CliSearchPath::nowhere())] {
+            let probe =
+                probe_binary("other", Some("sh"), search.as_ref()).await;
+            assert_eq!(probe.path, None);
+            assert_eq!(
+                probe.error.as_deref(),
+                Some("Configured binary `sh` was not found")
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_configured_file_that_cannot_be_run_is_said_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("heiko-test-cli");
+        std::fs::write(&path, "#!/bin/sh\necho 1.2.3\n").unwrap();
+        let probe = probe_binary("other", path.to_str(), None).await;
         assert_eq!(probe.path, None);
+        assert_eq!(
+            probe.error,
+            Some(format!(
+                "Configured binary `{}` is not executable",
+                path.display()
+            ))
+        );
     }
 
     #[cfg(unix)]

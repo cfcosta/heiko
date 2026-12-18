@@ -91,7 +91,10 @@ impl<P: CliPlugin> UiPlugin for CliUi<P> {
 }
 
 /// Renders a concise flat printed card for a CLI provider on the Models page.
-fn models_panel(label: &str, cli_name: &str, data: &CliData) -> Node {
+fn models_panel(label: &str, data: &CliData) -> Node {
+    // Why a CLI is not ready is the line under its path (`data.error`):
+    // the name that was not found, or the configured binary that was
+    // not, or cannot be run.
     let status = if !data.enabled {
         "Disabled".to_owned()
     } else if data.available {
@@ -100,7 +103,7 @@ fn models_panel(label: &str, cli_name: &str, data: &CliData) -> Node {
             None => "Ready".to_owned(),
         }
     } else {
-        format!("`{cli_name}` not found on PATH")
+        "Not ready".to_owned()
     };
 
     let mut children = vec![Node::row([
@@ -137,7 +140,7 @@ fn models_view<P: CliPlugin>(
     _: &AtApp,
     view: &mut ViewCx<'_, CliUi<P>>,
 ) -> Option<Node> {
-    Some(models_panel(P::LABEL, P::BINARY, view.data))
+    Some(models_panel(P::LABEL, view.data))
 }
 
 /// The plugin's entry in onboarding (`SetupAt::Model`, optional).
@@ -152,7 +155,7 @@ fn setup_step<P: CliPlugin>(
         tab: Some(P::LABEL.to_owned()),
         heading: P::SETUP_HEADING.to_owned(),
         detail: P::SETUP_DETAIL.to_owned(),
-        body: models_panel(P::LABEL, P::BINARY, view.data),
+        body: models_panel(P::LABEL, view.data),
         required: false,
         link: None,
         disabled: None,
