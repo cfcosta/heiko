@@ -10,13 +10,24 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
+use async_trait::async_trait;
 use heiko_agent::{
     output::{Cut, cut, estimate_tokens},
     plugin::PluginCtx,
     symbolic_io::line_count,
 };
+use heiko_ai::message::Usage;
 use heiko_artifacts::{Artifact, Bytes, Encoding, Quotas, strip_handle};
-use heiko_luau::ArtifactHandle;
+use heiko_decide::Decider;
+use heiko_luau::{
+    ArtifactHandle,
+    Definition,
+    Host,
+    Namespace,
+    ToolCall,
+    ToolEntry,
+    ToolReply,
+};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
@@ -45,6 +56,129 @@ pub fn default_store() -> Result<Bytes, String> {
                 .map_err(|error| error.to_string())
         })
         .clone()
+}
+
+/// Wraps any [`Host`] to forward artifact-store operations to an optional
+/// [`ArtifactBridge`].
+pub(crate) struct ArtifactHost<H> {
+    inner: H,
+    artifacts: Option<ArtifactBridge>,
+}
+
+impl<H> ArtifactHost<H> {
+    pub(crate) fn new(inner: H, artifacts: Option<ArtifactBridge>) -> Self {
+        Self { inner, artifacts }
+    }
+
+    fn bridge(&self) -> Result<&ArtifactBridge, String> {
+        self.artifacts
+            .as_ref()
+            .ok_or_else(|| "artifact store is not configured".into())
+    }
+}
+
+#[async_trait]
+impl<H: Host> Host for ArtifactHost<H> {
+    fn output_byte_limit(&self) -> usize {
+        self.inner.output_byte_limit()
+    }
+
+    fn tools(&self) -> Vec<ToolEntry> {
+        self.inner.tools()
+    }
+
+    fn namespaces(&self) -> Vec<Namespace> {
+        self.inner.namespaces()
+    }
+
+    async fn module(
+        &self,
+        name: &str,
+        version: Option<&str>,
+    ) -> Result<Option<Definition>, String> {
+        self.inner.module(name, version).await
+    }
+
+    fn has_workspace_modules(&self) -> bool {
+        self.inner.has_workspace_modules()
+    }
+
+    async fn workspace_module(
+        &self,
+        name: &str,
+    ) -> Result<Option<String>, String> {
+        self.inner.workspace_module(name).await
+    }
+
+    async fn call_tool(&self, call: ToolCall) -> Result<ToolReply, String> {
+        self.inner.call_tool(call).await
+    }
+
+    fn decide(&self) -> Option<Arc<dyn Decider>> {
+        self.inner.decide()
+    }
+
+    fn charge(&self, usage: &Usage) {
+        self.inner.charge(usage)
+    }
+
+    fn update(&self, details: Value) {
+        self.inner.update(details)
+    }
+
+    fn has_artifact_store(&self) -> bool {
+        self.artifacts.is_some()
+    }
+
+    fn store_inline_threshold(&self) -> usize {
+        self.artifacts.as_ref().map_or(
+            heiko_agent::symbolic_io::DEFAULT_THRESHOLD_BYTES,
+            ArtifactBridge::store_inline_threshold,
+        )
+    }
+
+    async fn write_artifact(
+        &self,
+        bytes: Vec<u8>,
+        source: &str,
+    ) -> Result<ArtifactHandle, String> {
+        self.bridge()?.write_artifact(bytes, source).await
+    }
+
+    async fn read_artifact_range(
+        &self,
+        handle: &str,
+        offset: u64,
+        limit: u32,
+        encoding: &str,
+    ) -> Result<Value, String> {
+        self.bridge()?
+            .read_range(handle, offset, limit, encoding)
+            .await
+    }
+
+    async fn search_artifacts(
+        &self,
+        query: &str,
+        handles: Option<Vec<String>>,
+        limit: usize,
+    ) -> Result<Value, String> {
+        self.bridge()?.search_artifacts(query, handles, limit).await
+    }
+
+    async fn read_artifact_bytes(
+        &self,
+        artifact: &Value,
+    ) -> Result<Vec<u8>, String> {
+        self.bridge()?.read_bytes(artifact).await
+    }
+
+    async fn resolve_artifact(
+        &self,
+        handle: &str,
+    ) -> Result<ArtifactHandle, String> {
+        self.bridge()?.resolve_handle(handle).await
+    }
 }
 
 /// Per-codemode-call bridge between the Luau sandbox, `heiko-artifacts`, and

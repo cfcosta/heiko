@@ -241,6 +241,41 @@ struct SingleOutcome {
 }
 
 impl SingleOutcome {
+    fn failed(
+        trace_id: String,
+        error: impl Into<String>,
+        output_limit: bool,
+        usage_complete: bool,
+    ) -> Self {
+        Self::failed_with_usage(
+            trace_id,
+            Usage::default(),
+            error,
+            output_limit,
+            usage_complete,
+        )
+    }
+
+    fn failed_with_usage(
+        trace_id: String,
+        usage: Usage,
+        error: impl Into<String>,
+        output_limit: bool,
+        usage_complete: bool,
+    ) -> Self {
+        Self {
+            value: Value::Null,
+            trace_id,
+            usage,
+            error: Some(error.into()),
+            warning: None,
+            artifact: None,
+            crew_mirror: None,
+            output_limit,
+            usage_complete,
+        }
+    }
+
     fn to_json(&self) -> Value {
         let mut map = Map::new();
         map.insert("ok".into(), json!(self.error.is_none()));
@@ -280,6 +315,148 @@ impl SingleOutcome {
         } else {
             Ok(output)
         }
+    }
+}
+
+/// Shared start/observe/finalize lifecycle for leaf and recursive inference
+/// traces.
+struct TraceSession {
+    trace_id: String,
+    output_limit: bool,
+    model: String,
+    reasoning: Option<ReasoningEffort>,
+    budget: Arc<HierarchicalBudget>,
+    attempts: Arc<Mutex<Vec<Attempt>>>,
+    reservations: Arc<Mutex<Vec<u32>>>,
+    observer: InferObserver,
+    completion: TraceCompletionGuard,
+}
+
+struct TraceFinalized {
+    trace_id: String,
+    output_limit: bool,
+    value: Value,
+    error: Option<String>,
+    own_complete: bool,
+    own_reported: Usage,
+}
+
+impl TraceSession {
+    async fn start(
+        engine: &InferEngine,
+        request: &InferRequest,
+        effective_depth: u8,
+        plugin: &PluginCtx,
+        updates: &ToolUpdates,
+    ) -> Result<Self, Box<SingleOutcome>> {
+        let trace_id = uuid::Uuid::now_v7().to_string();
+        let output_limit = plugin.supports_output_token_limit();
+        let model = engine.resolve_model(request, effective_depth);
+        let reasoning = request.effort.or(engine.reasoning);
+        let started = inference_trace::Record::Started {
+            trace_id: trace_id.clone(),
+            owner: plugin.run.clone(),
+            task: request.task.clone(),
+            context: request.context.clone(),
+            schema: request.schema.clone(),
+            model: model.clone(),
+            effort: reasoning
+                .map(|effort| format!("{effort:?}").to_lowercase()),
+        };
+        if let Err(error) = publish_inference(plugin, started).await {
+            return Err(Box::new(SingleOutcome::failed(
+                trace_id.clone(),
+                format!(
+                    "inference trace {trace_id} could not start: {error}; no provider attempt was made"
+                ),
+                output_limit,
+                true,
+            )));
+        }
+        let attempts = Arc::new(Mutex::new(Vec::new()));
+        let reservations = Arc::new(Mutex::new(Vec::new()));
+        let observer = InferObserver {
+            budget: engine.budget.clone(),
+            plugin: plugin.clone(),
+            trace_id: trace_id.clone(),
+            next_attempt: AtomicU32::new(1),
+            attempts: attempts.clone(),
+            reservations: reservations.clone(),
+            updates: updates.clone(),
+        };
+        Ok(Self {
+            trace_id,
+            output_limit,
+            model,
+            reasoning,
+            budget: engine.budget.clone(),
+            attempts,
+            reservations,
+            observer,
+            completion: TraceCompletionGuard {
+                budget: engine.budget.clone(),
+                terminal_stored: false,
+            },
+        })
+    }
+
+    async fn finish(
+        mut self,
+        plugin: &PluginCtx,
+        result: Result<Value, String>,
+        raw_output: Option<&str>,
+    ) -> Result<TraceFinalized, Box<SingleOutcome>> {
+        let (attempts, own_complete, own_reported) =
+            finalize_attempts(&self.budget, &self.attempts, &self.reservations);
+        let (raw_output, raw_output_truncated) = raw_output
+            .map(inference_trace::bounded_raw_output)
+            .map_or((None, false), |(raw, truncated)| (Some(raw), truncated));
+        let (mut value, mut error) = match result {
+            Ok(value) => (value, None),
+            Err(error) => (Value::Null, Some(error)),
+        };
+        if !own_complete {
+            value = Value::Null;
+            error = Some(format!(
+                "inference trace {} has incomplete attempt usage; use a new run or fork",
+                self.trace_id
+            ));
+        }
+        // The trace record stores only this trace's own attempts' usage so
+        // `restore_budget` sums parent + child traces without double counting.
+        let finished = inference_trace::Record::Finished {
+            trace_id: self.trace_id.clone(),
+            owner: plugin.run.clone(),
+            complete: own_complete,
+            selected: error.is_none().then(|| value.clone()),
+            raw_output,
+            raw_output_truncated,
+            error: error.clone(),
+            attempts,
+            total_usage: own_reported.clone(),
+        };
+        if let Err(publish_error) = publish_inference(plugin, finished).await {
+            let msg = format!(
+                "inference trace {} has no stored terminal record: {publish_error}; incomplete budget, use a new run or fork",
+                self.trace_id
+            );
+            return Err(Box::new(SingleOutcome::failed_with_usage(
+                self.trace_id,
+                own_reported,
+                msg,
+                self.output_limit,
+                false,
+            )));
+        }
+        self.completion.terminal_stored = true;
+        Ok(TraceFinalized {
+            trace_id: self.trace_id,
+            output_limit: self.output_limit,
+            value,
+            error,
+            own_complete,
+            own_reported,
+        })
     }
 }
 
@@ -363,6 +540,15 @@ impl InferEngine {
         })
     }
 
+    async fn mirror_crew(&self, trace_id: &str, transcript: &[Message]) {
+        if let Some(dir) = &self.workspace_dir {
+            let _ = heiko_agent::context_mirror::write_crew_mirror(
+                dir, trace_id, transcript,
+            )
+            .await;
+        }
+    }
+
     async fn execute_leaf(
         &self,
         request: InferRequest,
@@ -371,85 +557,38 @@ impl InferEngine {
         updates: &ToolUpdates,
         in_batch: bool,
     ) -> SingleOutcome {
-        let trace_id = uuid::Uuid::now_v7().to_string();
-        let output_limit = plugin.supports_output_token_limit();
-        let model = self.resolve_model(&request, 0);
-        let reasoning = request.effort.or(self.reasoning);
         let context_bytes = serde_json::to_vec(&request.context)
             .map(|bytes| bytes.len())
             .unwrap_or(0);
         let in_flight_before = self.budget.snapshot().in_flight;
-
-        let started = inference_trace::Record::Started {
-            trace_id: trace_id.clone(),
-            owner: plugin.run.clone(),
-            task: request.task.clone(),
-            context: request.context.clone(),
-            schema: request.schema.clone(),
-            model: model.clone(),
-            effort: reasoning
-                .map(|effort| format!("{effort:?}").to_lowercase()),
-        };
-        if let Err(error) = publish_inference(plugin, started).await {
-            return SingleOutcome {
-                value: Value::Null,
-                trace_id: trace_id.clone(),
-                usage: Usage::default(),
-                error: Some(format!(
-                    "inference trace {trace_id} could not start: {error}; no provider attempt was made"
-                )),
-                warning: None,
-                artifact: None,
-                crew_mirror: None,
-                output_limit,
-                usage_complete: true,
+        let session =
+            match TraceSession::start(self, &request, 0, plugin, updates).await
+            {
+                Ok(session) => session,
+                Err(outcome) => return *outcome,
             };
-        }
-        let mut completion = TraceCompletionGuard {
-            budget: self.budget.clone(),
-            terminal_stored: false,
-        };
 
         let settings = Settings {
-            model,
+            model: session.model.clone(),
             instructions: Some(crate::inference::INSTRUCTIONS.into()),
             tools: Vec::new(),
-            reasoning,
+            reasoning: session.reasoning,
             text_format: request.text_format(),
-            max_output_tokens: output_limit.then_some(2048),
+            max_output_tokens: session.output_limit.then_some(2048),
             ..Settings::default()
         };
         let input = [Message::User(UserMessage {
             content: UserContent::Text(request.input_text()),
             timestamp: plugin.now(),
         })];
-        let attempts = Arc::new(Mutex::new(Vec::new()));
-        let reservations = Arc::new(Mutex::new(Vec::new()));
-        let observer = InferObserver {
-            budget: self.budget.clone(),
-            plugin: plugin.clone(),
-            trace_id: trace_id.clone(),
-            next_attempt: AtomicU32::new(1),
-            attempts: attempts.clone(),
-            reservations: reservations.clone(),
-            updates: updates.clone(),
-        };
         let response = tokio::select! {
             biased;
             _ = cancel.cancelled() => Err("inference cancelled".to_owned()),
             _ = sleep_until(self.budget.deadline()) => Err("inference deadline reached".to_owned()),
-            answer = plugin.ask_observed(settings, &input, &observer) => answer.map_err(|error| error.to_string()),
+            answer = plugin.ask_observed(settings, &input, &session.observer) => answer.map_err(|error| error.to_string()),
         };
 
-        let (attempts, complete, reported) =
-            finalize_attempts(&self.budget, &attempts, &reservations);
-
         let raw_output = response.as_ref().ok().map(|answer| answer.text());
-        let (raw_output, raw_output_truncated) = raw_output
-            .as_deref()
-            .map(inference_trace::bounded_raw_output)
-            .map_or((None, false), |(raw, truncated)| (Some(raw), truncated));
-
         let result = response.and_then(|answer| {
             if cancel.is_cancelled() {
                 return Err("inference cancelled".into());
@@ -470,46 +609,13 @@ impl InferEngine {
             )
         });
 
-        let (mut value, mut error) = match result {
-            Ok(value) => (value, None),
-            Err(error) => (Value::Null, Some(error)),
-        };
-        if !complete {
-            value = Value::Null;
-            error = Some(format!(
-                "inference trace {trace_id} has incomplete attempt usage; use a new run or fork"
-            ));
-        }
-
-        let finished = inference_trace::Record::Finished {
-            trace_id: trace_id.clone(),
-            owner: plugin.run.clone(),
-            complete,
-            selected: error.is_none().then(|| value.clone()),
-            raw_output,
-            raw_output_truncated,
-            error: error.clone(),
-            attempts,
-            total_usage: reported.clone(),
-        };
-        if let Err(publish_error) = publish_inference(plugin, finished).await {
-            return SingleOutcome {
-                value: Value::Null,
-                trace_id: trace_id.clone(),
-                usage: reported,
-                error: Some(format!(
-                    "inference trace {trace_id} has no stored terminal record: {publish_error}; incomplete budget, use a new run or fork"
-                )),
-                warning: None,
-                artifact: None,
-                crew_mirror: None,
-                output_limit,
-                usage_complete: false,
+        let done =
+            match session.finish(plugin, result, raw_output.as_deref()).await {
+                Ok(done) => done,
+                Err(outcome) => return *outcome,
             };
-        }
-        completion.terminal_stored = true;
 
-        let warning = if !in_batch && error.is_none() {
+        let warning = if !in_batch && done.error.is_none() {
             let warn = self
                 .guardrail
                 .record_unbatched_leaf(context_bytes, in_flight_before);
@@ -522,15 +628,15 @@ impl InferEngine {
         };
 
         SingleOutcome {
-            value,
-            trace_id,
-            usage: reported,
-            error,
+            value: done.value,
+            trace_id: done.trace_id,
+            usage: done.own_reported,
+            error: done.error,
             warning,
             artifact: None,
             crew_mirror: None,
-            output_limit,
-            usage_complete: complete,
+            output_limit: done.output_limit,
+            usage_complete: done.own_complete,
         }
     }
 
@@ -542,40 +648,18 @@ impl InferEngine {
         cancel: &CancellationToken,
         updates: &ToolUpdates,
     ) -> SingleOutcome {
-        let trace_id = uuid::Uuid::now_v7().to_string();
-        let output_limit = plugin.supports_output_token_limit();
-        let model = self.resolve_model(&request, effective_depth);
-        let reasoning = request.effort.or(self.reasoning);
         let child_max_depth = effective_depth - 1;
-
-        let started = inference_trace::Record::Started {
-            trace_id: trace_id.clone(),
-            owner: plugin.run.clone(),
-            task: request.task.clone(),
-            context: request.context.clone(),
-            schema: request.schema.clone(),
-            model: model.clone(),
-            effort: reasoning
-                .map(|effort| format!("{effort:?}").to_lowercase()),
-        };
-        if let Err(error) = publish_inference(plugin, started).await {
-            return SingleOutcome {
-                value: Value::Null,
-                trace_id: trace_id.clone(),
-                usage: Usage::default(),
-                error: Some(format!(
-                    "inference trace {trace_id} could not start: {error}; no provider attempt was made"
-                )),
-                warning: None,
-                artifact: None,
-                crew_mirror: None,
-                output_limit,
-                usage_complete: true,
-            };
-        }
-        let mut completion = TraceCompletionGuard {
-            budget: self.budget.clone(),
-            terminal_stored: false,
+        let session = match TraceSession::start(
+            self,
+            &request,
+            effective_depth,
+            plugin,
+            updates,
+        )
+        .await
+        {
+            Ok(session) => session,
+            Err(outcome) => return *outcome,
         };
 
         let child_cancel = cancel.child_token();
@@ -598,12 +682,12 @@ impl InferEngine {
             request.schema.is_some(),
         );
         let settings = Settings {
-            model,
+            model: session.model.clone(),
             instructions: Some(instructions),
             tools: vec![codemode_tool],
-            reasoning,
+            reasoning: session.reasoning,
             text_format: request.text_format(),
-            max_output_tokens: output_limit.then_some(4096),
+            max_output_tokens: session.output_limit.then_some(4096),
             ..Settings::default()
         };
 
@@ -615,31 +699,12 @@ impl InferEngine {
             format!(
                 "{}/{}/context.md",
                 heiko_agent::context_mirror::CREW_DIR_REL_PATH,
-                trace_id
+                session.trace_id
             )
         });
-        if let Some(dir) = &self.workspace_dir {
-            let _ = heiko_agent::context_mirror::write_crew_mirror(
-                dir,
-                &trace_id,
-                &transcript,
-            )
-            .await;
-        }
+        self.mirror_crew(&session.trace_id, &transcript).await;
         let mut local_store: BTreeMap<String, Value> = BTreeMap::new();
         local_store.insert("context".into(), request.context.clone());
-
-        let attempts = Arc::new(Mutex::new(Vec::new()));
-        let reservations = Arc::new(Mutex::new(Vec::new()));
-        let observer = InferObserver {
-            budget: self.budget.clone(),
-            plugin: plugin.clone(),
-            trace_id: trace_id.clone(),
-            next_attempt: AtomicU32::new(1),
-            attempts: attempts.clone(),
-            reservations: reservations.clone(),
-            updates: updates.clone(),
-        };
 
         let mut final_raw_output: Option<String> = None;
         let mut final_artifact: Option<FinalArtifact> = None;
@@ -654,7 +719,7 @@ impl InferEngine {
                 biased;
                 _ = child_cancel.cancelled() => Err("inference cancelled".to_owned()),
                 _ = sleep_until(self.budget.deadline()) => Err("inference deadline reached".to_owned()),
-                answer = plugin.ask_observed(settings.clone(), &transcript, &observer) => answer.map_err(|error| error.to_string()),
+                answer = plugin.ask_observed(settings.clone(), &transcript, &session.observer) => answer.map_err(|error| error.to_string()),
             };
             let answer = match response {
                 Ok(answer) => answer,
@@ -709,14 +774,7 @@ impl InferEngine {
                         timestamp: plugin.now(),
                     }));
                 }
-                if let Some(dir) = &self.workspace_dir {
-                    let _ = heiko_agent::context_mirror::write_crew_mirror(
-                        dir,
-                        &trace_id,
-                        &transcript,
-                    )
-                    .await;
-                }
+                self.mirror_crew(&session.trace_id, &transcript).await;
                 continue;
             }
 
@@ -733,14 +791,7 @@ impl InferEngine {
             match decoded {
                 Ok(value) => {
                     turn_result = Ok(value);
-                    if let Some(dir) = &self.workspace_dir {
-                        let _ = heiko_agent::context_mirror::write_crew_mirror(
-                            dir,
-                            &trace_id,
-                            &transcript,
-                        )
-                        .await;
-                    }
+                    self.mirror_crew(&session.trace_id, &transcript).await;
                     break;
                 }
                 Err(decode_error)
@@ -763,14 +814,7 @@ impl InferEngine {
                         content: UserContent::Text(feedback),
                         timestamp: plugin.now(),
                     }));
-                    if let Some(dir) = &self.workspace_dir {
-                        let _ = heiko_agent::context_mirror::write_crew_mirror(
-                            dir,
-                            &trace_id,
-                            &transcript,
-                        )
-                        .await;
-                    }
+                    self.mirror_crew(&session.trace_id, &transcript).await;
                     continue;
                 }
                 Err(decode_error) => {
@@ -784,14 +828,7 @@ impl InferEngine {
                     } else {
                         Err(decode_error)
                     };
-                    if let Some(dir) = &self.workspace_dir {
-                        let _ = heiko_agent::context_mirror::write_crew_mirror(
-                            dir,
-                            &trace_id,
-                            &transcript,
-                        )
-                        .await;
-                    }
+                    self.mirror_crew(&session.trace_id, &transcript).await;
                     break;
                 }
             }
@@ -800,68 +837,26 @@ impl InferEngine {
         // Cancel any lingering child work when the recursive loop ends.
         child_cancel.cancel();
 
-        let (attempts, own_complete, own_reported) =
-            finalize_attempts(&self.budget, &attempts, &reservations);
-
-        let (raw_output, raw_output_truncated) = final_raw_output
-            .as_deref()
-            .map(inference_trace::bounded_raw_output)
-            .map_or((None, false), |(raw, truncated)| (Some(raw), truncated));
-
-        let all_complete = own_complete && *child_complete.lock().unwrap();
-        let (mut value, mut error) = match turn_result {
-            Ok(value) => (value, None),
-            Err(error) => (Value::Null, Some(error)),
+        let done = match session
+            .finish(plugin, turn_result, final_raw_output.as_deref())
+            .await
+        {
+            Ok(done) => done,
+            Err(outcome) => return *outcome,
         };
-        if !own_complete {
-            value = Value::Null;
-            error = Some(format!(
-                "inference trace {trace_id} has incomplete attempt usage; use a new run or fork"
-            ));
-        }
-
-        // The trace record stores only this trace's own attempts' usage so
-        // `restore_budget` sums parent + child traces without double counting.
-        let finished = inference_trace::Record::Finished {
-            trace_id: trace_id.clone(),
-            owner: plugin.run.clone(),
-            complete: own_complete,
-            selected: error.is_none().then(|| value.clone()),
-            raw_output,
-            raw_output_truncated,
-            error: error.clone(),
-            attempts,
-            total_usage: own_reported.clone(),
-        };
-        if let Err(publish_error) = publish_inference(plugin, finished).await {
-            return SingleOutcome {
-                value: Value::Null,
-                trace_id: trace_id.clone(),
-                usage: own_reported,
-                error: Some(format!(
-                    "inference trace {trace_id} has no stored terminal record: {publish_error}; incomplete budget, use a new run or fork"
-                )),
-                warning: None,
-                artifact: None,
-                crew_mirror: None,
-                output_limit,
-                usage_complete: false,
-            };
-        }
-        completion.terminal_stored = true;
-
-        let mut total_usage = own_reported;
+        let all_complete = done.own_complete && *child_complete.lock().unwrap();
+        let mut total_usage = done.own_reported;
         total_usage += &*child_usage.lock().unwrap();
 
         SingleOutcome {
-            value,
-            trace_id,
+            value: done.value,
+            trace_id: done.trace_id,
             usage: total_usage,
-            error,
+            error: done.error,
             warning: None,
             artifact: final_artifact,
             crew_mirror,
-            output_limit,
+            output_limit: done.output_limit,
             usage_complete: all_complete,
         }
     }
@@ -912,45 +907,30 @@ impl InferEngine {
                 let _permit = tokio::select! {
                     biased;
                     _ = cancel.cancelled() => {
-                        return (idx, SingleOutcome {
-                            value: Value::Null,
-                            trace_id: uuid::Uuid::now_v7().to_string(),
-                            usage: Usage::default(),
-                            error: Some("inference cancelled".into()),
-                            warning: None,
-                            artifact: None,
-            crew_mirror: None,
-                            output_limit: plugin.supports_output_token_limit(),
-                            usage_complete: true,
-                        });
+                        return (idx, SingleOutcome::failed(
+                            uuid::Uuid::now_v7().to_string(),
+                            "inference cancelled",
+                            plugin.supports_output_token_limit(),
+                            true,
+                        ));
                     }
                     _ = sleep_until(engine.budget.deadline()) => {
-                        return (idx, SingleOutcome {
-                            value: Value::Null,
-                            trace_id: uuid::Uuid::now_v7().to_string(),
-                            usage: Usage::default(),
-                            error: Some("inference deadline reached".into()),
-                            warning: None,
-                            artifact: None,
-            crew_mirror: None,
-                            output_limit: plugin.supports_output_token_limit(),
-                            usage_complete: true,
-                        });
+                        return (idx, SingleOutcome::failed(
+                            uuid::Uuid::now_v7().to_string(),
+                            "inference deadline reached",
+                            plugin.supports_output_token_limit(),
+                            true,
+                        ));
                     }
                     permit = sem.acquire_owned() => match permit {
                         Ok(permit) => permit,
                         Err(_) => {
-                            return (idx, SingleOutcome {
-                                value: Value::Null,
-                                trace_id: uuid::Uuid::now_v7().to_string(),
-                                usage: Usage::default(),
-                                error: Some("batch semaphore closed".into()),
-                                warning: None,
-                                artifact: None,
-            crew_mirror: None,
-                                output_limit: plugin.supports_output_token_limit(),
-                                usage_complete: true,
-                            });
+                            return (idx, SingleOutcome::failed(
+                                uuid::Uuid::now_v7().to_string(),
+                                "batch semaphore closed",
+                                plugin.supports_output_token_limit(),
+                                true,
+                            ));
                         }
                     }
                 };
@@ -982,16 +962,13 @@ impl InferEngine {
         let mut results_json = Vec::with_capacity(count);
 
         for slot in ordered {
-            let outcome = slot.unwrap_or_else(|| SingleOutcome {
-                value: Value::Null,
-                trace_id: uuid::Uuid::now_v7().to_string(),
-                usage: Usage::default(),
-                error: Some("batch item task did not complete".into()),
-                warning: None,
-                artifact: None,
-                crew_mirror: None,
-                output_limit,
-                usage_complete: false,
+            let outcome = slot.unwrap_or_else(|| {
+                SingleOutcome::failed(
+                    uuid::Uuid::now_v7().to_string(),
+                    "batch item task did not complete",
+                    output_limit,
+                    false,
+                )
             });
             total_usage += &outcome.usage;
             if !outcome.usage_complete {
@@ -1406,16 +1383,18 @@ async fn run_recursive_codemode(
             heiko_agent::symbolic_io::DEFAULT_THRESHOLD_BYTES,
         )
     });
-    let host = Arc::new(RecursiveHost {
-        engine: child_engine.clone(),
-        plugin: plugin.clone(),
-        cancel: cancel.clone(),
-        updates: updates.clone(),
-        child_usage: child_usage.clone(),
-        child_complete: child_complete.clone(),
-        artifacts: artifacts.clone(),
-        repo_tree: child_engine.repo_tree.clone(),
-    });
+    let host = Arc::new(crate::artifact_bridge::ArtifactHost::new(
+        RecursiveHost {
+            engine: child_engine.clone(),
+            plugin: plugin.clone(),
+            cancel: cancel.clone(),
+            updates: updates.clone(),
+            child_usage: child_usage.clone(),
+            child_complete: child_complete.clone(),
+            repo_tree: child_engine.repo_tree.clone(),
+        },
+        artifacts.clone(),
+    ));
     let request = Request {
         call_id: call_id.to_owned(),
         source,
@@ -1486,7 +1465,6 @@ struct RecursiveHost {
     updates: ToolUpdates,
     child_usage: Arc<Mutex<Usage>>,
     child_complete: Arc<Mutex<bool>>,
-    artifacts: Option<crate::artifact_bridge::ArtifactBridge>,
     repo_tree: Option<Arc<dyn heiko_ui_plugin::vcs::RepoTreeReader>>,
 }
 
@@ -1632,21 +1610,13 @@ impl Host for RecursiveHost {
         }
         let parsed = parse_infer_input(call.args);
         let result = match parsed {
-            Err(error) => {
-                let trace_id = uuid::Uuid::now_v7().to_string();
-                SingleOutcome {
-                    value: Value::Null,
-                    trace_id,
-                    usage: Usage::default(),
-                    error: Some(error),
-                    warning: None,
-                    artifact: None,
-                    crew_mirror: None,
-                    output_limit: self.plugin.supports_output_token_limit(),
-                    usage_complete: true,
-                }
-                .into_tool_output()
-            }
+            Err(error) => SingleOutcome::failed(
+                uuid::Uuid::now_v7().to_string(),
+                error,
+                self.plugin.supports_output_token_limit(),
+                true,
+            )
+            .into_tool_output(),
             Ok(InferInput::Single(single)) => {
                 let outcome = self
                     .engine
@@ -1704,73 +1674,6 @@ impl Host for RecursiveHost {
     }
 
     fn update(&self, _details: Value) {}
-
-    fn has_artifact_store(&self) -> bool {
-        self.artifacts.is_some()
-    }
-
-    fn store_inline_threshold(&self) -> usize {
-        self.artifacts.as_ref().map_or(
-            heiko_agent::symbolic_io::DEFAULT_THRESHOLD_BYTES,
-            crate::artifact_bridge::ArtifactBridge::store_inline_threshold,
-        )
-    }
-
-    async fn write_artifact(
-        &self,
-        bytes: Vec<u8>,
-        source: &str,
-    ) -> Result<crate::ArtifactHandle, String> {
-        let Some(bridge) = &self.artifacts else {
-            return Err("artifact store is not configured".into());
-        };
-        bridge.write_artifact(bytes, source).await
-    }
-
-    async fn read_artifact_range(
-        &self,
-        handle: &str,
-        offset: u64,
-        limit: u32,
-        encoding: &str,
-    ) -> Result<Value, String> {
-        let Some(bridge) = &self.artifacts else {
-            return Err("artifact store is not configured".into());
-        };
-        bridge.read_range(handle, offset, limit, encoding).await
-    }
-
-    async fn search_artifacts(
-        &self,
-        query: &str,
-        handles: Option<Vec<String>>,
-        limit: usize,
-    ) -> Result<Value, String> {
-        let Some(bridge) = &self.artifacts else {
-            return Err("artifact store is not configured".into());
-        };
-        bridge.search_artifacts(query, handles, limit).await
-    }
-
-    async fn read_artifact_bytes(
-        &self,
-        artifact: &Value,
-    ) -> Result<Vec<u8>, String> {
-        let Some(bridge) = &self.artifacts else {
-            return Err("artifact store is not configured".into());
-        };
-        bridge.read_bytes(artifact).await
-    }
-
-    async fn resolve_artifact(
-        &self,
-        handle: &str,
-    ) -> Result<crate::ArtifactHandle, String> {
-        let Some(bridge) = &self.artifacts else {
-            return Err("artifact store is not configured".into());
-        };
-        bridge.resolve_handle(handle).await
-    }
 }
 
 /// Configuration for constructing an [`InferTool`].

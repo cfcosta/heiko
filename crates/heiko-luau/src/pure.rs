@@ -603,12 +603,14 @@ fn opt_secs(secs: Option<i64>) -> Result<MultiValue, String> {
     one(secs.map_or(LuaValue::Nil, |s| LuaValue::Number(s as f64)))
 }
 
+type DecodeLuaFn = fn(&Lua, &[u8]) -> mlua::Result<Result<LuaValue, String>>;
+
 fn set_decode_fn(
     lua: &Lua,
     table: &Table,
     lift: &Function,
     label: &'static str,
-    decode: fn(&Lua, &[u8]) -> mlua::Result<Result<LuaValue, String>>,
+    decode: DecodeLuaFn,
 ) -> mlua::Result<()> {
     set_pure(lua, table, lift, "decode", move |lua, text: LuaValue| {
         let LuaValue::String(text) = text else {

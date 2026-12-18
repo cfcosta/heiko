@@ -399,14 +399,16 @@ impl AgentTool for CodemodeTool {
             ctx.cancel.clone(),
             self.store_inline_threshold,
         );
-        let host = Arc::new(LoopHost {
-            catalog: ctx.catalog(),
-            ctx: ctx.clone(),
-            decide: self.decide.clone(),
-            plugin: plugin.clone(),
-            workspace: self.workspace.clone(),
-            artifacts: bridge.clone(),
-        });
+        let host = Arc::new(crate::artifact_bridge::ArtifactHost::new(
+            LoopHost {
+                catalog: ctx.catalog(),
+                ctx: ctx.clone(),
+                decide: self.decide.clone(),
+                plugin: plugin.clone(),
+                workspace: self.workspace.clone(),
+            },
+            Some(bridge.clone()),
+        ));
         let mut outcome = run(
             host,
             Request {
@@ -637,7 +639,6 @@ struct LoopHost {
     decide: Option<Arc<dyn Decider>>,
     plugin: PluginCtx,
     workspace: Option<WorkspaceModules>,
-    artifacts: crate::artifact_bridge::ArtifactBridge,
 }
 
 #[async_trait]
@@ -705,56 +706,5 @@ impl Host for LoopHost {
             details: Some(details),
             structured: None,
         });
-    }
-
-    fn has_artifact_store(&self) -> bool {
-        true
-    }
-
-    fn store_inline_threshold(&self) -> usize {
-        self.artifacts.store_inline_threshold()
-    }
-
-    async fn write_artifact(
-        &self,
-        bytes: Vec<u8>,
-        source: &str,
-    ) -> Result<crate::ArtifactHandle, String> {
-        self.artifacts.write_artifact(bytes, source).await
-    }
-
-    async fn read_artifact_range(
-        &self,
-        handle: &str,
-        offset: u64,
-        limit: u32,
-        encoding: &str,
-    ) -> Result<Value, String> {
-        self.artifacts
-            .read_range(handle, offset, limit, encoding)
-            .await
-    }
-
-    async fn search_artifacts(
-        &self,
-        query: &str,
-        handles: Option<Vec<String>>,
-        limit: usize,
-    ) -> Result<Value, String> {
-        self.artifacts.search_artifacts(query, handles, limit).await
-    }
-
-    async fn read_artifact_bytes(
-        &self,
-        artifact: &Value,
-    ) -> Result<Vec<u8>, String> {
-        self.artifacts.read_bytes(artifact).await
-    }
-
-    async fn resolve_artifact(
-        &self,
-        handle: &str,
-    ) -> Result<crate::ArtifactHandle, String> {
-        self.artifacts.resolve_handle(handle).await
     }
 }
