@@ -211,7 +211,9 @@ local function render_log_change(
 				ui.style(ui.row(left_parts), { spacing = "small", align = "center", grow = true }),
 				ui.style(ui.row(right_parts), { spacing = "small", align = "center" }),
 			}),
-			{ justify = "between", align = "center", spacing = "small" }
+			-- No `justify = "between"`: its spacer would take half of the
+			-- width from the growing left side.
+			{ align = "center", spacing = "small" }
 		)
 		else ui.style(ui.row(left_parts), { spacing = "small", align = "center" })
 

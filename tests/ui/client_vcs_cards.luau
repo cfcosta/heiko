@@ -173,11 +173,21 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:assert_text("call-one-marker")
 			ui.assert_not_text(app, "call-two-marker", "second call diff must stay collapsed")
 
+			-- Collapse the file again: on the phone the open diff pushes the
+			-- log rows below the composer, and the harness cannot scroll.
+			app:click(btn1.id)
+			local collapse_events = app:take_events()
+			t.equal(#collapse_events, 1, "collapsing file emits one Ui event")
+			t.equal(collapse_events[1].Ui.event.key, fid1 .. ".open")
+			t.equal(collapse_events[1].Ui.event.value, json.null, "collapsing clears the open key")
+			ui.assert_not_text(app, "call-one-marker", "collapsed diff is removed")
+
 			-- Pick the second shared-prefix revision by full change_id.
 			local pick_btn = assert(
 				find_button_substr(app, ID_B, min_x),
 				"missing full-ID log change button"
 			)
+			app:assert_hittable(pick_btn.id)
 			app:click(pick_btn.id)
 			local pick_events = app:take_events()
 			t.equal(#pick_events, 1, "picking change emits one Ui event")
@@ -186,7 +196,14 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(pick_events[1].Ui.event.key, "pick:" .. run_id .. ":call-log-1")
 			t.equal(pick_events[1].Ui.event.value, ID_B)
 
-			app:assert_text("change " .. ID_B)
+			-- The picked change's detail card shows the label and the full ID
+			-- as two cells of one row.
+			app:assert_text("change")
+			t.equal(
+				ui.find_kind(app, "text", ID_B) ~= nil,
+				true,
+				"detail card shows the full change ID " .. ID_B
+			)
 			app:assert_layout_clean()
 		end
 	)
