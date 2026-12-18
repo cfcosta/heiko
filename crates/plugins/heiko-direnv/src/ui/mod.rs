@@ -1,6 +1,7 @@
 //! heiko-direnv's UI (ADR 0017): `.envrc` questions as items of the
 //! project's inbox ([`points::INBOX`]), answered there.
 
+pub mod client_surface;
 pub mod view;
 
 use heiko_ui_plugin::{Fold, Manifest, RunCx, UiPlugin, ViewCx, points};
@@ -51,7 +52,10 @@ impl UiPlugin for DirenvUi {
     }
 
     fn manifest(&self) -> Manifest<Self> {
-        Manifest::new().contribute_many(points::INBOX, view::inbox)
+        Manifest::new()
+            .contribute_many(points::INBOX, view::inbox)
+            .client_surface(client_surface::DirenvSettingsSurface)
+            .client_surface(client_surface::DirenvContributionsSurface)
     }
 
     /// Carry out the act an inbox action asks for.

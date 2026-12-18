@@ -4234,6 +4234,7 @@ dependencies = [
  "heiko-agent",
  "heiko-ai",
  "heiko-cbor-json",
+ "heiko-crdt",
  "heiko-store",
  "heiko-store-sqlite",
  "heiko-testing",

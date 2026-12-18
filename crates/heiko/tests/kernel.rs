@@ -88,19 +88,9 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "Luau root UI state projects enabled heiko-tools state",
     ),
     (
-        "heiko-ui-rune/src/shell/luau_root/ui_state/agents.rs",
-        "heiko_direnv",
-        "Luau root agents UI state projects heiko-direnv approvals",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/ui_state/agents.rs",
+        "heiko-ui-rune/src/shell/luau_root/ui_state/plugin_details.rs",
         "heiko_luau_plugins",
-        "Luau root agents UI state projects heiko-luau-plugins data",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/ui_state/agents.rs",
-        "heiko_mcp",
-        "Luau root agents UI state projects heiko-mcp server status",
+        "Luau root plugin details UI state projects heiko-luau-plugins data",
     ),
     (
         "heiko-ui-rune/src/shell/luau_root/ui_state/models/agent_keys.rs",

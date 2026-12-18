@@ -1269,9 +1269,6 @@ impl RuneShellState {
                 crate::shell::luau_root::client_surfaces::notify_plugin_action_finished(
                     self, plugin, request, err,
                 );
-                crate::shell::luau_root::ui_dispatch::agents::finish_mcp_save(
-                    self, plugin, request, err,
-                );
                 crate::shell::luau_root::ui_dispatch::agents::finish_notice_action(
                     self, plugin, request, err,
                 );

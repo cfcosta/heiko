@@ -1,9 +1,5 @@
-use std::collections::BTreeMap;
-
 use heiko_agent::tool::RunId;
-use heiko_ui_plugin::{PluginValue, ProjectId, RepoId};
 use heiko_ui_state::{
-    catalog::{Catalog, Project, Repo},
     route::Route,
     update::HostUpdate,
     view::{RunStatus, RunView},
@@ -14,9 +10,6 @@ use serde_json::json;
 
 use super::{harness::*, *};
 use crate::shell::root::{Catalog as Roots, Choice};
-
-const DIRENV_PLUGIN: &str = "heiko-direnv";
-const DIRENV_SETTINGS_PAGE: &str = "settings";
 
 fn seeded_run_state(width: f32, height: f32, phone: bool) -> RuneShellState {
     let mut state = workspace(width);
@@ -42,45 +35,6 @@ fn seeded_run_state(width: f32, height: f32, phone: bool) -> RuneShellState {
     state.select_workspace_project(&"work".into());
     state.take_workspace_events();
     state
-}
-
-fn direnv_settings_route(project: Option<&str>) -> Route {
-    let mut params = BTreeMap::new();
-    if let Some(project) = project {
-        params.insert("project".to_owned(), project.to_owned());
-    }
-    Route::Plugin {
-        plugin: DIRENV_PLUGIN.to_owned(),
-        page: DIRENV_SETTINGS_PAGE.to_owned(),
-        params,
-    }
-}
-
-fn direnv_catalog() -> Catalog {
-    let mut catalog = Catalog::default();
-    let mut alpha =
-        Project::new("proj-alpha", "Alpha", [RepoId("repo-a".into())]);
-    alpha.plugins.insert(
-        DIRENV_PLUGIN.to_owned(),
-        PluginValue::from_json(json!({
-            "envrc": ["repo-a"],
-            "direnv": true,
-            "digests": { "repo-a": "digest-a1" },
-            "labels": { "repo-a": "service" },
-        })),
-    );
-    catalog.projects.push(alpha);
-    catalog.repos.push(Repo {
-        id: RepoId("repo-a".into()),
-        project: ProjectId("proj-alpha".into()),
-        name: "service".into(),
-        ..Repo::default()
-    });
-    catalog.plugin_settings.insert(
-        DIRENV_PLUGIN.to_owned(),
-        PluginValue::from_json(json!({ "repos": { "repo-a": false } })),
-    );
-    catalog
 }
 
 #[test]
@@ -201,43 +155,4 @@ fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
         1,
         "1 Enter on NewRun must emit exactly 1 NewRun"
     );
-}
-
-#[test]
-fn client_run_ownership_owns_direnv_pane() {
-    let mut roots = Roots::default();
-    let installed = register_default_root(&mut roots);
-
-    // #442 direnv Settings pane: owned by Luau root across both project menu
-    // scope and global Settings scope without mounting legacy
-    // plugin-settings-child.
-    for route in [
-        direnv_settings_route(Some("proj-alpha")),
-        direnv_settings_route(None),
-    ] {
-        let mut direnv_state = workspace(1280.0);
-        direnv_state.window_size = (1280.0, 800.0);
-        direnv_state.apply_host_update(
-            &HostUpdate::Catalog(Box::new(direnv_catalog())),
-            1,
-        );
-        direnv_state.select_workspace_project(&ProjectId::from("proj-alpha"));
-        direnv_state.navigate_workspace(route.clone());
-        direnv_state.take_workspace_events();
-
-        let mut direnv_runner = RuneScreenRunner::with_root(
-            direnv_state,
-            (1280.0, 800.0),
-            &roots,
-            &Choice::Installed(installed.clone()),
-        )
-        .expect("mount direnv settings");
-        direnv_runner.settle();
-
-        assert_luau_owned(&direnv_runner);
-        assert!(
-            !has_key(&direnv_runner, "plugin-settings-child"),
-            "{route:?} must not fall back to legacy plugin-settings-child"
-        );
-    }
 }

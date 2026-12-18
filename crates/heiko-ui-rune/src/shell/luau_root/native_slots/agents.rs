@@ -1,35 +1,22 @@
 //! Native Rune slot drawers and mount tables backing `children["native/..."]`
-//! for the Agents, MCP, Direnv, and Plugin Details screens.
+//! for the Agents, MCP, and Plugin Details screens.
 
 use std::collections::BTreeMap;
 
 use heiko_ui_client::binding::MountId;
-use heiko_ui_kit_rune::{
-    pieces::{self, BtnKind, BtnSize},
-    theme::{
-        Theme,
-        Type,
-        Weight,
-        mono_style,
-        radius,
-        size,
-        sp,
-        text_style,
-        text_style_weighted,
-    },
-};
+use heiko_ui_kit_rune::theme::Theme;
 use heiko_ui_plugin::{
     ENTRY,
+    client_surface::str_field,
     tree::{Node, draft_key},
-    wire_dto::{agents::PLUGIN as AGENTS_PLUGIN, direnv::DirenvRecord},
+    wire_dto::agents::PLUGIN as AGENTS_PLUGIN,
 };
 use heiko_ui_state::{
     plugins::{Origin, registry},
     route::Route,
 };
-use rune::{El, TextEdit, col, edit_access, row, text};
-use serde::Deserialize;
-use serde_json::Value;
+use rune::{El, TextEdit, col, edit_access};
+use serde_json::{Value, json};
 
 use crate::{
     RuneShellState,
@@ -38,6 +25,7 @@ use crate::{
     shell::{
         ContentFrame,
         luau_root::{
+            client_surfaces,
             plugin_helpers::{
                 PluginInputBoxSpec,
                 ScopedSlotSpec,
@@ -45,23 +33,19 @@ use crate::{
                 draw_card_text_input,
                 draw_plugin_input_box,
                 draw_scoped_plugin_node,
-                local_ui_get,
                 local_ui_get_or_default,
                 local_ui_set_raw,
                 read_overview,
             },
             scoped_plugin::{Mounted, Scope},
             slot_mounts::SlotTable,
-            ui_dispatch,
-            ui_state::agents::{
-                DIRENV_UI_NAMESPACE,
-                McpScope,
-                NOTICE_UI_NAMESPACE,
-                envrc_content_digest,
-                mcp_entry_input_key,
-                mcp_name_input_key,
-                plugin_entry_id,
-                read_direnv_run_record,
+            ui_state::{
+                agents::{
+                    NOTICE_UI_NAMESPACE,
+                    NoticeLocalState,
+                    notice_state_key,
+                },
+                plugin_details::plugin_entry_id,
             },
         },
     },
@@ -74,13 +58,10 @@ use crate::{
 pub(crate) const MCP_NAME_SLOT: &str = "native/mcp-editor-name";
 pub(crate) const MCP_ENTRY_SLOT: &str = "native/mcp-editor-entry";
 
-fn mcp_scope_from_state(mcp_editor: &Value) -> Option<McpScope> {
-    let scope = mcp_editor.get("scope")?;
-    match scope.get("kind").and_then(Value::as_str)? {
-        "global" => Some(McpScope::Global),
-        "project" => Some(McpScope::Project {
-            project: scope.get("project")?.as_str()?.to_owned(),
-        }),
+fn mcp_scope_suffix(scope: &Value) -> Option<String> {
+    match str_field(scope, "kind")? {
+        "global" => Some("global".to_owned()),
+        "project" => Some(format!("project.{}", str_field(scope, "project")?)),
         _ => None,
     }
 }
@@ -91,12 +72,16 @@ pub(crate) fn draw_mcp_input(
     theme: &Theme,
     is_entry: bool,
 ) -> Option<El> {
-    let scope = mcp_scope_from_state(mcp_editor)?;
-    let scope_for_change = scope.clone();
-    let suffix = scope.key_suffix();
+    let scope = mcp_editor.get("scope")?.clone();
+    let suffix = mcp_scope_suffix(&scope)?;
+    let field_key = if is_entry {
+        str_field(mcp_editor, "entry_input_key")?.to_owned()
+    } else {
+        str_field(mcp_editor, "name_input_key")?.to_owned()
+    };
     let spec = if is_entry {
         PluginInputBoxSpec {
-            field_key: mcp_entry_input_key(&scope),
+            field_key,
             dom_key: format!("mcp-editor-entry-input-{suffix}"),
             label: "Server configuration",
             placeholder: "{\"url\": \"https://...\"}",
@@ -106,7 +91,7 @@ pub(crate) fn draw_mcp_input(
         }
     } else {
         PluginInputBoxSpec {
-            field_key: mcp_name_input_key(&scope),
+            field_key,
             dom_key: format!("mcp-editor-name-input-{suffix}"),
             label: "Server name",
             placeholder: "Server name",
@@ -120,7 +105,10 @@ pub(crate) fn draw_mcp_input(
         theme,
         spec,
         Some(move |s: &mut RuneShellState| {
-            ui_dispatch::agents::bump_mcp_draft_version(s, &scope_for_change);
+            client_surfaces::try_dispatch(
+                s,
+                &json!({ "kind": "mcp_editor_bump_draft", "scope": scope }),
+            );
         }),
     ))
 }
@@ -256,173 +244,8 @@ impl PluginDetailsSettingsSlot {
 }
 
 // ---------------------------------------------------------------------------
-// 4. Direnv native `.envrc` review slot
+// 3. Agents notices native free-text answer mounts
 // ---------------------------------------------------------------------------
-
-pub(crate) const DIRENV_REVIEW_SLOT: &str = "native/direnv-review";
-
-const DIRENV_ACTIVE_REVIEW_KEY: &str = "active_review";
-const DIRENV_DECIDED_PREFIX: &str = "decided:";
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-struct ActiveDirenvReview {
-    project_id: String,
-    repo: String,
-    content_digest: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-struct DecidedDirenvRecord {
-    content_digest: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct DirenvReviewSlot {
-    project_id: String,
-    repo: String,
-    content_digest: String,
-    envrc: String,
-}
-
-impl DirenvReviewSlot {
-    pub(crate) fn capture(state: &RuneShellState) -> Option<Self> {
-        let active: ActiveDirenvReview =
-            local_ui_get(state, DIRENV_UI_NAMESPACE, DIRENV_ACTIVE_REVIEW_KEY)?;
-        let decided = local_ui_get::<DecidedDirenvRecord>(
-            state,
-            DIRENV_UI_NAMESPACE,
-            &format!(
-                "{DIRENV_DECIDED_PREFIX}{}\u{1f}{}",
-                active.project_id, active.repo
-            ),
-        )
-        .is_some_and(|rec| rec.content_digest == active.content_digest);
-        if decided {
-            return None;
-        }
-        state.with_workspace(|workspace| {
-            if workspace
-                .active_project_id()
-                .is_some_and(|p| p.as_str() != active.project_id)
-            {
-                return None;
-            }
-            for run in &workspace.synced.runs {
-                if !run.status.is_live()
-                    || run.project.as_str() != active.project_id
-                {
-                    continue;
-                }
-                if let Some(DirenvRecord::Asked { repo, envrc }) =
-                    read_direnv_run_record(run)
-                    && repo == active.repo
-                    && envrc_content_digest(&active.project_id, &repo, &envrc)
-                        == active.content_digest
-                {
-                    return Some(Self {
-                        project_id: active.project_id,
-                        repo,
-                        content_digest: active.content_digest,
-                        envrc,
-                    });
-                }
-            }
-            None
-        })
-    }
-
-    pub(crate) fn draw(&self, theme: &Theme) -> Option<El> {
-        let decision_btn =
-            |label: &str, kind: BtnKind, key: &str, allow: bool| {
-                let project = self.project_id.clone();
-                let repo = self.repo.clone();
-                let digest = self.content_digest.clone();
-                pieces::btn(label, kind, BtnSize::Medium, theme)
-                    .key(key)
-                    .on_press(move |state: &mut RuneShellState| {
-                        ui_dispatch::agents::submit_direnv_reviewed_decision(
-                            state, &project, &repo, &digest, allow,
-                        );
-                    })
-            };
-
-        let code = col()
-            .key("direnv-review-envrc")
-            .w_full()
-            .padding(sp(2.0))
-            .fill(theme.well)
-            .radius(radius::CARD)
-            .border(size::LINE, theme.border)
-            .gap(sp(1.0))
-            .child(
-                text(".envrc")
-                    .font(mono_style(12.0, Weight::SEMIBOLD))
-                    .color(theme.muted),
-            )
-            .child(
-                text(self.envrc.trim_end().to_owned())
-                    .font(mono_style(13.0, Weight::NORMAL))
-                    .color(theme.text),
-            );
-
-        let buttons = row()
-            .gap(sp(2.0))
-            .child(decision_btn(
-                "Load it",
-                BtnKind::Primary,
-                "direnv-review-load",
-                true,
-            ))
-            .child(decision_btn(
-                "Run without it",
-                BtnKind::Secondary,
-                "direnv-review-decline",
-                false,
-            ));
-
-        Some(
-            col()
-                .key("direnv-review-slot")
-                .w_full()
-                .padding(sp(3.0))
-                .fill(theme.card)
-                .radius(radius::CARD)
-                .border(size::LINE, theme.border)
-                .gap(sp(2.0))
-                .child(
-                    row()
-                        .gap(sp(2.0))
-                        .child(
-                            text(format!("Load {}'s .envrc?", self.repo))
-                                .font(text_style_weighted(
-                                    Type::BODY,
-                                    Weight::SEMIBOLD,
-                                ))
-                                .color(theme.text),
-                        )
-                        .child(
-                            text("asked once")
-                                .font(text_style(Type::CAPTION))
-                                .color(theme.muted),
-                        ),
-                )
-                .child(code)
-                .child(buttons),
-        )
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 5. Agents notices native free-text answer mounts
-// ---------------------------------------------------------------------------
-
-const NOTICE_STATE_PREFIX: &str = "notice_state:";
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-struct NoticeLocalState {
-    #[serde(default)]
-    pending_request: Option<String>,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct MountedNoticeAnswer {
@@ -553,7 +376,7 @@ fn draw_notice_answer_field(
         let pending = local_ui_get_or_default::<NoticeLocalState>(
             s,
             NOTICE_UI_NAMESPACE,
-            &format!("{NOTICE_STATE_PREFIX}{agent_edit}\u{1f}{notice_edit}"),
+            &notice_state_key(&agent_edit, &notice_edit),
         )
         .pending_request
         .is_some();

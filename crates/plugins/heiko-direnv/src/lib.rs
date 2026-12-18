@@ -59,7 +59,11 @@ pub enum Record {
 
 /// What the person decided, by repository: whether heiko loads its
 /// `.envrc`. A repository missing has not been asked.
-pub use heiko_ui_plugin::wire_dto::direnv::DirenvStoredSettings as Settings;
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+    #[serde(default)]
+    pub repos: std::collections::BTreeMap<String, bool>,
+}
 
 /// What the host knows of a project, for its menu.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

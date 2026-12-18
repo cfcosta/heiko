@@ -5,7 +5,7 @@
 //! canary assertions used across the `luau_root/tests/` modules.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     path::PathBuf,
     sync::{Arc, Mutex},
 };
@@ -212,16 +212,6 @@ pub(super) fn has_text_substr(runner: &RuneScreenRunner, needle: &str) -> bool {
     })
 }
 
-/// Reports whether any non-exiting element matches raw `key` or its resolved client control id.
-pub(super) fn has_key(runner: &RuneScreenRunner, key: &str) -> bool {
-    let client_key = client_control_id(runner, key);
-    runner.elements().into_iter().any(|el| {
-        !el.exiting
-            && (el.key.as_deref() == Some(key)
-                || (client_key.is_some() && el.key == client_key))
-    })
-}
-
 /// Finds the first non-exiting button element with exact `label`.
 pub(super) fn button_by_label(
     runner: &RuneScreenRunner,
@@ -245,20 +235,6 @@ pub(super) fn type_text(runner: &mut RuneScreenRunner, text: &str) {
     for ch in text.chars() {
         keypress(runner, Key::Text(ch.to_string()));
     }
-}
-
-/// Asserts that `luau-window-root` is mounted.
-pub(super) fn assert_luau_owned(runner: &RuneScreenRunner) {
-    let keys: BTreeSet<String> = runner
-        .elements()
-        .into_iter()
-        .filter(|el| !el.exiting)
-        .filter_map(|el| el.key)
-        .collect();
-    assert!(
-        keys.contains("luau-window-root"),
-        "expected luau-window-root to be mounted"
-    );
 }
 
 /// Asserts that `canary` does not appear in Luau props, accessibility JSON, or rendered elements.

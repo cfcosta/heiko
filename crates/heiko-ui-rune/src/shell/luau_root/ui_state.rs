@@ -14,6 +14,7 @@ pub(super) mod agents;
 mod issues;
 pub(crate) mod models;
 pub(super) mod nav;
+pub(super) mod plugin_details;
 pub(crate) mod review;
 pub(crate) mod run;
 pub(crate) mod setup;
@@ -101,6 +102,7 @@ pub(super) fn capture(
     nav::populate(&mut map, state, navigation);
     run::insert(&mut map, state, viewport);
     agents::insert(state, &mut map);
+    plugin_details::insert(state, &mut map);
     map
 }
 

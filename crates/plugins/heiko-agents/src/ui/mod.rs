@@ -4,6 +4,8 @@
 //! What it shows comes from the host as the [`Overview`]; what the
 //! person asks goes back as an [`Act`].
 
+pub mod client_surface;
+
 use std::sync::Arc;
 
 use heiko_agent::tool::RunId;
@@ -546,6 +548,7 @@ impl UiPlugin for AgentsUi {
             .contribute(points::WAITING, |_: &AtApp, view| {
                 Some(crate::alert::waiting(view.data))
             })
+            .client_surface(client_surface::AgentSettingsSurface)
     }
 }
 

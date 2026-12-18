@@ -530,7 +530,6 @@ struct Input {
     issues_graph: Option<Page>,
     run_header: Option<heiko_ui_client::common::RunHeaderRead>,
     // 11 unmigrated B8b slices:
-    direnv_review: Option<native_slots::agents::DirenvReviewSlot>,
     plugin_details_settings:
         Option<native_slots::agents::PluginDetailsSettingsSlot>,
     // Core / non-migrated slices:
@@ -701,9 +700,7 @@ impl_typed_window_props!(
 const DEDICATED_STATE_KEYS: &[&str] = &[
     "issues_board",
     "phones_management",
-    "direnv_settings",
     "agents_overview",
-    "agent_settings",
     "plugin_details",
 ];
 
@@ -864,7 +861,6 @@ impl Input {
                 issue_detail_slot = native_slots::issue_detail::IssueDetail,
                 transcript_text_slot = native_slots::transcript_text::TranscriptText,
                 transcript_tools_slot = native_slots::transcript_tools::TranscriptTools,
-                direnv_review = native_slots::agents::DirenvReviewSlot,
                 plugin_details_settings = native_slots::agents::PluginDetailsSettingsSlot,
             ],
             compact: [
@@ -925,7 +921,6 @@ impl Input {
             navigation,
             issues_graph,
             run_header,
-            direnv_review,
             plugin_details_settings,
             workspace_repositories,
             workspace_terminal,
@@ -1029,7 +1024,6 @@ impl Input {
                 settings_slot => native_slots::settings::SLOT,
                 model_accounts => ui_state::models::models_page::ACCOUNTS,
                 setup_provider_slot => native_slots::setup::SLOT,
-                direnv_review => native_slots::agents::DIRENV_REVIEW_SLOT,
                 plugin_details_settings => native_slots::agents::PLUGIN_DETAILS_SETTINGS_SLOT,
                 inbox_preview_slot => native_slots::inbox_preview::BODY,
             ],
@@ -1926,7 +1920,6 @@ impl Live {
                 ui_state::models::google_account::SIGNIN_SLOT => google_slot.draw(state, child_frame, &self.google_signin),
                 ui_state::models::chatgpt_account::SIGNIN_SLOT => chatgpt_slot.draw(state, child_frame, &self.chatgpt_signin),
                 native_slots::agents::PLUGIN_DETAILS_SETTINGS_SLOT => plugin_details_settings.draw(state, child_frame, self.plugin_details_settings.as_ref()?),
-                native_slots::agents::DIRENV_REVIEW_SLOT => direnv_review.draw(frame.theme),
                 native_slots::issue_detail::TRIAGE_SLOT => issue_detail_slot.draw_triage(frame.theme),
                 native_slots::inbox_preview::BODY => inbox_preview_slot.draw_body(state, child_frame, self.inbox_preview_plugin.as_ref()),
                 native_slots::issues_board::MOVES_SLOT => issues_board_slot.draw_moves(frame.theme),

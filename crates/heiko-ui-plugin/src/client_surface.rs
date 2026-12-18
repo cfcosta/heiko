@@ -38,6 +38,23 @@ pub const MAX_DIFF_BYTES: usize = 512 * 1024;
 /// Shared unified diff line limit for native diff slots.
 pub const MAX_DIFF_LINES: usize = 10_000;
 
+/// Toolkit-free review prompt payload rendered by [`NativeSlot::ReviewPrompt`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewPromptSlot {
+    pub container_key: String,
+    pub body_key: String,
+    pub approve_key: String,
+    pub decline_key: String,
+    pub title: String,
+    pub badge: String,
+    pub file_label: String,
+    pub body: String,
+    pub approve_label: String,
+    pub decline_label: String,
+    pub approve_action: Value,
+    pub decline_action: Value,
+}
+
 /// Toolkit-free native slot primitive rendered by the host shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NativeSlot {
@@ -66,6 +83,7 @@ pub enum NativeSlot {
         base64: Option<String>,
         error: Option<String>,
     },
+    ReviewPrompt(Box<ReviewPromptSlot>),
 }
 
 /// One native slot produced alongside a surface's JSON view.
@@ -181,6 +199,8 @@ pub struct SurfaceLandedCard {
 #[derive(Clone, Debug)]
 pub struct SurfaceRun {
     pub id: RunId,
+    pub project: String,
+    pub is_live: bool,
     pub title: String,
     pub repo_ids: Vec<RepoId>,
     pub repo_names: BTreeMap<String, String>,
@@ -202,6 +222,8 @@ pub struct SurfaceProjectRow {
 #[derive(Clone, Debug)]
 pub struct SurfaceRunSummary {
     pub id: RunId,
+    pub project: String,
+    pub is_live: bool,
     pub title: String,
     pub in_active_project: bool,
     pub plugin_states: BTreeMap<String, Value>,
@@ -253,7 +275,6 @@ pub trait ClientSurfaceHost {
         let _ = plugin;
         false
     }
-
     fn active_run(&self) -> Option<SurfaceRun> {
         let SurfaceRoute::Run(run_id) = self.route() else {
             return None;
@@ -275,6 +296,48 @@ pub trait ClientSurfaceHost {
     fn local_ui_u64(&self, namespace: &str, key: &str) -> Option<u64> {
         self.local_ui_raw(namespace, key)
             .and_then(|value| value.as_u64())
+    }
+
+    fn is_plugin_disabled(&self, plugin: &str) -> bool {
+        let _ = plugin;
+        false
+    }
+    fn catalog_plugin_data(&self, plugin: &str) -> Option<Value> {
+        let _ = plugin;
+        None
+    }
+    fn catalog_plugin_settings(
+        &self,
+        plugin: &str,
+        project: Option<&str>,
+    ) -> Option<Value> {
+        let _ = (plugin, project);
+        None
+    }
+    fn catalog_projects(&self) -> Vec<SurfaceProjectRow> {
+        Vec::new()
+    }
+    fn resolve_project_repo_name(
+        &self,
+        project_id: &str,
+        repo_id: &str,
+    ) -> Option<String> {
+        let _ = (project_id, repo_id);
+        None
+    }
+    fn plugin_input_text(&self, key: &str) -> String {
+        let _ = key;
+        String::new()
+    }
+    fn local_ui_namespace(&self, namespace: &str) -> BTreeMap<String, Value> {
+        let _ = namespace;
+        BTreeMap::new()
+    }
+    fn manage_available(&self) -> bool {
+        false
+    }
+    fn selected_run_id(&self) -> Option<RunId> {
+        None
     }
 }
 
@@ -304,6 +367,31 @@ pub trait ClientActionHost: ClientSurfaceHost {
         action: Value,
     );
     fn navigate_run(&mut self, run_id: RunId);
+    fn navigate_plugin(
+        &mut self,
+        plugin: &str,
+        page: &str,
+        params: BTreeMap<String, String>,
+    ) {
+        let _ = (plugin, page, params);
+    }
+    fn set_plugin_input(&mut self, key: String, text: String, multiline: bool) {
+        let _ = (key, text, multiline);
+    }
+    fn remove_plugin_input(&mut self, key: &str) {
+        let _ = key;
+    }
+    fn emit_plugin_settings(
+        &mut self,
+        plugin: &str,
+        project: Option<String>,
+        settings: Option<Value>,
+    ) {
+        let _ = (plugin, project, settings);
+    }
+    fn next_request_id(&mut self) -> String {
+        String::new()
+    }
 }
 
 /// A plugin-owned client surface: projects `window.state.<key>` + generic
@@ -379,6 +467,10 @@ pub fn array_field<'a>(value: &'a Value, key: &str) -> Option<&'a [Value]> {
     value.get(key).and_then(Value::as_array).map(Vec::as_slice)
 }
 
+pub fn array_slice<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+    array_field(value, key).unwrap_or(&[])
+}
+
 pub fn local_ui_json<T: DeserializeOwned + Default>(
     host: &dyn ClientSurfaceHost,
     namespace: &str,
@@ -423,6 +515,39 @@ pub fn bounded_unified(text: &str) -> bool {
     bounded_unified_within(text, MAX_DIFF_BYTES, MAX_DIFF_LINES)
 }
 
+pub fn canonical_digest(value: impl serde::Serialize) -> String {
+    heiko_crdt::canonical::hex_encode(
+        &heiko_crdt::canonical::hash_serde(&value)
+            .expect("client snapshot digest"),
+    )
+}
+
+pub fn strip_null_fields(value: Value) -> Value {
+    match value {
+        Value::Object(obj) => Value::Object(
+            obj.into_iter()
+                .filter(|(_, v)| !v.is_null())
+                .map(|(k, v)| (k, strip_null_fields(v)))
+                .collect(),
+        ),
+        Value::Array(items) => {
+            Value::Array(items.into_iter().map(strip_null_fields).collect())
+        }
+        other => other,
+    }
+}
+
+pub fn plugin_input_key(plugin: &str, key: &str, secret: bool) -> String {
+    if secret {
+        format!("{plugin}:secret:{key}")
+    } else {
+        format!("{plugin}:{key}")
+    }
+}
+
+pub fn valid_server_name(name: &str) -> bool {
+    name.len() <= 64 && heiko_ui_client::contract::valid_server_name(name)
+}
 pub fn display_capped(raw: &str, max_bytes: usize) -> String {
     let mut out = String::new();
     let mut prev_space = false;
@@ -577,6 +702,8 @@ mod tests {
 
         let run = SurfaceRun {
             id: RunId("run-prop".into()),
+            project: String::new(),
+            is_live: true,
             title: "Prop run".into(),
             repo_ids: Vec::new(),
             repo_names: BTreeMap::new(),

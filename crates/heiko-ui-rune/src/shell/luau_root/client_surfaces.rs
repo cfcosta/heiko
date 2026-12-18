@@ -9,7 +9,18 @@ use heiko_agent::tool::RunId;
 use heiko_ui_client::binding::MountId;
 use heiko_ui_kit_rune::{
     diff::unified_diff,
-    theme::{Theme, Type, radius, sp, text_style},
+    pieces::{self, BtnKind, BtnSize},
+    theme::{
+        Theme,
+        Type,
+        Weight,
+        mono_style,
+        radius,
+        size,
+        sp,
+        text_style,
+        text_style_weighted,
+    },
 };
 use heiko_ui_plugin::{
     client_surface::{
@@ -39,20 +50,24 @@ use heiko_ui_state::{
     view::{Item, ToolState},
     workspace::headless::HeadlessWorkspace,
 };
-use rune::{El, Pixels, SurfaceFit, col, el, text};
+use rune::{El, Pixels, SurfaceFit, col, el, row, text};
 use serde_json::{Map, Value};
+use uuid::Uuid;
 
 use crate::{
     RuneShellState,
     format::resolve_run_repository_names,
-    plugins::contributions_by,
+    plugins::{contributions_by, is_plugin_disabled},
     shell::luau_root::{
         ContentFrame,
         native_slots::transcript_tools::{draw_mark_slot, draw_receipt_slot},
         plugin_helpers::{
+            catalog_plugin_data_raw,
             emit_plugin_act,
             emit_plugin_act_with_request,
             merged_plugin_ui,
+            plugin_input_set,
+            plugin_input_text,
             plugin_scope_denied,
         },
         slot_mounts::SlotTable,
@@ -159,6 +174,8 @@ fn build_surface_run(
 
     Some(SurfaceRun {
         id: run.id.clone(),
+        project: run.project.as_str().to_owned(),
+        is_live: run.status.is_live(),
         title: run.title.clone(),
         repo_ids: run.repos.clone(),
         repo_names,
@@ -310,6 +327,8 @@ impl ClientSurfaceHost for RuneSurfaceHost<'_> {
                 .iter()
                 .map(|run| SurfaceRunSummary {
                     id: run.id.clone(),
+                    project: run.project.as_str().to_owned(),
+                    is_live: run.status.is_live(),
                     title: run.title.clone(),
                     in_active_project: active
                         .as_ref()
@@ -331,6 +350,90 @@ impl ClientSurfaceHost for RuneSurfaceHost<'_> {
     fn plugin_scope_denied(&self, plugin: &str) -> bool {
         self.state
             .with_workspace(|ws| plugin_scope_denied(self.state, ws, plugin))
+    }
+
+    fn is_plugin_disabled(&self, plugin: &str) -> bool {
+        self.state
+            .with_workspace(|ws| is_plugin_disabled(&ws.synced.catalog, plugin))
+    }
+
+    fn catalog_plugin_data(&self, plugin: &str) -> Option<Value> {
+        self.state
+            .with_workspace(|ws| catalog_plugin_data_raw(ws, plugin).cloned())
+    }
+
+    fn catalog_plugin_settings(
+        &self,
+        plugin: &str,
+        project: Option<&str>,
+    ) -> Option<Value> {
+        self.state.with_workspace(|ws| {
+            ws.synced
+                .catalog
+                .settings_in(plugin, project)
+                .map(|value| value.json().clone())
+        })
+    }
+
+    fn catalog_projects(&self) -> Vec<SurfaceProjectRow> {
+        self.state.with_workspace(|ws| {
+            ws.synced
+                .catalog
+                .projects
+                .iter()
+                .map(|row| SurfaceProjectRow {
+                    id: row.id.as_str().to_owned(),
+                    plugins: row
+                        .plugins
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.json().clone()))
+                        .collect(),
+                })
+                .collect()
+        })
+    }
+
+    fn resolve_project_repo_name(
+        &self,
+        project_id: &str,
+        repo_id: &str,
+    ) -> Option<String> {
+        self.state.with_workspace(|ws| {
+            ws.synced
+                .catalog
+                .repos
+                .iter()
+                .find(|r| {
+                    r.project.0 == project_id
+                        && r.id.0 == repo_id
+                        && !r.name.trim().is_empty()
+                })
+                .map(|r| r.name.trim().to_owned())
+        })
+    }
+
+    fn plugin_input_text(&self, key: &str) -> String {
+        plugin_input_text(self.state, key)
+    }
+
+    fn local_ui_namespace(&self, namespace: &str) -> BTreeMap<String, Value> {
+        self.state
+            .local_plugin_ui
+            .get(namespace)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn manage_available(&self) -> bool {
+        !self.state.phone_preview
+            && !cfg!(any(target_os = "android", target_os = "ios"))
+            && self.state.remote_connection().is_none()
+    }
+
+    fn selected_run_id(&self) -> Option<RunId> {
+        self.state.with_workspace(|ws| {
+            ws.selected_client_run().run().map(|r| r.id.clone())
+        })
     }
 }
 
@@ -397,6 +500,52 @@ impl ClientSurfaceHost for RuneActionHost<'_> {
 
     fn plugin_scope_denied(&self, plugin: &str) -> bool {
         RuneSurfaceHost { state: self.state }.plugin_scope_denied(plugin)
+    }
+
+    fn is_plugin_disabled(&self, plugin: &str) -> bool {
+        RuneSurfaceHost { state: self.state }.is_plugin_disabled(plugin)
+    }
+
+    fn catalog_plugin_data(&self, plugin: &str) -> Option<Value> {
+        RuneSurfaceHost { state: self.state }.catalog_plugin_data(plugin)
+    }
+
+    fn catalog_plugin_settings(
+        &self,
+        plugin: &str,
+        project: Option<&str>,
+    ) -> Option<Value> {
+        RuneSurfaceHost { state: self.state }
+            .catalog_plugin_settings(plugin, project)
+    }
+
+    fn catalog_projects(&self) -> Vec<SurfaceProjectRow> {
+        RuneSurfaceHost { state: self.state }.catalog_projects()
+    }
+
+    fn resolve_project_repo_name(
+        &self,
+        project_id: &str,
+        repo_id: &str,
+    ) -> Option<String> {
+        RuneSurfaceHost { state: self.state }
+            .resolve_project_repo_name(project_id, repo_id)
+    }
+
+    fn plugin_input_text(&self, key: &str) -> String {
+        RuneSurfaceHost { state: self.state }.plugin_input_text(key)
+    }
+
+    fn local_ui_namespace(&self, namespace: &str) -> BTreeMap<String, Value> {
+        RuneSurfaceHost { state: self.state }.local_ui_namespace(namespace)
+    }
+
+    fn manage_available(&self) -> bool {
+        RuneSurfaceHost { state: self.state }.manage_available()
+    }
+
+    fn selected_run_id(&self) -> Option<RunId> {
+        RuneSurfaceHost { state: self.state }.selected_run_id()
     }
 }
 
@@ -481,6 +630,46 @@ impl ClientActionHost for RuneActionHost<'_> {
 
     fn navigate_run(&mut self, run_id: RunId) {
         self.state.navigate_workspace(Route::Run(run_id));
+    }
+
+    fn navigate_plugin(
+        &mut self,
+        plugin: &str,
+        page: &str,
+        params: BTreeMap<String, String>,
+    ) {
+        self.state.navigate_workspace(Route::Plugin {
+            plugin: plugin.to_owned(),
+            page: page.to_owned(),
+            params,
+        });
+    }
+
+    fn set_plugin_input(&mut self, key: String, text: String, multiline: bool) {
+        plugin_input_set(self.state, key, text, multiline);
+    }
+
+    fn remove_plugin_input(&mut self, key: &str) {
+        self.state.plugin_inputs.remove(key);
+    }
+
+    fn emit_plugin_settings(
+        &mut self,
+        plugin: &str,
+        project: Option<String>,
+        settings: Option<Value>,
+    ) {
+        self.state.pending_workspace_events.push(
+            WorkspaceEvent::PluginSettings {
+                plugin: plugin.to_owned(),
+                project,
+                settings,
+            },
+        );
+    }
+
+    fn next_request_id(&mut self) -> String {
+        Uuid::new_v4().to_string()
     }
 }
 
@@ -609,6 +798,75 @@ fn draw_native_slot(
             error.as_deref(),
             frame.theme,
         ),
+        NativeSlot::ReviewPrompt(prompt) => {
+            let decision_btn =
+                |label: &str, kind: BtnKind, key: &str, action: Value| {
+                    pieces::btn(label, kind, BtnSize::Medium, frame.theme)
+                        .key(key.to_owned())
+                        .on_press(move |state: &mut RuneShellState| {
+                            try_dispatch(state, &action);
+                        })
+                };
+            let code = col()
+                .key(prompt.body_key.clone())
+                .w_full()
+                .padding(sp(2.0))
+                .fill(frame.theme.well)
+                .radius(radius::CARD)
+                .border(size::LINE, frame.theme.border)
+                .gap(sp(1.0))
+                .child(
+                    text(prompt.file_label.clone())
+                        .font(mono_style(12.0, Weight::SEMIBOLD))
+                        .color(frame.theme.muted),
+                )
+                .child(
+                    text(prompt.body.trim_end().to_owned())
+                        .font(mono_style(13.0, Weight::NORMAL))
+                        .color(frame.theme.text),
+                );
+            let buttons = row()
+                .gap(sp(2.0))
+                .child(decision_btn(
+                    &prompt.approve_label,
+                    BtnKind::Primary,
+                    &prompt.approve_key,
+                    prompt.approve_action.clone(),
+                ))
+                .child(decision_btn(
+                    &prompt.decline_label,
+                    BtnKind::Secondary,
+                    &prompt.decline_key,
+                    prompt.decline_action.clone(),
+                ));
+            col()
+                .key(prompt.container_key.clone())
+                .w_full()
+                .padding(sp(3.0))
+                .fill(frame.theme.card)
+                .radius(radius::CARD)
+                .border(size::LINE, frame.theme.border)
+                .gap(sp(2.0))
+                .child(
+                    row()
+                        .gap(sp(2.0))
+                        .child(
+                            text(prompt.title.clone())
+                                .font(text_style_weighted(
+                                    Type::BODY,
+                                    Weight::SEMIBOLD,
+                                ))
+                                .color(frame.theme.text),
+                        )
+                        .child(
+                            text(prompt.badge.clone())
+                                .font(text_style(Type::CAPTION))
+                                .color(frame.theme.muted),
+                        ),
+                )
+                .child(code)
+                .child(buttons)
+        }
     }
 }
 

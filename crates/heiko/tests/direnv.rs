@@ -342,3 +342,71 @@ fn the_repositorys_mcp_servers_start_in_the_environment() {
     };
     assert_eq!(saw.trim(), "1");
 }
+
+#[test]
+fn client_direnv_settings_pane_owned_by_luau_root() {
+    use std::collections::BTreeMap;
+
+    use heiko_ui_plugin::{PluginValue, ProjectId, RepoId};
+    use heiko_ui_state::{
+        catalog::{Catalog, Project, Repo},
+        route::Route,
+        update::HostUpdate,
+    };
+
+    heiko::install();
+
+    let mut catalog = Catalog::default();
+    let mut alpha =
+        Project::new("proj-alpha", "Alpha", [RepoId("repo-a".into())]);
+    alpha.plugins.insert(
+        NAME.to_owned(),
+        PluginValue::from_json(json!({
+            "envrc": ["repo-a"],
+            "direnv": true,
+            "digests": { "repo-a": "digest-a1" },
+            "labels": { "repo-a": "service" },
+        })),
+    );
+    catalog.projects.push(alpha);
+    catalog.repos.push(Repo {
+        id: RepoId("repo-a".into()),
+        project: ProjectId("proj-alpha".into()),
+        name: "service".into(),
+        ..Repo::default()
+    });
+    catalog.plugin_settings.insert(
+        NAME.to_owned(),
+        PluginValue::from_json(json!({ "repos": { "repo-a": false } })),
+    );
+
+    for project in [Some("proj-alpha"), None] {
+        let mut params = BTreeMap::new();
+        if let Some(pid) = project {
+            params.insert("project".to_owned(), pid.to_owned());
+        }
+        let route = Route::Plugin {
+            plugin: NAME.to_owned(),
+            page: "settings".to_owned(),
+            params,
+        };
+        let mut screen = crate::common::screen::desktop_screen(
+            route.clone(),
+            vec![HostUpdate::Catalog(Box::new(catalog.clone()))],
+        );
+        screen
+            .state_mut()
+            .select_workspace_project(&ProjectId::from("proj-alpha"));
+        screen.state_mut().navigate_workspace(route.clone());
+        screen.invalidate();
+        screen.settle();
+
+        assert!(
+            !screen
+                .elements()
+                .iter()
+                .any(|el| el.key.as_deref() == Some("plugin-settings-child")),
+            "{route:?} must not fall back to legacy plugin-settings-child"
+        );
+    }
+}

@@ -260,50 +260,6 @@ pub(super) fn catalog_plugin_data<T: DeserializeOwned>(
     serde_json::from_value(raw.clone()).ok()
 }
 
-/// Decodes `catalog.settings_in(plugin, scope)` into `T`, returning
-/// `(parsed, raw_json, fallback_error)`. Missing or `Value::Null` settings
-/// yield `(T::default(), raw, None)`; malformed JSON yields
-/// `(T::default(), raw, Some(fallback_error.to_owned()))`.
-pub(super) fn catalog_settings_in<T: DeserializeOwned + Default>(
-    workspace: &HeadlessWorkspace,
-    plugin: &str,
-    scope: Option<&str>,
-    fallback_error: &str,
-) -> (T, Option<Value>, Option<String>) {
-    let raw = workspace
-        .synced
-        .catalog
-        .settings_in(plugin, scope)
-        .map(|value| value.json().clone());
-    match &raw {
-        None | Some(Value::Null) => (T::default(), raw, None),
-        Some(value) => match serde_json::from_value::<T>(value.clone()) {
-            Ok(parsed) => (parsed, raw, None),
-            Err(_) => (T::default(), raw, Some(fallback_error.to_owned())),
-        },
-    }
-}
-
-/// Decodes `catalog.settings_in(plugin, scope)` into `T`, falling back to
-/// `T::default()` silently on missing, null, or malformed JSON.
-pub(super) fn catalog_settings_or_default<T: DeserializeOwned + Default>(
-    workspace: &HeadlessWorkspace,
-    plugin: &str,
-    scope: Option<&str>,
-) -> T {
-    match workspace
-        .synced
-        .catalog
-        .settings_in(plugin, scope)
-        .map(|value| value.json())
-    {
-        None | Some(Value::Null) => T::default(),
-        Some(value) => {
-            serde_json::from_value(value.clone()).unwrap_or_default()
-        }
-    }
-}
-
 pub(super) fn emit_plugin_act_with_request(
     state: &mut RuneShellState,
     plugin: impl Into<String>,

@@ -11,6 +11,7 @@ pub(crate) mod agents;
 pub(crate) mod issues;
 mod models;
 pub(super) mod nav;
+mod plugin_details;
 mod review;
 mod run;
 mod setup;
@@ -59,7 +60,10 @@ pub(super) fn apply(
     if run::try_apply(state, tx.as_deref_mut(), &value) {
         return;
     }
-    if agents::try_apply(state, tx, &value) {
+    if agents::try_apply(state, tx.as_deref_mut(), &value) {
+        return;
+    }
+    if plugin_details::try_apply(state, tx, &value) {
         return;
     }
     let Ok(event) = serde_json::from_value::<UiDispatchEvent>(value) else {

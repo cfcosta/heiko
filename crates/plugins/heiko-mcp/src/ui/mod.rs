@@ -7,6 +7,7 @@
 //! The connections behind them are `heiko-mcp-host`'s (ADR 0030). What
 //! it draws is a view tree (ADR 0045).
 
+pub mod client_surface;
 pub mod model;
 
 use std::collections::BTreeSet;
@@ -494,6 +495,9 @@ impl UiPlugin for McpUi {
             .contribute_many(points::INBOX, inbox)
             .contribute(points::STATUS, status)
             .listed_commands(commands, run_prompt)
+            .client_surface(client_surface::McpEditorSurface)
+            .client_surface(client_surface::McpActionsSurface)
+            .client_surface(client_surface::McpContributionsSurface)
     }
 }
 /// The prompts of the servers where the composer is, as commands: the
