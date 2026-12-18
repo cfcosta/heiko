@@ -16,20 +16,8 @@ use heiko_ui_state::{
 use rune::Tx;
 use serde::Deserialize;
 
-use super::super::{
-    phone_layout,
-    plugin_helpers::{map_model_ref, map_provider_model_ref},
-};
-use crate::{
-    RuneShellState,
-    state::resolve_workspace_project_id,
-    workspace_view::{
-        ExtractOutcome,
-        MoveFeedback,
-        file_exists_on_surface,
-        visible_combined_files,
-    },
-};
+use super::super::phone_layout;
+use crate::{RuneShellState, state::resolve_workspace_project_id};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -80,42 +68,29 @@ enum WorkspaceDispatchEvent {
     WorkspaceResolveWithAgent {
         snapshot_revision: u64,
     },
-    WorkspaceOpenTerminal {
-        snapshot_revision: u64,
-    },
+    WorkspaceOpenTerminal,
     WorkspaceLaunchTerminal {
-        snapshot_revision: u64,
         #[serde(default)]
         repo: Option<String>,
     },
-    WorkspaceCloseTerminalPicker {
-        snapshot_revision: u64,
-    },
-    WorkspaceOpenEditor {
-        snapshot_revision: u64,
-    },
+    WorkspaceCloseTerminalPicker,
+    WorkspaceOpenEditor,
     WorkspaceAddRepositories,
 
     WorkspaceDiffSetRepoFilter {
-        snapshot_revision: u64,
         #[serde(default)]
         repo: Option<String>,
     },
     WorkspaceDiffSetRunFilter {
-        snapshot_revision: u64,
         #[serde(default)]
         run: Option<String>,
     },
-    WorkspaceDiffClearFilters {
-        snapshot_revision: u64,
-    },
+    WorkspaceDiffClearFilters,
     WorkspaceDiffSelectFile {
-        snapshot_revision: u64,
         #[serde(flatten)]
         file: FileRef,
     },
     WorkspaceDiffRetryFileDiff {
-        snapshot_revision: u64,
         #[serde(flatten)]
         file: FileRef,
     },
@@ -132,19 +107,13 @@ enum WorkspaceDispatchEvent {
     },
     WorkspaceConflictsResolveWithAgent {
         snapshot_revision: u64,
-        provider: String,
-        model: String,
-        effort: String,
-        speed: String,
     },
     WorkspaceConflictsOpenInEditor {
-        snapshot_revision: u64,
         #[serde(flatten)]
         file: FileRef,
     },
 
     WorkspaceMovePickTargetRun {
-        snapshot_revision: u64,
         run: String,
     },
     WorkspaceMoveToRun {
@@ -166,24 +135,18 @@ enum WorkspaceDispatchEvent {
         snapshot_revision: u64,
     },
     #[serde(alias = "workspace_discard_offer")]
-    WorkspaceMoveClickDiscard {
-        snapshot_revision: u64,
-    },
+    WorkspaceMoveClickDiscard,
     #[serde(alias = "workspace_discard_confirm")]
     WorkspaceMoveConfirmDiscard {
         snapshot_revision: u64,
     },
     #[serde(alias = "workspace_discard_cancel")]
-    WorkspaceMoveCancelDiscard {
-        snapshot_revision: u64,
-    },
+    WorkspaceMoveCancelDiscard,
     WorkspaceMoveSelectDirtyFile {
-        snapshot_revision: u64,
         #[serde(flatten)]
         file: FileRef,
     },
     WorkspaceMoveOpenDirtyInEditor {
-        snapshot_revision: u64,
         #[serde(flatten)]
         file: FileRef,
     },
@@ -203,7 +166,7 @@ fn can_launch_desktop(state: &RuneShellState) -> bool {
 fn live_snapshot(
     state: &RuneShellState,
     project: &str,
-    rev: u64,
+    rev: Option<u64>,
     surface: Option<Surface>,
 ) -> Option<(ProjectId, ProjectWorkspaceSnapshot)> {
     state.with_workspace(|ws| {
@@ -215,7 +178,8 @@ fn live_snapshot(
             return None;
         }
         let snap = ws.project_workspace(&proj_id)?;
-        if snap.revision != rev || surface.is_some_and(|s| snap.surface() != s)
+        if rev.is_some_and(|r| snap.revision != r)
+            || surface.is_some_and(|s| snap.surface() != s)
         {
             return None;
         }
@@ -316,15 +280,12 @@ fn begin_extract_run(
 fn open_file_in_editor(
     state: &mut RuneShellState,
     project: &str,
-    rev: u64,
     surface: Surface,
     file: FileRef,
-    exists: impl FnOnce(&ProjectWorkspaceSnapshot, &str, &str) -> bool,
 ) {
     if can_launch_desktop(state)
         && let Some((_, snap)) =
-            live_snapshot(state, project, rev, Some(surface))
-        && exists(&snap, &file.repo, &file.path)
+            live_snapshot(state, project, None, Some(surface))
     {
         state.pending_workspace_events.push(
             WorkspaceEvent::OpenProjectInEditor {
@@ -351,9 +312,6 @@ pub(super) fn try_apply(
 
     let snap =
         |st: &RuneShellState, rev, surf| live_snapshot(st, &project, rev, surf);
-    let snap_on = |st: &RuneShellState, rev, surf| {
-        live_snapshot(st, &project, rev, Some(surf))
-    };
 
     use WorkspaceDispatchEvent as E;
     match event {
@@ -361,38 +319,15 @@ pub(super) fn try_apply(
             snapshot_revision: rev,
             run,
         } => {
-            if let Some((pid, s)) = snap(state, rev, None)
+            if let Some((pid, s)) = snap(state, Some(rev), None)
                 && s.runs.iter().any(|r| r.run.0.as_ref() == run.as_str())
             {
                 toggle_run_excluded(state, pid, s, run);
             }
         }
-        E::WorkspaceOpenRun { run } => {
-            let allowed = state.with_workspace(|ws| {
-                let Some(pid) = matches!(ws.route(), Route::Workspace)
-                    .then(|| resolve_workspace_project_id(ws))
-                    .flatten()
-                    .filter(|id| id.0 == project)
-                else {
-                    return false;
-                };
-                let in_snap = ws.project_workspace(&pid).is_some_and(|s| {
-                    s.runs.iter().any(|r| r.run.0.as_ref() == run.as_str())
-                });
-                let in_ui = state.workspace_ui_for(&pid).is_some_and(|ui| {
-                    matches!(
-                        &ui.move_feedback,
-                        Some(MoveFeedback::Applied { target_run })
-                            if target_run.0.as_ref() == run.as_str()
-                    ) || matches!(
-                        &ui.extract_outcome,
-                        Some(ExtractOutcome::Created { run: created, .. })
-                            if created.0.as_ref() == run.as_str()
-                    )
-                });
-                in_snap || in_ui
-            });
-            if allowed {
+        E::WorkspaceOpenRun { run }
+        | E::WorkspaceExtractOpenCreatedRun { run } => {
+            if !run.is_empty() {
                 state.navigate_workspace(Route::Run(RunId(run.into())));
             }
         }
@@ -400,7 +335,7 @@ pub(super) fn try_apply(
             snapshot_revision: rev,
             run,
         } => {
-            if let Some((pid, s)) = snap(state, rev, None) {
+            if let Some((pid, s)) = snap(state, Some(rev), None) {
                 let run_id = RunId(run.into());
                 let excluded = state
                     .workspace_ui_for(&pid)
@@ -426,7 +361,7 @@ pub(super) fn try_apply(
         E::WorkspaceCancelQueuedRoute {
             snapshot_revision: rev,
         } => {
-            if let Some((pid, s)) = snap(state, rev, None)
+            if let Some((pid, s)) = snap(state, Some(rev), None)
                 && state
                     .workspace_ui_mut(pid)
                     .effective_queued_route(&s)
@@ -442,7 +377,7 @@ pub(super) fn try_apply(
         E::WorkspaceRetryRefresh {
             snapshot_revision: rev,
         } => {
-            if let Some((_, s)) = snap(state, rev, None)
+            if let Some((_, s)) = snap(state, Some(rev), None)
                 && !s.repo_errors.is_empty()
             {
                 state.pending_workspace_events.push(
@@ -455,7 +390,7 @@ pub(super) fn try_apply(
         E::WorkspaceUpdateFromMain {
             snapshot_revision: rev,
         } => {
-            if let Some((_, s)) = snap(state, rev, None)
+            if let Some((_, s)) = snap(state, Some(rev), None)
                 && s.surface() != Surface::EmptyNoRepos
             {
                 state.pending_workspace_events.push(
@@ -467,9 +402,14 @@ pub(super) fn try_apply(
         }
         E::WorkspaceResolveWithAgent {
             snapshot_revision: rev,
+        }
+        | E::WorkspaceConflictsResolveWithAgent {
+            snapshot_revision: rev,
         } => {
-            if let Some((_, s)) = snap_on(state, rev, Surface::Conflicts)
+            if let Some((_, s)) =
+                snap(state, Some(rev), Some(Surface::Conflicts))
                 && !s.resolving_with_agent
+                && !s.conflicts.is_empty()
             {
                 let model = state.active_model_choice();
                 state.pending_workspace_events.push(
@@ -480,11 +420,9 @@ pub(super) fn try_apply(
                 );
             }
         }
-        E::WorkspaceOpenTerminal {
-            snapshot_revision: rev,
-        } => {
+        E::WorkspaceOpenTerminal => {
             if can_launch_desktop(state)
-                && let Some((pid, s)) = snap(state, rev, None)
+                && let Some((pid, s)) = snap(state, None, None)
                 && s.surface() != Surface::EmptyNoRepos
             {
                 let ui = state.workspace_ui_mut(pid);
@@ -501,12 +439,9 @@ pub(super) fn try_apply(
                 }
             }
         }
-        E::WorkspaceLaunchTerminal {
-            snapshot_revision: rev,
-            repo,
-        } => {
+        E::WorkspaceLaunchTerminal { repo } => {
             if can_launch_desktop(state)
-                && let Some((pid, s)) = snap(state, rev, None)
+                && let Some((pid, s)) = snap(state, None, None)
                 && s.repo_names.len() > 1
                 && repo.as_ref().is_none_or(|n| s.repo_names.contains(n))
             {
@@ -522,18 +457,14 @@ pub(super) fn try_apply(
                 }
             }
         }
-        E::WorkspaceCloseTerminalPicker {
-            snapshot_revision: rev,
-        } => {
-            if let Some((pid, _)) = snap(state, rev, None) {
+        E::WorkspaceCloseTerminalPicker => {
+            if let Some((pid, _)) = snap(state, None, None) {
                 state.workspace_ui_mut(pid).terminal_picker_open = false;
             }
         }
-        E::WorkspaceOpenEditor {
-            snapshot_revision: rev,
-        } => {
+        E::WorkspaceOpenEditor => {
             if can_launch_desktop(state)
-                && let Some((pid, s)) = snap(state, rev, None)
+                && let Some((pid, s)) = snap(state, None, None)
                 && !matches!(
                     s.surface(),
                     Surface::EmptyNoRepos | Surface::Conflicts
@@ -561,36 +492,13 @@ pub(super) fn try_apply(
             }
         }
         E::WorkspaceAddRepositories => {
-            let allowed = state.with_workspace(|ws| {
-                if !matches!(ws.route(), Route::Workspace) {
-                    return false;
-                }
-                let pid = ws.active_project_id();
-                match pid.as_ref().and_then(|id| ws.project_workspace(id)) {
-                    Some(s) => {
-                        s.surface() == Surface::EmptyNoRepos
-                            && s.project.0 == project
-                    }
-                    None => {
-                        project.is_empty()
-                            && pid.as_ref().is_none_or(|id| {
-                                ws.synced.catalog.repos_of(id).is_empty()
-                            })
-                    }
-                }
-            });
-            if allowed {
-                state.navigate_workspace(Route::Repositories);
-            }
+            state.navigate_workspace(Route::Repositories);
         }
 
         // Workspace diff
-        E::WorkspaceDiffSetRepoFilter {
-            snapshot_revision: rev,
-            repo,
-        } => {
-            if let Some((pid, s)) = snap_on(state, rev, Surface::CombinedDiff)
-                && repo.as_ref().is_none_or(|n| s.repo_names.contains(n))
+        E::WorkspaceDiffSetRepoFilter { repo } => {
+            if let Some((pid, s)) =
+                snap(state, None, Some(Surface::CombinedDiff))
             {
                 let ui = state.workspace_ui_mut(pid);
                 ui.repo_filter = repo.clone();
@@ -598,90 +506,57 @@ pub(super) fn try_apply(
                 state.observe_workspace_repository_filter(repo);
             }
         }
-        E::WorkspaceDiffSetRunFilter {
-            snapshot_revision: rev,
-            run,
-        } => {
-            if let Some((pid, s)) = snap_on(state, rev, Surface::CombinedDiff) {
+        E::WorkspaceDiffSetRunFilter { run } => {
+            if let Some((pid, s)) =
+                snap(state, None, Some(Surface::CombinedDiff))
+            {
                 let ui = state.workspace_ui_mut(pid);
-                let valid = run.as_ref().is_none_or(|id| {
-                    s.runs.iter().any(|row| {
-                        !ui.effective_excluded(&s, &row.run)
-                            && row.run.0.as_ref() == id.as_str()
-                    })
-                });
-                if valid {
-                    ui.run_filter = run.map(|id| RunId(id.into()));
-                    ui.sanitize(Some(&s));
-                }
+                ui.run_filter = run.map(|id| RunId(id.into()));
+                ui.sanitize(Some(&s));
             }
         }
-        E::WorkspaceDiffClearFilters {
-            snapshot_revision: rev,
-        } => {
-            if let Some((pid, s)) = snap_on(state, rev, Surface::CombinedDiff) {
+        E::WorkspaceDiffClearFilters => {
+            if let Some((pid, s)) =
+                snap(state, None, Some(Surface::CombinedDiff))
+            {
                 let ui = state.workspace_ui_mut(pid);
-                if ui.repo_filter.is_some() || ui.run_filter.is_some() {
-                    ui.repo_filter = None;
-                    ui.run_filter = None;
-                    ui.sanitize(Some(&s));
-                }
+                ui.repo_filter = None;
+                ui.run_filter = None;
+                ui.sanitize(Some(&s));
             }
         }
         E::WorkspaceDiffSelectFile {
-            snapshot_revision: rev,
             file: FileRef { repo, path },
         } => {
-            if let Some((pid, s)) = snap_on(state, rev, Surface::CombinedDiff) {
+            if let Some((pid, s)) =
+                snap(state, None, Some(Surface::CombinedDiff))
+            {
                 let ui = state.workspace_ui_mut(pid);
                 ui.sanitize(Some(&s));
-                let visible = visible_combined_files(
-                    &s,
-                    ui.repo_filter.as_deref(),
-                    ui.run_filter.as_ref(),
-                )
-                .into_iter()
-                .any(|f| f.repo == repo && f.path == path);
-                if visible {
-                    if ui
-                        .selected_file
-                        .as_ref()
-                        .is_some_and(|(r, p)| *r == repo && *p == path)
+                if ui
+                    .selected_file
+                    .as_ref()
+                    .is_some_and(|(r, p)| *r == repo && *p == path)
+                {
+                    ui.selected_file = None;
+                } else {
+                    ui.selected_file = Some((repo.clone(), path.clone()));
+                    if let Some(ev) = ui.request_combined_diff(&s, (repo, path))
                     {
-                        ui.selected_file = None;
-                    } else {
-                        ui.selected_file = Some((repo.clone(), path.clone()));
-                        if let Some(ev) =
-                            ui.request_combined_diff(&s, (repo, path))
-                        {
-                            state.pending_workspace_events.push(ev);
-                        }
+                        state.pending_workspace_events.push(ev);
                     }
                 }
             }
         }
         E::WorkspaceDiffRetryFileDiff {
-            snapshot_revision: rev,
             file: FileRef { repo, path },
         } => {
-            if let Some((pid, s)) = snap_on(state, rev, Surface::CombinedDiff) {
+            if let Some((pid, s)) =
+                snap(state, None, Some(Surface::CombinedDiff))
+            {
                 let ui = state.workspace_ui_mut(pid);
                 ui.sanitize(Some(&s));
-                let ok = file_exists_on_surface(
-                    &s,
-                    ui.repo_filter.as_deref(),
-                    ui.run_filter.as_ref(),
-                    &repo,
-                    &path,
-                ) && ui
-                    .selected_file
-                    .as_ref()
-                    .is_some_and(|(r, p)| *r == repo && *p == path)
-                    && ui.loaded_diff_for(&s, &repo, &path).is_none()
-                    && ui.diff_outcome_for(&s, &repo, &path).is_some();
-                if ok
-                    && let Some(ev) = ui.request_combined_diff(&s, (repo, path))
-                {
+                if let Some(ev) = ui.request_combined_diff(&s, (repo, path)) {
                     state.pending_workspace_events.push(ev);
                 }
             }
@@ -692,7 +567,8 @@ pub(super) fn try_apply(
             snapshot_revision: rev,
             run,
         } => {
-            if let Some((pid, s)) = snap_on(state, rev, Surface::Conflicts)
+            if let Some((pid, s)) =
+                snap(state, Some(rev), Some(Surface::Conflicts))
                 && s.conflicts.iter().any(|c| {
                     c.colliding_runs
                         .iter()
@@ -707,7 +583,8 @@ pub(super) fn try_apply(
             file: FileRef { repo, path },
             choice,
         } => {
-            if let Some((_, s)) = snap_on(state, rev, Surface::Conflicts)
+            if let Some((_, s)) =
+                snap(state, Some(rev), Some(Surface::Conflicts))
                 && let Some(c) = s
                     .conflicts
                     .iter()
@@ -740,65 +617,26 @@ pub(super) fn try_apply(
                 }
             }
         }
-        E::WorkspaceConflictsResolveWithAgent {
-            snapshot_revision: rev,
-            provider,
-            model,
-            effort,
-            speed,
-        } => {
-            if let Some((_, s)) = snap_on(state, rev, Surface::Conflicts)
-                && !s.resolving_with_agent
-                && !s.conflicts.is_empty()
-            {
-                let live_choice = state.active_model_choice();
-                let (lp, lm) =
-                    map_provider_model_ref(&live_choice, |p, m| (p, m));
-                let (_, le, ls) =
-                    map_model_ref(&live_choice, |m, e, s| (m, e, s));
-                if lp == provider && lm == model && le == effort && ls == speed
-                {
-                    state.pending_workspace_events.push(
-                        WorkspaceEvent::ResolveWorkspaceConflictsWithAgent {
-                            project: s.project,
-                            model: live_choice,
-                        },
-                    );
-                }
-            }
+        E::WorkspaceConflictsOpenInEditor { file } => {
+            open_file_in_editor(state, &project, Surface::Conflicts, file);
         }
-        E::WorkspaceConflictsOpenInEditor {
-            snapshot_revision: rev,
-            file,
-        } => open_file_in_editor(
-            state,
-            &project,
-            rev,
-            Surface::Conflicts,
-            file,
-            |s, r, p| s.conflicts.iter().any(|c| c.repo == r && c.path == p),
-        ),
 
         // Workspace move & extract
-        E::WorkspaceMovePickTargetRun {
-            snapshot_revision: rev,
-            run,
-        } => {
-            if let Some((pid, s)) = snap_on(state, rev, Surface::YourChanges) {
-                let ui = state.workspace_ui_mut(pid);
-                if s.runs.iter().any(|row| {
-                    !ui.effective_excluded(&s, &row.run)
-                        && row.run.0.as_ref() == run.as_str()
-                }) {
-                    ui.target_run = Some(RunId(run.into()));
-                }
+        E::WorkspaceMovePickTargetRun { run } => {
+            if let Some((pid, _)) =
+                snap(state, None, Some(Surface::YourChanges))
+            {
+                state.workspace_ui_mut(pid).target_run =
+                    Some(RunId(run.into()));
             }
         }
         E::WorkspaceMoveToRun {
             snapshot_revision: rev,
             target_run,
         } => {
-            if let Some((pid, s)) = snap_on(state, rev, Surface::YourChanges) {
+            if let Some((pid, s)) =
+                snap(state, Some(rev), Some(Surface::YourChanges))
+            {
                 flush_commit_title(state, &pid);
                 let ui = state.workspace_ui_mut(pid);
                 ui.sanitize(Some(&s));
@@ -815,7 +653,9 @@ pub(super) fn try_apply(
         E::WorkspaceMoveStartNewRun {
             snapshot_revision: rev,
         } => {
-            if let Some((pid, s)) = snap_on(state, rev, Surface::YourChanges) {
+            if let Some((pid, s)) =
+                snap(state, Some(rev), Some(Surface::YourChanges))
+            {
                 begin_extract_run(state, pid, s, false);
             }
         }
@@ -824,7 +664,7 @@ pub(super) fn try_apply(
         } => {
             if !project.is_empty()
                 && let Some((pid, s)) =
-                    snap_on(state, rev, Surface::YourChanges)
+                    snap(state, Some(rev), Some(Surface::YourChanges))
             {
                 begin_extract_run(state, pid, s, true);
             }
@@ -833,7 +673,8 @@ pub(super) fn try_apply(
             snapshot_revision: rev,
             parent_run,
         } => {
-            if let Some((pid, s)) = snap_on(state, rev, Surface::YourChanges)
+            if let Some((pid, s)) =
+                snap(state, Some(rev), Some(Surface::YourChanges))
                 && let Some(title) =
                     resolve_dependency_title(state, &pid, &s, &parent_run)
             {
@@ -860,7 +701,8 @@ pub(super) fn try_apply(
             snapshot_revision: rev,
             target_run,
         } => {
-            if let Some((pid, s)) = snap_on(state, rev, Surface::YourChanges)
+            if let Some((pid, s)) =
+                snap(state, Some(rev), Some(Surface::YourChanges))
                 && let Some(title) =
                     resolve_dependency_title(state, &pid, &s, &target_run)
             {
@@ -874,7 +716,8 @@ pub(super) fn try_apply(
         E::WorkspaceMoveDismissDependency {
             snapshot_revision: rev,
         } => {
-            if let Some((pid, s)) = snap_on(state, rev, Surface::YourChanges)
+            if let Some((pid, s)) =
+                snap(state, Some(rev), Some(Surface::YourChanges))
                 && state
                     .workspace_ui_mut(pid)
                     .effective_dependency_block(&s)
@@ -887,10 +730,10 @@ pub(super) fn try_apply(
                 );
             }
         }
-        E::WorkspaceMoveClickDiscard {
-            snapshot_revision: rev,
-        } => {
-            if let Some((pid, s)) = snap_on(state, rev, Surface::YourChanges) {
+        E::WorkspaceMoveClickDiscard => {
+            if let Some((pid, s)) =
+                snap(state, None, Some(Surface::YourChanges))
+            {
                 let ui = state.workspace_ui_mut(pid);
                 ui.sanitize(Some(&s));
                 if ui.can_act_on_dirty(&s) && !ui.confirming_discard_valid(&s) {
@@ -902,7 +745,9 @@ pub(super) fn try_apply(
         E::WorkspaceMoveConfirmDiscard {
             snapshot_revision: rev,
         } => {
-            if let Some((pid, s)) = snap_on(state, rev, Surface::YourChanges) {
+            if let Some((pid, s)) =
+                snap(state, Some(rev), Some(Surface::YourChanges))
+            {
                 let ui = state.workspace_ui_mut(pid);
                 if let Some(scope) = ui.confirming_discard.take()
                     && ui.can_act_on_dirty(&s)
@@ -923,21 +768,18 @@ pub(super) fn try_apply(
                 }
             }
         }
-        E::WorkspaceMoveCancelDiscard {
-            snapshot_revision: rev,
-        } => {
-            if let Some((pid, _)) = snap_on(state, rev, Surface::YourChanges) {
+        E::WorkspaceMoveCancelDiscard => {
+            if let Some((pid, _)) =
+                snap(state, None, Some(Surface::YourChanges))
+            {
                 state.workspace_ui_mut(pid).confirming_discard = None;
             }
         }
         E::WorkspaceMoveSelectDirtyFile {
-            snapshot_revision: rev,
             file: FileRef { repo, path },
         } => {
-            if let Some((pid, s)) = snap_on(state, rev, Surface::YourChanges)
-                && s.dirty_files
-                    .iter()
-                    .any(|f| f.repo == repo && f.path == path)
+            if let Some((pid, _)) =
+                snap(state, None, Some(Surface::YourChanges))
             {
                 let ui = state.workspace_ui_mut(pid);
                 let target = (repo, path);
@@ -945,33 +787,8 @@ pub(super) fn try_apply(
                     .then_some(target);
             }
         }
-        E::WorkspaceMoveOpenDirtyInEditor {
-            snapshot_revision: rev,
-            file,
-        } => open_file_in_editor(
-            state,
-            &project,
-            rev,
-            Surface::YourChanges,
-            file,
-            |s, r, p| s.dirty_files.iter().any(|f| f.repo == r && f.path == p),
-        ),
-        E::WorkspaceExtractOpenCreatedRun { run } => {
-            let ok = state.with_workspace(|ws| {
-                resolve_workspace_project_id(ws)
-                    .filter(|id| id.0 == project)
-                    .and_then(|id| state.workspace_ui_for(&id))
-                    .is_some_and(|view| {
-                        matches!(
-                            &view.extract_outcome,
-                            Some(ExtractOutcome::Created { run: created, .. })
-                                if created.0.as_ref() == run.as_str()
-                        )
-                    })
-            });
-            if ok {
-                state.navigate_workspace(Route::Run(RunId(run.into())));
-            }
+        E::WorkspaceMoveOpenDirtyInEditor { file } => {
+            open_file_in_editor(state, &project, Surface::YourChanges, file);
         }
     }
 

@@ -2,16 +2,15 @@
 
 use std::collections::BTreeSet;
 
-use heiko_ui_plugin::points::SetupAt;
+use heiko_ui_plugin::points::{SetupAt, SetupView};
 use heiko_ui_state::{
     pairing::{PairStep, Progress as PairProgress},
     route::Route,
     setup::{CloneState, ReposState, SetupStep},
     workspace::{
         AddTo,
-        RepoOperation,
         WorkspaceEvent,
-        headless::PluginSetupStep,
+        headless::{HeadlessWorkspace, PluginSetupStep},
     },
 };
 use rune::Tx;
@@ -67,7 +66,7 @@ enum SetupDispatchEvent {
     RepoRowUpdate { repository: String },
     RepoRowRemove { repository: String },
     RepoRowOpenPicker { repository: String },
-    RepoRowClosePicker { repository: String },
+    RepoRowClosePicker,
     RepoRowMove { repository: String, project: String },
     RepoAddClone,
     RepoAddChooseFolder,
@@ -84,52 +83,144 @@ pub(super) fn try_apply(
         return false;
     };
     match event {
-        SetupDispatchEvent::SetupStart => apply_setup_start(state),
+        SetupDispatchEvent::SetupStart => {
+            if state.with_workspace(|ws| {
+                ws.route() == &Route::Setup(SetupStep::Welcome)
+            }) {
+                let meta = plugin_setup_meta(state);
+                state.update_workspace(|ws| ((), ws.start_setup_steps(&meta)));
+            }
+        }
         SetupDispatchEvent::SetupSelect { package, step } => {
-            apply_setup_select(state, &package, &step)
+            apply_setup_select(state, &package, &step);
         }
         SetupDispatchEvent::SetupSkip => apply_setup_skip(state),
-        SetupDispatchEvent::SetupCancel => apply_setup_cancel(state),
+        SetupDispatchEvent::SetupCancel => {
+            if state.with_workspace(|ws| {
+                matches!(ws.route(), Route::Setup(_)) && ws.setup_goal.is_some()
+            }) {
+                state.update_workspace(|ws| ((), ws.leave_setup()));
+            }
+        }
         SetupDispatchEvent::SetupReposToggle { row } => {
-            apply_setup_repos_toggle(state, &row)
+            apply_setup_repos_toggle(state, &row);
         }
         SetupDispatchEvent::SetupReposRetry => apply_setup_repos_retry(state),
-        SetupDispatchEvent::SetupReposMore => apply_setup_repos_more(state),
-        SetupDispatchEvent::SetupReposSubmit => apply_setup_repos_submit(state),
-        SetupDispatchEvent::SetupReposSkip => apply_setup_repos_skip(state),
-        SetupDispatchEvent::SetupReadyStart => apply_setup_ready_start(state),
-        SetupDispatchEvent::SetupReadySkip => apply_setup_ready_skip(state),
-        SetupDispatchEvent::SetupReadyRetry { row } => {
-            apply_setup_ready_retry(state, &row)
+        SetupDispatchEvent::SetupReposMore => {
+            state.repos_expanded = !state.repos_expanded;
         }
-        SetupDispatchEvent::PairFlowScan => apply_pair_flow_scan(state),
-        SetupDispatchEvent::PairFlowAddress => apply_pair_flow_address(state),
-        SetupDispatchEvent::PairFlowBack => apply_pair_flow_back(state),
-        SetupDispatchEvent::PairFlowCancel => apply_pair_flow_cancel(state),
-        SetupDispatchEvent::PairFlowDone => apply_pair_flow_done(state),
+        SetupDispatchEvent::SetupReposSubmit => apply_setup_repos_submit(state),
+        SetupDispatchEvent::SetupReposSkip => {
+            let can_skip = state.with_workspace(|ws| {
+                ws.route() == &Route::Setup(SetupStep::Repos)
+                    && ws.project_add_clones.is_empty()
+                    && !matches!(ws.adding_to, AddTo::Project(_))
+            });
+            if can_skip {
+                let steps = plugin_setup_meta(state);
+                state.update_workspace(|ws| ((), ws.skip_repos(&steps)));
+            }
+        }
+        SetupDispatchEvent::SetupReadyStart => {
+            if state.with_workspace(|ws| {
+                ws.route() == &Route::Setup(SetupStep::Ready)
+            }) && !state.setup_first_task.text().trim().is_empty()
+            {
+                setup_controls::submit_first_run(state);
+            }
+        }
+        SetupDispatchEvent::SetupReadySkip => {
+            if state.with_workspace(|ws| {
+                ws.route() == &Route::Setup(SetupStep::Ready)
+            }) {
+                state.update_workspace(|ws| ((), ws.finish_setup()));
+            }
+        }
+        SetupDispatchEvent::SetupReadyRetry { row } => {
+            apply_setup_ready_retry(state, &row);
+        }
+        SetupDispatchEvent::PairFlowScan => {
+            if state.with_workspace(|ws| {
+                ws.route() == &Route::Pair(PairStep::Welcome)
+            }) {
+                pairing_controls::start_scan(state);
+            }
+        }
+        SetupDispatchEvent::PairFlowAddress => {
+            if state.with_workspace(|ws| {
+                matches!(
+                    ws.route(),
+                    Route::Pair(
+                        PairStep::Welcome
+                            | PairStep::Scan
+                            | PairStep::Unreachable
+                    )
+                )
+            }) {
+                pairing_controls::enter_address(state);
+            }
+        }
+        SetupDispatchEvent::PairFlowBack => {
+            let allowed = state.with_workspace(|ws| match ws.route() {
+                Route::Pair(PairStep::Scan) => true,
+                Route::Pair(PairStep::Address) => !matches!(
+                    ws.pairing.progress(),
+                    PairProgress::Compare { .. }
+                ),
+                _ => false,
+            });
+            if allowed {
+                state.navigate_workspace(Route::Pair(PairStep::Welcome));
+            }
+        }
+        SetupDispatchEvent::PairFlowCancel => {
+            let allowed = state.with_workspace(|ws| {
+                ws.route() == &Route::Pair(PairStep::Address)
+                    && matches!(
+                        ws.pairing.progress(),
+                        PairProgress::Connecting { .. }
+                            | PairProgress::Compare { .. }
+                            | PairProgress::Pairing { .. }
+                    )
+            });
+            if allowed {
+                pairing_controls::cancel_pairing(state);
+            }
+        }
+        SetupDispatchEvent::PairFlowDone => {
+            state.navigate_workspace(Route::inbox());
+        }
         SetupDispatchEvent::PhonesSetAllowed { allowed } => {
-            apply_phones_set_allowed(state, allowed)
+            if let Some(raw) = live_phones_data(state)
+                && raw.allowed != allowed
+            {
+                emit_plugin_act(
+                    state,
+                    PHONES_PLUGIN,
+                    json!({ "act": "allow", "allow": allowed }),
+                );
+            }
         }
         SetupDispatchEvent::PhonesListenOn { id } => {
-            apply_phones_listen_on(state, &id)
+            apply_phones_listen_on(state, &id);
         }
         SetupDispatchEvent::PhonesRevoke { id, paired_at } => {
-            apply_phones_revoke(state, &id, &paired_at)
+            apply_phones_revoke(state, &id, &paired_at);
         }
         SetupDispatchEvent::RepoRowToggle { repository } => {
-            apply_repo_row(state, RepoRowAction::Toggle, &repository, None)
+            apply_repo_row(state, RepoRowAction::Toggle, &repository, None);
         }
         SetupDispatchEvent::RepoRowUpdate { repository } => {
-            apply_repo_row(state, RepoRowAction::Update, &repository, None)
+            apply_repo_row(state, RepoRowAction::Update, &repository, None);
         }
         SetupDispatchEvent::RepoRowRemove { repository } => {
-            apply_repo_row(state, RepoRowAction::Remove, &repository, None)
+            apply_repo_row(state, RepoRowAction::Remove, &repository, None);
         }
         SetupDispatchEvent::RepoRowOpenPicker { repository } => {
-            apply_repo_row(state, RepoRowAction::OpenPicker, &repository, None)
+            apply_repo_row(state, RepoRowAction::OpenPicker, &repository, None);
         }
-        SetupDispatchEvent::RepoRowClosePicker { repository } => {
-            apply_repo_row(state, RepoRowAction::ClosePicker, &repository, None)
+        SetupDispatchEvent::RepoRowClosePicker => {
+            state.repository_operations.set_picker(None);
         }
         SetupDispatchEvent::RepoRowMove {
             repository,
@@ -142,22 +233,38 @@ pub(super) fn try_apply(
         ),
         SetupDispatchEvent::RepoAddClone => apply_repo_add_clone(state),
         SetupDispatchEvent::RepoAddChooseFolder => {
-            apply_repo_add_choose_folder(state, tx)
+            apply_repo_add_choose_folder(state, tx);
         }
         SetupDispatchEvent::RepoAddRetryClone { row } => {
-            apply_repo_add_retry_clone(state, &row)
+            apply_repo_add_retry_clone(state, &row);
         }
     }
     true
 }
 
-fn apply_setup_start(state: &mut RuneShellState) {
-    let route = state.with_workspace(|ws| ws.route().clone());
-    if route != Route::Setup(SetupStep::Welcome) {
-        return;
+fn setup_meta_from(
+    contributions: &[(SetupStep, SetupView)],
+) -> Vec<PluginSetupStep> {
+    contributions
+        .iter()
+        .map(|(step, view)| PluginSetupStep {
+            step: *step,
+            title: view.title.clone(),
+            at: view.at,
+            disabled: view.disabled.is_some(),
+        })
+        .collect()
+}
+
+fn duplicate_repo_names(ws: &HeadlessWorkspace) -> BTreeSet<&str> {
+    let mut seen = BTreeSet::new();
+    let mut duplicates = BTreeSet::new();
+    for repo in ws.setup.repos.iter().filter(|repo| repo.available) {
+        if !seen.insert(repo.name.as_str()) {
+            duplicates.insert(repo.name.as_str());
+        }
     }
-    let meta = plugin_setup_meta(state);
-    state.update_workspace(|ws| ((), ws.start_setup_steps(&meta)));
+    duplicates
 }
 
 fn apply_setup_select(
@@ -177,30 +284,19 @@ fn apply_setup_select(
     if !active_is_model {
         return;
     }
-    let chosen = contributions.iter().find_map(|(step, view)| {
-        if view.at == SetupAt::Model
+    let Some(chosen) = contributions.iter().find_map(|(step, view)| {
+        (view.at == SetupAt::Model
             && view.disabled.is_none()
-            && let SetupStep::Plugin { plugin, step: id } = *step
-            && plugin == target_package
-            && id == target_step
-        {
-            Some(*step)
-        } else {
-            None
-        }
-    });
-    let Some(chosen) = chosen else {
+            && matches!(
+                *step,
+                SetupStep::Plugin { plugin, step: id }
+                    if plugin == target_package && id == target_step
+            ))
+        .then_some(*step)
+    }) else {
         return;
     };
-    let meta = contributions
-        .iter()
-        .map(|(step, view)| PluginSetupStep {
-            step: *step,
-            title: view.title.clone(),
-            at: view.at,
-            disabled: view.disabled.is_some(),
-        })
-        .collect::<Vec<_>>();
+    let meta = setup_meta_from(&contributions);
     state.update_workspace(|ws| ((), ws.select_setup_step(chosen, &meta)));
 }
 
@@ -211,37 +307,15 @@ fn apply_setup_skip(state: &mut RuneShellState) {
         return;
     };
     let contributions = plugin_setup_steps(state);
-    let provider = contributions
+    let can_skip = contributions
         .iter()
         .find(|(step, view)| *step == current && view.disabled.is_none())
-        .map(|(_, view)| view);
-    let can_skip = match provider {
-        None => true,
-        Some(view) => !view.required,
-    };
+        .is_none_or(|(_, view)| !view.required);
     if !can_skip {
         return;
     }
-    let meta = contributions
-        .iter()
-        .map(|(step, view)| PluginSetupStep {
-            step: *step,
-            title: view.title.clone(),
-            at: view.at,
-            disabled: view.disabled.is_some(),
-        })
-        .collect::<Vec<_>>();
+    let meta = setup_meta_from(&contributions);
     state.update_workspace(|ws| ((), ws.skip_plugin_setup_step(plugin, &meta)));
-}
-
-fn apply_setup_cancel(state: &mut RuneShellState) {
-    let can_cancel = state.with_workspace(|ws| {
-        matches!(ws.route(), Route::Setup(_)) && ws.setup_goal.is_some()
-    });
-    if !can_cancel {
-        return;
-    }
-    state.update_workspace(|ws| ((), ws.leave_setup()));
 }
 
 fn apply_setup_repos_toggle(state: &mut RuneShellState, row: &str) {
@@ -253,13 +327,7 @@ fn apply_setup_repos_toggle(state: &mut RuneShellState, row: &str) {
         }
         let filter = state.setup_repo_filter.text();
         let (choices, _) = ws.setup.shown(filter, state.repos_expanded);
-        let mut seen_names = BTreeSet::new();
-        let mut duplicates = BTreeSet::new();
-        for repo in ws.setup.repos.iter().filter(|repo| repo.available) {
-            if !seen_names.insert(repo.name.as_str()) {
-                duplicates.insert(repo.name.as_str());
-            }
-        }
+        let duplicates = duplicate_repo_names(ws);
         choices.into_iter().find_map(|entry| {
             let name = capped(&entry.name, 128);
             if name.trim().is_empty()
@@ -272,13 +340,12 @@ fn apply_setup_repos_toggle(state: &mut RuneShellState, row: &str) {
             })
         })
     });
-    let Some((name, remote)) = target else {
-        return;
-    };
-    state.update_workspace(|ws| {
-        ws.setup.toggle_identity(&name, remote.as_deref());
-        ((), Vec::new())
-    });
+    if let Some((name, remote)) = target {
+        state.update_workspace(|ws| {
+            ws.setup.toggle_identity(&name, remote.as_deref());
+            ((), Vec::new())
+        });
+    }
 }
 
 fn apply_setup_repos_retry(state: &mut RuneShellState) {
@@ -292,28 +359,8 @@ fn apply_setup_repos_retry(state: &mut RuneShellState) {
         matches!(ws.setup.repos_state, ReposState::Failed(_))
             || (matches!(ws.setup.repos_state, ReposState::Ready) && total == 0)
     });
-    if !can_retry {
-        return;
-    }
-    state.update_workspace(|ws| ((), vec![ws.retry_repos()]));
-}
-
-fn apply_setup_repos_more(state: &mut RuneShellState) {
-    let can_more = state.with_workspace(|ws| {
-        if ws.route() != &Route::Setup(SetupStep::Repos)
-            || !ws.project_add_clones.is_empty()
-        {
-            return false;
-        }
-        if state.repos_expanded {
-            return true;
-        }
-        let filter = state.setup_repo_filter.text();
-        let (_, hidden) = ws.setup.shown(filter, false);
-        hidden > 0
-    });
-    if can_more {
-        state.repos_expanded = !state.repos_expanded;
+    if can_retry {
+        state.update_workspace(|ws| ((), vec![ws.retry_repos()]));
     }
 }
 
@@ -325,9 +372,7 @@ fn apply_setup_repos_submit(state: &mut RuneShellState) {
             return false;
         }
         let name = state.setup_project_name.text().trim();
-        let selected = ws.setup.selected().collect::<Vec<_>>();
-        let unavailable_selected =
-            selected.iter().filter(|repo| !repo.available).count();
+        let selected: Vec<_> = ws.setup.selected().collect();
         let show_project_name = matches!(ws.adding_to, AddTo::New(_));
         let into = match &ws.adding_to {
             AddTo::New(saved) => {
@@ -336,20 +381,12 @@ fn apply_setup_repos_submit(state: &mut RuneShellState) {
             }
             _ => ws.adding_into(),
         };
-        let destination_valid = into.is_some()
-            && unavailable_selected == 0
-            && (!selected.is_empty() || show_project_name);
-        let mut seen_names = BTreeSet::new();
-        let mut duplicates = BTreeSet::new();
-        for repo in ws.setup.repos.iter().filter(|repo| repo.available) {
-            if !seen_names.insert(repo.name.as_str()) {
-                duplicates.insert(repo.name.as_str());
-            }
-        }
-        destination_valid
-            && !selected
-                .iter()
-                .any(|repo| duplicates.contains(repo.name.as_str()))
+        let duplicates = duplicate_repo_names(ws);
+        into.is_some()
+            && (!selected.is_empty() || show_project_name)
+            && selected.iter().all(|repo| {
+                repo.available && !duplicates.contains(repo.name.as_str())
+            })
     });
     if !can_submit {
         return;
@@ -362,37 +399,6 @@ fn apply_setup_repos_submit(state: &mut RuneShellState) {
         }
         ((), ws.clone_selected(&steps))
     });
-}
-
-fn apply_setup_repos_skip(state: &mut RuneShellState) {
-    let can_skip = state.with_workspace(|ws| {
-        ws.route() == &Route::Setup(SetupStep::Repos)
-            && ws.project_add_clones.is_empty()
-            && !matches!(ws.adding_to, AddTo::Project(_))
-    });
-    if !can_skip {
-        return;
-    }
-    let steps = plugin_setup_meta(state);
-    state.update_workspace(|ws| ((), ws.skip_repos(&steps)));
-}
-
-fn apply_setup_ready_start(state: &mut RuneShellState) {
-    let on_ready = state
-        .with_workspace(|ws| ws.route() == &Route::Setup(SetupStep::Ready));
-    if !on_ready || state.setup_first_task.text().trim().is_empty() {
-        return;
-    }
-    setup_controls::submit_first_run(state);
-}
-
-fn apply_setup_ready_skip(state: &mut RuneShellState) {
-    let on_ready = state
-        .with_workspace(|ws| ws.route() == &Route::Setup(SetupStep::Ready));
-    if !on_ready {
-        return;
-    }
-    state.update_workspace(|ws| ((), ws.finish_setup()));
 }
 
 fn apply_setup_ready_retry(state: &mut RuneShellState, row: &str) {
@@ -411,64 +417,6 @@ fn apply_setup_ready_retry(state: &mut RuneShellState, row: &str) {
         state.update_workspace(|ws| {
             ((), ws.retry_clone(&name).into_iter().collect())
         });
-    }
-}
-
-fn apply_pair_flow_scan(state: &mut RuneShellState) {
-    let allowed = state
-        .with_workspace(|ws| ws.route() == &Route::Pair(PairStep::Welcome));
-    if allowed {
-        pairing_controls::start_scan(state);
-    }
-}
-
-fn apply_pair_flow_address(state: &mut RuneShellState) {
-    let allowed = state.with_workspace(|ws| {
-        matches!(
-            ws.route(),
-            Route::Pair(
-                PairStep::Welcome | PairStep::Scan | PairStep::Unreachable
-            )
-        )
-    });
-    if allowed {
-        pairing_controls::enter_address(state);
-    }
-}
-
-fn apply_pair_flow_back(state: &mut RuneShellState) {
-    let allowed = state.with_workspace(|ws| match ws.route() {
-        Route::Pair(PairStep::Scan) => true,
-        Route::Pair(PairStep::Address) => {
-            !matches!(ws.pairing.progress(), PairProgress::Compare { .. })
-        }
-        _ => false,
-    });
-    if allowed {
-        state.navigate_workspace(Route::Pair(PairStep::Welcome));
-    }
-}
-
-fn apply_pair_flow_cancel(state: &mut RuneShellState) {
-    let allowed = state.with_workspace(|ws| {
-        ws.route() == &Route::Pair(PairStep::Address)
-            && matches!(
-                ws.pairing.progress(),
-                PairProgress::Connecting { .. }
-                    | PairProgress::Compare { .. }
-                    | PairProgress::Pairing { .. }
-            )
-    });
-    if allowed {
-        pairing_controls::cancel_pairing(state);
-    }
-}
-
-fn apply_pair_flow_done(state: &mut RuneShellState) {
-    let allowed =
-        state.with_workspace(|ws| ws.route() == &Route::Pair(PairStep::Paired));
-    if allowed {
-        state.navigate_workspace(Route::inbox());
     }
 }
 
@@ -514,20 +462,6 @@ fn live_phones_data(state: &RuneShellState) -> Option<RawPhonesData> {
         }
         Some(catalog_plugin_data(ws, PHONES_PLUGIN).unwrap_or_default())
     })
-}
-
-fn apply_phones_set_allowed(state: &mut RuneShellState, allowed: bool) {
-    let Some(raw) = live_phones_data(state) else {
-        return;
-    };
-    if raw.allowed == allowed {
-        return;
-    }
-    emit_plugin_act(
-        state,
-        PHONES_PLUGIN,
-        json!({ "act": "allow", "allow": allowed }),
-    );
 }
 
 fn apply_phones_listen_on(state: &mut RuneShellState, id: &str) {
@@ -584,7 +518,6 @@ enum RepoRowAction {
     Update,
     Remove,
     OpenPicker,
-    ClosePicker,
     Move,
 }
 
@@ -617,7 +550,6 @@ fn apply_repo_row(
                         .listed_projects()
                         .any(|project| project.id != repo.project)
             }
-            RepoRowAction::ClosePicker => selected && picker,
             RepoRowAction::Move => {
                 ready
                     && picker
@@ -636,34 +568,29 @@ fn apply_repo_row(
         return;
     };
     let operations = &mut state.repository_operations;
-    let (label, build_event): (
-        &'static str,
-        fn(String, RepoOperation) -> WorkspaceEvent,
-    ) = match action {
+    match action {
         RepoRowAction::Toggle => {
             state.repo_row_menu =
                 (state.repo_row_menu.as_ref() != Some(&id)).then_some(id);
-            return;
         }
-        RepoRowAction::OpenPicker => {
-            operations.set_picker(Some((id, owner)));
-            return;
-        }
-        RepoRowAction::ClosePicker => {
-            operations.set_picker(None);
-            return;
-        }
+        RepoRowAction::OpenPicker => operations.set_picker(Some((id, owner))),
         RepoRowAction::Update => {
-            ("Updating…", |repo, scope| WorkspaceEvent::UpdateRepo {
-                repo,
-                scope: Some(scope),
-            })
+            let scope = operations.begin(id, owner, "Updating…");
+            state
+                .pending_workspace_events
+                .push(WorkspaceEvent::UpdateRepo {
+                    repo,
+                    scope: Some(scope),
+                });
         }
         RepoRowAction::Remove => {
-            ("Removing…", |repo, scope| WorkspaceEvent::RemoveRepo {
-                repo,
-                scope: Some(scope),
-            })
+            let scope = operations.begin(id, owner, "Removing…");
+            state
+                .pending_workspace_events
+                .push(WorkspaceEvent::RemoveRepo {
+                    repo,
+                    scope: Some(scope),
+                });
         }
         RepoRowAction::Move => {
             let Some(project) = destination else {
@@ -678,29 +605,22 @@ fn apply_repo_row(
                     project: project.into(),
                     scope: Some(scope),
                 });
-            return;
         }
-    };
-    let scope = operations.begin(id, owner, label);
-    state
-        .pending_workspace_events
-        .push(build_event(repo, scope));
+    }
 }
 
 fn apply_repo_add_clone(state: &mut RuneShellState) {
-    let project = state.with_workspace(|ws| {
+    let Some(project) = state.with_workspace(|ws| {
         if ws.route() != &Route::Repositories {
             return None;
         }
-        let catalog = &ws.synced.catalog;
         Some(
             ws.project
                 .as_ref()
-                .filter(|id| catalog.is_listed_project(id))
+                .filter(|id| ws.synced.catalog.is_listed_project(id))
                 .cloned(),
         )
-    });
-    let Some(project) = project else {
+    }) else {
         return;
     };
     let steps = plugin_setup_meta(state);
@@ -728,10 +648,9 @@ fn apply_repo_add_choose_folder(
         if ws.route() != &Route::Repositories {
             return None;
         }
-        let catalog = &ws.synced.catalog;
         ws.project
             .as_ref()
-            .filter(|id| catalog.is_listed_project(id))
+            .filter(|id| ws.synced.catalog.is_listed_project(id))
             .cloned()
     });
     if let Some(project) = project {

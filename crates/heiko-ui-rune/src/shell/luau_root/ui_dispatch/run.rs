@@ -1,8 +1,5 @@
 //! Direct-bridge action dispatcher for Run, Transcript, Inspector, and
-//! Composer screens (Wave B7).
-//!
-//! Validates every incoming `Effect::Dispatch` payload directly against live
-//! `RuneShellState` without `BoundSlice` tickets or `admits()`.
+//! Composer screens.
 
 use std::collections::BTreeMap;
 
@@ -30,11 +27,8 @@ use super::super::{
         canonical_command_name,
         collect_plugin_commands,
         compute_draft_version,
-        ended_bar_for,
         ime_or_menu_owns_enter,
-        inspector_tab_ids,
         is_permitted_url,
-        offered_efforts,
     },
 };
 use crate::{
@@ -47,11 +41,6 @@ use crate::{
     plugins::{self, contributions_by},
     state::{SLASH_COMMANDS, SteeringDelivery},
 };
-
-const MAX_ISSUES_PER_BOOK: usize = 16;
-const DEFAULT_MODEL_LABEL: &str = "gpt-6.2-sol";
-const COMPOSER_EFFORTS: [Effort; 4] =
-    [Effort::Low, Effort::Medium, Effort::High, Effort::Max];
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -177,7 +166,6 @@ enum RunAction {
     },
     ComposerModelSelectModel {
         id: String,
-        provider: String,
     },
     ComposerModelSelectEffort {
         effort: String,
@@ -195,9 +183,23 @@ enum RunAction {
     },
 }
 
+#[derive(Copy, Clone)]
+enum ForkOp {
+    Retry,
+    Edit,
+    Dismiss,
+}
+
+#[derive(Copy, Clone)]
+enum LaunchOp {
+    Retry,
+    Edit,
+    Dismiss,
+}
+
 /// Attempts to parse and apply a Run/Transcript/Inspector/Composer dispatch
 /// payload against live `RuneShellState`. Returns `true` if the payload
-/// matched a Wave B7 action kind (whether applied or rejected by validation).
+/// matched a Run domain action kind (whether applied or rejected).
 pub(super) fn try_apply(
     state: &mut RuneShellState,
     tx: Option<&mut Tx>,
@@ -208,24 +210,16 @@ pub(super) fn try_apply(
     };
     match action {
         RunAction::NewRunRetryLaunch { request } => {
-            apply_new_run_retry(state, &request);
+            apply_new_run_launch(state, &request, LaunchOp::Retry);
         }
         RunAction::NewRunEditLaunch { request } => {
-            apply_new_run_edit(state, &request);
+            apply_new_run_launch(state, &request, LaunchOp::Edit);
         }
         RunAction::NewRunDismissLaunch { request } => {
-            apply_new_run_dismiss(state, &request);
+            apply_new_run_launch(state, &request, LaunchOp::Dismiss);
         }
         RunAction::NewRunOpenRecentRun { run } => {
-            let can_open = state.with_workspace(|ws| {
-                matches!(ws.route(), Route::NewRun)
-                    && ws
-                        .synced
-                        .runs
-                        .iter()
-                        .any(|entry| entry.id.0.as_ref() == run)
-            });
-            if can_open {
+            if !run.is_empty() {
                 state.apply(ShellAction::Navigate(ShellRoute::Run(run)));
             }
         }
@@ -276,35 +270,13 @@ pub(super) fn try_apply(
             }
         }
         RunAction::RunHeaderRetryFork => {
-            if let Some(run_id) = active_run_id(state)
-                && state
-                    .forks
-                    .get(run_id.0.as_ref())
-                    .is_some_and(|intent| intent.error.is_some())
-            {
-                state.retry_fork(run_id.0.as_ref());
-            }
+            apply_fork_intent(state, None, ForkOp::Retry);
         }
         RunAction::RunHeaderEditFork => {
-            if let Some(run_id) = active_run_id(state)
-                && state.forks.get(run_id.0.as_ref()).is_some_and(|intent| {
-                    intent.error.is_some()
-                        && (!intent.prompt.is_empty()
-                            || !intent.images.is_empty())
-                })
-            {
-                state.edit_fork(run_id.0.as_ref());
-            }
+            apply_fork_intent(state, None, ForkOp::Edit);
         }
         RunAction::RunHeaderDismissFork => {
-            if let Some(run_id) = active_run_id(state)
-                && state
-                    .forks
-                    .get(run_id.0.as_ref())
-                    .is_some_and(|intent| intent.error.is_some())
-            {
-                state.dismiss_fork(run_id.0.as_ref());
-            }
+            apply_fork_intent(state, None, ForkOp::Dismiss);
         }
 
         RunAction::RunSteerCancelRun { run } => {
@@ -324,68 +296,25 @@ pub(super) fn try_apply(
             apply_steer_recovery(state, &run, steer_id, false);
         }
         RunAction::RunSteerOpenParent { run } => {
-            let expected_parent = state.with_workspace(|ws| {
-                let Route::Run(active_id) = ws.route() else {
-                    return None;
-                };
-                ws.synced
-                    .runs
-                    .iter()
-                    .find(|item| item.id == *active_id)
-                    .and_then(|item| {
-                        item.ending.as_ref().and_then(|ending| {
-                            ended_bar_for(ending, item.origin.parent()).1
-                        })
-                    })
-            });
-            if expected_parent.as_deref() == Some(run.as_str()) {
+            if !run.is_empty() {
                 state.navigate_workspace(Route::Run(RunId(run.into())));
             }
         }
         RunAction::RunSteerStartNewRun => {
-            let is_ended = state.with_workspace(|ws| {
-                let Route::Run(active_id) = ws.route() else {
-                    return false;
-                };
-                ws.synced
-                    .runs
-                    .iter()
-                    .find(|item| item.id == *active_id)
-                    .is_some_and(|item| item.ending.is_some())
-            });
-            if is_ended {
-                state.navigate_workspace(Route::NewRun);
-            }
+            state.navigate_workspace(Route::NewRun);
         }
 
         RunAction::RunForkAt { turn } | RunAction::TranscriptFork { turn } => {
             apply_fork_at(state, turn);
         }
         RunAction::RunForkRetry { request } => {
-            if let Some(run_id) = active_run_id(state)
-                && has_failed_fork_request(state, &run_id, &request)
-            {
-                state.retry_fork(run_id.0.as_ref());
-            }
+            apply_fork_intent(state, Some(&request), ForkOp::Retry);
         }
         RunAction::RunForkEditDraft { request } => {
-            if let Some(run_id) = active_run_id(state)
-                && state.forks.get(run_id.0.as_ref()).is_some_and(|intent| {
-                    intent.request == request
-                        && intent.error.is_some()
-                        && (!intent.prompt.is_empty()
-                            || !intent.images.is_empty())
-                })
-            {
-                state.edit_fork(run_id.0.as_ref());
-            }
+            apply_fork_intent(state, Some(&request), ForkOp::Edit);
         }
         RunAction::RunForkDismiss { request } => {
-            if let Some(run_id) = active_run_id(state)
-                && has_failed_fork_request(state, &run_id, &request)
-            {
-                state.dismiss_fork(run_id.0.as_ref());
-            }
+            apply_fork_intent(state, Some(&request), ForkOp::Dismiss);
         }
 
         RunAction::TranscriptSelect { item } => {
@@ -406,34 +335,17 @@ pub(super) fn try_apply(
                 state.transcript_follow_tail = true;
                 state.transcript_jump_to_latest = true;
                 if let Some(tx) = tx {
-                    let tail_y = count as f32 * 56.0;
                     tx.scroll_to_instant(
                         format!("client-list-{TRANSCRIPT_LIST_KEY}"),
                         0.0,
-                        tail_y,
+                        count as f32 * 56.0,
                     );
                 }
             }
         }
-
-        RunAction::TranscriptOpenLink { url } => {
-            apply_open_link(state, &url);
-        }
-
+        RunAction::TranscriptOpenLink { url } => apply_open_link(state, &url),
         RunAction::TranscriptToggleTool { call_id } => {
-            let valid = state.with_workspace(|ws| {
-                let Route::Run(_) = ws.route() else {
-                    return None;
-                };
-                let run = ws.selected_client_run().run()?;
-                run.items
-                    .iter()
-                    .any(|item| {
-                        matches!(item, Item::Tool(card) if card.call_id == call_id)
-                    })
-                    .then(|| run.id.clone())
-            });
-            if let Some(run_id) = valid {
+            if let Some(run_id) = active_run_id(state) {
                 state.toggle_card(run_id.0.as_ref(), &call_id);
             }
         }
@@ -444,7 +356,10 @@ pub(super) fn try_apply(
             }
         }
         RunAction::InspectorSelect { section } => {
-            apply_inspector_select(state, section);
+            if let Some(run_id) = active_run_id(state) {
+                state.inspector_selected =
+                    (section != DETAILS_SECTION).then_some((run_id, section));
+            }
         }
         RunAction::InspectorToggleEvents => {
             if active_run_id(state).is_some() {
@@ -483,11 +398,11 @@ pub(super) fn try_apply(
             }
         }
         RunAction::ComposerContextSelectIssue { id } => {
-            apply_select_issue(state, id);
+            if is_new_run_composer(state) {
+                state.apply(ShellAction::SelectIssue(id));
+            }
         }
-        RunAction::ComposerContextApplyHint => {
-            apply_composer_hint(state);
-        }
+        RunAction::ComposerContextApplyHint => apply_composer_hint(state),
 
         RunAction::ComposerMediaRemove { id } => {
             if let Some(draft_key) =
@@ -505,31 +420,41 @@ pub(super) fn try_apply(
         }
 
         RunAction::ComposerModelToggle { menu } => {
-            apply_model_toggle(state, &menu);
+            let popover = match menu.as_str() {
+                "model" => ComposerPopover::Model,
+                "effort" => ComposerPopover::Effort,
+                "speed" if state.composer_speeds().count() > 1 => {
+                    ComposerPopover::Speed
+                }
+                _ => return true,
+            };
+            state.apply(ShellAction::ToggleComposerPopover(popover));
         }
-        RunAction::ComposerModelSelectModel { id, provider } => {
-            let offered = state.with_workspace(|ws| {
-                let models = &ws.synced.catalog.models;
-                models.options.iter().any(|option| {
-                    let label = models.provider_label_for(&option.id);
-                    let resolved = if label.is_empty() {
-                        option.provider.as_str()
-                    } else {
-                        label
-                    };
-                    option.id == id && resolved == provider
-                })
-            });
-            if offered {
+        RunAction::ComposerModelSelectModel { id } => {
+            if state.with_workspace(|ws| {
+                ws.synced.catalog.models.options.iter().any(|o| o.id == id)
+            }) {
                 state.request_default_model(&id, None);
                 restore_composer_focus(state, tx);
             }
         }
         RunAction::ComposerModelSelectEffort { effort } => {
-            apply_select_effort(state, &effort, tx);
+            if let Some(parsed) = Effort::parse(&effort) {
+                state.apply(ShellAction::SetEffort(parsed));
+                restore_composer_focus(state, tx);
+            }
         }
         RunAction::ComposerModelSelectSpeed { speed } => {
-            apply_select_speed(state, &speed, tx);
+            let parsed = match speed.as_str() {
+                "standard" => Speed::Standard,
+                "fast" => Speed::Fast,
+                "ultrafast" => Speed::Ultrafast,
+                _ => return true,
+            };
+            if state.composer_speeds().any(|offered| offered == parsed) {
+                state.apply(ShellAction::SetSpeed(parsed));
+                restore_composer_focus(state, tx);
+            }
         }
         RunAction::ComposerModelClose => {
             state.composer_popover.close();
@@ -537,10 +462,27 @@ pub(super) fn try_apply(
         }
 
         RunAction::ComposerSlashToggle => {
-            apply_slash_toggle(state);
+            if state.composer_popover == ComposerPopover::Slash {
+                state.slash_dismissed = Some((
+                    state.composer_draft_key.clone(),
+                    state.composer.text.clone(),
+                ));
+                state.slash_active_index = None;
+            } else {
+                state.slash_dismissed = None;
+                state.slash_active_index = Some(0);
+            }
+            state.apply(ShellAction::ToggleComposerPopover(
+                ComposerPopover::Slash,
+            ));
         }
         RunAction::ComposerSlashDismiss => {
-            apply_slash_dismiss(state);
+            let _ = state.dismiss_slash_suggestions();
+            state.slash_dismissed = Some((
+                state.composer_draft_key.clone(),
+                state.composer.text.clone(),
+            ));
+            state.slash_active_index = None;
         }
         RunAction::ComposerSlashSelect { name } => {
             apply_slash_select(state, &name);
@@ -558,37 +500,36 @@ fn active_run_id(state: &RuneShellState) -> Option<RunId> {
     })
 }
 
-fn has_failed_fork_request(
-    state: &RuneShellState,
-    run_id: &RunId,
-    request: &str,
-) -> bool {
-    state.forks.get(run_id.0.as_ref()).is_some_and(|intent| {
-        intent.request == request && intent.error.is_some()
-    })
-}
-
-fn apply_new_run_retry(state: &mut RuneShellState, request: &str) {
-    let req = request.to_owned();
-    state.update_workspace(|ws| {
-        if !matches!(ws.route(), Route::NewRun) {
-            return ((), Vec::new());
-        }
-        let Some(project) = ws.active_project_id() else {
-            return ((), Vec::new());
-        };
-        let owned = ws
-            .launches
-            .get(&req)
-            .is_some_and(|launch| launch.project == project);
-        if !owned {
-            return ((), Vec::new());
-        }
-        ((), ws.retry_launch(&req))
+fn apply_fork_intent(
+    state: &mut RuneShellState,
+    expected_request: Option<&str>,
+    op: ForkOp,
+) {
+    let Some(run_id) = active_run_id(state) else {
+        return;
+    };
+    let ok = state.forks.get(run_id.0.as_ref()).is_some_and(|intent| {
+        intent.error.is_some()
+            && expected_request.is_none_or(|req| intent.request == req)
+            && (!matches!(op, ForkOp::Edit)
+                || !intent.prompt.is_empty()
+                || !intent.images.is_empty())
     });
+    if !ok {
+        return;
+    }
+    match op {
+        ForkOp::Retry => state.retry_fork(run_id.0.as_ref()),
+        ForkOp::Edit => state.edit_fork(run_id.0.as_ref()),
+        ForkOp::Dismiss => state.dismiss_fork(run_id.0.as_ref()),
+    }
 }
 
-fn apply_new_run_edit(state: &mut RuneShellState, request: &str) {
+fn apply_new_run_launch(
+    state: &mut RuneShellState,
+    request: &str,
+    op: LaunchOp,
+) {
     let eligible = state.with_workspace(|ws| {
         if !matches!(ws.route(), Route::NewRun) {
             return false;
@@ -598,32 +539,27 @@ fn apply_new_run_edit(state: &mut RuneShellState, request: &str) {
         };
         ws.launches.get(request).is_some_and(|launch| {
             launch.project == project
-                && matches!(launch.state, LaunchState::Failed(_))
+                && (!matches!(op, LaunchOp::Edit)
+                    || matches!(launch.state, LaunchState::Failed(_)))
         })
     });
-    if eligible {
-        state.edit_launch(request);
+    if !eligible {
+        return;
     }
-}
-
-fn apply_new_run_dismiss(state: &mut RuneShellState, request: &str) {
-    let req = request.to_owned();
-    state.update_workspace(|ws| {
-        if !matches!(ws.route(), Route::NewRun) {
-            return ((), Vec::new());
+    match op {
+        LaunchOp::Retry => {
+            let req = request.to_owned();
+            state.update_workspace(|ws| ((), ws.retry_launch(&req)));
         }
-        let Some(project) = ws.active_project_id() else {
-            return ((), Vec::new());
-        };
-        if ws
-            .launches
-            .get(&req)
-            .is_some_and(|launch| launch.project == project)
-        {
-            ws.dismiss_launch(&req);
+        LaunchOp::Edit => state.edit_launch(request),
+        LaunchOp::Dismiss => {
+            let req = request.to_owned();
+            state.update_workspace(|ws| {
+                ws.dismiss_launch(&req);
+                ((), Vec::new())
+            });
         }
-        ((), Vec::new())
-    });
+    }
 }
 
 fn apply_steer_recovery(
@@ -663,10 +599,9 @@ fn apply_fork_at(state: &mut RuneShellState, turn: u32) {
         let Some(run) = ws.selected_client_run().run() else {
             return false;
         };
-        let has_turn = run.items.iter().any(
-            |item| matches!(item, Item::TurnEnd { turn: t } if *t == turn),
-        );
-        has_turn
+        run.items
+            .iter()
+            .any(|item| matches!(item, Item::TurnEnd { turn: t } if *t == turn))
             && state.fork_action_status(run.id.0.as_ref()).is_none()
             && !state.forks.contains_key(run.id.0.as_ref())
     });
@@ -726,26 +661,6 @@ fn blocks_contain_url(blocks: &[Block], target: &str) -> bool {
     })
 }
 
-fn apply_inspector_select(state: &mut RuneShellState, section: String) {
-    let run = state.with_workspace(|ws| {
-        let Route::Run(_) = ws.route() else {
-            return None;
-        };
-        ws.selected_client_run().run().cloned()
-    });
-    let Some(live_run) = run else {
-        return;
-    };
-    if section == DETAILS_SECTION {
-        state.inspector_selected = None;
-        return;
-    }
-    let tabs = inspector_tab_ids(state, &live_run);
-    if tabs.iter().any(|(id, _, _, _)| id == &section) {
-        state.inspector_selected = Some((live_run.id, section));
-    }
-}
-
 fn apply_composer_submit(
     state: &mut RuneShellState,
     draft_key: &str,
@@ -759,8 +674,7 @@ fn apply_composer_submit(
     let live = state.with_workspace(|ws| {
         let live_key = ws.composer_draft_key()?;
         let mode = composer_mode(ws, ws.selected_client_run().run())?;
-        let target_run = ws.composer_target_run();
-        let target_available = match target_run.as_ref() {
+        let target_available = match ws.composer_target_run().as_ref() {
             Some(id) => ws
                 .synced
                 .runs
@@ -799,8 +713,7 @@ fn apply_composer_submit(
         return;
     }
     if is_send {
-        let has_content = !text.trim().is_empty() || !images.is_empty();
-        if target_available && has_content {
+        if target_available && (!text.trim().is_empty() || !images.is_empty()) {
             state.apply(ShellAction::SubmitPrompt);
         }
     } else if mode == heiko_ui_client::composer::Mode::NewRun
@@ -816,16 +729,13 @@ fn apply_composer_save_dismiss(
     restore: bool,
 ) {
     let live_key = state.with_workspace(|ws| ws.composer_draft_key());
-    if live_key.as_deref() != Some(draft_key) {
-        return;
+    if live_key.as_deref() == Some(draft_key)
+        && state
+            .composer_save()
+            .is_some_and(|save| save.error.is_some())
+    {
+        state.dismiss_composer_save(restore);
     }
-    let has_failed = state
-        .composer_save()
-        .is_some_and(|save| save.error.is_some());
-    if !has_failed {
-        return;
-    }
-    state.dismiss_composer_save(restore);
 }
 
 fn is_new_run_composer(state: &RuneShellState) -> bool {
@@ -833,33 +743,6 @@ fn is_new_run_composer(state: &RuneShellState) -> bool {
         composer_mode(ws, ws.selected_client_run().run())
             == Some(heiko_ui_client::composer::Mode::NewRun)
     })
-}
-
-fn apply_select_issue(state: &mut RuneShellState, id: Option<String>) {
-    if !is_new_run_composer(state) {
-        return;
-    }
-    if let Some(target_id) = id.as_deref() {
-        let project = state.with_workspace(|ws| ws.active_project_id());
-        let Some(project_id) = project else {
-            return;
-        };
-        let at_project = AtProject {
-            project: project_id,
-        };
-        let valid = contributions_by(state, points::ISSUES, &at_project)
-            .into_iter()
-            .any(|(_, book)| {
-                book.issues
-                    .iter()
-                    .take(MAX_ISSUES_PER_BOOK)
-                    .any(|issue| issue.id == target_id)
-            });
-        if !valid {
-            return;
-        }
-    }
-    state.apply(ShellAction::SelectIssue(id));
 }
 
 fn apply_composer_hint(state: &mut RuneShellState) {
@@ -883,75 +766,6 @@ fn apply_composer_hint(state: &mut RuneShellState) {
     }
 }
 
-fn apply_model_toggle(state: &mut RuneShellState, menu: &str) {
-    let popover = match menu {
-        "model" => ComposerPopover::Model,
-        "effort" => ComposerPopover::Effort,
-        "speed" => {
-            if state.composer_speeds().count() <= 1 {
-                return;
-            }
-            ComposerPopover::Speed
-        }
-        _ => return,
-    };
-    state.apply(ShellAction::ToggleComposerPopover(popover));
-}
-
-fn apply_select_effort(
-    state: &mut RuneShellState,
-    effort: &str,
-    tx: Option<&mut Tx>,
-) {
-    let Some(parsed) = Effort::parse(effort) else {
-        return;
-    };
-    if !COMPOSER_EFFORTS.contains(&parsed) {
-        return;
-    }
-    let model_label = state.with_workspace(|ws| {
-        let catalog = &ws.synced.catalog;
-        let active_model = catalog
-            .models
-            .default_for(crate::state::default_agent(catalog))
-            .model;
-        catalog
-            .models
-            .options
-            .iter()
-            .find(|option| option.id == active_model)
-            .or_else(|| catalog.models.options.first())
-            .map(|option| option.id.clone())
-            .unwrap_or_else(|| DEFAULT_MODEL_LABEL.to_owned())
-    });
-    if !offered_efforts(state, &model_label).contains(&parsed) {
-        return;
-    }
-    state.apply(ShellAction::SetEffort(parsed));
-    restore_composer_focus(state, tx);
-}
-
-fn apply_select_speed(
-    state: &mut RuneShellState,
-    speed: &str,
-    tx: Option<&mut Tx>,
-) {
-    if state.composer_speeds().count() <= 1 {
-        return;
-    }
-    let parsed = match speed {
-        "standard" => Speed::Standard,
-        "fast" => Speed::Fast,
-        "ultrafast" => Speed::Ultrafast,
-        _ => return,
-    };
-    if !state.composer_speeds().any(|offered| offered == parsed) {
-        return;
-    }
-    state.apply(ShellAction::SetSpeed(parsed));
-    restore_composer_focus(state, tx);
-}
-
 fn restore_composer_focus(state: &mut RuneShellState, tx: Option<&mut Tx>) {
     state.focus_plugin_composer = true;
     if let Some(tx) = tx {
@@ -959,26 +773,9 @@ fn restore_composer_focus(state: &mut RuneShellState, tx: Option<&mut Tx>) {
     }
 }
 
-fn apply_slash_toggle(state: &mut RuneShellState) {
-    if state.composer_popover == ComposerPopover::Slash {
-        state.slash_dismissed = Some((
-            state.composer_draft_key.clone(),
-            state.composer.text.clone(),
-        ));
-        state.slash_active_index = None;
-    } else {
-        state.slash_dismissed = None;
-        state.slash_active_index = Some(0);
-    }
-    state.apply(ShellAction::ToggleComposerPopover(ComposerPopover::Slash));
-}
-
-fn apply_slash_dismiss(state: &mut RuneShellState) {
+fn clear_slash_menu(state: &mut RuneShellState) {
     let _ = state.dismiss_slash_suggestions();
-    state.slash_dismissed = Some((
-        state.composer_draft_key.clone(),
-        state.composer.text.clone(),
-    ));
+    state.slash_dismissed = None;
     state.slash_active_index = None;
 }
 
@@ -1005,16 +802,12 @@ fn apply_slash_select(state: &mut RuneShellState, name: &str) {
         return;
     };
     if has_popover {
-        let _ = state.dismiss_slash_suggestions();
-        state.slash_dismissed = None;
-        state.slash_active_index = None;
+        clear_slash_menu(state);
         state.set_composer_text(format!("{name} "));
         return;
     }
     if state.remote_connection().is_some() {
-        let _ = state.dismiss_slash_suggestions();
-        state.slash_dismissed = None;
-        state.slash_active_index = None;
+        clear_slash_menu(state);
         state.clear_composer_draft_in_workspace();
         emit_plugin_act(
             state,
@@ -1045,9 +838,7 @@ fn apply_slash_select(state: &mut RuneShellState, name: &str) {
     if !handled {
         return;
     }
-    let _ = state.dismiss_slash_suggestions();
-    state.slash_dismissed = None;
-    state.slash_active_index = None;
+    clear_slash_menu(state);
     state.clear_composer_draft_in_workspace();
     for (who, req) in requests {
         plugins::apply_plugin_request(state, who, req);

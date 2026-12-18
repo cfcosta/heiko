@@ -1,16 +1,18 @@
 //! Direct dispatch handlers for Review & ship and Compare forks.
 
 use heiko_agent::tool::RunId;
-use heiko_ui_state::{route::Route, workspace::WorkspaceEvent};
+use heiko_ui_state::{
+    pull_request::{PrState, PullRequest},
+    route::Route,
+    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+};
 use rune::Tx;
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
     shell::luau_root::ui_state::review::{
-        MAX_REPOS,
         can_write_review,
-        collect_pr_repos,
         evaluate_review_merge,
         evaluate_review_open,
         is_safe_external_url,
@@ -24,8 +26,6 @@ use crate::{
 enum ReviewDispatchEvent {
     ReviewSelectRepo {
         repo: String,
-        #[serde(default)]
-        revision: Option<String>,
     },
     ReviewOpenLink {
         repo: String,
@@ -62,6 +62,47 @@ enum ReviewDispatchEvent {
     CompareBack,
 }
 
+fn find_pr_repo_state<'a>(
+    pr: &'a PullRequest,
+    repo: &str,
+) -> Option<&'a PrState> {
+    if !pr.repo.is_empty() && pr.repo == repo {
+        return Some(&pr.state);
+    }
+    pr.siblings
+        .iter()
+        .find(|s| s.repo == repo)
+        .map(|s| &s.state)
+}
+
+fn pr_route_run_matching<'a>(
+    ws: &'a HeadlessWorkspace,
+    expected_run: &str,
+) -> Option<&'a RunId> {
+    match ws.route() {
+        Route::PullRequest(run_id) if run_id.0.as_ref() == expected_run => {
+            Some(run_id)
+        }
+        _ => None,
+    }
+}
+
+fn begin_ship(
+    state: &mut RuneShellState,
+    run_id: RunId,
+    pending: ShipPending,
+    clear_edits: bool,
+    event: WorkspaceEvent,
+) {
+    let flow = state.ship_requests.entry(run_id).or_default();
+    flow.pending = Some(pending);
+    flow.error = None;
+    if clear_edits {
+        flow.edits.clear();
+    }
+    state.pending_workspace_events.push(event);
+}
+
 fn live_pair_valid(
     state: &RuneShellState,
     expected_main: &RunId,
@@ -90,6 +131,23 @@ fn live_pair_valid(
     })
 }
 
+fn compare_keep(
+    state: &mut RuneShellState,
+    main_id: String,
+    fork_id: String,
+    keep_main: bool,
+) {
+    let main_id = RunId(main_id.into());
+    let fork_id = RunId(fork_id.into());
+    state.compare_drop_confirm = None;
+    if live_pair_valid(state, &main_id, &fork_id) {
+        let run = if keep_main { main_id } else { fork_id };
+        state
+            .pending_workspace_events
+            .push(WorkspaceEvent::KeepBranch { run });
+    }
+}
+
 /// Applies a Review & ship or Compare forks direct dispatch payload.
 ///
 /// Returns `true` when `value` matched a review/compare event kind (whether or
@@ -106,20 +164,15 @@ pub(super) fn try_apply(
     };
 
     match event {
-        ReviewDispatchEvent::ReviewSelectRepo { repo, revision } => {
-            let valid_run = state.with_workspace(|ws| {
+        ReviewDispatchEvent::ReviewSelectRepo { repo } => {
+            let run_id = state.with_workspace(|ws| {
                 let Route::PullRequest(run_id) = ws.route() else {
                     return None;
                 };
                 let pr = ws.synced.pull_requests.get(run_id)?;
-                let matched =
-                    collect_pr_repos(pr, MAX_REPOS).into_iter().any(|entry| {
-                        entry.repo == repo
-                            && entry.revisions.revision == revision
-                    });
-                matched.then(|| run_id.clone())
+                find_pr_repo_state(pr, &repo).map(|_| run_id.clone())
             });
-            if let Some(run_id) = valid_run {
+            if let Some(run_id) = run_id {
                 state.review_selected_repo = Some((run_id, repo));
             }
         }
@@ -129,16 +182,9 @@ pub(super) fn try_apply(
                     return None;
                 };
                 let pr = ws.synced.pull_requests.get(run_id)?;
-                collect_pr_repos(pr, MAX_REPOS)
-                    .into_iter()
-                    .find_map(|entry| {
-                        if entry.repo != repo {
-                            return None;
-                        }
-                        entry.state.number_and_url().and_then(|(_, url)| {
-                            is_safe_external_url(url).then(|| url.to_owned())
-                        })
-                    })
+                let (_, url) =
+                    find_pr_repo_state(pr, &repo)?.number_and_url()?;
+                is_safe_external_url(url).then(|| url.to_owned())
             });
             if let Some(url) = safe_url {
                 state.push_desktop_action(DesktopAction::OpenUrl(url));
@@ -155,24 +201,18 @@ pub(super) fn try_apply(
         }
         ReviewDispatchEvent::ReviewDraftWrite { run } => {
             let admitted_run = state.with_workspace(|ws| {
-                let Route::PullRequest(run_id) = ws.route() else {
-                    return None;
-                };
-                if run_id.0.as_ref() != run {
-                    return None;
-                }
+                let run_id = pr_route_run_matching(ws, &run)?;
                 can_write_review(ws, run_id, state.ship_requests.get(run_id))
                     .then(|| run_id.clone())
             });
             if let Some(run_id) = admitted_run {
-                let flow =
-                    state.ship_requests.entry(run_id.clone()).or_default();
-                flow.pending = Some(ShipPending::Writing);
-                flow.error = None;
-                flow.edits.clear();
-                state
-                    .pending_workspace_events
-                    .push(WorkspaceEvent::PreparePullRequest { run: run_id });
+                begin_ship(
+                    state,
+                    run_id.clone(),
+                    ShipPending::Writing,
+                    true,
+                    WorkspaceEvent::PreparePullRequest { run: run_id },
+                );
             }
         }
         ReviewDispatchEvent::ReviewOpen {
@@ -180,12 +220,7 @@ pub(super) fn try_apply(
             proposal_version,
         } => {
             let admitted = state.with_workspace(|ws| {
-                let Route::PullRequest(run_id) = ws.route() else {
-                    return None;
-                };
-                if run_id.0.as_ref() != run {
-                    return None;
-                }
+                let run_id = pr_route_run_matching(ws, &run)?;
                 let (_, host_allows_open, live_proposal_version) =
                     evaluate_review_open(ws, &state.ship_requests, run_id);
                 if !host_allows_open
@@ -225,10 +260,7 @@ pub(super) fn try_apply(
                 ))
             });
             if let Some((run_id, event)) = admitted {
-                let flow = state.ship_requests.entry(run_id).or_default();
-                flow.pending = Some(ShipPending::Opening);
-                flow.error = None;
-                state.pending_workspace_events.push(event);
+                begin_ship(state, run_id, ShipPending::Opening, false, event);
             }
         }
         ReviewDispatchEvent::ReviewMerge {
@@ -236,12 +268,7 @@ pub(super) fn try_apply(
             revisions_digest,
         } => {
             let admitted_run = state.with_workspace(|ws| {
-                let Route::PullRequest(run_id) = ws.route() else {
-                    return None;
-                };
-                if run_id.0.as_ref() != run {
-                    return None;
-                }
+                let run_id = pr_route_run_matching(ws, &run)?;
                 let (_, host_allows_merge, live_revisions_digest) =
                     evaluate_review_merge(
                         ws,
@@ -252,34 +279,20 @@ pub(super) fn try_apply(
                     .then(|| run_id.clone())
             });
             if let Some(run_id) = admitted_run {
-                let flow =
-                    state.ship_requests.entry(run_id.clone()).or_default();
-                flow.pending = Some(ShipPending::Merging);
-                flow.error = None;
-                state
-                    .pending_workspace_events
-                    .push(WorkspaceEvent::MergePullRequest { run: run_id });
+                begin_ship(
+                    state,
+                    run_id.clone(),
+                    ShipPending::Merging,
+                    false,
+                    WorkspaceEvent::MergePullRequest { run: run_id },
+                );
             }
         }
         ReviewDispatchEvent::CompareKeepMain { main_id, fork_id } => {
-            let main_id = RunId(main_id.into());
-            let fork_id = RunId(fork_id.into());
-            state.compare_drop_confirm = None;
-            if live_pair_valid(state, &main_id, &fork_id) {
-                state
-                    .pending_workspace_events
-                    .push(WorkspaceEvent::KeepBranch { run: main_id });
-            }
+            compare_keep(state, main_id, fork_id, true);
         }
         ReviewDispatchEvent::CompareKeepFork { main_id, fork_id } => {
-            let main_id = RunId(main_id.into());
-            let fork_id = RunId(fork_id.into());
-            state.compare_drop_confirm = None;
-            if live_pair_valid(state, &main_id, &fork_id) {
-                state
-                    .pending_workspace_events
-                    .push(WorkspaceEvent::KeepBranch { run: fork_id });
-            }
+            compare_keep(state, main_id, fork_id, false);
         }
         ReviewDispatchEvent::CompareRequestDropFork { main_id, fork_id } => {
             let main_id = RunId(main_id.into());
@@ -305,9 +318,7 @@ pub(super) fn try_apply(
         }
         ReviewDispatchEvent::CompareBack => {
             state.compare_drop_confirm = None;
-            if state.with_workspace(|ws| ws.can_go_back()) {
-                state.update_workspace(|ws| ((), ws.go_back()));
-            }
+            state.update_workspace(|ws| ((), ws.go_back()));
         }
     }
 
