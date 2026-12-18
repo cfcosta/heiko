@@ -28,6 +28,16 @@ pub(super) enum UiDispatchEvent {
     Back,
     /// Navigates to a top-level workspace screen by name.
     Navigate { route: String },
+    /// Patches or unsets keys in a unified settings namespace (`heiko.settings.set`/`reset`).
+    SettingsPatch {
+        namespace: String,
+        #[serde(default)]
+        project: Option<String>,
+        #[serde(default)]
+        patch: serde_json::Value,
+        #[serde(default)]
+        unset: Vec<String>,
+    },
 }
 
 /// Applies a direct Luau dispatch payload to native shell state.
@@ -85,6 +95,19 @@ pub(super) fn apply(
             if let Some(target) = target {
                 state.navigate_workspace(target);
             }
+        }
+        UiDispatchEvent::SettingsPatch {
+            namespace,
+            project,
+            patch,
+            unset,
+        } => {
+            state.request_patch_setting(
+                &namespace,
+                project.as_deref(),
+                patch,
+                unset,
+            );
         }
     }
 }

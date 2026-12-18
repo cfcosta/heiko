@@ -93,6 +93,10 @@ pub(super) fn capture(
             }
             map.insert("enabled_plugins".into(), json!(enabled_plugins));
         }
+        map.insert(
+            "settings_store".into(),
+            ws.synced.catalog.models.settings.settings_snapshot(),
+        );
     });
     workspace::insert(&mut map, state, compact);
     review::insert(&mut map, state);
@@ -182,5 +186,38 @@ mod tests {
             captured.get("enabled_plugins"),
             Some(&json!(["heiko-mcp", "heiko-agents", "heiko-luau-plugins"]))
         );
+    }
+
+    #[test]
+    fn settings_patch_updates_settings_store_and_emits_workspace_event() {
+        let mut state = RuneShellState::default();
+        super::super::ui_dispatch::apply(
+            &mut state,
+            None,
+            json!({
+                "kind": "settings_patch",
+                "namespace": "app",
+                "patch": {
+                    "density": "compact",
+                    "app_model": { "kind": "off" },
+                }
+            }),
+        );
+        let nav = empty_navigation();
+        let captured = capture(&state, &nav, (1280.0, 800.0));
+        let store = captured.get("settings_store").expect("settings_store");
+        assert_eq!(store["global"]["app"]["density"], json!("compact"));
+        assert_eq!(
+            store["global"]["app"]["app_model"],
+            json!({ "kind": "off" })
+        );
+        assert!(state.pending_workspace_events.iter().any(|ev| matches!(
+            ev,
+            heiko_ui_state::workspace::WorkspaceEvent::PatchSetting {
+                namespace,
+                project: None,
+                ..
+            } if namespace == "app"
+        )));
     }
 }

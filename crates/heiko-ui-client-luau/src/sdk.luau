@@ -1,4 +1,4 @@
-local heiko = { ui = {}, api = 1 }
+local heiko = { ui = {}, settings = {}, api = 1 }
 
 -- Machines copy the initial snapshot before invoking a transition.
 local function copy(value)
@@ -182,5 +182,105 @@ function heiko.ui.button(label, binding, key)
 	return { piece = "button", label = tostring(label), binding = binding, key = key }
 end
 
+-- Unified settings stdlib: reads live global + per-project values from
+-- `window.state.settings_store` and returns standard `settings_patch` actions.
+local function settings_store_of(window)
+	if type(window) ~= "table" then
+		return nil
+	end
+	local state = window.state
+	if type(state) == "table" and type(state.settings_store) == "table" then
+		return state.settings_store
+	end
+	if type(window.settings_store) == "table" then
+		return window.settings_store
+	end
+	return nil
+end
+
+function heiko.settings.namespace(window, namespace, project)
+	if type(namespace) ~= "string" or #namespace == 0 then
+		error("heiko.settings.namespace needs a non-empty namespace string", 2)
+	end
+	local merged = {}
+	local store = settings_store_of(window)
+	if store == nil then
+		return merged
+	end
+	if type(store.global) == "table" and type(store.global[namespace]) == "table" then
+		for k, v in pairs(store.global[namespace]) do
+			merged[k] = copy(v)
+		end
+	end
+	if type(project) == "string" and #project > 0 and type(store.projects) == "table" then
+		local scoped = store.projects[project]
+		if type(scoped) == "table" and type(scoped[namespace]) == "table" then
+			for k, v in pairs(scoped[namespace]) do
+				merged[k] = copy(v)
+			end
+		end
+	end
+	return merged
+end
+
+function heiko.settings.get(window, namespace, key, default_value, project)
+	local values = heiko.settings.namespace(window, namespace, project)
+	if key == nil then
+		return values
+	end
+	local value = values[key]
+	if value == nil then
+		return default_value
+	end
+	return value
+end
+
+function heiko.settings.set(namespace, patch, project)
+	if type(namespace) ~= "string" or #namespace == 0 then
+		error("heiko.settings.set needs a non-empty namespace string", 2)
+	end
+	if type(patch) ~= "table" then
+		error("heiko.settings.set needs a patch table", 2)
+	end
+	local action = {
+		kind = "settings_patch",
+		namespace = namespace,
+		patch = copy(patch),
+	}
+	if type(project) == "string" and #project > 0 then
+		action.project = project
+	end
+	return action
+end
+
+function heiko.settings.reset(namespace, keys, project)
+	if type(namespace) ~= "string" or #namespace == 0 then
+		error("heiko.settings.reset needs a non-empty namespace string", 2)
+	end
+	local unset = {}
+	if type(keys) == "string" then
+		unset = { keys }
+	elseif type(keys) == "table" then
+		for _, k in ipairs(keys) do
+			if type(k) == "string" and #k > 0 then
+				table.insert(unset, k)
+			end
+		end
+	else
+		error("heiko.settings.reset needs a key string or array of key strings", 2)
+	end
+	local action = {
+		kind = "settings_patch",
+		namespace = namespace,
+		patch = {},
+		unset = array(unset),
+	}
+	if type(project) == "string" and #project > 0 then
+		action.project = project
+	end
+	return action
+end
+
+table.freeze(heiko.settings)
 table.freeze(heiko.ui)
 return table.freeze(heiko)

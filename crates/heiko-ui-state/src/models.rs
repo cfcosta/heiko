@@ -357,6 +357,186 @@ impl ModelSettings {
         }
     }
 
+    /// Effective JSON object for settings `namespace` at optional `project`
+    /// scope (project overrides merged over global values).
+    ///
+    /// Namespace `"app"` automatically projects `app_model` and
+    /// `plugin_models` alongside any custom `"app"` keys so Luau screens can
+    /// read all app settings through one unified API.
+    pub fn namespace_value(
+        &self,
+        namespace: &str,
+        project: Option<&str>,
+    ) -> serde_json::Value {
+        let mut merged = serde_json::Map::new();
+        if let Some(serde_json::Value::Object(global)) =
+            self.plugins.get(namespace)
+        {
+            for (key, value) in global {
+                merged.insert(key.clone(), value.clone());
+            }
+        }
+        if namespace == "app" {
+            if let Ok(value) = serde_json::to_value(&self.app_model) {
+                merged.insert("app_model".into(), value);
+            }
+            if let Ok(value) = serde_json::to_value(&self.plugin_models) {
+                merged.insert("plugin_models".into(), value);
+            }
+        }
+        if let Some(project_id) = project.filter(|id| !id.trim().is_empty())
+            && let Some(serde_json::Value::Object(scoped)) = self
+                .project_plugins
+                .get(project_id)
+                .and_then(|map| map.get(namespace))
+        {
+            for (key, value) in scoped {
+                merged.insert(key.clone(), value.clone());
+            }
+        }
+        serde_json::Value::Object(merged)
+    }
+
+    /// Merges a JSON object `patch` and removes any keys in `unset` for
+    /// `namespace` at global (`project = None`) or project scope.
+    ///
+    /// Returns `true` when any valid change was applied.
+    pub fn patch_setting(
+        &mut self,
+        namespace: &str,
+        project: Option<&str>,
+        patch: &serde_json::Value,
+        unset: &[String],
+    ) -> bool {
+        let namespace = namespace.trim();
+        if namespace.is_empty() {
+            return false;
+        }
+        let project = project.map(str::trim).filter(|id| !id.is_empty());
+        let patch_map = match patch {
+            serde_json::Value::Object(map) => Some(map),
+            serde_json::Value::Null => None,
+            _ => return false,
+        };
+        if patch_map.is_none_or(serde_json::Map::is_empty) && unset.is_empty() {
+            return false;
+        }
+
+        // Keep typed `"app"` fields in sync when patched at global scope.
+        if namespace == "app" && project.is_none() {
+            if let Some(map) = patch_map {
+                if let Some(raw) = map.get("app_model") {
+                    if raw.is_null() {
+                        self.set_app_model(AppModel::Auto);
+                    } else if let Ok(choice) =
+                        serde_json::from_value::<AppModel>(raw.clone())
+                    {
+                        self.set_app_model(choice);
+                    }
+                }
+                if let Some(raw) = map.get("plugin_models") {
+                    if raw.is_null() {
+                        self.plugin_models.clear();
+                    } else if let Ok(entries) = serde_json::from_value::<
+                        std::collections::BTreeMap<String, PluginModelChoice>,
+                    >(
+                        raw.clone()
+                    ) {
+                        self.plugin_models.clear();
+                        for (plugin, choice) in entries {
+                            self.set_plugin_model(&plugin, choice);
+                        }
+                    }
+                }
+            }
+            for key in unset {
+                match key.as_str() {
+                    "app_model" => self.set_app_model(AppModel::Auto),
+                    "plugin_models" => self.plugin_models.clear(),
+                    _ => {}
+                }
+            }
+        }
+
+        let bucket = match project {
+            Some(project_id) => self
+                .project_plugins
+                .entry(project_id.to_owned())
+                .or_default(),
+            None => &mut self.plugins,
+        };
+        let entry = bucket.entry(namespace.to_owned()).or_insert_with(|| {
+            serde_json::Value::Object(serde_json::Map::new())
+        });
+        if !entry.is_object() {
+            *entry = serde_json::Value::Object(serde_json::Map::new());
+        }
+        let target = entry.as_object_mut().expect("object guaranteed");
+        if let Some(map) = patch_map {
+            for (key, value) in map {
+                if namespace == "app"
+                    && project.is_none()
+                    && matches!(key.as_str(), "app_model" | "plugin_models")
+                {
+                    continue;
+                }
+                if value.is_null() {
+                    target.remove(key);
+                } else {
+                    target.insert(key.clone(), value.clone());
+                }
+            }
+        }
+        for key in unset {
+            target.remove(key);
+        }
+        let empty = target.is_empty();
+        if empty {
+            bucket.remove(namespace);
+        }
+        if let Some(project_id) = project
+            && self
+                .project_plugins
+                .get(project_id)
+                .is_some_and(std::collections::BTreeMap::is_empty)
+        {
+            self.project_plugins.remove(project_id);
+        }
+        true
+    }
+
+    /// Snapshot exposed to client Luau as `window.state.settings_store` for
+    /// `heiko.settings.get(...)`.
+    pub fn settings_snapshot(&self) -> serde_json::Value {
+        let mut global = serde_json::Map::new();
+        for (namespace, value) in &self.plugins {
+            if value.is_object() {
+                global.insert(namespace.clone(), value.clone());
+            }
+        }
+        global.insert("app".into(), self.namespace_value("app", None));
+
+        let mut projects = serde_json::Map::new();
+        for (project_id, namespaces) in &self.project_plugins {
+            let mut project_map = serde_json::Map::new();
+            for (namespace, value) in namespaces {
+                if value.is_object() {
+                    project_map.insert(namespace.clone(), value.clone());
+                }
+            }
+            if !project_map.is_empty() {
+                projects.insert(
+                    project_id.clone(),
+                    serde_json::Value::Object(project_map),
+                );
+            }
+        }
+        serde_json::json!({
+            "global": global,
+            "projects": projects,
+        })
+    }
+
     /// Leaves `id` out of the picker, or shows it again.
     pub fn set_hidden(&mut self, id: &str, hidden: bool) {
         if hidden {
@@ -947,5 +1127,77 @@ mod tests {
         let infer = models.infer_options();
         assert_eq!(infer.len(), 1);
         assert_eq!(infer[0].id, "gpt-5.4-mini");
+    }
+
+    #[test]
+    fn unified_settings_patch_merge_unset_and_app_sync() {
+        let mut settings = ModelSettings::default();
+
+        // Patch a custom global setting and a per-project override.
+        assert!(settings.patch_setting(
+            "app",
+            None,
+            &serde_json::json!({
+                "compact_density": true,
+                "app_model": { "kind": "model", "model": "gpt-5.4-mini" },
+            }),
+            &[],
+        ));
+        assert_eq!(settings.app_model, AppModel::Model("gpt-5.4-mini".into()));
+        assert_eq!(
+            settings.resolve_plugin_model("heiko-titles"),
+            PluginModelPolicy::Model("gpt-5.4-mini".into())
+        );
+
+        assert!(settings.patch_setting(
+            "heiko-memory",
+            None,
+            &serde_json::json!({ "wake_lines": 96, "after_each_run": true }),
+            &[],
+        ));
+        assert!(settings.patch_setting(
+            "heiko-memory",
+            Some("proj-a"),
+            &serde_json::json!({ "wake_lines": 160 }),
+            &[],
+        ));
+        assert_eq!(
+            settings.namespace_value("heiko-memory", None),
+            serde_json::json!({ "wake_lines": 96, "after_each_run": true })
+        );
+        assert_eq!(
+            settings.namespace_value("heiko-memory", Some("proj-a")),
+            serde_json::json!({ "wake_lines": 160, "after_each_run": true })
+        );
+
+        // Unsetting the project override falls back to global and cleans up the empty bucket.
+        assert!(settings.patch_setting(
+            "heiko-memory",
+            Some("proj-a"),
+            &serde_json::json!({}),
+            &["wake_lines".into()],
+        ));
+        assert!(!settings.project_plugins.contains_key("proj-a"));
+        assert_eq!(
+            settings.namespace_value("heiko-memory", Some("proj-a")),
+            serde_json::json!({ "wake_lines": 96, "after_each_run": true })
+        );
+
+        // Snapshot exposes both global (including synced "app") and projects.
+        let snapshot = settings.settings_snapshot();
+        assert_eq!(snapshot["global"]["app"]["compact_density"], true);
+        assert_eq!(
+            snapshot["global"]["app"]["app_model"],
+            serde_json::json!({ "kind": "model", "model": "gpt-5.4-mini" })
+        );
+
+        // Unsetting app_model resets back to Auto.
+        assert!(settings.patch_setting(
+            "app",
+            None,
+            &serde_json::json!({}),
+            &["app_model".into()],
+        ));
+        assert_eq!(settings.app_model, AppModel::Auto);
     }
 }

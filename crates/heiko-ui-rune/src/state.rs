@@ -2277,6 +2277,43 @@ impl RuneShellState {
         });
     }
 
+    pub(crate) fn request_patch_setting(
+        &mut self,
+        namespace: &str,
+        project: Option<&str>,
+        patch: serde_json::Value,
+        unset: Vec<String>,
+    ) {
+        let namespace = namespace.trim().to_owned();
+        if namespace.is_empty() {
+            return;
+        }
+        let project = project
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned);
+        self.update_workspace(|ws| {
+            let changed = ws.synced.catalog.models.settings.patch_setting(
+                &namespace,
+                project.as_deref(),
+                &patch,
+                &unset,
+            );
+            if !changed {
+                return ((), Vec::new());
+            }
+            (
+                (),
+                vec![WorkspaceEvent::PatchSetting {
+                    namespace,
+                    project,
+                    patch: heiko_ui_plugin::PluginValue::from_json(patch),
+                    unset,
+                }],
+            )
+        });
+    }
+
     /// Active model, reasoning effort, and generation speed for a turn.
     pub fn active_model_choice(&self) -> ModelChoice {
         let mut choice = self.with_workspace(|ws| {

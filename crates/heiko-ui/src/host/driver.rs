@@ -2065,6 +2065,42 @@ fn handle_workspace_event(
                 alert_handler(heiko_ui_state::models::SAVE_FAILED),
             );
         }
+        WorkspaceEvent::PatchSetting {
+            namespace,
+            project,
+            patch,
+            unset,
+        } => {
+            let mut changed = false;
+            handler.change_settings_now(|settings| {
+                changed = settings.patch_setting(
+                    namespace,
+                    project.as_deref(),
+                    patch.json(),
+                    unset,
+                );
+            });
+            let commit = commit.take();
+            if changed {
+                spawn_host_job(
+                    handler,
+                    out,
+                    async move |host| {
+                        let saved = host.save_kept_settings().await;
+                        host.catalog_changed();
+                        saved
+                    },
+                    move |(), _| {
+                        if let Some(commit) = commit {
+                            commit.confirm();
+                        }
+                    },
+                    alert_handler(heiko_ui_state::models::SAVE_FAILED),
+                );
+            } else if let Some(commit) = commit {
+                commit.confirm();
+            }
+        }
         WorkspaceEvent::PreviewLanding { run } => {
             let (job_run, run, failed_run) =
                 (run.clone(), run.clone(), run.clone());
