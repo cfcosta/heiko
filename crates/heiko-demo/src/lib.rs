@@ -9,6 +9,7 @@ use heiko_agent::{
     tool::{RunId, ToolOutput},
 };
 use heiko_ai::message::{Usage, UsageCost};
+use heiko_ui_data::diff::ChangeKind;
 use heiko_ui_state::{
     catalog::{Catalog, Repo, StoreInfo},
     pairing::{Computer, PairStep, Pairing, PairingUpdate, Progress},
@@ -27,7 +28,6 @@ use heiko_ui_state::{
         BranchCode,
         ContextWindow,
         FileChange,
-        FileKind,
         FileStat,
         Limits,
         Origin,
@@ -1093,10 +1093,10 @@ pub fn branch_code() -> BranchCode {
     };
     BranchCode {
         main: vec![
-            stat("crates/heiko-ai/src/retry.rs", FileKind::Modified, 18, 3),
+            stat("crates/heiko-ai/src/retry.rs", ChangeKind::Modified, 18, 3),
             stat(
                 "crates/heiko-ai/tests/retry_after.rs",
-                FileKind::Added,
+                ChangeKind::Added,
                 42,
                 0,
             ),
@@ -1104,15 +1104,15 @@ pub fn branch_code() -> BranchCode {
         fork: vec![
             stat(
                 "crates/heiko-ai/src/ws/io/driver.rs",
-                FileKind::Modified,
+                ChangeKind::Modified,
                 9,
                 3,
             ),
-            stat("crates/heiko-ai/src/retry.rs", FileKind::Modified, 6, 1),
+            stat("crates/heiko-ai/src/retry.rs", ChangeKind::Modified, 6, 1),
         ],
         between: vec![
             change(
-                stat("crates/heiko-ai/src/retry.rs", FileKind::Modified, 6, 12),
+                stat("crates/heiko-ai/src/retry.rs", ChangeKind::Modified, 6, 12),
                 "@@ -27,4 +27,5 @@\n\
                  \x20pub fn delay(&self, attempt: u32, hint: Option<Duration>) -> Duration {\n\
                  -    hint.map(|wait| wait.min(self.max_delay))\n\
@@ -1125,7 +1125,7 @@ pub fn branch_code() -> BranchCode {
             change(
                 stat(
                     "crates/heiko-ai/src/ws/io/driver.rs",
-                    FileKind::Modified,
+                    ChangeKind::Modified,
                     9,
                     3,
                 ),
@@ -1141,7 +1141,7 @@ pub fn branch_code() -> BranchCode {
             change(
                 stat(
                     "crates/heiko-ai/tests/retry_after.rs",
-                    FileKind::Removed,
+                    ChangeKind::Removed,
                     0,
                     42,
                 ),

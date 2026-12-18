@@ -73,6 +73,15 @@ impl ChangeKind {
             Self::Removed => 'D',
         }
     }
+
+    /// Its name, as serde writes it: `added`, `modified`, `removed`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Added => "added",
+            Self::Modified => "modified",
+            Self::Removed => "removed",
+        }
+    }
 }
 
 #[derive(

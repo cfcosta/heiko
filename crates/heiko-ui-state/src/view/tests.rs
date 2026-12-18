@@ -1468,4 +1468,53 @@ mod cases {
         assert_eq!(snaps(&live), snaps(&rebuilt));
         assert_eq!(snaps(&live), snaps(&phone));
     }
+
+    /// A changed file's kind is stored as it was when the kind was a
+    /// type of the view's own: a variant with no fields in CBOR, its
+    /// capitalised name in serde. `ChangeKind` writes itself otherwise
+    /// (a bare index, `added`), so the field keeps the old form and
+    /// what was stored, or sent by a phone on an older build, reads.
+    #[test]
+    fn a_file_stat_is_stored_as_before_change_kind() {
+        use heiko_ui_data::diff::ChangeKind;
+        for (kind, index, name) in [
+            (ChangeKind::Added, 0u8, "Added"),
+            (ChangeKind::Modified, 1, "Modified"),
+            (ChangeKind::Removed, 2, "Removed"),
+        ] {
+            let stat = FileStat {
+                path: "a.rs".into(),
+                kind,
+                added: 3,
+                removed: 1,
+            };
+            let bytes = minicbor::to_vec(&stat).unwrap();
+            assert_eq!(
+                bytes,
+                [
+                    0x84, 0x64, b'a', b'.', b'r', b's', 0x82, index, 0x80,
+                    0x03, 0x01,
+                ]
+            );
+            assert_eq!(minicbor::decode::<FileStat>(&bytes).unwrap(), stat);
+            let value = serde_json::to_value(&stat).unwrap();
+            assert_eq!(
+                value,
+                json!({
+                    "path": "a.rs",
+                    "kind": name,
+                    "added": 3,
+                    "removed": 1,
+                })
+            );
+            assert_eq!(serde_json::from_value::<FileStat>(value).unwrap(), stat);
+        }
+        // The bare index `ChangeKind` writes on its own is not a stat's.
+        assert!(
+            minicbor::decode::<FileStat>(&[
+                0x84, 0x64, b'a', b'.', b'r', b's', 0x00, 0x03, 0x01,
+            ])
+            .is_err()
+        );
+    }
 }

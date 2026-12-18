@@ -44,7 +44,6 @@ pub use types::{
     DROPPED_RECORD,
     Ending,
     FileChange,
-    FileKind,
     FileStat,
     HEIKO_MESSAGE_RECORD,
     Item,

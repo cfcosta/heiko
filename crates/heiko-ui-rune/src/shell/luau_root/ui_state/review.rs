@@ -8,7 +8,7 @@ use heiko_ui_state::{
     pull_request::{Checks, PrCommit, PrState, PullRequest, Review, Revisions},
     route::Route,
     run_display::RunDisplay,
-    view::{CodeState, Ending, FileKind, FileStat, Origin, RunView},
+    view::{CodeState, Ending, FileStat, Origin, RunView},
     workspace::{headless::HeadlessWorkspace, replies},
 };
 use serde::Serialize;
@@ -1155,14 +1155,9 @@ fn capture_compare_forks(state: &RuneShellState) -> Option<Value> {
                 .iter()
                 .take(MAX_BETWEEN_FILES)
                 .map(|c| {
-                    let kind = match c.stat.kind {
-                        FileKind::Added => "added",
-                        FileKind::Modified => "modified",
-                        FileKind::Removed => "removed",
-                    };
                     json!({
                         "path": display(&c.stat.path, 240),
-                        "kind": kind,
+                        "kind": c.stat.kind.name(),
                         "added": c.stat.added,
                         "removed": c.stat.removed,
                     })

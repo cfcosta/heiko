@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use heiko_agent::tool::RunId;
-use heiko_ui_data::{diff::ChangeKind, format::counted};
+use heiko_ui_data::format::counted;
 use heiko_ui_state::{
     project_workspace::{
         ConflictResolutionState,
@@ -38,14 +38,6 @@ use crate::{
 
 const MAX_DIFF_PREVIEW_LINES: usize = 24;
 const MAX_DIFF_PREVIEW_CHARS: usize = 1200;
-
-fn change_kind_str(kind: ChangeKind) -> &'static str {
-    match kind {
-        ChangeKind::Added => "added",
-        ChangeKind::Modified => "modified",
-        ChangeKind::Removed => "removed",
-    }
-}
 
 fn surface_str(surface: ProjectWorkspaceSurface) -> &'static str {
     match surface {
@@ -384,7 +376,7 @@ fn build_diff(
             json!({
                 "repo": file.repo,
                 "path": file.path,
-                "kind": change_kind_str(file.kind),
+                "kind": file.kind.name(),
                 "added": file.added,
                 "removed": file.removed,
                 "touched_by": touched_by,
@@ -591,7 +583,7 @@ fn build_move(
             json!({
                 "repo": dirty.repo,
                 "path": dirty.path,
-                "kind": change_kind_str(dirty.kind),
+                "kind": dirty.kind.name(),
                 "added": dirty.added,
                 "removed": dirty.removed,
                 "selected": selected,
@@ -706,7 +698,7 @@ fn build_discard(
             json!({
                 "repo": repo,
                 "path": path,
-                "kind": change_kind_str(*kind),
+                "kind": kind.name(),
                 "added": added,
                 "removed": removed,
             })

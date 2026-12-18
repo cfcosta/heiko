@@ -8,6 +8,7 @@ use heiko_agent::{
     tool::RunId,
 };
 use heiko_ai::message::{InputBlock, Message, UserContent};
+use heiko_ui_data::diff::ChangeKind;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -824,35 +825,61 @@ pub enum ChildKind {
     Fork,
 }
 
-/// How a file changed.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub enum FileKind {
-    #[n(0)]
-    Added,
-    #[n(1)]
-    Modified,
-    #[n(2)]
-    Removed,
-}
+/// How [`FileStat`] writes its kind. It had a kind of its own once,
+/// written as a variant with no fields (`[index, []]` in CBOR, `Added`
+/// in serde) where [`ChangeKind`] writes a bare index and `added`.
+/// What is stored and what a paired phone sends still reads, so the
+/// field keeps that form.
+mod stat_kind {
+    use heiko_ui_data::diff::ChangeKind;
+    use minicbor::{Decoder, Encoder};
+    use serde::{Deserialize, Serialize};
 
-impl FileKind {
-    /// The letter `jj status` shows.
-    pub fn letter(self) -> char {
-        match self {
-            Self::Added => 'A',
-            Self::Modified => 'M',
-            Self::Removed => 'D',
+    /// The serde form, by serde's remote derive: `Serde::serialize`
+    /// and `Serde::deserialize` read and write a [`ChangeKind`].
+    #[derive(Serialize, Deserialize)]
+    #[serde(remote = "ChangeKind", rename = "FileKind")]
+    pub(super) enum Serde {
+        Added,
+        Modified,
+        Removed,
+    }
+
+    pub(super) fn encode<C, W: minicbor::encode::Write>(
+        kind: &ChangeKind,
+        e: &mut Encoder<W>,
+        _: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        let index: u32 = match kind {
+            ChangeKind::Added => 0,
+            ChangeKind::Modified => 1,
+            ChangeKind::Removed => 2,
+        };
+        e.array(2)?.u32(index)?.array(0)?;
+        Ok(())
+    }
+
+    pub(super) fn decode<C>(
+        d: &mut Decoder<'_>,
+        _: &mut C,
+    ) -> Result<ChangeKind, minicbor::decode::Error> {
+        if d.array()? != Some(2) {
+            return Err(minicbor::decode::Error::message(
+                "a file's kind is an index and its fields",
+            ));
         }
+        let kind = match d.u32()? {
+            0 => ChangeKind::Added,
+            1 => ChangeKind::Modified,
+            2 => ChangeKind::Removed,
+            other => {
+                return Err(minicbor::decode::Error::unknown_variant(
+                    other.into(),
+                ));
+            }
+        };
+        d.skip()?;
+        Ok(kind)
     }
 }
 
@@ -870,8 +897,9 @@ impl FileKind {
 pub struct FileStat {
     #[n(0)]
     pub path: String,
-    #[n(1)]
-    pub kind: FileKind,
+    #[cbor(n(1), with = "stat_kind")]
+    #[serde(with = "stat_kind::Serde")]
+    pub kind: ChangeKind,
     #[n(2)]
     pub added: usize,
     #[n(3)]

@@ -1,7 +1,7 @@
 //! The compare view's code: what a run and its fork each changed after
 //! the fork point, read from the repository.
 
-use heiko_ui_plugin::vcs::{ChangeKind, FileDiff};
+use heiko_ui_plugin::vcs::FileDiff;
 
 use super::{landing::last_link, *};
 
@@ -66,11 +66,7 @@ pub(super) async fn branch_code(
 pub(super) fn file_stat(file: &FileDiff) -> FileStat {
     FileStat {
         path: file.path.clone(),
-        kind: match file.kind {
-            ChangeKind::Added => FileKind::Added,
-            ChangeKind::Modified => FileKind::Modified,
-            ChangeKind::Removed => FileKind::Removed,
-        },
+        kind: file.kind,
         added: file.added,
         removed: file.removed,
     }

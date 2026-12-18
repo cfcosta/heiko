@@ -88,7 +88,6 @@ use crate::{
         DROPPED_RECORD,
         Ending,
         FileChange,
-        FileKind,
         FileStat,
         HEIKO_MESSAGE_RECORD,
         LANDING_RECORD,
