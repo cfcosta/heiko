@@ -51,6 +51,20 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
+/// `bytes` as jj writes a size: one decimal and a binary prefix, as in
+/// `1.0MiB` (jj-lib's `HumanByteSize`).
+pub fn byte_size(bytes: u64) -> String {
+    const PREFIXES: [&str; 9] =
+        ["", "Ki", "Mi", "Gi", "Ti", "Pi", "Ei", "Zi", "Yi"];
+    let mut at = 0;
+    let mut scaled = bytes as f32;
+    while scaled.abs() >= 1000.0 && at < PREFIXES.len() - 1 {
+        at += 1;
+        scaled /= 1024.0;
+    }
+    format!("{scaled:.1}{}B", PREFIXES[at])
+}
+
 /// `n noun`, the number grouped and the noun's last word in the plural
 /// unless `n` is one: `1 line`, `1,204 lines`, `3 new lines`, `2
 /// matches`, `4 entries`.

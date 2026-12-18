@@ -111,7 +111,9 @@ fn client_run_header(
     })
 }
 
-fn display_capped(text: &str, limit: usize) -> String {
+pub(crate) const MAX_LABEL_BYTES: usize = 256;
+
+pub(crate) fn display_capped(text: &str, limit: usize) -> String {
     let mut text: String = text
         .chars()
         .filter(|c| !c.is_control())
@@ -119,6 +121,41 @@ fn display_capped(text: &str, limit: usize) -> String {
         .collect();
     text.truncate(text.floor_char_boundary(limit));
     text
+}
+
+pub(crate) fn display_multiline_capped(text: &str, limit: usize) -> String {
+    let mut out = String::new();
+    for ch in text.chars() {
+        if ch.is_control() && ch != '\n' && ch != '\t' {
+            continue;
+        }
+        if out.len() + ch.len_utf8() > limit {
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+pub(crate) fn first_line(text: &str) -> &str {
+    text.lines().next().unwrap_or(text)
+}
+
+pub(crate) fn first_line_or(text: &str, cap: usize, fallback: &str) -> String {
+    match text.lines().next().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(line) => display_capped(line, cap),
+        None => fallback.to_owned(),
+    }
+}
+
+pub(crate) fn clipped(text: &str, room: usize) -> String {
+    let clean = display_capped(text, room.saturating_mul(4));
+    if clean.chars().count() <= room {
+        return clean;
+    }
+    let mut cut: String = clean.chars().take(room.saturating_sub(1)).collect();
+    cut.push('…');
+    cut
 }
 const PHONE_DRAWER: &str = "phone-drawer";
 

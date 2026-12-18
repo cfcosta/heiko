@@ -1,10 +1,7 @@
 //! Shared state, UI, input, catalog, scoped-plugin, and workspace helpers for
 //! `luau_root/*.rs` host adapters.
 
-use std::{
-    collections::BTreeMap,
-    panic::{AssertUnwindSafe, catch_unwind},
-};
+use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
 use heiko_ui_data::diff::ChangeKind as DataChangeKind;
@@ -18,11 +15,11 @@ use heiko_ui_state::{
     plugins::Origin,
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
-use rune::{El, TextEdit, edit_access, row, text, text_input};
+use rune::{El, TextEdit, edit_access, row, text_input};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use super::{ContentFrame, display_capped as display, scoped_plugin};
+use super::{display_capped as display, scoped_plugin};
 use crate::{RuneShellState, plugins::plugin_tree_scoped};
 
 // ---------------------------------------------------------------------------
@@ -365,27 +362,18 @@ pub(super) fn draw_scoped_plugin_node(
     id: &str,
     node: &Node,
     width: f32,
-    frame: &ContentFrame<'_>,
     mounted: &scoped_plugin::Mounted,
-    fallback_message: &'static str,
 ) -> El {
     let origin = Origin { run, params };
-    catch_unwind(AssertUnwindSafe(|| {
-        plugin_tree_scoped(
-            state,
-            owner,
-            id,
-            node,
-            origin,
-            width,
-            mounted.tree_scope(),
-        )
-    }))
-    .unwrap_or_else(|_| {
-        text(fallback_message)
-            .font(text_style(Type::CAPTION))
-            .color(frame.theme.muted)
-    })
+    plugin_tree_scoped(
+        state,
+        owner,
+        id,
+        node,
+        origin,
+        width,
+        mounted.tree_scope(),
+    )
 }
 
 // ---------------------------------------------------------------------------

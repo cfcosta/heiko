@@ -1,10 +1,7 @@
 //! Direct-bridge `window.state` projections for `transcript_page`,
 //! `transcript_text`, `transcript_tools`, and `inspector`.
 
-use std::{
-    collections::BTreeSet,
-    panic::{AssertUnwindSafe, catch_unwind},
-};
+use std::collections::BTreeSet;
 
 use heiko_ui_data::markdown::{self, Block, Span as MdSpan};
 use heiko_ui_kit_rune::assets::State;
@@ -37,12 +34,15 @@ use crate::{
         status_display_label,
     },
     plugins::contributions_by,
-    shell::luau_root::{canonical_digest as digest, display_capped as capped},
+    shell::luau_root::{
+        MAX_LABEL_BYTES,
+        canonical_digest as digest,
+        display_capped as capped,
+    },
 };
 
 const MAX_TEXT_BYTES: usize = 4096;
 const MAX_PREVIEW_BYTES: usize = 512;
-const MAX_LABEL_BYTES: usize = 256;
 const MAX_URL_BYTES: usize = 2048;
 const MAX_SUMMARY_BYTES: usize = 2048;
 const MAX_TEXT_ROWS: usize = 64;
@@ -565,21 +565,39 @@ fn capture_transcript_tools(
     project: Option<&str>,
     run: &RunView,
 ) -> Value {
-    let mut rows = Vec::new();
-    let mut seen_ids = BTreeSet::new();
+    let mut selected: Vec<(&Item, &ToolCard)> = Vec::new();
     let mut seen_calls = BTreeSet::new();
-    let mut row_digests = Vec::new();
 
-    for item in &run.items {
-        if rows.len() >= MAX_TOOL_ROWS {
-            break;
+    if state.transcript_follow_tail {
+        for item in run.items.iter().rev() {
+            if selected.len() >= MAX_TOOL_ROWS {
+                break;
+            }
+            if let Item::Tool(card) = item
+                && seen_calls.insert(card.call_id.as_str())
+            {
+                selected.push((item, card.as_ref()));
+            }
         }
-        let Item::Tool(card) = item else {
-            continue;
-        };
-        if !seen_calls.insert(card.call_id.clone()) {
-            continue;
+        selected.reverse();
+    } else {
+        for item in &run.items {
+            if selected.len() >= MAX_TOOL_ROWS {
+                break;
+            }
+            if let Item::Tool(card) = item
+                && seen_calls.insert(card.call_id.as_str())
+            {
+                selected.push((item, card.as_ref()));
+            }
         }
+    }
+
+    let mut rows = Vec::with_capacity(selected.len());
+    let mut seen_ids = BTreeSet::new();
+    let mut row_digests = Vec::with_capacity(selected.len());
+
+    for (item, card) in selected {
         let id = unique_item_id(logical_item_id(&run.id, item), &mut seen_ids);
         rows.push(project_tool_row(state, run, card, &id));
         row_digests.push((id, card.call_id.clone()));
@@ -593,19 +611,6 @@ fn capture_transcript_tools(
     })
 }
 
-fn safe_contributions_by<Cx, Out>(
-    state: &RuneShellState,
-    point: heiko_ui_plugin::Point<Cx, Out>,
-    at: &Cx,
-) -> Vec<(&'static str, Out)>
-where
-    Cx: heiko_ui_plugin::PointCx,
-    Out: 'static,
-{
-    catch_unwind(AssertUnwindSafe(|| contributions_by(state, point, at)))
-        .unwrap_or_default()
-}
-
 fn plugin_slots<Out: 'static>(
     state: &RuneShellState,
     point: heiko_ui_plugin::Point<AtCard, Out>,
@@ -613,7 +618,7 @@ fn plugin_slots<Out: 'static>(
     call_id: &str,
     prefix: &str,
 ) -> Vec<String> {
-    let count = safe_contributions_by(state, point, at)
+    let count = contributions_by(state, point, at)
         .len()
         .min(MAX_PLUGIN_SLOTS_PER_POINT);
     (0..count)
@@ -689,7 +694,7 @@ fn project_tool_row(
         cut: card.cut.as_deref().cloned(),
     };
     let (card_owner, step) = if card.dropped.is_none() {
-        safe_contributions_by(state, points::CARD, &at)
+        contributions_by(state, points::CARD, &at)
             .into_iter()
             .next()
             .map_or((None, Step::default()), |(owner, st)| (Some(owner), st))

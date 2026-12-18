@@ -208,13 +208,32 @@ pub fn contributions_by<Cx: PointCx, Out: 'static>(
     let mut entries: Vec<(i32, usize, &'static str, Out)> = Vec::new();
     for (reg_idx, plugin) in registry().plugins().enumerate() {
         let name = plugin.name();
-        let (raw, _reqs) = with_plugin(
-            state,
-            plugin.as_ref(),
-            run_view.as_ref(),
-            &empty_params,
-            |p, env| p.contribute(point.name, at, env),
-        );
+        let raw =
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                with_plugin(
+                    state,
+                    plugin.as_ref(),
+                    run_view.as_ref(),
+                    &empty_params,
+                    |p, env| p.contribute(point.name, at, env),
+                )
+            })) {
+                Ok((raw, _reqs)) => raw,
+                Err(payload) => {
+                    let msg = payload
+                        .downcast_ref::<&str>()
+                        .copied()
+                        .or_else(|| {
+                            payload.downcast_ref::<String>().map(String::as_str)
+                        })
+                        .unwrap_or("unknown panic");
+                    eprintln!(
+                        "plugin `{name}` panicked in contribute({}): {msg}",
+                        point.name
+                    );
+                    continue;
+                }
+            };
         for (order, boxed) in raw {
             if let Ok(typed) = boxed.downcast::<Out>() {
                 entries.push((order, reg_idx, name, *typed));

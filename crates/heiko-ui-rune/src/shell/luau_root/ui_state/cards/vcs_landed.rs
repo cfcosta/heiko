@@ -20,11 +20,12 @@ use heiko_ui_state::{
 use rune::{El, text};
 use serde::Serialize;
 
-use super::{diff_scroll_box, first_line_or};
+use super::diff_scroll_box;
 use crate::{
     shell::luau_root::{
         canonical_digest as digest,
         display_capped as display,
+        first_line_or,
         plugin_helpers::{local_ui_bool, local_ui_str, short_change_id},
     },
     state::RuneShellState,

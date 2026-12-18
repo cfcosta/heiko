@@ -3,20 +3,16 @@
 local heiko = require("heiko")
 local ui = heiko.ui
 
-local PAGE_SIZE = 64
-
-local SUPPORTED_TOOLS: { [string]: boolean } = {
-	exec_command = true,
-	write_stdin = true,
-	read = true,
-	ls = true,
-	find = true,
-	grep = true,
-	artifact_read = true,
-}
-
-local function supports_tool(tool: string): boolean
-	return SUPPORTED_TOOLS[tool] == true
+local function supports_tool(view: any?, tool: string): boolean
+	if view == nil or type(view.supported_tools) ~= "table" then
+		return false
+	end
+	for _, name in view.supported_tools do
+		if name == tool then
+			return true
+		end
+	end
+	return false
 end
 
 local function tone_for_mark(mark: string): "neutral" | "good" | "warn" | "bad" | "info"
@@ -40,11 +36,12 @@ local function has_body(card: heiko.ToolOutputCard): boolean
 		or card.unavailable_reason ~= nil
 end
 
-local function page_count(card: heiko.ToolOutputCard): number
+local function page_count(card: heiko.ToolOutputCard, page_size: number?): number
 	if card.total_lines <= 0 then
 		return 1
 	end
-	return math.ceil(card.total_lines / PAGE_SIZE)
+	local size = if type(page_size) == "number" and page_size > 0 then page_size else 64
+	return math.ceil(card.total_lines / size)
 end
 
 local function render_receipt_fallback(card: heiko.ToolOutputCard): heiko.Piece?
@@ -117,10 +114,10 @@ local function render_match_line(item: heiko.ToolOutputSearchMatch): heiko.Piece
 	return ui.style(ui.row(row_parts), { spacing = "none", align = "center" })
 end
 
-local function render_body(card: heiko.ToolOutputCard): heiko.Piece
+local function render_body(card: heiko.ToolOutputCard, page_size: number?): heiko.Piece
 	local sections: { heiko.Piece } = {}
 
-	local pages = page_count(card)
+	local pages = page_count(card, page_size)
 	if pages > 1 then
 		local pager_parts: { heiko.Piece } = {
 			ui.style(
@@ -211,7 +208,8 @@ end
 local function render_card(
 	card: heiko.ToolOutputCard,
 	nav: heiko.Navigation,
-	children: heiko.RootChildren?
+	children: heiko.RootChildren?,
+	page_size: number?
 ): heiko.Piece
 	local left_parts: { heiko.Piece } = {}
 
@@ -271,7 +269,7 @@ local function render_card(
 	local sections: { heiko.Piece } = { header_row }
 
 	if card.expanded and has_body(card) then
-		table.insert(sections, render_body(card))
+		table.insert(sections, render_body(card, page_size))
 	end
 
 	return ui.style(ui.stack(sections), { spacing = "none" })
@@ -290,13 +288,13 @@ local function find_card(view: heiko.ToolOutput?, call_id: string): heiko.ToolOu
 end
 
 local function render(
-	view: heiko.ToolOutput,
+	view: any,
 	nav: heiko.Navigation,
 	children: heiko.RootChildren?
 ): heiko.Piece
 	local items: { heiko.Piece } = {}
 	for _, card in view.cards do
-		table.insert(items, render_card(card, nav, children))
+		table.insert(items, render_card(card, nav, children, view.page_size))
 	end
 	return ui.style(ui.stack(items), { spacing = "small" })
 end

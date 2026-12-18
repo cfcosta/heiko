@@ -23,6 +23,7 @@ use super::{
 use crate::{
     shell::luau_root::{
         display_capped as display,
+        display_multiline_capped,
         plugin_helpers::local_ui_bool,
     },
     state::RuneShellState,
@@ -156,20 +157,6 @@ pub(crate) fn failure(text: &str, failed: bool) -> Option<String> {
     let (_, error) = rest.rsplit_once("Script error:\n")?;
     trim_non_empty(error.split("\n\n").next().unwrap_or(error))
         .map(str::to_owned)
-}
-
-fn display_multiline_capped(text: &str, limit: usize) -> String {
-    let mut out = String::new();
-    for ch in text.chars() {
-        if ch.is_control() && ch != '\n' && ch != '\t' {
-            continue;
-        }
-        if out.len() + ch.len_utf8() > limit {
-            break;
-        }
-        out.push(ch);
-    }
-    out
 }
 
 fn strip_inner_id<'a>(call_id: &str, raw_id: &'a str) -> Option<&'a str> {

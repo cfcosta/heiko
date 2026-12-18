@@ -13,7 +13,11 @@ use serde_json::{Map, Value, json};
 use super::{ended_bar_for, logical_item_id, unique_item_id};
 use crate::{
     RuneShellState,
-    shell::luau_root::{canonical_digest as digest, display_capped as capped},
+    shell::luau_root::{
+        MAX_LABEL_BYTES,
+        canonical_digest as digest,
+        display_capped as capped,
+    },
     state::SteeringDelivery,
 };
 
@@ -23,7 +27,6 @@ const MAX_RECENT_RUNS: usize = 6;
 const MAX_TITLE_BYTES: usize = 8192;
 const MAX_TEXT_BYTES: usize = 4096;
 const MAX_ERROR_BYTES: usize = 400;
-const MAX_LABEL_BYTES: usize = 240;
 
 pub(super) fn insert(map: &mut Map<String, Value>, state: &RuneShellState) {
     if let Some(val) = capture_new_run(state) {

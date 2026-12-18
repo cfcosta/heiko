@@ -68,10 +68,10 @@ local function render_row(
 			end
 		end
 		local output_view: any = (state and state.tool_output) or window.tool_output
-		if output_view ~= nil and tool_output.supports_tool(row.tool) then
+		if output_view ~= nil and tool_output.supports_tool(output_view, row.tool) then
 			local card = tool_output.find_card(output_view, row.call_id)
 			if card ~= nil then
-				return tool_output.render_card(card, nav, children)
+				return tool_output.render_card(card, nav, children, output_view.page_size)
 			end
 		end
 		local mcp_contrib_view: any = state and state.mcp_contributions

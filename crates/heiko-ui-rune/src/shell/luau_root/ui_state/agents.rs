@@ -44,6 +44,7 @@ use crate::{
     plugins::{self, plugin_input_key},
     shell::luau_root::{
         canonical_digest as digest,
+        clipped,
         display_capped as display,
         plugin_helpers as ph,
     },
@@ -870,16 +871,6 @@ pub(crate) fn scheduled_note(scheduled: &ScheduledData) -> Option<String> {
         (None, false) => scheduled.note.clone(),
     };
     (!text.is_empty()).then_some(text)
-}
-
-fn clipped(text: &str, room: usize) -> String {
-    let clean = display(text, room.saturating_mul(4));
-    if clean.chars().count() <= room {
-        return clean;
-    }
-    let mut cut: String = clean.chars().take(room.saturating_sub(1)).collect();
-    cut.push('…');
-    cut
 }
 
 pub(crate) fn scheduled_row_revision(

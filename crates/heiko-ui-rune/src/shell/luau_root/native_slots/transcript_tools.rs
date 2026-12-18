@@ -1,10 +1,7 @@
 // Native projection and scoped plugin mounts for transcript tool steps while
 // retaining plugin ownership of `points::CARD`, `points::CARD_BADGE`,
 // `points::CARD_BODY`, and `points::CARD_STAT`.
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    panic::{AssertUnwindSafe, catch_unwind},
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::binding::MountId;
@@ -41,6 +38,7 @@ use crate::{
     plugins::contributions_by,
     shell::luau_root::{
         ContentFrame,
+        MAX_LABEL_BYTES,
         display_capped as capped,
         plugin_helpers::draw_scoped_plugin_node,
         scoped_plugin,
@@ -49,7 +47,6 @@ use crate::{
 
 pub(crate) const FETCH_PREFIX: &str = "heiko-transcript-tools/";
 
-const MAX_LABEL_BYTES: usize = 256;
 const MAX_SUMMARY_BYTES: usize = 2048;
 const MAX_ROWS: usize = 128;
 const MAX_PLUGIN_SLOTS_PER_POINT: usize = 8;
@@ -219,17 +216,34 @@ impl TranscriptTools {
 
         let mut slots = BTreeMap::new();
         let mut seen_calls = BTreeSet::new();
+        let mut selected: Vec<&ToolCard> = Vec::new();
 
-        for item in &run.items {
-            if seen_calls.len() >= MAX_ROWS {
-                break;
+        if state.transcript_follow_tail {
+            for item in run.items.iter().rev() {
+                if selected.len() >= MAX_ROWS {
+                    break;
+                }
+                if let Item::Tool(card) = item
+                    && seen_calls.insert(card.call_id.as_str())
+                {
+                    selected.push(card.as_ref());
+                }
             }
-            let Item::Tool(card) = item else {
-                continue;
-            };
-            if !seen_calls.insert(card.call_id.clone()) {
-                continue;
+            selected.reverse();
+        } else {
+            for item in &run.items {
+                if selected.len() >= MAX_ROWS {
+                    break;
+                }
+                if let Item::Tool(card) = item
+                    && seen_calls.insert(card.call_id.as_str())
+                {
+                    selected.push(card.as_ref());
+                }
             }
+        }
+
+        for card in selected {
             populate_tool_slots(state, &run, card, &mut slots);
         }
 
@@ -451,7 +465,7 @@ fn populate_tool_slots(
     };
 
     let (card_owner, step) = if card.dropped.is_none() {
-        safe_contributions_by(state, points::CARD, &at)
+        contributions_by(state, points::CARD, &at)
             .into_iter()
             .next()
             .map_or((None, Step::default()), |(owner, st)| (Some(owner), st))
@@ -563,7 +577,7 @@ fn populate_tool_slots(
     }
 
     for (index, (owner, node)) in
-        safe_contributions_by(state, points::CARD_BADGE, &at)
+        contributions_by(state, points::CARD_BADGE, &at)
             .into_iter()
             .take(MAX_PLUGIN_SLOTS_PER_POINT)
             .enumerate()
@@ -580,7 +594,7 @@ fn populate_tool_slots(
     }
 
     for (index, (owner, node)) in
-        safe_contributions_by(state, points::CARD_BODY, &at)
+        contributions_by(state, points::CARD_BODY, &at)
             .into_iter()
             .take(MAX_PLUGIN_SLOTS_PER_POINT)
             .enumerate()
@@ -597,7 +611,7 @@ fn populate_tool_slots(
     }
 
     for (index, (owner, stat)) in
-        safe_contributions_by(state, points::CARD_STAT, &at)
+        contributions_by(state, points::CARD_STAT, &at)
             .into_iter()
             .take(MAX_PLUGIN_SLOTS_PER_POINT)
             .enumerate()
@@ -612,19 +626,6 @@ fn populate_tool_slots(
             },
         );
     }
-}
-
-fn safe_contributions_by<Cx, Out>(
-    state: &RuneShellState,
-    point: heiko_ui_plugin::Point<Cx, Out>,
-    at: &Cx,
-) -> Vec<(&'static str, Out)>
-where
-    Cx: heiko_ui_plugin::PointCx,
-    Out: 'static,
-{
-    catch_unwind(AssertUnwindSafe(|| contributions_by(state, point, at)))
-        .unwrap_or_default()
 }
 
 fn fallback_summary(card: &ToolCard) -> Option<FallbackSummary> {
@@ -775,7 +776,7 @@ fn draw_card_plugin_node(
     id: &str,
     node: &Node,
     width: f32,
-    frame: &ContentFrame<'_>,
+    _frame: &ContentFrame<'_>,
     mounted: &scoped_plugin::Mounted,
 ) -> El {
     draw_scoped_plugin_node(
@@ -786,9 +787,7 @@ fn draw_card_plugin_node(
         id,
         node,
         width,
-        frame,
         mounted,
-        "This card section could not be displayed.",
     )
 }
 

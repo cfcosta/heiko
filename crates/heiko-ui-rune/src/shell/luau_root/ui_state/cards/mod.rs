@@ -19,10 +19,7 @@ use serde_json::{Map, Value};
 
 use crate::{
     RuneShellState,
-    shell::luau_root::{
-        display_capped,
-        plugin_helpers::{local_ui_get_or_default, local_ui_set},
-    },
+    shell::luau_root::plugin_helpers::{local_ui_get_or_default, local_ui_set},
 };
 
 pub(crate) mod codemode_card;
@@ -94,13 +91,6 @@ pub(super) fn bool_field(value: &Value, key: &str) -> bool {
     value.get(key).and_then(Value::as_bool) == Some(true)
 }
 
-pub(super) fn first_line_or(text: &str, cap: usize, fallback: &str) -> String {
-    match text.lines().next().and_then(trim_non_empty) {
-        Some(line) => display_capped(line, cap),
-        None => fallback.to_owned(),
-    }
-}
-
 pub(super) fn paginate<T: Clone>(
     items: &[T],
     page_size: usize,
@@ -133,7 +123,7 @@ pub(super) fn unique_tool_cards(
 ) -> Vec<&ToolCard> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
-    for item in &run.items {
+    for item in run.items.iter().rev() {
         if out.len() >= limit {
             break;
         }
@@ -144,6 +134,7 @@ pub(super) fn unique_tool_cards(
             out.push(card.as_ref());
         }
     }
+    out.reverse();
     out
 }
 
@@ -268,4 +259,147 @@ pub(super) fn populate(state: &RuneShellState, map: &mut Map<String, Value>) {
     insert_if_some(map, "vcs_cards", vcs_cards);
     insert_if_some(map, "vcs_landed", vcs_landed);
     insert_if_some(map, "outputs_read", outputs_read);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use heiko_agent::tool::RunId;
+    use heiko_ui_plugin::{CallData, CallResult};
+    use heiko_ui_state::{
+        route::Route,
+        update::HostUpdate,
+        view::{Item, RunView, ToolCard, ToolState},
+    };
+
+    use super::*;
+
+    fn tool_item(call_id: impl Into<String>, tool: impl Into<String>) -> Item {
+        Item::Tool(Box::new(ToolCard {
+            call_id: call_id.into(),
+            tool: tool.into(),
+            summary: String::new(),
+            state: ToolState::Done { summary: None },
+            data: Arc::new(CallData {
+                result: Some(CallResult {
+                    text: String::new(),
+                    details: None,
+                    error: false,
+                }),
+                ..CallData::default()
+            }),
+            dropped: None,
+            cut: None,
+            size: 0,
+            anchors: Vec::new(),
+        }))
+    }
+
+    fn shell_with_run(run: RunView) -> RuneShellState {
+        let run_id = run.id.clone();
+        let mut state = RuneShellState::default();
+        state.apply_host_update(&HostUpdate::History(vec![run]), 0);
+        state.navigate_workspace(Route::Run(run_id));
+        state
+    }
+
+    #[test]
+    fn long_run_projects_tail_tool_output_vcs_and_codemode_cards() {
+        let mut run = RunView::new(
+            RunId("run-long".into()),
+            "Long run",
+            "coder",
+            "gpt-6-luna",
+        );
+        for i in 0..135 {
+            run.items
+                .push(tool_item(format!("cmd-{i}"), "exec_command"));
+        }
+        for i in 0..75 {
+            run.items.push(tool_item(format!("vcs-{i}"), "vcs_status"));
+        }
+        for i in 0..75 {
+            run.items.push(tool_item(format!("cm-{i}"), "codemode"));
+        }
+
+        let state = shell_with_run(run);
+
+        let tool_output = ToolOutput::capture(&state).expect("tool_output");
+        assert_eq!(tool_output.view.cards.len(), 128);
+        assert_eq!(tool_output.view.cards.first().unwrap().call_id, "cmd-7");
+        assert_eq!(tool_output.view.cards.last().unwrap().call_id, "cmd-134");
+        assert_eq!(tool_output.view.page_size, 64);
+        assert!(
+            tool_output
+                .view
+                .supported_tools
+                .iter()
+                .any(|t| t == "exec_command")
+        );
+
+        let vcs = VcsCards::capture(&state).expect("vcs_cards");
+        assert_eq!(vcs.view.cards.len(), 64);
+        assert_eq!(vcs.view.cards.first().unwrap().call_id, "vcs-11");
+        assert_eq!(vcs.view.cards.last().unwrap().call_id, "vcs-74");
+
+        let codemode = CodemodeCard::capture(&state).expect("codemode_card");
+        assert_eq!(codemode.view.cards.len(), 64);
+        assert_eq!(codemode.view.cards.first().unwrap().call_id, "cm-11");
+        assert_eq!(codemode.view.cards.last().unwrap().call_id, "cm-74");
+    }
+
+    #[hegel::test(test_cases = 64)]
+    fn unique_tool_cards_never_drops_newest_matching_calls(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+
+        let limit =
+            tc.draw(gs::integers::<usize>().min_value(1).max_value(128));
+        let entries = tc.draw(
+            gs::vecs(gs::tuples!(
+                gs::integers::<u16>().max_value(220),
+                gs::booleans()
+            ))
+            .max_size(200),
+        );
+
+        let mut run = RunView::new(
+            RunId("run-prop".into()),
+            "Prop run",
+            "coder",
+            "gpt-6-luna",
+        );
+        for (id_num, matches) in &entries {
+            let tool = if *matches { "exec_command" } else { "other" };
+            run.items.push(tool_item(format!("call-{id_num}"), tool));
+        }
+
+        let projected =
+            unique_tool_cards(&run, limit, |c| c.tool == "exec_command");
+
+        // Reference oracle: newest `limit` unique matching calls, in
+        // chronological order.
+        let mut expected_rev = Vec::new();
+        let mut seen = BTreeSet::new();
+        for (id_num, matches) in entries.iter().rev() {
+            if expected_rev.len() >= limit {
+                break;
+            }
+            if *matches {
+                let id = format!("call-{id_num}");
+                if seen.insert(id.clone()) {
+                    expected_rev.push(id);
+                }
+            }
+        }
+        expected_rev.reverse();
+
+        let actual: Vec<&str> =
+            projected.iter().map(|c| c.call_id.as_str()).collect();
+        let expected: Vec<&str> =
+            expected_rev.iter().map(String::as_str).collect();
+        assert_eq!(actual, expected);
+    }
 }

@@ -7,7 +7,7 @@ use heiko_agent::tool::RunId;
 use heiko_ui_client::{binding::MountId, common::ChangeKind};
 use heiko_ui_data::{
     diff::{FileDiff, parse_files},
-    format::counted,
+    format::{byte_size, counted},
 };
 use heiko_ui_kit_rune::theme::Theme;
 use heiko_ui_plugin::{
@@ -24,15 +24,16 @@ use super::{
     active_run,
     bool_field,
     diff_scroll_box,
-    first_line_or,
     str_field,
     trim_non_empty,
     unique_tool_cards,
 };
 use crate::{
     shell::luau_root::{
+        MAX_LABEL_BYTES,
         canonical_digest as digest,
         display_capped as display,
+        first_line_or,
         native_diff::file_diff_bounded,
         plugin_helpers::{map_change_kind, merged_plugin_ui, short_change_id},
     },
@@ -44,7 +45,6 @@ const MAX_CARDS: usize = 64;
 const FILES_PEEK: usize = 12;
 const MAX_FILES_PER_CARD: usize = 64;
 const MAX_CHANGES_PER_CARD: usize = 64;
-const MAX_LABEL_BYTES: usize = 240;
 const MAX_DESC_BYTES: usize = 4096;
 
 pub(crate) fn file_id(run: &str, call_id: &str, path: &str) -> String {
@@ -275,10 +275,6 @@ impl VcsCards {
     }
 }
 
-fn first_line_of(description: &str) -> String {
-    first_line_or(description, MAX_LABEL_BYTES, "(no description set)")
-}
-
 fn to_change_row(info: &ChangeInfo, selected: bool) -> VcsChangeRow {
     let description = display(info.description.trim(), MAX_DESC_BYTES);
     let mut state: Vec<String> = [
@@ -304,7 +300,11 @@ fn to_change_row(info: &ChangeInfo, selected: bool) -> VcsChangeRow {
         change_id: info.change_id.clone(),
         short_id: short_change_id(&info.change_id),
         commit_id: info.commit_id.clone(),
-        first_line: first_line_of(&info.description),
+        first_line: first_line_or(
+            &info.description,
+            MAX_LABEL_BYTES,
+            "(no description set)",
+        ),
         description: if description.is_empty() {
             "(no description set)".into()
         } else {
@@ -322,17 +322,6 @@ fn to_change_row(info: &ChangeInfo, selected: bool) -> VcsChangeRow {
         state,
         selected,
     }
-}
-
-fn byte_size(bytes: u64) -> String {
-    const PREFIXES: [&str; 9] =
-        ["", "Ki", "Mi", "Gi", "Ti", "Pi", "Ei", "Zi", "Yi"];
-    let (mut at, mut scaled) = (0, bytes as f32);
-    while scaled.abs() >= 1000.0 && at < PREFIXES.len() - 1 {
-        at += 1;
-        scaled /= 1024.0;
-    }
-    format!("{scaled:.1}{}B", PREFIXES[at])
 }
 
 fn files_of(
@@ -401,7 +390,11 @@ fn malformed(card: &ToolCard) -> VcsCard {
 fn parent_line(parent: &ChangeInfo) -> String {
     let mut parts = vec![short_change_id(&parent.change_id)];
     parts.extend(parent.bookmarks.iter().map(|b| display(b, MAX_LABEL_BYTES)));
-    parts.push(first_line_of(&parent.description));
+    parts.push(first_line_or(
+        &parent.description,
+        MAX_LABEL_BYTES,
+        "(no description set)",
+    ));
     parts.join(" · ")
 }
 
@@ -628,7 +621,11 @@ fn project_card(
                     format!(
                         "{} {}",
                         short_change_id(&parsed.change.change_id),
-                        first_line_of(&parsed.change.description)
+                        first_line_or(
+                            &parsed.change.description,
+                            MAX_LABEL_BYTES,
+                            "(no description set)",
+                        )
                     ),
                     parsed.author.map(|a| display(&a.name, MAX_LABEL_BYTES)),
                     parsed.parents.iter().map(parent_line).collect(),
@@ -731,7 +728,11 @@ fn project_card(
                 ..base_card(
                     card,
                     VcsCardKind::Commit,
-                    first_line_of(&parsed.committed.description),
+                    first_line_or(
+                        &parsed.committed.description,
+                        MAX_LABEL_BYTES,
+                        "(no description set)",
+                    ),
                 )
             })
         }

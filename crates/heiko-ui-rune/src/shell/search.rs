@@ -103,15 +103,24 @@ impl Snapshot {
                 targets.insert(id.clone(), entry.target);
                 Some(search::Row {
                     id,
-                    label: display(&entry.label),
-                    detail: display(&entry.meta),
+                    label: crate::shell::luau_root::display_capped(
+                        &entry.label,
+                        200,
+                    ),
+                    detail: crate::shell::luau_root::display_capped(
+                        &entry.meta,
+                        200,
+                    ),
                 })
             })
             .collect();
         Some(Self {
             view: View {
                 revision: state.search_revision.to_string(),
-                query: display(state.search_input.text.trim()),
+                query: crate::shell::luau_root::display_capped(
+                    state.search_input.text.trim(),
+                    200,
+                ),
                 selected: None,
                 rows,
             },
@@ -140,17 +149,6 @@ impl Snapshot {
             }
         }
     }
-}
-
-fn display(value: &str) -> String {
-    let mut text = String::new();
-    for ch in value.chars().filter(|ch| !ch.is_control()) {
-        if text.len() + ch.len_utf8() > 200 {
-            break;
-        }
-        text.push(ch);
-    }
-    text
 }
 
 pub(super) fn input(

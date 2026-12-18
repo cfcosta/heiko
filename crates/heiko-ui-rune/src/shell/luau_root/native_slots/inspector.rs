@@ -169,9 +169,7 @@ impl Inspector {
             &format!("{}{}", mounted.key(), panel.id),
             &panel.body,
             width,
-            frame,
             mounted,
-            "This panel could not be displayed.",
         );
         Some(
             col()

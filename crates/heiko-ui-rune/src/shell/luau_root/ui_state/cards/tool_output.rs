@@ -1,10 +1,7 @@
 //! Bounded host projection, pagination state, and native mark/receipt slots for
 //! `heiko-tools` output and search rows (#375).
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    panic::{AssertUnwindSafe, catch_unwind},
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::binding::MountId;
@@ -46,7 +43,9 @@ use crate::{
     plugins::contributions_by,
     shell::luau_root::{
         ContentFrame,
+        MAX_LABEL_BYTES,
         display_capped as capped,
+        first_line,
         native_slots::transcript_tools::{draw_mark_slot, draw_receipt_slot},
         plugin_helpers::local_ui_get_raw,
     },
@@ -62,7 +61,6 @@ const MAX_LINE_BYTES: usize = 512;
 const MAX_SPANS_PER_MATCH: usize = 32;
 const MAX_RECEIPT_PARTS: usize = 8;
 const MAX_FOOT_ITEMS: usize = 8;
-const MAX_LABEL_BYTES: usize = 256;
 
 const TOOL_NAMES: &[&str] = &[
     "exec_command",
@@ -203,6 +201,8 @@ impl ToolOutputCard {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct View {
     pub(crate) run: String,
+    pub(crate) page_size: usize,
+    pub(crate) supported_tools: Vec<String>,
     pub(crate) cards: Vec<ToolOutputCard>,
 }
 
@@ -246,6 +246,11 @@ impl ToolOutput {
             run_id: run.id.clone(),
             view: View {
                 run: run.id.0.to_string(),
+                page_size: PAGE_SIZE,
+                supported_tools: TOOL_NAMES
+                    .iter()
+                    .map(|&name| name.to_owned())
+                    .collect(),
                 cards,
             },
             slots,
@@ -291,13 +296,10 @@ fn family_for_tool(tool: &str) -> CardFamily {
     }
 }
 
-fn safe_tools_step(state: &RuneShellState, at: &AtCard) -> Option<Step> {
-    catch_unwind(AssertUnwindSafe(|| {
-        contributions_by(state, points::CARD, at)
-    }))
-    .unwrap_or_default()
-    .into_iter()
-    .find_map(|(owner, step)| (owner == OWNER).then_some(step))
+fn tools_step(state: &RuneShellState, at: &AtCard) -> Option<Step> {
+    contributions_by(state, points::CARD, at)
+        .into_iter()
+        .find_map(|(owner, step)| (owner == OWNER).then_some(step))
 }
 
 fn receipt_parts_from_step(receipt: &[Receipt]) -> Vec<ReceiptPart> {
@@ -452,10 +454,6 @@ fn sanitize_spans(
         .collect()
 }
 
-fn first_line(s: &str) -> &str {
-    s.lines().next().unwrap_or(s)
-}
-
 fn project_card(
     state: &RuneShellState,
     run: &RunView,
@@ -512,7 +510,7 @@ fn project_card(
         summary: card.summary.clone(),
         cut: card.cut.as_deref().cloned(),
     };
-    let (step, step_kind) = match safe_tools_step(state, &at) {
+    let (step, step_kind) = match tools_step(state, &at) {
         Some(step) => {
             let kind = step.kind;
             (step, kind)
