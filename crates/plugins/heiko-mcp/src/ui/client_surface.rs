@@ -25,12 +25,24 @@ use serde_json::{Value, json};
 use super::{Defined, Servers};
 use crate::{
     NAME as MCP_PLUGIN,
-    config::{Off, entry_hash as mcp_entry_hash},
+    config::{McpConfig, Off, entry_hash as mcp_entry_hash},
     info::Annotations,
 };
 
 const MCP_SERVERS_PAGE: &str = "servers";
 const NEEDS_AUTH: &str = "needs-auth";
+const SENSITIVE: &[&str] = &[
+    "secret",
+    "token",
+    "password",
+    "passwd",
+    "api_key",
+    "apikey",
+    "authorization",
+    "credential",
+    "private_key",
+    "cookie",
+];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -40,22 +52,46 @@ enum McpScope {
 }
 
 impl McpScope {
-    fn from_project(project: Option<String>) -> Self {
-        project.map_or(Self::Global, |project| Self::Project { project })
+    fn from_project(p: Option<String>) -> Self {
+        p.map_or(Self::Global, |project| Self::Project { project })
     }
 
-    fn key_suffix(&self) -> String {
-        match self {
-            Self::Global => "global".to_owned(),
-            Self::Project { project } => format!("project.{project}"),
+    fn from_editor_key(key: &str) -> Option<Self> {
+        let s = key.strip_prefix("client-mcp-editor.")?;
+        if s == "global" {
+            Some(Self::Global)
+        } else {
+            s.strip_prefix("project.").map(|p| Self::Project {
+                project: p.to_owned(),
+            })
         }
     }
 
     fn project(&self) -> Option<&str> {
         match self {
             Self::Global => None,
-            Self::Project { project } => Some(project.as_str()),
+            Self::Project { project } => Some(project),
         }
+    }
+
+    fn suffix(&self) -> String {
+        match self {
+            Self::Global => "global".to_owned(),
+            Self::Project { project } => format!("project.{project}"),
+        }
+    }
+
+    fn editor_key(&self) -> String {
+        format!("client-mcp-editor.{}", self.suffix())
+    }
+
+    fn input_key(&self, field: &str) -> String {
+        let key = format!("client-mcp-{field}.{}", self.suffix());
+        plugin_input_key(MCP_PLUGIN, &key, true)
+    }
+
+    fn removal_key(&self) -> String {
+        format!("client-mcp-actions-removing.{}", self.suffix())
     }
 }
 
@@ -83,35 +119,52 @@ enum McpSavePhase {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum McpValidationState {
-    #[default]
-    Unchecked,
-    Valid,
-    Invalid {
-        message: String,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct McpPendingSave {
-    window_id: String,
-    scope: McpScope,
-    request_id: String,
-    submitted_version: u64,
-    abandoned: bool,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct McpScopedEditorState {
     mode: Option<McpEditorMode>,
     draft_version: u64,
     initial_digest: String,
     phase: McpSavePhase,
     request_token: Option<String>,
-    validation: McpValidationState,
     validation_error: Option<String>,
-    pending_save: Option<McpPendingSave>,
+    saving_window: Option<String>,
+}
+
+impl McpScopedEditorState {
+    fn load(host: &dyn ClientSurfaceHost, scope: &McpScope) -> Self {
+        host.local_ui(MCP_PLUGIN, &scope.editor_key())
+    }
+
+    fn store(&self, host: &mut dyn ClientActionHost, scope: &McpScope) {
+        host.save_local_ui(MCP_PLUGIN, &scope.editor_key(), self);
+    }
+
+    fn clear_validation(&mut self) {
+        self.validation_error = None;
+        self.request_token = None;
+    }
+
+    fn reset(&mut self, mode: Option<McpEditorMode>, initial_digest: String) {
+        self.mode = mode;
+        self.draft_version = self.draft_version.saturating_add(1);
+        self.initial_digest = initial_digest;
+        self.clear_validation();
+        if !matches!(self.phase, McpSavePhase::Saving { .. }) {
+            self.phase = McpSavePhase::Idle;
+        }
+    }
+
+    fn validation_json(&self) -> Value {
+        if let Some(message) = &self.validation_error {
+            json!({ "kind": "invalid", "message": message })
+        } else if matches!(
+            self.phase,
+            McpSavePhase::Confirming | McpSavePhase::Saving { .. }
+        ) {
+            json!({ "kind": "valid" })
+        } else {
+            json!({ "kind": "unchecked" })
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,45 +190,12 @@ struct McpRowCaps {
     can_authorize: bool,
 }
 
-fn is_valid_entry_hash(hash: &str) -> bool {
+fn is_valid_hash(hash: &str) -> bool {
     hash.len() == 64
         && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn parse_mcp_tool_name(tool: &str) -> Option<(&str, &str)> {
-    let rest = tool.strip_prefix("mcp__")?;
-    let (server, tool_name) = rest.split_once("__")?;
-    if !valid_server_name(server) || tool_name.is_empty() {
-        return None;
-    }
-    Some((server, tool_name))
-}
-
-fn mcp_editor_state_key(scope: &McpScope) -> String {
-    format!("client-mcp-editor.{}", scope.key_suffix())
-}
-
-fn mcp_name_input_key(scope: &McpScope) -> String {
-    plugin_input_key(
-        MCP_PLUGIN,
-        &format!("client-mcp-name.{}", scope.key_suffix()),
-        true,
-    )
-}
-
-fn mcp_entry_input_key(scope: &McpScope) -> String {
-    plugin_input_key(
-        MCP_PLUGIN,
-        &format!("client-mcp-entry.{}", scope.key_suffix()),
-        true,
-    )
-}
-
-fn mcp_removal_transient_key(scope: &McpScope) -> String {
-    format!("client-mcp-actions-removing.{}", scope.key_suffix())
-}
-
-fn mcp_route_project(host: &dyn ClientSurfaceHost) -> Option<Option<String>> {
+fn route_project(host: &dyn ClientSurfaceHost) -> Option<Option<String>> {
     let SurfaceRoute::Plugin {
         plugin,
         page,
@@ -184,18 +204,15 @@ fn mcp_route_project(host: &dyn ClientSurfaceHost) -> Option<Option<String>> {
     else {
         return None;
     };
-    if plugin != MCP_PLUGIN || page != MCP_SERVERS_PAGE {
-        return None;
-    }
-    if host.manage_available()
-        && params.get("manage").is_some_and(|v| v == "true")
-    {
+    let managing = host.manage_available()
+        && params.get("manage").is_some_and(|v| v == "true");
+    if plugin != MCP_PLUGIN || page != MCP_SERVERS_PAGE || managing {
         return None;
     }
     Some(params.get("project").filter(|v| !v.is_empty()).cloned())
 }
 
-fn mcp_scoped_plugin_data(
+fn scoped_data(
     host: &dyn ClientSurfaceHost,
     project: Option<&str>,
 ) -> Option<Servers> {
@@ -203,75 +220,29 @@ fn mcp_scoped_plugin_data(
         return None;
     }
     match project {
-        None => host.plugin_data::<Servers>(MCP_PLUGIN),
-        Some(project) => {
-            if host.active_project_id().as_deref() != Some(project) {
-                return None;
-            }
-            host.project_plugin_data::<Servers>(project, MCP_PLUGIN)
+        None => host.plugin_data(MCP_PLUGIN),
+        Some(p) if host.active_project_id().as_deref() == Some(p) => {
+            host.project_plugin_data(p, MCP_PLUGIN)
         }
+        Some(_) => None,
     }
 }
 
-fn load_mcp_scoped(
+fn clear_inputs(host: &mut dyn ClientActionHost, scope: &McpScope) {
+    host.remove_plugin_input(&scope.input_key("name"));
+    host.remove_plugin_input(&scope.input_key("entry"));
+}
+
+fn require_scope(
     host: &dyn ClientSurfaceHost,
     scope: &McpScope,
-) -> McpScopedEditorState {
-    host.local_ui(MCP_PLUGIN, &mcp_editor_state_key(scope))
-}
-
-fn store_mcp_scoped(
-    host: &mut dyn ClientActionHost,
-    scope: &McpScope,
-    scoped: &McpScopedEditorState,
-) {
-    host.save_local_ui(MCP_PLUGIN, &mcp_editor_state_key(scope), scoped);
-}
-
-fn clear_mcp_inputs(host: &mut dyn ClientActionHost, scope: &McpScope) {
-    host.remove_plugin_input(&mcp_name_input_key(scope));
-    host.remove_plugin_input(&mcp_entry_input_key(scope));
-}
-
-fn clear_mcp_validation(scoped: &mut McpScopedEditorState) {
-    scoped.validation = McpValidationState::Unchecked;
-    scoped.validation_error = None;
-    scoped.request_token = None;
-}
-
-fn reset_mcp_draft(
-    scoped: &mut McpScopedEditorState,
-    mode: Option<McpEditorMode>,
-    initial_digest: String,
-) {
-    scoped.mode = mode;
-    scoped.draft_version = scoped.draft_version.saturating_add(1);
-    scoped.initial_digest = initial_digest;
-    clear_mcp_validation(scoped);
-    if !matches!(scoped.phase, McpSavePhase::Saving { .. }) {
-        scoped.phase = McpSavePhase::Idle;
-    }
-}
-
-fn set_mcp_invalid(scoped: &mut McpScopedEditorState, message: String) {
-    scoped.validation = McpValidationState::Invalid {
-        message: message.clone(),
-    };
-    scoped.validation_error = Some(message);
-    scoped.phase = McpSavePhase::Idle;
-    scoped.request_token = None;
-}
-
-fn require_mcp_scope(
-    host: &dyn ClientSurfaceHost,
-    scope: &McpScope,
-    require_online: bool,
+    online: bool,
 ) -> Option<String> {
     let conn = host.connection();
-    if require_online && conn.offline {
+    if online && conn.offline {
         return None;
     }
-    let live = McpScope::from_project(mcp_route_project(host)?);
+    let live = McpScope::from_project(route_project(host)?);
     (&live == scope).then_some(conn.replica_id)
 }
 
@@ -279,15 +250,7 @@ fn parse_scope(payload: &Value) -> Option<McpScope> {
     serde_json::from_value(payload.get("scope")?.clone()).ok()
 }
 
-fn opt_str<'a>(value: &'a Value, key: &str) -> Option<Option<&'a str>> {
-    match value.get(key) {
-        None | Some(Value::Null) => Some(None),
-        Some(Value::String(s)) => Some(Some(s.as_str())),
-        _ => None,
-    }
-}
-
-fn redact_validation_error(raw: &str) -> String {
+fn redact_error(raw: &str) -> String {
     let cleaned: String = raw
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -297,21 +260,8 @@ fn redact_validation_error(raw: &str) -> String {
         return "Invalid server configuration.".to_owned();
     }
     let lower = trimmed.to_ascii_lowercase();
-    const MARKERS: [&str; 12] = [
-        "authorization",
-        "bearer ",
-        "x-api-key",
-        "api_key",
-        "apikey",
-        "secret",
-        "password",
-        "token",
-        "sk-",
-        "ghp_",
-        "xoxb-",
-        "private_key",
-    ];
-    if MARKERS.iter().any(|m| lower.contains(m)) {
+    let extra = ["bearer ", "x-api-key", "sk-", "ghp_", "xoxb-"];
+    if SENSITIVE.iter().chain(&extra).any(|m| lower.contains(m)) {
         return "Server configuration error (credential details redacted)."
             .to_owned();
     }
@@ -322,172 +272,135 @@ fn redact_validation_error(raw: &str) -> String {
     out
 }
 
-fn validate_live_mcp_draft(
+fn validate_draft(
     host: &dyn ClientSurfaceHost,
     scope: &McpScope,
     mode: &McpEditorMode,
 ) -> Result<(String, Value), String> {
-    let raw_name = host.plugin_input_text(&mcp_name_input_key(scope));
-    let raw_entry = host.plugin_input_text(&mcp_entry_input_key(scope));
-    let mut user_names = BTreeSet::new();
-    if let Some(data) = mcp_scoped_plugin_data(host, scope.project()) {
-        user_names.extend(data.user_names);
-        for row in data.servers {
-            if row.defined == Defined::User {
-                user_names.insert(row.name);
-            }
-        }
-    }
-
-    let name = match mode {
-        McpEditorMode::Add => raw_name.trim().to_owned(),
-        McpEditorMode::Edit { name } => name.trim().to_owned(),
+    let raw_name = match mode {
+        McpEditorMode::Add => host.plugin_input_text(&scope.input_key("name")),
+        McpEditorMode::Edit { name } => name.clone(),
     };
+    let name = raw_name.trim().to_owned();
     if !valid_server_name(&name) {
-        return Err(redact_validation_error(
-            "Server name must use letters, digits, '-' or '_'.",
-        ));
+        return Err(
+            "Server name must use letters, digits, '-' or '_'.".to_owned()
+        );
     }
-    if matches!(mode, McpEditorMode::Add) && user_names.contains(&name) {
-        return Err(redact_validation_error(&format!(
-            "Your file mcp.json already has a server named `{name}`: edit it there, or pick another name."
+    if matches!(mode, McpEditorMode::Add)
+        && let Some(data) = scoped_data(host, scope.project())
+        && (data.user_names.contains(&name)
+            || data
+                .servers
+                .iter()
+                .any(|r| r.defined == Defined::User && r.name == name))
+    {
+        return Err(redact_error(&format!(
+            "Your file mcp.json already has a server named `{name}`: \
+             edit it there, or pick another name."
         )));
     }
-    let parsed: Value = serde_json::from_str(&raw_entry).map_err(|err| {
-        redact_validation_error(&format!(
+    let raw_entry = host.plugin_input_text(&scope.input_key("entry"));
+    let parsed: Value = serde_json::from_str(&raw_entry).map_err(|e| {
+        redact_error(&format!(
             "The entry is not valid JSON (line {}, column {}).",
-            err.line(),
-            err.column()
+            e.line(),
+            e.column()
         ))
     })?;
-    let Some(obj) = parsed.as_object() else {
-        return Err(redact_validation_error(
-            "The server entry must be a JSON object.",
-        ));
-    };
-    let has_command = obj
-        .get("command")
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.trim().is_empty());
-    let has_url = obj
-        .get("url")
-        .and_then(Value::as_str)
-        .is_some_and(|s| s.starts_with("http://") || s.starts_with("https://"));
-    if !has_command && !has_url {
-        return Err(redact_validation_error(
-            "The server entry must include a non-empty \"command\" or an http(s) \"url\".",
-        ));
-    }
-    for key in ["headers", "env"] {
-        if let Some(section) = obj.get(key)
-            && !section
-                .as_object()
-                .is_some_and(|m| m.values().all(Value::is_string))
-        {
-            return Err(redact_validation_error(
-                "Headers and environment entries must be JSON objects of strings.",
-            ));
-        }
+    let (_, errs) =
+        McpConfig::from_value(&json!({ "mcpServers": { &name: &parsed } }));
+    if let Some(err) = errs.first() {
+        return Err(redact_error(&err.message));
     }
     Ok((name, parsed))
 }
 
-fn open_mcp_editor(
+fn open_editor(
     host: &mut dyn ClientActionHost,
     scope: &McpScope,
     mode: McpEditorMode,
     name: String,
     entry: String,
 ) {
-    if require_mcp_scope(host, scope, false).is_none() {
+    if require_scope(host, scope, false).is_none() {
         return;
     }
-    let mut scoped = load_mcp_scoped(host, scope);
+    let mut scoped = McpScopedEditorState::load(host, scope);
     if scoped.mode.is_some() {
         return;
     }
     let initial = digest((name.as_str(), entry.as_str()));
-    reset_mcp_draft(&mut scoped, Some(mode), initial);
-    host.set_plugin_input(mcp_name_input_key(scope), name, false);
-    host.set_plugin_input(mcp_entry_input_key(scope), entry, true);
-    store_mcp_scoped(host, scope, &scoped);
+    scoped.reset(Some(mode), initial);
+    host.set_plugin_input(scope.input_key("name"), name, false);
+    host.set_plugin_input(scope.input_key("entry"), entry, true);
+    scoped.store(host, scope);
 }
 
-enum McpSaveIntent<'a> {
-    Request,
-    Confirm(&'a str),
-    Retry,
-}
-
-fn apply_mcp_editor_save(
+fn save_editor(
     host: &mut dyn ClientActionHost,
     scope: &McpScope,
-    draft_version: u64,
-    intent: McpSaveIntent<'_>,
+    ver: u64,
+    kind: &str,
+    token: Option<&str>,
 ) {
-    let Some(window_id) = require_mcp_scope(host, scope, true) else {
+    let Some(win) = require_scope(host, scope, true) else {
         return;
     };
-    let mut scoped = load_mcp_scoped(host, scope);
+    let mut scoped = McpScopedEditorState::load(host, scope);
     let Some(mode) = scoped.mode.clone() else {
         return;
     };
-    if scoped.draft_version != draft_version {
+    let ok = scoped.draft_version == ver
+        && match kind {
+            "mcp_editor_request_save" => {
+                !matches!(scoped.phase, McpSavePhase::Saving { .. })
+            }
+            "mcp_editor_confirm_save" => {
+                scoped.saving_window.is_none()
+                    && matches!(scoped.phase, McpSavePhase::Confirming)
+                    && scoped.request_token.as_deref() == token
+            }
+            _ => {
+                scoped.saving_window.is_none()
+                    && matches!(scoped.phase, McpSavePhase::Rejected { .. })
+            }
+        };
+    if !ok {
         return;
     }
-    let phase_ok = match intent {
-        McpSaveIntent::Request => {
-            !matches!(scoped.phase, McpSavePhase::Saving { .. })
-        }
-        McpSaveIntent::Confirm(token) => {
-            scoped.pending_save.is_none()
-                && matches!(scoped.phase, McpSavePhase::Confirming)
-                && scoped.request_token.as_deref() == Some(token)
-        }
-        McpSaveIntent::Retry => {
-            scoped.pending_save.is_none()
-                && matches!(scoped.phase, McpSavePhase::Rejected { .. })
-        }
-    };
-    if !phase_ok {
-        return;
-    }
-    match validate_live_mcp_draft(host, scope, &mode) {
+    match validate_draft(host, scope, &mode) {
         Ok((name, entry)) => {
-            scoped.validation = McpValidationState::Valid;
             scoped.validation_error = None;
-            if matches!(intent, McpSaveIntent::Request) {
+            if kind == "mcp_editor_request_save" {
                 scoped.phase = McpSavePhase::Confirming;
                 scoped.request_token = Some(host.next_request_id());
             } else {
-                let request_id = host.next_request_id();
-                let submitted_version = scoped.draft_version;
+                let req = host.next_request_id();
                 let act = match mode {
                     McpEditorMode::Add => "add",
                     McpEditorMode::Edit { .. } => "edit",
                 };
                 scoped.request_token = None;
+                scoped.saving_window = Some(win);
                 scoped.phase = McpSavePhase::Saving {
-                    request_id: request_id.clone(),
-                    submitted_version,
+                    request_id: req.clone(),
+                    submitted_version: scoped.draft_version,
                 };
-                scoped.pending_save = Some(McpPendingSave {
-                    window_id,
-                    scope: scope.clone(),
-                    request_id: request_id.clone(),
-                    submitted_version,
-                    abandoned: false,
-                });
                 host.emit_plugin_act_with_request(
                     MCP_PLUGIN,
                     json!({ "act": act, "name": name, "entry": entry }),
-                    Some(request_id),
+                    Some(req),
                 );
             }
         }
-        Err(message) => set_mcp_invalid(&mut scoped, message),
+        Err(msg) => {
+            scoped.validation_error = Some(msg);
+            scoped.phase = McpSavePhase::Idle;
+            scoped.request_token = None;
+        }
     }
-    store_mcp_scoped(host, scope, &scoped);
+    scoped.store(host, scope);
 }
 
 /// Plugin-owned `mcp_editor` surface.
@@ -502,76 +415,60 @@ impl ClientSurface for McpEditorSurface {
         &self,
         host: &dyn ClientSurfaceHost,
     ) -> Option<ClientSurfaceOutput> {
-        let scope = McpScope::from_project(mcp_route_project(host)?);
-        let data = mcp_scoped_plugin_data(host, scope.project());
-        if let Some(project) = scope.project()
+        let scope = McpScope::from_project(route_project(host)?);
+        let data = scoped_data(host, scope.project());
+        if let Some(p) = scope.project()
             && data.is_none()
-            && (host.project_row(project).is_none()
-                || host.active_project_id().as_deref() != Some(project))
+            && (host.project_row(p).is_none()
+                || host.active_project_id().as_deref() != Some(p))
         {
             return None;
         }
-
         let conn = host.connection();
-        let window_id = conn.replica_id;
-        let offline = conn.offline;
-        let mut editable_servers: Vec<String> = data
+        let mut editable: Vec<String> = data
             .as_ref()
-            .map(|d| d.servers.as_slice())
-            .unwrap_or(&[])
+            .map_or(&[][..], |d| &d.servers)
             .iter()
             .filter(|r| {
                 r.defined == Defined::Settings && valid_server_name(&r.name)
             })
             .map(|r| r.name.clone())
             .collect();
-        editable_servers.sort_unstable();
-        editable_servers.dedup();
-        editable_servers.truncate(64);
+        editable.sort_unstable();
+        editable.dedup();
+        editable.truncate(64);
 
-        let scoped = load_mcp_scoped(host, &scope);
-        let dirty = scoped.mode.is_some() && {
-            let name = host.plugin_input_text(&mcp_name_input_key(&scope));
-            let entry = host.plugin_input_text(&mcp_entry_input_key(&scope));
-            digest((name.as_str(), entry.as_str())) != scoped.initial_digest
-        };
-        let native_editor_slot = scoped
+        let scoped = McpScopedEditorState::load(host, &scope);
+        let name_key = scope.input_key("name");
+        let entry_key = scope.input_key("entry");
+        let dirty = scoped.mode.is_some()
+            && digest((
+                host.plugin_input_text(&name_key).as_str(),
+                host.plugin_input_text(&entry_key).as_str(),
+            )) != scoped.initial_digest;
+        let slot = scoped
             .mode
             .is_some()
             .then(|| "native/mcp-editor-entry".to_owned());
-
-        let revision = digest((
-            &window_id,
-            &scope,
-            &scoped.mode,
-            scoped.draft_version,
-            dirty,
-            offline,
-            &scoped.validation,
-            &scoped.validation_error,
-            &scoped.phase,
-            &scoped.request_token,
-            &native_editor_slot,
-            &editable_servers,
-        ));
-
-        Some(ClientSurfaceOutput::view_only(strip_null_fields(json!({
-            "window_id": window_id,
+        let mut view = strip_null_fields(json!({
+            "window_id": conn.replica_id,
             "scope": scope,
-            "revision": revision,
             "mode": scoped.mode,
             "draft_version": scoped.draft_version,
             "dirty": dirty,
-            "offline": offline,
-            "validation": scoped.validation,
+            "offline": conn.offline,
+            "validation": scoped.validation_json(),
             "validation_error": scoped.validation_error,
             "phase": scoped.phase,
             "request_token": scoped.request_token,
-            "native_editor_slot": native_editor_slot,
-            "editable_servers": editable_servers,
-            "name_input_key": mcp_name_input_key(&scope),
-            "entry_input_key": mcp_entry_input_key(&scope),
-        }))))
+            "native_editor_slot": slot,
+            "editable_servers": editable,
+            "name_input_key": name_key,
+            "entry_input_key": entry_key,
+        }));
+        let rev = digest(&view);
+        view["revision"] = Value::String(rev);
+        Some(ClientSurfaceOutput::view_only(view))
     }
 
     fn dispatch(
@@ -580,114 +477,74 @@ impl ClientSurface for McpEditorSurface {
         payload: &Value,
         host: &mut dyn ClientActionHost,
     ) -> bool {
+        let Some(sc) = parse_scope(payload) else {
+            return kind.starts_with("mcp_editor_");
+        };
         match kind {
-            "mcp_editor_open_add" => {
-                if let Some(sc) = parse_scope(payload) {
-                    open_mcp_editor(
-                        host,
-                        &sc,
-                        McpEditorMode::Add,
-                        String::new(),
-                        String::new(),
-                    );
-                }
-                true
-            }
+            "mcp_editor_open_add" => open_editor(
+                host,
+                &sc,
+                McpEditorMode::Add,
+                String::new(),
+                String::new(),
+            ),
             "mcp_editor_open_edit" => {
-                if let (Some(sc), Some(name)) =
-                    (parse_scope(payload), str_field(payload, "name"))
-                    && valid_server_name(name)
-                    && let Some(data) =
-                        mcp_scoped_plugin_data(host, sc.project())
-                    && let Some(row) = data.servers.iter().find(|r| {
-                        r.defined == Defined::Settings && r.name == name
-                    })
-                    && let Some(entry_val) =
-                        row.entry.as_ref().filter(|v| !v.is_null())
-                    && let Ok(entry) = serde_json::to_string_pretty(entry_val)
+                if let Some(name) =
+                    str_field(payload, "name").filter(|n| valid_server_name(n))
+                    && let Some(data) = scoped_data(host, sc.project())
+                    && let Some(val) = data
+                        .servers
+                        .iter()
+                        .find(|r| {
+                            r.defined == Defined::Settings && r.name == name
+                        })
+                        .and_then(|r| r.entry.as_ref())
+                        .filter(|v| !v.is_null())
+                    && let Ok(entry) = serde_json::to_string_pretty(val)
                 {
-                    open_mcp_editor(
-                        host,
-                        &sc,
-                        McpEditorMode::Edit {
-                            name: name.to_owned(),
-                        },
-                        name.to_owned(),
-                        entry,
-                    );
+                    let mode = McpEditorMode::Edit {
+                        name: name.to_owned(),
+                    };
+                    open_editor(host, &sc, mode, name.to_owned(), entry);
                 }
-                true
             }
-            "mcp_editor_request_save" => {
-                if let (Some(sc), Some(ver)) =
-                    (parse_scope(payload), u64_field(payload, "draft_version"))
+            "mcp_editor_request_save"
+            | "mcp_editor_confirm_save"
+            | "mcp_editor_retry_save" => {
+                let tok = str_field(payload, "request_token");
+                if let Some(ver) = u64_field(payload, "draft_version")
+                    && (kind != "mcp_editor_confirm_save" || tok.is_some())
                 {
-                    apply_mcp_editor_save(
-                        host,
-                        &sc,
-                        ver,
-                        McpSaveIntent::Request,
-                    );
+                    save_editor(host, &sc, ver, kind, tok);
                 }
-                true
-            }
-            "mcp_editor_confirm_save" => {
-                if let (Some(sc), Some(ver), Some(tok)) = (
-                    parse_scope(payload),
-                    u64_field(payload, "draft_version"),
-                    str_field(payload, "request_token"),
-                ) {
-                    apply_mcp_editor_save(
-                        host,
-                        &sc,
-                        ver,
-                        McpSaveIntent::Confirm(tok),
-                    );
-                }
-                true
-            }
-            "mcp_editor_retry_save" => {
-                if let (Some(sc), Some(ver)) =
-                    (parse_scope(payload), u64_field(payload, "draft_version"))
-                {
-                    apply_mcp_editor_save(host, &sc, ver, McpSaveIntent::Retry);
-                }
-                true
             }
             "mcp_editor_cancel" => {
-                if let Some(sc) = parse_scope(payload)
-                    && require_mcp_scope(host, &sc, false).is_some()
-                {
-                    let mut scoped = load_mcp_scoped(host, &sc);
-                    if let Some(pending) = scoped.pending_save.as_mut() {
-                        pending.abandoned = true;
-                    }
-                    clear_mcp_inputs(host, &sc);
-                    reset_mcp_draft(&mut scoped, None, String::new());
-                    store_mcp_scoped(host, &sc, &scoped);
+                if require_scope(host, &sc, false).is_some() {
+                    let mut scoped = McpScopedEditorState::load(host, &sc);
+                    scoped.saving_window = None;
+                    clear_inputs(host, &sc);
+                    scoped.reset(None, String::new());
+                    scoped.store(host, &sc);
                 }
-                true
             }
             "mcp_editor_bump_draft" => {
-                if let Some(sc) = parse_scope(payload) {
-                    let mut scoped = load_mcp_scoped(host, &sc);
-                    if scoped.mode.is_some() {
-                        scoped.draft_version =
-                            scoped.draft_version.saturating_add(1);
-                        clear_mcp_validation(&mut scoped);
-                        if matches!(
-                            scoped.phase,
-                            McpSavePhase::Rejected { .. } | McpSavePhase::Saved
-                        ) {
-                            scoped.phase = McpSavePhase::Idle;
-                        }
-                        store_mcp_scoped(host, &sc, &scoped);
+                let mut scoped = McpScopedEditorState::load(host, &sc);
+                if scoped.mode.is_some() {
+                    scoped.draft_version =
+                        scoped.draft_version.saturating_add(1);
+                    scoped.clear_validation();
+                    if matches!(
+                        scoped.phase,
+                        McpSavePhase::Rejected { .. } | McpSavePhase::Saved
+                    ) {
+                        scoped.phase = McpSavePhase::Idle;
                     }
+                    scoped.store(host, &sc);
                 }
-                true
             }
-            _ => false,
+            _ => return false,
         }
+        true
     }
 
     fn on_plugin_action_finished(
@@ -698,54 +555,52 @@ impl ClientSurface for McpEditorSurface {
         if event.plugin != MCP_PLUGIN || event.request.is_empty() {
             return;
         }
-        let window_id = host.connection().replica_id;
+        let win = host.connection().replica_id;
         let found = host.local_ui_namespace(MCP_PLUGIN).into_iter().find_map(
-            |(key, value)| {
-                if !key.starts_with("client-mcp-editor.") {
-                    return None;
+            |(key, val)| {
+                let scope = McpScope::from_editor_key(&key)?;
+                let st: McpScopedEditorState =
+                    serde_json::from_value(val).ok()?;
+                match &st.phase {
+                    McpSavePhase::Saving { request_id, .. }
+                        if request_id == &event.request =>
+                    {
+                        Some((key, scope, st))
+                    }
+                    _ => None,
                 }
-                let scoped =
-                    serde_json::from_value::<McpScopedEditorState>(value)
-                        .ok()?;
-                (scoped.pending_save.as_ref()?.request_id == event.request)
-                    .then_some((key, scoped))
             },
         );
-        let Some((key, mut scoped)) = found else {
+        let Some((key, scope, mut scoped)) = found else {
             return;
         };
-        let Some(pending) = scoped.pending_save.take() else {
-            return;
+        let submitted = match scoped.phase {
+            McpSavePhase::Saving {
+                submitted_version, ..
+            } => submitted_version,
+            _ => return,
         };
-        let scope = pending.scope.clone();
-        let exact_match = !pending.abandoned
-            && pending.window_id == window_id
-            && pending.request_id == event.request
-            && pending.submitted_version == scoped.draft_version;
-
-        if exact_match {
+        let exact = scoped.saving_window.take().as_deref()
+            == Some(win.as_str())
+            && submitted == scoped.draft_version;
+        if exact {
             match event.error.as_deref() {
                 Some(err) => {
                     scoped.phase = McpSavePhase::Rejected {
-                        message: redact_validation_error(err),
+                        message: redact_error(err),
                     };
                 }
                 None => {
-                    clear_mcp_inputs(host, &scope);
+                    clear_inputs(host, &scope);
                     scoped.mode = None;
                     scoped.phase = McpSavePhase::Saved;
-                    clear_mcp_validation(&mut scoped);
+                    scoped.clear_validation();
                     scoped.initial_digest.clear();
                 }
             }
-        } else if matches!(
-            &scoped.phase,
-            McpSavePhase::Saving { request_id, .. }
-                if request_id == &event.request
-        ) {
+        } else {
             scoped.phase = McpSavePhase::Idle;
         }
-
         if let Ok(val) = serde_json::to_value(&scoped) {
             host.local_ui_set_raw(MCP_PLUGIN, &key, val);
         }
@@ -756,81 +611,55 @@ impl ClientSurface for McpEditorSurface {
 // mcp_actions
 // ---------------------------------------------------------------------------
 
-fn mcp_action_rows(
+fn action_rows(
     host: &dyn ClientSurfaceHost,
     scope: &McpScope,
     offline: bool,
 ) -> Vec<McpRowCaps> {
-    let Some(data) = mcp_scoped_plugin_data(host, scope.project()) else {
+    let Some(data) = scoped_data(host, scope.project()) else {
         return Vec::new();
     };
     if data.servers.len().saturating_add(data.pending.len()) > 128 {
         return Vec::new();
     }
-    let in_project = matches!(scope, McpScope::Project { .. });
+    let in_proj = matches!(scope, McpScope::Project { .. });
     let mut rows: Vec<McpRowCaps> = data
         .servers
         .into_iter()
-        .filter_map(|row| {
-            if !valid_server_name(&row.name) {
-                return None;
-            }
-            let inherited = in_project && row.defined != Defined::Repo;
-            let hash = (row.defined == Defined::Settings && !inherited)
+        .filter(|r| valid_server_name(&r.name))
+        .map(|r| {
+            let inherited = in_proj && r.defined != Defined::Repo;
+            let hash = (r.defined == Defined::Settings && !inherited)
                 .then(|| {
-                    row.entry
+                    r.entry
                         .as_ref()
                         .filter(|v| !v.is_null())
                         .map(mcp_entry_hash)
                 })
                 .flatten()
                 .unwrap_or_default();
-            let toggle_locked = row.off == Some(Off::Entry)
-                || (in_project && row.off == Some(Off::Everywhere));
-            Some(McpRowCaps {
-                server_id: format!("configured/{}", row.name),
-                name: row.name,
+            let locked = r.off == Some(Off::Entry)
+                || (in_proj && r.off == Some(Off::Everywhere));
+            McpRowCaps {
+                server_id: format!("configured/{}", r.name),
+                name: r.name,
                 scope: scope.clone(),
-                can_remove: !offline
-                    && row.defined == Defined::Settings
-                    && !inherited
-                    && is_valid_entry_hash(&hash),
+                can_remove: !offline && !hash.is_empty(),
                 entry_hash: hash,
-                enabled: row.enabled,
-                signed_in: row.auth.as_ref().is_some_and(|a| a.signed_in),
-                can_toggle: !offline && !toggle_locked,
-                can_connect: !offline && row.enabled,
+                enabled: r.enabled,
+                signed_in: r.auth.as_ref().is_some_and(|a| a.signed_in),
+                can_toggle: !offline && !locked,
+                can_connect: !offline && r.enabled,
                 can_authorize: !offline
-                    && row.enabled
-                    && row.state.as_deref() == Some(NEEDS_AUTH)
-                    && row.auth.is_some(),
-            })
+                    && r.enabled
+                    && r.state.as_deref() == Some(NEEDS_AUTH)
+                    && r.auth.is_some(),
+            }
         })
         .collect();
-    rows.sort_unstable_by(|a, b| {
-        a.name.cmp(&b.name).then(a.server_id.cmp(&b.server_id))
-    });
+    rows.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     rows.dedup_by(|a, b| a.server_id == b.server_id);
     rows
-}
-
-fn dispatch_mcp_row_action(
-    host: &mut dyn ClientActionHost,
-    scope: &McpScope,
-    server_id: &str,
-    predicate: impl Fn(&McpRowCaps) -> bool,
-    build_action: impl FnOnce(String) -> Value,
-) {
-    if require_mcp_scope(host, scope, true).is_none() {
-        return;
-    }
-    let name = mcp_action_rows(host, scope, false)
-        .into_iter()
-        .find(|r| r.server_id == server_id && r.scope == *scope && predicate(r))
-        .map(|r| r.name);
-    if let Some(name) = name {
-        host.emit_plugin_act(MCP_PLUGIN, build_action(name));
-    }
 }
 
 /// Plugin-owned `mcp_actions` surface.
@@ -845,29 +674,28 @@ impl ClientSurface for McpActionsSurface {
         &self,
         host: &dyn ClientSurfaceHost,
     ) -> Option<ClientSurfaceOutput> {
-        let scope = McpScope::from_project(mcp_route_project(host)?);
+        let scope = McpScope::from_project(route_project(host)?);
         let offline = host.connection().offline;
-        let rows = mcp_action_rows(host, &scope, offline);
-        let rows_revision = digest((&scope, offline, &rows));
-        let pending_removal = host
-            .local_ui_raw(MCP_PLUGIN, &mcp_removal_transient_key(&scope))
+        let rows = action_rows(host, &scope, offline);
+        let rows_rev = digest((&scope, offline, &rows));
+        let pending = host
+            .local_ui_raw(MCP_PLUGIN, &scope.removal_key())
             .and_then(|v| serde_json::from_value::<McpPendingRemoval>(v).ok())
             .filter(|p| {
                 p.scope == scope
-                    && is_valid_entry_hash(&p.entry_hash)
+                    && is_valid_hash(&p.entry_hash)
                     && rows.iter().any(|r| {
                         r.server_id == p.server_id
                             && r.name == p.name
-                            && r.scope == scope
                             && r.entry_hash == p.entry_hash
                     })
             });
         Some(ClientSurfaceOutput::view_only(strip_null_fields(json!({
             "scope": scope,
-            "revision": digest((&rows_revision, &pending_removal)),
+            "revision": digest((&rows_rev, &pending)),
             "offline": offline,
             "rows": rows,
-            "pending_removal": pending_removal,
+            "pending_removal": pending,
         }))))
     }
 
@@ -877,146 +705,102 @@ impl ClientSurface for McpActionsSurface {
         payload: &Value,
         host: &mut dyn ClientActionHost,
     ) -> bool {
+        let Some(sc) = parse_scope(payload) else {
+            return kind.starts_with("mcp_actions_");
+        };
+        let sid = str_field(payload, "server_id");
+        let name_from_sid = sid
+            .and_then(|s| s.strip_prefix("configured/"))
+            .filter(|n| valid_server_name(n));
         match kind {
             "mcp_actions_arm_remove" => {
-                if let (Some(server_id), Some(sc)) =
-                    (str_field(payload, "server_id"), parse_scope(payload))
-                    && require_mcp_scope(host, &sc, true).is_some()
+                if let Some(sid) = sid
+                    && require_scope(host, &sc, true).is_some()
                 {
-                    let rows = mcp_action_rows(host, &sc, false);
-                    if let Some(row) = rows.iter().find(|r| {
-                        r.server_id == server_id
-                            && r.scope == sc
-                            && r.can_remove
-                            && is_valid_entry_hash(&r.entry_hash)
-                    }) && let Ok(val) =
-                        serde_json::to_value(McpPendingRemoval {
-                            server_id: row.server_id.clone(),
-                            name: row.name.clone(),
-                            scope: sc.clone(),
-                            entry_hash: row.entry_hash.clone(),
-                            revision: digest((&sc, false, &rows)),
-                        })
+                    let rows = action_rows(host, &sc, false);
+                    if let Some(r) =
+                        rows.iter().find(|r| r.server_id == sid && r.can_remove)
+                        && let Ok(val) =
+                            serde_json::to_value(McpPendingRemoval {
+                                server_id: r.server_id.clone(),
+                                name: r.name.clone(),
+                                scope: sc.clone(),
+                                entry_hash: r.entry_hash.clone(),
+                                revision: digest((&sc, false, &rows)),
+                            })
                     {
                         host.local_ui_set_raw(
                             MCP_PLUGIN,
-                            &mcp_removal_transient_key(&sc),
+                            &sc.removal_key(),
                             val,
                         );
                     }
                 }
-                true
             }
             "mcp_actions_cancel_remove" => {
-                if let Some(sc) = parse_scope(payload)
-                    && require_mcp_scope(host, &sc, false).is_some()
-                {
-                    host.local_ui_remove(
-                        MCP_PLUGIN,
-                        &mcp_removal_transient_key(&sc),
-                    );
+                if require_scope(host, &sc, false).is_some() {
+                    host.local_ui_remove(MCP_PLUGIN, &sc.removal_key());
                 }
-                true
             }
             "mcp_actions_confirm_remove" => {
-                if let (Some(server_id), Some(name), Some(sc), Some(entry_hash)) = (
-                    str_field(payload, "server_id"),
-                    str_field(payload, "name"),
-                    parse_scope(payload),
-                    str_field(payload, "entry_hash"),
-                ) && require_mcp_scope(host, &sc, false).is_some()
+                if let (Some(name), Some(hash)) = (
+                    str_field(payload, "name").filter(|n| valid_server_name(n)),
+                    str_field(payload, "entry_hash")
+                        .filter(|h| is_valid_hash(h)),
+                ) && require_scope(host, &sc, false).is_some()
                 {
-                    host.local_ui_remove(
-                        MCP_PLUGIN,
-                        &mcp_removal_transient_key(&sc),
-                    );
-                    if !host.connection().offline
-                        && is_valid_entry_hash(entry_hash)
-                        && mcp_action_rows(host, &sc, false).iter().any(|r| {
-                            r.server_id == server_id
-                                && r.name == name
-                                && r.scope == sc
-                                && r.can_remove
-                                && r.entry_hash == entry_hash
-                        })
-                    {
+                    host.local_ui_remove(MCP_PLUGIN, &sc.removal_key());
+                    if !host.connection().offline {
                         host.emit_plugin_act(
                             MCP_PLUGIN,
                             json!({
                                 "act": "remove",
                                 "name": name,
-                                "expected": entry_hash,
+                                "expected": hash,
                             }),
                         );
                     }
                 }
-                true
             }
-            "mcp_actions_connect" => {
-                if let (Some(sc), Some(server_id)) =
-                    (parse_scope(payload), str_field(payload, "server_id"))
+            "mcp_actions_connect" | "mcp_actions_authorize" => {
+                if let Some(name) = name_from_sid
+                    && require_scope(host, &sc, true).is_some()
                 {
-                    dispatch_mcp_row_action(
-                        host,
-                        &sc,
-                        server_id,
-                        |r| r.can_connect,
-                        |n| {
-                            json!({
-                                "act": "reconnect",
-                                "project": sc.project(),
-                                "server": n,
-                            })
-                        },
+                    let act = if kind.ends_with("authorize") {
+                        "sign_in"
+                    } else {
+                        "reconnect"
+                    };
+                    host.emit_plugin_act(
+                        MCP_PLUGIN,
+                        json!({
+                            "act": act,
+                            "project": sc.project(),
+                            "server": name,
+                        }),
                     );
                 }
-                true
-            }
-            "mcp_actions_authorize" => {
-                if let (Some(sc), Some(server_id)) =
-                    (parse_scope(payload), str_field(payload, "server_id"))
-                {
-                    dispatch_mcp_row_action(
-                        host,
-                        &sc,
-                        server_id,
-                        |r| r.can_authorize,
-                        |n| {
-                            json!({
-                                "act": "sign_in",
-                                "project": sc.project(),
-                                "server": n,
-                            })
-                        },
-                    );
-                }
-                true
             }
             "mcp_actions_toggle_enable" => {
-                if let (Some(sc), Some(enabled), Some(server_id)) = (
-                    parse_scope(payload),
+                if let (Some(name), Some(enabled)) = (
+                    name_from_sid,
                     payload.get("enabled").and_then(Value::as_bool),
-                    str_field(payload, "server_id"),
-                ) {
-                    dispatch_mcp_row_action(
-                        host,
-                        &sc,
-                        server_id,
-                        |r| r.can_toggle && r.enabled != enabled,
-                        |n| {
-                            json!({
-                                "act": "enable",
-                                "project": sc.project(),
-                                "name": n,
-                                "enabled": enabled,
-                            })
-                        },
+                ) && require_scope(host, &sc, true).is_some()
+                {
+                    host.emit_plugin_act(
+                        MCP_PLUGIN,
+                        json!({
+                            "act": "enable",
+                            "project": sc.project(),
+                            "name": name,
+                            "enabled": enabled,
+                        }),
                     );
                 }
-                true
             }
-            _ => false,
+            _ => return false,
         }
+        true
     }
 }
 
@@ -1029,123 +813,97 @@ fn is_sensitive_key(key: &str) -> bool {
     matches!(
         lower.as_str(),
         "env" | "headers" | "auth" | "bearer" | "x-api-key"
-    ) || [
-        "secret",
-        "token",
-        "password",
-        "passwd",
-        "api_key",
-        "apikey",
-        "authorization",
-        "credential",
-        "private_key",
-        "cookie",
-    ]
-    .iter()
-    .any(|n| lower.contains(n))
+    ) || SENSITIVE.iter().any(|n| lower.contains(n))
         || lower.ends_with("_key")
         || lower.ends_with("-key")
 }
 
-fn sanitize_mcp_transport(transport: &str) -> String {
-    let trimmed = transport.trim();
-    if let Some((scheme, rest)) = trimmed
+fn sanitize_transport(transport: &str) -> String {
+    let s = transport.trim();
+    let http = s
         .strip_prefix("https://")
         .map(|r| ("https://", r))
-        .or_else(|| trimmed.strip_prefix("http://").map(|r| ("http://", r)))
-    {
-        let without_query = rest.split(['?', '#']).next().unwrap_or_default();
-        let (authority, path) = match without_query.find('/') {
-            Some(idx) => (&without_query[..idx], &without_query[idx..]),
-            None => (without_query, ""),
-        };
-        let host = authority
-            .rsplit_once('@')
-            .map_or(authority, |(_, host)| host);
+        .or_else(|| s.strip_prefix("http://").map(|r| ("http://", r)));
+    if let Some((scheme, rest)) = http {
+        let base = rest.split(['?', '#']).next().unwrap_or_default();
+        let (auth, path) =
+            base.find('/').map_or((base, ""), |i| base.split_at(i));
+        let host = auth.rsplit_once('@').map_or(auth, |(_, h)| h);
         return format!("{scheme}{host}{path}");
     }
-    redact_inline_secrets(trimmed)
+    redact_secrets(s)
 }
 
-fn redact_inline_secrets(input: &str) -> String {
-    let mut out_lines = Vec::new();
-    for line in input.lines() {
-        let mut tokens = Vec::new();
-        let mut skip_next = false;
-        for raw_token in line.split_whitespace() {
-            if skip_next {
-                let lower = raw_token.to_ascii_lowercase();
-                tokens.push("[redacted]".to_owned());
-                skip_next =
-                    matches!(lower.as_str(), "bearer" | "basic" | "token");
-                continue;
-            }
-            let lower = raw_token.to_ascii_lowercase();
-            if matches!(
-                lower.as_str(),
-                "bearer" | "basic" | "authorization:" | "x-api-key:"
-            ) {
-                tokens.push(raw_token.to_owned());
-                skip_next = true;
-                continue;
-            }
-            if raw_token.starts_with("http://")
-                || raw_token.starts_with("https://")
-            {
-                tokens.push(sanitize_mcp_transport(raw_token));
-                continue;
-            }
-            if let Some((lhs, _rhs)) = raw_token.split_once('=') {
-                let key = lhs.trim_start_matches('-');
-                if is_sensitive_key(key) {
-                    tokens.push(format!("{lhs}=[redacted]"));
-                    continue;
-                }
-            }
-            if let Some(flag) = raw_token.strip_prefix("--")
-                && is_sensitive_key(flag)
-            {
-                tokens.push(raw_token.to_owned());
-                skip_next = true;
-                continue;
-            }
-            tokens.push(raw_token.to_owned());
-        }
-        out_lines.push(tokens.join(" "));
-    }
-    out_lines.join("\n")
+fn redact_secrets(input: &str) -> String {
+    input
+        .lines()
+        .map(|line| {
+            let mut skip = false;
+            line.split_whitespace()
+                .map(|tok| {
+                    let lo = tok.to_ascii_lowercase();
+                    if skip {
+                        skip =
+                            matches!(lo.as_str(), "bearer" | "basic" | "token");
+                        return "[redacted]".to_owned();
+                    }
+                    if tok.starts_with("http://") || tok.starts_with("https://")
+                    {
+                        return sanitize_transport(tok);
+                    }
+                    if let Some((lhs, _)) = tok.split_once('=')
+                        && is_sensitive_key(lhs.trim_start_matches('-'))
+                    {
+                        return format!("{lhs}=[redacted]");
+                    }
+                    if matches!(
+                        lo.as_str(),
+                        "bearer" | "basic" | "authorization:" | "x-api-key:"
+                    ) || tok.strip_prefix("--").is_some_and(is_sensitive_key)
+                    {
+                        skip = true;
+                        return tok.to_owned();
+                    }
+                    tok.to_owned()
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
-fn sanitize_mcp_text(raw: &str, max_bytes: usize) -> (String, bool) {
+fn sanitize_text(raw: &str, max: usize) -> (String, bool) {
     let cleaned: String = raw
         .chars()
-        .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
         .collect();
-    let redacted = redact_inline_secrets(&cleaned);
-    if redacted.len() <= max_bytes {
-        return (redacted, false);
+    let redacted = redact_secrets(&cleaned);
+    if redacted.len() <= max {
+        (redacted, false)
+    } else {
+        (
+            redacted[..redacted.floor_char_boundary(max)].to_owned(),
+            true,
+        )
     }
-    let cut = redacted.floor_char_boundary(max_bytes);
-    (redacted[..cut].to_owned(), true)
 }
 
-fn sanitize_mcp_value(value: &Value) -> Value {
+fn sanitize_value(value: &Value) -> Value {
     match value {
-        Value::Object(map) => Value::Object(
-            map.iter()
+        Value::Object(m) => Value::Object(
+            m.iter()
                 .filter(|(k, _)| !is_sensitive_key(k))
-                .map(|(k, v)| (k.clone(), sanitize_mcp_value(v)))
+                .map(|(k, v)| (k.clone(), sanitize_value(v)))
                 .collect(),
         ),
-        Value::Array(items) => {
-            Value::Array(items.iter().map(sanitize_mcp_value).collect())
-        }
-        Value::String(s) => Value::String(redact_inline_secrets(s)),
+        Value::Array(a) => Value::Array(a.iter().map(sanitize_value).collect()),
+        Value::String(s) => Value::String(redact_secrets(s)),
         other => other.clone(),
     }
 }
 
-fn project_mcp_status(data: &Servers) -> Option<Value> {
+fn project_status(data: &Servers) -> Option<Value> {
     if data.servers.is_empty() && data.pending.is_empty() {
         return None;
     }
@@ -1155,11 +913,11 @@ fn project_mcp_status(data: &Servers) -> Option<Value> {
             .filter(|r| r.state.as_deref() == Some(s))
             .count()
     };
-    let (connected, sign_in, failed) =
+    let (conn, auth, fail) =
         (count("connected"), count(NEEDS_AUTH), count("failed"));
-    let tone = if !data.pending.is_empty() || sign_in > 0 {
+    let tone = if !data.pending.is_empty() || auth > 0 {
         "warn"
-    } else if failed > 0 {
+    } else if fail > 0 {
         "danger"
     } else {
         "quiet"
@@ -1170,13 +928,12 @@ fn project_mcp_status(data: &Servers) -> Option<Value> {
         n => format!("{n} servers"),
     }];
     if data.started && !data.servers.is_empty() {
-        parts.push(format!("{connected} connected"));
+        parts.push(format!("{conn} connected"));
     }
-    for (n, verb) in [(sign_in, "sign-in"), (data.pending.len(), "approval")] {
-        if n == 1 {
-            parts.push(format!("1 needs {verb}"));
-        } else if n > 1 {
-            parts.push(format!("{n} need {verb}"));
+    for (n, what) in [(auth, "sign-in"), (data.pending.len(), "approval")] {
+        if n > 0 {
+            let v = if n == 1 { "needs" } else { "need" };
+            parts.push(format!("{n} {v} {what}"));
         }
     }
     Some(
@@ -1184,137 +941,126 @@ fn project_mcp_status(data: &Servers) -> Option<Value> {
     )
 }
 
-fn project_mcp_inbox(project: &str, data: &Servers) -> Vec<Value> {
-    let (mut items, mut seen) = (Vec::new(), BTreeSet::new());
-    for row in &data.pending {
-        if items.len() >= 32 {
-            break;
-        }
-        if row.later || !valid_server_name(&row.name) || row.hash.is_empty() {
-            continue;
-        }
-        let item_id = row.item_id();
-        if !seen.insert(item_id.clone()) {
-            continue;
-        }
-        let transport = display(&sanitize_mcp_transport(&row.transport), 200);
-        let entry_preview = if row.entry.is_null() {
-            String::new()
-        } else {
-            let s = serde_json::to_string(&sanitize_mcp_value(&row.entry))
-                .unwrap_or_default();
-            sanitize_mcp_text(&s, 240).0
-        };
-        items.push(json!({
-            "item_id": item_id,
-            "project": project,
-            "server": row.name,
-            "repo": display(&row.repo, 120),
-            "transport": transport,
-            "entry_preview": entry_preview,
-            "hash": row.hash,
-            "prompt": format!("The project's .heiko/mcp.json wants to start {}", row.name),
-        }));
-    }
-    items
-}
-
-struct ListedToolMeta {
-    server: String,
-    tool: String,
-    annotations: Annotations,
-}
-
-fn project_mcp_tool_card(
-    card: &ToolCard,
-    live_server_ids: &BTreeMap<String, String>,
-    listed_tools: &BTreeMap<String, ListedToolMeta>,
-) -> Value {
-    let parsed = parse_mcp_tool_name(&card.tool);
-    let listed = listed_tools.get(&card.tool);
-    let result = card.data.result.as_ref();
-    let details = result.and_then(|r| r.details.as_ref());
-    let detail_str =
-        |k: &str| details.and_then(|d| str_field(d, k)).map(str::to_owned);
-
-    let server = parsed
-        .map(|(s, _)| s.to_owned())
-        .or_else(|| listed.map(|m| m.server.clone()))
-        .or_else(|| detail_str("server"))
-        .unwrap_or_default();
-    let tool = listed
-        .filter(|m| m.server == server && !m.tool.is_empty())
-        .map(|m| m.tool.clone())
-        .or_else(|| {
-            detail_str("tool").filter(|_| {
-                detail_str("server")
-                    .as_deref()
-                    .is_none_or(|ds| ds == server)
+fn project_inbox(project: &str, data: &Servers) -> Vec<Value> {
+    let mut seen = BTreeSet::new();
+    data.pending
+        .iter()
+        .filter(|r| !r.later && valid_server_name(&r.name) && !r.hash.is_empty())
+        .filter_map(|r| {
+            let id = r.item_id();
+            seen.insert(id.clone()).then(|| {
+                let preview = if r.entry.is_null() {
+                    String::new()
+                } else {
+                    let s = serde_json::to_string(&sanitize_value(&r.entry))
+                        .unwrap_or_default();
+                    sanitize_text(&s, 240).0
+                };
+                json!({
+                    "item_id": id,
+                    "project": project,
+                    "server": r.name,
+                    "repo": display(&r.repo, 120),
+                    "transport": display(&sanitize_transport(&r.transport), 200),
+                    "entry_preview": preview,
+                    "hash": r.hash,
+                    "prompt": format!(
+                        "The project's .heiko/mcp.json wants to start {}",
+                        r.name
+                    ),
+                })
             })
         })
-        .or_else(|| parsed.map(|(_, t)| t.to_owned()))
-        .unwrap_or_else(|| card.tool.clone());
-    let server_id =
-        live_server_ids.get(&server).cloned().unwrap_or_else(|| {
-            format!(
-                "withdrawn/{}",
-                if server.is_empty() {
-                    "unknown"
-                } else {
-                    &server
-                }
-            )
-        });
+        .take(32)
+        .collect()
+}
+
+fn project_card(
+    card: &ToolCard,
+    live_ids: &BTreeMap<String, String>,
+    listed: &BTreeMap<String, (String, String, Annotations)>,
+) -> Value {
+    let parsed = card
+        .tool
+        .strip_prefix("mcp__")
+        .and_then(|r| r.split_once("__"))
+        .filter(|(s, t)| valid_server_name(s) && !t.is_empty());
+    let meta = listed.get(&card.tool);
+    let res = card.data.result.as_ref();
+    let details = res.and_then(|r| r.details.as_ref());
+    let dstr = |k: &str| details.and_then(|d| str_field(d, k));
+
+    let server = parsed
+        .map(|(s, _)| s)
+        .or_else(|| meta.map(|m| m.0.as_str()))
+        .or_else(|| dstr("server"))
+        .unwrap_or_default()
+        .to_owned();
+    let tool = meta
+        .filter(|m| m.0 == server && !m.1.is_empty())
+        .map(|m| m.1.as_str())
+        .or_else(|| {
+            dstr("tool").filter(|_| dstr("server").is_none_or(|s| s == server))
+        })
+        .or_else(|| parsed.map(|(_, t)| t))
+        .unwrap_or(&card.tool)
+        .to_owned();
+    let server_id = live_ids.get(&server).cloned().unwrap_or_else(|| {
+        let s = if server.is_empty() {
+            "unknown"
+        } else {
+            &server
+        };
+        format!("withdrawn/{s}")
+    });
     let subject = match (server.is_empty(), tool.is_empty()) {
         (false, false) => format!("{server} · {tool}"),
         (false, true) => server.clone(),
         (true, false) => tool.clone(),
         (true, true) => card.tool.clone(),
     };
-    let annotations: Annotations = details
+    let ann: Annotations = details
         .and_then(|d| d.get("annotations"))
         .filter(|v| v.is_object())
-        .and_then(|v| serde_json::from_value::<Annotations>(v.clone()).ok())
-        .or_else(|| {
-            listed.filter(|m| m.server == server).map(|m| m.annotations)
-        })
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .or_else(|| meta.filter(|m| m.0 == server).map(|m| m.2))
         .unwrap_or_default();
     let hints: Vec<Value> = [
-        (annotations.read_only, "read-only", "good"),
-        (annotations.destructive, "destructive", "bad"),
-        (annotations.idempotent, "idempotent", "neutral"),
-        (annotations.open_world, "open world", "neutral"),
+        (ann.read_only, "read-only", "good"),
+        (ann.destructive, "destructive", "bad"),
+        (ann.idempotent, "idempotent", "neutral"),
+        (ann.open_world, "open world", "neutral"),
     ]
     .into_iter()
-    .filter(|(flag, _, _)| *flag == Some(true))
+    .filter(|(f, _, _)| *f == Some(true))
     .map(|(_, label, tone)| json!({ "label": label, "tone": tone }))
     .collect();
 
-    let failed = result.filter(|r| r.error).map(|r| {
-        sanitize_mcp_text(r.text.lines().next().unwrap_or_default(), 240).0
+    let failed = res.filter(|r| r.error).map(|r| {
+        sanitize_text(r.text.lines().next().unwrap_or_default(), 240).0
     });
-    let structured = details
-        .and_then(|d| d.get("structuredContent"))
-        .map(sanitize_mcp_value)
-        .map(|s| serde_json::to_string_pretty(&s).unwrap_or_default());
+    let kind_or =
+        |ok: &'static str| if failed.is_some() { "error" } else { ok };
+    let structured =
+        details.and_then(|d| d.get("structuredContent")).map(|v| {
+            serde_json::to_string_pretty(&sanitize_value(v)).unwrap_or_default()
+        });
 
-    let err_or = |ok: &'static str| if failed.is_some() { "error" } else { ok };
-    let (body_kind, preview, pairs, truncated) = if let Some(text) = structured
-    {
-        let (safe, trunc) = sanitize_mcp_text(&text, 1024);
-        (err_or("structured"), safe, Vec::new(), trunc)
-    } else if let Some(res) = result.filter(|r| !r.text.is_empty()) {
-        let (safe, trunc) = sanitize_mcp_text(&res.text, 1024);
+    let (body_kind, preview, pairs, truncated) = if let Some(t) = structured {
+        let (safe, trunc) = sanitize_text(&t, 1024);
+        (kind_or("structured"), safe, Vec::new(), trunc)
+    } else if let Some(r) = res.filter(|r| !r.text.is_empty()) {
+        let (safe, trunc) = sanitize_text(&r.text, 1024);
         (
-            if res.error { "error" } else { "text" },
+            if r.error { "error" } else { "text" },
             safe,
             Vec::new(),
             trunc,
         )
-    } else if result.is_none()
+    } else if res.is_none()
         && let Some(p) = card.data.partial.as_deref().filter(|s| !s.is_empty())
     {
-        let (safe, trunc) = sanitize_mcp_text(p, 1024);
+        let (safe, trunc) = sanitize_text(p, 1024);
         ("partial", safe, Vec::new(), trunc)
     } else if let Some(obj) = card.data.args.as_object() {
         let (mut pairs, mut trunc) = (Vec::new(), false);
@@ -1323,18 +1069,17 @@ fn project_mcp_tool_card(
                 trunc = true;
                 break;
             }
-            let safe_v = sanitize_mcp_value(v);
-            let raw = match &safe_v {
-                Value::String(s) => s.clone(),
+            let raw = match sanitize_value(v) {
+                Value::String(s) => s,
                 other => other.to_string(),
             };
-            let (val, vt) = sanitize_mcp_text(&raw, 160);
+            let (val, vt) = sanitize_text(&raw, 160);
             trunc |= vt;
             pairs.push(json!({ "key": display(k, 80), "value": val }));
         }
-        (err_or("args"), String::new(), pairs, trunc)
+        (kind_or("args"), String::new(), pairs, trunc)
     } else {
-        (err_or("args"), String::new(), Vec::new(), false)
+        (kind_or("args"), String::new(), Vec::new(), false)
     };
 
     json!({
@@ -1368,20 +1113,17 @@ impl ClientSurface for McpContributionsSurface {
             return None;
         }
         let run = host.selected_run_id().and_then(|id| host.run(&id));
-        let active_pid = host.active_project_id();
+        let active = host.active_project_id();
         let project = run
             .as_ref()
             .map(|r| r.project.as_str())
-            .or(active_pid.as_deref())
+            .or(active.as_deref())
             .filter(|pid| host.project_row(pid).is_some())
             .map(str::to_owned);
-        let project_data = project.as_deref().and_then(|pid| {
+        let pdata = project.as_deref().and_then(|pid| {
             host.project_plugin_data::<Servers>(pid, MCP_PLUGIN)
         });
-        let effective_data = project_data
-            .as_ref()
-            .cloned()
-            .or_else(|| host.plugin_data::<Servers>(MCP_PLUGIN));
+        let eff = pdata.clone().or_else(|| host.plugin_data(MCP_PLUGIN));
 
         let sidebar = project.as_ref().map(|pid| {
             json!({
@@ -1390,56 +1132,40 @@ impl ClientSurface for McpContributionsSurface {
                 "target_page": MCP_SERVERS_PAGE,
             })
         });
-        let status = effective_data.as_ref().and_then(project_mcp_status);
-        let inbox = match (project.as_deref(), project_data.as_ref()) {
-            (Some(pid), Some(data)) => project_mcp_inbox(pid, data),
-            _ => Vec::new(),
-        };
+        let status = eff.as_ref().and_then(project_status);
+        let inbox = project
+            .as_deref()
+            .zip(pdata.as_ref())
+            .map_or_else(Vec::new, |(pid, d)| project_inbox(pid, d));
 
-        let (mut live_server_ids, mut listed_tools) =
-            (BTreeMap::new(), BTreeMap::new());
-        if let Some(data) = effective_data.as_ref() {
-            for row in &data.servers {
-                if !valid_server_name(&row.name) {
-                    continue;
-                }
-                live_server_ids.insert(
-                    row.name.clone(),
-                    format!("configured/{}", row.name),
-                );
-                for t in &row.tools {
-                    if let Some(full) = t.name.as_ref() {
-                        listed_tools.insert(
+        let (mut live_ids, mut listed) = (BTreeMap::new(), BTreeMap::new());
+        if let Some(data) = &eff {
+            for r in data.servers.iter().filter(|r| valid_server_name(&r.name))
+            {
+                live_ids
+                    .insert(r.name.clone(), format!("configured/{}", r.name));
+                for t in &r.tools {
+                    if let Some(full) = &t.name {
+                        listed.insert(
                             full.clone(),
-                            ListedToolMeta {
-                                server: row.name.clone(),
-                                tool: t.tool.clone(),
-                                annotations: t.annotations,
-                            },
+                            (r.name.clone(), t.tool.clone(), t.annotations),
                         );
                     }
                 }
             }
         }
 
-        let mut cards = Vec::new();
-        if let Some(run) = run.as_ref() {
-            let mut seen = BTreeSet::new();
-            for card in &run.tool_cards {
-                if cards.len() >= 64 {
-                    break;
-                }
-                if card.tool.starts_with("mcp__")
-                    && seen.insert(card.call_id.clone())
-                {
-                    cards.push(project_mcp_tool_card(
-                        card,
-                        &live_server_ids,
-                        &listed_tools,
-                    ));
-                }
-            }
-        }
+        let mut seen = BTreeSet::new();
+        let cards: Vec<Value> = run
+            .as_ref()
+            .map_or(&[][..], |r| &r.tool_cards)
+            .iter()
+            .filter(|c| {
+                c.tool.starts_with("mcp__") && seen.insert(c.call_id.clone())
+            })
+            .take(64)
+            .map(|c| project_card(c, &live_ids, &listed))
+            .collect();
 
         Some(ClientSurfaceOutput::view_only(strip_null_fields(json!({
             "revision": digest((&project, &sidebar, &status, &inbox, &cards)),
@@ -1457,23 +1183,20 @@ impl ClientSurface for McpContributionsSurface {
         payload: &Value,
         host: &mut dyn ClientActionHost,
     ) -> bool {
+        if host.is_plugin_disabled(MCP_PLUGIN) {
+            return kind.starts_with("mcp_contributions_");
+        }
         match kind {
             "mcp_contributions_open_servers" => {
-                if !host.is_plugin_disabled(MCP_PLUGIN)
-                    && let Some(project) = str_field(payload, "project")
-                    && !project.is_empty()
-                    && host.project_row(project).is_some()
+                if let Some(p) = str_field(payload, "project")
+                    .filter(|p| !p.is_empty() && host.project_row(p).is_some())
                 {
                     host.navigate_plugin(
                         MCP_PLUGIN,
                         MCP_SERVERS_PAGE,
-                        BTreeMap::from([(
-                            "project".to_owned(),
-                            project.to_owned(),
-                        )]),
+                        BTreeMap::from([("project".to_owned(), p.to_owned())]),
                     );
                 }
-                true
             }
             "mcp_contributions_approve_pending"
             | "mcp_contributions_defer_pending" => {
@@ -1482,21 +1205,13 @@ impl ClientSurface for McpContributionsSurface {
                 } else {
                     "later"
                 };
-                if !host.is_plugin_disabled(MCP_PLUGIN)
-                    && !host.connection().offline
+                if !host.connection().offline
                     && let (Some(project), Some(server), Some(hash)) = (
-                        str_field(payload, "project"),
-                        str_field(payload, "server"),
-                        str_field(payload, "hash"),
+                        str_field(payload, "project").filter(|s| !s.is_empty()),
+                        str_field(payload, "server")
+                            .filter(|s| valid_server_name(s)),
+                        str_field(payload, "hash").filter(|s| !s.is_empty()),
                     )
-                    && !project.is_empty()
-                    && valid_server_name(server)
-                    && !hash.is_empty()
-                    && let Some(data) =
-                        host.project_plugin_data::<Servers>(project, MCP_PLUGIN)
-                    && data.pending.iter().any(|item| {
-                        !item.later && item.name == server && item.hash == hash
-                    })
                 {
                     host.emit_plugin_act(
                         MCP_PLUGIN,
@@ -1508,49 +1223,39 @@ impl ClientSurface for McpContributionsSurface {
                         }),
                     );
                 }
-                true
             }
             "mcp_contributions_reconnect_server"
             | "mcp_contributions_sign_in_server" => {
-                let sign_in = kind.ends_with("sign_in_server");
-                if !host.is_plugin_disabled(MCP_PLUGIN)
-                    && !host.connection().offline
+                let act = if kind.ends_with("sign_in_server") {
+                    "sign_in"
+                } else {
+                    "reconnect"
+                };
+                let proj = match payload.get("project") {
+                    None | Some(Value::Null) => Some(None),
+                    Some(Value::String(s)) => Some(Some(s.as_str())),
+                    _ => None,
+                };
+                if !host.connection().offline
                     && let (Some(project), Some(server)) = (
-                        opt_str(payload, "project"),
-                        str_field(payload, "server"),
+                        proj,
+                        str_field(payload, "server")
+                            .filter(|s| valid_server_name(s)),
                     )
-                    && valid_server_name(server)
                 {
-                    let data = match project {
-                        Some(pid) => {
-                            host.project_plugin_data::<Servers>(pid, MCP_PLUGIN)
-                        }
-                        None => host.plugin_data::<Servers>(MCP_PLUGIN),
-                    };
-                    if let Some(data) = data
-                        && data.servers.iter().any(|row| {
-                            row.name == server
-                                && row.enabled
-                                && (!sign_in
-                                    || (row.state.as_deref()
-                                        == Some(NEEDS_AUTH)
-                                        && row.auth.is_some()))
-                        })
-                    {
-                        host.emit_plugin_act(
-                            MCP_PLUGIN,
-                            json!({
-                                "act": if sign_in { "sign_in" } else { "reconnect" },
-                                "project": project,
-                                "server": server,
-                            }),
-                        );
-                    }
+                    host.emit_plugin_act(
+                        MCP_PLUGIN,
+                        json!({
+                            "act": act,
+                            "project": project,
+                            "server": server,
+                        }),
+                    );
                 }
-                true
             }
-            _ => false,
+            _ => return false,
         }
+        true
     }
 }
 
@@ -1563,30 +1268,30 @@ mod tests {
         let secret = "mcp-ui-env-secret-canary-77301";
         let header = "tok-ui-header-canary-66209";
 
-        let http = sanitize_mcp_transport(&format!(
+        let http = sanitize_transport(&format!(
             "https://alice:{secret}@mcp.example.invalid/sse?api_key={secret}#frag"
         ));
         assert_eq!(http, "https://mcp.example.invalid/sse");
         assert!(!http.contains(secret));
 
-        let stdio = sanitize_mcp_transport(&format!(
+        let stdio = sanitize_transport(&format!(
             "npx -y @example/docs --token={secret}"
         ));
         assert_eq!(stdio, "npx -y @example/docs --token=[redacted]");
         assert!(!stdio.contains(secret));
 
         let (late_text, _) =
-            sanitize_mcp_text(&format!("late response token={secret}"), 1024);
+            sanitize_text(&format!("late response token={secret}"), 1024);
         assert_eq!(late_text, "late response token=[redacted]");
         assert!(!late_text.contains(secret));
 
-        let (auth_err, _) = sanitize_mcp_text(
+        let (auth_err, _) = sanitize_text(
             &format!("permission denied Authorization: Bearer {header}"),
             1024,
         );
         assert!(!auth_err.contains(header));
 
-        let sanitized = sanitize_mcp_value(&json!({
+        let sanitized = sanitize_value(&json!({
             "command": "npx",
             "args": ["-y", "@example/docs", format!("--token={secret}")],
             "env": { "API_KEY": secret },
