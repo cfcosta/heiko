@@ -119,13 +119,15 @@ local function render_row(
 		table.insert(right_parts, action_mount)
 	end
 
+	-- The left side takes the width that is left and shrinks, so the receipt
+	-- and the controls stay at the right edge inside a narrow window.
 	local header_row = if #right_parts > 0
 		then ui.style(
 			ui.row({
-				ui.style(ui.row(left_parts), { spacing = "small", align = "center" }),
+				ui.style(ui.row(left_parts), { spacing = "small", align = "center", grow = true }),
 				ui.style(ui.row(right_parts), { spacing = "small", align = "center" }),
 			}),
-			{ justify = "between", align = "center", spacing = "small" }
+			{ align = "center", spacing = "small" }
 		)
 		else ui.style(ui.row(left_parts), { spacing = "small", align = "center" })
 

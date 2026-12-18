@@ -225,7 +225,9 @@ local function render_card(
 	-- Tool verb and subject are strictly inert display text (never executable buttons).
 	table.insert(left_parts, ui.style(ui.text(card.tool), { text = "mono", tone = "info" }))
 	if card.subject ~= "" then
-		table.insert(left_parts, ui.style(ui.text(card.subject), { text = "mono" }))
+		-- The subject takes what is left of the line and wraps: a long
+		-- command does not run under the controls or past the edge.
+		table.insert(left_parts, ui.style(ui.text(card.subject), { text = "mono", grow = true }))
 	end
 
 	local right_parts: { heiko.Piece } = {}
@@ -256,13 +258,15 @@ local function render_card(
 		)
 	end
 
+	-- The left side takes the width that is left and shrinks, so the receipt
+	-- and the controls stay at the right edge inside a narrow window.
 	local header_row = if #right_parts > 0
 		then ui.style(
 			ui.row({
-				ui.style(ui.row(left_parts), { spacing = "small", align = "center" }),
+				ui.style(ui.row(left_parts), { spacing = "small", align = "center", grow = true }),
 				ui.style(ui.row(right_parts), { spacing = "small", align = "center" }),
 			}),
-			{ justify = "between", align = "center", spacing = "small" }
+			{ align = "center", spacing = "small" }
 		)
 		else ui.style(ui.row(left_parts), { spacing = "small", align = "center" })
 
