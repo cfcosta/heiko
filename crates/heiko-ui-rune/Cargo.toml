@@ -18,6 +18,7 @@ heiko-ui-client-luau.workspace = true
 heiko-ui-data.workspace = true
 heiko-ui-kit-rune.workspace = true
 heiko-ui-plugin.workspace = true
+heiko-ui-shell.workspace = true
 heiko-ui-state.workspace = true
 heiko-ui-tree-rune.workspace = true
 image.workspace = true

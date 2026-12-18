@@ -15,7 +15,7 @@ use heiko_ui_state::{
     workspace::headless::HeadlessWorkspace,
 };
 
-pub(crate) fn workspace() -> HeadlessWorkspace {
+pub fn workspace() -> HeadlessWorkspace {
     let mut workspace = HeadlessWorkspace::new(ReplicaId::random());
     workspace.apply(&HostUpdate::Catalog(Box::new(catalog())), 0);
     workspace.apply(&HostUpdate::History(history()), 0);

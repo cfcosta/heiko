@@ -4218,6 +4218,7 @@ dependencies = [
  "heiko-ui-data",
  "heiko-ui-kit-rune",
  "heiko-ui-plugin",
+ "heiko-ui-shell",
  "heiko-ui-state",
  "heiko-ui-tree-rune",
  "image",
@@ -4227,6 +4228,21 @@ dependencies = [
  "tempfile",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "heiko-ui-shell"
+version = "0.1.0"
+dependencies = [
+ "hegeltest",
+ "heiko-agent",
+ "heiko-crdt",
+ "heiko-ui-data",
+ "heiko-ui-plugin",
+ "heiko-ui-state",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

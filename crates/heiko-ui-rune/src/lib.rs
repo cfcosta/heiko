@@ -5,7 +5,7 @@ pub mod effect;
 mod format;
 pub mod machines;
 pub mod plugins;
-mod sample;
+pub use heiko_ui_shell::sample;
 pub mod screen_runner;
 pub mod shell;
 pub mod state;

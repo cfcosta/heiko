@@ -1,29 +1,6 @@
-//! Toolkit-agnostic side effects emitted by pure shell dispatchers and
-//! applied by the active UI renderer (e.g., Rune `Tx`) at the boundary.
+//! Applies toolkit-neutral [`heiko_ui_shell::ShellEffect`]s to Rune's [`rune::Tx`].
 
-use crate::shell::luau_root::ui_state::setup_helpers::FolderRequest;
-
-/// Side effect requested by a toolkit-agnostic shell dispatcher.
-#[derive(Clone, Debug, PartialEq)]
-pub enum ShellEffect {
-    FocusWhenShown {
-        key: String,
-        select_all: bool,
-    },
-    ScrollToInstant {
-        key: String,
-        x: f32,
-        y: f32,
-    },
-    ScrollIntoViewIn {
-        container: String,
-        target: String,
-    },
-    OpenRepoFolderDialog {
-        title: String,
-        request: FolderRequest,
-    },
-}
+pub use heiko_ui_shell::{FolderRequest, ShellEffect};
 
 /// Applies neutral [`ShellEffect`]s to Rune's [`rune::Tx`] at the renderer boundary.
 pub(crate) fn apply_rune_effects(effects: Vec<ShellEffect>, tx: &mut rune::Tx) {

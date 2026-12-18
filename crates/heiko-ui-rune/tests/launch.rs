@@ -290,7 +290,7 @@ fn onboarding_first_run_waits_for_and_starts_in_the_new_project() {
     runner
         .state_mut()
         .synced_edit_mut(heiko_ui_rune::SyncedField::SetupFirstTask)
-        .edit = rune::TextEdit::new("Add a health check".to_owned());
+        .edit = rune::TextEdit::new("Add a health check".to_owned()).into();
     runner.invalidate();
     runner.settle();
     click_label(&mut runner, "Start run");

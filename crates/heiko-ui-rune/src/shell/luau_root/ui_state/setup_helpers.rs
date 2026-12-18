@@ -64,12 +64,7 @@ impl Flow {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FolderRequest {
-    id: String,
-    project: ProjectId,
-    installation: Option<u64>,
-}
+pub use crate::effect::FolderRequest;
 
 fn root_installation(state: &RuneShellState) -> Option<u64> {
     match &state.window_root {

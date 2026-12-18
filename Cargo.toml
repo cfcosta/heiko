@@ -207,6 +207,7 @@ heiko-ui-client-luau = { path = "crates/heiko-ui-client-luau", version = "0.1.0"
 heiko-ui-data = { path = "crates/heiko-ui-data", version = "0.1.0" }
 heiko-ui-kit-rune = { path = "crates/heiko-ui-kit-rune", version = "0.1.0" }
 heiko-ui-rune = { path = "crates/heiko-ui-rune", version = "0.1.0" }
+heiko-ui-shell = { path = "crates/heiko-ui-shell", version = "0.1.0" }
 heiko-ui-tree-rune = { path = "crates/heiko-ui-tree-rune", version = "0.1.0" }
 heiko-ui-plugin = { path = "crates/heiko-ui-plugin", version = "0.1.0" }
 heiko-ui-state = { path = "crates/heiko-ui-state", version = "0.1.0" }
@@ -267,6 +268,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.ci-tests.package.heiko-ui-rune]
+opt-level = 1
+
+[profile.ci-tests.package.heiko-ui-shell]
 opt-level = 1
 
 [profile.ci-tests.package.heiko-ui-tree-rune]
