@@ -1,6 +1,7 @@
 // Native plugin-row slot backing the Inbox list.
 use std::collections::BTreeSet;
 
+use heiko_ui_kit_rune::theme::{radius, size, sp};
 use heiko_ui_plugin::points::InboxItem as PluginItem;
 use heiko_ui_state::route::Route;
 
@@ -71,6 +72,11 @@ impl Page {
             .key("inbox-plugin-rows")
             .w_full()
             .min_h(0.0)
+            .my(sp(1.0))
+            .fill(theme.card)
+            .border(size::LINE, theme.border)
+            .radius(radius::BOX)
+            .clip_rounded(radius::BOX)
             .scroll(Default::default())
             .children(self.plugin_rows.iter().map(|(owner, item)| {
                 crate::inbox_controls::inbox_plugin_row(

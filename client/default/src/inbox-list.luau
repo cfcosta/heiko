@@ -56,7 +56,6 @@ local function render_preview(
 	local reply = if preview.has_reply then children["native/inbox-preview-reply"] else nil
 	if reply then
 		local send_btn = ui.style(ui.button("Send", kit.dispatch({kind = "inbox_preview_send"}), "send"), {
-			disabled = not preview.can_send,
 			variant = "primary",
 		})
 		table.insert(
@@ -66,7 +65,7 @@ local function render_preview(
 					ui.style(ui.stack({reply}), {grow = true}),
 					send_btn,
 				}),
-				{align = "end", spacing = "small"}
+				{align = "end", spacing = "normal"}
 			)
 		)
 	end
@@ -106,7 +105,7 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 		key = if inbox_view.showing_done then "inbox-done" else "inbox-waiting",
 		count = inbox_view.count,
 		revision = inbox_view.revision,
-		row_height = 64,
+		row_height = if compact then 84 else 68,
 		locate = function(anchor: string): number?
 			for i, entry in inbox_view.rows do
 				if entry.id == anchor then
@@ -121,8 +120,8 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 				local entry = inbox_view.rows[index - inbox_view.start + 1]
 				if entry ~= nil then
 					local name_style: heiko.Style = if entry.selectable
-						then {selected = entry.selected, variant = "ghost"}
-						else {}
+						then {grow = true, selected = entry.selected, variant = "ghost"}
+						else {grow = true}
 					-- A waiting row says its run's state; a resolved one is done.
 					name_style.mark = if type(entry.status) == "string"
 						then kit.run_group(entry.status, "inbox")
@@ -142,7 +141,10 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 					local heading: heiko.Piece = if trailing
 						then ui.style(ui.row({name, trailing}), {justify = "between", spacing = "small"})
 						else name
-					local item = ui.style(ui.stack({heading, ui.style(ui.text(entry.caption), {text = "caption"})}), {spacing = "small"})
+					local item = ui.style(
+						ui.stack({heading, ui.style(ui.text(entry.caption), {text = "caption"})}),
+						{spacing = "none", surface = "inset"}
+					)
 					table.insert(rows, {id = entry.id, content = item})
 				end
 			end
@@ -166,7 +168,7 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 		table.insert(inbox_banners, notices_inbox)
 	end
 	if mcp_inbox ~= nil and plugins == nil then
-		table.insert(inbox_banners, mcp_inbox)
+		table.insert(inbox_banners, ui.style(ui.stack({mcp_inbox}), {spacing = "small", surface = "card"}))
 	end
 	if direnv_inbox ~= nil then
 		table.insert(inbox_banners, direnv_inbox)
