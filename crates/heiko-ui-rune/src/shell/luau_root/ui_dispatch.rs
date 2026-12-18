@@ -1,7 +1,7 @@
 //! Direct dispatch handler for `Effect::Dispatch(serde_json::Value)` events
 //! emitted by Luau screens via `ui.button(label, { kind = "..." })`.
 
-use heiko_ui_client::bridge::ShellCommand;
+use heiko_ui_client::bridge::{ShellCommand, UiCommand};
 use heiko_ui_state::route::Route;
 use rune::Tx;
 
@@ -20,42 +20,30 @@ mod workspace;
 /// Applies a direct Luau dispatch payload to native shell state.
 pub(super) fn apply(
     state: &mut RuneShellState,
-    mut tx: Option<&mut Tx>,
+    tx: Option<&mut Tx>,
     value: serde_json::Value,
 ) {
-    if workspace::try_apply(state, tx.as_deref_mut(), &value) {
-        return;
-    }
-    if review::try_apply(state, tx.as_deref_mut(), &value) {
-        return;
-    }
-    if models::try_apply(state, tx.as_deref_mut(), &value) {
-        return;
-    }
-    if issues::try_apply(state, tx.as_deref_mut(), &value) {
-        return;
-    }
-    if setup::try_apply(state, tx.as_deref_mut(), &value) {
-        return;
-    }
-    if nav::try_apply(state, tx.as_deref_mut(), &value) {
-        return;
-    }
     if super::client_surfaces::try_dispatch(state, &value) {
         return;
     }
-    if run::try_apply(state, tx.as_deref_mut(), &value) {
-        return;
-    }
-    if agents::try_apply(state, tx.as_deref_mut(), &value) {
-        return;
-    }
-    if plugin_details::try_apply(state, tx, &value) {
-        return;
-    }
-    let Ok(event) = serde_json::from_value::<ShellCommand>(value) else {
+    let Some(command) = UiCommand::from_value(value) else {
         return;
     };
+    match command {
+        UiCommand::Shell(event) => apply_shell(state, event),
+        UiCommand::Workspace(envelope) => workspace::apply(state, envelope),
+        UiCommand::Review(event) => review::apply(state, event),
+        UiCommand::Models(event) => models::apply(state, event),
+        UiCommand::Issues(event) => issues::apply(state, event),
+        UiCommand::Setup(event) => setup::apply(state, tx, event),
+        UiCommand::Nav(event) => nav::apply(state, event),
+        UiCommand::Run(event) => run::apply(state, tx, event),
+        UiCommand::Agents(event) => agents::apply(state, event),
+        UiCommand::PluginDetails(event) => plugin_details::apply(state, event),
+    }
+}
+
+fn apply_shell(state: &mut RuneShellState, event: ShellCommand) {
     match event {
         ShellCommand::Back => state.workspace_back(),
         ShellCommand::Navigate { route } => {

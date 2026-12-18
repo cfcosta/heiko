@@ -9,12 +9,10 @@ use std::collections::BTreeMap;
 use heiko_agent::tool::RunId;
 use heiko_ui_plugin::{
     ProjectId,
-    client_surface::str_field,
     tree::draft_key,
     wire_dto::agents::{PLUGIN as AGENTS_PLUGIN, StatusData},
 };
 use heiko_ui_state::route::Route;
-use rune::Tx;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -72,25 +70,17 @@ fn nav_plugin(
 }
 
 /// Attempts to handle a direct Luau dispatch payload for the Agents domain.
-/// Returns `true` if the event belonged to this domain.
-pub(super) fn try_apply(
+/// Applies an Agents domain command against live shell state.
+pub(super) fn apply(
     state: &mut RuneShellState,
-    _tx: Option<&mut Tx>,
-    value: &Value,
-) -> bool {
-    apply_inner(state, value).is_some()
-}
-
-fn apply_inner(state: &mut RuneShellState, v: &Value) -> Option<()> {
-    let kind = str_field(v, "kind")?;
-    let s = |k: &str| str_field(v, k);
-
-    match kind {
+    command: heiko_ui_client::bridge::AgentsCommand,
+) {
+    use heiko_ui_client::bridge::AgentsCommand as C;
+    match command {
         // 1. agents_overview
-        "agents_overview_open_chat" => {
-            let id = s("id")?;
+        C::AgentsOverviewOpenChat { id } => {
             if let Some((_, Some(pid), Some(chat), _)) =
-                find_overview_agent(state, id)
+                find_overview_agent(state, &id)
             {
                 let project = ProjectId::from(pid.as_str());
                 let run_id = RunId(chat.into());
@@ -102,14 +92,13 @@ fn apply_inner(state: &mut RuneShellState, v: &Value) -> Option<()> {
                 });
             }
         }
-        "agents_overview_open_project" => {
-            if let Some((_, Some(pid), _, _)) =
-                find_overview_agent(state, s("id")?)
+        C::AgentsOverviewOpenProject { id } => {
+            if let Some((_, Some(pid), _, _)) = find_overview_agent(state, &id)
             {
                 state.select_workspace_project(&ProjectId::from(pid.as_str()));
             }
         }
-        "agents_overview_new_agent" => {
+        C::AgentsOverviewNewAgent => {
             if state.with_workspace(st::is_overview_route) {
                 nav_plugin(
                     state,
@@ -119,10 +108,8 @@ fn apply_inner(state: &mut RuneShellState, v: &Value) -> Option<()> {
                 );
             }
         }
-        "agents_overview_allow_more" => {
-            if let Some((agent, _, _, true)) =
-                find_overview_agent(state, s("id")?)
-            {
+        C::AgentsOverviewAllowMore { id } => {
+            if let Some((agent, _, _, true)) = find_overview_agent(state, &id) {
                 ph::emit_plugin_act(
                     state,
                     AGENTS_PLUGIN,
@@ -132,34 +119,36 @@ fn apply_inner(state: &mut RuneShellState, v: &Value) -> Option<()> {
         }
 
         // 2. agents_notices
-        "agents_notices_set_draft" => {
-            let (agent, nid, text) = (s("agent")?, s("notice_id")?, s("text")?);
+        C::AgentsNoticesSetDraft {
+            agent,
+            notice_id,
+            text,
+        } => {
             if text.len() <= MAX_ANSWER_BYTES {
-                let ik = st::answer_input_id(agent, nid);
+                let ik = st::answer_input_id(&agent, &notice_id);
                 let dk = draft_key(&ik);
-                ph::plugin_input_set(state, ik, text.to_owned(), false);
+                ph::plugin_input_set(state, ik, text.clone(), false);
                 ph::local_ui_set_raw(
                     state,
                     AGENTS_PLUGIN,
                     dk,
-                    Value::String(text.to_owned()),
+                    Value::String(text),
                 );
             }
         }
-        "agents_notices_answer" => {
-            apply_notice_act(
-                state,
-                s("agent")?,
-                s("notice_id")?,
-                Some(s("answer")?),
-            );
+        C::AgentsNoticesAnswer {
+            agent,
+            notice_id,
+            answer,
+        } => {
+            apply_notice_act(state, &agent, &notice_id, Some(&answer));
         }
-        "agents_notices_dismiss" => {
-            apply_notice_act(state, s("agent")?, s("notice_id")?, None);
+        C::AgentsNoticesDismiss { agent, notice_id } => {
+            apply_notice_act(state, &agent, &notice_id, None);
         }
 
         // 3. agent_panel
-        "agent_panel_open_details" => {
+        C::AgentPanelOpenDetails => {
             if state
                 .with_workspace(|ws| st::live_panel_run_and_agent(ws).is_some())
                 && !state.inspector_visible()
@@ -167,21 +156,21 @@ fn apply_inner(state: &mut RuneShellState, v: &Value) -> Option<()> {
                 state.apply(ShellAction::ToggleInspector);
             }
         }
-        "agent_panel_pause"
-        | "agent_panel_resume"
-        | "agent_panel_allow_more" => {
-            apply_agent_panel_act(
-                state,
-                s("agent")?,
-                kind.strip_prefix("agent_panel_")?,
-            );
+        C::AgentPanelPause { agent } => {
+            apply_agent_panel_act(state, &agent, "pause");
+        }
+        C::AgentPanelResume { agent } => {
+            apply_agent_panel_act(state, &agent, "resume");
+        }
+        C::AgentPanelAllowMore { agent } => {
+            apply_agent_panel_act(state, &agent, "allow_more");
         }
 
         // 4. agent_wakes
-        "agent_wakes_open_full" => {
-            apply_wakes_open_full(state, s("project_id")?);
+        C::AgentWakesOpenFull { project_id } => {
+            apply_wakes_open_full(state, &project_id);
         }
-        "agent_wakes_back" => {
+        C::AgentWakesBack => {
             let live = state.with_workspace(|ws| {
                 let (placement, agent, _) =
                     st::wakes_active_placement(ws, &ph::read_overview(ws)?)?;
@@ -192,22 +181,22 @@ fn apply_inner(state: &mut RuneShellState, v: &Value) -> Option<()> {
                 state.update_workspace(|ws| ((), ws.go_back()));
             }
         }
-        "agent_wakes_request_unschedule" => {
-            let (agent, name) = (s("agent")?, s("name")?);
-            if let Some(revision) = live_wake_row_revision(state, agent, name) {
+        C::AgentWakesRequestUnschedule { agent, name } => {
+            if let Some(revision) = live_wake_row_revision(state, &agent, &name)
+            {
                 ph::local_ui_set(
                     state,
                     st::WAKES_UI_NAMESPACE,
-                    st::wake_confirm_key(agent),
+                    st::wake_confirm_key(&agent),
                     &st::WakeConfirmState {
-                        agent: agent.to_owned(),
-                        name: name.to_owned(),
+                        agent,
+                        name,
                         revision,
                     },
                 );
             }
         }
-        "agent_wakes_cancel_confirm" => {
+        C::AgentWakesCancelConfirm => {
             let agent = state.with_workspace(|ws| {
                 st::wakes_active_placement(ws, &ph::read_overview(ws)?)
                     .map(|(_, a, _)| a)
@@ -216,13 +205,10 @@ fn apply_inner(state: &mut RuneShellState, v: &Value) -> Option<()> {
                 clear_wake_confirm(state, &agent);
             }
         }
-        "agent_wakes_confirm_unschedule" => {
-            apply_wakes_confirm_unschedule(state, s("agent")?, s("name")?);
+        C::AgentWakesConfirmUnschedule { agent, name } => {
+            apply_wakes_confirm_unschedule(state, &agent, &name);
         }
-
-        _ => return None,
     }
-    Some(())
 }
 
 // ---------------------------------------------------------------------------

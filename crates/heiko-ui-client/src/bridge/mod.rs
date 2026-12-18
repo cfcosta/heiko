@@ -4,8 +4,26 @@
 //! returned from Luau controls (`{ kind = "..." }`) are defined here with
 //! zero dependency on any renderer (`rune`) or scripting engine (`mlua`).
 
+pub mod command;
+
 use std::collections::BTreeMap;
 
+pub use command::{
+    AgentsCommand,
+    FileRef,
+    IssuesCommand,
+    ManualChoicePayload,
+    ModelsCommand,
+    NavCommand,
+    PluginDetailsCommand,
+    ReviewCommand,
+    RunCommand,
+    SetupCommand,
+    ShellCommand,
+    UiCommand,
+    WorkspaceCommand,
+    WorkspaceEnvelope,
+};
 use serde::{Deserialize, Serialize};
 
 /// Project summary exposed to Luau navigation and project-picker screens.
@@ -87,45 +105,6 @@ impl UiStateSnapshot {
     ) {
         self.domains.insert(key.into(), value);
     }
-}
-
-/// Core shell and navigation commands dispatched from Luau controls via
-/// `{ kind = "..." }`.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ShellCommand {
-    /// Navigates back in workspace history.
-    Back,
-    /// Navigates to a top-level workspace screen by slug name.
-    Navigate { route: String },
-    /// Navigates to a typed client route.
-    NavigateRoute { route: crate::route::Route },
-    /// Switches the active project.
-    SelectProject { project: String },
-    /// Opens a declared client overlay by id.
-    OpenOverlay { id: String },
-    /// Dismisses the topmost client overlay if it matches `id`.
-    DismissOverlay { id: String },
-    /// Cancels the project-creation popover.
-    ProjectPickerCancel,
-    /// Submits the project-creation popover.
-    ProjectPickerSubmit,
-    /// Opens a search palette result row by id.
-    SearchOpen { row: String },
-    /// Closes the search palette.
-    SearchClose,
-    /// Applies an agent-form action.
-    AgentForm { action: crate::agent_form::Action },
-    /// Patches or unsets keys in a unified settings namespace (`heiko.settings.set`/`reset`).
-    SettingsPatch {
-        namespace: String,
-        #[serde(default)]
-        project: Option<String>,
-        #[serde(default)]
-        patch: serde_json::Value,
-        #[serde(default)]
-        unset: Vec<String>,
-    },
 }
 
 /// Returns the overlay id if `value` is a `{ kind = "open_overlay", id = ... }` dispatch payload.

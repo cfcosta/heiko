@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
+use heiko_ui_client::bridge::RunCommand as RunAction;
 use heiko_ui_data::markdown::{self, Block, Span as MdSpan};
 use heiko_ui_plugin::points::{self, AtProject};
 use heiko_ui_state::{
@@ -14,8 +15,7 @@ use heiko_ui_state::{
     view::Item,
 };
 use rune::Tx;
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::super::{
     phone_layout,
@@ -41,147 +41,6 @@ use crate::{
     state::{SLASH_COMMANDS, SteeringDelivery},
 };
 
-#[derive(Debug, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum RunAction {
-    // new_run
-    NewRunRetryLaunch {
-        request: String,
-    },
-    NewRunEditLaunch {
-        request: String,
-    },
-    NewRunDismissLaunch {
-        request: String,
-    },
-    NewRunOpenRecentRun {
-        run: String,
-    },
-
-    // run_header
-    RunHeaderOpenReview,
-    RunHeaderFork,
-    RunHeaderCancel,
-    RunHeaderDismissAlert,
-    RunHeaderRetryFork,
-    RunHeaderEditFork,
-    RunHeaderDismissFork,
-
-    // run_steer
-    RunSteerCancelRun {
-        run: String,
-    },
-    RunSteerRecover {
-        run: String,
-        steer_id: u64,
-    },
-    RunSteerDismiss {
-        run: String,
-        steer_id: u64,
-    },
-    RunSteerOpenParent {
-        run: String,
-    },
-    RunSteerStartNewRun,
-
-    // run_fork
-    RunForkAt {
-        turn: u32,
-    },
-    RunForkRetry {
-        request: String,
-    },
-    RunForkEditDraft {
-        request: String,
-    },
-    RunForkDismiss {
-        request: String,
-    },
-
-    // transcript_page
-    TranscriptSelect {
-        item: String,
-    },
-    TranscriptFork {
-        turn: u32,
-    },
-    TranscriptJumpToLatest,
-
-    // transcript_text
-    TranscriptOpenLink {
-        url: String,
-    },
-
-    // transcript_tools
-    TranscriptToggleTool {
-        call_id: String,
-    },
-
-    // inspector
-    InspectorToggle,
-    InspectorSelect {
-        section: String,
-    },
-    InspectorToggleEvents,
-
-    // composer_submit
-    ComposerSubmitSend {
-        draft_key: String,
-        draft_version: String,
-    },
-    ComposerSubmitSave {
-        draft_key: String,
-        draft_version: String,
-    },
-    ComposerSubmitRetrySave {
-        draft_key: String,
-        draft_version: String,
-    },
-    ComposerSubmitRestoreSavedDraft {
-        draft_key: String,
-    },
-    ComposerSubmitDismissSave {
-        draft_key: String,
-    },
-
-    // composer_context
-    ComposerContextToggleIssuePicker,
-    ComposerContextSelectIssue {
-        id: Option<String>,
-    },
-    ComposerContextApplyHint,
-
-    // composer_media
-    ComposerMediaRemove {
-        id: String,
-    },
-    ComposerMediaPreview {
-        id: String,
-    },
-
-    // composer_model
-    ComposerModelToggle {
-        menu: String,
-    },
-    ComposerModelSelectModel {
-        id: String,
-    },
-    ComposerModelSelectEffort {
-        effort: String,
-    },
-    ComposerModelSelectSpeed {
-        speed: String,
-    },
-    ComposerModelClose,
-
-    // composer_slash
-    ComposerSlashToggle,
-    ComposerSlashDismiss,
-    ComposerSlashSelect {
-        name: String,
-    },
-}
-
 #[derive(Copy, Clone)]
 enum ForkOp {
     Retry,
@@ -196,17 +55,12 @@ enum LaunchOp {
     Dismiss,
 }
 
-/// Attempts to parse and apply a Run/Transcript/Inspector/Composer dispatch
-/// payload against live `RuneShellState`. Returns `true` if the payload
-/// matched a Run domain action kind (whether applied or rejected).
-pub(super) fn try_apply(
+/// Applies a Run/Transcript/Inspector/Composer command against live `RuneShellState`.
+pub(super) fn apply(
     state: &mut RuneShellState,
     tx: Option<&mut Tx>,
-    value: &Value,
-) -> bool {
-    let Ok(action) = serde_json::from_value::<RunAction>(value.clone()) else {
-        return false;
-    };
+    action: RunAction,
+) {
     match action {
         RunAction::NewRunRetryLaunch { request } => {
             apply_new_run_launch(state, &request, LaunchOp::Retry);
@@ -425,7 +279,7 @@ pub(super) fn try_apply(
                 "speed" if state.composer_speeds().count() > 1 => {
                     ComposerPopover::Speed
                 }
-                _ => return true,
+                _ => return,
             };
             state.apply(ShellAction::ToggleComposerPopover(popover));
         }
@@ -448,7 +302,7 @@ pub(super) fn try_apply(
                 "standard" => Speed::Standard,
                 "fast" => Speed::Fast,
                 "ultrafast" => Speed::Ultrafast,
-                _ => return true,
+                _ => return,
             };
             if state.composer_speeds().any(|offered| offered == parsed) {
                 state.apply(ShellAction::SetSpeed(parsed));
@@ -487,7 +341,6 @@ pub(super) fn try_apply(
             apply_slash_select(state, &name);
         }
     }
-    true
 }
 
 fn active_run_id(state: &RuneShellState) -> Option<RunId> {

@@ -10,7 +10,6 @@ use heiko_ui_state::{
     plugins::Origin,
     route::{IssuesView, PROJECT_PARAM, Route},
 };
-use rune::Tx;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -31,95 +30,16 @@ use crate::{
 const TRIAGE_UI_NAMESPACE: &str = "heiko-issue-triage";
 const PRIORITIES: &[&str] = &["P0", "P1", "P2", "P3"];
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum IssuesDispatchEvent {
-    // Issues board
-    IssuesBoardMode {
-        mode: String,
-    },
-    IssuesBoardColumn {
-        column: String,
-    },
-    IssuesBoardFilter {
-        filter: String,
-    },
-    IssuesBoardOpenView {
-        view: String,
-    },
-    IssuesBoardOpenIssue {
-        issue: String,
-    },
-    IssuesBoardStartRun {
-        id: String,
-    },
-    IssuesBoardNewIssue,
+use heiko_ui_client::bridge::IssuesCommand as IssuesDispatchEvent;
 
-    // Issue detail
-    IssueDetailBack,
-    IssueDetailStartRun {
-        project: String,
-        issue: String,
-    },
-    IssueDetailOpenDep {
-        issue: String,
-    },
-    IssueDetailOpenRun {
-        run: String,
-    },
-    IssueDetailOpenEdit {
-        project: String,
-        issue: String,
-    },
-
-    // Issue triage
-    IssueTriageSetPriority {
-        project: String,
-        issue: String,
-        priority: String,
-    },
-    IssueTriageMove {
-        project: String,
-        issue: String,
-        to: String,
-        #[serde(default)]
-        reason: Option<String>,
-    },
-    IssueTriageConfirmProposal {
-        project: String,
-        issue: String,
-        move_id: String,
-        base: String,
-        #[serde(default)]
-        to: Option<String>,
-    },
-    IssueTriageRefuseProposal {
-        project: String,
-        issue: String,
-        move_id: String,
-        base: String,
-        #[serde(default)]
-        to: Option<String>,
-    },
-}
-
-/// Attempts to handle an Issues dispatch payload against live shell state.
-pub(super) fn try_apply(
-    state: &mut RuneShellState,
-    _tx: Option<&mut Tx>,
-    value: &Value,
-) -> bool {
-    let Ok(event) =
-        serde_json::from_value::<IssuesDispatchEvent>(value.clone())
-    else {
-        return false;
-    };
+/// Applies an Issues command against live shell state.
+pub(super) fn apply(state: &mut RuneShellState, event: IssuesDispatchEvent) {
     match event {
         IssuesDispatchEvent::IssuesBoardMode { mode } => {
             let next_view = match mode.as_str() {
                 "board" => IssuesView::Board,
                 "list" => IssuesView::List,
-                _ => return true,
+                _ => return,
             };
             update_board_route(state, |view, _, _| *view = next_view);
         }
@@ -217,7 +137,6 @@ pub(super) fn try_apply(
             );
         }
     }
-    true
 }
 
 // ---------------------------------------------------------------------------

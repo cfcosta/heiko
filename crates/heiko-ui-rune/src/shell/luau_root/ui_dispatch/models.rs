@@ -6,12 +6,11 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use heiko_ui_client::bridge::ModelsCommand as ModelsDispatchEvent;
 use heiko_ui_state::{
     route::Route,
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
-use rune::Tx;
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::super::{
@@ -47,77 +46,6 @@ use super::super::{
     },
 };
 use crate::{RuneShellState, plugins::plugin_setup_meta};
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum ModelsDispatchEvent {
-    ModelsSelect {
-        row: String,
-    },
-    ModelsRefresh,
-    ModelsToggleSelector {
-        target: String,
-    },
-    ModelsSetAppModel {
-        choice: String,
-        #[serde(default)]
-        model: Option<String>,
-    },
-    ModelsSetPluginModel {
-        plugin: String,
-        choice: String,
-        #[serde(default)]
-        model: Option<String>,
-    },
-    OpenrouterSignIn,
-    OpenrouterCancel {
-        attempt: u64,
-    },
-    OpenrouterSwitch {
-        id: String,
-    },
-    OpenrouterSignOut,
-    GoogleSignIn {
-        force_consent: bool,
-    },
-    GoogleCancel {
-        attempt: u64,
-    },
-    GoogleSwitch {
-        id: String,
-    },
-    GoogleSignOut,
-    ChatgptSignIn {
-        #[serde(default)]
-        account: Option<String>,
-        consent: bool,
-    },
-    ChatgptCancel {
-        attempt: u64,
-    },
-    ChatgptSwitch {
-        id: String,
-    },
-    ChatgptSignOut,
-    ChatgptContinue,
-    DecideOpenKeyPage,
-    DecideRequestEntry,
-    DecideForget,
-    AgentKeysOpenFull {
-        project_id: String,
-    },
-    AgentKeysBack,
-    AgentKeysBeginSet {
-        agent: String,
-        #[serde(default)]
-        name: Option<String>,
-    },
-    AgentKeysCancelEntry,
-    AgentKeysRequestRemove {
-        agent: String,
-        name: String,
-    },
-}
 
 enum OAuthCommon {
     Cancel(u64),
@@ -207,18 +135,9 @@ fn with_entry<E, I>(
     }
 }
 
-/// Handles Models, Accounts, Decide, and Agent Keys dispatch payloads directly
+/// Handles Models, Accounts, Decide, and Agent Keys commands directly
 /// against live [`RuneShellState`].
-pub(super) fn try_apply(
-    state: &mut RuneShellState,
-    _tx: Option<&mut Tx>,
-    value: &Value,
-) -> bool {
-    let Ok(event) =
-        serde_json::from_value::<ModelsDispatchEvent>(value.clone())
-    else {
-        return false;
-    };
+pub(super) fn apply(state: &mut RuneShellState, event: ModelsDispatchEvent) {
     macro_rules! oauth_common {
         ($field:ident, $action:expr) => {
             dispatch_oauth_common(state, |s| &s.$field, $action)
@@ -539,5 +458,4 @@ pub(super) fn try_apply(
             });
         }
     }
-    true
 }

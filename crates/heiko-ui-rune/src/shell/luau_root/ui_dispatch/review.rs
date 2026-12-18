@@ -1,14 +1,12 @@
 //! Direct dispatch handlers for Review & ship and Compare forks.
 
 use heiko_agent::tool::RunId;
+use heiko_ui_client::bridge::ReviewCommand as ReviewDispatchEvent;
 use heiko_ui_state::{
     pull_request::{PrState, PullRequest},
     route::Route,
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
-use rune::Tx;
-use serde::Deserialize;
-use serde_json::Value;
 
 use crate::{
     shell::luau_root::ui_state::review::{
@@ -20,47 +18,6 @@ use crate::{
     },
     state::{DesktopAction, RuneShellState, ShipPending},
 };
-
-#[derive(Debug, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum ReviewDispatchEvent {
-    ReviewSelectRepo {
-        repo: String,
-    },
-    ReviewOpenLink {
-        repo: String,
-    },
-    ReviewBackToRun,
-    ReviewDraftWrite {
-        run: String,
-    },
-    ReviewOpen {
-        run: String,
-        proposal_version: String,
-    },
-    ReviewMerge {
-        run: String,
-        revisions_digest: String,
-    },
-    CompareKeepMain {
-        main_id: String,
-        fork_id: String,
-    },
-    CompareKeepFork {
-        main_id: String,
-        fork_id: String,
-    },
-    CompareRequestDropFork {
-        main_id: String,
-        fork_id: String,
-    },
-    CompareConfirmDropFork {
-        main_id: String,
-        fork_id: String,
-    },
-    CompareCancelDrop,
-    CompareBack,
-}
 
 fn find_pr_repo_state<'a>(
     pr: &'a PullRequest,
@@ -148,21 +105,8 @@ fn compare_keep(
     }
 }
 
-/// Applies a Review & ship or Compare forks direct dispatch payload.
-///
-/// Returns `true` when `value` matched a review/compare event kind (whether or
-/// not live validation admitted the mutation).
-pub(super) fn try_apply(
-    state: &mut RuneShellState,
-    _tx: Option<&mut Tx>,
-    value: &Value,
-) -> bool {
-    let Ok(event) =
-        serde_json::from_value::<ReviewDispatchEvent>(value.clone())
-    else {
-        return false;
-    };
-
+/// Applies a Review & ship or Compare forks command.
+pub(super) fn apply(state: &mut RuneShellState, event: ReviewDispatchEvent) {
     match event {
         ReviewDispatchEvent::ReviewSelectRepo { repo } => {
             let run_id = state.with_workspace(|ws| {
@@ -321,6 +265,4 @@ pub(super) fn try_apply(
             state.update_workspace(|ws| ((), ws.go_back()));
         }
     }
-
-    true
 }

@@ -15,7 +15,7 @@ use heiko_ui_state::{
 };
 use rune::Tx;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::{
     RuneShellState,
@@ -39,49 +39,13 @@ const PHONES_PAGE: &str = "phones";
 const MAX_ADDRESSES: usize = 64;
 const MAX_PAIRED: usize = 256;
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum SetupDispatchEvent {
-    SetupStart,
-    SetupSelect { package: String, step: String },
-    SetupSkip,
-    SetupCancel,
-    SetupReposToggle { row: String },
-    SetupReposRetry,
-    SetupReposMore,
-    SetupReposSubmit,
-    SetupReposSkip,
-    SetupReadyStart,
-    SetupReadySkip,
-    SetupReadyRetry { row: String },
-    PairFlowScan,
-    PairFlowAddress,
-    PairFlowBack,
-    PairFlowCancel,
-    PairFlowDone,
-    PhonesSetAllowed { allowed: bool },
-    PhonesListenOn { id: String },
-    PhonesRevoke { id: String, paired_at: String },
-    RepoRowToggle { repository: String },
-    RepoRowUpdate { repository: String },
-    RepoRowRemove { repository: String },
-    RepoRowOpenPicker { repository: String },
-    RepoRowClosePicker,
-    RepoRowMove { repository: String, project: String },
-    RepoAddClone,
-    RepoAddChooseFolder,
-    RepoAddRetryClone { row: String },
-}
+use heiko_ui_client::bridge::SetupCommand as SetupDispatchEvent;
 
-pub(super) fn try_apply(
+pub(super) fn apply(
     state: &mut RuneShellState,
     tx: Option<&mut Tx>,
-    value: &Value,
-) -> bool {
-    let Ok(event) = serde_json::from_value::<SetupDispatchEvent>(value.clone())
-    else {
-        return false;
-    };
+    event: SetupDispatchEvent,
+) {
     match event {
         SetupDispatchEvent::SetupStart => {
             if state.with_workspace(|ws| {
@@ -243,7 +207,6 @@ pub(super) fn try_apply(
             apply_repo_add_retry_clone(state, &row);
         }
     }
-    true
 }
 
 fn setup_meta_from(

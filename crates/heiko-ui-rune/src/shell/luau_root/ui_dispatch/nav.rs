@@ -15,8 +15,6 @@ use heiko_ui_state::{
     plugins::registry,
     route::{IssuesView, Route, Tab as WorkspaceTab},
 };
-use rune::Tx;
-use serde::Deserialize;
 use serde_json::Value;
 
 use crate::{
@@ -52,78 +50,7 @@ use crate::{
 
 const WRITE_DRAFT_PREFIX: &str = "/plugin ";
 
-#[derive(Debug, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum NavDispatch {
-    ActiveWorkOpen {
-        run: String,
-    },
-    ActiveWorkStop {
-        run: String,
-    },
-    ActiveWorkClose {
-        run: String,
-    },
-    HistoryOpen {
-        run: String,
-        #[serde(default)]
-        project: Option<String>,
-    },
-    SidebarOpen {
-        row: String,
-    },
-    SidebarToggleGroup {
-        row: String,
-    },
-    PhoneNav {
-        action: String,
-    },
-    PhoneTab {
-        tab: String,
-    },
-    InboxTab {
-        done: bool,
-    },
-    InboxNewRun,
-    InboxSelect {
-        row: String,
-    },
-    InboxPreview {
-        row: String,
-    },
-    InboxPreviewBack,
-    InboxPreviewOpenRun,
-    InboxPreviewSend,
-    InboxPreviewAnswer {
-        id: String,
-    },
-    PluginChatsWritePlugin,
-    PluginChatsSelectScope {
-        entry: String,
-        project_id: String,
-    },
-    PluginChatsOpenChat {
-        run_id: String,
-    },
-    PluginDirectoryOpen {
-        package: String,
-    },
-    PluginDirectorySetEnabled {
-        package: String,
-        enabled: bool,
-        #[serde(default)]
-        revision: Option<String>,
-    },
-    PluginDirectoryChooseRole {
-        slot: String,
-        candidate: String,
-    },
-    PluginDirectoryChooseTitlePolicy {
-        package: String,
-    },
-    PluginDirectoryResetTitlePolicy,
-    PluginDirectoryWrite,
-}
+use heiko_ui_client::bridge::NavCommand as NavDispatch;
 
 fn has_active_work(
     state: &RuneShellState,
@@ -141,17 +68,8 @@ fn has_active_work(
     })
 }
 
-/// Handles Nav, Lists & Discovery direct-dispatch payloads.
-/// Returns `true` if the payload matched a Nav domain action (whether or not
-/// live validation admitted it).
-pub(super) fn try_apply(
-    state: &mut RuneShellState,
-    _tx: Option<&mut Tx>,
-    value: &Value,
-) -> bool {
-    let Ok(event) = serde_json::from_value::<NavDispatch>(value.clone()) else {
-        return false;
-    };
+/// Handles Nav, Lists & Discovery commands.
+pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
     match event {
         NavDispatch::ActiveWorkOpen { run } => {
             if has_active_work(state, &run, None) {
@@ -193,7 +111,7 @@ pub(super) fn try_apply(
                 "issues" => WorkspaceTab::Issues,
                 "runs" => WorkspaceTab::Runs,
                 "more" => WorkspaceTab::More,
-                _ => return true,
+                _ => return,
             };
             state.switch_workspace_tab(target);
         }
@@ -370,7 +288,6 @@ pub(super) fn try_apply(
             }
         }
     }
-    true
 }
 
 fn validate_history_fields(

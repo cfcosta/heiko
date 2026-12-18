@@ -2,6 +2,12 @@
 //! `ProjectWorkspaceSnapshot` + `RuneShellState::workspace_ui`.
 
 use heiko_agent::tool::RunId;
+use heiko_ui_client::bridge::{
+    FileRef,
+    ManualChoicePayload,
+    WorkspaceCommand as WorkspaceDispatchEvent,
+    WorkspaceEnvelope,
+};
 use heiko_ui_plugin::ProjectId;
 use heiko_ui_state::{
     project_workspace::{
@@ -13,151 +19,9 @@ use heiko_ui_state::{
     route::Route,
     workspace::WorkspaceEvent,
 };
-use rune::Tx;
-use serde::Deserialize;
 
 use super::super::phone_layout;
 use crate::{RuneShellState, state::resolve_workspace_project_id};
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum ManualChoicePayload {
-    WorkingCopy,
-    KeepPresent,
-    Delete,
-}
-
-#[derive(Debug, Deserialize)]
-struct FileRef {
-    repo: String,
-    path: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct WorkspaceEnvelope {
-    project: String,
-    #[serde(flatten)]
-    event: WorkspaceDispatchEvent,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-#[allow(clippy::enum_variant_names)]
-enum WorkspaceDispatchEvent {
-    WorkspaceToggleExclude {
-        snapshot_revision: u64,
-        run: String,
-    },
-    WorkspaceOpenRun {
-        run: String,
-    },
-    WorkspaceRebaseRun {
-        snapshot_revision: u64,
-        run: String,
-    },
-    #[serde(alias = "workspace_move_cancel_queued_route")]
-    WorkspaceCancelQueuedRoute {
-        snapshot_revision: u64,
-    },
-    WorkspaceRetryRefresh {
-        snapshot_revision: u64,
-    },
-    WorkspaceUpdateFromMain {
-        snapshot_revision: u64,
-    },
-    WorkspaceResolveWithAgent {
-        snapshot_revision: u64,
-    },
-    WorkspaceOpenTerminal,
-    WorkspaceLaunchTerminal {
-        #[serde(default)]
-        repo: Option<String>,
-    },
-    WorkspaceCloseTerminalPicker,
-    WorkspaceOpenEditor,
-    WorkspaceAddRepositories,
-
-    WorkspaceDiffSetRepoFilter {
-        #[serde(default)]
-        repo: Option<String>,
-    },
-    WorkspaceDiffSetRunFilter {
-        #[serde(default)]
-        run: Option<String>,
-    },
-    WorkspaceDiffClearFilters,
-    WorkspaceDiffSelectFile {
-        #[serde(flatten)]
-        file: FileRef,
-    },
-    WorkspaceDiffRetryFileDiff {
-        #[serde(flatten)]
-        file: FileRef,
-    },
-
-    WorkspaceConflictsExcludeRun {
-        snapshot_revision: u64,
-        run: String,
-    },
-    WorkspaceConflictsApplyManualResolution {
-        snapshot_revision: u64,
-        #[serde(flatten)]
-        file: FileRef,
-        choice: ManualChoicePayload,
-    },
-    WorkspaceConflictsResolveWithAgent {
-        snapshot_revision: u64,
-    },
-    WorkspaceConflictsOpenInEditor {
-        #[serde(flatten)]
-        file: FileRef,
-    },
-
-    WorkspaceMovePickTargetRun {
-        run: String,
-    },
-    WorkspaceMoveToRun {
-        snapshot_revision: u64,
-        target_run: String,
-    },
-    WorkspaceMoveStartNewRun {
-        snapshot_revision: u64,
-    },
-    WorkspaceMoveChooseDependencyFork {
-        snapshot_revision: u64,
-        parent_run: String,
-    },
-    WorkspaceMoveChooseDependencyMove {
-        snapshot_revision: u64,
-        target_run: String,
-    },
-    WorkspaceMoveDismissDependency {
-        snapshot_revision: u64,
-    },
-    #[serde(alias = "workspace_discard_offer")]
-    WorkspaceMoveClickDiscard,
-    #[serde(alias = "workspace_discard_confirm")]
-    WorkspaceMoveConfirmDiscard {
-        snapshot_revision: u64,
-    },
-    #[serde(alias = "workspace_discard_cancel")]
-    WorkspaceMoveCancelDiscard,
-    WorkspaceMoveSelectDirtyFile {
-        #[serde(flatten)]
-        file: FileRef,
-    },
-    WorkspaceMoveOpenDirtyInEditor {
-        #[serde(flatten)]
-        file: FileRef,
-    },
-
-    WorkspaceExtractStart {
-        snapshot_revision: u64,
-    },
-    WorkspaceExtractOpenCreatedRun {
-        run: String,
-    },
-}
 
 fn can_launch_desktop(state: &RuneShellState) -> bool {
     state.supports_client_workspace_terminal() && !phone_layout(state)
@@ -299,20 +163,11 @@ fn open_file_in_editor(
     }
 }
 
-/// Attempts to parse and apply a workspace/diff direct dispatch payload.
-/// Returns `true` if the payload matched a workspace event kind (whether
-/// applied or rejected as stale).
-pub(super) fn try_apply(
+/// Applies a workspace/diff command against live shell state.
+pub(super) fn apply(
     state: &mut RuneShellState,
-    _tx: Option<&mut Tx>,
-    value: &serde_json::Value,
-) -> bool {
-    let Ok(WorkspaceEnvelope { project, event }) =
-        serde_json::from_value::<WorkspaceEnvelope>(value.clone())
-    else {
-        return false;
-    };
-
+    WorkspaceEnvelope { project, event }: WorkspaceEnvelope,
+) {
     let snap =
         |st: &RuneShellState, rev, surf| live_snapshot(st, &project, rev, surf);
 
@@ -794,6 +649,4 @@ pub(super) fn try_apply(
             open_file_in_editor(state, &project, Surface::YourChanges, file);
         }
     }
-
-    true
 }
