@@ -93,8 +93,7 @@ local function render_recent_row(
 end
 
 local function render_ready_issue_row(
-	issue: any,
-	compact: boolean
+	issue: any
 ): heiko.Piece
 	local id_text = ui.style(ui.text(issue.id), { text = "mono" })
 	local open_btn = ui.style(
@@ -110,10 +109,9 @@ local function render_ready_issue_row(
 	)
 	local left = ui.style(ui.row({ id_text, open_btn }), { spacing = "small", align = "center", grow = true })
 	if type(issue.priority) == "string" and #issue.priority > 0 then
+		-- One row at every width: stacked, the growing row had no width
+		-- and the priority's badge took the whole line.
 		local pri = ui.badge(issue.priority, false)
-		if compact then
-			return ui.style(ui.stack({ left, pri }), { spacing = "none", surface = "inset" })
-		end
 		return ui.style(ui.row({ left, pri }), { justify = "between", align = "center", spacing = "small", surface = "inset" })
 	end
 	return ui.style(ui.row({ left }), { align = "center", spacing = "small", surface = "inset" })
@@ -161,7 +159,7 @@ local function render(
 	if #ready_issues > 0 then
 		local issue_rows: { heiko.Piece } = {}
 		for _, issue in ready_issues do
-			table.insert(issue_rows, render_ready_issue_row(issue, compact))
+			table.insert(issue_rows, render_ready_issue_row(issue))
 		end
 		table.insert(
 			body_items,

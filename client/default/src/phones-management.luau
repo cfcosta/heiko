@@ -42,6 +42,8 @@ local function render_allow(view: any): heiko.Piece
 	return ui.style(ui.stack(items), { spacing = "small" })
 end
 
+-- `grow` fills a row's width. In a compact stack it would fill the height
+-- and leave the text no width, so the stacked pieces do not grow.
 local function render_addresses(view: any, compact: boolean): heiko.Piece
 	local listening = kit.non_empty(view.listening)
 	local status_piece: heiko.Piece = if listening
@@ -59,7 +61,7 @@ local function render_addresses(view: any, compact: boolean): heiko.Piece
 	}
 	for _, addr in view.addresses do
 		local label_piece: heiko.Piece = if addr.active
-			then ui.style(ui.text(addr.label), { text = "body", mark = "done", grow = true })
+			then ui.style(ui.text(addr.label), { text = "body", mark = "done", grow = not compact })
 			else ui.style(
 				ui.button(
 					addr.label,
@@ -105,7 +107,7 @@ local function render_paired(view: any, compact: boolean): heiko.Piece
 		local last_seen = kit.non_empty(device.last_seen)
 		local seen = if last_seen then "last seen " .. last_seen else "never connected"
 		local detail = string.format("Paired %s · %s", device.paired_at, seen)
-		local name_piece = ui.style(ui.text(device.name), { text = "body", grow = true })
+		local name_piece = ui.style(ui.text(device.name), { text = "body", grow = not compact })
 		local revoke_btn = ui.style(
 			ui.button(
 				"Revoke",

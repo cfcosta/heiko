@@ -131,14 +131,16 @@ local function render_row(
 		local items: { heiko.Piece } = {
 			kit.between({
 				ui.style(ui.stack(agent_lines), { spacing = "none" }),
-				render_allowance(row, false),
+				render_allowance(row, true),
 			}, "small", "center"),
 		}
 		if row.purpose ~= "" then
 			table.insert(items, kit.caption(row.purpose))
 		end
 		if #row.wakes > 0 then
-			table.insert(items, render_wakes(row.wakes))
+			-- In a row of its own: the wakes grow, and what grows in a
+			-- column has no width.
+			table.insert(items, ui.style(ui.row({ render_wakes(row.wakes) }), { spacing = "none" }))
 		end
 		table.insert(items, kit.caption(last_text))
 		table.insert(items, ui.style(ui.row(actions), { spacing = "small", align = "center" }))

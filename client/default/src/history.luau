@@ -67,6 +67,10 @@ local function row_piece(run: heiko.HistoryRow, page: heiko.History, compact: bo
 			grow = true,
 		}
 	)
+	-- The button grows along a row of its own: straight in the stacks
+	-- below it would have no width, and without grow its name is
+	-- centred over the line under it.
+	local open_line = ui.style(ui.row({ open }), { spacing = "none" })
 	local tokens = extract_tokens(run.meta)
 	local status_piece = ui.style(ui.text(run.status), {
 		text = "caption",
@@ -74,20 +78,25 @@ local function row_piece(run: heiko.HistoryRow, page: heiko.History, compact: bo
 	})
 
 	if compact then
-		local meta_row = ui.style(
+		-- The name beside its tokens and status, over a line for where
+		-- the run is: on one line with them it wrapped out of the row.
+		local name_row = ui.style(
 			ui.row({
-				ui.style(ui.text(run.subtitle), { text = "caption", grow = true }),
+				open,
 				ui.style(ui.text(tokens), { text = "mono" }),
 				status_piece,
 			}),
-			{ justify = "between", align = "center", spacing = "small" }
+			{ align = "center", spacing = "small" }
 		)
-		return ui.style(ui.stack({ open, meta_row }), { spacing = "none" })
+		return ui.style(
+			ui.stack({ name_row, ui.style(ui.text(run.subtitle), { text = "caption" }) }),
+			{ spacing = "none" }
+		)
 	end
 
 	local run_col = ui.style(
 		ui.stack({
-			open,
+			open_line,
 			ui.style(ui.text(run.subtitle), { text = "caption" }),
 		}),
 		{ spacing = "none", grow = true }
@@ -139,7 +148,8 @@ local function render(
 		key = "history-runs",
 		count = history_page.count,
 		revision = history_page.revision,
-		row_height = 56,
+		-- A phone's row holds a 44 px button over its line of details.
+		row_height = if compact then 68 else 56,
 		start = history_page.start,
 		rows = history_page.rows,
 		anchor_index = history_page.anchor_index,
