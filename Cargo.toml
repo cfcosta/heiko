@@ -20,6 +20,7 @@ async-trait = "0.1.92"
 # Opens the file tools' files beneath a confined root, through no
 # symlink out of it.
 cap-std = "3"
+clap = { version = "4", features = ["derive"] }
 constant_time_eq = "0.6.2"
 futures-util = { version = "0.3.34", default-features = false, features = [
   "sink",

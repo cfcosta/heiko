@@ -25,6 +25,7 @@ use std::{
 mod agent_form;
 mod scripted_demo;
 
+use clap::{Parser, Subcommand};
 use heiko_agent::tool::RunId as AgentRunId;
 use heiko_ui::{
     accounts::Credentials,
@@ -65,77 +66,102 @@ const DESKTOP_SIZE: (f32, f32) = (1440.0, 900.0);
 const PHONE_SIZE: (f32, f32) = (390.0, 844.0);
 const MIN_WINDOW_SIZE: (f32, f32) = (360.0, 560.0);
 
-const USAGE: &str = "\
-usage: heiko [options]
-       heiko serve [options]
+#[derive(Debug, PartialEq, Subcommand)]
+enum Command {
+    /// Run heiko headlessly as a remote server for phones and remote clients
+    Serve(ServeArgs),
+}
 
-subcommands:
-  serve                 run heiko headlessly as a remote server (no display required)
-
-options:
-  -h, --help            show this help message and exit
-  -V, --version         print version and exit
-  --demo                open the demo workspace without starting a live host
-  --native-root         start on the trusted native window layout
-  --demo-script <path>  run a custom Luau demo script (implies --demo)
-  --finished            open the demo session already finished
-  --steps <n>           stop the demo script after n updates
-  --open <screen>       open a named demo screen or page:<plugin>/<page>
-  --phone               open at phone dimensions (390x844), or centered phone preview with --frame
-  --frame <w>x<h>       lay out at exact logical pixel dimensions
-  --snap <path>         render a headless PNG snapshot via Rune tooling and exit
-  --scene <name>        select a named Rune scene (inbox, new_run, run, search, slash)
-  --model <id>          default model id for live host mode
-  --prompt <text>       queue an initial prompt on launch
-  --reduce-motion       disable looping motion and use plain fades";
-
-const SERVE_USAGE: &str = "\
-usage: heiko serve [options]
-
-Run heiko headlessly as a remote server for phones and remote clients.
-
-options:
-  -h, --help            show this help message and exit
-  --listen <ip[:port]>  bind address (default port: 7443)
-  --model <id>          default model id
-  --pair                open and display a pairing QR code on startup
-  --devices             list paired devices and exit";
-
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq, clap::Args)]
 struct ServeArgs {
+    /// Bind address (default port: 7443)
+    #[arg(long, value_name = "IP[:PORT]", value_parser = heiko_ui::serve::parse_listen)]
     listen: Option<(String, u16)>,
+
+    /// Default model id
+    #[arg(long, value_name = "ID")]
     model: Option<String>,
+
+    /// Open and display a pairing QR code on startup
+    #[arg(long)]
     pair: bool,
+
+    /// List paired devices and exit
+    #[arg(long)]
     devices: bool,
 }
 
-#[derive(Debug, PartialEq)]
-enum CliOutcome {
-    Run(Args),
-    Serve(ServeArgs),
-    ServeHelp,
-    Help,
-    Version,
-}
-
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq, Parser)]
+#[command(name = "heiko", version, about = "Heiko desktop app")]
 struct Args {
+    #[command(subcommand)]
+    command: Option<Command>,
+
+    /// Open the demo workspace without starting a live host
+    #[arg(long)]
     demo: bool,
+
+    /// Hidden no-op retained for compatibility
+    #[arg(long = "luau-root", hide = true)]
+    _luau_root: bool,
+
+    /// Start on the trusted native window layout
+    #[arg(long)]
     native_root: bool,
+
+    /// Run a custom Luau demo script (implies --demo)
+    #[arg(long, value_name = "PATH")]
     demo_script: Option<PathBuf>,
+
+    /// Open the demo session already finished
+    #[arg(long)]
     finished: bool,
+
+    /// Stop the demo script after n updates
+    #[arg(long, value_name = "N")]
     steps: Option<usize>,
+
+    /// Open a named demo screen or page:<plugin>/<page>
+    #[arg(long, value_name = "SCREEN")]
     open: Option<String>,
+
+    /// Open at phone dimensions (390x844), or centered phone preview with --frame
+    #[arg(long)]
     phone: bool,
+
+    /// Lay out at exact logical pixel dimensions
+    #[arg(long, value_name = "WxH", value_parser = parse_frame)]
     frame: Option<(f32, f32)>,
+
+    /// Render a headless PNG snapshot via Rune tooling and exit
+    #[arg(long, value_name = "PATH")]
     snap: Option<PathBuf>,
+
+    /// Select a named Rune scene (inbox, new_run, run, search, slash)
+    #[arg(long, value_name = "NAME")]
     scene: Option<String>,
+
+    /// Default model id for live host mode
+    #[arg(long, value_name = "ID")]
     model: Option<String>,
+
+    /// Queue an initial prompt on launch
+    #[arg(long, value_name = "TEXT")]
     prompt: Option<String>,
+
+    /// Disable looping motion and use plain fades
+    #[arg(long)]
     reduce_motion: bool,
 }
 
 impl Args {
+    fn normalize(mut self) -> Self {
+        if self.demo_script.is_some() {
+            self.demo = true;
+        }
+        self
+    }
+
     fn viewport_size(&self) -> (f32, f32) {
         if let Some(frame) = self.frame {
             frame
@@ -188,103 +214,6 @@ fn parse_frame(raw: &str) -> Result<(f32, f32), String> {
         ));
     }
     Ok((w, h))
-}
-
-fn parse_serve_args(raw: &[String]) -> Result<CliOutcome, String> {
-    let mut parsed = ServeArgs::default();
-    let mut i = 0;
-    while i < raw.len() {
-        let arg = raw[i].as_str();
-        let next = |flag: &str, idx: &mut usize| -> Result<String, String> {
-            *idx += 1;
-            raw.get(*idx)
-                .cloned()
-                .ok_or_else(|| format!("{flag} requires a value"))
-        };
-        match arg {
-            "-h" | "--help" => return Ok(CliOutcome::ServeHelp),
-            "--pair" => parsed.pair = true,
-            "--devices" => parsed.devices = true,
-            "--model" => parsed.model = Some(next("--model", &mut i)?),
-            "--listen" => {
-                let val = next("--listen", &mut i)?;
-                parsed.listen = Some(heiko_ui::serve::parse_listen(&val)?);
-            }
-            other => {
-                return Err(format!(
-                    "unknown argument '{other}' (run `heiko serve --help` for usage)"
-                ));
-            }
-        }
-        i += 1;
-    }
-    Ok(CliOutcome::Serve(parsed))
-}
-
-fn parse_args(raw: &[String]) -> Result<CliOutcome, String> {
-    if raw.first().map(String::as_str) == Some("serve") {
-        return parse_serve_args(&raw[1..]);
-    }
-    let mut parsed = Args::default();
-    let mut i = 0;
-    while i < raw.len() {
-        let arg = raw[i].as_str();
-        let next = |flag: &str, idx: &mut usize| -> Result<String, String> {
-            *idx += 1;
-            raw.get(*idx)
-                .cloned()
-                .ok_or_else(|| format!("{flag} requires a value"))
-        };
-        match arg {
-            "-h" | "--help" => return Ok(CliOutcome::Help),
-            "-V" | "--version" => return Ok(CliOutcome::Version),
-            "--demo" => parsed.demo = true,
-            "--luau-root" => {}
-            "--native-root" => parsed.native_root = true,
-            "--demo-script" => {
-                let val = next("--demo-script", &mut i)?;
-                parsed.demo = true;
-                parsed.demo_script = Some(PathBuf::from(val));
-            }
-            "--finished" => parsed.finished = true,
-            "--steps" => {
-                let val = next("--steps", &mut i)?;
-                let n = val
-                    .parse::<usize>()
-                    .map_err(|_| format!("invalid --steps '{val}'"))?;
-                parsed.steps = Some(n);
-            }
-            "--open" => {
-                parsed.open = Some(next("--open", &mut i)?);
-            }
-            "--phone" => parsed.phone = true,
-            "--reduce-motion" => parsed.reduce_motion = true,
-            "--frame" => {
-                let val = next("--frame", &mut i)?;
-                parsed.frame = Some(parse_frame(&val)?);
-            }
-            "--snap" => {
-                let val = next("--snap", &mut i)?;
-                parsed.snap = Some(PathBuf::from(val));
-            }
-            "--scene" => {
-                parsed.scene = Some(next("--scene", &mut i)?);
-            }
-            "--model" => {
-                parsed.model = Some(next("--model", &mut i)?);
-            }
-            "--prompt" => {
-                parsed.prompt = Some(next("--prompt", &mut i)?);
-            }
-            other => {
-                return Err(format!(
-                    "unknown argument '{other}' (run `heiko --help` for usage)"
-                ));
-            }
-        }
-        i += 1;
-    }
-    Ok(CliOutcome::Run(parsed))
 }
 
 /// Live host connection owned by the desktop Rune process.
@@ -1676,30 +1605,11 @@ fn run_serve(args: ServeArgs) {
 }
 
 fn main() {
-    let raw_args: Vec<String> = std::env::args().skip(1).collect();
-    let args = match parse_args(&raw_args) {
-        Ok(CliOutcome::Help) => {
-            println!("{USAGE}");
-            return;
-        }
-        Ok(CliOutcome::ServeHelp) => {
-            println!("{SERVE_USAGE}");
-            return;
-        }
-        Ok(CliOutcome::Version) => {
-            println!("heiko {}", env!("CARGO_PKG_VERSION"));
-            return;
-        }
-        Ok(CliOutcome::Serve(serve_args)) => {
-            run_serve(serve_args);
-            return;
-        }
-        Ok(CliOutcome::Run(args)) => args,
-        Err(error) => {
-            eprintln!("heiko: {error}");
-            std::process::exit(2);
-        }
-    };
+    let args = Args::parse().normalize();
+    if let Some(Command::Serve(serve_args)) = args.command {
+        run_serve(serve_args);
+        return;
+    }
 
     let viewport = args.viewport_size();
     let rune_args = args.rune_tooling_args();
@@ -1822,8 +1732,11 @@ mod tests {
 
     use super::*;
 
-    fn strings(slice: &[&str]) -> Vec<String> {
-        slice.iter().map(|s| (*s).to_owned()).collect()
+    fn parse_cli(args: &[&str]) -> Result<Args, clap::Error> {
+        Args::try_parse_from(
+            std::iter::once("heiko").chain(args.iter().copied()),
+        )
+        .map(Args::normalize)
     }
 
     #[test]
@@ -2081,14 +1994,30 @@ mod tests {
 
     #[test]
     fn parses_demo_steps_open_phone_frame_snap_and_help_flags() {
-        assert_eq!(parse_args(&strings(&["--help"])), Ok(CliOutcome::Help));
-        assert_eq!(parse_args(&strings(&["-h"])), Ok(CliOutcome::Help));
+        use clap::error::ErrorKind;
+
         assert_eq!(
-            parse_args(&strings(&["--version"])),
-            Ok(CliOutcome::Version)
+            parse_cli(&["--help"]).unwrap_err().kind(),
+            ErrorKind::DisplayHelp
         );
         assert_eq!(
-            parse_args(&strings(&[
+            parse_cli(&["-h"]).unwrap_err().kind(),
+            ErrorKind::DisplayHelp
+        );
+        assert_eq!(
+            parse_cli(&["--version"]).unwrap_err().kind(),
+            ErrorKind::DisplayVersion
+        );
+        assert_eq!(
+            parse_cli(&["-V"]).unwrap_err().kind(),
+            ErrorKind::DisplayVersion
+        );
+        assert_eq!(
+            parse_cli(&["serve", "--help"]).unwrap_err().kind(),
+            ErrorKind::DisplayHelp
+        );
+        assert_eq!(
+            parse_cli(&[
                 "--demo",
                 "--open",
                 "compare",
@@ -2100,8 +2029,9 @@ mod tests {
                 "1440x900",
                 "--snap",
                 "/tmp/out.png",
-            ])),
-            Ok(CliOutcome::Run(Args {
+            ])
+            .unwrap(),
+            Args {
                 demo: true,
                 open: Some("compare".to_owned()),
                 finished: true,
@@ -2110,21 +2040,56 @@ mod tests {
                 frame: Some((1440.0, 900.0)),
                 snap: Some(PathBuf::from("/tmp/out.png")),
                 ..Args::default()
-            }))
+            }
         );
         assert_eq!(
-            parse_args(&strings(&["--demo-script", "/tmp/demo.luau"])),
-            Ok(CliOutcome::Run(Args {
+            parse_cli(&["--demo-script", "/tmp/demo.luau"]).unwrap(),
+            Args {
                 demo: true,
                 demo_script: Some(PathBuf::from("/tmp/demo.luau")),
                 ..Args::default()
-            }))
+            }
         );
-        assert!(parse_args(&strings(&["--steps", "abc"])).is_err());
-        assert!(parse_args(&strings(&["--steps"])).is_err());
-        assert!(parse_args(&strings(&["--frame", "0x900"])).is_err());
-        assert!(parse_args(&strings(&["--frame", "bad"])).is_err());
-        assert!(parse_args(&strings(&["--unknown-flag"])).is_err());
+        assert_eq!(
+            parse_cli(&["--luau-root"]).unwrap(),
+            Args {
+                _luau_root: true,
+                ..Args::default()
+            }
+        );
+        assert_eq!(
+            parse_cli(&[
+                "serve",
+                "--listen",
+                "127.0.0.1:8443",
+                "--model",
+                "gpt-5",
+                "--pair",
+                "--devices",
+            ])
+            .unwrap(),
+            Args {
+                command: Some(Command::Serve(ServeArgs {
+                    listen: Some(("127.0.0.1".to_owned(), 8443)),
+                    model: Some("gpt-5".to_owned()),
+                    pair: true,
+                    devices: true,
+                })),
+                ..Args::default()
+            }
+        );
+        for bad in [
+            &["--steps", "abc"][..],
+            &["--steps"],
+            &["--frame", "0x900"],
+            &["--frame", "bad"],
+            &["--unknown-flag"],
+            &["serve", "--unknown-flag"],
+            &["serve", "--listen", "127.0.0.1:notaport"],
+        ] {
+            let err = parse_cli(bad).unwrap_err();
+            assert_eq!(err.exit_code(), 2, "{bad:?}: {err}");
+        }
     }
 
     #[test]

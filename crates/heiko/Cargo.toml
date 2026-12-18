@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+clap.workspace = true
 # Every plugin's host half is composed here (ADR 0030, ADR 0069).
 heiko-ai.workspace = true
 heiko-agent = { workspace = true, features = ["serde"] }

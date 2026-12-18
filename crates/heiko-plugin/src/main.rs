@@ -35,6 +35,7 @@ mod tree;
 
 use std::{path::PathBuf, process::ExitCode, time::Duration};
 
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use heiko_luau_plugins_host::{
     built_in,
     packages::{self, Fixtures, Package},
@@ -52,350 +53,345 @@ use heiko_demo::screen_harness::{
     screen_runner_with,
 };
 
-const USAGE: &str = "\
-usage: heiko-plugin <command> [<folder>...] [options]
+const HELP_TEMPLATE: &str = "\
+{about-with-newline}\n\
+usage: {usage}\n\n\
+{all-args}{after-help}";
 
-commands:
-  new          write a package that passes its tests: heiko-plugin new <name>
-  install      test a package, then commit it to your plugins repository
-  check        load each package and say what it declares and reaches
-  test         run each package's tests
-  types        write Luau type declarations
-  pack-client  pack a self-contained client layout with --out <file.bundle>
-  check-root   render the configured packaged Luau root headlessly
+#[derive(Debug, Parser)]
+#[command(
+    name = "heiko-plugin",
+    version,
+    propagate_version = true,
+    about = "Command line for Luau plugins: check and test packages with no window",
+    after_help = "With no folder: every plugin package (and, for test, every Luau test suite)\nunder the current folder."
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
 
-options:
-  -h, --help          show this help message and exit
-  -V, --version       print version and exit
-  --json              print what was found as one JSON value
-  --filter <text>     test: only the tests with <text> in their file or name
-  --seed <u64>        test: override the Hegel seed for every property
-  --screen-root <native|packaged|file.bundle>
-                      test: select and verify the root used for application screens
-  --screen-contribution <id>
-                      test: require this contribution in an explicit bundle
-  --screen-platform <desktop|phone>
-                      test: select desktop fixtures or a registry-free phone session
-  --cases <n>         test: override the Hegel case count (1..=1000)
-  --reproduce <blob>  test: replay a Hegel blob
-  --timeout <secs>    test: override the per-property timeout in seconds
-  --allow-no-tests    test: exit 0 even when a filter or replay matches no tests
-  --verbose           test: every test, also under packages that pass
-  --bless             test: write the fixtures the tests make
-  --watch             test: rerun after edits
-  --jobs <n>          test: run n tests at once, else one a core
-  --in <dir>          new: the folder to write it in, else the one it is run in
-  --built-in          new: one of heiko's own, in the checkout's plugins/
-  --out <path>        types: write declarations to a file; pack-client: output bundle
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Write a package that passes its tests: heiko-plugin new <name>
+    New(NewArgs),
+    /// Test a package, then commit it to your plugins repository
+    Install(InstallArgs),
+    /// Load each package and say what it declares and reaches
+    Check(CheckArgs),
+    /// Run each package's tests
+    Test(Box<TestArgs>),
+    /// Write Luau type declarations
+    Types(TypesArgs),
+    /// Pack a self-contained client layout with --out <file.bundle>
+    PackClient(PackClientArgs),
+    /// Render the configured packaged Luau root headlessly
+    CheckRoot,
+}
 
-With no folder: every plugin package (and, for test, every Luau test suite)
-under the current folder.";
+#[derive(Debug, clap::Args)]
+struct NewArgs {
+    /// Package name
+    name: String,
 
-/// What was asked.
-struct Asked {
-    command: String,
-    folders: Vec<PathBuf>,
-    json: bool,
-    verbose: bool,
-    bless: bool,
-    watch: bool,
-    built_in: bool,
+    /// The folder to write it in, else the one it is run in
+    #[arg(long = "in", value_name = "DIR")]
     within: Option<PathBuf>,
-    out: Option<PathBuf>,
+
+    /// One of heiko's own, in the checkout's plugins/
+    #[arg(long)]
+    built_in: bool,
+}
+
+#[derive(Debug, clap::Args)]
+struct InstallArgs {
+    /// Package folder to install
+    folder: PathBuf,
+
+    /// Print what was found as one JSON value
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, clap::Args)]
+struct CheckArgs {
+    /// Package folders to check
+    folders: Vec<PathBuf>,
+
+    /// Print what was found as one JSON value
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Debug, Default, clap::Args)]
+struct TestArgs {
+    /// Package folders to test
+    folders: Vec<PathBuf>,
+
+    /// Print what was found as one JSON value
+    #[arg(long)]
+    json: bool,
+
+    /// Every test, also under packages that pass
+    #[arg(short = 'v', long)]
+    verbose: bool,
+
+    /// Write the fixtures the tests make
+    #[arg(long, conflicts_with = "filter")]
+    bless: bool,
+
+    /// Rerun after edits
+    #[arg(long)]
+    watch: bool,
+
+    /// Only the tests with <TEXT> in their file or name
+    #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
     filter: Option<String>,
+
+    /// Override the Hegel seed for every property
+    #[arg(long, value_name = "U64")]
     seed: Option<u64>,
+
+    /// Override the Hegel case count (1..=1000)
+    #[arg(long, value_name = "N", value_parser = parse_positive_u64)]
     cases: Option<u64>,
+
+    /// Replay a Hegel blob
+    #[arg(long, value_name = "BLOB", allow_hyphen_values = true)]
     reproduce: Option<String>,
+
+    /// Override the per-property timeout in seconds
+    #[arg(long, value_name = "SECS", value_parser = parse_timeout)]
     timeout: Option<Duration>,
+
+    /// Exit 0 even when a filter or replay matches no tests
+    #[arg(long)]
     allow_no_tests: bool,
+
+    /// Run n tests at once, else one a core
+    #[arg(long, value_name = "N", value_parser = parse_positive_usize)]
     jobs: Option<usize>,
+
+    /// Select and verify the root used for application screens
+    #[arg(long, value_name = "NATIVE|PACKAGED|FILE.BUNDLE")]
     screen_root: Option<String>,
+
+    /// Require this contribution in an explicit bundle
+    #[arg(long, value_name = "ID", value_parser = parse_non_empty)]
     screen_contribution: Option<String>,
+
+    /// Select desktop fixtures or a registry-free phone session
+    #[arg(long, value_name = "DESKTOP|PHONE", value_parser = parse_screen_platform)]
     screen_platform: Option<ScreenPlatform>,
 }
 
-enum Cli {
-    Help,
-    Version,
-    Run(Box<Asked>),
+impl TestArgs {
+    fn validate(&self) -> Result<(), String> {
+        let has_explicit_bundle = self
+            .screen_root
+            .as_deref()
+            .is_some_and(|root| !matches!(root, "native" | "packaged"));
+        if self.screen_contribution.is_some() && !has_explicit_bundle {
+            return Err(
+                "--screen-contribution requires an explicit screen bundle"
+                    .to_owned(),
+            );
+        }
+        Ok(())
+    }
 }
 
-fn parse(args: &[String]) -> Result<Cli, String> {
-    let mut args = args.iter();
-    let command = args.next().ok_or("no command given")?.clone();
-    match command.as_str() {
-        "-h" | "--help" | "help" => return Ok(Cli::Help),
-        "-V" | "--version" => return Ok(Cli::Version),
-        _ => {}
+#[derive(Debug, clap::Args)]
+struct TypesArgs {
+    /// Write declarations to a file instead of stdout
+    #[arg(long, value_name = "PATH")]
+    out: Option<PathBuf>,
+}
+
+#[derive(Debug, clap::Args)]
+struct PackClientArgs {
+    /// Package folder to pack
+    folder: PathBuf,
+
+    /// Output bundle path (<file.bundle>)
+    #[arg(long, value_name = "FILE.BUNDLE", value_parser = parse_bundle_path)]
+    out: PathBuf,
+}
+
+fn parse_positive_u64(raw: &str) -> Result<u64, String> {
+    raw.parse::<u64>()
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| "must be a positive integer, at least 1".to_owned())
+}
+
+fn parse_positive_usize(raw: &str) -> Result<usize, String> {
+    raw.parse::<usize>()
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or_else(|| "must be a positive integer, at least 1".to_owned())
+}
+
+fn parse_timeout(raw: &str) -> Result<Duration, String> {
+    parse_positive_u64(raw)
+        .map(Duration::from_secs)
+        .map_err(|_| "takes a number of seconds, at least 1".to_owned())
+}
+
+fn parse_non_empty(raw: &str) -> Result<String, String> {
+    if raw.is_empty() {
+        return Err("must not be empty".to_owned());
     }
-    let mut asked = Asked {
-        command,
-        folders: Vec::new(),
-        json: false,
-        verbose: false,
-        bless: false,
-        watch: false,
-        built_in: false,
-        within: None,
-        out: None,
-        filter: None,
-        seed: None,
-        cases: None,
-        reproduce: None,
-        timeout: None,
-        allow_no_tests: false,
-        jobs: None,
-        screen_root: None,
-        screen_contribution: None,
-        screen_platform: None,
-    };
-    while let Some(arg) = args.next() {
-        match arg.as_str() {
-            "-h" | "--help" => return Ok(Cli::Help),
-            "-V" | "--version" => return Ok(Cli::Version),
-            "--json" => asked.json = true,
-            "--verbose" | "-v" => asked.verbose = true,
-            "--bless" => asked.bless = true,
-            "--watch" => asked.watch = true,
-            "--built-in" => asked.built_in = true,
-            "--allow-no-tests" => asked.allow_no_tests = true,
-            "--in" => {
-                asked.within = Some(PathBuf::from(
-                    args.next().ok_or("--in takes a folder")?,
-                ));
-            }
-            "--out" => {
-                asked.out = Some(PathBuf::from(
-                    args.next().ok_or("--out takes a file path")?,
-                ));
-            }
-            "--filter" => {
-                asked.filter =
-                    Some(args.next().ok_or("--filter takes a text")?.clone());
-            }
-            "--screen-root" => {
-                asked.screen_root = Some(args.next().ok_or("--screen-root takes native, packaged, or a bundle file")?.clone());
-            }
-            "--screen-contribution" => {
-                asked.screen_contribution = Some(
-                    args.next()
-                        .filter(|id| !id.is_empty())
-                        .ok_or("--screen-contribution takes an ID")?
-                        .clone(),
-                );
-            }
-            "--screen-platform" => {
-                asked.screen_platform =
-                    Some(match args.next().map(String::as_str) {
-                        Some("desktop") => ScreenPlatform::Desktop,
-                        Some("phone") => ScreenPlatform::Phone,
-                        _ => {
-                            return Err(
-                                "--screen-platform takes desktop or phone"
-                                    .into(),
-                            );
-                        }
-                    });
-            }
-            "--seed" => {
-                let seed = args
-                    .next()
-                    .and_then(|n| n.parse::<u64>().ok())
-                    .ok_or("--seed takes an unsigned integer")?;
-                asked.seed = Some(seed);
-            }
-            "--cases" => {
-                let cases = args
-                    .next()
-                    .and_then(|n| n.parse::<u64>().ok())
-                    .filter(|n| *n > 0)
-                    .ok_or("--cases takes a number of cases, at least 1")?;
-                asked.cases = Some(cases);
-            }
-            "--reproduce" => {
-                asked.reproduce = Some(
-                    args.next()
-                        .ok_or("--reproduce takes a Hegel blob")?
-                        .clone(),
-                );
-            }
-            "--timeout" => {
-                let secs = args
-                    .next()
-                    .and_then(|n| n.parse::<u64>().ok())
-                    .filter(|n| *n > 0)
-                    .ok_or("--timeout takes a number of seconds, at least 1")?;
-                asked.timeout = Some(Duration::from_secs(secs));
-            }
-            "--jobs" => {
-                let jobs = args
-                    .next()
-                    .and_then(|n| n.parse::<usize>().ok())
-                    .filter(|n| *n > 0)
-                    .ok_or("--jobs takes a number of tests, at least 1")?;
-                asked.jobs = Some(jobs);
-            }
-            flag if flag.starts_with('-') => {
-                return Err(format!("{flag} is not an option"));
-            }
-            folder => asked.folders.push(PathBuf::from(folder)),
-        }
+    Ok(raw.to_owned())
+}
+
+fn parse_screen_platform(raw: &str) -> Result<ScreenPlatform, String> {
+    match raw {
+        "desktop" => Ok(ScreenPlatform::Desktop),
+        "phone" => Ok(ScreenPlatform::Phone),
+        _ => Err("takes desktop or phone".to_owned()),
     }
-    if asked.bless && asked.filter.is_some() {
-        return Err("--bless cannot be used with --filter".to_owned());
+}
+
+fn parse_bundle_path(raw: &str) -> Result<PathBuf, String> {
+    let path = PathBuf::from(raw);
+    if path.extension().is_some_and(|ext| ext == "bundle") {
+        Ok(path)
+    } else {
+        Err("must end in .bundle".to_owned())
     }
-    if asked.command != "test"
-        && (asked.screen_root.is_some()
-            || asked.screen_contribution.is_some()
-            || asked.screen_platform.is_some())
+}
+
+fn cli_command() -> clap::Command {
+    Cli::command()
+        .help_template(HELP_TEMPLATE)
+        .mut_subcommands(|sub| {
+            sub.help_template(HELP_TEMPLATE)
+                .display_name("heiko-plugin")
+        })
+}
+
+fn try_parse_from<I, T>(itr: I) -> Result<Cli, clap::Error>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<std::ffi::OsString> + Clone,
+{
+    let mut cmd = cli_command();
+    let matches = cmd.try_get_matches_from_mut(itr)?;
+    let cli = Cli::from_arg_matches(&matches)?;
+    if let Command::Test(ref test_args) = cli.command
+        && let Err(msg) = test_args.validate()
     {
-        return Err("screen options require the test command".to_owned());
+        return Err(cmd.error(clap::error::ErrorKind::ArgumentConflict, msg));
     }
-    let has_explicit_bundle = asked
-        .screen_root
-        .as_deref()
-        .is_some_and(|root| !matches!(root, "native" | "packaged"));
-    if asked.screen_contribution.is_some() && !has_explicit_bundle {
-        return Err("--screen-contribution requires an explicit screen bundle"
-            .to_owned());
-    }
-    Ok(Cli::Run(Box::new(asked)))
+    Ok(cli)
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let asked = match parse(&args) {
-        Ok(Cli::Help) => {
-            println!("{USAGE}");
-            return ExitCode::SUCCESS;
-        }
-        Ok(Cli::Version) => {
-            println!("heiko-plugin {}", env!("CARGO_PKG_VERSION"));
-            return ExitCode::SUCCESS;
-        }
-        Ok(Cli::Run(asked)) => asked,
-        Err(error) => return asked_wrongly(&error),
+    let cli = match try_parse_from(std::env::args_os()) {
+        Ok(cli) => cli,
+        Err(error) => error.exit(),
     };
-    if !matches!(
-        asked.command.as_str(),
-        "new"
-            | "install"
-            | "check"
-            | "test"
-            | "types"
-            | "pack-client"
-            | "check-root"
-    ) {
-        return asked_wrongly(&format!("{} is not a command", asked.command));
-    }
-    if matches!(asked.command.as_str(), "pack-client" | "check-root") {
-        let result = match (
-            asked.command.as_str(),
-            asked.folders.as_slice(),
-            asked.out.as_deref(),
-        ) {
-            ("pack-client", [folder], Some(out))
-                if out
-                    .extension()
-                    .is_some_and(|extension| extension == "bundle") =>
+    match cli.command {
+        Command::PackClient(args) => {
+            match packaged_root::pack(&args.folder, &args.out) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("heiko-plugin: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Command::CheckRoot => match packaged_root::check()
+            .map(|digest| println!("Rendered packaged Luau root {digest}"))
+        {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("heiko-plugin: {error}");
+                ExitCode::FAILURE
+            }
+        },
+        Command::Types(args) => match write_types(args.out.as_deref()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("heiko-plugin: {error}");
+                ExitCode::FAILURE
+            }
+        },
+        command => {
+            if let Command::Test(ref args) = command
+                && let Some(jobs) = args.jobs
             {
-                packaged_root::pack(folder, out)
+                heiko_luau_plugins_host::pool::set_jobs(jobs);
             }
-            ("check-root", [], None) => packaged_root::check()
-                .map(|digest| println!("Rendered packaged Luau root {digest}")),
-            ("pack-client", _, _) => {
-                return asked_wrongly(
-                    "pack-client takes one package folder and --out <file.bundle>",
-                );
-            }
-            _ => return asked_wrongly("check-root takes no paths"),
-        };
-        return match result {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("heiko-plugin: {error}");
-                ExitCode::FAILURE
-            }
-        };
-    }
-    if asked.command == "types" {
-        if !asked.folders.is_empty() {
-            return asked_wrongly("types takes no package folder");
-        }
-        return match write_types(asked.out.as_deref()) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("heiko-plugin: {error}");
-                ExitCode::FAILURE
-            }
-        };
-    }
-    if let Some(jobs) = asked.jobs {
-        heiko_luau_plugins_host::pool::set_jobs(jobs);
-    }
-    heiko_luau_plugins_host::pool::set_timings(timings::read());
-    let here = std::env::current_dir().unwrap_or_default();
-    let runtime = match built_in::runtime() {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("heiko-plugin: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let all = match asked.command.as_str() {
-        "install" => match asked.folders.as_slice() {
-            [folder] => runtime.block_on(install(&asked, folder)),
-            _ => return asked_wrongly("install takes the package's folder"),
-        },
-        "new" => match new(&asked, &here) {
-            Ok(folder) => runtime.block_on(async {
-                match packages::chosen(std::slice::from_ref(&folder), &here) {
-                    Ok(made) => test(&asked, made).await,
-                    Err(error) => fail(&error),
+            heiko_luau_plugins_host::pool::set_timings(timings::read());
+            let here = std::env::current_dir().unwrap_or_default();
+            let runtime = match built_in::runtime() {
+                Ok(runtime) => runtime,
+                Err(error) => {
+                    eprintln!("heiko-plugin: {error}");
+                    return ExitCode::FAILURE;
                 }
-            }),
-            Err(Wrong::Asked(error)) => return asked_wrongly(&error),
-            Err(Wrong::Failed(error)) => fail(&error),
-        },
-        command => loop {
-            let loaded = if command == "test" {
-                packages::chosen_for_test(&asked.folders, &here)
+            };
+            let all = match command {
+                Command::Install(args) => {
+                    runtime.block_on(install(args.json, &args.folder))
+                }
+                Command::New(args) => match new(&args, &here) {
+                    Ok(folder) => runtime.block_on(async {
+                        match packages::chosen(
+                            std::slice::from_ref(&folder),
+                            &here,
+                        ) {
+                            Ok(made) => test(&TestArgs::default(), made).await,
+                            Err(error) => fail(&error),
+                        }
+                    }),
+                    Err(Wrong::Asked(error)) => return asked_wrongly(&error),
+                    Err(Wrong::Failed(error)) => fail(&error),
+                },
+                Command::Check(args) => {
+                    match packages::chosen(&args.folders, &here) {
+                        Ok(packages) => {
+                            runtime.block_on(check(args.json, packages))
+                        }
+                        Err(error) => fail(&error),
+                    }
+                }
+                Command::Test(args) => loop {
+                    let packages =
+                        match packages::chosen_for_test(&args.folders, &here) {
+                            Ok(packages) => packages,
+                            // Watching, a package half-saved is waited out.
+                            Err(error) if args.watch => {
+                                fail(&error);
+                                wait_for_change(&[], &args.folders, &here);
+                                continue;
+                            }
+                            Err(error) => break fail(&error),
+                        };
+                    let digests = digests(&packages);
+                    let all = runtime.block_on(test(&args, packages));
+                    if !args.watch {
+                        break all;
+                    }
+                    wait_for_change(&digests, &args.folders, &here);
+                },
+                Command::PackClient(_)
+                | Command::CheckRoot
+                | Command::Types(_) => unreachable!(),
+            };
+            if all {
+                ExitCode::SUCCESS
             } else {
-                packages::chosen(&asked.folders, &here)
-            };
-            let packages = match loaded {
-                Ok(packages) => packages,
-                // Watching, a package half-saved is waited out.
-                Err(error) if asked.watch && command == "test" => {
-                    fail(&error);
-                    wait_for_change(&[], &asked.folders, &here);
-                    continue;
-                }
-                Err(error) => break fail(&error),
-            };
-            let digests = digests(&packages);
-            let all = runtime.block_on(async {
-                if command == "check" {
-                    check(&asked, packages).await
-                } else {
-                    test(&asked, packages).await
-                }
-            });
-            if !(asked.watch && command == "test") {
-                break all;
+                ExitCode::FAILURE
             }
-            wait_for_change(&digests, &asked.folders, &here);
-        },
-    };
-    if all {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+        }
     }
 }
 
 /// `install`: whether the package passed and is committed.
-async fn install(asked: &Asked, folder: &std::path::Path) -> bool {
+async fn install(json: bool, folder: &std::path::Path) -> bool {
     let vcs = heiko_vcs::JjVcs {
         identity: heiko_vcs::Identity::default(),
     };
@@ -423,7 +419,7 @@ async fn install(asked: &Asked, folder: &std::path::Path) -> bool {
     .await
     {
         Ok(installed) => {
-            if asked.json {
+            if json {
                 println!("{}", json!(installed));
             } else {
                 println!(
@@ -487,21 +483,17 @@ enum Wrong {
 }
 
 /// `new`: writes the package the arguments name, and says where.
-fn new(asked: &Asked, here: &std::path::Path) -> Result<PathBuf, Wrong> {
+fn new(args: &NewArgs, here: &std::path::Path) -> Result<PathBuf, Wrong> {
     use heiko_luau_plugins_host::scaffold;
-    let [name] = asked.folders.as_slice() else {
-        return Err(Wrong::Asked("new takes the package's name".into()));
-    };
-    let name = name.to_string_lossy();
-    scaffold::check_name(&name, asked.built_in).map_err(Wrong::Asked)?;
-    let dir = if asked.built_in {
+    scaffold::check_name(&args.name, args.built_in).map_err(Wrong::Asked)?;
+    let dir = if args.built_in {
         scaffold::checkout_plugins(here).map_err(Wrong::Failed)?
     } else {
-        asked.within.clone().unwrap_or_else(|| here.to_owned())
+        args.within.clone().unwrap_or_else(|| here.to_owned())
     };
-    let folder = scaffold::write(&dir, &name).map_err(Wrong::Failed)?;
-    if asked.built_in {
-        scaffold::list(&dir, &name).map_err(Wrong::Failed)?;
+    let folder = scaffold::write(&dir, &args.name).map_err(Wrong::Failed)?;
+    if args.built_in {
+        scaffold::list(&dir, &args.name).map_err(Wrong::Failed)?;
     }
     println!("wrote {}", folder.display());
     Ok(folder)
@@ -537,33 +529,33 @@ fn chosen_digests(folders: &[PathBuf], here: &std::path::Path) -> Vec<String> {
 }
 
 fn asked_wrongly(error: &str) -> ExitCode {
-    eprintln!("heiko-plugin: {error}\n\n{USAGE}");
+    eprintln!("heiko-plugin: {error}");
     ExitCode::from(2)
 }
 
 /// `check`: whether every package loads.
-async fn check(asked: &Asked, packages: Vec<Package>) -> bool {
+async fn check(json: bool, packages: Vec<Package>) -> bool {
     let mut all = true;
     let mut found = Vec::new();
     for Package { files, .. } in packages {
         let name = files.manifest.name.clone();
         match packages::summary(files).await {
             Ok(summary) => {
-                if !asked.json {
+                if !json {
                     print_summary(&summary);
                 }
                 found.push(json!(summary));
             }
             Err(error) => {
                 all = false;
-                if !asked.json {
+                if !json {
                     eprintln!("{error}");
                 }
                 found.push(json!({ "name": name, "error": error }));
             }
         }
     }
-    if asked.json {
+    if json {
         println!("{}", json!(found));
     }
     all
@@ -628,7 +620,7 @@ fn print_summary(summary: &packages::Summary) {
     }
 }
 
-fn screen_profile(asked: &Asked) -> Result<ScreenProfile, String> {
+fn screen_profile(asked: &TestArgs) -> Result<ScreenProfile, String> {
     use heiko_ui_rune::shell::packaged_root;
 
     let root = match asked.screen_root.as_deref() {
@@ -652,7 +644,7 @@ fn screen_profile(asked: &Asked) -> Result<ScreenProfile, String> {
 }
 
 /// `test`: whether every package loads and passes.
-async fn test(asked: &Asked, packages: Vec<Package>) -> bool {
+async fn test(asked: &TestArgs, packages: Vec<Package>) -> bool {
     let profile = match screen_profile(asked) {
         Ok(profile) => profile,
         Err(error) => {
@@ -772,7 +764,7 @@ async fn test(asked: &Asked, packages: Vec<Package>) -> bool {
 }
 
 /// Diagnostic when a user-requested filter or replay selected zero tests.
-fn empty_selection_diagnostic(asked: &Asked) -> Option<String> {
+fn empty_selection_diagnostic(asked: &TestArgs) -> Option<String> {
     match (asked.filter.as_deref(), asked.reproduce.is_some()) {
         (Some(filter), true) => Some(format!(
             "no tests matched --filter {filter:?} with --reproduce"
@@ -834,15 +826,21 @@ mod timings {
 
 #[cfg(test)]
 mod tests {
+    use clap::error::ErrorKind;
+
     use super::*;
 
-    fn args(items: &[&str]) -> Vec<String> {
-        items.iter().map(|s| (*s).to_owned()).collect()
+    fn parse(items: &[&str]) -> Result<Cli, clap::Error> {
+        try_parse_from(
+            std::iter::once("heiko-plugin").chain(items.iter().copied()),
+        )
     }
 
     #[test]
     fn parse_hegel_cli_options() {
-        let Cli::Run(asked) = parse(&args(&[
+        let Cli {
+            command: Command::Test(asked),
+        } = parse(&[
             "test",
             "plugins/heiko-memory",
             "--filter",
@@ -855,9 +853,10 @@ mod tests {
             "BLOB123",
             "--timeout",
             "15",
-        ]))
-        .expect("valid flags") else {
-            panic!("expected Run");
+        ])
+        .expect("valid flags")
+        else {
+            panic!("expected Test");
         };
         assert_eq!(asked.filter.as_deref(), Some("memory"));
         assert_eq!(asked.seed, Some(42));
@@ -868,22 +867,49 @@ mod tests {
 
     #[test]
     fn parse_help_on_subcommands_without_stealing_option_values() {
-        assert!(matches!(parse(&args(&["--help"])), Ok(Cli::Help)));
-        assert!(matches!(parse(&args(&["test", "--help"])), Ok(Cli::Help)));
-        assert!(matches!(parse(&args(&["check", "-h"])), Ok(Cli::Help)));
-        let Cli::Run(asked) =
-            parse(&args(&["test", "--filter", "-h"])).expect("valid")
+        assert_eq!(
+            parse(&["--help"]).unwrap_err().kind(),
+            ErrorKind::DisplayHelp
+        );
+        assert_eq!(
+            parse(&["test", "--help"]).unwrap_err().kind(),
+            ErrorKind::DisplayHelp
+        );
+        assert_eq!(
+            parse(&["check", "-h"]).unwrap_err().kind(),
+            ErrorKind::DisplayHelp
+        );
+        let Cli {
+            command: Command::Test(asked),
+        } = parse(&["test", "--filter", "-h"]).expect("valid")
         else {
-            panic!("expected Run");
+            panic!("expected Test");
         };
         assert_eq!(asked.filter.as_deref(), Some("-h"));
     }
 
     #[test]
     fn parse_rejects_bless_with_filter_and_bad_numbers() {
-        assert!(parse(&args(&["test", "--bless", "--filter", "x"])).is_err());
-        assert!(parse(&args(&["test", "--cases", "0"])).is_err());
-        assert!(parse(&args(&["test", "--timeout", "0"])).is_err());
-        assert!(parse(&args(&["test", "--seed", "not-a-num"])).is_err());
+        for bad in [
+            &["test", "--bless", "--filter", "x"][..],
+            &["test", "--cases", "0"],
+            &["test", "--timeout", "0"],
+            &["test", "--seed", "not-a-num"],
+            &["test", "--jobs", "0"],
+            &["test", "--screen-contribution", "x"],
+            &[
+                "test",
+                "--screen-root",
+                "native",
+                "--screen-contribution",
+                "x",
+            ],
+            &["check", "--screen-root", "native"],
+            &["pack-client", ".", "--out", "not-a-bundle.txt"],
+            &["check-root", "extra"],
+        ] {
+            let err = parse(bad).unwrap_err();
+            assert_eq!(err.exit_code(), 2, "{bad:?}: {err}");
+        }
     }
 }

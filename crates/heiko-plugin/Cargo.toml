@@ -9,6 +9,7 @@ publish.workspace = true
 autotests = false
 
 [dependencies]
+clap.workspace = true
 # Packages tested at once.
 futures-util.workspace = true
 rustix.workspace = true
