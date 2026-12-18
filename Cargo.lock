@@ -3345,6 +3345,8 @@ name = "heiko-cbor-json"
 version = "0.1.0"
 dependencies = [
  "minicbor",
+ "minicbor-serde",
+ "serde",
  "serde_json",
 ]
 
@@ -3461,6 +3463,7 @@ dependencies = [
  "hegeltest",
  "hex",
  "minicbor",
+ "minicbor-serde",
  "serde",
  "serde_json",
  "similar",
@@ -5400,6 +5403,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "minicbor-serde"
+version = "0.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b05ae1ca1d2c55196b389c8308119aa0e2aa8d31115f018dcc23ba3c5d350eb3"
+dependencies = [
+ "minicbor",
+ "serde",
 ]
 
 [[package]]

@@ -390,439 +390,299 @@ pub fn hash_value_with_size<T: Encode<()> + ?Sized>(
 }
 
 /// Streams any `serde::Serialize` value directly into a domain-separated
-/// BLAKE3 hasher with zero intermediate buffer or JSON allocation.
+/// BLAKE3 hasher as CBOR with zero intermediate buffer or JSON allocation.
 ///
 /// Intended for in-process change-detection digests (such as UI view
 /// revisions) over types that only implement `serde::Serialize`.
 pub fn hash_serde<T: Serialize + ?Sized>(
     value: &T,
 ) -> Result<Hash, CanonicalError> {
-    let mut ser = Blake3Serializer(blake3::Hasher::new_keyed(&DOMAIN_VALUE));
-    value
+    let mut hasher = blake3::Hasher::new_keyed(&DOMAIN_VALUE);
+    let mut ser = minicbor_serde::Serializer::new(
+        mc_encode::write::Writer::new(&mut hasher),
+    );
+    Normalized(value)
         .serialize(&mut ser)
-        .map_err(|err| CanonicalError::Encode(err.0))?;
-    Ok(*ser.0.finalize().as_bytes())
+        .map_err(|err| CanonicalError::Encode(err.to_string()))?;
+    Ok(*hasher.finalize().as_bytes())
 }
 
-#[derive(Debug)]
-struct SerError(String);
+/// Normalizes `-0.0` to `+0.0` and `NaN` to a canonical quiet NaN across any
+/// `serde::Serialize` value before handing off to an underlying serializer.
+struct Normalized<'a, T: ?Sized>(&'a T);
 
-impl std::fmt::Display for SerError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for SerError {}
-
-impl serde::ser::Error for SerError {
-    fn custom<T: std::fmt::Display>(msg: T) -> Self {
-        Self(msg.to_string())
+impl<T: Serialize + ?Sized> Serialize for Normalized<'_, T> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        self.0.serialize(NormalizingSerializer(serializer))
     }
 }
 
-struct Blake3Serializer(blake3::Hasher);
+struct NormalizingSerializer<S>(S);
 
-impl Blake3Serializer {
-    #[inline]
-    fn tag(&mut self, tag: u8) {
-        self.0.update(&[tag]);
-    }
-
-    #[inline]
-    fn len_prefixed(&mut self, bytes: &[u8]) {
-        self.0.update(&(bytes.len() as u64).to_le_bytes());
-        self.0.update(bytes);
-    }
+macro_rules! forward_primitive {
+    ($($method:ident($ty:ty)),* $(,)?) => {
+        $(
+            fn $method(self, v: $ty) -> Result<S::Ok, S::Error> {
+                self.0.$method(v)
+            }
+        )*
+    };
 }
 
-impl serde::Serializer for &mut Blake3Serializer {
-    type Ok = ();
-    type Error = SerError;
-    type SerializeSeq = Self;
-    type SerializeTuple = Self;
-    type SerializeTupleStruct = Self;
-    type SerializeTupleVariant = Self;
-    type SerializeMap = Self;
-    type SerializeStruct = Self;
-    type SerializeStructVariant = Self;
+impl<S: serde::Serializer> serde::Serializer for NormalizingSerializer<S> {
+    type Ok = S::Ok;
+    type Error = S::Error;
+    type SerializeSeq = NormalizedCompound<S::SerializeSeq>;
+    type SerializeTuple = NormalizedCompound<S::SerializeTuple>;
+    type SerializeTupleStruct = NormalizedCompound<S::SerializeTupleStruct>;
+    type SerializeTupleVariant = NormalizedCompound<S::SerializeTupleVariant>;
+    type SerializeMap = NormalizedCompound<S::SerializeMap>;
+    type SerializeStruct = NormalizedCompound<S::SerializeStruct>;
+    type SerializeStructVariant = NormalizedCompound<S::SerializeStructVariant>;
 
-    fn serialize_bool(self, v: bool) -> Result<(), SerError> {
-        self.tag(0x01);
-        self.0.update(&[u8::from(v)]);
-        Ok(())
-    }
+    forward_primitive!(
+        serialize_bool(bool),
+        serialize_i8(i8),
+        serialize_i16(i16),
+        serialize_i32(i32),
+        serialize_i64(i64),
+        serialize_i128(i128),
+        serialize_u8(u8),
+        serialize_u16(u16),
+        serialize_u32(u32),
+        serialize_u64(u64),
+        serialize_u128(u128),
+        serialize_char(char),
+        serialize_str(&str),
+        serialize_bytes(&[u8]),
+    );
 
-    fn serialize_i8(self, v: i8) -> Result<(), SerError> {
-        self.tag(0x02);
-        self.0.update(&v.to_le_bytes());
-        Ok(())
-    }
-
-    fn serialize_i16(self, v: i16) -> Result<(), SerError> {
-        self.tag(0x03);
-        self.0.update(&v.to_le_bytes());
-        Ok(())
-    }
-
-    fn serialize_i32(self, v: i32) -> Result<(), SerError> {
-        self.tag(0x04);
-        self.0.update(&v.to_le_bytes());
-        Ok(())
-    }
-
-    fn serialize_i64(self, v: i64) -> Result<(), SerError> {
-        self.tag(0x05);
-        self.0.update(&v.to_le_bytes());
-        Ok(())
-    }
-
-    fn serialize_i128(self, v: i128) -> Result<(), SerError> {
-        self.tag(0x06);
-        self.0.update(&v.to_le_bytes());
-        Ok(())
-    }
-
-    fn serialize_u8(self, v: u8) -> Result<(), SerError> {
-        self.tag(0x07);
-        self.0.update(&v.to_le_bytes());
-        Ok(())
-    }
-
-    fn serialize_u16(self, v: u16) -> Result<(), SerError> {
-        self.tag(0x08);
-        self.0.update(&v.to_le_bytes());
-        Ok(())
-    }
-
-    fn serialize_u32(self, v: u32) -> Result<(), SerError> {
-        self.tag(0x09);
-        self.0.update(&v.to_le_bytes());
-        Ok(())
-    }
-
-    fn serialize_u64(self, v: u64) -> Result<(), SerError> {
-        self.tag(0x0a);
-        self.0.update(&v.to_le_bytes());
-        Ok(())
-    }
-
-    fn serialize_u128(self, v: u128) -> Result<(), SerError> {
-        self.tag(0x0b);
-        self.0.update(&v.to_le_bytes());
-        Ok(())
-    }
-
-    fn serialize_f32(self, v: f32) -> Result<(), SerError> {
-        self.tag(0x0c);
-        let bits = if v.is_nan() {
-            0x7fc0_0000u32
+    fn serialize_f32(self, v: f32) -> Result<S::Ok, S::Error> {
+        let v = if v.is_nan() {
+            f32::from_bits(0x7fc0_0000)
         } else if v == 0.0 {
-            0.0f32.to_bits()
+            0.0
         } else {
-            v.to_bits()
+            v
         };
-        self.0.update(&bits.to_le_bytes());
-        Ok(())
+        self.0.serialize_f32(v)
     }
 
-    fn serialize_f64(self, v: f64) -> Result<(), SerError> {
-        self.tag(0x0d);
-        let bits = if v.is_nan() {
-            0x7ff8_0000_0000_0000u64
+    fn serialize_f64(self, v: f64) -> Result<S::Ok, S::Error> {
+        let v = if v.is_nan() {
+            f64::from_bits(0x7ff8_0000_0000_0000)
         } else if v == 0.0 {
-            0.0f64.to_bits()
+            0.0
         } else {
-            v.to_bits()
+            v
         };
-        self.0.update(&bits.to_le_bytes());
-        Ok(())
+        self.0.serialize_f64(v)
     }
 
-    fn serialize_char(self, v: char) -> Result<(), SerError> {
-        self.tag(0x0e);
-        self.0.update(&(v as u32).to_le_bytes());
-        Ok(())
-    }
-
-    fn serialize_str(self, v: &str) -> Result<(), SerError> {
-        self.tag(0x0f);
-        self.len_prefixed(v.as_bytes());
-        Ok(())
-    }
-
-    fn serialize_bytes(self, v: &[u8]) -> Result<(), SerError> {
-        self.tag(0x10);
-        self.len_prefixed(v);
-        Ok(())
-    }
-
-    fn serialize_none(self) -> Result<(), SerError> {
-        self.tag(0x11);
-        Ok(())
+    fn serialize_none(self) -> Result<S::Ok, S::Error> {
+        self.0.serialize_none()
     }
 
     fn serialize_some<T: Serialize + ?Sized>(
         self,
         value: &T,
-    ) -> Result<(), SerError> {
-        self.tag(0x12);
-        value.serialize(self)
+    ) -> Result<S::Ok, S::Error> {
+        self.0.serialize_some(&Normalized(value))
     }
 
-    fn serialize_unit(self) -> Result<(), SerError> {
-        self.tag(0x13);
-        Ok(())
+    fn serialize_unit(self) -> Result<S::Ok, S::Error> {
+        self.0.serialize_unit()
     }
 
-    fn serialize_unit_struct(self, name: &'static str) -> Result<(), SerError> {
-        self.tag(0x14);
-        self.len_prefixed(name.as_bytes());
-        Ok(())
+    fn serialize_unit_struct(
+        self,
+        name: &'static str,
+    ) -> Result<S::Ok, S::Error> {
+        self.0.serialize_unit_struct(name)
     }
 
     fn serialize_unit_variant(
         self,
-        _name: &'static str,
+        name: &'static str,
         variant_index: u32,
         variant: &'static str,
-    ) -> Result<(), SerError> {
-        self.tag(0x15);
-        self.0.update(&variant_index.to_le_bytes());
-        self.len_prefixed(variant.as_bytes());
-        Ok(())
+    ) -> Result<S::Ok, S::Error> {
+        self.0.serialize_unit_variant(name, variant_index, variant)
     }
 
     fn serialize_newtype_struct<T: Serialize + ?Sized>(
         self,
-        _name: &'static str,
+        name: &'static str,
         value: &T,
-    ) -> Result<(), SerError> {
-        self.tag(0x16);
-        value.serialize(self)
+    ) -> Result<S::Ok, S::Error> {
+        self.0.serialize_newtype_struct(name, &Normalized(value))
     }
 
     fn serialize_newtype_variant<T: Serialize + ?Sized>(
         self,
-        _name: &'static str,
+        name: &'static str,
         variant_index: u32,
         variant: &'static str,
         value: &T,
-    ) -> Result<(), SerError> {
-        self.tag(0x17);
-        self.0.update(&variant_index.to_le_bytes());
-        self.len_prefixed(variant.as_bytes());
-        value.serialize(self)
+    ) -> Result<S::Ok, S::Error> {
+        self.0.serialize_newtype_variant(
+            name,
+            variant_index,
+            variant,
+            &Normalized(value),
+        )
     }
 
     fn serialize_seq(
         self,
-        _len: Option<usize>,
-    ) -> Result<Self::SerializeSeq, SerError> {
-        self.tag(0x18);
-        Ok(self)
+        len: Option<usize>,
+    ) -> Result<Self::SerializeSeq, S::Error> {
+        self.0.serialize_seq(len).map(NormalizedCompound)
     }
 
     fn serialize_tuple(
         self,
-        _len: usize,
-    ) -> Result<Self::SerializeTuple, SerError> {
-        self.tag(0x1a);
-        Ok(self)
+        len: usize,
+    ) -> Result<Self::SerializeTuple, S::Error> {
+        self.0.serialize_tuple(len).map(NormalizedCompound)
     }
 
     fn serialize_tuple_struct(
         self,
-        _name: &'static str,
-        _len: usize,
-    ) -> Result<Self::SerializeTupleStruct, SerError> {
-        self.tag(0x1c);
-        Ok(self)
+        name: &'static str,
+        len: usize,
+    ) -> Result<Self::SerializeTupleStruct, S::Error> {
+        self.0
+            .serialize_tuple_struct(name, len)
+            .map(NormalizedCompound)
     }
 
     fn serialize_tuple_variant(
         self,
-        _name: &'static str,
+        name: &'static str,
         variant_index: u32,
         variant: &'static str,
-        _len: usize,
-    ) -> Result<Self::SerializeTupleVariant, SerError> {
-        self.tag(0x1d);
-        self.0.update(&variant_index.to_le_bytes());
-        self.len_prefixed(variant.as_bytes());
-        Ok(self)
+        len: usize,
+    ) -> Result<Self::SerializeTupleVariant, S::Error> {
+        self.0
+            .serialize_tuple_variant(name, variant_index, variant, len)
+            .map(NormalizedCompound)
     }
 
     fn serialize_map(
         self,
-        _len: Option<usize>,
-    ) -> Result<Self::SerializeMap, SerError> {
-        self.tag(0x1e);
-        Ok(self)
+        len: Option<usize>,
+    ) -> Result<Self::SerializeMap, S::Error> {
+        self.0.serialize_map(len).map(NormalizedCompound)
     }
 
     fn serialize_struct(
         self,
-        _name: &'static str,
-        _len: usize,
-    ) -> Result<Self::SerializeStruct, SerError> {
-        self.tag(0x20);
-        Ok(self)
+        name: &'static str,
+        len: usize,
+    ) -> Result<Self::SerializeStruct, S::Error> {
+        self.0.serialize_struct(name, len).map(NormalizedCompound)
     }
 
     fn serialize_struct_variant(
         self,
-        _name: &'static str,
+        name: &'static str,
         variant_index: u32,
         variant: &'static str,
-        _len: usize,
-    ) -> Result<Self::SerializeStructVariant, SerError> {
-        self.tag(0x21);
-        self.0.update(&variant_index.to_le_bytes());
-        self.len_prefixed(variant.as_bytes());
-        Ok(self)
+        len: usize,
+    ) -> Result<Self::SerializeStructVariant, S::Error> {
+        self.0
+            .serialize_struct_variant(name, variant_index, variant, len)
+            .map(NormalizedCompound)
+    }
+
+    fn is_human_readable(&self) -> bool {
+        self.0.is_human_readable()
     }
 }
 
-impl serde::ser::SerializeSeq for &mut Blake3Serializer {
-    type Ok = ();
-    type Error = SerError;
+struct NormalizedCompound<C>(C);
 
-    fn serialize_element<T: Serialize + ?Sized>(
-        &mut self,
-        value: &T,
-    ) -> Result<(), SerError> {
-        self.tag(0xfe);
-        value.serialize(&mut **self)
-    }
+macro_rules! impl_normalized_compound {
+    ($trait:ident, $method:ident) => {
+        impl<C: serde::ser::$trait> serde::ser::$trait
+            for NormalizedCompound<C>
+        {
+            type Ok = C::Ok;
+            type Error = C::Error;
 
-    fn end(self) -> Result<(), SerError> {
-        self.tag(0xff);
-        Ok(())
-    }
+            fn $method<T: Serialize + ?Sized>(
+                &mut self,
+                value: &T,
+            ) -> Result<(), C::Error> {
+                self.0.$method(&Normalized(value))
+            }
+
+            fn end(self) -> Result<C::Ok, C::Error> {
+                self.0.end()
+            }
+        }
+    };
 }
 
-impl serde::ser::SerializeTuple for &mut Blake3Serializer {
-    type Ok = ();
-    type Error = SerError;
+impl_normalized_compound!(SerializeSeq, serialize_element);
+impl_normalized_compound!(SerializeTuple, serialize_element);
+impl_normalized_compound!(SerializeTupleStruct, serialize_field);
+impl_normalized_compound!(SerializeTupleVariant, serialize_field);
 
-    fn serialize_element<T: Serialize + ?Sized>(
-        &mut self,
-        value: &T,
-    ) -> Result<(), SerError> {
-        self.tag(0xfe);
-        value.serialize(&mut **self)
-    }
-
-    fn end(self) -> Result<(), SerError> {
-        self.tag(0xff);
-        Ok(())
-    }
-}
-
-impl serde::ser::SerializeTupleStruct for &mut Blake3Serializer {
-    type Ok = ();
-    type Error = SerError;
-
-    fn serialize_field<T: Serialize + ?Sized>(
-        &mut self,
-        value: &T,
-    ) -> Result<(), SerError> {
-        self.tag(0xfe);
-        value.serialize(&mut **self)
-    }
-
-    fn end(self) -> Result<(), SerError> {
-        self.tag(0xff);
-        Ok(())
-    }
-}
-
-impl serde::ser::SerializeTupleVariant for &mut Blake3Serializer {
-    type Ok = ();
-    type Error = SerError;
-
-    fn serialize_field<T: Serialize + ?Sized>(
-        &mut self,
-        value: &T,
-    ) -> Result<(), SerError> {
-        self.tag(0xfe);
-        value.serialize(&mut **self)
-    }
-
-    fn end(self) -> Result<(), SerError> {
-        self.tag(0xff);
-        Ok(())
-    }
-}
-
-impl serde::ser::SerializeMap for &mut Blake3Serializer {
-    type Ok = ();
-    type Error = SerError;
+impl<C: serde::ser::SerializeMap> serde::ser::SerializeMap
+    for NormalizedCompound<C>
+{
+    type Ok = C::Ok;
+    type Error = C::Error;
 
     fn serialize_key<T: Serialize + ?Sized>(
         &mut self,
         key: &T,
-    ) -> Result<(), SerError> {
-        self.tag(0xfc);
-        key.serialize(&mut **self)
+    ) -> Result<(), C::Error> {
+        self.0.serialize_key(&Normalized(key))
     }
 
     fn serialize_value<T: Serialize + ?Sized>(
         &mut self,
         value: &T,
-    ) -> Result<(), SerError> {
-        self.tag(0xfd);
-        value.serialize(&mut **self)
+    ) -> Result<(), C::Error> {
+        self.0.serialize_value(&Normalized(value))
     }
 
-    fn end(self) -> Result<(), SerError> {
-        self.tag(0xff);
-        Ok(())
+    fn end(self) -> Result<C::Ok, C::Error> {
+        self.0.end()
     }
 }
 
-impl serde::ser::SerializeStruct for &mut Blake3Serializer {
-    type Ok = ();
-    type Error = SerError;
+macro_rules! impl_normalized_struct_compound {
+    ($trait:ident) => {
+        impl<C: serde::ser::$trait> serde::ser::$trait
+            for NormalizedCompound<C>
+        {
+            type Ok = C::Ok;
+            type Error = C::Error;
 
-    fn serialize_field<T: Serialize + ?Sized>(
-        &mut self,
-        key: &'static str,
-        value: &T,
-    ) -> Result<(), SerError> {
-        self.tag(0xfc);
-        self.len_prefixed(key.as_bytes());
-        self.tag(0xfd);
-        value.serialize(&mut **self)
-    }
+            fn serialize_field<T: Serialize + ?Sized>(
+                &mut self,
+                key: &'static str,
+                value: &T,
+            ) -> Result<(), C::Error> {
+                self.0.serialize_field(key, &Normalized(value))
+            }
 
-    fn end(self) -> Result<(), SerError> {
-        self.tag(0xff);
-        Ok(())
-    }
+            fn end(self) -> Result<C::Ok, C::Error> {
+                self.0.end()
+            }
+        }
+    };
 }
 
-impl serde::ser::SerializeStructVariant for &mut Blake3Serializer {
-    type Ok = ();
-    type Error = SerError;
-
-    fn serialize_field<T: Serialize + ?Sized>(
-        &mut self,
-        key: &'static str,
-        value: &T,
-    ) -> Result<(), SerError> {
-        self.tag(0xfc);
-        self.len_prefixed(key.as_bytes());
-        self.tag(0xfd);
-        value.serialize(&mut **self)
-    }
-
-    fn end(self) -> Result<(), SerError> {
-        self.tag(0xff);
-        Ok(())
-    }
-}
+impl_normalized_struct_compound!(SerializeStruct);
+impl_normalized_struct_compound!(SerializeStructVariant);
 
 #[cfg(test)]
 mod tests {
@@ -841,6 +701,14 @@ mod tests {
         assert_eq!(
             hash_serde(&(-0.0f64)).unwrap(),
             hash_serde(&0.0f64).unwrap(),
+        );
+        assert_eq!(
+            hash_serde(&vec![-0.0f64]).unwrap(),
+            hash_serde(&vec![0.0f64]).unwrap(),
+        );
+        assert_eq!(
+            hash_serde(&(-0.0f32)).unwrap(),
+            hash_serde(&0.0f32).unwrap(),
         );
     }
 }

@@ -9,4 +9,6 @@ publish.workspace = true
 
 [dependencies]
 minicbor.workspace = true
+minicbor-serde.workspace = true
+serde.workspace = true
 serde_json.workspace = true

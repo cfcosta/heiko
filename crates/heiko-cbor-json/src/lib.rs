@@ -5,7 +5,7 @@
 //! The bytes are a wire and storage format: the tests below pin them
 //! for each codec.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fmt};
 
 use minicbor::{
     Decoder,
@@ -14,7 +14,8 @@ use minicbor::{
     decode as mc_decode,
     encode as mc_encode,
 };
-use serde_json::{Map, Number, Value};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 /// Maximum nesting depth allowed when decoding arbitrary CBOR into a
 /// `serde_json::Value` so malformed input cannot overflow the stack.
@@ -25,193 +26,238 @@ pub fn encode<C, W: mc_encode::Write>(
     e: &mut Encoder<W>,
     _ctx: &mut C,
 ) -> Result<(), mc_encode::Error<W::Error>> {
-    encode_value(v, e)
+    encode_serde(&NormalizedValue(v), e)
 }
 
 pub fn decode<C>(
     d: &mut Decoder<'_>,
     _ctx: &mut C,
 ) -> Result<Value, mc_decode::Error> {
-    decode_value(d, 0)
+    decode_serde(d)
 }
 
-fn encode_value<W: mc_encode::Write>(
-    v: &Value,
+/// Bridges an arbitrary `minicbor::encode::Write` (whose error type may not
+/// implement `core::error::Error + 'static`) into `minicbor_serde::Serializer`.
+struct WriteBridge<'a, W: mc_encode::Write> {
+    writer: &'a mut W,
+    err: Option<W::Error>,
+}
+
+#[derive(Debug)]
+struct BridgeError;
+
+impl fmt::Display for BridgeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("CBOR writer error")
+    }
+}
+
+impl std::error::Error for BridgeError {}
+
+impl<W: mc_encode::Write> mc_encode::Write for WriteBridge<'_, W> {
+    type Error = BridgeError;
+
+    fn write_all(&mut self, buf: &[u8]) -> Result<(), BridgeError> {
+        self.writer.write_all(buf).map_err(|err| {
+            self.err = Some(err);
+            BridgeError
+        })
+    }
+}
+
+/// Normalizes `-0.0` floats to `+0.0` while delegating all other `Value`
+/// serialization to `serde_json` + `minicbor-serde`.
+struct NormalizedValue<'a>(&'a Value);
+
+impl Serialize for NormalizedValue<'_> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match self.0 {
+            Value::Number(n) if n.is_f64() && n.as_f64() == Some(0.0) => {
+                serializer.serialize_f64(0.0)
+            }
+            Value::Array(items) => {
+                serializer.collect_seq(items.iter().map(NormalizedValue))
+            }
+            Value::Object(map) => serializer
+                .collect_map(map.iter().map(|(k, v)| (k, NormalizedValue(v)))),
+            other => other.serialize(serializer),
+        }
+    }
+}
+
+struct NormalizedMap<'a>(&'a Map<String, Value>);
+
+impl Serialize for NormalizedMap<'_> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer
+            .collect_map(self.0.iter().map(|(k, v)| (k, NormalizedValue(v))))
+    }
+}
+
+struct NormalizedSlice<'a>(&'a [Value]);
+
+impl Serialize for NormalizedSlice<'_> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.iter().map(NormalizedValue))
+    }
+}
+
+struct NormalizedBtree<'a>(&'a BTreeMap<String, Value>);
+
+impl Serialize for NormalizedBtree<'_> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer
+            .collect_map(self.0.iter().map(|(k, v)| (k, NormalizedValue(v))))
+    }
+}
+
+struct NormalizedNestedBtree<'a>(&'a BTreeMap<String, BTreeMap<String, Value>>);
+
+impl Serialize for NormalizedNestedBtree<'_> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer
+            .collect_map(self.0.iter().map(|(k, v)| (k, NormalizedBtree(v))))
+    }
+}
+
+fn encode_serde<T: Serialize + ?Sized, W: mc_encode::Write>(
+    value: &T,
     e: &mut Encoder<W>,
 ) -> Result<(), mc_encode::Error<W::Error>> {
-    match v {
-        Value::Null => {
-            e.null()?;
-        }
-        Value::Bool(b) => {
-            e.bool(*b)?;
-        }
-        Value::Number(n) => {
-            if let Some(u) = n.as_u64() {
-                e.u64(u)?;
-            } else if let Some(i) = n.as_i64() {
-                e.i64(i)?;
-            } else if let Some(f) = n.as_f64() {
-                e.f64(if f == 0.0 { 0.0 } else { f })?;
-            } else {
-                return Err(mc_encode::Error::message(
-                    "unsupported JSON number representation",
-                ));
-            }
-        }
-        Value::String(s) => {
-            e.str(s)?;
-        }
-        Value::Array(items) => {
-            e.array(items.len() as u64)?;
-            for item in items {
-                encode_value(item, e)?;
-            }
-        }
-        Value::Object(map) => {
-            e.map(map.len() as u64)?;
-            for (k, val) in map {
-                e.str(k)?;
-                encode_value(val, e)?;
-            }
-        }
+    let mut bridge = WriteBridge {
+        writer: e.writer_mut(),
+        err: None,
+    };
+    let mut ser = minicbor_serde::Serializer::new(&mut bridge);
+    ser.serialize_unit_as_null(true);
+    if let Err(ser_err) = value.serialize(&mut ser) {
+        return match bridge.err.take() {
+            Some(write_err) => Err(mc_encode::Error::write(write_err)),
+            None => Err(mc_encode::Error::message(ser_err.to_string())),
+        };
     }
     Ok(())
 }
 
-/// Reads a CBOR array of either length form, one `item` per element.
-fn decode_items<'b, T>(
-    d: &mut Decoder<'b>,
-    mut item: impl FnMut(&mut Decoder<'b>) -> Result<T, mc_decode::Error>,
-) -> Result<Vec<T>, mc_decode::Error> {
-    let mut items = Vec::new();
-    match d.array()? {
-        Some(n) => {
-            for _ in 0..n {
-                items.push(item(d)?);
-            }
-        }
-        None => {
-            while d.datatype()? != Type::Break {
-                items.push(item(d)?);
-            }
-            d.skip()?;
-        }
-    }
-    Ok(items)
-}
-
-/// Reads a text-keyed CBOR map of either length form: `value` reads
-/// each entry's value and `put` takes the entry.
-fn decode_entries<'b, T>(
-    d: &mut Decoder<'b>,
-    mut value: impl FnMut(&mut Decoder<'b>) -> Result<T, mc_decode::Error>,
-    mut put: impl FnMut(String, T) -> Result<(), mc_decode::Error>,
+/// Iteratively validates nesting depth (preventing stack overflow on malicious
+/// input) and rejects non-finite floats before `minicbor-serde` deserializes
+/// the CBOR item at `d.position()`.
+fn validate_cbor(
+    d: &Decoder<'_>,
+    max_depth: usize,
 ) -> Result<(), mc_decode::Error> {
-    match d.map()? {
-        Some(n) => {
-            for _ in 0..n {
-                let k = d.str()?.to_owned();
-                let v = value(d)?;
-                put(k, v)?;
+    enum Frame {
+        Definite(u64),
+        Indefinite,
+    }
+
+    let mut probe = d.clone();
+    let mut stack: Vec<Frame> = Vec::new();
+    let mut remaining_root = true;
+
+    loop {
+        if let Some(top) = stack.last_mut() {
+            match top {
+                Frame::Definite(0) => {
+                    stack.pop();
+                    continue;
+                }
+                Frame::Definite(n) => {
+                    *n -= 1;
+                }
+                Frame::Indefinite => {
+                    if probe.datatype()? == Type::Break {
+                        probe.skip()?;
+                        stack.pop();
+                        continue;
+                    }
+                }
+            }
+        } else if remaining_root {
+            remaining_root = false;
+        } else {
+            return Ok(());
+        }
+
+        match probe.datatype()? {
+            Type::Array | Type::ArrayIndef => {
+                if stack.len() >= max_depth {
+                    return Err(mc_decode::Error::message(
+                        "CBOR value exceeds maximum nesting depth",
+                    ));
+                }
+                match probe.array()? {
+                    Some(n) if n > 0 => stack.push(Frame::Definite(n)),
+                    Some(_) => {}
+                    None => stack.push(Frame::Indefinite),
+                }
+            }
+            Type::Map | Type::MapIndef => {
+                if stack.len() >= max_depth {
+                    return Err(mc_decode::Error::message(
+                        "CBOR map exceeds maximum nesting depth",
+                    ));
+                }
+                match probe.map()? {
+                    Some(n) if n > 0 => {
+                        let items = n.checked_mul(2).ok_or_else(|| {
+                            mc_decode::Error::message(
+                                "CBOR map length overflow",
+                            )
+                        })?;
+                        stack.push(Frame::Definite(items));
+                    }
+                    Some(_) => {}
+                    None => stack.push(Frame::Indefinite),
+                }
+            }
+            Type::F32 | Type::F64 => {
+                if !probe.f64()?.is_finite() {
+                    return Err(mc_decode::Error::message(
+                        "non-finite float in JSON value",
+                    ));
+                }
+            }
+            Type::Tag => {
+                probe.tag()?;
+                if stack.len() >= max_depth {
+                    return Err(mc_decode::Error::message(
+                        "CBOR value exceeds maximum nesting depth",
+                    ));
+                }
+                stack.push(Frame::Definite(1));
+            }
+            _ => {
+                probe.skip()?;
             }
         }
-        None => {
-            while d.datatype()? != Type::Break {
-                let k = d.str()?.to_owned();
-                let v = value(d)?;
-                put(k, v)?;
-            }
-            d.skip()?;
-        }
     }
-    Ok(())
 }
 
-/// Writes a text-keyed CBOR map, each value by `value`.
-fn encode_entries<'a, T: 'a, W: mc_encode::Write>(
-    entries: impl ExactSizeIterator<Item = (&'a String, &'a T)>,
-    e: &mut Encoder<W>,
-    mut value: impl FnMut(
-        &T,
-        &mut Encoder<W>,
-    ) -> Result<(), mc_encode::Error<W::Error>>,
-) -> Result<(), mc_encode::Error<W::Error>> {
-    e.map(entries.len() as u64)?;
-    for (k, v) in entries {
-        e.str(k)?;
-        value(v, e)?;
-    }
-    Ok(())
-}
-
-fn decode_value(
+fn decode_serde<T: for<'de> Deserialize<'de>>(
     d: &mut Decoder<'_>,
-    depth: usize,
-) -> Result<Value, mc_decode::Error> {
-    if depth > MAX_DEPTH {
-        return Err(mc_decode::Error::message(
-            "CBOR value exceeds maximum nesting depth",
-        ));
-    }
-    match d.datatype()? {
-        Type::Null | Type::Undefined => {
-            d.skip()?;
-            Ok(Value::Null)
-        }
-        Type::Bool => Ok(Value::Bool(d.bool()?)),
-        Type::U8 | Type::U16 | Type::U32 | Type::U64 => {
-            Ok(Value::Number(d.u64()?.into()))
-        }
-        Type::I8 | Type::I16 | Type::I32 | Type::I64 => {
-            Ok(Value::Number(d.i64()?.into()))
-        }
-        Type::F16 | Type::F32 | Type::F64 => {
-            let f = d.f64()?;
-            Number::from_f64(f).map(Value::Number).ok_or_else(|| {
-                mc_decode::Error::message("non-finite float in JSON value")
-            })
-        }
-        Type::String => Ok(Value::String(d.str()?.to_owned())),
-        Type::StringIndef => {
-            let mut s = String::new();
-            for chunk in d.str_iter()? {
-                s.push_str(chunk?);
-            }
-            Ok(Value::String(s))
-        }
-        Type::Array | Type::ArrayIndef => {
-            decode_items(d, |d| decode_value(d, depth + 1)).map(Value::Array)
-        }
-        Type::Map | Type::MapIndef => {
-            let map = decode_map(d, depth + 1)?;
-            Ok(Value::Object(map))
-        }
-        other => Err(mc_decode::Error::message(format!(
-            "unsupported CBOR type {other:?} for JSON value"
-        ))),
-    }
-}
-
-fn decode_map(
-    d: &mut Decoder<'_>,
-    depth: usize,
-) -> Result<Map<String, Value>, mc_decode::Error> {
-    if depth > MAX_DEPTH {
-        return Err(mc_decode::Error::message(
-            "CBOR map exceeds maximum nesting depth",
-        ));
-    }
-    let mut map = Map::new();
-    decode_entries(
-        d,
-        |d| decode_value(d, depth),
-        |k, v| {
-            map.insert(k, v);
-            Ok(())
-        },
-    )?;
-    Ok(map)
+) -> Result<T, mc_decode::Error> {
+    validate_cbor(d, MAX_DEPTH)?;
+    let mut de = minicbor_serde::Deserializer::from(d.clone());
+    let value = T::deserialize(&mut de)
+        .map_err(|err| mc_decode::Error::message(err.to_string()))?;
+    d.set_position(de.decoder().position());
+    Ok(value)
 }
 
 /// Codec for `Option<serde_json::Value>`.
@@ -262,14 +308,14 @@ pub mod map {
         e: &mut Encoder<W>,
         _ctx: &mut C,
     ) -> Result<(), mc_encode::Error<W::Error>> {
-        encode_entries(v.iter(), e, encode_value)
+        encode_serde(&NormalizedMap(v), e)
     }
 
     pub fn decode<C>(
         d: &mut Decoder<'_>,
         _ctx: &mut C,
     ) -> Result<Map<String, Value>, mc_decode::Error> {
-        decode_map(d, 0)
+        decode_serde(d)
     }
 }
 
@@ -282,18 +328,14 @@ pub mod vec {
         e: &mut Encoder<W>,
         _ctx: &mut C,
     ) -> Result<(), mc_encode::Error<W::Error>> {
-        e.array(v.len() as u64)?;
-        for item in v {
-            encode_value(item, e)?;
-        }
-        Ok(())
+        encode_serde(&NormalizedSlice(v), e)
     }
 
     pub fn decode<C>(
         d: &mut Decoder<'_>,
         _ctx: &mut C,
     ) -> Result<Vec<Value>, mc_decode::Error> {
-        decode_items(d, |d| decode_value(d, 0))
+        decode_serde(d)
     }
 }
 
@@ -307,23 +349,14 @@ pub mod btree {
         e: &mut Encoder<W>,
         _ctx: &mut C,
     ) -> Result<(), mc_encode::Error<W::Error>> {
-        encode_entries(v.iter(), e, encode_value)
+        encode_serde(&NormalizedBtree(v), e)
     }
 
     pub fn decode<C>(
         d: &mut Decoder<'_>,
         _ctx: &mut C,
     ) -> Result<BTreeMap<String, Value>, mc_decode::Error> {
-        let mut out = BTreeMap::new();
-        decode_entries(
-            d,
-            |d| decode_value(d, 0),
-            |k, v| {
-                out.insert(k, v);
-                Ok(())
-            },
-        )?;
-        Ok(out)
+        decode_serde(d)
     }
 
     /// Codec for a map of such maps, as a CBOR map of CBOR maps.
@@ -335,26 +368,15 @@ pub mod btree {
             e: &mut Encoder<W>,
             _ctx: &mut C,
         ) -> Result<(), mc_encode::Error<W::Error>> {
-            encode_entries(v.iter(), e, |inner, e| {
-                encode_entries(inner.iter(), e, encode_value)
-            })
+            encode_serde(&NormalizedNestedBtree(v), e)
         }
 
         pub fn decode<C>(
             d: &mut Decoder<'_>,
-            ctx: &mut C,
+            _ctx: &mut C,
         ) -> Result<BTreeMap<String, BTreeMap<String, Value>>, mc_decode::Error>
         {
-            let mut out = BTreeMap::new();
-            decode_entries(
-                d,
-                |d| super::decode(d, ctx),
-                |k, v| {
-                    out.insert(k, v);
-                    Ok(())
-                },
-            )?;
-            Ok(out)
+            decode_serde(d)
         }
     }
 }
@@ -502,10 +524,7 @@ mod tests {
     }
 
     fn btree() -> BTreeMap<String, Value> {
-        BTreeMap::from([
-            ("b".to_owned(), json!(2)),
-            ("a".to_owned(), sample()),
-        ])
+        BTreeMap::from([("b".to_owned(), json!(2)), ("a".to_owned(), sample())])
     }
 
     /// `btree()`: keys in order, `a` then `b`.
@@ -542,5 +561,18 @@ mod tests {
         let bytes = [0x81, 0x9f, 0xbf, 0x61, b'a', 0x01, 0xff, 0x02, 0xff];
         let got: OneVec = minicbor::decode(&bytes).unwrap();
         assert_eq!(got.0, vec![json!({"a": 1}), json!(2)]);
+    }
+
+    #[test]
+    fn normalizes_negative_zero_and_rejects_non_finite_floats() {
+        let neg_zero = OneValue(json!({"z": -0.0, "arr": [-0.0]}));
+        let pos_zero = OneValue(json!({"z": 0.0, "arr": [0.0]}));
+        assert_eq!(
+            minicbor::to_vec(&neg_zero).unwrap(),
+            minicbor::to_vec(&pos_zero).unwrap(),
+        );
+        // CBOR f64 NaN: 0xfb 7ff8000000000000
+        let nan_bytes = [0x81, 0xfb, 0x7f, 0xf8, 0, 0, 0, 0, 0, 0];
+        assert!(minicbor::decode::<OneValue>(&nan_bytes).is_err());
     }
 }

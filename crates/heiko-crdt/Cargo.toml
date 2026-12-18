@@ -15,6 +15,7 @@ path = "tests/main.rs"
 [dependencies]
 blake3.workspace = true
 minicbor.workspace = true
+minicbor-serde.workspace = true
 hex.workspace = true
 serde.workspace = true
 similar.workspace = true
