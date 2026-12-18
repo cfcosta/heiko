@@ -86,6 +86,18 @@ local function enter(app, phone, via)
 	elseif via == "active" then
 		click_button_with_context(app, "main", "docbert", min_x)
 	else
+		-- New run lists "Recent runs" only for a project with no issue ready to
+		-- pick up (heiko-agent has some), so start from homelab.
+		if phone then
+			ui.click_button(app, "Search")
+			app:type("homelab")
+			click_search_result(app, "homelab")
+		else
+			ui.click_button(app, "homelab")
+		end
+		ui.click_button(app, "New run")
+		app:assert_route("NewRun")
+		t.equal(ui.has_text(app, "Recent runs", min_x), true, "New run lists recent runs")
 		ui.click_button(app, "main", min_x)
 	end
 	app:assert_route('Run(RunId("docbert-main"))')
