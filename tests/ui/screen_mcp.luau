@@ -69,6 +69,29 @@ local function has(app, label)
 	return nil
 end
 
+-- The page title is a breadcrumb: the scope, then "MCP servers", on one line.
+local function assert_scope(app, scope)
+	local title = nil
+	for _, el in app:elements() do
+		if el.kind == "heading" and el.text == "MCP servers" then
+			title = el
+		end
+	end
+	assert(title ~= nil, "missing the MCP servers title")
+	for _, el in app:elements() do
+		if
+			el.text == scope
+			and el.x + el.w <= title.x
+			and el.y >= title.y
+			and el.y + el.h <= title.y + title.h
+		then
+			app:assert_visible(el.id)
+			return
+		end
+	end
+	error("the title does not name the scope " .. scope)
+end
+
 local function assert_summary(app)
 	local root = app:root()
 	assert(root.kind == "luau" and root.owner.package == "heiko-default-root")
@@ -83,7 +106,7 @@ t.screen("client_mcp_summary scopes equal names and preserves inherited rows aft
 		app:resize(width, if width == 390 then 844 else 900)
 		app:open("client-mcp-global")
 		assert_summary(app)
-		app:assert_visible("Global servers")
+		assert_scope(app, "Global")
 		app:assert_visible("shared-name")
 		app:assert_visible("Connected")
 		assert(not has(app, "Inherited"))
@@ -92,7 +115,7 @@ t.screen("client_mcp_summary scopes equal names and preserves inherited rows aft
 		app:open("client-mcp-project")
 		assert_summary(app)
 		assert(app:route():find('"project": "mcp-work"', 1, true))
-		app:assert_visible("Project servers")
+		assert_scope(app, "Project")
 		app:assert_visible("shared-name")
 		app:assert_visible("Connecting")
 		app:assert_visible("Inherited")

@@ -110,7 +110,8 @@ local function inline_actions(
 					} :: any),
 					"mcp-editor-open-edit-" .. server.name
 				),
-				{ variant = "ghost" }
+				-- Every row draws "Edit": the name says which server.
+				{ variant = "ghost", accessible_name = "Edit " .. server.name }
 			)
 		)
 	end
@@ -191,12 +192,30 @@ local function inline_actions(
 	return buttons
 end
 
+-- A row's name, status and actions do not fit on one line below this
+-- window width (six actions while a removal is armed), so the actions go
+-- under the name, a few per line.
+local STACK_BELOW = 1000
+local TOUCH_BELOW = 720
+local ACTIONS_PER_LINE = 3
+
+-- List rows have one fixed height: enough for the row with the most
+-- lines of actions.
+local function stacked_row_height(action_lines: number, touch: boolean): number
+	if action_lines == 0 then
+		return 56
+	end
+	local line = if touch then 48 else 32
+	return 40 + action_lines * line
+end
+
 local function server_piece(
 	server: heiko.McpServer,
 	editor: heiko.McpEditor?,
 	actions: heiko.McpActions?,
 	row_caps: heiko.McpRowCapabilities?,
-	is_editable: boolean
+	is_editable: boolean,
+	stacked: boolean
 ): heiko.Piece
 	local left: { heiko.Piece } = {
 		ui.style(ui.text(server.name), { text = "body", mark = server_mark(server.status) }),
@@ -219,16 +238,20 @@ local function server_piece(
 
 	local left_row = ui.style(ui.row(left), { spacing = "small", align = "center" })
 	local buttons = inline_actions(server, editor, actions, row_caps, is_editable)
-	if #buttons == 0 then
-		return left_row
+	-- The name sits at the same place in the row with and without actions,
+	-- so a row keeps its identity when its actions go away (offline).
+	if stacked then
+		local lines: { heiko.Piece } = { left_row }
+		for _, line in kit.chunk_rows(buttons, ACTIONS_PER_LINE, "small") do
+			table.insert(lines, line)
+		end
+		return ui.style(ui.stack(lines), { spacing = "small" })
 	end
-	return ui.style(
-		ui.row({
-			left_row,
-			ui.style(ui.row(buttons), { spacing = "small", align = "center" }),
-		}),
-		{ justify = "between", align = "center", spacing = "normal" }
-	)
+	local cells: { heiko.Piece } = { left_row }
+	if #buttons > 0 then
+		table.insert(cells, ui.style(ui.row(buttons), { spacing = "small", align = "center" }))
+	end
+	return ui.style(ui.row(cells), { justify = "between", align = "center", spacing = "normal" })
 end
 
 local function render(
@@ -237,8 +260,11 @@ local function render(
 	management: heiko.Piece?,
 	editor: heiko.McpEditor?,
 	actions: heiko.McpActions?,
-	_navigation: heiko.Navigation?
+	_navigation: heiko.Navigation?,
+	viewport_width: number?
 ): heiko.Piece
+	local stacked = viewport_width ~= nil and viewport_width < STACK_BELOW
+	local touch = viewport_width ~= nil and viewport_width < TOUCH_BELOW
 	local scope_text = if summary.scope.kind == "global" then "Global" else "Project"
 	local title_group = ui.style(
 		ui.row({
@@ -270,26 +296,38 @@ local function render(
 		table.insert(header_actions, management)
 	end
 
-	local header_top: heiko.Piece = if #header_actions > 0
-		then ui.style(
+	local header_top: heiko.Piece = if #header_actions == 0
+		then title_group
+		elseif touch then ui.style(
+			ui.stack({
+				title_group,
+				ui.style(ui.row(header_actions), { spacing = "small", align = "center" }),
+			}),
+			{ spacing = "small" }
+		)
+		else ui.style(
 			ui.row({
 				title_group,
 				ui.style(ui.row(header_actions), { spacing = "small", align = "center" }),
 			}),
 			{ justify = "between", align = "center", spacing = "normal" }
 		)
-		else title_group
 
-	local header: heiko.Piece = header_top
+	-- Notes go under the title, not around the list: the list and its rows
+	-- stay at the same place when a note comes or goes.
+	local header_lines: { heiko.Piece } = { header_top }
 	if editor ~= nil and editor.mode == nil and editor.phase.kind == "saved" then
-		header = ui.style(
-			ui.stack({
-				header_top,
-				ui.style(ui.text("Saved MCP server configuration."), { text = "caption", tone = "good" }),
-			}),
-			{ spacing = "small" }
+		table.insert(
+			header_lines,
+			ui.style(ui.text("Saved MCP server configuration."), { text = "caption", tone = "good" })
 		)
 	end
+	if summary.phase == "cached" then
+		table.insert(header_lines, ui.badge("Offline · showing last known status"))
+	end
+	local header: heiko.Piece = if #header_lines == 1
+		then header_top
+		else ui.style(ui.stack(header_lines), { spacing = "small" })
 
 	local actions_by_name: { [string]: heiko.McpRowCapabilities } = {}
 	if actions ~= nil then
@@ -312,11 +350,27 @@ local function render(
 	elseif summary.phase == "too_many_servers" then
 		body = ui.style(ui.text("There are too many MCP servers to show here."), { text = "caption", tone = "warn" })
 	else
-		local list = kit.virtual_list({
+		local row_height = 56
+		if stacked then
+			for _, entry in summary.servers do
+				local count = #inline_actions(
+					entry,
+					editor,
+					actions,
+					actions_by_name[entry.name],
+					editable_by_name[entry.name] == true
+				)
+				row_height = math.max(
+					row_height,
+					stacked_row_height(math.ceil(count / ACTIONS_PER_LINE), touch)
+				)
+			end
+		end
+		body = kit.virtual_list({
 			key = "mcp",
 			count = #summary.servers,
 			revision = summary.revision,
-			row_height = 56,
+			row_height = row_height,
 			start = 0,
 			rows = summary.servers,
 			viewport = viewport,
@@ -337,16 +391,12 @@ local function render(
 						editor,
 						actions,
 						actions_by_name[entry.name],
-						editable_by_name[entry.name] == true
+						editable_by_name[entry.name] == true,
+						stacked
 					),
 				}
 			end,
 		})
-		if summary.phase == "cached" then
-			body = ui.with_header(ui.badge("Offline · showing last known status"), list)
-		else
-			body = list
-		end
 	end
 
 	return ui.with_header(header, body)

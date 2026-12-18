@@ -11,29 +11,51 @@ local function assert_no_canary(app)
 	t.equal(rendered:find(CANARY, 1, true), nil, "secret canary must never appear in client elements")
 end
 
-local function find_row_button(app, server_name, label)
+-- The list item that draws this server: the row's own box, whatever the
+-- layout inside it (actions beside the name, or stacked under it).
+local function find_row(app, server_name)
 	local elements = app:elements()
-	local row_y = nil
+	local name = nil
 	for _, el in ipairs(elements) do
 		if el.kind == "text" and el.text == server_name then
-			row_y = el.y
+			name = el
 		end
 	end
-	if row_y == nil then
+	if name == nil then
 		return nil
 	end
-	local best = nil
-	local best_dy = 9999
 	for _, el in ipairs(elements) do
-		if el.kind == "button" and el.text == label then
-			local dy = math.abs(el.y - row_y)
-			if dy < 24 and dy < best_dy then
-				best = el
-				best_dy = dy
-			end
+		if
+			el.kind == "listitem"
+			and el.x <= name.x
+			and el.x + el.w >= name.x + name.w
+			and el.y <= name.y
+			and el.y + el.h >= name.y + name.h
+		then
+			return el
 		end
 	end
-	return best
+	return nil
+end
+
+local function find_row_button(app, server_name, label)
+	local row = find_row(app, server_name)
+	if row == nil then
+		return nil
+	end
+	local found = nil
+	for _, el in ipairs(app:elements()) do
+		if
+			el.kind == "button"
+			and el.text == label
+			and el.y >= row.y
+			and el.y + el.h <= row.y + row.h
+		then
+			t.equal(found, nil, "one " .. label .. " button in the row of " .. server_name)
+			found = el
+		end
+	end
+	return found
 end
 
 local function assert_row_btn(app, server_name, label)

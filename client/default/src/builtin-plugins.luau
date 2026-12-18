@@ -135,7 +135,7 @@ local function register_routes()
 			end
 			local mcp_editor = if state ~= nil then state.mcp_editor else nil
 			local mcp_actions = if state ~= nil then state.mcp_actions else nil
-			local mcp_view = require("mcp-summary").render(mcp, window.virtual_lists.mcp, management, mcp_editor, mcp_actions, navigation)
+			local mcp_view = require("mcp-summary").render(mcp, window.virtual_lists.mcp, management, mcp_editor, mcp_actions, navigation, window.viewport.width)
 			if mcp_editor ~= nil and mcp_editor.mode ~= nil then
 				return heiko.ui.with_footer(mcp_view, require("mcp-editor").render(mcp_editor, navigation, children))
 			end
