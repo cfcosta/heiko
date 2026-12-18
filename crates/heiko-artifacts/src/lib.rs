@@ -295,11 +295,7 @@ impl Bytes {
 
         let artifact = Artifact {
             id: Uuid::now_v7().to_string(),
-            digest: digest
-                .finalize()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect(),
+            digest: hex::encode(digest.finalize()),
             size_bytes,
         };
         let path = self.0.objects.join(format!("{}.blob", artifact.id));
@@ -357,11 +353,7 @@ impl Bytes {
                 }
                 digest.update(&chunk[..count]);
             }
-            let actual: String = digest
-                .finalize()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect();
+            let actual = hex::encode(digest.finalize());
             if actual != artifact.digest {
                 return Err(Error::InvalidRoot);
             }
@@ -551,11 +543,7 @@ impl Bytes {
         if out.len() as u64 != artifact.size_bytes {
             return Err(Error::InvalidArtifact);
         }
-        let actual: String = digest
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let actual = hex::encode(digest.finalize());
         if actual != artifact.digest {
             return Err(Error::InvalidArtifact);
         }

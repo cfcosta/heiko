@@ -225,19 +225,30 @@ impl FromStr for PairingCode {
     type Err = ParseError;
 
     fn from_str(text: &str) -> Result<Self, ParseError> {
-        let rest = text
-            .trim()
-            .strip_prefix(SCHEME)
-            .and_then(|rest| rest.strip_prefix("://"))
-            .ok_or(ParseError::Scheme)?;
-        let (address, query) = rest.split_once('?').unwrap_or((rest, ""));
-        let address = address.trim_end_matches('/').parse()?;
-        let (mut host, mut fingerprint, mut secret) = (None, None, None);
-        for pair in query.split('&').filter(|pair| !pair.is_empty()) {
-            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-            let value = unescape(value)?;
-            match key {
-                "host" => host = Some(value),
+        let trimmed = text.trim();
+        let url = url::Url::parse(trimmed).map_err(|err| match err {
+            url::ParseError::RelativeUrlWithoutBase => ParseError::Scheme,
+            url::ParseError::InvalidPort => ParseError::Port(String::new()),
+            _ => ParseError::Address(trimmed.to_owned()),
+        })?;
+        if url.scheme() != SCHEME || url.cannot_be_a_base() {
+            return Err(ParseError::Scheme);
+        }
+        let host = match url.host() {
+            Some(url::Host::Domain(domain)) => domain.to_owned(),
+            Some(url::Host::Ipv4(ip)) => ip.to_string(),
+            Some(url::Host::Ipv6(ip)) => ip.to_string(),
+            None => return Err(ParseError::Address(trimmed.to_owned())),
+        };
+        let port = url
+            .port()
+            .ok_or_else(|| ParseError::Address(trimmed.to_owned()))?;
+        let address = Address::new(&host, port, trimmed)?;
+
+        let (mut name, mut fingerprint, mut secret) = (None, None, None);
+        for (key, value) in url.query_pairs() {
+            match key.as_ref() {
+                "host" => name = Some(value.into_owned()),
                 "fp" => fingerprint = Some(Fingerprint::from_hex(&value)?),
                 "code" => secret = Some(PairingSecret::typed(&value)?),
                 // Later versions may add fields.
@@ -246,7 +257,7 @@ impl FromStr for PairingCode {
         }
         Ok(Self {
             address,
-            host: host
+            host: name
                 .filter(|host| !host.is_empty())
                 .ok_or(ParseError::Missing("computer name"))?,
             fingerprint: fingerprint
@@ -258,14 +269,12 @@ impl FromStr for PairingCode {
 
 impl fmt::Display for PairingCode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{SCHEME}://{}?host={}&fp={}&code={}",
-            self.address,
-            escape(&self.host),
-            self.fingerprint.to_hex(),
-            self.secret,
-        )
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("host", &self.host)
+            .append_pair("fp", &self.fingerprint.to_hex())
+            .append_pair("code", &self.secret.to_string())
+            .finish();
+        write!(f, "{SCHEME}://{}?{query}", self.address)
     }
 }
 
@@ -345,43 +354,6 @@ impl<'b, C> minicbor::Decode<'b, C> for Fingerprint {
         })?;
         Ok(Self(arr))
     }
-}
-
-/// Two hex digits as a byte; nothing else, not even a sign, as
-/// `u8::from_str_radix` would take.
-fn hex_byte(pair: &[u8]) -> Option<u8> {
-    let mut out = [0u8; 1];
-    hex::decode_to_slice(pair, &mut out).ok()?;
-    Some(out[0])
-}
-
-/// Percent-escapes all but unreserved characters (RFC 3986).
-fn escape(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
-            escaped.push(byte as char);
-        } else {
-            escaped.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    escaped
-}
-
-fn unescape(text: &str) -> Result<String, ParseError> {
-    let mut bytes = Vec::with_capacity(text.len());
-    let mut rest = text.as_bytes();
-    while let Some((&byte, tail)) = rest.split_first() {
-        if byte == b'%' {
-            let hex = tail.get(..2).ok_or(ParseError::Escape)?;
-            bytes.push(hex_byte(hex).ok_or(ParseError::Escape)?);
-            rest = &tail[2..];
-        } else {
-            bytes.push(if byte == b'+' { b' ' } else { byte });
-            rest = tail;
-        }
-    }
-    String::from_utf8(bytes).map_err(|_| ParseError::Escape)
 }
 
 #[cfg(test)]
@@ -465,10 +437,15 @@ mod tests {
         assert_eq!(Fingerprint::from_hex(&text), Err(ParseError::Fingerprint));
     }
 
-    /// A sign is not a hex digit: "%+A" is not a newline.
+    /// A sign is not a hex digit: "%+A" is not decoded as a newline.
     #[test]
-    fn an_escape_with_a_sign_is_refused() {
-        assert_eq!(unescape("%+A"), Err(ParseError::Escape));
+    fn an_escape_with_a_sign_is_not_decoded_as_hex() {
+        let hex = fingerprint().to_hex();
+        let code: PairingCode =
+            format!("heiko-pair://desk:1?host=%+A&fp={hex}&code=K7QM-2XPA")
+                .parse()
+                .unwrap();
+        assert_eq!(code.host, "% A");
     }
 
     /// An IPv6 address, often with runs of zero groups so that it is
@@ -550,12 +527,16 @@ mod tests {
     }
 
     /// One way to write a parameter's value, as a code from some other
-    /// writer might: escaped as heiko does, with lowercase hex, with
-    /// `+` for a space, or with what needs no escape left bare.
+    /// writer might: escaped with `%20`, with lowercase hex, with `+` for a
+    /// space, or with what needs no escape left bare.
     fn written(tc: &TestCase, value: &str) -> String {
+        let form = |text: &str| -> String {
+            url::form_urlencoded::byte_serialize(text.as_bytes()).collect()
+        };
+        let percent = |text: &str| form(text).replace('+', "%20");
         match tc.draw(gs::integers::<u8>().max_value(3)) {
-            0 => escape(value),
-            1 => escape(value)
+            0 => percent(value),
+            1 => percent(value)
                 .split('%')
                 .enumerate()
                 .map(|(i, piece)| match i {
@@ -566,13 +547,15 @@ mod tests {
                     }
                 })
                 .collect(),
-            2 => escape(value).replace("%20", "+"),
+            2 => form(value),
             _ => value
                 .chars()
                 .map(|c| match c {
-                    '%' | '&' | '=' | '+' | '#' | '?' => escape(&c.to_string()),
+                    '%' | '&' | '=' | '+' | '#' | '?' => {
+                        percent(&c.to_string())
+                    }
                     c if c.is_whitespace() || c.is_control() => {
-                        escape(&c.to_string())
+                        percent(&c.to_string())
                     }
                     c => c.to_string(),
                 })

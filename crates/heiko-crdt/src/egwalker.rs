@@ -365,13 +365,7 @@ impl EgText {
     ///
     /// Fast path: strips common prefix and suffix in `O(n)` and emits 0, 1, or
     /// 2 events for pure inserts, pure deletes, or single-range replacements.
-    /// When both middle slices are non-empty, runs forward Myers `O((n+m)D)`
-    /// diff (up to `MAX_MYERS_EDIT_DISTANCE`, falling back to a single
-    /// replacement only for massive rewrites).
-    ///
-    /// Tie-breaking for ambiguous repeated text: standard forward Myers
-    /// prefers deleting before inserting on equal-cost ties and extends
-    /// matching runs greedily from left to right.
+    /// When both middle slices are non-empty, runs Myers diff via `similar`.
     pub fn edit_to(&mut self, new_text: &str, replica: ReplicaId) -> EgText {
         if self.text == new_text {
             return EgText::new();
@@ -406,24 +400,43 @@ impl EgText {
         } else if new_mid.is_empty() {
             delta.join(self.delete(prefix, old_mid.len(), replica));
         } else {
-            let ops = myers_char_diff(old_mid, new_mid);
+            let ops = similar::capture_diff_slices(
+                similar::Algorithm::Myers,
+                old_mid,
+                new_mid,
+            );
             let mut cursor = prefix;
-            let mut new_idx = 0usize;
             for op in ops {
                 match op {
-                    DiffOp::Equal(len) => {
+                    similar::DiffOp::Equal { len, .. } => {
                         cursor += len;
-                        new_idx += len;
                     }
-                    DiffOp::Delete(len) => {
-                        delta.join(self.delete(cursor, len, replica));
+                    similar::DiffOp::Delete { old_len, .. } => {
+                        delta.join(self.delete(cursor, old_len, replica));
                     }
-                    DiffOp::Insert(len) => {
-                        let inserted: String =
-                            new_mid[new_idx..new_idx + len].iter().collect();
+                    similar::DiffOp::Insert {
+                        new_index, new_len, ..
+                    } => {
+                        let inserted: String = new_mid
+                            [new_index..new_index + new_len]
+                            .iter()
+                            .collect();
                         delta.join(self.insert(cursor, &inserted, replica));
-                        cursor += len;
-                        new_idx += len;
+                        cursor += new_len;
+                    }
+                    similar::DiffOp::Replace {
+                        old_len,
+                        new_index,
+                        new_len,
+                        ..
+                    } => {
+                        delta.join(self.delete(cursor, old_len, replica));
+                        let inserted: String = new_mid
+                            [new_index..new_index + new_len]
+                            .iter()
+                            .collect();
+                        delta.join(self.insert(cursor, &inserted, replica));
+                        cursor += new_len;
                     }
                 }
             }
@@ -631,118 +644,6 @@ fn valid_critical_suffix(
         }
     }
     (order.len() == suffix.len()).then_some(order)
-}
-
-/// Maximum edit distance for Myers diff in [`EgText::edit_to`] before falling
-/// back to a single replacement hunk.
-const MAX_MYERS_EDIT_DISTANCE: usize = 512;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DiffOp {
-    Equal(usize),
-    Delete(usize),
-    Insert(usize),
-}
-
-/// Deterministic forward Myers `O((n+m)D)` shortest edit script on `char`
-/// slices. Preserves disjoint unchanged runs so untouched character identities
-/// survive concurrent edits.
-///
-/// Tie-breaking: on equal-cost moves, prefers deleting before inserting and
-/// greedily extends matching runs left-to-right.
-fn myers_char_diff(old: &[char], new: &[char]) -> Vec<DiffOp> {
-    let n = old.len();
-    let m = new.len();
-    let max_d = (n + m).min(MAX_MYERS_EDIT_DISTANCE);
-    let offset = max_d as isize;
-    let mut v = vec![0usize; 2 * max_d + 1];
-    let mut trace: Vec<Vec<usize>> = Vec::new();
-
-    let mut found_d = None;
-    for d in 0..=max_d {
-        let d_i = d as isize;
-        let mut k = -d_i;
-        while k <= d_i {
-            let idx = (k + offset) as usize;
-            let mut x = if d == 0 {
-                0
-            } else if k == -d_i || (k != d_i && v[idx - 1] < v[idx + 1]) {
-                v[idx + 1]
-            } else {
-                v[idx - 1] + 1
-            };
-            let mut y = (x as isize - k) as usize;
-            while x < n && y < m && old[x] == new[y] {
-                x += 1;
-                y += 1;
-            }
-            v[idx] = x;
-            if x >= n && y >= m {
-                found_d = Some(d);
-                break;
-            }
-            k += 2;
-        }
-        trace.push(
-            v[(offset - d_i) as usize..=(offset + d_i) as usize].to_vec(),
-        );
-        if found_d.is_some() {
-            break;
-        }
-    }
-
-    let Some(end_d) = found_d else {
-        // Fallback for massive rewrites exceeding `MAX_MYERS_EDIT_DISTANCE`.
-        return vec![DiffOp::Delete(n), DiffOp::Insert(m)];
-    };
-
-    let mut rev_ops: Vec<DiffOp> = Vec::new();
-    let push_op = |ops: &mut Vec<DiffOp>, op: DiffOp| match (ops.last_mut(), op)
-    {
-        (Some(DiffOp::Equal(a)), DiffOp::Equal(b))
-        | (Some(DiffOp::Delete(a)), DiffOp::Delete(b))
-        | (Some(DiffOp::Insert(a)), DiffOp::Insert(b)) => *a += b,
-        _ => ops.push(op),
-    };
-
-    let mut x = n;
-    let mut y = m;
-    for d in (1..=end_d).rev() {
-        let d_i = d as isize;
-        let prev_d = (d - 1) as isize;
-        let prev_v = &trace[d - 1];
-        let k = x as isize - y as isize;
-        let prev_k = if k == -d_i
-            || (k != d_i
-                && prev_v[(k - 1 + prev_d) as usize]
-                    < prev_v[(k + 1 + prev_d) as usize])
-        {
-            k + 1
-        } else {
-            k - 1
-        };
-        let prev_x = prev_v[(prev_k + prev_d) as usize];
-        let prev_y = (prev_x as isize - prev_k) as usize;
-
-        while x > prev_x && y > prev_y {
-            push_op(&mut rev_ops, DiffOp::Equal(1));
-            x -= 1;
-            y -= 1;
-        }
-        if x == prev_x {
-            push_op(&mut rev_ops, DiffOp::Insert(1));
-            y -= 1;
-        } else {
-            push_op(&mut rev_ops, DiffOp::Delete(1));
-            x -= 1;
-        }
-    }
-    if x > 0 {
-        push_op(&mut rev_ops, DiffOp::Equal(x));
-    }
-
-    rev_ops.reverse();
-    rev_ops
 }
 
 /// Checks whether `added` forms a single linear chain starting directly from

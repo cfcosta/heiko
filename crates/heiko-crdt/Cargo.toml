@@ -17,6 +17,7 @@ blake3.workspace = true
 minicbor.workspace = true
 hex.workspace = true
 serde.workspace = true
+similar.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 

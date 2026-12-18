@@ -3252,6 +3252,7 @@ dependencies = [
  "hegeltest",
  "heiko-cbor-json",
  "heiko-testing",
+ "hex",
  "httparse",
  "httpdate",
  "jiff",
@@ -3293,6 +3294,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "hegeltest",
+ "hex",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -3457,6 +3459,7 @@ dependencies = [
  "minicbor",
  "serde",
  "serde_json",
+ "similar",
  "thiserror 2.0.21",
  "uuid",
 ]
@@ -3668,6 +3671,7 @@ dependencies = [
  "heiko-testing",
  "heiko-ui-data",
  "heiko-ui-plugin",
+ "hex",
  "http",
  "http-body-util",
  "hyper",
@@ -3844,6 +3848,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
+ "url",
 ]
 
 [[package]]

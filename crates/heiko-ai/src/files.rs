@@ -88,12 +88,7 @@ impl fmt::Display for AccountId {
 
 fn hex_digest_prefix(input: &str, bytes: usize) -> String {
     let digest = Sha256::digest(input.as_bytes());
-    let mut hex = String::with_capacity(bytes * 2);
-    for byte in &digest[..bytes] {
-        use std::fmt::Write as _;
-        let _ = write!(&mut hex, "{byte:02x}");
-    }
-    hex
+    hex::encode(&digest[..bytes])
 }
 
 /// What a saved sign-in tells whoever lists the accounts. The record

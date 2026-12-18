@@ -24,6 +24,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "net", "rt"] }
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 hegeltest.workspace = true
