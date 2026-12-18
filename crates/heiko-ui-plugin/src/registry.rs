@@ -297,6 +297,10 @@ pub trait ErasedPlugin: Send + Sync {
     /// own: `/goal the tests pass` is about the tests passing.
     fn read_prompt(&self, prompt: &str) -> Option<String>;
     fn rewrites_keep_transcript(&self) -> bool;
+    /// Plugin-owned client surfaces registered on this plugin's manifest (ADR 0089).
+    fn client_surfaces(
+        &self,
+    ) -> &[Box<dyn crate::client_surface::ClientSurface>];
 }
 
 /// The host half of a plugin whose own is not here: an interface's,
@@ -898,6 +902,12 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
     fn rewrites_keep_transcript(&self) -> bool {
         self.plugin.rewrites_keep_transcript()
     }
+
+    fn client_surfaces(
+        &self,
+    ) -> &[Box<dyn crate::client_surface::ClientSurface>] {
+        &self.manifest.client_surfaces
+    }
 }
 
 /// The plugins an interface has, in their declared order
@@ -1051,6 +1061,63 @@ impl Registry {
 
     pub fn get(&self, name: &str) -> Option<&Arc<dyn ErasedPlugin>> {
         self.plugins.iter().find(|plugin| plugin.name() == name)
+    }
+
+    /// All plugin-owned client surfaces registered across plugins (ADR 0089).
+    pub fn client_surfaces(
+        &self,
+    ) -> impl Iterator<Item = &dyn crate::client_surface::ClientSurface> {
+        self.plugins
+            .iter()
+            .flat_map(|plugin| plugin.client_surfaces().iter().map(Box::as_ref))
+    }
+
+    /// Keys of client surfaces that own a dedicated plugin route.
+    pub fn dedicated_surface_keys(&self) -> Vec<&'static str> {
+        self.client_surfaces()
+            .filter(|surface| surface.dedicated_plugin_route())
+            .map(|surface| surface.key())
+            .collect()
+    }
+
+    /// Captures all registered client surfaces once, returning `(state_key, output)`.
+    pub fn capture_client_surfaces(
+        &self,
+        host: &dyn crate::client_surface::ClientSurfaceHost,
+    ) -> Vec<(&'static str, crate::client_surface::ClientSurfaceOutput)> {
+        let mut outputs = Vec::new();
+        for surface in self.client_surfaces() {
+            if let Some(output) = surface.capture(host) {
+                outputs.push((surface.key(), output));
+            }
+        }
+        outputs
+    }
+
+    /// Forwards a client dispatch action to the first surface that handles it.
+    pub fn dispatch_client_surface(
+        &self,
+        kind: &str,
+        payload: &Value,
+        host: &mut dyn crate::client_surface::ClientActionHost,
+    ) -> bool {
+        for surface in self.client_surfaces() {
+            if surface.dispatch(kind, payload, host) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Broadcasts a completed host plugin action to all registered client surfaces.
+    pub fn notify_plugin_action_finished(
+        &self,
+        event: &crate::client_surface::PluginActionFinished,
+        host: &mut dyn crate::client_surface::ClientActionHost,
+    ) {
+        for surface in self.client_surfaces() {
+            surface.on_plugin_action_finished(event, host);
+        }
     }
 }
 

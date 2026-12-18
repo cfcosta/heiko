@@ -275,6 +275,8 @@ pub struct Manifest<P: UiPlugin> {
     pub(crate) settings: Option<Draw<P>>,
     pub(crate) keys: Vec<Key<P>>,
     pub(crate) listed_keys: Option<ListedKeys<P>>,
+    pub(crate) client_surfaces:
+        Vec<Box<dyn crate::client_surface::ClientSurface>>,
 }
 
 impl<P: UiPlugin> Default for Manifest<P> {
@@ -293,7 +295,17 @@ impl<P: UiPlugin> Manifest<P> {
             settings: None,
             keys: Vec::new(),
             listed_keys: None,
+            client_surfaces: Vec::new(),
         }
+    }
+
+    /// Registers a plugin-owned client surface (ADR 0089).
+    pub fn client_surface(
+        mut self,
+        surface: impl crate::client_surface::ClientSurface + 'static,
+    ) -> Self {
+        self.client_surfaces.push(Box::new(surface));
+        self
     }
 
     /// Binds `key`, using a key spec (`ctrl-2`), in the workspace:

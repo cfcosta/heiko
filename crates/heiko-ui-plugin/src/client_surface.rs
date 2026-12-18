@@ -1,0 +1,527 @@
+//! Generic client-surface contract for plugin-owned Luau state projections,
+//! native slot descriptors, and client action dispatch (ADR 0089).
+//!
+//! Plugins register [`ClientSurface`] implementations on their [`crate::Manifest`].
+//! The Rune shell (`heiko-ui-rune`) queries registered surfaces once per frame
+//! through [`crate::Registry`] to populate `window.state.<key>` and mount any
+//! generic [`NativeSlot`] primitives without naming any plugin crate or ID.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+use heiko_agent::tool::RunId;
+use heiko_ui_data::theme::ToolKind;
+use serde_json::Value;
+
+use crate::{
+    CallData,
+    Dropped,
+    OutputCut,
+    RepoId,
+    step::Step,
+    tree::Node,
+    vcs::ChangeInfo,
+};
+
+/// Single shared label byte limit for client surface projections.
+pub const MAX_LABEL_BYTES: usize = 256;
+
+/// Toolkit-free native slot primitive rendered by the host shell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NativeSlot {
+    Mark {
+        call_id: String,
+        tool: String,
+        mark_text: String,
+        kind: Option<ToolKind>,
+    },
+    Receipt {
+        call_id: String,
+        text: String,
+        has_body: bool,
+        expanded: bool,
+    },
+    Diff {
+        dom_key: String,
+        label: String,
+        path: String,
+        unified: String,
+        horizontal_scroll: bool,
+    },
+    ImageBase64 {
+        artifact_id: String,
+        title: String,
+        base64: Option<String>,
+        error: Option<String>,
+    },
+}
+
+/// One native slot produced alongside a surface's JSON view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MountedNativeSlot {
+    /// Key exposed to Luau in `children[slot_id]`.
+    pub slot_id: String,
+    /// Stable identity key used by the shell's slot mount table.
+    pub mount_key: String,
+    pub slot: NativeSlot,
+}
+
+impl MountedNativeSlot {
+    pub fn new(
+        slot_id: impl Into<String>,
+        mount_key: impl Into<String>,
+        slot: NativeSlot,
+    ) -> Self {
+        Self {
+            slot_id: slot_id.into(),
+            mount_key: mount_key.into(),
+            slot,
+        }
+    }
+
+    pub fn keyed(slot_id: impl Into<String>, slot: NativeSlot) -> Self {
+        let id = slot_id.into();
+        Self {
+            mount_key: id.clone(),
+            slot_id: id,
+            slot,
+        }
+    }
+}
+
+/// Output of a single-pass [`ClientSurface::capture`] call.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClientSurfaceOutput {
+    pub view: Value,
+    pub slots: Vec<MountedNativeSlot>,
+}
+
+impl ClientSurfaceOutput {
+    pub fn view_only(view: Value) -> Self {
+        Self {
+            view,
+            slots: Vec::new(),
+        }
+    }
+
+    pub fn with_slots(view: Value, slots: Vec<MountedNativeSlot>) -> Self {
+        Self { view, slots }
+    }
+}
+
+/// Toolkit-free projection of the current shell route.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SurfaceRoute {
+    Run(RunId),
+    PullRequest(RunId),
+    Plugin {
+        plugin: String,
+        page: String,
+        params: BTreeMap<String, String>,
+    },
+    Other,
+}
+
+/// Toolkit-free projection of a tool card's lifecycle state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SurfaceToolState {
+    Running,
+    Done { summary: Option<String> },
+    Failed(String),
+    Blocked { plugin: String, reason: String },
+    Flagged { plugin: String },
+}
+
+/// Toolkit-free projection of a tool call card in a run transcript.
+#[derive(Clone, Debug)]
+pub struct SurfaceToolCard {
+    pub call_id: String,
+    pub tool: String,
+    pub summary: String,
+    pub state: SurfaceToolState,
+    pub dropped: Option<Dropped>,
+    pub cut: Option<OutputCut>,
+    pub data: CallData,
+}
+
+/// Toolkit-free projection of a per-repository landing summary on a run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SurfaceRepoLanding {
+    pub repo: RepoId,
+    pub added: usize,
+    pub removed: usize,
+    pub landed: Option<usize>,
+    pub failed: Option<String>,
+}
+
+/// Toolkit-free projection of a child-run landing item in a run transcript.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SurfaceLandedCard {
+    pub from: RunId,
+    pub title: String,
+    pub changes: Vec<ChangeInfo>,
+    pub conflicts: Vec<String>,
+    pub recovered: bool,
+    pub kept: bool,
+}
+
+/// Toolkit-free snapshot of a run's card/landing data for surface projection.
+#[derive(Clone, Debug)]
+pub struct SurfaceRun {
+    pub id: RunId,
+    pub title: String,
+    pub repo_ids: Vec<RepoId>,
+    pub repo_names: BTreeMap<String, String>,
+    pub heads: BTreeMap<String, String>,
+    pub tool_cards: Vec<SurfaceToolCard>,
+    pub landed_cards: Vec<SurfaceLandedCard>,
+    pub repo_landings: Vec<SurfaceRepoLanding>,
+    pub plugin_states: BTreeMap<String, Value>,
+}
+
+/// Minimal project row summary for project-scoped surfaces.
+#[derive(Clone, Debug)]
+pub struct SurfaceProjectRow {
+    pub id: String,
+    pub plugins: BTreeMap<String, Value>,
+}
+
+/// Minimal synced run summary for project-scoped surfaces.
+#[derive(Clone, Debug)]
+pub struct SurfaceRunSummary {
+    pub id: RunId,
+    pub title: String,
+    pub in_active_project: bool,
+    pub plugin_states: BTreeMap<String, Value>,
+}
+
+/// Host connection and identity metadata for remote/phone-aware surfaces.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SurfaceConnection {
+    pub client_scope_host: Option<String>,
+    pub client_scope_pairing: Option<String>,
+    pub paired_computer_name: Option<String>,
+    pub replica_id: String,
+    pub offline: bool,
+}
+
+/// Completion notification for an asynchronous host plugin action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PluginActionFinished {
+    pub plugin: String,
+    pub request: String,
+    pub error: Option<String>,
+}
+
+/// Cached state of an asynchronous plugin tree fetch.
+#[derive(Clone, Debug)]
+pub enum FetchedTreeState {
+    Pending,
+    Loaded(Arc<Node>),
+    Failed(String),
+}
+
+/// Read-only host context provided to [`ClientSurface::capture`].
+pub trait ClientSurfaceHost {
+    fn route(&self) -> SurfaceRoute;
+    fn run(&self, run_id: &RunId) -> Option<SurfaceRun>;
+    fn transcript_follow_tail(&self) -> bool;
+    fn is_card_expanded(&self, run_id: &RunId, call_id: &str) -> bool;
+    fn local_ui_raw(&self, namespace: &str, key: &str) -> Option<Value>;
+    fn merged_plugin_ui(&self, plugin: &str) -> BTreeMap<String, Value>;
+    fn fetched_tree(&self, plugin: &str, key: &str)
+    -> Option<FetchedTreeState>;
+    fn step_contribution(&self, run_id: &RunId, call_id: &str) -> Option<Step>;
+    fn resolve_repo_name(&self, repo_id: &str) -> String;
+    fn active_project_id(&self) -> Option<String>;
+    fn project_row(&self, project_id: &str) -> Option<SurfaceProjectRow>;
+    fn synced_runs(&self) -> Vec<SurfaceRunSummary>;
+    fn connection(&self) -> SurfaceConnection;
+    fn plugin_scope_denied(&self, plugin: &str) -> bool {
+        let _ = plugin;
+        false
+    }
+}
+
+/// Mutable action sink provided to [`ClientSurface::dispatch`] and
+/// [`ClientSurface::on_plugin_action_finished`].
+pub trait ClientActionHost: ClientSurfaceHost {
+    fn toggle_card(&mut self, run_id: &RunId, call_id: &str);
+    fn local_ui_set_raw(
+        &mut self,
+        namespace: &'static str,
+        key: &str,
+        value: Value,
+    );
+    fn local_ui_remove(&mut self, namespace: &'static str, key: &str);
+    fn set_plugin_ui(&mut self, plugin: &str, key: &str, value: Option<Value>);
+    fn emit_plugin_act(&mut self, plugin: &str, payload: Value);
+    fn emit_plugin_act_with_request(
+        &mut self,
+        plugin: &str,
+        payload: Value,
+        request_id: Option<String>,
+    );
+    fn request_fetched_tree(
+        &mut self,
+        plugin: &str,
+        key: String,
+        action: Value,
+    );
+    fn navigate_run(&mut self, run_id: RunId);
+}
+
+/// A plugin-owned client surface: projects `window.state.<key>` + generic
+/// native slots and handles its own client dispatch actions (ADR 0089).
+pub trait ClientSurface: Send + Sync {
+    /// Top-level key under `window.state`.
+    fn key(&self) -> &'static str;
+
+    /// Whether this surface owns a dedicated plugin route (suppressing the
+    /// generic plugin settings fallback).
+    fn dedicated_plugin_route(&self) -> bool {
+        false
+    }
+
+    /// Captures the surface's JSON view and native slots in a single pass.
+    fn capture(
+        &self,
+        host: &dyn ClientSurfaceHost,
+    ) -> Option<ClientSurfaceOutput>;
+
+    /// Handles a client action `kind` with JSON `payload`. Returns `true` when
+    /// handled.
+    fn dispatch(
+        &self,
+        kind: &str,
+        payload: &Value,
+        host: &mut dyn ClientActionHost,
+    ) -> bool {
+        let _ = (kind, payload, host);
+        false
+    }
+
+    /// Invoked when an asynchronous host plugin action finishes.
+    fn on_plugin_action_finished(
+        &self,
+        event: &PluginActionFinished,
+        host: &mut dyn ClientActionHost,
+    ) {
+        let _ = (event, host);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Shared flat helpers for plugin client surfaces
+// ---------------------------------------------------------------------------
+
+pub fn trim_non_empty(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
+pub fn str_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value.get(key).and_then(Value::as_str)
+}
+
+pub fn non_empty_str<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    str_field(value, key).and_then(trim_non_empty)
+}
+
+pub fn u64_field(value: &Value, key: &str) -> Option<u64> {
+    value.get(key).and_then(Value::as_u64)
+}
+
+pub fn bool_field(value: &Value, key: &str) -> bool {
+    value.get(key).and_then(Value::as_bool) == Some(true)
+}
+
+pub fn display_capped(raw: &str, max_bytes: usize) -> String {
+    let mut out = String::new();
+    let mut prev_space = false;
+    let mut truncated = false;
+    for ch in raw.chars() {
+        let mapped = if ch.is_control() {
+            if matches!(ch, '\n' | '\r' | '\t') {
+                ' '
+            } else {
+                continue;
+            }
+        } else {
+            ch
+        };
+        if mapped.is_whitespace() {
+            if out.is_empty() || prev_space {
+                continue;
+            }
+            prev_space = true;
+        } else {
+            prev_space = false;
+        }
+        if out.len() + mapped.len_utf8() > max_bytes {
+            truncated = true;
+            break;
+        }
+        out.push(mapped);
+    }
+    while out.ends_with(' ') {
+        out.pop();
+    }
+    if truncated {
+        while out.len() + '…'.len_utf8() > max_bytes {
+            out.pop();
+        }
+        out.push('…');
+    }
+    out
+}
+
+pub fn display_multiline_capped(raw: &str, max_bytes: usize) -> String {
+    let mut out = String::new();
+    let mut truncated = false;
+    for ch in raw.chars() {
+        if ch.is_control() && !matches!(ch, '\n' | '\t') {
+            continue;
+        }
+        if out.len() + ch.len_utf8() > max_bytes {
+            truncated = true;
+            break;
+        }
+        out.push(ch);
+    }
+    if truncated {
+        while out.len() + '…'.len_utf8() > max_bytes {
+            out.pop();
+        }
+        out.push('…');
+    }
+    out
+}
+
+pub fn first_line(raw: &str, max_bytes: usize) -> Option<String> {
+    let line = raw.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let capped = display_capped(line, max_bytes);
+    (!capped.is_empty()).then_some(capped)
+}
+
+pub fn first_line_or(raw: &str, max_bytes: usize) -> String {
+    first_line(raw, max_bytes).unwrap_or_default()
+}
+
+pub fn paginate<T: Clone>(
+    items: &[T],
+    page_size: usize,
+    requested_page: usize,
+) -> (Vec<T>, usize, bool) {
+    let total = items.len();
+    let max_page = total.saturating_sub(1) / page_size;
+    let page = requested_page.min(max_page);
+    let start = page.saturating_mul(page_size);
+    let end = start.saturating_add(page_size).min(total);
+    let slice = if start < total {
+        items[start..end].to_vec()
+    } else {
+        Vec::new()
+    };
+    (slice, page, end < total)
+}
+
+/// Collects the newest `limit` unique matching tool cards from `run` in
+/// chronological order so long runs never drop recent cards.
+pub fn unique_tool_cards(
+    run: &SurfaceRun,
+    limit: usize,
+    predicate: impl Fn(&SurfaceToolCard) -> bool,
+) -> Vec<&SurfaceToolCard> {
+    let mut cards = Vec::new();
+    let mut seen = BTreeSet::new();
+    for card in run.tool_cards.iter().rev() {
+        if cards.len() >= limit {
+            break;
+        }
+        if !predicate(card) || !seen.insert(card.call_id.as_str()) {
+            continue;
+        }
+        cards.push(card);
+    }
+    cards.reverse();
+    cards
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(call_id: String, tool: &str) -> SurfaceToolCard {
+        SurfaceToolCard {
+            call_id,
+            tool: tool.to_owned(),
+            summary: String::new(),
+            state: SurfaceToolState::Done { summary: None },
+            dropped: None,
+            cut: None,
+            data: CallData::default(),
+        }
+    }
+
+    #[hegel::test(test_cases = 64)]
+    fn unique_tool_cards_never_drops_newest_matching_calls(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+
+        let limit =
+            tc.draw(gs::integers::<usize>().min_value(1).max_value(128));
+        let entries = tc.draw(
+            gs::vecs(gs::tuples!(
+                gs::integers::<u16>().max_value(220),
+                gs::booleans()
+            ))
+            .max_size(200),
+        );
+
+        let run = SurfaceRun {
+            id: RunId("run-prop".into()),
+            title: "Prop run".into(),
+            repo_ids: Vec::new(),
+            repo_names: BTreeMap::new(),
+            heads: BTreeMap::new(),
+            tool_cards: entries
+                .iter()
+                .map(|(id_num, matches)| {
+                    let tool = if *matches { "exec_command" } else { "other" };
+                    card(format!("call-{id_num}"), tool)
+                })
+                .collect(),
+            landed_cards: Vec::new(),
+            repo_landings: Vec::new(),
+            plugin_states: BTreeMap::new(),
+        };
+
+        let projected =
+            unique_tool_cards(&run, limit, |c| c.tool == "exec_command");
+
+        let mut expected_rev = Vec::new();
+        let mut seen = BTreeSet::new();
+        for (id_num, matches) in entries.iter().rev() {
+            if expected_rev.len() >= limit {
+                break;
+            }
+            if *matches {
+                let id = format!("call-{id_num}");
+                if seen.insert(id.clone()) {
+                    expected_rev.push(id);
+                }
+            }
+        }
+        expected_rev.reverse();
+
+        let actual: Vec<&str> =
+            projected.iter().map(|c| c.call_id.as_str()).collect();
+        let expected: Vec<&str> =
+            expected_rev.iter().map(String::as_str).collect();
+        assert_eq!(actual, expected);
+    }
+}
