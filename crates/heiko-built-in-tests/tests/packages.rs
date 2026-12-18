@@ -2,7 +2,7 @@
 //! cases, properties and loops, and its fixtures as they are in its
 //! folder. Each package is a test of its own, so nextest runs them at
 //! once and a filter takes one (`test(heiko-memory)`); a package's tests
-//! run at once too, in the pool (`heiko_luau_plugins_host::pool`).
+//! run at once too, in the pool (`heiko_luau_plugins::pool`).
 
 #![allow(
     clippy::disallowed_methods,
@@ -11,7 +11,7 @@
 
 use std::process::ExitCode;
 
-use heiko_luau_plugins_host::packages::{self, Fixtures, Package};
+use heiko_luau_plugins::packages::{self, Fixtures, Package};
 use tokio_util::sync::CancellationToken;
 
 /// Speaks enough of libtest's command line for `cargo test` and nextest:
@@ -46,7 +46,7 @@ fn main() -> ExitCode {
     // nextest runs as many packages at once as there are cores: each
     // takes a share of them for its own tests.
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    heiko_luau_plugins_host::pool::set_jobs((cores / 4).max(2));
+    heiko_luau_plugins::pool::set_jobs((cores / 4).max(2));
     let filter = args.iter().find(|arg| !arg.starts_with('-'));
     let chosen = built_ins.into_iter().filter(|Package { files, .. }| {
         let name = &files.manifest.name;
@@ -64,7 +64,7 @@ fn main() -> ExitCode {
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
         .filter(|&n| n > 0);
-    let options = heiko_luau_plugins_host::runtime::TestOptions {
+    let options = heiko_luau_plugins::runtime::TestOptions {
         cases,
         screen_runner: Some(heiko_demo::screen_harness::screen_runner()),
         ..Default::default()

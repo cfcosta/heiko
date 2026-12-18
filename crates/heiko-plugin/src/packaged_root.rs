@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use heiko_luau_plugins_host::{
+use heiko_luau_plugins::{
     client_bundle::{pack_from_directory, standalone_contracts},
     runtime::{Files, PLUGIN},
 };

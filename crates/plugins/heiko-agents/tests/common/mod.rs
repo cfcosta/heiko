@@ -104,7 +104,7 @@ mod host {
 
     pub fn default_luau_packages()
     -> Option<Arc<dyn heiko_ui_plugin::luau::LuauPackages>> {
-        Some(Arc::new(heiko_luau_plugins_host::LuauPackageRuntime))
+        Some(Arc::new(heiko_luau_plugins::LuauPackageRuntime))
     }
 
     pub fn agent_secrets(store: &SecretStore, agent: &str) -> SecretStore {

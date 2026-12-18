@@ -34,7 +34,6 @@ rune = { workspace = true, features = ["tooling"] }
 hegeltest.workspace = true
 heiko-crdt.workspace = true
 heiko-luau-plugins.workspace = true
-heiko-luau-plugins-host.workspace = true
 heiko-phones.workspace = true
 heiko-store-sqlite.workspace = true
 heiko-testing.workspace = true

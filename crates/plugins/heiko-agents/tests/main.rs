@@ -35,7 +35,7 @@ pub(crate) fn built_in_policy()
         .get_or_init(|| {
             let loaded = std::thread::spawn(|| {
                 heiko_testing::block_on_io(
-                    heiko_luau_plugins_host::slots::StaticAgentPolicy::built_in(
+                    heiko_luau_plugins::slots::StaticAgentPolicy::built_in(
                     ),
                 )
                 .expect("built-in heiko-agents-policy")

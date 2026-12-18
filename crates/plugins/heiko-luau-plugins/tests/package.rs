@@ -1,0 +1,389 @@
+//! A package's `heiko.toml` and layout (ADR 0051): what is refused and why,
+//! that a folder and a commit read alike, and what a version's digest
+//! covers.
+
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
+
+use std::{fs, path::Path};
+
+use hegel::generators as gs;
+use heiko_luau_plugins::{
+    built_in,
+    runtime::{Files, MANIFEST, Manifest, PLUGIN, load},
+};
+use heiko_testing::block_on_io;
+
+const GOOD: &str = "name = \"greet\"\nversion = \"0.1.0\"\n\
+                    description = \"Says hello.\"\n";
+const ENTRY: &str = "return require(\"heiko\").plugin {}\n";
+
+#[test]
+fn a_manifest_is_refused_for_what_is_wrong_with_it() {
+    for (text, why) in [
+        ("version = \"0.1.0\"\ndescription = \"d\"\n", "name"),
+        ("name = \"a\"\ndescription = \"d\"\n", "version"),
+        ("name = \"a\"\nversion = \"0.1.0\"\n", "description"),
+        (
+            "name = \"a\"\nversion = \"0.1.0\"\ndescription = \"d\"\nuses = 1\n",
+            "uses",
+        ),
+        (
+            "name = \"a/b\"\nversion = \"0.1.0\"\ndescription = \"d\"\n",
+            "folder's name",
+        ),
+        (
+            "name = \".a\"\nversion = \"0.1.0\"\ndescription = \"d\"\n",
+            "folder's name",
+        ),
+        (
+            "name = \"a\"\nversion = \"1.2\"\ndescription = \"d\"\n",
+            "three numbers",
+        ),
+        (
+            "name = \"a\"\nversion = \"1.2.x\"\ndescription = \"d\"\n",
+            "three numbers",
+        ),
+        (
+            "name = \"a\"\nversion = \"0.1.0\"\ndescription = \"\"\n",
+            "one line",
+        ),
+        (
+            "name = \"a\"\nversion = \"0.1.0\"\ndescription = \"a\\nb\"\n",
+            "one line",
+        ),
+        (GOOD_WITH_ENTRY_OUTSIDE, "src/<name>.luau"),
+        (GOOD_WITH_ENTRY_UP, "src/<name>.luau"),
+        (GOOD_WITH_ENTRY_DEEP, "src/<name>.luau"),
+        (GOOD_WITH_ENTRY_HEIKO, "src/<name>.luau"),
+    ] {
+        let error = Manifest::parse(text).unwrap_err();
+        assert!(error.contains(why), "{text}: {error}");
+        assert!(error.starts_with(MANIFEST), "{error}");
+    }
+    assert_eq!(Manifest::parse(GOOD).unwrap().entry, "");
+    assert_eq!(
+        Manifest::parse(&Manifest::text("greet", "Says \"hello\".")).unwrap(),
+        Manifest {
+            name: "greet".into(),
+            version: "0.1.0".into(),
+            description: "Says \"hello\".".into(),
+            entry: String::new(),
+            accent: None,
+            ..Manifest::default()
+        }
+    );
+}
+
+const GOOD_WITH_ENTRY_OUTSIDE: &str = "name = \"a\"\nversion = \"0.1.0\"\n\
+    description = \"d\"\nentry = \"plugin.luau\"\n";
+const GOOD_WITH_ENTRY_UP: &str = "name = \"a\"\nversion = \"0.1.0\"\n\
+    description = \"d\"\nentry = \"src/../x.luau\"\n";
+const GOOD_WITH_ENTRY_DEEP: &str = "name = \"a\"\nversion = \"0.1.0\"\n\
+    description = \"d\"\nentry = \"src/a/b.luau\"\n";
+const GOOD_WITH_ENTRY_HEIKO: &str = "name = \"a\"\nversion = \"0.1.0\"\n\
+    description = \"d\"\nentry = \"src/heiko.luau\"\n";
+
+fn paths(files: &[(&str, &str)]) -> Vec<(String, Vec<u8>)> {
+    files
+        .iter()
+        .map(|(path, text)| ((*path).to_owned(), text.as_bytes().to_vec()))
+        .collect()
+}
+
+#[test]
+fn a_folder_without_what_it_needs_says_so() {
+    let error =
+        Files::from_paths(&paths(&[("src/plugin.luau", ENTRY)]), PLUGIN)
+            .unwrap_err();
+    assert!(error.contains("no heiko.toml"), "{error}");
+    let error = Files::from_paths(
+        &paths(&[("plugin.luau", ENTRY), (MANIFEST, GOOD)]),
+        PLUGIN,
+    )
+    .unwrap_err();
+    assert!(error.contains("no src/plugin.luau"), "{error}");
+    for nested in ["src/a/b.luau", "tests/a/b.luau"] {
+        let error = Files::from_paths(
+            &paths(&[
+                (MANIFEST, GOOD),
+                ("src/plugin.luau", ENTRY),
+                (nested, ENTRY),
+            ]),
+            PLUGIN,
+        )
+        .unwrap_err();
+        assert!(error.contains(nested), "{error}");
+    }
+    // A manifest's entry is the entry, whatever it is called, and the
+    // default is not read as one.
+    let named = format!("{GOOD}entry = \"src/main.luau\"\n");
+    let files = Files::from_paths(
+        &paths(&[
+            (MANIFEST, &named),
+            ("src/main.luau", ENTRY),
+            ("src/helper.luau", "return {}"),
+        ]),
+        PLUGIN,
+    )
+    .unwrap();
+    assert_eq!(files.entry(), "src/main.luau");
+    assert_eq!(files.libs.keys().collect::<Vec<_>>(), ["helper"]);
+    block_on_io(load("greet", files)).unwrap();
+}
+
+/// `heiko.plugin {}` takes neither of what `heiko.toml` says.
+#[test]
+fn a_plugin_saying_its_name_or_description_is_refused() {
+    for said in ["name = \"greet\"", "description = \"Says hello.\""] {
+        let files = Files {
+            source: format!("return require(\"heiko\").plugin {{ {said} }}\n"),
+            ..Files::named("greet")
+        };
+        let error = block_on_io(load("greet", files)).unwrap_err();
+        assert!(error.contains("in its heiko.toml"), "{said}: {error}");
+    }
+}
+
+/// `heiko.toml`'s word for the declaration.
+#[test]
+fn the_declaration_says_what_the_manifest_says() {
+    let source =
+        "return require(\"heiko\").plugin { nav = { icon = \"list\" } }";
+    let files = Files::from_paths(
+        &paths(&[(MANIFEST, GOOD), ("src/plugin.luau", source)]),
+        PLUGIN,
+    )
+    .unwrap();
+    let loaded = block_on_io(load("greet", files)).unwrap();
+    assert_eq!(loaded.declaration.name, "greet");
+    assert_eq!(loaded.declaration.description, "Says hello.");
+    assert_eq!(loaded.declaration.nav.unwrap().label, "greet");
+}
+
+use crate::common::write_file as write;
+
+/// A folder and a commit of it read alike, and the digest moves with
+/// anything heiko reads, never with `fixtures/`.
+#[hegel::test(test_cases = 50)]
+fn a_folder_and_its_commit_are_one_version(tc: hegel::TestCase) {
+    let word = || gs::sampled_from(vec!["alpha", "beta", "gamma", "delta"]);
+    let libs = tc.draw(gs::vecs(word()).unique(true).max_size(4));
+    let tests = tc.draw(gs::vecs(word()).unique(true).max_size(3));
+    let body = tc.draw(gs::text().max_size(40));
+    let mut files: Vec<(String, String)> = vec![
+        (MANIFEST.to_owned(), GOOD.to_owned()),
+        ("src/plugin.luau".to_owned(), ENTRY.to_owned()),
+    ];
+    for name in libs {
+        files.push((format!("src/{name}.luau"), body.clone()));
+    }
+    for name in tests {
+        files.push((format!("tests/{name}.luau"), body.clone()));
+    }
+    files.push(("fixtures/view.json".to_owned(), body.clone()));
+    let dir = tempfile::tempdir().unwrap();
+    for (path, text) in &files {
+        write(dir.path(), path, text);
+    }
+    let as_paths: Vec<(String, Vec<u8>)> = files
+        .iter()
+        .map(|(path, text)| (path.clone(), text.as_bytes().to_vec()))
+        .collect();
+    let read = Files::read(dir.path(), PLUGIN).unwrap();
+    let committed = Files::from_paths(&as_paths, PLUGIN).unwrap();
+    assert_eq!(read.digest(), committed.digest());
+
+    // Fixtures are no new version; anything else is.
+    let digest = read.digest();
+    write(dir.path(), "fixtures/view.json", &format!("{body}!"));
+    assert_eq!(Files::read(dir.path(), PLUGIN).unwrap().digest(), digest);
+    write(dir.path(), "README.md", "# Greet");
+    assert_ne!(Files::read(dir.path(), PLUGIN).unwrap().digest(), digest);
+    fs::remove_file(dir.path().join("README.md")).unwrap();
+    write(
+        dir.path(),
+        MANIFEST,
+        "name = \"greet\"\nversion = \"0.2.0\"\ndescription = \"Says hello.\"\n",
+    );
+    assert_ne!(Files::read(dir.path(), PLUGIN).unwrap().digest(), digest);
+}
+
+/// A plugin folder of `name`, in the layout, that loads.
+fn plugin(dir: &Path, name: &str) {
+    write(
+        dir,
+        &format!("{name}/{MANIFEST}"),
+        &Manifest::text(name, "Is."),
+    );
+    write(dir, &format!("{name}/src/plugin.luau"), ENTRY);
+}
+
+/// What the file lists must be there, and what is there must be listed.
+#[test]
+fn the_list_and_the_folder_must_agree() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = |names: &str| {
+        write(
+            dir.path(),
+            built_in::LIST,
+            &format!("plugins = [{names}]\n"),
+        )
+    };
+    assert!(
+        built_in::listed(dir.path())
+            .unwrap_err()
+            .contains(built_in::LIST)
+    );
+    list("\"a\"");
+    let error = built_in::listed(dir.path()).unwrap_err();
+    assert!(error.contains("lists a"), "{error}");
+    plugin(dir.path(), "a");
+    assert_eq!(built_in::listed(dir.path()).unwrap(), ["a"]);
+    plugin(dir.path(), "b");
+    let error = built_in::listed(dir.path()).unwrap_err();
+    assert!(error.contains("holds b"), "{error}");
+    list("\"b\", \"a\"");
+    // Its order is the file's.
+    assert_eq!(built_in::listed(dir.path()).unwrap(), ["b", "a"]);
+    list("\"b\", \"a\", \"a\"");
+    let error = built_in::listed(dir.path()).unwrap_err();
+    assert!(error.contains("twice"), "{error}");
+    list("\"b\", \"a\"");
+    // One that does not load is the error, naming it.
+    write(dir.path(), "b/src/plugin.luau", "return heiko.plugin {");
+    let packages = built_in::read(dir.path()).unwrap();
+    let error = block_on_io(built_in::load_all(packages)).unwrap_err();
+    assert!(error.contains("the built-in b does not load"), "{error}");
+}
+
+/// A name a folder may have, or a one-line description: any characters,
+/// biased toward those TOML and JSON escape apart (DEL, the C0 controls,
+/// quotes and backslashes).
+#[hegel::composite]
+fn manifest_text(tc: &hegel::TestCase, name: bool) -> String {
+    let tricky = gs::sampled_from(vec![
+        '\u{7f}', '\u{0}', '\u{1}', '\u{1f}', '\t', '\r', '"', '\\', '\'', 'é',
+        '\u{85}', '\u{2028}', '\u{feff}', 'a', 'z',
+    ]);
+    let letters: Vec<char> = tc.draw(
+        gs::vecs(hegel::one_of!(tricky, gs::characters()))
+            .min_size(1)
+            .max_size(12),
+    );
+    let mut text: String = letters
+        .into_iter()
+        .filter(|c| *c != '\n' && !(name && matches!(c, '/' | '\\')))
+        .collect();
+    if name {
+        text = text.trim_start_matches('.').to_owned();
+    }
+    if text.trim().is_empty() {
+        text.push('a');
+    }
+    text
+}
+
+/// A `heiko.toml` heiko writes, heiko reads: its name and description
+/// back as they were, at 0.1.0 with the default entry.
+#[hegel::test(test_cases = 500)]
+fn a_manifest_heiko_writes_reads_back(tc: hegel::TestCase) {
+    let name = tc.draw(manifest_text(true));
+    let description = tc.draw(manifest_text(false));
+    let text = Manifest::text(&name, &description);
+    assert_eq!(
+        Manifest::parse(&text),
+        Ok(Manifest {
+            name,
+            version: "0.1.0".to_owned(),
+            description,
+            entry: String::new(),
+            accent: None,
+            ..Manifest::default()
+        }),
+        "{text:?}"
+    );
+}
+
+/// A name and a description of one DEL each, which TOML takes only
+/// escaped, read back as they were written.
+#[test]
+fn a_manifest_with_a_del_reads_back() {
+    let text = Manifest::text("\u{7f}", "\u{7f}");
+    let read = Manifest::parse(&text).unwrap();
+    assert_eq!(read.name, "\u{7f}");
+    assert_eq!(read.description, "\u{7f}");
+}
+
+/// Two packages heiko reads apart have two digests: even where one's
+/// module holds a NUL and the path of the next, written as the digest
+/// frames them, so that its text runs on into what the other has as
+/// that next module.
+#[hegel::test(test_cases = 200)]
+fn a_package_digest_tells_packages_apart(tc: hegel::TestCase) {
+    let text = || gs::text().alphabet("x\0/.").max_size(6);
+    let names: Vec<&str> = tc.draw(gs::subsequences(vec!["a", "b", "c"]));
+    let mut first = Files::named("greet");
+    first.source = tc.draw(text());
+    for name in &names {
+        first.libs.insert((*name).to_owned(), tc.draw(text()));
+    }
+    let mut second = first.clone();
+    if names.len() >= 2 {
+        // The first two modules spliced into one, as the framing writes
+        // them.
+        let (a, b) = (names[0], names[1]);
+        let tail = second.libs.remove(b).unwrap();
+        let joined = second.libs.get_mut(a).unwrap();
+        joined.push_str(&format!("\0src/{b}.luau\0{tail}"));
+    } else {
+        // Or the entry run on into a module's path.
+        let tail = second.source.clone();
+        second.source = String::new();
+        second.libs.clear();
+        second.source.push_str(&format!("{tail}\0src/a.luau\0"));
+        if let Some(name) = names.first() {
+            second.libs.insert((*name).to_owned(), String::new());
+        }
+    }
+    let same = first.source == second.source
+        && first.libs == second.libs
+        && first.tests == second.tests;
+    assert_eq!(first.digest() == second.digest(), same);
+}
+
+/// A module `a` of `"\0src/b.luau\0"` is not modules `a` and `b`, both
+/// empty.
+#[test]
+fn a_nul_in_a_module_does_not_make_another() {
+    let mut two = Files::named("greet");
+    two.libs.insert("a".into(), String::new());
+    two.libs.insert("b".into(), String::new());
+    let mut one = Files::named("greet");
+    one.libs.insert("a".into(), "\0src/b.luau\0".into());
+    assert_ne!(one.digest(), two.digest());
+}
+
+/// `built-in.toml` rejects unknown or duplicate `default_disabled` entries.
+#[test]
+fn default_disabled_built_ins_are_validated() {
+    let dir = tempfile::tempdir().unwrap();
+    plugin(dir.path(), "alpha");
+    write(
+        dir.path(),
+        built_in::LIST,
+        "plugins = [\"alpha\"]\ndefault_disabled = [\"missing\"]\n",
+    );
+    assert!(built_in::listed(dir.path()).is_err());
+    assert!(built_in::default_disabled_in(dir.path()).is_err());
+
+    write(
+        dir.path(),
+        built_in::LIST,
+        "plugins = [\"alpha\"]\ndefault_disabled = [\"alpha\", \"alpha\"]\n",
+    );
+    assert!(built_in::listed(dir.path()).is_err());
+    assert!(built_in::default_disabled_in(dir.path()).is_err());
+}

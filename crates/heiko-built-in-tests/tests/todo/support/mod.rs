@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 /// The plugin, loaded, to call its hooks on a store as heiko does: each
 /// call in its own session, kept whole when it ends or not at all.
 pub struct Plugin {
-    loaded: heiko_luau_plugins_host::runtime::Loaded,
+    loaded: heiko_luau_plugins::runtime::Loaded,
 }
 
 impl Plugin {
@@ -22,16 +22,16 @@ impl Plugin {
     pub fn named(name: &str) -> Self {
         static CACHE: std::sync::OnceLock<
             std::sync::Mutex<
-                BTreeMap<String, heiko_luau_plugins_host::runtime::Loaded>,
+                BTreeMap<String, heiko_luau_plugins::runtime::Loaded>,
             >,
         > = std::sync::OnceLock::new();
         let cache = CACHE.get_or_init(Default::default);
         if let Some(loaded) = cache.lock().unwrap().get(name).cloned() {
             return Self { loaded };
         }
-        let files = heiko_luau_plugins_host::built_in::files(name).unwrap();
+        let files = heiko_luau_plugins::built_in::files(name).unwrap();
         let loaded =
-            block_on_io(heiko_luau_plugins_host::runtime::load(name, files))
+            block_on_io(heiko_luau_plugins::runtime::load(name, files))
                 .unwrap();
         cache
             .lock()
@@ -49,13 +49,13 @@ impl Plugin {
     /// answer, or why it failed.
     pub async fn call(
         &self,
-        store: &Arc<heiko_luau_plugins_host::store::Kv>,
+        store: &Arc<heiko_luau_plugins::store::Kv>,
         run: &str,
         now: i64,
-        hook: heiko_luau_plugins_host::runtime::Hook,
+        hook: heiko_luau_plugins::runtime::Hook,
         input: Value,
     ) -> Result<Value, String> {
-        use heiko_luau_plugins_host::{
+        use heiko_luau_plugins::{
             runtime::{Context, NoReach, SearchRef, StoreRef},
             search::SearchIndex,
         };
@@ -117,7 +117,7 @@ pub struct Kept {
 }
 
 /// What `store` keeps of issues.
-pub async fn kept(store: &heiko_luau_plugins_host::store::Kv) -> Kept {
+pub async fn kept(store: &heiko_luau_plugins::store::Kv) -> Kept {
     let all = store.everything().await.unwrap();
     let under = |prefix: &str| -> BTreeMap<String, Value> {
         all.iter()

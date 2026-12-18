@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use heiko_luau_plugins_host::registry::Registry;
+use heiko_luau_plugins::registry::Registry;
 use heiko_ui::{accounts::Credentials, host::HostConfig};
 
 pub fn host_config(

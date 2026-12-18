@@ -18,7 +18,7 @@ use std::{
 };
 
 use heiko_luau_plugins::{TestKind, TestResult};
-use heiko_luau_plugins_host::runtime::{Progress, Step};
+use heiko_luau_plugins::runtime::{Progress, Step};
 use tokio::task::AbortHandle;
 
 /// How the tree is shown.

@@ -32,7 +32,7 @@ const PROJECT: &str = "graph-work";
 const FOREIGN: &str = "graph-archive";
 
 pub(super) fn packaged() -> Result<heiko_ui_client::bundle::Verified, String> {
-    use heiko_luau_plugins_host::{
+    use heiko_luau_plugins::{
         client_bundle::{pack_from_directory, standalone_contracts},
         runtime::{Files, PLUGIN},
     };

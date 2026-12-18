@@ -324,7 +324,7 @@ impl Disk {
         // The tracker alone keeps issues here: the Luau plugin that does
         // is off, with those shipped off.
         let mut off = rt
-            .block_on(heiko_luau_plugins_host::built_in::default_disabled())
+            .block_on(heiko_luau_plugins::built_in::default_disabled())
             .unwrap();
         off.insert(heiko_luau_plugins::names::ISSUES.to_owned());
         let disabled = root

@@ -17,7 +17,7 @@ use heiko_demo::screen_harness::{
     ScreenRoot,
     screen_runner_with,
 };
-use heiko_luau_plugins_host::runtime::ScreenSession;
+use heiko_luau_plugins::runtime::ScreenSession;
 use serde_json::{Value, json};
 
 #[path = "ui_transitions/actions.rs"]
@@ -239,7 +239,7 @@ impl RootSelection {
 }
 
 fn load_packaged_root() -> Result<heiko_ui_client::bundle::Verified, String> {
-    use heiko_luau_plugins_host::{
+    use heiko_luau_plugins::{
         client_bundle::{pack_from_directory, standalone_contracts},
         runtime::{Files, PLUGIN},
     };

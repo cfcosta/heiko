@@ -23,7 +23,7 @@ heiko-claude-code = { path = "../plugins/heiko-claude-code", default-features = 
 heiko-antigravity = { path = "../plugins/heiko-antigravity", default-features = false }
 heiko-google = { path = "../plugins/heiko-google", default-features = false }
 heiko-decide = { path = "../plugins/heiko-decide", default-features = false }
-heiko-luau-plugins.workspace = true
+heiko-luau-plugins = { path = "../plugins/heiko-luau-plugins", default-features = false }
 heiko-outputs.workspace = true
 heiko-agents = { path = "../plugins/heiko-agents", default-features = false }
 heiko-mcp = { path = "../plugins/heiko-mcp", default-features = false }

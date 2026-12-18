@@ -90,7 +90,7 @@ fn open(home: &Path) -> (Registry, Told) {
         Some(Arc::new(JjVcs {
             identity: Identity::default(),
         })),
-        Some(Arc::new(heiko_luau_plugins_host::LuauPackageRuntime)),
+        Some(Arc::new(heiko_luau_plugins::LuauPackageRuntime)),
         Arc::new(FakeClock::new(1_000, 0)),
         || {},
         move |agent, event| {
@@ -227,7 +227,7 @@ fn a_scan_reads_every_agent_in_its_directory() {
         &[
             (
                 "heiko.toml".to_owned(),
-                heiko_luau_plugins_host::runtime::Manifest::text(
+                heiko_luau_plugins::runtime::Manifest::text(
                     "greet", "Greets.",
                 ),
             ),

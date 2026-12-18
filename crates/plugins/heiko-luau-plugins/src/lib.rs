@@ -14,15 +14,77 @@
 //! - [`Declaration`], [`Uses`], [`ToolSpec`], [`Hooks`]: what a plugin
 //!   says it is, as every interface shows it.
 
+#[cfg(feature = "host")]
+pub mod actor;
+#[cfg(feature = "host")]
+pub mod agent;
+#[cfg(feature = "host")]
+pub mod agents_bridge;
+#[cfg(feature = "host")]
+pub mod built_in;
+#[cfg(feature = "host")]
+pub mod chats;
+#[cfg(feature = "host")]
+pub mod client_bundle;
+#[cfg(feature = "host")]
+pub mod client_import_graph;
+#[cfg(feature = "host")]
+mod command_op;
+#[cfg(feature = "host")]
+pub mod desktop;
+#[cfg(feature = "host")]
+pub mod files;
+#[cfg(feature = "host")]
+pub mod forms;
+#[cfg(feature = "host")]
+mod half;
+#[cfg(feature = "host")]
+pub mod hegel;
+#[cfg(feature = "host")]
+pub mod infer;
+#[cfg(feature = "host")]
+pub mod jobs;
+#[cfg(feature = "host")]
+pub mod looping;
+#[cfg(feature = "host")]
+pub mod mailbox;
 pub mod names;
 pub mod packages;
 pub mod pane;
+#[cfg(feature = "host")]
+pub mod place;
+#[cfg(feature = "host")]
+pub mod pool;
+#[cfg(feature = "host")]
+pub mod registry;
+#[cfg(feature = "host")]
+pub mod remote;
 pub mod repository;
+#[cfg(feature = "host")]
+pub mod rewrite;
+#[cfg(feature = "host")]
+pub mod runtime;
+#[cfg(feature = "host")]
+pub mod scaffold;
+#[cfg(feature = "host")]
+pub mod search;
 pub mod settings;
+#[cfg(feature = "host")]
+pub mod skill;
+#[cfg(feature = "host")]
+pub mod slots;
+#[cfg(feature = "host")]
+pub mod source_roles;
+#[cfg(feature = "host")]
+pub mod store;
+#[cfg(feature = "host")]
+pub mod testing;
 pub mod ui;
 
 use std::collections::BTreeMap;
 
+#[cfg(feature = "host")]
+pub use half::{LuauPackageRuntime, LuauPluginsHost};
 use heiko_ui_plugin::Seam;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

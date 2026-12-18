@@ -36,7 +36,7 @@ mod tree;
 use std::{path::PathBuf, process::ExitCode, time::Duration};
 
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
-use heiko_luau_plugins_host::{
+use heiko_luau_plugins::{
     built_in,
     packages::{self, Fixtures, Package},
     runtime::TestOptions,
@@ -322,9 +322,9 @@ fn main() -> ExitCode {
             if let Command::Test(ref args) = command
                 && let Some(jobs) = args.jobs
             {
-                heiko_luau_plugins_host::pool::set_jobs(jobs);
+                heiko_luau_plugins::pool::set_jobs(jobs);
             }
-            heiko_luau_plugins_host::pool::set_timings(timings::read());
+            heiko_luau_plugins::pool::set_timings(timings::read());
             let here = std::env::current_dir().unwrap_or_default();
             let runtime = match built_in::runtime() {
                 Ok(runtime) => runtime,
@@ -484,7 +484,7 @@ enum Wrong {
 
 /// `new`: writes the package the arguments name, and says where.
 fn new(args: &NewArgs, here: &std::path::Path) -> Result<PathBuf, Wrong> {
-    use heiko_luau_plugins_host::scaffold;
+    use heiko_luau_plugins::scaffold;
     scaffold::check_name(&args.name, args.built_in).map_err(Wrong::Asked)?;
     let dir = if args.built_in {
         scaffold::checkout_plugins(here).map_err(Wrong::Failed)?
@@ -716,7 +716,7 @@ async fn test(asked: &TestArgs, packages: Vec<Package>) -> bool {
                 if !layout_only {
                     took.extend(results.iter().filter_map(|test| {
                         Some((
-                            heiko_luau_plugins_host::pool::key(
+                            heiko_luau_plugins::pool::key(
                                 &name, &test.file, &test.name,
                             ),
                             test.millis?,

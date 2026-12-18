@@ -12,7 +12,7 @@ use std::{sync::Arc, time::Duration};
 
 use heiko_agents::AGENT;
 use heiko_luau_plugins::packages::{self, Example};
-use heiko_luau_plugins_host::runtime::{Files, evaluate, run_tests};
+use heiko_luau_plugins::runtime::{Files, evaluate, run_tests};
 use heiko_testing::block_on_io;
 use tokio_util::sync::CancellationToken;
 
@@ -109,7 +109,7 @@ fn every_example_belongs_to_a_skill() {
     found.sort();
     let mut named: Vec<String> = EXAMPLES
         .iter()
-        .chain(&heiko_luau_plugins_host::skill::EXAMPLES)
+        .chain(&heiko_luau_plugins::skill::EXAMPLES)
         .map(|name| (*name).to_owned())
         .collect();
     named.sort();

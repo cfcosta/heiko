@@ -2,7 +2,7 @@
 //! K): the commands it lists, the page `nav` opens, and the folders
 //! `reveal` may show.
 
-use heiko_luau_plugins_host::{
+use heiko_luau_plugins::{
     agent::Active,
     files::Files,
     runtime::{Context, SearchRef},
@@ -45,7 +45,7 @@ fn the_host_draws_its_commands_page_and_folders() {
         ))),
         job: None,
     };
-    let view = block_on_io(heiko_luau_plugins_host::registry::app_view(
+    let view = block_on_io(heiko_luau_plugins::registry::app_view(
         &active, files, &context,
     ))
     .view;

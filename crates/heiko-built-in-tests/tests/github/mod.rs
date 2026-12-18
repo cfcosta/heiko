@@ -7,7 +7,7 @@ mod real;
 
 use std::path::PathBuf;
 
-use heiko_luau_plugins_host::runtime::{
+use heiko_luau_plugins::runtime::{
     Context,
     Files,
     Hook,
@@ -58,8 +58,8 @@ impl Luau {
         let loaded = block_on_io(load("heiko-github", files)).unwrap();
         let store = block_on_io(async {
             StoreRef(std::sync::Arc::new(
-                heiko_luau_plugins_host::store::Kv::memory(
-                    heiko_luau_plugins_host::store::Fuse::never(),
+                heiko_luau_plugins::store::Kv::memory(
+                    heiko_luau_plugins::store::Fuse::never(),
                 )
                 .await
                 .unwrap(),
@@ -88,15 +88,15 @@ impl Luau {
     pub fn call(&self, hook: Hook, input: Value) -> Result<Value, String> {
         struct AcceptInterface;
         #[async_trait::async_trait]
-        impl heiko_luau_plugins_host::runtime::Reach for AcceptInterface {
+        impl heiko_luau_plugins::runtime::Reach for AcceptInterface {
             async fn call(
                 &self,
-                call: heiko_luau_plugins_host::runtime::ToolCall,
-            ) -> Result<heiko_luau_plugins_host::runtime::ToolReply, String>
+                call: heiko_luau_plugins::runtime::ToolCall,
+            ) -> Result<heiko_luau_plugins::runtime::ToolReply, String>
             {
                 if call.name == "interface" {
                     return Ok(
-                        heiko_luau_plugins_host::runtime::ToolReply::success(
+                        heiko_luau_plugins::runtime::ToolReply::success(
                             Value::Null,
                         ),
                     );

@@ -10,7 +10,7 @@ use std::{
 };
 
 use heiko_crdt::dot::ReplicaId;
-use heiko_luau_plugins_host::runtime::{ScreenRunner, ScreenSession};
+use heiko_luau_plugins::runtime::{ScreenRunner, ScreenSession};
 use heiko_remote::Address;
 use heiko_ui_client::{
     ContributionId,
@@ -143,10 +143,10 @@ pub(crate) fn ensure_plugins_installed() {
                 )
                 .with_host(
                     heiko_luau_plugins::LuauPluginsUi,
-                    heiko_luau_plugins_host::LuauPluginsHost,
+                    heiko_luau_plugins::LuauPluginsHost,
                 )
         });
-        let _ = heiko_luau_plugins_host::built_in::load_at_start();
+        let _ = heiko_luau_plugins::built_in::load_at_start();
     });
 }
 

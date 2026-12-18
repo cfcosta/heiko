@@ -16,7 +16,6 @@ rustix.workspace = true
 serde_json.workspace = true
 heiko-demo = { workspace = true, features = ["test-harness"] }
 heiko-luau-plugins.workspace = true
-heiko-luau-plugins-host.workspace = true
 heiko-ui-client.workspace = true
 heiko-ui-client-luau.workspace = true
 heiko-ui-rune.workspace = true

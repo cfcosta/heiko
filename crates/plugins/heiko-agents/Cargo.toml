@@ -35,7 +35,7 @@ serde_json.workspace = true
 # The default model for a new agent: the plan's newest small one.
 heiko-ai.workspace = true
 # An agent's tests come out as a Luau plugin's do.
-heiko-luau-plugins.workspace = true
+heiko-luau-plugins = { path = "../heiko-luau-plugins", default-features = false }
 # A run's id, to open an agent's conversation.
 heiko-agent.workspace = true
 # Artifact grants service name (`heiko_tools::artifact_grant::SERVICE`).
@@ -69,7 +69,7 @@ which = { workspace = true, optional = true }
 
 [dev-dependencies]
 hegeltest.workspace = true
-heiko-luau-plugins-host.workspace = true
+heiko-luau-plugins.workspace = true
 heiko-store-sqlite.workspace = true
 heiko-testing.workspace = true
 heiko-ui-plugin = { workspace = true, features = ["testing"] }

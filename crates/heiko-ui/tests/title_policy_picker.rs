@@ -7,7 +7,7 @@ use std::{
 
 use heiko_crdt::dot::ReplicaId;
 use heiko_luau_plugins::{LuauPluginsUi, NAME};
-use heiko_luau_plugins_host::{
+use heiko_luau_plugins::{
     LuauPluginsHost,
     client_bundle::{pack_from_directory, standalone_contracts},
     runtime::{Files, Manifest, PLUGIN},
@@ -276,7 +276,7 @@ fn title_policy_picker_persists_a_real_click() {
             .unwrap();
         }
     }
-    for example in heiko_luau_plugins_host::skill::examples().unwrap() {
+    for example in heiko_luau_plugins::skill::examples().unwrap() {
         for (relative, content) in example.files {
             let path =
                 shipped.join("examples").join(&example.name).join(relative);

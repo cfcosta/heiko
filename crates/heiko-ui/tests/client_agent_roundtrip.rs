@@ -9,7 +9,7 @@ use std::{
 use heiko_agent::{agent::Agent, tool::RunId};
 use heiko_agents::{Agents, clock::SystemClock, env::HostEnv};
 use heiko_crdt::dot::ReplicaId;
-use heiko_luau_plugins_host::{
+use heiko_luau_plugins::{
     client_bundle::{pack_from_directory, standalone_contracts},
     registry::Registry,
     runtime::{Files, PLUGIN},

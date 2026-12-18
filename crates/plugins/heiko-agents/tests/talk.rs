@@ -232,8 +232,8 @@ fn only_an_agents_runs_have_its_tools() {
     };
     let luau_dir = tempfile::tempdir().unwrap();
     let built_in =
-        block_on_io(heiko_luau_plugins_host::built_in::loaded()).unwrap();
-    let registry = heiko_luau_plugins_host::registry::Registry::at(
+        block_on_io(heiko_luau_plugins::built_in::loaded()).unwrap();
+    let registry = heiko_luau_plugins::registry::Registry::at(
         luau_dir.path().to_path_buf(),
         luau_dir.path().join("allowed"),
         || {},
@@ -242,7 +242,7 @@ fn only_an_agents_runs_have_its_tools() {
     block_on_io(registry.load_built_in());
     let tools = |checkout: &Path, agent_repo: bool| -> Vec<String> {
         let mut names: Vec<String> = block_on_io(
-            heiko_luau_plugins_host::LuauPluginsHost.agent_plugins(
+            heiko_luau_plugins::LuauPluginsHost.agent_plugins(
                 &registry,
                 &run_in(checkout, agent_repo),
                 &heiko_luau_plugins::LuauSettings::default(),

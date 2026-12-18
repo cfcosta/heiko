@@ -3,7 +3,7 @@
 //! has it, its store and secret store filled as the plugin would have
 //! them. The demo reaches no GitHub; the plugin's `app` asks none.
 
-use heiko_luau_plugins_host::{
+use heiko_luau_plugins::{
     agent::Active,
     files::Files,
     runtime::{self, Context, StoreRef},
@@ -93,7 +93,7 @@ pub struct GitHub {
 
 impl GitHub {
     pub async fn load() -> anyhow::Result<Self> {
-        let files = heiko_luau_plugins_host::built_in::files(NAME)
+        let files = heiko_luau_plugins::built_in::files(NAME)
             .map_err(anyhow::Error::msg)?;
         let loaded = runtime::load(NAME, files)
             .await
@@ -109,7 +109,7 @@ impl GitHub {
     /// itself, active, keeping `app` of the app.
     pub fn entry(
         &self,
-        drawn: heiko_luau_plugins_host::registry::DrawnApp,
+        drawn: heiko_luau_plugins::registry::DrawnApp,
     ) -> heiko_luau_plugins::Entry {
         heiko_luau_plugins::Entry {
             name: NAME.into(),
@@ -133,7 +133,7 @@ impl GitHub {
     pub async fn app_view(
         &self,
         state: State,
-    ) -> anyhow::Result<heiko_luau_plugins_host::registry::DrawnApp> {
+    ) -> anyhow::Result<heiko_luau_plugins::registry::DrawnApp> {
         let dir = tempfile::tempdir()?;
         let secrets = dir.path().join("secrets.json");
         let kv = std::sync::Arc::new(
@@ -179,7 +179,7 @@ impl GitHub {
         };
         let files =
             Files::new(&self.active.loaded.declaration.uses.files, None, None);
-        let drawn = heiko_luau_plugins_host::registry::app_view(
+        let drawn = heiko_luau_plugins::registry::app_view(
             &self.active,
             files,
             &context,

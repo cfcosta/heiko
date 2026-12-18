@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use hegel::{TestCase, generators as gs};
-use heiko_luau_plugins_host::runtime::Hook;
+use heiko_luau_plugins::runtime::Hook;
 use serde_json::{Value, json};
 
 use super::plain;

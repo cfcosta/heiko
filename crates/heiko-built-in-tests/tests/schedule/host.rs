@@ -11,7 +11,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use heiko_luau_plugins_host::{
+use heiko_luau_plugins::{
     runtime::{Context, Hook, JobRef, Loaded, NoReach, StoreRef, load},
     store::Stores,
 };
@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 fn loaded() -> Loaded {
-    let files = heiko_luau_plugins_host::built_in::files(
+    let files = heiko_luau_plugins::built_in::files(
         heiko_luau_plugins::names::SCHEDULE,
     )
     .unwrap();
@@ -131,7 +131,7 @@ fn call(loaded: &Loaded, hook: Hook, input: Value, context: &Context) -> Value {
 fn chats_of_two_projects_are_woken_on_their_own_notes_through_the_host() {
     let loaded = loaded();
     let stores = Arc::new(Stores::memory());
-    let now = heiko_luau_plugins_host::agent::now();
+    let now = heiko_luau_plugins::agent::now();
     let unix = now["unix"].as_i64().unwrap();
     let local = |at: i64| heiko_clock::local(&heiko_clock::SystemClock, at);
     let mut kept = Vec::new();
@@ -169,7 +169,7 @@ fn chats_of_two_projects_are_woken_on_their_own_notes_through_the_host() {
     listed.sort();
     assert_eq!(listed, PROJECTS);
     // Two hours on: both came due.
-    let mut later = heiko_luau_plugins_host::agent::at(unix + 7200);
+    let mut later = heiko_luau_plugins::agent::at(unix + 7200);
     later["local"] = json!(local(unix + 7200));
     let chats = Arc::new(Chats {
         stores: stores.clone(),

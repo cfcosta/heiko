@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-use heiko_luau_plugins_host::client_bundle::Bundle;
+use heiko_luau_plugins::client_bundle::Bundle;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Output {
@@ -181,7 +181,7 @@ fn at<T>(path: &Path, result: io::Result<T>) -> Result<T, String> {
 
 #[cfg(test)]
 mod tests {
-    use heiko_luau_plugins_host::{
+    use heiko_luau_plugins::{
         client_bundle::{pack, standalone_contracts},
         runtime::{Files, PLUGIN},
     };

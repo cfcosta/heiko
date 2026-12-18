@@ -185,7 +185,6 @@ heiko-clock = { path = "crates/heiko-clock", version = "0.1.0" }
 heiko-perf = { path = "crates/heiko-perf", version = "0.1.0" }
 heiko-scripted = { path = "crates/heiko-scripted", version = "0.1.0" }
 heiko-luau-plugins = { path = "crates/plugins/heiko-luau-plugins", version = "0.1.0" }
-heiko-luau-plugins-host = { path = "crates/plugins/heiko-luau-plugins-host", version = "0.1.0" }
 heiko-outputs = { path = "crates/plugins/heiko-outputs", version = "0.1.0" }
 heiko-decide = { path = "crates/plugins/heiko-decide", version = "0.1.0" }
 heiko-mcp = { path = "crates/plugins/heiko-mcp", version = "0.1.0" }
@@ -262,7 +261,7 @@ opt-level = 0
 [profile.ci-tests.package.heiko-luau]
 opt-level = 2
 
-[profile.ci-tests.package.heiko-luau-plugins-host]
+[profile.ci-tests.package.heiko-luau-plugins]
 opt-level = 2
 
 [profile.ci-tests.package.heiko-built-in-tests]

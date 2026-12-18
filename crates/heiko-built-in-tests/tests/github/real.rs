@@ -8,7 +8,7 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use heiko_luau_plugins_host::runtime::Hook;
+use heiko_luau_plugins::runtime::Hook;
 use heiko_testing::block_on_io;
 use serde_json::json;
 

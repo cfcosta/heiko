@@ -42,7 +42,7 @@ const SCORES: [f64; 6] = [0.94, 0.41, 0.06, 0.12, 0.33, 0.71];
 pub struct DemoHost {
     cx: UnscopedHostCx,
     hosted: Vec<Hosted>,
-    built_in: Vec<heiko_luau_plugins_host::runtime::Loaded>,
+    built_in: Vec<heiko_luau_plugins::runtime::Loaded>,
     settings: Arc<Mutex<BTreeMap<String, Value>>>,
     /// The projects' own copies, by project id, then plugin.
     repo_settings: Arc<Mutex<BTreeMap<String, BTreeMap<String, Value>>>>,
@@ -60,7 +60,7 @@ pub struct DemoHost {
     github: crate::github::GitHub,
     github_now: Mutex<(
         crate::github::State,
-        heiko_luau_plugins_host::registry::DrawnApp,
+        heiko_luau_plugins::registry::DrawnApp,
     )>,
     // Dropped last: the plugins' files, and the runtime their work runs
     // on.
@@ -189,7 +189,7 @@ impl DemoHost {
         }
         std::fs::write(&disabled, "[]")?;
         let built_in = runtime
-            .block_on(heiko_luau_plugins_host::built_in::loaded())
+            .block_on(heiko_luau_plugins::built_in::loaded())
             .map_err(anyhow::Error::msg)?;
         let hosted = runtime.block_on(async {
             let mut hosted = Vec::new();
@@ -516,7 +516,7 @@ fn scripted_decide() -> FakeDecider {
 /// in `built-in.toml` order, with its real declaration, description and
 /// version (ADR 0050, ADR 0051).
 fn luau_built_ins(
-    loaded: &[heiko_luau_plugins_host::runtime::Loaded],
+    loaded: &[heiko_luau_plugins::runtime::Loaded],
     skills: &heiko_luau_plugins::AppView,
     github: heiko_luau_plugins::Entry,
 ) -> (PluginInfo, PluginValue) {

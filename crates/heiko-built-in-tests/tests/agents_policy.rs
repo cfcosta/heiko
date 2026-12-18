@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 
 use hegel::{TestCase, generators as gs};
 use heiko_agents::event::{Kind, Message};
-use heiko_luau_plugins_host::slots::StaticAgentPolicy;
+use heiko_luau_plugins::slots::StaticAgentPolicy;
 use heiko_ui_plugin::agent_policy::{AgentPolicy, BatchEvent, BatchInput};
 use serde_json::json;
 

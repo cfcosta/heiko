@@ -3244,7 +3244,6 @@ dependencies = [
  "heiko-google",
  "heiko-luau",
  "heiko-luau-plugins",
- "heiko-luau-plugins-host",
  "heiko-mcp",
  "heiko-openrouter",
  "heiko-perf",
@@ -3318,7 +3317,6 @@ dependencies = [
  "heiko-artifacts",
  "heiko-clock",
  "heiko-luau-plugins",
- "heiko-luau-plugins-host",
  "heiko-net",
  "heiko-store-sqlite",
  "heiko-testing",
@@ -3422,7 +3420,6 @@ dependencies = [
  "heiko-decide",
  "heiko-demo",
  "heiko-luau-plugins",
- "heiko-luau-plugins-host",
  "heiko-store",
  "heiko-store-sqlite",
  "heiko-testing",
@@ -3604,7 +3601,6 @@ dependencies = [
  "heiko-decide",
  "heiko-direnv",
  "heiko-luau-plugins",
- "heiko-luau-plugins-host",
  "heiko-mcp",
  "heiko-net",
  "heiko-phones",
@@ -3701,22 +3697,6 @@ dependencies = [
 name = "heiko-luau-plugins"
 version = "0.1.0"
 dependencies = [
- "hegeltest",
- "heiko-agent",
- "heiko-crdt",
- "heiko-decide",
- "heiko-ui-client",
- "heiko-ui-data",
- "heiko-ui-plugin",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "heiko-luau-plugins-host"
-version = "0.1.0"
-dependencies = [
  "anyhow",
  "async-trait",
  "base64 0.23.1",
@@ -3729,9 +3709,9 @@ dependencies = [
  "heiko-artifacts",
  "heiko-clock",
  "heiko-codemode",
+ "heiko-crdt",
  "heiko-decide",
  "heiko-luau",
- "heiko-luau-plugins",
  "heiko-net",
  "heiko-perf",
  "heiko-plugins",
@@ -3861,7 +3841,6 @@ dependencies = [
  "heiko-agent",
  "heiko-crdt",
  "heiko-luau-plugins",
- "heiko-luau-plugins-host",
  "heiko-phones",
  "heiko-remote",
  "heiko-store-sqlite",
@@ -3913,7 +3892,6 @@ dependencies = [
  "futures-util",
  "heiko-demo",
  "heiko-luau-plugins",
- "heiko-luau-plugins-host",
  "heiko-ui-client",
  "heiko-ui-client-luau",
  "heiko-ui-rune",
@@ -4131,7 +4109,6 @@ dependencies = [
  "heiko-artifacts",
  "heiko-crdt",
  "heiko-luau-plugins",
- "heiko-luau-plugins-host",
  "heiko-perf",
  "heiko-phones",
  "heiko-remote",

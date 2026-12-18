@@ -1517,7 +1517,7 @@ fn the_agent_or_the_person_cancels_what_it_scheduled() {
 fn call(f: &Fixture, name: &str, args: Value) -> Result<String, String> {
     use futures_util::StreamExt;
     use heiko_agent::{agent::Agent, event::RunEvent};
-    use heiko_luau_plugins_host::{
+    use heiko_luau_plugins::{
         agent::{Active, Dispatch, LuauPlugins},
         built_in,
         registry::Registry,

@@ -57,7 +57,6 @@ heiko-codemode.workspace = true
 heiko-direnv = { path = "../plugins/heiko-direnv", default-features = false }
 heiko-decide.workspace = true
 heiko-luau-plugins.workspace = true
-heiko-luau-plugins-host.workspace = true
 # The demo's chart, drawn as a PNG.
 image = { workspace = true, features = ["png"] }
 heiko-mcp = { path = "../plugins/heiko-mcp", default-features = false, features = [

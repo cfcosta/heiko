@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, time::Instant};
 
-use heiko_luau_plugins_host::registry::agent_effects::creation_pin;
+use heiko_luau_plugins::registry::agent_effects::creation_pin;
 use heiko_ui_client::{
     PackageId,
     agent_form::BUNDLED_PACKAGE,

@@ -50,13 +50,13 @@ pub fn app_view(
     skills: &Path,
     data: &Path,
 ) -> anyhow::Result<heiko_luau_plugins::AppView> {
-    use heiko_luau_plugins_host::{agent::Active, files::Files, runtime};
+    use heiko_luau_plugins::{agent::Active, files::Files, runtime};
     let name = heiko_luau_plugins::names::SKILLS;
     // The skill the plugins host ships, where it puts it.
-    heiko_luau_plugins_host::skill::install(
+    heiko_luau_plugins::skill::install(
         &data.join(heiko_ui_plugin::SHIPPED_SKILLS),
     )?;
-    let files = heiko_luau_plugins_host::built_in::files(name)
+    let files = heiko_luau_plugins::built_in::files(name)
         .map_err(anyhow::Error::msg)?;
     let loaded = runtime
         .block_on(runtime::load(name, files))
@@ -80,12 +80,12 @@ pub fn app_view(
         app_store: None,
         search: None,
         app_search: Some(runtime::SearchRef(std::sync::Arc::new(
-            heiko_luau_plugins_host::search::SearchIndex::in_memory()
+            heiko_luau_plugins::search::SearchIndex::in_memory()
                 .map_err(anyhow::Error::msg)?,
         ))),
         job: None,
     };
-    let drawn = runtime.block_on(heiko_luau_plugins_host::registry::app_view(
+    let drawn = runtime.block_on(heiko_luau_plugins::registry::app_view(
         &active, files, &context,
     ));
     match &drawn.view.error {

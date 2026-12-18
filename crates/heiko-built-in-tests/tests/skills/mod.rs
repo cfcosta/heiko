@@ -8,7 +8,7 @@ mod shipped;
 
 use std::path::Path;
 
-use heiko_luau_plugins_host::{
+use heiko_luau_plugins::{
     files::Files,
     runtime::{Context, Hook, Loaded, NoReach, SearchRef, WithFiles, load},
     search::SearchIndex,
@@ -43,7 +43,7 @@ pub struct Skills {
 }
 
 pub fn loaded() -> Loaded {
-    let files = heiko_luau_plugins_host::built_in::files(
+    let files = heiko_luau_plugins::built_in::files(
         heiko_luau_plugins::names::SKILLS,
     )
     .unwrap();

@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use hegel::{TestCase, generators as gs};
-use heiko_luau_plugins_host::store::{Fuse, Kv};
+use heiko_luau_plugins::store::{Fuse, Kv};
 use heiko_testing::block_on_io;
 use serde_json::Value;
 use support::{

@@ -1280,7 +1280,7 @@ fn build_rich_demo_state(
 ) -> anyhow::Result<(RuneShellState, RichDemoBridge)> {
     heiko::install();
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    heiko_luau_plugins_host::pool::set_jobs((cores / 2).max(1));
+    heiko_luau_plugins::pool::set_jobs((cores / 2).max(1));
     let _ = heiko::load_built_in_plugins();
 
     let viewport = args.viewport_size();
@@ -1603,7 +1603,7 @@ fn run_serve(args: ServeArgs) {
 
     heiko::install();
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    heiko_luau_plugins_host::pool::set_jobs((cores / 2).max(1));
+    heiko_luau_plugins::pool::set_jobs((cores / 2).max(1));
     if let Err(error) = heiko::load_built_in_plugins() {
         eprintln!("heiko serve: could not load built-in plugins: {error:#}");
         std::process::exit(1);
@@ -1694,7 +1694,7 @@ fn main() {
 
         heiko::install();
         let cores = std::thread::available_parallelism().map_or(1, usize::from);
-        heiko_luau_plugins_host::pool::set_jobs((cores / 2).max(1));
+        heiko_luau_plugins::pool::set_jobs((cores / 2).max(1));
 
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let config = HostConfig {

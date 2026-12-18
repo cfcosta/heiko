@@ -25,7 +25,7 @@ heiko-decide.workspace = true
 heiko-demo.workspace = true
 heiko-direnv.workspace = true
 heiko-luau.workspace = true
-heiko-luau-plugins-host.workspace = true
+heiko-luau-plugins.workspace = true
 heiko-mcp.workspace = true
 heiko-phones.workspace = true
 heiko-store-sqlite = { workspace = true, features = ["plugin"] }
