@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::DispatchCx;
 use crate::{
     RuneShellState,
     ShellAction,
@@ -56,25 +57,12 @@ fn emit_tracked_act<R: Serialize, S: Serialize>(
     ph::emit_plugin_act_with_request(state, plugin, action, Some(request));
 }
 
-fn nav_plugin(
-    state: &mut RuneShellState,
-    plugin: &str,
-    page: &str,
-    params: BTreeMap<String, String>,
-) {
-    state.navigate_workspace(Route::Plugin {
-        plugin: plugin.to_owned(),
-        page: page.to_owned(),
-        params,
-    });
-}
-
-/// Attempts to handle a direct Luau dispatch payload for the Agents domain.
 /// Applies an Agents domain command against live shell state.
 pub(super) fn apply(
-    state: &mut RuneShellState,
+    cx: &mut DispatchCx<'_>,
     command: heiko_ui_client::bridge::AgentsCommand,
 ) {
+    let state = &mut *cx.state;
     use heiko_ui_client::bridge::AgentsCommand as C;
     match command {
         // 1. agents_overview
@@ -100,12 +88,7 @@ pub(super) fn apply(
         }
         C::AgentsOverviewNewAgent => {
             if state.with_workspace(st::is_overview_route) {
-                nav_plugin(
-                    state,
-                    AGENTS_PLUGIN,
-                    AGENTS_NEW_PAGE,
-                    BTreeMap::new(),
-                );
+                cx.nav_plugin(AGENTS_PLUGIN, AGENTS_NEW_PAGE, BTreeMap::new());
             }
         }
         C::AgentsOverviewAllowMore { id } => {
@@ -404,8 +387,7 @@ fn apply_wakes_open_full(state: &mut RuneShellState, project_id: &str) {
         return;
     }
     clear_wake_confirm(state, &agent_name);
-    nav_plugin(
-        state,
+    DispatchCx { state }.nav_plugin(
         AGENTS_PLUGIN,
         st::AGENTS_OVERVIEW_PAGE,
         BTreeMap::from([

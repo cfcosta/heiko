@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::RunCommand as RunAction;
-use heiko_ui_data::markdown::{self, Block, Span as MdSpan};
+use heiko_ui_data::markdown;
 use heiko_ui_plugin::points::{self, AtProject};
 use heiko_ui_state::{
     launch::LaunchState,
@@ -480,37 +480,15 @@ fn apply_open_link(state: &mut RuneShellState, url: &str) {
                 Item::Plugin(note) => note.text.as_str(),
                 _ => return false,
             };
-            blocks_contain_url(&markdown::blocks(body), trimmed)
+            super::super::ui_state::run::transcript::blocks_contain_url(
+                &markdown::blocks(body),
+                trimmed,
+            )
         })
     });
     if has_link {
         state.push_desktop_action(DesktopAction::OpenUrl(trimmed.to_owned()));
     }
-}
-
-fn inline_contains_url(inline: &[MdSpan], target: &str) -> bool {
-    inline
-        .iter()
-        .any(|part| part.link.as_deref().map(str::trim) == Some(target))
-}
-
-fn blocks_contain_url(blocks: &[Block], target: &str) -> bool {
-    blocks.iter().any(|block| match block {
-        Block::Paragraph(inline) | Block::Heading(_, inline) => {
-            inline_contains_url(inline, target)
-        }
-        Block::List { items, .. } => {
-            items.iter().any(|item| blocks_contain_url(item, target))
-        }
-        Block::Quote(quoted) => blocks_contain_url(quoted, target),
-        Block::Table { head, rows, .. } => {
-            head.iter().any(|cell| inline_contains_url(cell, target))
-                || rows.iter().any(|row| {
-                    row.iter().any(|cell| inline_contains_url(cell, target))
-                })
-        }
-        Block::Code { .. } | Block::Rule => false,
-    })
 }
 
 fn apply_composer_submit(

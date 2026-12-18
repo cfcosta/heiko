@@ -20,7 +20,7 @@ use heiko_ui_state::{
     workspace::WorkspaceEvent,
 };
 
-use super::super::phone_layout;
+use super::{super::phone_layout, DispatchCx};
 use crate::{RuneShellState, state::resolve_workspace_project_id};
 
 fn can_launch_desktop(state: &RuneShellState) -> bool {
@@ -165,9 +165,10 @@ fn open_file_in_editor(
 
 /// Applies a workspace/diff command against live shell state.
 pub(super) fn apply(
-    state: &mut RuneShellState,
+    cx: &mut DispatchCx<'_>,
     WorkspaceEnvelope { project, event }: WorkspaceEnvelope,
 ) {
+    let state = &mut *cx.state;
     let snap =
         |st: &RuneShellState, rev, surf| live_snapshot(st, &project, rev, surf);
 
@@ -207,7 +208,7 @@ pub(super) fn apply(
                     && s.runs.iter().any(|r| r.run == run_id)
                     && has_conflict
                 {
-                    state.pending_workspace_events.push(
+                    cx.emit_event(
                         WorkspaceEvent::RebaseConflictedWorkspaceRun {
                             project: s.project,
                             run: run_id,
@@ -225,11 +226,9 @@ pub(super) fn apply(
                     .effective_queued_route(&s)
                     .is_some()
             {
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::CancelQueuedWorkspaceRoute {
-                        project: s.project,
-                    },
-                );
+                cx.emit_event(WorkspaceEvent::CancelQueuedWorkspaceRoute {
+                    project: s.project,
+                });
             }
         }
         E::WorkspaceRetryRefresh {
@@ -238,11 +237,9 @@ pub(super) fn apply(
             if let Some((_, s)) = snap(state, Some(rev), None)
                 && !s.repo_errors.is_empty()
             {
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::RefreshProjectWorkspace {
-                        project: s.project,
-                    },
-                );
+                cx.emit_event(WorkspaceEvent::RefreshProjectWorkspace {
+                    project: s.project,
+                });
             }
         }
         E::WorkspaceUpdateFromMain {
@@ -251,11 +248,9 @@ pub(super) fn apply(
             if let Some((_, s)) = snap(state, Some(rev), None)
                 && s.surface() != Surface::EmptyNoRepos
             {
-                state.pending_workspace_events.push(
-                    WorkspaceEvent::UpdateProjectFromMain {
-                        project: s.project,
-                    },
-                );
+                cx.emit_event(WorkspaceEvent::UpdateProjectFromMain {
+                    project: s.project,
+                });
             }
         }
         E::WorkspaceResolveWithAgent {
@@ -270,7 +265,7 @@ pub(super) fn apply(
                 && !s.conflicts.is_empty()
             {
                 let model = state.active_model_choice();
-                state.pending_workspace_events.push(
+                cx.emit_event(
                     WorkspaceEvent::ResolveWorkspaceConflictsWithAgent {
                         project: s.project,
                         model,

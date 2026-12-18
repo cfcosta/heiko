@@ -7,7 +7,7 @@
 mod chrome;
 mod composer;
 pub(crate) mod media_store;
-mod transcript;
+pub(in crate::shell::luau_root) mod transcript;
 
 use std::collections::BTreeSet;
 

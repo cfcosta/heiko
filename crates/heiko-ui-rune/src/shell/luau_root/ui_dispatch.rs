@@ -1,8 +1,10 @@
 //! Direct dispatch handler for `Effect::Dispatch(serde_json::Value)` events
 //! emitted by Luau screens via `ui.button(label, { kind = "..." })`.
 
+use std::collections::BTreeMap;
+
 use heiko_ui_client::bridge::{ShellCommand, UiCommand};
-use heiko_ui_state::route::Route;
+use heiko_ui_state::{route::Route, workspace::WorkspaceEvent};
 use rune::Tx;
 
 use crate::{RuneShellState, ShellAction};
@@ -17,6 +19,39 @@ mod run;
 mod setup;
 mod workspace;
 
+/// Shared dispatch context exposing flat helpers for workspace events, plugin
+/// navigation, and plugin actions across all domain dispatchers.
+pub(super) struct DispatchCx<'a> {
+    pub(super) state: &'a mut RuneShellState,
+}
+
+impl DispatchCx<'_> {
+    pub(super) fn emit_event(&mut self, event: WorkspaceEvent) {
+        self.state.pending_workspace_events.push(event);
+    }
+
+    pub(super) fn nav_plugin(
+        &mut self,
+        plugin: impl Into<String>,
+        page: impl Into<String>,
+        params: BTreeMap<String, String>,
+    ) {
+        self.state.navigate_workspace(Route::Plugin {
+            plugin: plugin.into(),
+            page: page.into(),
+            params,
+        });
+    }
+
+    pub(super) fn emit_plugin_act(
+        &mut self,
+        plugin: impl Into<String>,
+        payload: serde_json::Value,
+    ) {
+        super::plugin_helpers::emit_plugin_act(self.state, plugin, payload);
+    }
+}
+
 /// Applies a direct Luau dispatch payload to native shell state.
 pub(super) fn apply(
     state: &mut RuneShellState,
@@ -29,17 +64,20 @@ pub(super) fn apply(
     let Some(command) = UiCommand::from_value(value) else {
         return;
     };
+    let mut cx = DispatchCx { state };
     match command {
-        UiCommand::Shell(event) => apply_shell(state, event),
-        UiCommand::Workspace(envelope) => workspace::apply(state, envelope),
-        UiCommand::Review(event) => review::apply(state, event),
-        UiCommand::Models(event) => models::apply(state, event),
-        UiCommand::Issues(event) => issues::apply(state, event),
-        UiCommand::Setup(event) => setup::apply(state, tx, event),
-        UiCommand::Nav(event) => nav::apply(state, event),
-        UiCommand::Run(event) => run::apply(state, tx, event),
-        UiCommand::Agents(event) => agents::apply(state, event),
-        UiCommand::PluginDetails(event) => plugin_details::apply(state, event),
+        UiCommand::Shell(event) => apply_shell(cx.state, event),
+        UiCommand::Workspace(envelope) => workspace::apply(&mut cx, envelope),
+        UiCommand::Review(event) => review::apply(cx.state, event),
+        UiCommand::Models(event) => models::apply(cx.state, event),
+        UiCommand::Issues(event) => issues::apply(cx.state, event),
+        UiCommand::Setup(event) => setup::apply(cx.state, tx, event),
+        UiCommand::Nav(event) => nav::apply(cx.state, event),
+        UiCommand::Run(event) => run::apply(cx.state, tx, event),
+        UiCommand::Agents(event) => agents::apply(&mut cx, event),
+        UiCommand::PluginDetails(event) => {
+            plugin_details::apply(&mut cx, event)
+        }
     }
 }
 

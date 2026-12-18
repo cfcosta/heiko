@@ -527,6 +527,25 @@ fn walk_blocks(
     true
 }
 
+pub(in crate::shell::luau_root) fn blocks_contain_url(
+    blocks: &[Block],
+    target: &str,
+) -> bool {
+    let mut found = false;
+    walk_blocks(blocks, &mut |leaf| {
+        if let BlockLeaf::Inline(inline) = leaf
+            && inline
+                .iter()
+                .any(|part| part.link.as_deref().map(str::trim) == Some(target))
+        {
+            found = true;
+            return false;
+        }
+        true
+    });
+    found
+}
+
 fn extract_links(blocks: &[Block], row_id: &str) -> Vec<TranscriptTextLink> {
     let mut urls: Vec<String> = Vec::new();
     walk_blocks(blocks, &mut |leaf| {

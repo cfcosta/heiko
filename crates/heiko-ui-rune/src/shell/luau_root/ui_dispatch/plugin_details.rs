@@ -3,28 +3,27 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_ui_plugin::{ENTRY, client_surface::str_field};
-use heiko_ui_state::route::Route;
 use serde_json::json;
 
+use super::DispatchCx;
 use crate::{
     RuneShellState,
     shell::luau_root::{plugin_helpers as ph, ui_state::plugin_details as pd},
 };
 
 pub(super) fn apply(
-    state: &mut RuneShellState,
+    cx: &mut DispatchCx<'_>,
     command: heiko_ui_client::bridge::PluginDetailsCommand,
 ) {
     use heiko_ui_client::bridge::PluginDetailsCommand as C;
     match command {
         C::PluginDetailsOpenPackage { id } => {
-            if let Some((name, dup)) = find_plugin_target(state, &id) {
+            if let Some((name, dup)) = find_plugin_target(cx.state, &id) {
                 let mut params = BTreeMap::from([(ENTRY.to_owned(), name)]);
                 if dup {
                     params.insert(pd::PACKAGE_ID_PARAM.to_owned(), id);
                 }
-                nav_plugin(
-                    state,
+                cx.nav_plugin(
                     pd::LUAU_PLUGINS_MANAGER,
                     pd::LUAU_PLUGINS_PAGE,
                     params,
@@ -32,8 +31,7 @@ pub(super) fn apply(
             }
         }
         C::PluginDetailsBackToOverview => {
-            nav_plugin(
-                state,
+            cx.nav_plugin(
                 pd::LUAU_PLUGINS_MANAGER,
                 pd::LUAU_PLUGINS_PAGE,
                 BTreeMap::new(),
@@ -41,7 +39,7 @@ pub(super) fn apply(
         }
         C::PluginDetailsToggleTest { id } => {
             let mut expanded: BTreeSet<String> = ph::local_ui_get_or_default(
-                state,
+                cx.state,
                 pd::PLUGIN_DETAILS_UI_NAMESPACE,
                 pd::PLUGIN_DETAILS_EXPANDED_KEY,
             );
@@ -52,16 +50,15 @@ pub(super) fn apply(
                 expanded.insert(id);
             }
             ph::local_ui_set(
-                state,
+                cx.state,
                 pd::PLUGIN_DETAILS_UI_NAMESPACE,
                 pd::PLUGIN_DETAILS_EXPANDED_KEY,
                 &expanded,
             );
         }
         C::PluginDetailsSetEnabled { id, enabled } => {
-            if let Some((name, _)) = find_plugin_target(state, &id) {
-                ph::emit_plugin_act(
-                    state,
+            if let Some((name, _)) = find_plugin_target(cx.state, &id) {
+                cx.emit_plugin_act(
                     pd::LUAU_PLUGINS_MANAGER,
                     json!({
                         "act": "set_enabled",
@@ -72,40 +69,25 @@ pub(super) fn apply(
             }
         }
         C::PluginDetailsForkBuiltIn { id } => {
-            if let Some((name, _)) = find_plugin_target(state, &id) {
-                ph::emit_plugin_act(
-                    state,
+            if let Some((name, _)) = find_plugin_target(cx.state, &id) {
+                cx.emit_plugin_act(
                     pd::LUAU_PLUGINS_MANAGER,
                     json!({ "act": "fork_built_in", "plugin": name }),
                 );
             }
         }
         C::PluginDetailsRevertBuiltIn { id } => {
-            if let Some((name, _)) = find_plugin_target(state, &id) {
-                ph::emit_plugin_act(
-                    state,
+            if let Some((name, _)) = find_plugin_target(cx.state, &id) {
+                cx.emit_plugin_act(
                     pd::LUAU_PLUGINS_MANAGER,
                     json!({ "act": "revert_built_in", "plugin": name }),
                 );
             }
         }
         C::PluginDetailsWritePlugin => {
-            state.put_plugin_composer_text("/plugin ".to_owned());
+            cx.state.put_plugin_composer_text("/plugin ".to_owned());
         }
     }
-}
-
-fn nav_plugin(
-    state: &mut RuneShellState,
-    plugin: &str,
-    page: &str,
-    params: BTreeMap<String, String>,
-) {
-    state.navigate_workspace(Route::Plugin {
-        plugin: plugin.to_owned(),
-        page: page.to_owned(),
-        params,
-    });
 }
 
 fn find_plugin_target(
