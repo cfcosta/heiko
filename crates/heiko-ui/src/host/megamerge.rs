@@ -110,7 +110,7 @@ const WATCHER_DEBOUNCE: Duration = Duration::from_millis(300);
 pub(crate) struct ProjectState {
     /// Serializes megamerge refreshes, snapshots, routing, extraction, and
     /// main updates for this project.
-    pub(crate) op_lock: tokio::sync::Mutex<()>,
+    pub(crate) op_lock: Arc<tokio::sync::Mutex<()>>,
     /// Coalescing dirty request counter bumped by [`ProjectState::mark_dirty`].
     pub(crate) wanted_seq: AtomicU64,
     /// Last `wanted_seq` value completed by a refresh or snapshot.
@@ -170,9 +170,77 @@ impl ProjectState {
         self.queued_route.lock().expect("not poisoned").clear();
     }
 
+    fn clear_queued_route_if_target(&self, run: &RunId, notice: &str) {
+        if self
+            .queued_route
+            .lock()
+            .expect("not poisoned")
+            .clear_if_target(run)
+        {
+            self.set_notice(Some(notice.to_owned()));
+        }
+    }
+
+    fn set_notice(&self, notice: Option<String>) {
+        *self.last_notice.lock().expect("not poisoned") = notice;
+    }
+
+    fn notice(&self) -> Option<String> {
+        self.last_notice.lock().expect("not poisoned").clone()
+    }
+
+    fn set_dependency_block(&self, block: Option<WorkspaceDependencyBlock>) {
+        *self.dependency_block.lock().expect("not poisoned") = block;
+    }
+
+    fn dependency_block(&self) -> Option<WorkspaceDependencyBlock> {
+        self.dependency_block.lock().expect("not poisoned").clone()
+    }
+
     fn next_revision(&self) -> u64 {
         self.revision.fetch_add(1, Ordering::SeqCst) + 1
     }
+}
+
+type PerRepoStatus = (ListedProjectRepo, Arc<dyn Repository>, MegamergeStatus);
+
+struct LockedProject {
+    project: ProjectId,
+    state: Arc<ProjectState>,
+    _op: tokio::sync::OwnedMutexGuard<()>,
+    repos: Vec<ListedProjectRepo>,
+    _permits: durable_op::MultiRepoPermit,
+}
+
+impl LockedProject {
+    fn multi_repo(&self) -> bool {
+        self.repos.len() > 1
+    }
+}
+
+struct DiffBudget {
+    remaining: usize,
+}
+
+impl DiffBudget {
+    fn new(total: usize) -> Self {
+        Self { remaining: total }
+    }
+
+    fn convert_inline(&mut self, diff: &VcsFileDiff) -> UiFileDiff {
+        let budget = MAX_INLINE_FILE_DIFF_BYTES.min(self.remaining);
+        let (ui, used) =
+            convert_vcs_diff(diff, Some(MAX_INLINE_DIFF_LINES), budget);
+        self.remaining = self.remaining.saturating_sub(used);
+        ui
+    }
+}
+
+fn single_line_trimmed(raw: &str) -> String {
+    raw.trim()
+        .chars()
+        .filter(|&c| c != '\n' && c != '\r')
+        .collect()
 }
 
 #[derive(Clone)]
@@ -342,12 +410,13 @@ struct RoutePreflight {
 }
 
 /// Preflights routing `M..=@` onto `run` in every repository, before any
-/// is changed.
+/// is changed. When `pinned` is `Some`, only repositories present in `pinned`
+/// are checked against their exact pinned patches.
 async fn preflight_route(
-    project: &ProjectId,
-    repos: &[ListedProjectRepo],
+    locked: &LockedProject,
     run: &RunId,
     included_runs: &[RunId],
+    pinned: Option<&BTreeMap<RepoId, PinnedPatch>>,
 ) -> anyhow::Result<RoutePreflight> {
     let mut found = RoutePreflight {
         touched_paths: Vec::new(),
@@ -355,15 +424,22 @@ async fn preflight_route(
         omitted_large: Vec::new(),
         conflicts: Vec::new(),
     };
-    for entry in repos {
+    for entry in &locked.repos {
+        let pinned_patch = match pinned {
+            Some(map) => match map.get(&entry.id) {
+                Some(p) => Some(p.clone()),
+                None => continue,
+            },
+            None => None,
+        };
         let repository = entry.slot.repository().await?;
         match repository
             .preflight_move_to_run(
-                project.clone(),
+                locked.project.clone(),
                 entry.mm_dir.clone(),
                 run.clone(),
                 included_runs.to_vec(),
-                None,
+                pinned_patch,
             )
             .await?
         {
@@ -382,7 +458,7 @@ async fn preflight_route(
                 );
                 for p in paths {
                     found.touched_paths.push(qualify_repo_path(
-                        repos.len() > 1,
+                        locked.multi_repo(),
                         &entry.name,
                         p,
                     ));
@@ -421,29 +497,25 @@ struct RoutedRun<'a> {
 }
 
 fn fallback_commit_title(raw_title: &str, paths: &[String]) -> String {
-    let trimmed = raw_title
-        .trim()
-        .chars()
-        .filter(|&c| c != '\n' && c != '\r')
-        .collect::<String>();
+    let trimmed = single_line_trimmed(raw_title);
     if !trimmed.is_empty() {
         return trimmed;
     }
+    let first_name = |p: &String| {
+        Path::new(p)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| p.clone())
+    };
     match paths {
         [] => "chore(workspace): route workspace changes".to_owned(),
-        [only] => {
-            let name = Path::new(only)
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| only.clone());
-            format!("chore(workspace): update {name}")
-        }
+        [only] => format!("chore(workspace): update {}", first_name(only)),
         [first, rest @ ..] => {
-            let name = Path::new(first)
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| first.clone());
-            format!("chore(workspace): update {name} and {} more", rest.len())
+            format!(
+                "chore(workspace): update {} and {} more",
+                first_name(first),
+                rest.len()
+            )
         }
     }
 }
@@ -942,6 +1014,41 @@ impl Host {
         self.lock_repos_sorted(&repo_ids).await
     }
 
+    async fn lock_project_repos(&self, project: &ProjectId) -> LockedProject {
+        let state = self.project_state(project);
+        let op = state.op_lock.clone().lock_owned().await;
+        let repos = self.listed_project_repos(project);
+        let permits = self.lock_listed_repos(&repos).await;
+        LockedProject {
+            project: project.clone(),
+            state,
+            _op: op,
+            repos,
+            _permits: permits,
+        }
+    }
+
+    async fn lock_project_repos_nonempty(
+        &self,
+        project: &ProjectId,
+    ) -> anyhow::Result<LockedProject> {
+        let locked = self.lock_project_repos(project).await;
+        if locked.repos.is_empty() {
+            anyhow::bail!("This project has no repositories");
+        }
+        Ok(locked)
+    }
+
+    fn visible_projects_with_repos(&self) -> Vec<ProjectId> {
+        self.catalog_state()
+            .list
+            .projects
+            .iter()
+            .filter(|p| !p.hidden && !p.repos.is_empty())
+            .map(|p| p.id.clone())
+            .collect()
+    }
+
     async fn append_workspace_link(
         &self,
         run: &RunId,
@@ -955,17 +1062,15 @@ impl Host {
         project: &ProjectId,
         snapshot_only: bool,
     ) -> anyhow::Result<ProjectWorkspaceSnapshot> {
-        let state = self.project_state(project);
-        let _op = state.op_lock.lock().await;
-        let target_seq = state.wanted_seq.load(Ordering::SeqCst);
-        let repos = self.listed_project_repos(project);
-        let _permits = self.lock_listed_repos(&repos).await;
-        let snap = self
-            .refresh_or_snapshot_locked(project, &state, &repos, snapshot_only)
-            .await?;
+        let locked = self.lock_project_repos(project).await;
+        let target_seq = locked.state.wanted_seq.load(Ordering::SeqCst);
+        let snap = self.refresh_locked(&locked, snapshot_only).await?;
         if snap.repo_errors.is_empty() {
-            state.done_seq.fetch_max(target_seq, Ordering::SeqCst);
-            state.reset_backoff();
+            locked
+                .state
+                .done_seq
+                .fetch_max(target_seq, Ordering::SeqCst);
+            locked.state.reset_backoff();
         }
         Ok(snap)
     }
@@ -990,26 +1095,18 @@ impl Host {
         self.refresh_or_snapshot(project, true).await
     }
 
-    async fn refresh_or_snapshot_locked(
+    async fn refresh_locked(
         &self,
-        project: &ProjectId,
-        state: &ProjectState,
-        repos: &[ListedProjectRepo],
+        locked: &LockedProject,
         snapshot_only: bool,
     ) -> anyhow::Result<ProjectWorkspaceSnapshot> {
         let (metas, included_runs) =
-            self.open_project_root_runs_meta(project).await?;
-        if repos.is_empty() {
-            return Ok(self.publish_project_snapshot(
-                project,
-                state,
-                repos,
-                &metas,
-                &[],
-            ));
+            self.open_project_root_runs_meta(&locked.project).await?;
+        if locked.repos.is_empty() {
+            return Ok(self.publish_empty_project_snapshot(locked, &metas));
         }
 
-        let ws_root = self.config.project_workspace_dir(project);
+        let ws_root = self.config.project_workspace_dir(&locked.project);
         tokio::fs::create_dir_all(&ws_root).await?;
 
         // Capture the disk fingerprint BEFORE `snapshot_megamerge` /
@@ -1018,27 +1115,28 @@ impl Host {
         // instead would swallow external edits that land between the jj
         // snapshot and `build_and_publish_snapshot`, permanently blinding the
         // watcher to those edits.
-        let pre_snapshot_fp = if repos.iter().all(|entry| entry.mm_dir.exists())
-        {
-            let prev_tracked_ignored = state
-                .tracked_ignored_paths
-                .lock()
-                .expect("not poisoned")
-                .clone();
-            self.fingerprint_project_workspace(repos, &prev_tracked_ignored)
+        let pre_snapshot_fp =
+            if locked.repos.iter().all(|entry| entry.mm_dir.exists()) {
+                let prev_tracked_ignored = locked
+                    .state
+                    .tracked_ignored_paths
+                    .lock()
+                    .expect("not poisoned")
+                    .clone();
+                self.fingerprint_project_workspace(
+                    &locked.repos,
+                    &prev_tracked_ignored,
+                )
                 .await
                 .map(|fp| (fp, prev_tracked_ignored))
-        } else {
-            None
-        };
+            } else {
+                None
+            };
 
-        let mut per_repo: Vec<(
-            ListedProjectRepo,
-            Arc<dyn Repository>,
-            MegamergeStatus,
-        )> = Vec::with_capacity(repos.len());
+        let mut per_repo: Vec<PerRepoStatus> =
+            Vec::with_capacity(locked.repos.len());
         let mut repo_errors: Vec<(String, String)> = Vec::new();
-        for entry in repos {
+        for entry in &locked.repos {
             let repository = match entry.slot.repository().await {
                 Ok(repo) => repo,
                 Err(err) => {
@@ -1049,7 +1147,7 @@ impl Host {
             let res = if snapshot_only {
                 repository
                     .snapshot_megamerge(
-                        project.clone(),
+                        locked.project.clone(),
                         entry.mm_dir.clone(),
                         included_runs.clone(),
                     )
@@ -1057,7 +1155,7 @@ impl Host {
             } else {
                 repository
                     .refresh_megamerge(
-                        project.clone(),
+                        locked.project.clone(),
                         entry.mm_dir.clone(),
                         included_runs.clone(),
                     )
@@ -1074,9 +1172,7 @@ impl Host {
         }
 
         self.build_and_publish_snapshot_with_fp(
-            project,
-            state,
-            repos,
+            locked,
             &metas,
             &per_repo,
             repo_errors,
@@ -1085,46 +1181,33 @@ impl Host {
         .await
     }
 
-    async fn build_and_publish_snapshot(
+    async fn publish_locked(
         &self,
-        project: &ProjectId,
-        state: &ProjectState,
-        repos: &[ListedProjectRepo],
+        locked: &LockedProject,
         metas: &[OpenRootRunMeta],
-        per_repo: &[(
-            ListedProjectRepo,
-            Arc<dyn Repository>,
-            MegamergeStatus,
-        )],
-        repo_errors: Vec<(String, String)>,
+        per_repo: &[PerRepoStatus],
     ) -> anyhow::Result<ProjectWorkspaceSnapshot> {
         self.build_and_publish_snapshot_with_fp(
-            project,
-            state,
-            repos,
+            locked,
             metas,
             per_repo,
-            repo_errors,
+            Vec::new(),
             None,
         )
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn build_and_publish_snapshot_with_fp(
         &self,
-        project: &ProjectId,
-        state: &ProjectState,
-        repos: &[ListedProjectRepo],
+        locked: &LockedProject,
         metas: &[OpenRootRunMeta],
-        per_repo: &[(
-            ListedProjectRepo,
-            Arc<dyn Repository>,
-            MegamergeStatus,
-        )],
+        per_repo: &[PerRepoStatus],
         repo_errors: Vec<(String, String)>,
         pre_snapshot_fp: Option<(u64, BTreeMap<String, Vec<String>>)>,
     ) -> anyhow::Result<ProjectWorkspaceSnapshot> {
+        let project = &locked.project;
+        let state = &locked.state;
+        let repos = &locked.repos;
         let mut conflicts = Vec::new();
         let mut dirty_files = Vec::new();
         let mut dirty_added = 0usize;
@@ -1145,14 +1228,12 @@ impl Host {
         let mut conflicted_runs: HashSet<RunId> = HashSet::new();
         let mut un_rebased_runs: BTreeSet<RunId> = BTreeSet::new();
         let mut behind_commits = 0usize;
-        let mut remaining_snapshot_diff_bytes = MAX_SNAPSHOT_INLINE_DIFF_BYTES;
+        let mut diff_budget = DiffBudget::new(MAX_SNAPSHOT_INLINE_DIFF_BYTES);
 
         for (entry, repository, status) in per_repo {
             user_commits_above_megamerge += status.user_commits_above_m;
             behind_commits = behind_commits.max(status.behind_commits);
-            for r in &status.un_rebased_runs {
-                un_rebased_runs.insert(r.clone());
-            }
+            un_rebased_runs.extend(status.un_rebased_runs.iter().cloned());
             repo_revisions.insert(
                 entry.name.clone(),
                 (
@@ -1197,21 +1278,10 @@ impl Host {
             };
 
             for conflict in &status.conflicts {
-                for r in &conflict.colliding_runs {
-                    conflicted_runs.insert(r.clone());
-                }
-                let diff = combined_diffs.get(&conflict.path).map(|d| {
-                    let budget = MAX_INLINE_FILE_DIFF_BYTES
-                        .min(remaining_snapshot_diff_bytes);
-                    let (ui, used) = convert_vcs_diff(
-                        d,
-                        Some(MAX_INLINE_DIFF_LINES),
-                        budget,
-                    );
-                    remaining_snapshot_diff_bytes =
-                        remaining_snapshot_diff_bytes.saturating_sub(used);
-                    ui
-                });
+                conflicted_runs.extend(conflict.colliding_runs.iter().cloned());
+                let diff = combined_diffs
+                    .get(&conflict.path)
+                    .map(|d| diff_budget.convert_inline(d));
                 conflicts.push(ProjectWorkspaceConflict {
                     repo: entry.name.clone(),
                     path: conflict.path.clone(),
@@ -1230,23 +1300,15 @@ impl Host {
                     .map(|d| (d.path.clone(), d))
                     .collect();
                 for change in &status.dirty_changes {
-                    let (added, removed, diff) =
-                        match dirty_diffs.get(&change.path) {
-                            Some(d) => {
-                                let budget = MAX_INLINE_FILE_DIFF_BYTES
-                                    .min(remaining_snapshot_diff_bytes);
-                                let (ui, used) = convert_vcs_diff(
-                                    d,
-                                    Some(MAX_INLINE_DIFF_LINES),
-                                    budget,
-                                );
-                                remaining_snapshot_diff_bytes =
-                                    remaining_snapshot_diff_bytes
-                                        .saturating_sub(used);
-                                (d.added, d.removed, Some(ui))
-                            }
-                            None => (0, 0, None),
-                        };
+                    let (added, removed, diff) = dirty_diffs
+                        .get(&change.path)
+                        .map_or((0, 0, None), |d| {
+                            (
+                                d.added,
+                                d.removed,
+                                Some(diff_budget.convert_inline(d)),
+                            )
+                        });
                     dirty_added += added;
                     dirty_removed += removed;
                     dirty_files.push(ProjectWorkspaceDirtyFile {
@@ -1287,10 +1349,11 @@ impl Host {
             // known from `status.included_parents`), replacing the expensive
             // per-run `repository.diff` loop.
             for meta in metas {
-                if included_in_repo.contains(&meta.run) {
-                    continue;
-                }
-                if repository.has_run_commits(&meta.run).await.unwrap_or(false)
+                if !included_in_repo.contains(&meta.run)
+                    && repository
+                        .has_run_commits(&meta.run)
+                        .await
+                        .unwrap_or(false)
                 {
                     run_repos
                         .entry(meta.run.clone())
@@ -1325,25 +1388,8 @@ impl Host {
             guard.clone()
         };
 
-        let runs: Vec<ProjectWorkspaceRun> = metas
-            .iter()
-            .map(|meta| ProjectWorkspaceRun {
-                run: meta.run.clone(),
-                title: meta.title.clone(),
-                status: if meta.in_review {
-                    WorkspaceRunStatus::InReview
-                } else {
-                    WorkspaceRunStatus::InProgress
-                },
-                running: meta.running,
-                excluded: meta.excluded,
-                touched_repos: run_repos
-                    .get(&meta.run)
-                    .map(|s| s.iter().cloned().collect())
-                    .unwrap_or_default(),
-                conflicted: conflicted_runs.contains(&meta.run),
-            })
-            .collect();
+        let runs =
+            Self::build_workspace_runs(metas, &run_repos, &conflicted_runs);
 
         *state.tracked_ignored_paths.lock().expect("not poisoned") =
             tracked_ignored_by_repo.clone();
@@ -1384,13 +1430,6 @@ impl Host {
             .lock()
             .expect("not poisoned")
             .route_cloned();
-        let dependency_block =
-            state.dependency_block.lock().expect("not poisoned").clone();
-        let last_notice =
-            state.last_notice.lock().expect("not poisoned").clone();
-        let resolving_with_agent =
-            state.resolving_with_agent.load(Ordering::SeqCst);
-
         let snapshot = ProjectWorkspaceSnapshot {
             project: project.clone(),
             revision: state.next_revision(),
@@ -1407,10 +1446,12 @@ impl Host {
             omitted_large_files,
             repo_errors,
             queued_route,
-            dependency_block,
+            dependency_block: state.dependency_block(),
             origin_sync,
-            resolving_with_agent,
-            last_notice,
+            resolving_with_agent: state
+                .resolving_with_agent
+                .load(Ordering::SeqCst),
+            last_notice: state.notice(),
         }
         .sanitized();
 
@@ -1419,23 +1460,19 @@ impl Host {
             .lock()
             .expect("not poisoned")
             .sync_from_snapshot(snapshot.queued_route.clone());
-        *state.dependency_block.lock().expect("not poisoned") =
-            snapshot.dependency_block.clone();
+        state.set_dependency_block(snapshot.dependency_block.clone());
         *state.last_snapshot.lock().expect("not poisoned") =
             Some(snapshot.clone());
         let _ = self.megamerge_tx.send(snapshot.clone());
         Ok(snapshot)
     }
 
-    fn publish_project_snapshot(
-        &self,
-        project: &ProjectId,
-        state: &ProjectState,
-        repos: &[ListedProjectRepo],
+    fn build_workspace_runs(
         metas: &[OpenRootRunMeta],
-        _unused: &[()],
-    ) -> ProjectWorkspaceSnapshot {
-        let runs: Vec<ProjectWorkspaceRun> = metas
+        run_repos: &HashMap<RunId, BTreeSet<String>>,
+        conflicted_runs: &HashSet<RunId>,
+    ) -> Vec<ProjectWorkspaceRun> {
+        metas
             .iter()
             .map(|meta| ProjectWorkspaceRun {
                 run: meta.run.clone(),
@@ -1447,26 +1484,36 @@ impl Host {
                 },
                 running: meta.running,
                 excluded: meta.excluded,
-                touched_repos: Vec::new(),
-                conflicted: false,
+                touched_repos: run_repos
+                    .get(&meta.run)
+                    .map(|s| s.iter().cloned().collect())
+                    .unwrap_or_default(),
+                conflicted: conflicted_runs.contains(&meta.run),
             })
-            .collect();
+            .collect()
+    }
+
+    fn publish_empty_project_snapshot(
+        &self,
+        locked: &LockedProject,
+        metas: &[OpenRootRunMeta],
+    ) -> ProjectWorkspaceSnapshot {
         let snapshot = ProjectWorkspaceSnapshot {
-            project: project.clone(),
-            revision: state.next_revision(),
-            repo_names: repos.iter().map(|r| r.name.clone()).collect(),
-            runs,
-            last_notice: state
-                .last_notice
-                .lock()
-                .expect("not poisoned")
-                .clone(),
+            project: locked.project.clone(),
+            revision: locked.state.next_revision(),
+            repo_names: locked.repos.iter().map(|r| r.name.clone()).collect(),
+            runs: Self::build_workspace_runs(
+                metas,
+                &HashMap::new(),
+                &HashSet::new(),
+            ),
+            last_notice: locked.state.notice(),
             ..ProjectWorkspaceSnapshot::default()
         }
         .sanitized();
-        state.clear_queued_route();
-        *state.dependency_block.lock().expect("not poisoned") = None;
-        *state.last_snapshot.lock().expect("not poisoned") =
+        locked.state.clear_queued_route();
+        locked.state.set_dependency_block(None);
+        *locked.state.last_snapshot.lock().expect("not poisoned") =
             Some(snapshot.clone());
         let _ = self.megamerge_tx.send(snapshot.clone());
         snapshot
@@ -1491,19 +1538,10 @@ impl Host {
         }
         let state = self.project_state(&project);
         // Cancel any queued route targeting the dropping run while preserving `@`.
-        {
-            let cleared = state
-                .queued_route
-                .lock()
-                .expect("not poisoned")
-                .clear_if_target(dropping_run);
-            if cleared {
-                *state.last_notice.lock().expect("not poisoned") = Some(
-                    "Target run closed before your changes could move."
-                        .to_owned(),
-                );
-            }
-        }
+        state.clear_queued_route_if_target(
+            dropping_run,
+            "Target run closed before your changes could move.",
+        );
 
         let _permits = if already_locked {
             durable_op::MultiRepoPermit::empty()
@@ -1541,15 +1579,7 @@ impl Host {
     pub(super) async fn reconcile_megamerges_before_sweep_locked(
         &self,
     ) -> anyhow::Result<()> {
-        let projects: Vec<ProjectId> = self
-            .catalog_state()
-            .list
-            .projects
-            .iter()
-            .filter(|p| !p.hidden && !p.repos.is_empty())
-            .map(|p| p.id.clone())
-            .collect();
-        for project in projects {
+        for project in self.visible_projects_with_repos() {
             let repos = self.listed_project_repos(&project);
             if repos.is_empty() {
                 continue;
@@ -1639,9 +1669,9 @@ impl Host {
         project: &ProjectId,
         run: &RunId,
     ) -> anyhow::Result<ProjectWorkspaceSnapshot> {
-        let state = self.project_state(project);
-        let _op = state.op_lock.lock().await;
-        let wanted = state
+        let locked = self.lock_project_repos(project).await;
+        let wanted = locked
+            .state
             .desired_excluded
             .lock()
             .expect("not poisoned")
@@ -1650,22 +1680,12 @@ impl Host {
             self.store.set_megamerge_excluded(&run.0, excluded).await?;
         }
         if wanted == Some(true) {
-            let cleared = state
-                .queued_route
-                .lock()
-                .expect("not poisoned")
-                .clear_if_target(run);
-            if cleared {
-                *state.last_notice.lock().expect("not poisoned") = Some(
-                    "Target run was excluded before your changes could move."
-                        .to_owned(),
-                );
-            }
+            locked.state.clear_queued_route_if_target(
+                run,
+                "Target run was excluded before your changes could move.",
+            );
         }
-        let repos = self.listed_project_repos(project);
-        let _permits = self.lock_listed_repos(&repos).await;
-        self.refresh_or_snapshot_locked(project, &state, &repos, false)
-            .await
+        self.refresh_locked(&locked, false).await
     }
 
     /// Discards all uncommitted and stacked user edits above `M` (`M..=@`)
@@ -1679,28 +1699,18 @@ impl Host {
         project: &ProjectId,
         expected: Option<&WorkspaceDiscardScope>,
     ) -> anyhow::Result<ProjectWorkspaceSnapshot> {
-        let state = self.project_state(project);
-        let _op = state.op_lock.lock().await;
-        let repos = self.listed_project_repos(project);
-        let _permits = self.lock_listed_repos(&repos).await;
-
+        let locked = self.lock_project_repos(project).await;
         let (metas, included_runs) =
             self.open_project_root_runs_meta(project).await?;
-        if repos.is_empty() {
-            state.clear_queued_route();
-            *state.dependency_block.lock().expect("not poisoned") = None;
-            *state.last_notice.lock().expect("not poisoned") = None;
-            return Ok(self.publish_project_snapshot(
-                project,
-                &state,
-                &repos,
-                &metas,
-                &[],
-            ));
+        if locked.repos.is_empty() {
+            locked.state.clear_queued_route();
+            locked.state.set_dependency_block(None);
+            locked.state.set_notice(None);
+            return Ok(self.publish_empty_project_snapshot(&locked, &metas));
         }
 
         if let Some(expected) = expected {
-            let mut live_per_repo = Vec::with_capacity(repos.len());
+            let mut live_per_repo = Vec::with_capacity(locked.repos.len());
             let mut live_identities: BTreeMap<
                 String,
                 WorkspaceRepoEditIdentity,
@@ -1708,7 +1718,7 @@ impl Host {
             let mut live_dirty_paths: Vec<(String, String)> = Vec::new();
             let mut live_user_commits = 0usize;
 
-            for entry in &repos {
+            for entry in &locked.repos {
                 let repository = entry.slot.repository().await?;
                 let status = repository
                     .snapshot_megamerge(
@@ -1742,40 +1752,31 @@ impl Host {
                 .collect();
             expected_dirty_paths.sort();
 
-            let scope_matches = if !expected.repo_identities.is_empty() {
-                live_identities == expected.repo_identities
-                    && live_user_commits
-                        == expected.user_commits_above_megamerge
-            } else {
-                live_dirty_paths == expected_dirty_paths
-                    && live_user_commits
-                        == expected.user_commits_above_megamerge
-            };
+            let scope_matches = live_user_commits
+                == expected.user_commits_above_megamerge
+                && if !expected.repo_identities.is_empty() {
+                    live_identities == expected.repo_identities
+                } else {
+                    live_dirty_paths == expected_dirty_paths
+                };
 
             if !scope_matches {
-                *state.last_notice.lock().expect("not poisoned") = Some(
+                locked.state.set_notice(Some(
                     "Workspace changes updated after you clicked Discard — review the latest changes before discarding again."
                         .to_owned(),
-                );
+                ));
                 return self
-                    .build_and_publish_snapshot(
-                        project,
-                        &state,
-                        &repos,
-                        &metas,
-                        &live_per_repo,
-                        Vec::new(),
-                    )
+                    .publish_locked(&locked, &metas, &live_per_repo)
                     .await;
             }
         }
 
-        state.clear_queued_route();
-        *state.dependency_block.lock().expect("not poisoned") = None;
-        *state.last_notice.lock().expect("not poisoned") = None;
+        locked.state.clear_queued_route();
+        locked.state.set_dependency_block(None);
+        locked.state.set_notice(None);
 
-        let mut per_repo = Vec::with_capacity(repos.len());
-        for entry in &repos {
+        let mut per_repo = Vec::with_capacity(locked.repos.len());
+        for entry in &locked.repos {
             let repository = entry.slot.repository().await?;
             let status = repository
                 .discard_megamerge_edits(
@@ -1786,15 +1787,7 @@ impl Host {
                 .await?;
             per_repo.push((entry.clone(), repository, status));
         }
-        self.build_and_publish_snapshot(
-            project,
-            &state,
-            &repos,
-            &metas,
-            &per_repo,
-            Vec::new(),
-        )
-        .await
+        self.publish_locked(&locked, &metas, &per_repo).await
     }
 
     /// Loads the bounded unified [`UiFileDiff`] for `(repo_name, path)` in
@@ -1846,11 +1839,7 @@ impl Host {
         raw_title: &str,
         paths: &[String],
     ) -> String {
-        let trimmed = raw_title
-            .trim()
-            .chars()
-            .filter(|&c| c != '\n' && c != '\r')
-            .collect::<String>();
+        let trimmed = single_line_trimmed(raw_title);
         if !trimmed.is_empty() {
             return trimmed;
         }
@@ -1870,11 +1859,7 @@ impl Host {
                 paths.join(", ")
             );
             if let Ok(Some(generated)) = titler.write(&prompt, &model).await {
-                let single: String = generated
-                    .trim()
-                    .chars()
-                    .filter(|&c| c != '\n' && c != '\r')
-                    .collect();
+                let single = single_line_trimmed(&generated);
                 if !single.is_empty() {
                     return single;
                 }
@@ -1966,17 +1951,50 @@ impl Host {
         }
     }
 
+    async fn resolve_step_change_id(
+        repository: &Arc<dyn Repository>,
+        step: &PendingWorkspaceRepoStep,
+        commit_id: &str,
+    ) -> anyhow::Result<String> {
+        match step.change_id.clone() {
+            Some(id) => Ok(id),
+            None => repository.change_id_of(commit_id).await,
+        }
+    }
+
+    async fn finish_mounted_step(
+        &self,
+        journal: &durable_op::FileJournal<PendingWorkspaceOp>,
+        op: &mut PendingWorkspaceOp,
+        idx: usize,
+        turn: u32,
+        ws_name: String,
+        commit: Option<(String, String, Vec<String>)>,
+    ) -> anyhow::Result<()> {
+        if let Some((commit_id, change_id, paths)) = commit {
+            let repo = (idx > 0).then(|| op.repos[idx].repo_id.0.clone());
+            self.finish_op_step_with_commit(
+                journal, op, idx, turn, ws_name, repo, commit_id, change_id,
+                paths,
+            )
+            .await
+        } else {
+            Self::finish_op_step_empty(journal, op, idx).await
+        }
+    }
+
     /// Executes (or idempotently resumes after a crash/partial write) a durable
     /// [`PendingWorkspaceOp`] across all project repositories while holding
     /// `op_lock` and sorted repository lifecycle locks.
     async fn execute_pending_workspace_op_locked(
         &self,
         op: &mut PendingWorkspaceOp,
-        repos: &[ListedProjectRepo],
+        locked: &LockedProject,
         metas: &[OpenRootRunMeta],
         included_runs: &[RunId],
-        state: &ProjectState,
     ) -> anyhow::Result<Option<String>> {
+        let repos = &locked.repos;
+        let state = &locked.state;
         let journal = self.pending_workspace_op_journal(&op.project);
         let multi_repo = repos.len() > 1;
         let mut routed_files: Vec<String> = Vec::new();
@@ -2020,10 +2038,12 @@ impl Host {
 
                     let (commit_id, change_id, paths) = if already_committed {
                         let cid = current_head.expect("checked Some");
-                        let change_id = match step.change_id.clone() {
-                            Some(id) => id,
-                            None => repository.change_id_of(&cid).await?,
-                        };
+                        let change_id = Self::resolve_step_change_id(
+                            &repository,
+                            step,
+                            &cid,
+                        )
+                        .await?;
                         (cid, change_id, step.paths.clone())
                     } else {
                         let target_run_dir = target_ws_name
@@ -2104,100 +2124,64 @@ impl Host {
                     let ws_name = ws_name.clone();
                     let run_root_dir = run_root_dir.clone();
                     let repo_ws_dir = repository.workspace_dir(&ws_name);
-                    let existing_head =
-                        repository.run_head(&op.target_run).await?;
-                    if let Some(cid) = existing_head {
-                        entering::mount_repo(
-                            &run_root_dir,
-                            &entry.name,
-                            &repo_ws_dir,
-                        )?;
-                        let change_id = match op.repos[idx].change_id.clone() {
-                            Some(id) => id,
-                            None => repository.change_id_of(&cid).await?,
-                        };
-                        let paths = op.repos[idx].paths.clone();
-                        self.finish_op_step_with_commit(
-                            &journal,
-                            op,
-                            idx,
-                            1,
-                            ws_name,
-                            (idx > 0).then(|| entry.id.0.clone()),
-                            cid,
-                            change_id,
-                            paths,
+                    let commit = if let Some(cid) =
+                        repository.run_head(&op.target_run).await?
+                    {
+                        let change_id = Self::resolve_step_change_id(
+                            &repository,
+                            step,
+                            &cid,
                         )
                         .await?;
-                        continue;
-                    }
-
-                    if step.pinned.is_none() {
+                        Some((cid, change_id, step.paths.clone()))
+                    } else if step.pinned.is_none() {
                         repository.ready_workspace(&ws_name).await?;
-                        entering::mount_repo(
-                            &run_root_dir,
-                            &entry.name,
-                            &repo_ws_dir,
-                        )?;
-                        Self::finish_op_step_empty(&journal, op, idx).await?;
-                        continue;
-                    }
-
-                    match repository
-                        .extract_megamerge_to_new_run(
-                            op.project.clone(),
-                            entry.mm_dir.clone(),
-                            op.target_run.clone(),
-                            ws_name.clone(),
-                            repo_ws_dir.clone(),
-                            op.commit_title.clone(),
-                            with_new.clone(),
-                            step.pinned.clone(),
-                        )
-                        .await?
-                    {
-                        ExtractToRunOutcome::Extracted {
-                            commit_id,
-                            change_id,
-                            paths,
-                            ..
-                        } => {
-                            entering::mount_repo(
-                                &run_root_dir,
-                                &entry.name,
-                                &repo_ws_dir,
-                            )?;
-                            self.finish_op_step_with_commit(
-                                &journal,
-                                op,
-                                idx,
-                                1,
-                                ws_name,
-                                (idx > 0).then(|| entry.id.0.clone()),
+                        None
+                    } else {
+                        match repository
+                            .extract_megamerge_to_new_run(
+                                op.project.clone(),
+                                entry.mm_dir.clone(),
+                                op.target_run.clone(),
+                                ws_name.clone(),
+                                repo_ws_dir.clone(),
+                                op.commit_title.clone(),
+                                with_new.clone(),
+                                step.pinned.clone(),
+                            )
+                            .await?
+                        {
+                            ExtractToRunOutcome::Extracted {
                                 commit_id,
                                 change_id,
                                 paths,
-                            )
-                            .await?;
+                                ..
+                            } => Some((commit_id, change_id, paths)),
+                            ExtractToRunOutcome::Empty { .. } => {
+                                repository.ready_workspace(&ws_name).await?;
+                                None
+                            }
+                            ExtractToRunOutcome::DependsOnRuns {
+                                paths,
+                                runs,
+                            } => {
+                                anyhow::bail!(
+                                    "Workspace changes in {} depend on {:?}",
+                                    paths.join(", "),
+                                    runs
+                                );
+                            }
                         }
-                        ExtractToRunOutcome::Empty { .. } => {
-                            repository.ready_workspace(&ws_name).await?;
-                            entering::mount_repo(
-                                &run_root_dir,
-                                &entry.name,
-                                &repo_ws_dir,
-                            )?;
-                            Self::finish_op_step_empty(&journal, op, idx)
-                                .await?;
-                        }
-                        ExtractToRunOutcome::DependsOnRuns { paths, runs } => {
-                            anyhow::bail!(
-                                "Workspace changes in {} depend on {:?}",
-                                paths.join(", "),
-                                runs
-                            );
-                        }
-                    }
+                    };
+                    entering::mount_repo(
+                        &run_root_dir,
+                        &entry.name,
+                        &repo_ws_dir,
+                    )?;
+                    self.finish_mounted_step(
+                        &journal, op, idx, 1, ws_name, commit,
+                    )
+                    .await?;
                 }
                 PendingWorkspaceOpKind::Fork {
                     parent_run,
@@ -2219,14 +2203,16 @@ impl Host {
                         &entry.name,
                         &repo_ws_dir,
                     )?;
-                    let existing_head =
-                        repository.run_head(&op.target_run).await?;
-                    let moved = if let Some(cid) = existing_head {
-                        let change_id = match op.repos[idx].change_id.clone() {
-                            Some(id) => id,
-                            None => repository.change_id_of(&cid).await?,
-                        };
-                        Some((cid, change_id, op.repos[idx].paths.clone()))
+                    let commit = if let Some(cid) =
+                        repository.run_head(&op.target_run).await?
+                    {
+                        let change_id = Self::resolve_step_change_id(
+                            &repository,
+                            step,
+                            &cid,
+                        )
+                        .await?;
+                        Some((cid, change_id, step.paths.clone()))
                     } else if step.pinned.is_some() {
                         match repository
                             .move_megamerge_to_run(
@@ -2261,23 +2247,15 @@ impl Host {
                     } else {
                         None
                     };
-
-                    if let Some((commit_id, change_id, paths)) = moved {
-                        self.finish_op_step_with_commit(
-                            &journal,
-                            op,
-                            idx,
-                            fork_turn + 1,
-                            ws_name,
-                            (idx > 0).then(|| entry.id.0.clone()),
-                            commit_id,
-                            change_id,
-                            paths,
-                        )
-                        .await?;
-                    } else {
-                        Self::finish_op_step_empty(&journal, op, idx).await?;
-                    }
+                    self.finish_mounted_step(
+                        &journal,
+                        op,
+                        idx,
+                        fork_turn + 1,
+                        ws_name,
+                        commit,
+                    )
+                    .await?;
                 }
             }
         }
@@ -2352,36 +2330,55 @@ impl Host {
     /// journals and completes them idempotently (called at startup in
     /// [`Host::sweep`] before `Repository::sweep` runs).
     pub async fn recover_pending_workspace_ops(&self) -> anyhow::Result<()> {
-        let projects: Vec<ProjectId> = self
-            .catalog_state()
-            .list
-            .projects
-            .iter()
-            .filter(|p| !p.hidden && !p.repos.is_empty())
-            .map(|p| p.id.clone())
-            .collect();
-        for project in projects {
+        for project in self.visible_projects_with_repos() {
             let journal = self.pending_workspace_op_journal(&project);
             let Some(mut op) = journal.load().await? else {
                 continue;
             };
-            let state = self.project_state(&project);
-            let _op_guard = state.op_lock.lock().await;
-            let repos = self.listed_project_repos(&project);
-            let _permits = self.lock_listed_repos(&repos).await;
+            let locked = self.lock_project_repos(&project).await;
             let (metas, included_runs) =
                 self.open_project_root_runs_meta(&project).await?;
             let _ = self
                 .execute_pending_workspace_op_locked(
                     &mut op,
-                    &repos,
+                    &locked,
                     &metas,
                     &included_runs,
-                    &state,
                 )
                 .await?;
         }
         Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_workspace_op_locked(
+        &self,
+        locked: &LockedProject,
+        metas: &[OpenRootRunMeta],
+        included_runs: &[RunId],
+        kind: PendingWorkspaceOpKind,
+        target_run: &RunId,
+        commit_title: &str,
+        steps: Vec<PendingWorkspaceRepoStep>,
+    ) -> anyhow::Result<Option<String>> {
+        let mut op = PendingWorkspaceOp {
+            op_id: uuid::Uuid::now_v7().to_string(),
+            project: locked.project.clone(),
+            kind,
+            target_run: target_run.clone(),
+            commit_title: commit_title.to_owned(),
+            repos: steps,
+        };
+        self.pending_workspace_op_journal(&op.project)
+            .save(&op)
+            .await?;
+        self.execute_pending_workspace_op_locked(
+            &mut op,
+            locked,
+            metas,
+            included_runs,
+        )
+        .await
     }
 
     /// Routes all local workspace edits (`M..=@`) onto `target_run` by minting
@@ -2392,14 +2389,7 @@ impl Host {
         target_run: &RunId,
         title: &str,
     ) -> anyhow::Result<ProjectWorkspaceSnapshot> {
-        let state = self.project_state(project);
-        let _op = state.op_lock.lock().await;
-        let repos = self.listed_project_repos(project);
-        if repos.is_empty() {
-            anyhow::bail!("This project has no repositories");
-        }
-        let _permits = self.lock_listed_repos(&repos).await;
-
+        let locked = self.lock_project_repos_nonempty(project).await?;
         let (metas, included_runs) =
             self.open_project_root_runs_meta(project).await?;
         let Some(target_meta) =
@@ -2416,16 +2406,13 @@ impl Host {
             pinned_by_repo,
             omitted_large,
             conflicts: preflight_conflicts,
-        } = preflight_route(project, &repos, target_run, &included_runs)
-            .await?;
+        } = preflight_route(&locked, target_run, &included_runs, None).await?;
 
         if !preflight_conflicts.is_empty() {
             let notice =
                 self.format_move_conflict_notice(&metas, &preflight_conflicts);
-            *state.last_notice.lock().expect("not poisoned") = Some(notice);
-            return self
-                .refresh_or_snapshot_locked(project, &state, &repos, true)
-                .await;
+            locked.state.set_notice(Some(notice));
+            return self.refresh_locked(&locked, true).await;
         }
 
         if pinned_by_repo.is_empty() {
@@ -2438,10 +2425,8 @@ impl Host {
             } else {
                 "No local changes to move.".to_owned()
             };
-            *state.last_notice.lock().expect("not poisoned") = Some(notice);
-            return self
-                .refresh_or_snapshot_locked(project, &state, &repos, true)
-                .await;
+            locked.state.set_notice(Some(notice));
+            return self.refresh_locked(&locked, true).await;
         }
 
         let commit_message = self
@@ -2451,26 +2436,30 @@ impl Host {
         // If target_run is actively executing a turn, queue the EXACT pinned
         // patch until RunEnd + settle() so later edits never join it.
         if target_meta.running || self.is_running(target_run) {
-            state.queued_route.lock().expect("not poisoned").enqueue(
-                QueuedWorkspaceRoute {
-                    target_run: target_run.clone(),
-                    commit_title: commit_message,
-                    file_count: touched_paths.len(),
-                },
-                pinned_by_repo,
-            );
-            *state.dependency_block.lock().expect("not poisoned") = None;
-            *state.last_notice.lock().expect("not poisoned") =
-                (!omitted_large.is_empty()).then(|| {
+            locked
+                .state
+                .queued_route
+                .lock()
+                .expect("not poisoned")
+                .enqueue(
+                    QueuedWorkspaceRoute {
+                        target_run: target_run.clone(),
+                        commit_title: commit_message,
+                        file_count: touched_paths.len(),
+                    },
+                    pinned_by_repo,
+                );
+            locked.state.set_dependency_block(None);
+            locked
+                .state
+                .set_notice((!omitted_large.is_empty()).then(|| {
                     Self::format_omitted_large_files_notice(
                         &omitted_large,
                         "queued move to run",
                         true,
                     )
-                });
-            return self
-                .refresh_or_snapshot_locked(project, &state, &repos, true)
-                .await;
+                }));
+            return self.refresh_locked(&locked, true).await;
         }
 
         let post_notice = (!omitted_large.is_empty()).then(|| {
@@ -2481,9 +2470,7 @@ impl Host {
             )
         });
         self.apply_move_to_run_locked(
-            project,
-            &state,
-            &repos,
+            &locked,
             &metas,
             &included_runs,
             target_run,
@@ -2573,9 +2560,7 @@ impl Host {
     #[allow(clippy::too_many_arguments)]
     async fn apply_move_to_run_locked(
         &self,
-        project: &ProjectId,
-        state: &ProjectState,
-        repos: &[ListedProjectRepo],
+        locked: &LockedProject,
         metas: &[OpenRootRunMeta],
         included_runs: &[RunId],
         target_run: &RunId,
@@ -2594,7 +2579,7 @@ impl Host {
             .map_or(0, |(_, link)| link.turn);
 
         let mut steps = Vec::new();
-        for entry in repos {
+        for entry in &locked.repos {
             let Some(pinned) = pinned_by_repo.get(&entry.id) else {
                 continue;
             };
@@ -2613,45 +2598,31 @@ impl Host {
             });
         }
 
-        let mut op = PendingWorkspaceOp {
-            op_id: uuid::Uuid::now_v7().to_string(),
-            project: project.clone(),
-            kind: PendingWorkspaceOpKind::Move {
-                latest_turn,
-                target_ws_name,
-                home_repo_id,
-            },
-            target_run: target_run.clone(),
-            commit_title: commit_message.to_owned(),
-            repos: steps,
-        };
-        self.pending_workspace_op_journal(&op.project)
-            .save(&op)
-            .await?;
-
         if let Some(conflict_notice) = self
-            .execute_pending_workspace_op_locked(
-                &mut op,
-                repos,
+            .run_workspace_op_locked(
+                locked,
                 metas,
                 included_runs,
-                state,
+                PendingWorkspaceOpKind::Move {
+                    latest_turn,
+                    target_ws_name,
+                    home_repo_id,
+                },
+                target_run,
+                commit_message,
+                steps,
             )
             .await?
         {
-            *state.last_notice.lock().expect("not poisoned") =
-                Some(conflict_notice);
-            return self
-                .refresh_or_snapshot_locked(project, state, repos, false)
-                .await;
+            locked.state.set_notice(Some(conflict_notice));
+            return self.refresh_locked(locked, false).await;
         }
 
-        state.clear_queued_route();
-        *state.dependency_block.lock().expect("not poisoned") = None;
-        *state.last_notice.lock().expect("not poisoned") = post_notice;
+        locked.state.clear_queued_route();
+        locked.state.set_dependency_block(None);
+        locked.state.set_notice(post_notice);
 
-        self.refresh_or_snapshot_locked(project, state, repos, false)
-            .await
+        self.refresh_locked(locked, false).await
     }
 
     fn format_move_conflict_notice(
@@ -2700,7 +2671,7 @@ impl Host {
     ) -> anyhow::Result<ProjectWorkspaceSnapshot> {
         let state = self.project_state(project);
         state.clear_queued_route();
-        *state.last_notice.lock().expect("not poisoned") = None;
+        state.set_notice(None);
         self.snapshot_project_megamerge(project).await
     }
 
@@ -2738,13 +2709,10 @@ impl Host {
 
         let mut published = Vec::new();
         for project in waiting_projects {
-            let state = self.project_state(&project);
-            let _op = state.op_lock.lock().await;
-            let repos = self.listed_project_repos(&project);
-            let _permits = self.lock_listed_repos(&repos).await;
-
+            let locked = self.lock_project_repos(&project).await;
             let (queued_opt, pinned_patches) = {
-                let qr = state.queued_route.lock().expect("not poisoned");
+                let qr =
+                    locked.state.queued_route.lock().expect("not poisoned");
                 (qr.route_cloned(), qr.patches_cloned())
             };
             let Some(queued) = queued_opt else {
@@ -2760,24 +2728,19 @@ impl Host {
                 .iter()
                 .find(|m| m.run == queued.target_run && !m.excluded)
             else {
-                state.clear_queued_route();
-                *state.last_notice.lock().expect("not poisoned") = Some(
+                locked.state.clear_queued_route();
+                locked.state.set_notice(Some(
                     "Target run closed before your changes could move."
                         .to_owned(),
-                );
-                published.push(
-                    self.refresh_or_snapshot_locked(
-                        &project, &state, &repos, false,
-                    )
-                    .await?,
-                );
+                ));
+                published.push(self.refresh_locked(&locked, false).await?);
                 continue;
             };
 
             // Refresh `M` first so `finished_run`'s newly committed turn heads
             // are integrated into `M` (rebasing `M..=@` via per-path rules).
             let mut any_workspace_conflict = false;
-            for entry in &repos {
+            for entry in &locked.repos {
                 let repository = entry.slot.repository().await?;
                 let status = repository
                     .refresh_megamerge(
@@ -2805,88 +2768,44 @@ impl Host {
                 }
             }
 
-            if any_workspace_conflict {
-                state.clear_queued_route();
-                *state.last_notice.lock().expect("not poisoned") =
-                    Some(format!(
-                        "{} edited the same lines during its turn.",
-                        target_meta.title
-                    ));
-                published.push(
-                    self.refresh_or_snapshot_locked(
-                        &project, &state, &repos, true,
+            let preflight = if any_workspace_conflict {
+                None
+            } else {
+                Some(
+                    preflight_route(
+                        &locked,
+                        &queued.target_run,
+                        &included_runs,
+                        Some(&pinned_patches),
                     )
                     .await?,
-                );
+                )
+            };
+
+            if any_workspace_conflict
+                || preflight.as_ref().is_some_and(|p| !p.conflicts.is_empty())
+            {
+                locked.state.clear_queued_route();
+                locked.state.set_notice(Some(format!(
+                    "{} edited the same lines during its turn.",
+                    target_meta.title
+                )));
+                published.push(self.refresh_locked(&locked, true).await?);
                 continue;
             }
 
-            // Preflight the EXACT pinned patch across all queued repos after
-            // `finished_run`'s turn settled.
-            let mut conflicts = Vec::new();
-            let mut any_clean = false;
-            for entry in &repos {
-                let Some(pinned) = pinned_patches.get(&entry.id) else {
-                    continue;
-                };
-                let repository = entry.slot.repository().await?;
-                match repository
-                    .preflight_move_to_run(
-                        project.clone(),
-                        entry.mm_dir.clone(),
-                        queued.target_run.clone(),
-                        included_runs.clone(),
-                        Some(pinned.clone()),
-                    )
-                    .await?
-                {
-                    MoveToRunPreflight::Clean { .. } => any_clean = true,
-                    MoveToRunPreflight::Empty { .. } => {}
-                    MoveToRunPreflight::Conflicted {
-                        paths,
-                        blocking_runs,
-                    } => {
-                        conflicts.push((
-                            entry.name.clone(),
-                            paths,
-                            blocking_runs,
-                        ));
-                    }
-                }
-            }
-
-            if !conflicts.is_empty() {
-                state.clear_queued_route();
-                *state.last_notice.lock().expect("not poisoned") =
-                    Some(format!(
-                        "{} edited the same lines during its turn.",
-                        target_meta.title
-                    ));
-                published.push(
-                    self.refresh_or_snapshot_locked(
-                        &project, &state, &repos, true,
-                    )
-                    .await?,
-                );
-                continue;
-            }
-
-            if !any_clean {
-                state.clear_queued_route();
-                published.push(
-                    self.refresh_or_snapshot_locked(
-                        &project, &state, &repos, true,
-                    )
-                    .await?,
-                );
+            if preflight
+                .as_ref()
+                .is_none_or(|p| p.pinned_by_repo.is_empty())
+            {
+                locked.state.clear_queued_route();
+                published.push(self.refresh_locked(&locked, true).await?);
                 continue;
             }
 
             let snap = self
                 .apply_move_to_run_locked(
-                    &project,
-                    &state,
-                    &repos,
+                    &locked,
                     &metas,
                     &included_runs,
                     &queued.target_run,
@@ -2905,9 +2824,85 @@ impl Host {
         &self,
         project: &ProjectId,
     ) -> anyhow::Result<ProjectWorkspaceSnapshot> {
-        let state = self.project_state(project);
-        *state.dependency_block.lock().expect("not poisoned") = None;
+        self.project_state(project).set_dependency_block(None);
         self.snapshot_project_megamerge(project).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn finish_routed_new_run_locked(
+        &self,
+        locked: &LockedProject,
+        metas: &[OpenRootRunMeta],
+        included_runs: &[RunId],
+        run: RoutedRun<'_>,
+        choice: &ModelChoice,
+        title: &str,
+        touched_paths: &[String],
+        pinned_by_repo: &BTreeMap<RepoId, PinnedPatch>,
+        make_kind: impl FnOnce(
+            String,
+            PathBuf,
+            String,
+            String,
+        ) -> PendingWorkspaceOpKind,
+        origin: Option<Origin>,
+        post_notice: Option<String>,
+    ) -> anyhow::Result<(Option<RunView>, ProjectWorkspaceSnapshot)> {
+        let run_id = run.id;
+        let commit_message = self
+            .resolve_route_commit_message(title, touched_paths)
+            .await;
+        let choice = self.models().fit(choice.clone());
+        let ws_name = workspace_name(&branch_slug(&commit_message));
+        let run_root_dir = self.runs_dir().join(&ws_name);
+        tokio::fs::create_dir_all(&run_root_dir).await?;
+
+        let steps = self
+            .create_routed_run(
+                &locked.project,
+                &locked.repos,
+                run,
+                &choice,
+                &commit_message,
+                &run_root_dir,
+                pinned_by_repo,
+            )
+            .await?;
+        let kind = make_kind(
+            ws_name,
+            run_root_dir,
+            choice.model.clone(),
+            choice.effort.label().to_owned(),
+        );
+        let _ = self
+            .run_workspace_op_locked(
+                locked,
+                metas,
+                included_runs,
+                kind,
+                run_id,
+                &commit_message,
+                steps,
+            )
+            .await?;
+
+        let record = self
+            .store
+            .run(&run_id.0)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("No run {}", run_id.0))?;
+        let mut view =
+            super::history::stored_view(&self.store, &record).await?;
+        if let Some(origin) = origin {
+            view = view.with_origin(origin);
+        }
+        self.fill_context_window(&mut view, &self.models());
+
+        locked.state.set_dependency_block(None);
+        locked.state.set_notice(post_notice);
+
+        let snap = self.refresh_locked(locked, false).await?;
+        Ok((Some(view), snap))
     }
 
     /// Extracts local edits (`M..=@`) into a brand-new `Root` run off `main`,
@@ -2920,14 +2915,7 @@ impl Host {
         title: &str,
         choice: &ModelChoice,
     ) -> anyhow::Result<(Option<RunView>, ProjectWorkspaceSnapshot)> {
-        let state = self.project_state(project);
-        let _op = state.op_lock.lock().await;
-        let repos = self.listed_project_repos(project);
-        if repos.is_empty() {
-            anyhow::bail!("This project has no repositories");
-        }
-        let _permits = self.lock_listed_repos(&repos).await;
-
+        let locked = self.lock_project_repos_nonempty(project).await?;
         let (metas, included_runs) =
             self.open_project_root_runs_meta(project).await?;
         let new_run = RunId(uuid::Uuid::now_v7().to_string().into());
@@ -2940,13 +2928,13 @@ impl Host {
             pinned_by_repo,
             omitted_large,
             conflicts,
-        } = preflight_route(project, &repos, &new_run, &included_runs).await?;
+        } = preflight_route(&locked, &new_run, &included_runs, None).await?;
         let mut blocking_runs_all = BTreeSet::new();
         let mut blocking_paths = Vec::new();
         for (repo, paths, blocking_runs) in conflicts {
             for p in paths {
                 blocking_paths.push(qualify_repo_path(
-                    repos.len() > 1,
+                    locked.multi_repo(),
                     &repo,
                     p,
                 ));
@@ -2960,16 +2948,14 @@ impl Host {
             } else {
                 blocking_runs_all.into_iter().collect()
             };
-            *state.dependency_block.lock().expect("not poisoned") =
-                Some(WorkspaceDependencyBlock {
+            locked
+                .state
+                .set_dependency_block(Some(WorkspaceDependencyBlock {
                     blocking_runs: blockers,
                     paths: blocking_paths,
                     commit_title: title.trim().to_owned(),
-                });
-            let snap = self
-                .refresh_or_snapshot_locked(project, &state, &repos, true)
-                .await?;
-            return Ok((None, snap));
+                }));
+            return Ok((None, self.refresh_locked(&locked, true).await?));
         }
 
         if pinned_by_repo.is_empty() {
@@ -2982,89 +2968,43 @@ impl Host {
             } else {
                 "No local changes to start a run from.".to_owned()
             };
-            *state.last_notice.lock().expect("not poisoned") = Some(notice);
-            let snap = self
-                .refresh_or_snapshot_locked(project, &state, &repos, true)
-                .await?;
-            return Ok((None, snap));
+            locked.state.set_notice(Some(notice));
+            return Ok((None, self.refresh_locked(&locked, true).await?));
         }
 
-        let commit_message = self
-            .resolve_route_commit_message(title, &touched_paths)
-            .await;
-        let choice = self.models().fit(choice.clone());
-        let ws_name = workspace_name(&branch_slug(&commit_message));
-        let run_root_dir = self.runs_dir().join(&ws_name);
-        tokio::fs::create_dir_all(&run_root_dir).await?;
-
-        // Phase 2: write the run record + HOST_RECORD + User message to SQLite
-        // and persist the atomic durable journal BEFORE mutating repo 0.
-        let steps = self
-            .create_routed_run(
-                project,
-                &repos,
-                RoutedRun {
-                    id: &new_run,
-                    kind: RunKind::Root,
-                    turns: 0,
-                    issue_of: None,
-                },
-                &choice,
-                &commit_message,
-                &run_root_dir,
-                &pinned_by_repo,
+        let post_notice = (!omitted_large.is_empty()).then(|| {
+            Self::format_omitted_large_files_notice(
+                &omitted_large,
+                "start a new run",
+                true,
             )
-            .await?;
-        let mut op = PendingWorkspaceOp {
-            op_id: uuid::Uuid::now_v7().to_string(),
-            project: project.clone(),
-            kind: PendingWorkspaceOpKind::Extract {
-                ws_name: ws_name.clone(),
-                run_root_dir: run_root_dir.clone(),
-                model: choice.model.clone(),
-                effort: choice.effort.label().to_owned(),
+        });
+        self.finish_routed_new_run_locked(
+            &locked,
+            &metas,
+            &included_runs,
+            RoutedRun {
+                id: &new_run,
+                kind: RunKind::Root,
+                turns: 0,
+                issue_of: None,
             },
-            target_run: new_run.clone(),
-            commit_title: commit_message.clone(),
-            repos: steps,
-        };
-        self.pending_workspace_op_journal(&op.project)
-            .save(&op)
-            .await?;
-
-        let _ = self
-            .execute_pending_workspace_op_locked(
-                &mut op,
-                &repos,
-                &metas,
-                &included_runs,
-                &state,
-            )
-            .await?;
-
-        let record = self
-            .store
-            .run(&new_run.0)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("No run {}", new_run.0))?;
-        let mut view =
-            super::history::stored_view(&self.store, &record).await?;
-        self.fill_context_window(&mut view, &self.models());
-
-        *state.dependency_block.lock().expect("not poisoned") = None;
-        *state.last_notice.lock().expect("not poisoned") =
-            (!omitted_large.is_empty()).then(|| {
-                Self::format_omitted_large_files_notice(
-                    &omitted_large,
-                    "start a new run",
-                    true,
-                )
-            });
-
-        let snap = self
-            .refresh_or_snapshot_locked(project, &state, &repos, false)
-            .await?;
-        Ok((Some(view), snap))
+            choice,
+            title,
+            &touched_paths,
+            &pinned_by_repo,
+            |ws_name, run_root_dir, model, effort| {
+                PendingWorkspaceOpKind::Extract {
+                    ws_name,
+                    run_root_dir,
+                    model,
+                    effort,
+                }
+            },
+            None,
+            post_notice,
+        )
+        .await
     }
 
     /// Creates a new `Fork` run off `parent_run` and routes local Workspace
@@ -3077,14 +3017,7 @@ impl Host {
         title: &str,
         choice: &ModelChoice,
     ) -> anyhow::Result<(Option<RunView>, ProjectWorkspaceSnapshot)> {
-        let state = self.project_state(project);
-        let _op = state.op_lock.lock().await;
-        let repos = self.listed_project_repos(project);
-        if repos.is_empty() {
-            anyhow::bail!("This project has no repositories");
-        }
-        let _permits = self.lock_listed_repos(&repos).await;
-
+        let locked = self.lock_project_repos_nonempty(project).await?;
         let (metas, included_runs) =
             self.open_project_root_runs_meta(project).await?;
 
@@ -3095,24 +3028,17 @@ impl Host {
             pinned_by_repo,
             omitted_large: _,
             conflicts: preflight_conflicts,
-        } = preflight_route(project, &repos, parent_run, &included_runs)
-            .await?;
+        } = preflight_route(&locked, parent_run, &included_runs, None).await?;
 
         if !preflight_conflicts.is_empty() {
             let notice =
                 self.format_move_conflict_notice(&metas, &preflight_conflicts);
-            *state.last_notice.lock().expect("not poisoned") = Some(notice);
-            let snap = self
-                .refresh_or_snapshot_locked(project, &state, &repos, true)
-                .await?;
-            return Ok((None, snap));
+            locked.state.set_notice(Some(notice));
+            return Ok((None, self.refresh_locked(&locked, true).await?));
         }
         if touched_paths.is_empty() {
-            *state.dependency_block.lock().expect("not poisoned") = None;
-            let snap = self
-                .refresh_or_snapshot_locked(project, &state, &repos, true)
-                .await?;
-            return Ok((None, snap));
+            locked.state.set_dependency_block(None);
+            return Ok((None, self.refresh_locked(&locked, true).await?));
         }
 
         let (fork_source, fork_seq, fork_link) =
@@ -3122,84 +3048,44 @@ impl Host {
                     parent_run.0
                 )
             })?;
-
-        let commit_message = self
-            .resolve_route_commit_message(title, &touched_paths)
-            .await;
-        let choice = self.models().fit(choice.clone());
         let fork_run = RunId(uuid::Uuid::now_v7().to_string().into());
-        let ws_name = workspace_name(&branch_slug(&commit_message));
-        let run_root_dir = self.runs_dir().join(&ws_name);
-        tokio::fs::create_dir_all(&run_root_dir).await?;
+        let parent_for_op = parent_run.clone();
+        let fork_turn = fork_link.turn;
 
-        let steps = self
-            .create_routed_run(
-                project,
-                &repos,
-                RoutedRun {
-                    id: &fork_run,
-                    kind: RunKind::Fork {
-                        parent: fork_source.0.to_string(),
-                        fork_seq,
-                    },
-                    turns: i64::from(fork_link.turn),
-                    issue_of: Some(parent_run),
+        self.finish_routed_new_run_locked(
+            &locked,
+            &metas,
+            &included_runs,
+            RoutedRun {
+                id: &fork_run,
+                kind: RunKind::Fork {
+                    parent: fork_source.0.to_string(),
+                    fork_seq,
                 },
-                &choice,
-                &commit_message,
-                &run_root_dir,
-                &pinned_by_repo,
-            )
-            .await?;
-        let mut op = PendingWorkspaceOp {
-            op_id: uuid::Uuid::now_v7().to_string(),
-            project: project.clone(),
-            kind: PendingWorkspaceOpKind::Fork {
-                parent_run: parent_run.clone(),
-                ws_name: ws_name.clone(),
-                run_root_dir: run_root_dir.clone(),
-                model: choice.model.clone(),
-                effort: choice.effort.label().to_owned(),
-                fork_turn: fork_link.turn,
+                turns: i64::from(fork_turn),
+                issue_of: Some(parent_run),
             },
-            target_run: fork_run.clone(),
-            commit_title: commit_message.clone(),
-            repos: steps,
-        };
-        self.pending_workspace_op_journal(&op.project)
-            .save(&op)
-            .await?;
-
-        let _ = self
-            .execute_pending_workspace_op_locked(
-                &mut op,
-                &repos,
-                &metas,
-                &included_runs,
-                &state,
-            )
-            .await?;
-
-        let record = self
-            .store
-            .run(&fork_run.0)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("No run {}", fork_run.0))?;
-        let mut view = super::history::stored_view(&self.store, &record)
-            .await?
-            .with_origin(Origin::Fork {
+            choice,
+            title,
+            &touched_paths,
+            &pinned_by_repo,
+            move |ws_name, run_root_dir, model, effort| {
+                PendingWorkspaceOpKind::Fork {
+                    parent_run: parent_for_op,
+                    ws_name,
+                    run_root_dir,
+                    model,
+                    effort,
+                    fork_turn,
+                }
+            },
+            Some(Origin::Fork {
                 from: fork_source,
-                turn: fork_link.turn,
-            });
-        self.fill_context_window(&mut view, &self.models());
-
-        *state.dependency_block.lock().expect("not poisoned") = None;
-        *state.last_notice.lock().expect("not poisoned") = None;
-
-        let snap = self
-            .refresh_or_snapshot_locked(project, &state, &repos, false)
-            .await?;
-        Ok((Some(view), snap))
+                turn: fork_turn,
+            }),
+            None,
+        )
+        .await
     }
 
     /// Fetches `origin/<default-branch>` across `project`'s remote repositories
@@ -3222,21 +3108,11 @@ impl Host {
             }
         }
 
-        let state = self.project_state(project);
-        let _op = state.op_lock.lock().await;
-        let repos = self.listed_project_repos(project);
-        let _permits = self.lock_listed_repos(&repos).await;
-
+        let locked = self.lock_project_repos(project).await;
         let (metas, included_runs) =
             self.open_project_root_runs_meta(project).await?;
-        if repos.is_empty() {
-            return Ok(self.publish_project_snapshot(
-                project,
-                &state,
-                &repos,
-                &metas,
-                &[],
-            ));
+        if locked.repos.is_empty() {
+            return Ok(self.publish_empty_project_snapshot(&locked, &metas));
         }
 
         let idle_runs: Vec<RunId> = metas
@@ -3247,9 +3123,9 @@ impl Host {
 
         let mut conflicted_map: BTreeMap<RunId, BTreeSet<String>> =
             BTreeMap::new();
-        let mut per_repo = Vec::with_capacity(repos.len());
+        let mut per_repo = Vec::with_capacity(locked.repos.len());
 
-        for entry in &repos {
+        for entry in &locked.repos {
             let repository = entry.slot.repository().await?;
             let outcome = repository
                 .update_megamerge_from_main(
@@ -3263,7 +3139,7 @@ impl Host {
                 let set = conflicted_map.entry(run_id).or_default();
                 for p in paths {
                     set.insert(qualify_repo_path(
-                        repos.len() > 1,
+                        locked.repos.len() > 1,
                         &entry.name,
                         p,
                     ));
@@ -3272,36 +3148,30 @@ impl Host {
             per_repo.push((entry.clone(), repository, outcome.status));
         }
 
-        *state.main_conflicted_runs.lock().expect("not poisoned") =
-            conflicted_map
-                .into_iter()
-                .map(|(r, paths)| (r, paths.into_iter().collect()))
-                .collect();
-        *state.fetch_errors.lock().expect("not poisoned") =
+        *locked
+            .state
+            .main_conflicted_runs
+            .lock()
+            .expect("not poisoned") = conflicted_map
+            .into_iter()
+            .map(|(r, paths)| (r, paths.into_iter().collect()))
+            .collect();
+        *locked.state.fetch_errors.lock().expect("not poisoned") =
             fetch_errors.clone();
-        *state.last_notice.lock().expect("not poisoned") =
-            if fetch_errors.is_empty() {
-                None
-            } else {
-                let summary: Vec<String> = fetch_errors
-                    .iter()
-                    .map(|(repo, err)| format!("{repo}: {err}"))
-                    .collect();
-                Some(format!(
-                    "Could not fetch upstream main for {}.",
-                    summary.join("; ")
-                ))
-            };
+        locked.state.set_notice(if fetch_errors.is_empty() {
+            None
+        } else {
+            let summary: Vec<String> = fetch_errors
+                .iter()
+                .map(|(repo, err)| format!("{repo}: {err}"))
+                .collect();
+            Some(format!(
+                "Could not fetch upstream main for {}.",
+                summary.join("; ")
+            ))
+        });
 
-        self.build_and_publish_snapshot(
-            project,
-            &state,
-            &repos,
-            &metas,
-            &per_repo,
-            Vec::new(),
-        )
-        .await
+        self.publish_locked(&locked, &metas, &per_repo).await
     }
 
     /// Rebases an idle `main`-conflicted `run` onto `main` across `project`'s
@@ -3320,17 +3190,13 @@ impl Host {
             );
         }
 
-        let state = self.project_state(project);
-        let _op = state.op_lock.lock().await;
-        let repos = self.listed_project_repos(project);
-        let _permits = self.lock_listed_repos(&repos).await;
-
+        let locked = self.lock_project_repos(project).await;
         let (metas, included_runs) =
             self.open_project_root_runs_meta(project).await?;
         let mut all_conflicts = Vec::new();
-        let mut per_repo = Vec::with_capacity(repos.len());
+        let mut per_repo = Vec::with_capacity(locked.repos.len());
 
-        for entry in &repos {
+        for entry in &locked.repos {
             let repository = entry.slot.repository().await?;
             let (conflicts, status) = repository
                 .rebase_run_onto_main(
@@ -3342,7 +3208,7 @@ impl Host {
                 .await?;
             for p in conflicts {
                 all_conflicts.push(qualify_repo_path(
-                    repos.len() > 1,
+                    locked.multi_repo(),
                     &entry.name,
                     p,
                 ));
@@ -3350,22 +3216,14 @@ impl Host {
             per_repo.push((entry.clone(), repository, status));
         }
 
-        state
+        locked
+            .state
             .main_conflicted_runs
             .lock()
             .expect("not poisoned")
             .retain(|(r, _)| r != run);
 
-        let snap = self
-            .build_and_publish_snapshot(
-                project,
-                &state,
-                &repos,
-                &metas,
-                &per_repo,
-                Vec::new(),
-            )
-            .await?;
+        let snap = self.publish_locked(&locked, &metas, &per_repo).await?;
         Ok((all_conflicts, snap))
     }
 
@@ -3379,16 +3237,13 @@ impl Host {
         path: &str,
         choice: ManualConflictChoice,
     ) -> anyhow::Result<ProjectWorkspaceSnapshot> {
-        let state = self.project_state(project);
-        let _op = state.op_lock.lock().await;
-        let repos = self.listed_project_repos(project);
-        let _permits = self.lock_listed_repos(&repos).await;
+        let locked = self.lock_project_repos(project).await;
         let (metas, included_runs) =
             self.open_project_root_runs_meta(project).await?;
 
-        let mut per_repo = Vec::with_capacity(repos.len());
+        let mut per_repo = Vec::with_capacity(locked.repos.len());
         let mut found = false;
-        for entry in &repos {
+        for entry in &locked.repos {
             let repository = entry.slot.repository().await?;
             let status = if entry.name == repo_name {
                 found = true;
@@ -3415,16 +3270,8 @@ impl Host {
         if !found {
             anyhow::bail!("No repository `{repo_name}` in this project");
         }
-        *state.last_notice.lock().expect("not poisoned") = None;
-        self.build_and_publish_snapshot(
-            project,
-            &state,
-            &repos,
-            &metas,
-            &per_repo,
-            Vec::new(),
-        )
-        .await
+        locked.state.set_notice(None);
+        self.publish_locked(&locked, &metas, &per_repo).await
     }
 
     /// Runs an integration-scoped agent inside `<data>/projects/<id>/workspace/`
@@ -3537,10 +3384,9 @@ impl Host {
             Ok(a) => a,
             Err(err) => {
                 state.resolving_with_agent.store(false, Ordering::SeqCst);
-                *state.last_notice.lock().expect("not poisoned") =
-                    Some(format!(
-                        "Could not start conflict resolution agent: {err:#}"
-                    ));
+                state.set_notice(Some(format!(
+                    "Could not start conflict resolution agent: {err:#}"
+                )));
                 let _ = self.snapshot_project_megamerge(project).await;
                 return Err(err);
             }
@@ -3595,20 +3441,18 @@ impl Host {
 
         if let Some(notice) = stop_failure_notice {
             state.resolving_with_agent.store(false, Ordering::SeqCst);
-            *state.last_notice.lock().expect("not poisoned") = Some(notice);
+            state.set_notice(Some(notice));
             return self.snapshot_project_megamerge(project).await;
         }
 
         // Fold ONLY the initially conflicted paths per repo into `M`,
         // preserving unrelated dirty edits and intermediate user commits.
-        let _op = state.op_lock.lock().await;
-        let repos = self.listed_project_repos(project);
-        let _permits = self.lock_listed_repos(&repos).await;
+        let locked = self.lock_project_repos(project).await;
         let (metas, included_runs) =
             self.open_project_root_runs_meta(project).await?;
 
-        let mut per_repo = Vec::with_capacity(repos.len());
-        for entry in &repos {
+        let mut per_repo = Vec::with_capacity(locked.repos.len());
+        for entry in &locked.repos {
             let repository = entry.slot.repository().await?;
             let repo_paths = conflict_paths_by_repo
                 .get(&entry.name)
@@ -3636,49 +3480,18 @@ impl Host {
             per_repo.push((entry.clone(), repository, status));
         }
 
-        state.resolving_with_agent.store(false, Ordering::SeqCst);
-        *state.last_notice.lock().expect("not poisoned") = None;
-        self.build_and_publish_snapshot(
-            project,
-            &state,
-            &repos,
-            &metas,
-            &per_repo,
-            Vec::new(),
-        )
-        .await
+        locked
+            .state
+            .resolving_with_agent
+            .store(false, Ordering::SeqCst);
+        locked.state.set_notice(None);
+        self.publish_locked(&locked, &metas, &per_repo).await
     }
 
-    /// Provisions `project`'s megamerge workspace on disk if needed and returns
-    /// the local directory `Open terminal` should open (ADR 0078 §1).
-    pub async fn resolve_project_terminal_dir(
+    async fn interactive_project_dir(
         &self,
         project: &ProjectId,
-        repo: Option<&str>,
-    ) -> anyhow::Result<PathBuf> {
-        let _ = self.refresh_project_megamerge(project).await?;
-        let repos = self.listed_project_repos(project);
-        let repo_names: Vec<String> =
-            repos.iter().map(|r| r.name.clone()).collect();
-        if let Some(requested) = repo {
-            if let Some(found) = repos.iter().find(|r| r.name == requested) {
-                return Ok(found.mm_dir.clone());
-            }
-            anyhow::bail!("No repository `{requested}` in this project");
-        }
-        self.config
-            .project_interactive_dir(project, &repo_names)
-            .ok_or_else(|| anyhow::anyhow!("This project has no repositories"))
-    }
-
-    /// Provisions `project`'s megamerge workspace on disk (writing
-    /// `<workspace>/<project>.code-workspace` for 2+ repository projects) and
-    /// returns `(dir, optional_file)` for `Open in editor` (ADR 0078 §1).
-    pub async fn resolve_project_editor_target(
-        &self,
-        project: &ProjectId,
-        file: Option<&(String, String)>,
-    ) -> anyhow::Result<(PathBuf, Option<PathBuf>)> {
+    ) -> anyhow::Result<(Vec<ListedProjectRepo>, Vec<String>, PathBuf)> {
         let _ = self.refresh_project_megamerge(project).await?;
         let repos = self.listed_project_repos(project);
         let repo_names: Vec<String> =
@@ -3689,6 +3502,41 @@ impl Host {
             .ok_or_else(|| {
                 anyhow::anyhow!("This project has no repositories")
             })?;
+        Ok((repos, repo_names, dir))
+    }
+
+    /// Provisions `project`'s megamerge workspace on disk if needed and returns
+    /// the local directory `Open terminal` should open (ADR 0078 §1).
+    pub async fn resolve_project_terminal_dir(
+        &self,
+        project: &ProjectId,
+        repo: Option<&str>,
+    ) -> anyhow::Result<PathBuf> {
+        let (repos, _, dir) = self.interactive_project_dir(project).await?;
+        if let Some(requested) = repo {
+            return repos
+                .iter()
+                .find(|r| r.name == requested)
+                .map(|r| r.mm_dir.clone())
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "No repository `{requested}` in this project"
+                    )
+                });
+        }
+        Ok(dir)
+    }
+
+    /// Provisions `project`'s megamerge workspace on disk (writing
+    /// `<workspace>/<project>.code-workspace` for 2+ repository projects) and
+    /// returns `(dir, optional_file)` for `Open in editor` (ADR 0078 §1).
+    pub async fn resolve_project_editor_target(
+        &self,
+        project: &ProjectId,
+        file: Option<&(String, String)>,
+    ) -> anyhow::Result<(PathBuf, Option<PathBuf>)> {
+        let (repos, repo_names, dir) =
+            self.interactive_project_dir(project).await?;
 
         if let Some((repo_name, rel_path)) = file {
             let repo_entry = repos
@@ -3722,8 +3570,7 @@ impl Host {
                 "folders": folders,
                 "settings": {}
             });
-            let bytes = serde_json::to_vec_pretty(&doc)?;
-            write_atomic(&ws_file, &bytes).await?;
+            write_atomic(&ws_file, &serde_json::to_vec_pretty(&doc)?).await?;
             return Ok((dir, Some(ws_file)));
         }
 
