@@ -25,9 +25,7 @@ pub mod built_in;
 #[cfg(feature = "host")]
 pub mod chats;
 #[cfg(feature = "host")]
-pub mod client_bundle;
 #[cfg(feature = "host")]
-pub mod client_import_graph;
 #[cfg(feature = "host")]
 mod command_op;
 #[cfg(feature = "host")]

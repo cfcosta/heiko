@@ -373,43 +373,13 @@ impl Files {
         &self,
         std_sources: &[(String, String)],
     ) -> Result<Modules, String> {
-        let graph = if let Some(client) = &self.client {
-            if !client.has_host {
-                return Err("client activation is not supported yet".to_owned());
-            }
-            Some(
-                crate::client_import_graph::resolve(self)?
-                    .host
-                    .expect("declared host"),
-            )
-        } else {
-            None
-        };
-        let reachable;
-        let libs = if let Some(graph) = &graph {
-            reachable = self
-                .libs
-                .iter()
-                .filter(|(name, _)| {
-                    graph.sources.contains(&format!("src/{name}.luau"))
-                })
-                .map(|(name, text)| (name.clone(), text.clone()))
-                .collect();
-            &reachable
-        } else {
-            &self.libs
-        };
-        let required_libs = |name: &str, source: &str| {
-            graph.as_ref().map_or_else(
-                || required(source, libs),
-                |graph| {
-                    graph.dependencies[&format!("src/{name}.luau")]
-                        .iter()
-                        .cloned()
-                        .collect()
-                },
-            )
-        };
+        if let Some(client) = &self.client
+            && !client.has_host
+        {
+            return Err("client activation is not supported yet".to_owned());
+        }
+        let libs = &self.libs;
+        let required_libs = |_name: &str, source: &str| required(source, libs);
         let entry = self.entry().to_owned();
         let (file, module) = (entry.as_str(), self.root.module);
         let actor = Definition::new(
@@ -490,11 +460,7 @@ impl Files {
                 Definition::new(name.clone(), source.clone(), json!({}), deps)
                     .map_err(|error| format!("src/{name}.luau: {error}"))?;
             versions.insert(name.clone(), lib.version().to_owned());
-            if graph.as_ref().is_none_or(|graph| {
-                graph.dependencies[entry.as_str()].contains(name)
-            }) {
-                plugin_deps.insert(name.clone(), lib.version().to_owned());
-            }
+            plugin_deps.insert(name.clone(), lib.version().to_owned());
             modules.insert(name.clone(), lib);
         }
         let root = Definition::new(
