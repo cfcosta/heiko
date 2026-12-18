@@ -4,6 +4,9 @@ local heiko = require("heiko")
 local ui = heiko.ui
 local kit = require("ui-kit")
 
+local TOKENS_COL_WIDTH = 96
+local STATUS_COL_WIDTH = 96
+
 local function row_piece(run: heiko.HistoryRow, page: heiko.History, compact: boolean): heiko.Piece
 	local open = ui.style(
 		ui.button(
@@ -58,26 +61,42 @@ local function row_piece(run: heiko.HistoryRow, page: heiko.History, compact: bo
 		{ spacing = "none", grow = true }
 	)
 	local project_name = if type(run.project) == "string" and #run.project > 0 then run.project else "—"
+	local tokens_col = ui.style(
+		ui.row({ ui.style(ui.text(tokens), { text = "mono" }) }),
+		{ justify = "end", max_width = TOKENS_COL_WIDTH, align = "center" }
+	)
+	local status_col = ui.style(
+		ui.row({ status_piece }),
+		{ justify = "end", max_width = STATUS_COL_WIDTH, align = "center" }
+	)
 	return ui.style(
 		ui.row({
 			run_col,
 			ui.style(ui.text(project_name), { text = "caption", grow = true }),
-			ui.style(ui.text(tokens), { text = "mono" }),
-			status_piece,
+			tokens_col,
+			status_col,
 		}),
 		{ spacing = "normal", align = "center" }
 	)
 end
 
 local function table_head(): heiko.Piece
+	local tokens_col = ui.style(
+		ui.row({ ui.style(ui.text("Tokens"), { text = "caption" }) }),
+		{ justify = "end", max_width = TOKENS_COL_WIDTH, align = "center" }
+	)
+	local status_col = ui.style(
+		ui.row({ ui.style(ui.text("Status"), { text = "caption" }) }),
+		{ justify = "end", max_width = STATUS_COL_WIDTH, align = "center" }
+	)
 	return ui.style(
 		ui.row({
 			ui.style(ui.text("Run"), { text = "caption", grow = true }),
 			ui.style(ui.text("Project"), { text = "caption", grow = true }),
-			ui.style(ui.text("Tokens"), { text = "caption" }),
-			ui.style(ui.text("Status"), { text = "caption" }),
+			tokens_col,
+			status_col,
 		}),
-		{ surface = "table_head", spacing = "normal", align = "center" }
+		{ spacing = "normal", align = "center" }
 	)
 end
 

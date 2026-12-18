@@ -1,28 +1,26 @@
 //! Native setup controls and provider step body mounted by Luau setup slices.
 
 use heiko_ui_kit_rune::{
-    assets::{Icon, State, icon},
+    assets::{icon, Icon, State},
     pieces::{self, SquareLook},
     theme::{
-        IconSize,
-        Theme,
-        Type,
-        Weight,
         radius,
         size,
         sp,
         text_style,
         text_style_weighted,
+        IconSize,
+        Theme,
+        Type,
+        Weight,
     },
 };
 use heiko_ui_plugin::points::{LinkState, SetupView};
 use heiko_ui_state::{
-    plugins::{Origin, registry},
+    plugins::{registry, Origin},
     workspace::headless::FirstRunWait,
 };
 use rune::{
-    El,
-    ScrollSpec,
     col,
     edit_access,
     el,
@@ -30,10 +28,12 @@ use rune::{
     row,
     text,
     text_input,
+    El,
+    ScrollSpec,
 };
 
 use crate::{
-    plugins::{TreeScope, plugin_tree_scoped},
+    plugins::{plugin_tree_scoped, TreeScope},
     state::RuneShellState,
 };
 
@@ -236,25 +236,23 @@ pub(crate) fn scoped_provider_body(
     };
     col()
         .w_full()
-        .h_full()
+        .min_w(0.0)
         .min_h(0.0)
         .items_center()
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .child(col().w_full().max_w(width).px(sp(4.0)).pb(sp(8.0)).child(
-            provider_body(
-                state,
-                plugin,
-                step,
-                view,
-                content_w,
-                compact,
-                frame.theme,
-                frame.mount_modal,
-                scope,
-            ),
-        ))
+        .child(col().w_full().max_w(width).child(provider_body(
+            state,
+            plugin,
+            step,
+            view,
+            content_w,
+            compact,
+            frame.theme,
+            frame.mount_modal,
+            scope,
+        )))
 }
 
 pub(crate) fn setup_project_name(s: &RuneShellState, t: &Theme) -> El {

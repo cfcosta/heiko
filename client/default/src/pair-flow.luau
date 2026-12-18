@@ -95,10 +95,13 @@ local function render(pair: any, _nav: heiko.Navigation, children: heiko.RootChi
 		)
 	elseif step == "address" then
 		heading = "Enter computer address"
-		table.insert(
-			body_items,
-			ui.style(ui.text("Type your computer's address and pairing code to connect."), { text = "caption" })
-		)
+		-- `can_back` is false during certificate fingerprint confirmation (`Progress::Compare`).
+		if data.can_back then
+			table.insert(
+				body_items,
+				ui.style(ui.text("Type your computer's address and pairing code to connect."), { text = "caption" })
+			)
+		end
 		if native then
 			table.insert(body_items, native)
 		end
@@ -126,20 +129,21 @@ local function render(pair: any, _nav: heiko.Navigation, children: heiko.RootChi
 		)
 	else
 		heading = "Computer unreachable"
-		table.insert(
-			body_items,
-			ui.style(
-				ui.stack({
-					ui.style(
-						ui.text("Check that heiko is running on your computer and try again."),
-						{ text = "body", mark = "failed" }
-					),
-				}),
-				{ surface = "card", spacing = "small" }
-			)
-		)
 		if native then
 			table.insert(body_items, native)
+		else
+			table.insert(
+				body_items,
+				ui.style(
+					ui.stack({
+						ui.style(
+							ui.text("Check that heiko is running on your computer and try again."),
+							{ text = "body", mark = "failed" }
+						),
+					}),
+					{ surface = "card", spacing = "small" }
+				)
+			)
 		end
 		table.insert(
 			footer_actions,

@@ -42,7 +42,10 @@ local function render(repos: any, viewport: heiko.VirtualViewport?, _nav: heiko.
 		viewport = viewport,
 		render_row = function(entry: any)
 			local items: { heiko.Piece } = {
-				ui.style(ui.button(entry.name, kit.dispatch({ kind = "setup_repos_toggle", row = entry.id }), "pick"), { selected = entry.selected }),
+				ui.style(
+					ui.button(entry.name, kit.dispatch({ kind = "setup_repos_toggle", row = entry.id }), "pick"),
+					{ variant = "check", selected = entry.selected }
+				),
 			}
 			local details = if entry.available then entry.description else "Unavailable · previously selected"
 			if entry.available and type(entry.branch) == "string" and #entry.branch > 0 then

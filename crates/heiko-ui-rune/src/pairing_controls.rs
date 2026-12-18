@@ -3,14 +3,14 @@
 use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
     theme::{
-        Theme,
-        Type,
-        Weight,
         radius,
         size,
         sp,
         text_style,
         text_style_weighted,
+        Theme,
+        Type,
+        Weight,
     },
 };
 use heiko_ui_state::{
@@ -18,7 +18,7 @@ use heiko_ui_state::{
     route::Route,
     workspace::WorkspaceEvent,
 };
-use rune::{El, col, edit_access, row, text, text_input};
+use rune::{col, edit_access, row, text, text_input, El};
 
 use crate::state::{RuneShellState, ShellLayout};
 
@@ -335,14 +335,7 @@ pub(crate) fn pairing_body(
         },
 
         PairStep::Paired => {
-            let mut summary = col()
-                .w_full()
-                .min_w(0.0)
-                .padding(sp(3.0))
-                .gap(sp(2.0))
-                .radius(radius::CONTROL)
-                .fill(t.bg)
-                .border(size::LINE, t.border);
+            let mut summary = col().w_full().min_w(0.0).gap(sp(2.0));
 
             if let Some(comp) = computer {
                 summary = summary
@@ -389,14 +382,7 @@ pub(crate) fn pairing_body(
         }
 
         PairStep::Unreachable => {
-            let mut guidance = col()
-                .w_full()
-                .min_w(0.0)
-                .padding(sp(3.0))
-                .gap(sp(1.5))
-                .radius(radius::CONTROL)
-                .fill(t.bg)
-                .border(size::LINE, t.border);
+            let mut guidance = col().w_full().min_w(0.0).gap(sp(1.5));
 
             if let Some(comp) = computer {
                 let detail = if tries > 0 {
@@ -478,18 +464,14 @@ pub(crate) fn pairing_body(
 
     let mut body = col().w_full().min_w(0.0).gap(sp(3.0)).child(card);
     if unsent > 0 && matches!(step, PairStep::Paired | PairStep::Unreachable) {
-        body = body.children(outbox_section(s, layout, t));
+        body = body.children(outbox_section(s, t));
     }
     body
 }
 
 /// What waits to be sent to the computer, oldest first, with Send now
 /// and a Discard for each (ADR 0081).
-fn outbox_section(
-    s: &RuneShellState,
-    layout: ShellLayout,
-    t: &Theme,
-) -> Option<El> {
+fn outbox_section(s: &RuneShellState, t: &Theme) -> Option<El> {
     let waiting = s.with_workspace(|ws| {
         ws.pairing
             .unsent
@@ -571,7 +553,6 @@ fn outbox_section(
                 .w_full()
                 .min_w(0.0)
                 .min_h(size::TABLE_ROW)
-                .px(sp(if layout.is_phone() { 0.0 } else { 3.0 }))
                 .py(sp(2.5))
                 .center_y()
                 .gap(sp(2.5))
@@ -580,9 +561,19 @@ fn outbox_section(
                 .child(discard),
         );
     }
-    Some(section.child(
-        text("Discarding a sent request cannot undo changes on the computer.")
-            .font(text_style(Type::CAPTION))
-            .color(t.dim),
-    ))
+    Some(
+        section.child(
+            col().w_full().min_w(0.0).pt(sp(2.0)).child(
+                text(
+                    "Discarding a sent request cannot undo changes on the \
+                     computer.",
+                )
+                .font(text_style(Type::CAPTION))
+                .color(t.dim)
+                .w_full()
+                .min_w(0.0)
+                .wrap(),
+            ),
+        ),
+    )
 }

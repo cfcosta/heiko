@@ -109,7 +109,7 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 								welcome_step("2", "Connect a forge", "Clone what you pick, open pull requests."),
 								welcome_step("3", "Pick repositories", "Cloned into heiko's storage, with every turn versioned."),
 							}),
-							{ surface = "card", spacing = "none" }
+							{ spacing = "none" }
 						),
 					}),
 					{ spacing = "small" }
