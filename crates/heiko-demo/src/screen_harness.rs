@@ -165,10 +165,6 @@ pub struct ScreenProfile {
 }
 
 impl ScreenProfile {
-    fn requires_archive(&self) -> bool {
-        false
-    }
-
     fn viewport(&self) -> (f32, f32) {
         match self.platform {
             ScreenPlatform::Desktop => (DEFAULT_WIDTH, DEFAULT_HEIGHT),
@@ -182,13 +178,10 @@ impl ScreenProfile {
             state.use_remote_shell();
             state.local_repo_folders_available = false;
         }
-        match &self.root {
-            ScreenRoot::Native => Ok(()),
-            ScreenRoot::Automatic => {
-                heiko_ui_rune::shell::root::activate(state)?;
-                Ok(())
-            }
+        if matches!(self.root, ScreenRoot::Automatic) {
+            heiko_ui_rune::shell::root::activate(state)?;
         }
+        Ok(())
     }
 }
 
@@ -304,12 +297,10 @@ impl ScreenSession for ChannelSession {
 fn build_runner(
     profile: &ScreenProfile,
     ws: HeadlessWorkspace,
-    pre_activate: impl FnOnce(&mut RuneShellState),
 ) -> Result<RuneScreenRunner, String> {
     let (width, height) = profile.viewport();
     let mut state = RuneShellState::from_workspace(ws, width);
     state.window_size = (width, height);
-    pre_activate(&mut state);
     profile.activate(&mut state)?;
     state.take_workspace_events();
     state.take_events();
@@ -362,22 +353,7 @@ impl RuneSession {
         let _ = ws.apply(&HostUpdate::History(crate::history()), 0);
         let _ = ws.apply(&HostUpdate::Catalog(Box::new((*initial).clone())), 0);
         let (width, height) = profile.viewport();
-        let requires_archive = profile.requires_archive();
-        let runner = build_runner(&profile, ws, |state| {
-            if requires_archive {
-                state.apply(ShellAction::Navigate(Route::inbox()));
-            }
-        })?;
-        if requires_archive
-            && !runner.elements().iter().any(|node| {
-                !node.exiting && node.key.as_deref() == Some("luau-window-root")
-            })
-        {
-            return Err(format!(
-                "the selected {:?} root did not render",
-                runner.root()
-            ));
-        }
+        let runner = build_runner(&profile, ws)?;
         let mut session = Self {
             runner,
             initial,
@@ -419,8 +395,14 @@ impl RuneSession {
             root::Choice::Bundled => None,
             root::Choice::Installed(owner) => Some(owner),
         };
-        let (owner, digest): (Option<&heiko_ui_client::ClientContribution>, Option<&str>) =
-            if mounted { (selected.as_ref(), None) } else { (None, None) };
+        let (owner, digest): (
+            Option<&heiko_ui_client::ClientContribution>,
+            Option<&str>,
+        ) = if mounted {
+            (selected.as_ref(), None)
+        } else {
+            (None, None)
+        };
         Ok(json!({
             "kind": if mounted { "luau" } else { "native" },
             "owner": owner,
@@ -665,65 +647,123 @@ impl RuneSession {
         Ok(())
     }
 
-    fn handle_op(&mut self, args: Value) -> Result<Value, String> {
-        let op = args["op"]
-            .as_str()
-            .ok_or_else(|| "missing `op` in tools.ui call".to_owned())?;
-        match op {
-            "screens" => {
-                let names: Vec<&str> =
-                    crate::SCREENS.iter().map(|(name, _)| *name).collect();
-                Ok(json!(names))
+    fn open_screen(&mut self, screen: &str) -> Result<(), String> {
+        use heiko_ui_state::{
+            pairing::PairStep,
+            route::Route as WsRoute,
+            setup::SetupStep,
+        };
+        self.in_tree = false;
+        let phone = self.is_phone();
+        let opened = if let Some(s) = phone_lists::Scenario::parse(screen) {
+            self.ensure_packaged_fixture_root()?;
+            s.open(&mut self.runner);
+            true
+        } else if let Some(s) = phone_navigation::Scenario::parse(screen) {
+            self.ensure_packaged_fixture_root()?;
+            s.open(self.runner.state_mut());
+            true
+        } else if let Some(s) = project_picker::Scenario::parse(screen) {
+            self.ensure_packaged_fixture_root()?;
+            s.open(self.runner.state_mut(), phone)?;
+            true
+        } else if let Some(s) = sidebar::Scenario::parse(screen) {
+            self.ensure_packaged_fixture_root()?;
+            s.open(self.runner.state_mut());
+            true
+        } else if let Some(client) = screen.strip_prefix("client-") {
+            if !matches!(client, "repository-add-revoke" | "settings-bottom") {
+                self.ensure_packaged_fixture_root()?;
             }
-            "open" => {
-                self.in_tree = false;
-                let screen = args["screen"]
-                    .as_str()
-                    .ok_or_else(|| "open requires `screen`".to_owned())?;
-                let phone = self.is_phone();
-                let opened = if let Some(scenario) =
-                    phone_lists::Scenario::parse(screen)
-                {
-                    self.ensure_packaged_fixture_root()?;
-                    scenario.open(&mut self.runner);
+            match client {
+                "repository-add-revoke" => {
+                    self.runner.state_mut().local_repo_folders_available =
+                        false;
                     true
-                } else if let Some(scenario) =
-                    phone_navigation::Scenario::parse(screen)
-                {
-                    self.ensure_packaged_fixture_root()?;
-                    scenario.open(self.runner.state_mut());
+                }
+                "settings-bottom" => {
+                    self.runner.scroll_to_y("plugin-settings-child", 100_000.);
                     true
-                } else if let Some(scenario) =
-                    project_picker::Scenario::parse(screen)
-                {
-                    self.ensure_packaged_fixture_root()?;
-                    scenario.open(self.runner.state_mut(), phone)?;
-                    true
-                } else if let Some(scenario) = sidebar::Scenario::parse(screen)
-                {
-                    self.ensure_packaged_fixture_root()?;
-                    scenario.open(self.runner.state_mut());
-                    true
-                } else if screen == "client-search" {
-                    self.ensure_packaged_fixture_root()?;
+                }
+                "search" => {
                     self.runner
                         .state_mut()
                         .apply(ShellAction::Navigate(Route::inbox()));
                     true
-                } else if screen == "client-plugins-directory" {
-                    self.ensure_packaged_fixture_root()?;
+                }
+                "plugins-directory" => {
                     self.runner
                         .state_mut()
                         .apply(ShellAction::Navigate(Route::Plugins));
                     true
-                } else if let Some(pair) =
-                    screen.strip_prefix("client-pairing-")
-                {
-                    use heiko_ui_state::{
-                        pairing::{PairStep, PairingUpdate},
-                        route::Route,
-                    };
-                    self.ensure_packaged_fixture_root()?;
+                }
+                "models" => {
+                    self.runner.state_mut().navigate_workspace(WsRoute::Models);
+                    true
+                }
+                "new-run" => {
+                    self.runner.state_mut().navigate_workspace(WsRoute::NewRun);
+                    true
+                }
+                "repositories" | "repository-add-third" => {
+                    let state = self.runner.state_mut();
+                    if client == "repository-add-third" {
+                        state.update_workspace(|ws| {
+                            ((), ws.select_project(&"team-gamma".into()))
+                        });
+                    }
+                    state.navigate_workspace(WsRoute::Repositories);
+                    true
+                }
+                "inbox" | "inbox-unloaded" => {
+                    self.runner.state_mut().update_workspace(|ws| {
+                        if client == "inbox-unloaded" {
+                            ws.reset_replica();
+                        }
+                        ((), ws.navigate(WsRoute::inbox()))
+                    });
+                    true
+                }
+                "settings-compaction"
+                | "settings-project"
+                | "settings-unavailable"
+                | "settings-back" => {
+                    let state = self.runner.state_mut();
+                    if phone {
+                        state.set_remote_connection(true);
+                    }
+                    match client {
+                        "settings-back" => state.apply(ShellAction::GoBack),
+                        "settings-unavailable" => {
+                            state.navigate_workspace(WsRoute::Plugin {
+                                plugin: "missing-settings-provider".into(),
+                                page: "settings".into(),
+                                params: Default::default(),
+                            })
+                        }
+                        _ => {
+                            let mut params =
+                                std::collections::BTreeMap::from([(
+                                    heiko_ui_plugin::ENTRY.to_owned(),
+                                    "heiko-compaction".to_owned(),
+                                )]);
+                            if client == "settings-project" {
+                                params.insert(
+                                    heiko_ui_plugin::SCOPE.to_owned(),
+                                    "heiko-agent".into(),
+                                );
+                            }
+                            state.navigate_workspace(WsRoute::Plugin {
+                                plugin: "heiko-luau-plugins".into(),
+                                page: "luau-plugins".into(),
+                                params,
+                            });
+                        }
+                    }
+                    true
+                }
+                _ if client.starts_with("pairing-") => {
+                    let pair = &client["pairing-".len()..];
                     let step = match pair {
                         "welcome" => PairStep::Welcome,
                         "unreachable" | "rejected" => PairStep::Unreachable,
@@ -743,13 +783,12 @@ impl RuneSession {
                                 reason: "Certificate changed".to_owned(),
                             });
                         }
-                        (true, ws.navigate(Route::Pair(step)))
+                        (true, ws.navigate(WsRoute::Pair(step)))
                     })
-                } else if let Some(setup) = screen.strip_prefix("client-setup-")
-                {
-                    self.ensure_packaged_fixture_root()?;
+                }
+                _ if client.starts_with("setup-") => {
+                    let setup = &client["setup-".len()..];
                     let state = self.runner.state_mut();
-                    use heiko_ui_state::setup::SetupStep;
                     match setup {
                         "welcome" => state.update_workspace(|ws| {
                             (true, ws.start_setup(SetupStep::Welcome))
@@ -778,153 +817,81 @@ impl RuneSession {
                             })
                         }),
                     }
-                } else if screen == "client-repository-add-revoke" {
-                    self.runner.state_mut().local_repo_folders_available =
-                        false;
-                    true
-                } else if matches!(
-                    screen,
-                    "client-repositories" | "client-repository-add-third"
-                ) {
-                    self.ensure_packaged_fixture_root()?;
-                    let state = self.runner.state_mut();
-                    if screen == "client-repository-add-third" {
-                        state.update_workspace(|ws| {
-                            ((), ws.select_project(&"team-gamma".into()))
-                        });
-                    }
-                    state.navigate_workspace(
-                        heiko_ui_state::route::Route::Repositories,
-                    );
-                    true
-                } else if matches!(
-                    screen,
-                    "client-inbox" | "client-inbox-unloaded"
-                ) {
-                    self.ensure_packaged_fixture_root()?;
-                    let state = self.runner.state_mut();
-                    state.update_workspace(|ws| {
-                        if screen == "client-inbox-unloaded" {
-                            ws.reset_replica();
-                        }
-                        ((), ws.navigate(heiko_ui_state::route::Route::inbox()))
-                    });
-                    true
-                } else if screen == "client-models" {
-                    self.ensure_packaged_fixture_root()?;
-                    self.runner.state_mut().navigate_workspace(
-                        heiko_ui_state::route::Route::Models,
-                    );
-                    true
-                } else if screen == "client-new-run" {
-                    self.ensure_packaged_fixture_root()?;
-                    self.runner.state_mut().navigate_workspace(
-                        heiko_ui_state::route::Route::NewRun,
-                    );
-                    true
-                } else if screen == "client-settings-bottom" {
-                    self.runner.scroll_to_y("plugin-settings-child", 100_000.);
-                    true
-                } else if matches!(
-                    screen,
-                    "client-settings-compaction"
-                        | "client-settings-project"
-                        | "client-settings-unavailable"
-                        | "client-settings-back"
-                ) {
-                    self.ensure_packaged_fixture_root()?;
-                    let state = self.runner.state_mut();
-                    if phone {
-                        state.set_remote_connection(true);
-                    }
-                    match screen {
-                        "client-settings-back" => {
-                            state.apply(ShellAction::GoBack)
-                        }
-                        "client-settings-unavailable" => state
-                            .navigate_workspace(
-                                heiko_ui_state::route::Route::Plugin {
-                                    plugin: "missing-settings-provider".into(),
-                                    page: "settings".into(),
-                                    params: Default::default(),
-                                },
-                            ),
-                        _ => {
-                            let mut params =
-                                std::collections::BTreeMap::from([(
-                                    heiko_ui_plugin::ENTRY.to_owned(),
-                                    "heiko-compaction".to_owned(),
-                                )]);
-                            if screen == "client-settings-project" {
-                                params.insert(
-                                    heiko_ui_plugin::SCOPE.to_owned(),
-                                    "heiko-agent".into(),
-                                );
-                            }
-                            state.navigate_workspace(
-                                heiko_ui_state::route::Route::Plugin {
-                                    plugin: "heiko-luau-plugins".into(),
-                                    page: "luau-plugins".into(),
-                                    params,
-                                },
-                            );
-                        }
-                    }
-                    true
-                } else if let Some(host) = &self.host {
-                    self.runner.state_mut().clear_ship_requests();
-                    self.runner.state_mut().update_workspace(|ws| {
-                        (crate::open(screen, ws, host), Vec::new())
-                    })
-                } else if screen == "inbox" {
-                    self.runner
-                        .state_mut()
-                        .apply(ShellAction::Navigate(Route::inbox()));
-                    true
-                } else {
-                    false
-                };
-                if !opened {
-                    return Err(format!("unknown demo screen {screen:?}"));
                 }
-                self.typed_pairing = None;
-                if screen == "repository-open" {
-                    self.runner.state_mut().repo_row_menu = Some(
-                        heiko_ui_plugin::RepoId("heiko-plugins".to_owned()),
-                    );
-                } else {
-                    self.runner.state_mut().repo_row_menu = None;
-                }
-                if matches!(screen, "workspace" | "workspace-clean") {
-                    let state = self.runner.state_mut();
-                    state.select_workspace_file(Some((
-                        "heiko-agent".into(),
-                        "crates/heiko-ai/src/retry.rs".into(),
-                    )));
-                    state.apply_host_update(
-                        &heiko_ui_state::update::HostUpdate::ProjectWorkspaceFileDiff {
-                            project: "heiko-agent".into(),
-                            repo: "heiko-agent".into(),
-                            path: "crates/heiko-ai/src/retry.rs".into(),
-                            diff_key: (String::new(), String::new()),
-                            diff: Some(crate::screens::demo_retry_combined_diff()),
-                            error: None,
-                        },
-                        0,
-                    );
-                } else if matches!(
-                    screen,
-                    "workspace-dirty" | "workspace-queued"
-                ) {
-                    let state = self.runner.state_mut();
-                    state.pick_workspace_target_run(heiko_agent::tool::RunId(
-                        std::sync::Arc::from("retry-after"),
-                    ));
-                    state.set_workspace_commit_title(
-                        "Clamp server retry-after to policy bounds".into(),
-                    );
-                }
-                self.settle();
+                _ => false,
+            }
+        } else if let Some(host) = &self.host {
+            self.runner.state_mut().clear_ship_requests();
+            self.runner.state_mut().update_workspace(|ws| {
+                (crate::open(screen, ws, host), Vec::new())
+            })
+        } else if screen == "inbox" {
+            self.runner
+                .state_mut()
+                .apply(ShellAction::Navigate(Route::inbox()));
+            true
+        } else {
+            false
+        };
+        if !opened {
+            return Err(format!("unknown demo screen {screen:?}"));
+        }
+        self.typed_pairing = None;
+        let state = self.runner.state_mut();
+        state.repo_row_menu = (screen == "repository-open")
+            .then(|| heiko_ui_plugin::RepoId("heiko-plugins".to_owned()));
+        if matches!(screen, "workspace" | "workspace-clean") {
+            state.select_workspace_file(Some((
+                "heiko-agent".into(),
+                "crates/heiko-ai/src/retry.rs".into(),
+            )));
+            state.apply_host_update(
+                &HostUpdate::ProjectWorkspaceFileDiff {
+                    project: "heiko-agent".into(),
+                    repo: "heiko-agent".into(),
+                    path: "crates/heiko-ai/src/retry.rs".into(),
+                    diff_key: (String::new(), String::new()),
+                    diff: Some(crate::screens::demo_retry_combined_diff()),
+                    error: None,
+                },
+                0,
+            );
+        } else if matches!(screen, "workspace-dirty" | "workspace-queued") {
+            state.pick_workspace_target_run(heiko_agent::tool::RunId(
+                Arc::from("retry-after"),
+            ));
+            state.set_workspace_commit_title(
+                "Clamp server retry-after to policy bounds".into(),
+            );
+        }
+        self.settle();
+        Ok(())
+    }
+
+    fn handle_op(&mut self, args: Value) -> Result<Value, String> {
+        let op = args["op"]
+            .as_str()
+            .ok_or_else(|| "missing `op` in tools.ui call".to_owned())?;
+        let req_str = |key| {
+            args[key]
+                .as_str()
+                .ok_or_else(|| format!("{op} requires `{key}`"))
+        };
+        let req_f32 = |key| {
+            args[key]
+                .as_f64()
+                .map(|v| v as f32)
+                .ok_or_else(|| format!("{op} requires numeric `{key}`"))
+        };
+        match op {
+            "screens" => Ok(json!(
+                crate::SCREENS
+                    .iter()
+                    .map(|(name, _)| *name)
+                    .collect::<Vec<_>>()
+            )),
+            "open" => {
+                self.open_screen(req_str("screen")?)?;
                 Ok(Value::Null)
             }
             "root" => self.inspect_root(),
@@ -951,12 +918,7 @@ impl RuneSession {
                 Ok(Value::Array(list))
             }
             "resize" => {
-                let width = args["width"].as_f64().ok_or_else(|| {
-                    "resize requires numeric `width`".to_owned()
-                })? as f32;
-                let height = args["height"].as_f64().ok_or_else(|| {
-                    "resize requires numeric `height`".to_owned()
-                })? as f32;
+                let (width, height) = (req_f32("width")?, req_f32("height")?);
                 self.width = width;
                 self.height = height;
                 self.screen = (0.0, width);
@@ -977,15 +939,12 @@ impl RuneSession {
                 self.height = DEFAULT_HEIGHT;
                 self.runner.state_mut().phone_preview = true;
                 self.runner.resize(DEFAULT_WIDTH, DEFAULT_HEIGHT);
-                let (left, _) = self.runner.state().screen_origin();
-                self.screen = (left, 390.0);
+                self.screen = (self.runner.state().screen_origin().0, 390.0);
                 self.settle();
                 Ok(Value::Null)
             }
             "click" => {
-                let selector = args["selector"]
-                    .as_str()
-                    .ok_or_else(|| "click requires `selector`".to_owned())?;
+                let selector = req_str("selector")?;
                 let found = self.find_element(selector)?;
                 if found.rect.width <= 0.0 || found.rect.height <= 0.0 {
                     return Err(format!(
@@ -993,27 +952,17 @@ impl RuneSession {
                         found.rect.width, found.rect.height
                     ));
                 }
-                let cx = found.rect.x + found.rect.width / 2.0;
-                let cy = found.rect.y + found.rect.height / 2.0;
-                self.click_xy(cx, cy);
+                self.click_xy(
+                    found.rect.x + found.rect.width / 2.0,
+                    found.rect.y + found.rect.height / 2.0,
+                );
                 Ok(Value::Null)
             }
             "click_xy" => {
-                let x = args["x"]
-                    .as_f64()
-                    .ok_or_else(|| "click_xy requires numeric `x`".to_owned())?
-                    as f32;
-                let y = args["y"]
-                    .as_f64()
-                    .ok_or_else(|| "click_xy requires numeric `y`".to_owned())?
-                    as f32;
-                self.click_xy(x, y);
+                self.click_xy(req_f32("x")?, req_f32("y")?);
                 Ok(Value::Null)
             }
             "reset" => {
-                // Shrinking and replay must start from the same state as
-                // an isolated case, including launches, drafts and host data.
-                // Reuse the expensive plugin runtime and immutable catalog.
                 if let Some(host) = &self.host {
                     host.reset_screen_overrides();
                 }
@@ -1038,226 +987,51 @@ impl RuneSession {
                     HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
                 let _ =
                     ws.start_setup(heiko_ui_state::setup::SetupStep::Welcome);
-                self.runner = build_runner(&self.profile, ws, |_| {})?;
+                self.runner = build_runner(&self.profile, ws)?;
                 self.settle();
                 Ok(Value::Null)
             }
             "type" => {
-                let text = args["text"]
-                    .as_str()
-                    .ok_or_else(|| "type requires `text`".to_owned())?;
+                let text = req_str("text")?;
                 if !self.in_tree {
                     for ch in text.chars() {
-                        let ev = KeyEvent {
+                        self.runner.send_key(KeyEvent {
                             key: Key::Text(ch.to_string()),
                             mods: Mods::default(),
-                        };
-                        self.runner.send_key(ev);
+                        });
                     }
                 }
                 self.settle();
                 Ok(Value::Null)
             }
             "key" => {
-                let keystrokes = args["keystrokes"]
-                    .as_str()
-                    .ok_or_else(|| "key requires `keystrokes`".to_owned())?;
+                let keystrokes = req_str("keystrokes")?;
                 if !self.in_tree {
-                    let mut mods = Mods::default();
-                    let lower = keystrokes.to_ascii_lowercase();
-                    let parts: Vec<&str> =
-                        if lower.contains('+') && lower.len() > 1 {
-                            lower.split('+').collect()
-                        } else {
-                            vec![lower.as_str()]
-                        };
-                    let key_part = if parts.len() > 1 {
-                        for modifier in &parts[..parts.len() - 1] {
-                            match *modifier {
-                                "ctrl" | "control" => mods.ctrl = true,
-                                "cmd" | "meta" | "super" => mods.cmd = true,
-                                "mod" | "primary" => {
-                                    if cfg!(target_os = "macos") {
-                                        mods.cmd = true;
-                                    } else {
-                                        mods.ctrl = true;
-                                    }
-                                }
-                                "alt" | "option" => mods.alt = true,
-                                "shift" => mods.shift = true,
-                                _ => {}
-                            }
-                        }
-                        parts[parts.len() - 1]
-                    } else {
-                        lower.as_str()
-                    };
-                    let key = match key_part {
-                        "escape" | "esc" => Key::Escape,
-                        "enter" | "return" => Key::Enter,
-                        "tab" => Key::Tab,
-                        "backspace" => Key::Backspace,
-                        "left" => Key::Left,
-                        "right" => Key::Right,
-                        "up" => Key::Up,
-                        "down" => Key::Down,
-                        other => Key::Text(other.to_owned()),
-                    };
-                    self.runner.send_key(KeyEvent { key, mods });
+                    self.runner.send_key(parse_key_event(keystrokes));
                 }
                 self.settle();
                 Ok(Value::Null)
             }
             "host_update" => {
-                let raw = args["update"].clone();
-                let update: HostUpdate = serde_json::from_value(raw)
-                    .map_err(|error| format!("invalid HostUpdate: {error}"))?;
+                let update: HostUpdate = serde_json::from_value(
+                    args["update"].clone(),
+                )
+                .map_err(|error| format!("invalid HostUpdate: {error}"))?;
                 self.runner.state_mut().apply_host_update(&update, 0);
                 self.settle();
                 Ok(Value::Null)
             }
             "run_event" => {
-                let raw = args["event"].clone();
                 let event: heiko_agent::event::RunEvent =
-                    serde_json::from_value(raw).map_err(|error| {
-                        format!("invalid RunEvent: {error}")
-                    })?;
+                    serde_json::from_value(args["event"].clone()).map_err(
+                        |error| format!("invalid RunEvent: {error}"),
+                    )?;
                 self.runner.state_mut().apply_run_event(&event, 0);
                 self.settle();
                 Ok(Value::Null)
             }
             "seed_catalog" => {
-                let spec = &args["spec"];
-                let mut catalog = heiko_ui_state::catalog::Catalog {
-                    agent: spec["agent"].as_str().unwrap_or("coder").to_owned(),
-                    pull_requests: spec["pull_requests"]
-                        .as_bool()
-                        .unwrap_or(false),
-                    ..Default::default()
-                };
-                catalog.models.access.signed_in =
-                    spec["signed_in"].as_bool().unwrap_or(false);
-                if let Some(closed) = spec["closed_runs"].as_array() {
-                    catalog.closed_runs = closed
-                        .iter()
-                        .filter_map(|id| id.as_str())
-                        .map(|id| heiko_agent::tool::RunId(id.into()))
-                        .collect();
-                }
-
-                if let Some(providers) = spec["providers"].as_array() {
-                    catalog.models.access.providers =
-                        serde_json::from_value(Value::Array(providers.clone()))
-                            .map_err(|error| {
-                                format!("invalid provider fixture: {error}")
-                            })?;
-                }
-                if spec["chatgpt_connected"].as_bool().unwrap_or(false) {
-                    catalog.plugin_data.insert(
-                        heiko_chatgpt::NAME.into(),
-                        heiko_ui_plugin::PluginValue::typed(crate::chatgpt(
-                            crate::connected(),
-                        )),
-                    );
-                }
-                if let Some(models) = spec["models"].as_array() {
-                    for m in models {
-                        let id =
-                            m["id"].as_str().unwrap_or_default().to_owned();
-                        if id.is_empty() {
-                            continue;
-                        }
-                        let provider = m["provider"]
-                            .as_str()
-                            .unwrap_or("openai")
-                            .to_owned();
-                        let name = m["name"].as_str().map(str::to_owned);
-                        let context = m["context"].as_u64().unwrap_or(200_000);
-                        let efforts: Vec<
-                            heiko_ai::responses::request::ReasoningEffort,
-                        > = if m["efforts"].is_array() {
-                            serde_json::from_value(m["efforts"].clone())
-                                .unwrap_or_default()
-                        } else {
-                            vec![
-                                heiko_ai::responses::request::ReasoningEffort::Low,
-                                heiko_ai::responses::request::ReasoningEffort::Medium,
-                                heiko_ai::responses::request::ReasoningEffort::High,
-                                heiko_ai::responses::request::ReasoningEffort::Max,
-                            ]
-                        };
-                        catalog.models.options.push(
-                            heiko_ui_state::models::ModelOption {
-                                id,
-                                name,
-                                context,
-                                reasoning: !efforts.is_empty(),
-                                speeds: serde_json::from_value(
-                                    m["speeds"].clone(),
-                                )
-                                .unwrap_or_default(),
-                                efforts,
-                                provider: provider.clone(),
-                                provider_label: provider,
-                                tier: None,
-                            },
-                        );
-                    }
-                    if let Some(first) = catalog.models.options.first() {
-                        let default_id = spec["default_model"]
-                            .as_str()
-                            .unwrap_or(&first.id)
-                            .to_owned();
-                        let agent = catalog.agent.clone();
-                        catalog.models.settings.set_default(
-                            &agent,
-                            heiko_ui_state::models::ModelChoice::new(
-                                default_id,
-                                heiko_ui_state::models::Effort::Medium,
-                            ),
-                        );
-                    }
-                }
-                if let Some(projects) = spec["projects"].as_array() {
-                    for p in projects {
-                        let id = p["id"].as_str().unwrap_or_default();
-                        let name = p["name"].as_str().unwrap_or(id);
-                        if id.is_empty() {
-                            continue;
-                        }
-                        let mut repo_ids = Vec::new();
-                        if let Some(repos) = p["repos"].as_array() {
-                            for r in repos {
-                                let rname = r["name"]
-                                    .as_str()
-                                    .or_else(|| r.as_str())
-                                    .unwrap_or_default();
-                                if rname.is_empty() {
-                                    continue;
-                                }
-                                let mut repo =
-                                    heiko_ui_state::catalog::Repo::new(
-                                        rname, "",
-                                    );
-                                repo.project = id.into();
-                                if let Some(id) = r["id"].as_str() {
-                                    repo.id =
-                                        heiko_ui_plugin::RepoId(id.to_owned());
-                                }
-                                if let Some(trunk) = r["branch"].as_str() {
-                                    repo.trunk = Some(trunk.to_owned());
-                                }
-                                repo_ids.push(repo.id.clone());
-                                catalog.repos.push(repo);
-                            }
-                        }
-                        catalog.projects.push(
-                            heiko_ui_state::catalog::Project::new(
-                                id, name, repo_ids,
-                            ),
-                        );
-                    }
-                }
+                let catalog = build_seeded_catalog(&args["spec"])?;
                 self.runner.state_mut().apply_host_update(
                     &HostUpdate::Catalog(Box::new(catalog)),
                     0,
@@ -1266,58 +1040,7 @@ impl RuneSession {
                 Ok(Value::Null)
             }
             "seed_run" => {
-                let spec = &args["spec"];
-                let id = spec["id"].as_str().unwrap_or("run-1");
-                let title = spec["title"].as_str().unwrap_or("Scripted run");
-                let agent = spec["agent"].as_str().unwrap_or("coder");
-                let model = spec["model"].as_str().unwrap_or("gpt-6.2-sol");
-                let mut view = heiko_ui_state::view::RunView::new(
-                    heiko_agent::tool::RunId(id.into()),
-                    title,
-                    agent,
-                    model,
-                );
-                if let Some(repo) = spec["repo"].as_str() {
-                    let project = spec["project"].as_str().unwrap_or(repo);
-                    view = view.in_project(project, repo);
-                } else if let Some(project) = spec["project"].as_str() {
-                    view.project = project.into();
-                }
-                if let Some(parent) = spec["forked_from"].as_str() {
-                    view =
-                        view.with_origin(heiko_ui_state::view::Origin::Fork {
-                            from: heiko_agent::tool::RunId(parent.into()),
-                            turn: 1,
-                        });
-                }
-                use heiko_ui_state::view::RunStatus;
-                view.status = match spec["inbox_status"].as_str() {
-                    Some("waiting" | "done") => RunStatus::Finished(
-                        heiko_agent::event::StopReason::Stop,
-                    ),
-                    _ => view.status,
-                };
-                if spec["inbox_status"].as_str() == Some("waiting") {
-                    view.main_conflicts =
-                        Some(heiko_ui_state::queue::MainConflicts {
-                            files: vec!["fixture.txt".into()],
-                            ..Default::default()
-                        });
-                }
-                // The launch request the run answers (issue #102).
-                view.fork_request = spec["request"].as_str().map(str::to_owned);
-                if !spec["ending"].is_null() {
-                    view.ending =
-                        serde_json::from_value(spec["ending"].clone())
-                            .map_err(|err| {
-                                format!("invalid seed_run ending: {err}")
-                            })?;
-                }
-                if let Some(prompt) = spec["prompt"].as_str() {
-                    view.items.push(heiko_ui_state::view::Item::User(
-                        prompt.to_owned(),
-                    ));
-                }
+                let view = build_seeded_run(&args["spec"])?;
                 self.runner
                     .state_mut()
                     .apply_host_update(&HostUpdate::Run(Box::new(view)), 0);
@@ -1325,78 +1048,8 @@ impl RuneSession {
                 Ok(Value::Null)
             }
             "composer_media" => {
-                let media_ids =
-                    |res: Result<Vec<String>, &'static str>| match res {
-                        Ok(ids) => json!({ "ok": true, "ids": ids }),
-                        Err(reason) => json!({ "ok": false, "reason": reason }),
-                    };
-                let action = args["action"].as_str().unwrap_or_default();
-                let result = match action {
-                    "paste_png" => media_ids(
-                        self.runner
-                            .state_mut()
-                            .composer_media_paste_png(args["label"].as_str()),
-                    ),
-                    "paste_oversized" => media_ids(
-                        self.runner
-                            .state_mut()
-                            .composer_media_paste_oversized(),
-                    ),
-                    "capture_target" => {
-                        match self
-                            .runner
-                            .state()
-                            .composer_media_capture_target()
-                        {
-                            Some((draft_key, project, editor_epoch)) => json!({
-                                "draft_key": draft_key,
-                                "project": project,
-                                "editor_epoch": editor_epoch,
-                            }),
-                            None => Value::Null,
-                        }
-                    }
-                    "complete_paste" => {
-                        let target = &args["target"];
-                        media_ids(
-                            self.runner
-                                .state_mut()
-                                .composer_media_complete_paste(
-                                    target["draft_key"]
-                                        .as_str()
-                                        .unwrap_or_default()
-                                        .to_owned(),
-                                    target["project"]
-                                        .as_str()
-                                        .map(str::to_owned),
-                                    target["editor_epoch"]
-                                        .as_u64()
-                                        .unwrap_or(0),
-                                    args["label"].as_str(),
-                                ),
-                        )
-                    }
-                    "bump_editor_epoch" => {
-                        let epoch = self
-                            .runner
-                            .state_mut()
-                            .composer_media_bump_editor_epoch();
-                        json!({ "editor_epoch": epoch })
-                    }
-                    "set_supported" => {
-                        let supported =
-                            args["supported"].as_bool().unwrap_or(true);
-                        self.runner
-                            .state_mut()
-                            .composer_media_set_supported(supported);
-                        json!({ "supported": supported })
-                    }
-                    other => {
-                        return Err(format!(
-                            "unknown composer_media action `{other}`"
-                        ));
-                    }
-                };
+                let result =
+                    handle_composer_media(self.runner.state_mut(), &args)?;
                 self.settle();
                 Ok(result)
             }
@@ -1507,55 +1160,53 @@ impl RuneSession {
                 Ok(json!(urls))
             }
             "assert_present" | "assert_visible" | "assert_hittable" => {
-                let selector = args["selector"]
-                    .as_str()
-                    .ok_or_else(|| format!("{op} requires `selector`"))?;
-                if op == "assert_present" {
-                    self.find_element(selector)?;
-                } else if op == "assert_visible" {
-                    self.visible_element(selector)?;
-                } else {
-                    let element = self.element_info(selector)?;
-                    let [x, y, w, h] = element.rect;
-                    let (x, y) = (x + w / 2.0, y + h / 2.0);
-                    let [left, top, right, bottom] = self.viewport_edges();
-                    if x < left || x >= right || y < top || y >= bottom {
-                        return Err(format!(
-                            "{selector:?} has its click center outside the viewport at ({x}, {y})"
-                        ));
+                let selector = req_str("selector")?;
+                match op {
+                    "assert_present" => {
+                        self.find_element(selector)?;
                     }
-                    let hit = if self.in_tree {
-                        self.tree.as_ref().and_then(|tree| {
-                            tree.element_at_with(
-                                x,
-                                y,
-                                rune::Pick::new().interactive(true),
-                            )
-                            .map(|hit| hit.path().to_owned())
-                        })
-                    } else {
-                        self.runner.hit_path(x, y)
-                    };
-                    if !hit.as_deref().is_some_and(|path| {
-                        path == element.path
-                            || path
-                                .strip_prefix(&element.path)
-                                .is_some_and(|rest| rest.starts_with('/'))
-                    }) {
-                        return Err(format!(
-                            "{selector:?} does not receive a click at its center (hit {hit:?})"
-                        ));
+                    "assert_visible" => {
+                        self.visible_element(selector)?;
+                    }
+                    _ => {
+                        let element = self.element_info(selector)?;
+                        let [x, y, w, h] = element.rect;
+                        let (x, y) = (x + w / 2.0, y + h / 2.0);
+                        let [left, top, right, bottom] = self.viewport_edges();
+                        if x < left || x >= right || y < top || y >= bottom {
+                            return Err(format!(
+                                "{selector:?} has its click center outside the viewport at ({x}, {y})"
+                            ));
+                        }
+                        let hit = if self.in_tree {
+                            self.tree.as_ref().and_then(|tree| {
+                                tree.element_at_with(
+                                    x,
+                                    y,
+                                    rune::Pick::new().interactive(true),
+                                )
+                                .map(|hit| hit.path().to_owned())
+                            })
+                        } else {
+                            self.runner.hit_path(x, y)
+                        };
+                        if !hit.as_deref().is_some_and(|path| {
+                            path == element.path
+                                || path
+                                    .strip_prefix(&element.path)
+                                    .is_some_and(|rest| rest.starts_with('/'))
+                        }) {
+                            return Err(format!(
+                                "{selector:?} does not receive a click at its center (hit {hit:?})"
+                            ));
+                        }
                     }
                 }
                 Ok(Value::Null)
             }
             "assert_inside" => {
-                let child = args["selector"]
-                    .as_str()
-                    .ok_or("assert_inside requires a selector")?;
-                let parent = args["container"]
-                    .as_str()
-                    .ok_or("assert_inside requires a container")?;
+                let (child, parent) =
+                    (req_str("selector")?, req_str("container")?);
                 let [x, y, w, h] = self.element_info(child)?.rect;
                 let [px, py, pw, ph] = self.element_info(parent)?.rect;
                 const SLACK: f32 = 1.0;
@@ -1571,11 +1222,12 @@ impl RuneSession {
                 Ok(Value::Null)
             }
             "assert_text" => {
-                let needle = args["text"]
-                    .as_str()
-                    .ok_or_else(|| "assert_text requires `text`".to_owned())?;
-                let elements = self.probed_boxes();
-                if elements.iter().any(|el| el.text.contains(needle)) {
+                let needle = req_str("text")?;
+                if self
+                    .probed_boxes()
+                    .iter()
+                    .any(|el| el.text.contains(needle))
+                {
                     return Ok(Value::Null);
                 }
                 Err(format!(
@@ -1649,6 +1301,244 @@ impl RuneSession {
             }
             other => Err(format!("unknown tools.ui op {other:?}")),
         }
+    }
+}
+
+fn parse_key_event(keystrokes: &str) -> KeyEvent {
+    let mut mods = Mods::default();
+    let lower = keystrokes.to_ascii_lowercase();
+    let parts: Vec<&str> = if lower.contains('+') && lower.len() > 1 {
+        lower.split('+').collect()
+    } else {
+        vec![lower.as_str()]
+    };
+    let key_part = if let Some((last, modifiers)) = parts.split_last() {
+        for m in modifiers {
+            match *m {
+                "ctrl" | "control" => mods.ctrl = true,
+                "cmd" | "meta" | "super" => mods.cmd = true,
+                "mod" | "primary" if cfg!(target_os = "macos") => {
+                    mods.cmd = true
+                }
+                "mod" | "primary" => mods.ctrl = true,
+                "alt" | "option" => mods.alt = true,
+                "shift" => mods.shift = true,
+                _ => {}
+            }
+        }
+        *last
+    } else {
+        lower.as_str()
+    };
+    let key = match key_part {
+        "escape" | "esc" => Key::Escape,
+        "enter" | "return" => Key::Enter,
+        "tab" => Key::Tab,
+        "backspace" => Key::Backspace,
+        "left" => Key::Left,
+        "right" => Key::Right,
+        "up" => Key::Up,
+        "down" => Key::Down,
+        other => Key::Text(other.to_owned()),
+    };
+    KeyEvent { key, mods }
+}
+
+fn build_seeded_catalog(
+    spec: &Value,
+) -> Result<heiko_ui_state::catalog::Catalog, String> {
+    use heiko_ai::responses::request::ReasoningEffort as RE;
+    let mut catalog = heiko_ui_state::catalog::Catalog {
+        agent: spec["agent"].as_str().unwrap_or("coder").to_owned(),
+        pull_requests: spec["pull_requests"].as_bool().unwrap_or(false),
+        ..Default::default()
+    };
+    catalog.models.access.signed_in =
+        spec["signed_in"].as_bool().unwrap_or(false);
+    if let Some(closed) = spec["closed_runs"].as_array() {
+        catalog.closed_runs = closed
+            .iter()
+            .filter_map(Value::as_str)
+            .map(|id| heiko_agent::tool::RunId(id.into()))
+            .collect();
+    }
+    if let Some(providers) = spec["providers"].as_array() {
+        catalog.models.access.providers =
+            serde_json::from_value(Value::Array(providers.clone()))
+                .map_err(|e| format!("invalid provider fixture: {e}"))?;
+    }
+    if spec["chatgpt_connected"].as_bool().unwrap_or(false) {
+        catalog.plugin_data.insert(
+            heiko_chatgpt::NAME.into(),
+            heiko_ui_plugin::PluginValue::typed(crate::chatgpt(
+                crate::connected(),
+            )),
+        );
+    }
+    if let Some(models) = spec["models"].as_array() {
+        for m in models {
+            let id = m["id"].as_str().unwrap_or_default().to_owned();
+            if id.is_empty() {
+                continue;
+            }
+            let provider =
+                m["provider"].as_str().unwrap_or("openai").to_owned();
+            let efforts: Vec<RE> = if m["efforts"].is_array() {
+                serde_json::from_value(m["efforts"].clone()).unwrap_or_default()
+            } else {
+                vec![RE::Low, RE::Medium, RE::High, RE::Max]
+            };
+            catalog
+                .models
+                .options
+                .push(heiko_ui_state::models::ModelOption {
+                    id,
+                    name: m["name"].as_str().map(str::to_owned),
+                    context: m["context"].as_u64().unwrap_or(200_000),
+                    reasoning: !efforts.is_empty(),
+                    speeds: serde_json::from_value(m["speeds"].clone())
+                        .unwrap_or_default(),
+                    efforts,
+                    provider: provider.clone(),
+                    provider_label: provider,
+                    tier: None,
+                });
+        }
+        if let Some(first) = catalog.models.options.first() {
+            let default_id = spec["default_model"]
+                .as_str()
+                .unwrap_or(&first.id)
+                .to_owned();
+            let agent = catalog.agent.clone();
+            catalog.models.settings.set_default(
+                &agent,
+                heiko_ui_state::models::ModelChoice::new(
+                    default_id,
+                    heiko_ui_state::models::Effort::Medium,
+                ),
+            );
+        }
+    }
+    if let Some(projects) = spec["projects"].as_array() {
+        for p in projects {
+            let id = p["id"].as_str().unwrap_or_default();
+            if id.is_empty() {
+                continue;
+            }
+            let mut repo_ids = Vec::new();
+            for r in p["repos"].as_array().into_iter().flatten() {
+                let rname = r["name"]
+                    .as_str()
+                    .or_else(|| r.as_str())
+                    .unwrap_or_default();
+                if rname.is_empty() {
+                    continue;
+                }
+                let mut repo = heiko_ui_state::catalog::Repo::new(rname, "");
+                repo.project = id.into();
+                if let Some(rid) = r["id"].as_str() {
+                    repo.id = heiko_ui_plugin::RepoId(rid.to_owned());
+                }
+                if let Some(trunk) = r["branch"].as_str() {
+                    repo.trunk = Some(trunk.to_owned());
+                }
+                repo_ids.push(repo.id.clone());
+                catalog.repos.push(repo);
+            }
+            catalog.projects.push(heiko_ui_state::catalog::Project::new(
+                id,
+                p["name"].as_str().unwrap_or(id),
+                repo_ids,
+            ));
+        }
+    }
+    Ok(catalog)
+}
+
+fn build_seeded_run(
+    spec: &Value,
+) -> Result<heiko_ui_state::view::RunView, String> {
+    let mut view = heiko_ui_state::view::RunView::new(
+        heiko_agent::tool::RunId(spec["id"].as_str().unwrap_or("run-1").into()),
+        spec["title"].as_str().unwrap_or("Scripted run"),
+        spec["agent"].as_str().unwrap_or("coder"),
+        spec["model"].as_str().unwrap_or("gpt-6.2-sol"),
+    );
+    if let Some(repo) = spec["repo"].as_str() {
+        view = view.in_project(spec["project"].as_str().unwrap_or(repo), repo);
+    } else if let Some(project) = spec["project"].as_str() {
+        view.project = project.into();
+    }
+    if let Some(parent) = spec["forked_from"].as_str() {
+        view = view.with_origin(heiko_ui_state::view::Origin::Fork {
+            from: heiko_agent::tool::RunId(parent.into()),
+            turn: 1,
+        });
+    }
+    if matches!(spec["inbox_status"].as_str(), Some("waiting" | "done")) {
+        view.status = heiko_ui_state::view::RunStatus::Finished(
+            heiko_agent::event::StopReason::Stop,
+        );
+    }
+    if spec["inbox_status"].as_str() == Some("waiting") {
+        view.main_conflicts = Some(heiko_ui_state::queue::MainConflicts {
+            files: vec!["fixture.txt".into()],
+            ..Default::default()
+        });
+    }
+    view.fork_request = spec["request"].as_str().map(str::to_owned);
+    if !spec["ending"].is_null() {
+        view.ending = serde_json::from_value(spec["ending"].clone())
+            .map_err(|err| format!("invalid seed_run ending: {err}"))?;
+    }
+    if let Some(prompt) = spec["prompt"].as_str() {
+        view.items
+            .push(heiko_ui_state::view::Item::User(prompt.to_owned()));
+    }
+    Ok(view)
+}
+
+fn handle_composer_media(
+    state: &mut RuneShellState,
+    args: &Value,
+) -> Result<Value, String> {
+    let media_ids = |res: Result<Vec<String>, &'static str>| match res {
+        Ok(ids) => json!({ "ok": true, "ids": ids }),
+        Err(reason) => json!({ "ok": false, "reason": reason }),
+    };
+    match args["action"].as_str().unwrap_or_default() {
+        "paste_png" => Ok(media_ids(
+            state.composer_media_paste_png(args["label"].as_str()),
+        )),
+        "paste_oversized" => {
+            Ok(media_ids(state.composer_media_paste_oversized()))
+        }
+        "capture_target" => Ok(match state.composer_media_capture_target() {
+            Some((draft_key, project, editor_epoch)) => json!({
+                "draft_key": draft_key,
+                "project": project,
+                "editor_epoch": editor_epoch,
+            }),
+            None => Value::Null,
+        }),
+        "complete_paste" => {
+            let t = &args["target"];
+            Ok(media_ids(state.composer_media_complete_paste(
+                t["draft_key"].as_str().unwrap_or_default().to_owned(),
+                t["project"].as_str().map(str::to_owned),
+                t["editor_epoch"].as_u64().unwrap_or(0),
+                args["label"].as_str(),
+            )))
+        }
+        "bump_editor_epoch" => Ok(
+            json!({ "editor_epoch": state.composer_media_bump_editor_epoch() }),
+        ),
+        "set_supported" => {
+            let supported = args["supported"].as_bool().unwrap_or(true);
+            state.composer_media_set_supported(supported);
+            Ok(json!({ "supported": supported }))
+        }
+        other => Err(format!("unknown composer_media action `{other}`")),
     }
 }
 
