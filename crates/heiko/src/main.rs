@@ -1220,6 +1220,31 @@ fn apply_shell_open(state: &mut RuneShellState, screen: &str) -> bool {
     }
 }
 
+fn activate_default_root(state: &mut RuneShellState, native_root: bool) {
+    if native_root
+        || state.packaged_root_recovery()
+        || !matches!(
+            state.selected_root(),
+            heiko_ui_rune::shell::root::Choice::Bundled
+        )
+    {
+        return;
+    }
+    #[cfg(test)]
+    {
+        install_default_root(state);
+    }
+    #[cfg(not(test))]
+    {
+        if let Err(error) = heiko_ui_rune::shell::packaged_root::activate(state)
+        {
+            eprintln!(
+                "heiko: native recovery after a Luau root failure: {error}"
+            );
+        }
+    }
+}
+
 fn warm_fetched_trees(
     state: &mut RuneShellState,
     bridge: &mut RichDemoBridge,
@@ -1319,10 +1344,7 @@ fn build_rich_demo_state(
     }
 
     state.take_workspace_events();
-    #[cfg(test)]
-    if !args.native_root {
-        install_default_root(&mut state);
-    }
+    activate_default_root(&mut state, args.native_root);
     warm_fetched_trees(&mut state, &mut bridge, viewport);
 
     Ok((state, bridge))
@@ -1689,16 +1711,7 @@ fn main() {
         }
     };
 
-    if !args.native_root
-        && matches!(
-            initial_state.selected_root(),
-            heiko_ui_rune::shell::root::Choice::Bundled
-        )
-        && let Err(error) =
-            heiko_ui_rune::shell::packaged_root::activate(&mut initial_state)
-    {
-        eprintln!("heiko: native recovery after a Luau root failure: {error}");
-    }
+    activate_default_root(&mut initial_state, args.native_root);
 
     let spec = desktop_app_spec(viewport);
     let chrome = rune::Chrome {
@@ -2314,5 +2327,36 @@ mod tests {
             }),
         ));
         assert_eq!(state.with_workspace(|ws| ws.synced.runs[0].items.len()), 1);
+    }
+
+    #[test]
+    fn demo_open_memory_resolves_fetched_tree_under_luau_root() {
+        let args = Args {
+            demo: true,
+            open: Some("memory".to_owned()),
+            ..Args::default()
+        };
+        let (mut state, _driver) =
+            build_demo_state(&args).expect("open memory");
+        // Calling activate_default_root again as `main()` does must be a no-op
+        // so the Luau root and its scoped fetched-tree mount stay intact.
+        activate_default_root(&mut state, args.native_root);
+
+        let runner = RuneScreenRunner::new(state, DESKTOP_SIZE);
+        let elements = runner.elements();
+        let texts: Vec<&str> = elements
+            .iter()
+            .filter(|el| !el.exiting)
+            .filter_map(|el| el.text.as_deref())
+            .collect();
+        assert!(
+            !texts.contains(&"Drawing…"),
+            "memory page should not stay stuck on Drawing…: {texts:?}"
+        );
+        assert!(
+            texts.contains(&"Wake view")
+                && texts.iter().any(|t| t.contains("Both 429 rate-limit")),
+            "expected warmed memory notes on screen: {texts:?}"
+        );
     }
 }
