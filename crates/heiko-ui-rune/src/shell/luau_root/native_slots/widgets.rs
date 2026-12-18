@@ -1,7 +1,5 @@
 //! Stateless native Rune widget drawers mounted inside Luau client slots.
 
-use std::rc::Rc;
-
 use heiko_agent::tool::RunId;
 use heiko_ui_kit_rune::theme::{Theme, Type, size, sp, text_style};
 use heiko_ui_plugin::points::{self, AtRun};
@@ -10,12 +8,7 @@ use rune::{El, TextEdit, col, edit_access, text_input};
 
 use crate::{
     RuneShellState,
-    pairing_controls as pairing_screen,
-    shell::{
-        ContentFrame,
-        luau_root::plugin_helpers::draw_bordered_input_col,
-        root::ActiveRoot,
-    },
+    shell::luau_root::plugin_helpers::draw_bordered_input_col,
     state::ShellLayout,
 };
 
@@ -110,28 +103,6 @@ pub(crate) fn draw_issue_triage_reason_input(
     )
 }
 
-pub(crate) fn draw_new_run_composer(
-    state: &RuneShellState,
-    layout: ShellLayout,
-    theme: &Theme,
-    installation: u64,
-) -> Option<El> {
-    let project = state.with_workspace(|ws| ws.active_project_id());
-    let permits: crate::composer::ComposerAuthority = Rc::new(move |s| {
-        matches!(
-            &s.window_root,
-            ActiveRoot::Installed {
-                installation: active,
-                ..
-            } if *active == installation
-        ) && s.with_workspace(|workspace| {
-            workspace.route() == &Route::NewRun
-                && workspace.active_project_id() == project
-        })
-    });
-    crate::composer::draw_scoped_composer(state, layout, theme, permits)
-}
-
 pub(crate) fn draw_run_banners(
     state: &RuneShellState,
     run_id: &RunId,
@@ -165,28 +136,5 @@ pub(crate) fn draw_run_banners(
             .min_w(0.0)
             .gap(sp(2.0))
             .children(banner_els),
-    )
-}
-
-pub(crate) fn draw_pair_flow(
-    state: &RuneShellState,
-    frame: &ContentFrame<'_>,
-) -> Option<El> {
-    let step = state.with_workspace(|ws| match ws.route() {
-        Route::Pair(step) => Some(*step),
-        _ => None,
-    })?;
-    Some(
-        col()
-            .w_full()
-            .h_full()
-            .min_h(0.)
-            .scroll(Default::default())
-            .child(pairing_screen::pairing_body(
-                state,
-                step,
-                frame.layout,
-                frame.theme,
-            )),
     )
 }

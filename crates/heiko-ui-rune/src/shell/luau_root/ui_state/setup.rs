@@ -35,7 +35,10 @@ use heiko_ui_state::{
     run_display::RunDisplay,
     setup::{CloneState, ReposState, SetupStep, Stage},
     view::{Item, Origin},
-    workspace::{AddTo, headless::HeadlessWorkspace},
+    workspace::{
+        AddTo,
+        headless::{FirstRunWait, HeadlessWorkspace},
+    },
 };
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -43,9 +46,7 @@ use serde_json::{Map, Value};
 use super::insert_opt;
 use crate::{
     RuneShellState,
-    plugin_page::local_plugin_page,
-    plugins::plugin_setup_steps,
-    setup_controls::{first_run_wait_text, provider_name},
+    plugins::{local_plugin_page, plugin_setup_steps},
     shell::luau_root::{
         canonical_digest as digest,
         display_capped as capped,
@@ -754,4 +755,26 @@ fn capture_settings(
             Some(format!("Plugin '{plugin}' is not installed.")),
         ),
     })
+}
+
+fn provider_name(view: &heiko_ui_plugin::points::SetupView) -> String {
+    view.tab
+        .clone()
+        .filter(|tab| !tab.is_empty())
+        .unwrap_or_else(|| view.title.clone())
+}
+
+fn first_run_wait_text(wait: FirstRunWait) -> String {
+    match wait {
+        FirstRunWait::Project => {
+            "Starts once the new project is created.".to_owned()
+        }
+        FirstRunWait::Cloning(name) => {
+            format!("Starts once {name} finishes cloning.")
+        }
+        FirstRunWait::CloneFailed(name, _) => format!(
+            "Waiting: {name} did not clone. Retry the clone; your task \
+             is kept."
+        ),
+    }
 }

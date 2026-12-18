@@ -213,7 +213,7 @@ const SCOPED_FETCH_PREFIXES: &[&str] = &[
     native_slots::settings::FETCH_PREFIX,
     native_slots::setup::FETCH_PREFIX,
     ui_state::models::models_page::FETCH_PREFIX,
-    native_slots::inbox_preview::FETCH_PREFIX,
+    native_slots::inbox::FETCH_PREFIX,
     native_slots::inspector::FETCH_PREFIX,
     native_slots::composer_slash::FETCH_PREFIX,
     native_slots::widgets::COMPOSER_CONTEXT_FETCH_PREFIX,
@@ -240,13 +240,9 @@ pub(crate) fn accepts_scoped_plugin_fetch(
         return false;
     };
     live.try_lock().ok().is_some_and(|live| {
-        live.settings
-            .iter()
-            .chain(&live.setup_provider)
+        live.scoped_mounts
+            .values()
             .chain(live.model_accounts.values())
-            .chain(&live.inbox_preview_plugin)
-            .chain(&live.plugin_details_settings)
-            .chain(live.inspector_panel.as_ref().map(|(_, mounted)| mounted))
             .any(|mounted| mounted.accepts(state, plugin, key))
             || live.mounts.transcript_text.accepts(state, plugin, key)
             || live.mounts.transcript_tools.accepts(state, plugin, key)
@@ -265,9 +261,11 @@ pub(crate) fn accepts_setup_reply(
         return false;
     };
     live.try_lock().ok().is_some_and(|live| {
-        live.setup_provider.as_ref().is_some_and(|mounted| {
-            mounted.accepts_setup_reply(state, plugin, scope)
-        })
+        live.scoped_mounts
+            .get(&ScopedMountKey::SetupProvider)
+            .is_some_and(|mounted| {
+                mounted.accepts_setup_reply(state, plugin, scope)
+            })
     })
 }
 
@@ -472,11 +470,11 @@ struct Input {
     openrouter_slot: Option<ui_state::models::openrouter_account::Index>,
     google_slot: Option<ui_state::models::google_account::Index>,
     chatgpt_slot: Option<ui_state::models::chatgpt_account::Index>,
-    inbox_slot: Option<native_slots::inbox_list::Page>,
-    inbox_preview_slot: Option<native_slots::inbox_preview::Preview>,
+    inbox_slot: Option<native_slots::inbox::InboxList>,
+    inbox_preview_slot: Option<native_slots::inbox::InboxPreview>,
     inspector_slot: Option<native_slots::inspector::Inspector>,
-    issues_board_slot: Option<native_slots::issues_board::IssuesBoard>,
-    issue_detail_slot: Option<native_slots::issue_detail::IssueDetail>,
+    issues_board_slot: Option<native_slots::issues::IssuesBoard>,
+    issue_detail_slot: Option<native_slots::issues::IssueDetail>,
     phones_pairing_slot:
         Option<native_slots::phones_management::PhonesManagement>,
     transcript_text_slot: Option<native_slots::transcript_text::TranscriptText>,
@@ -733,15 +731,15 @@ impl Input {
         });
         capture_slices!(state, compact;
             state: [
-                issues_board_slot = native_slots::issues_board::IssuesBoard,
-                issue_detail_slot = native_slots::issue_detail::IssueDetail,
+                issues_board_slot = native_slots::issues::IssuesBoard,
+                issue_detail_slot = native_slots::issues::IssueDetail,
                 transcript_text_slot = native_slots::transcript_text::TranscriptText,
                 transcript_tools_slot = native_slots::transcript_tools::TranscriptTools,
                 plugin_details_settings = native_slots::agents::PluginDetailsSettingsSlot,
             ],
             compact: [
-                inbox_slot = native_slots::inbox_list::Page,
-                inbox_preview_slot = native_slots::inbox_preview::Preview,
+                inbox_slot = native_slots::inbox::InboxList,
+                inbox_preview_slot = native_slots::inbox::InboxPreview,
             ],
             ws: [
                 phones_pairing_slot = native_slots::phones_management::PhonesManagement,
@@ -870,11 +868,12 @@ impl Input {
             mount(native_slots::widgets::RUN_BANNERS_SLOT);
         }
         if !self.ui_state.contains_key("issue_triage")
-            && self.issue_detail_slot.as_ref().is_some_and(
-                native_slots::issue_detail::IssueDetail::has_triage_slot,
-            )
+            && self
+                .issue_detail_slot
+                .as_ref()
+                .is_some_and(native_slots::issues::IssueDetail::has_triage_slot)
         {
-            mount(native_slots::issue_detail::TRIAGE_SLOT);
+            mount(native_slots::issues::TRIAGE_SLOT);
         }
         if self.ui_state.contains_key("transcript_page")
             && self
@@ -900,12 +899,12 @@ impl Input {
                 model_accounts => ui_state::models::models_page::ACCOUNTS,
                 setup_provider_slot => native_slots::setup::SLOT,
                 plugin_details_settings => native_slots::agents::PLUGIN_DETAILS_SETTINGS_SLOT,
-                inbox_preview_slot => native_slots::inbox_preview::BODY,
+                inbox_preview_slot => native_slots::inbox::BODY,
             ],
             cond: [
-                inbox_slot => |s| s.has_plugin_rows => native_slots::inbox_list::PLUGIN_ROWS,
-                inbox_preview_slot => |s| s.has_reply => native_slots::inbox_preview::REPLY,
-                issues_board_slot => |s| s.has_moves() => native_slots::issues_board::MOVES_SLOT,
+                inbox_slot => |s| s.has_plugin_rows => native_slots::inbox::PLUGIN_ROWS,
+                inbox_preview_slot => |s| s.has_reply => native_slots::inbox::REPLY,
+                issues_board_slot => |s| s.has_moves() => native_slots::issues::MOVES_SLOT,
                 inspector_slot => |s| s.has_panel_body() => native_slots::inspector::PANEL_SLOT,
                 phones_pairing_slot => |s| s.has_pairing_slot() => native_slots::phones_management::PAIRING_SLOT,
                 openrouter_slot => |s| s.view.has_signin_slot => ui_state::models::openrouter_account::SIGNIN_SLOT,
@@ -972,12 +971,17 @@ pub(crate) struct Live {
     viewport_changed: bool,
     search_selected: Option<String>,
     slash_cursor: native_slots::composer_slash::SlashCursor,
-    settings: Option<scoped_plugin::Mounted>,
-    setup_provider: Option<scoped_plugin::Mounted>,
-    inbox_preview_plugin: Option<scoped_plugin::Mounted>,
-    plugin_details_settings: Option<scoped_plugin::Mounted>,
-    inspector_panel: Option<(String, scoped_plugin::Mounted)>,
+    scoped_mounts: BTreeMap<ScopedMountKey, scoped_plugin::Mounted>,
     model_accounts: BTreeMap<&'static str, scoped_plugin::Mounted>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ScopedMountKey {
+    Settings,
+    SetupProvider,
+    InboxPreview,
+    PluginDetailsSettings,
+    InspectorPanel(String),
 }
 
 struct Rendered {
@@ -1021,11 +1025,7 @@ impl Live {
             viewport_changed: false,
             search_selected: None,
             slash_cursor: Default::default(),
-            settings: None,
-            setup_provider: None,
-            inbox_preview_plugin: None,
-            plugin_details_settings: None,
-            inspector_panel: None,
+            scoped_mounts: BTreeMap::new(),
             model_accounts: BTreeMap::new(),
         }
     }
@@ -1075,7 +1075,9 @@ impl Live {
                 current.viewports.remove(&NodeKey(
                     native_slots::widgets::TRANSCRIPT_LIST_KEY.to_owned(),
                 ));
-                current.inspector_panel = None;
+                current.scoped_mounts.retain(|k, _| {
+                    !matches!(k, ScopedMountKey::InspectorPanel(_))
+                });
             }
             let ctx = CaptureContext {
                 inspector_drawer_open: current
@@ -1164,15 +1166,12 @@ impl Live {
     }
 
     fn clear_ephemeral_plugins(&mut self) {
-        self.setup_provider = None;
-        self.inbox_preview_plugin = None;
-        self.plugin_details_settings = None;
-        self.inspector_panel = None;
+        self.scoped_mounts
+            .retain(|k, _| matches!(k, ScopedMountKey::Settings));
     }
 
     fn expire_frame(&mut self) {
-        self.settings = None;
-        self.clear_ephemeral_plugins();
+        self.scoped_mounts.clear();
         self.mounts.clear_ephemeral();
         self.model_accounts.clear();
         self.native_diff = None;
@@ -1193,7 +1192,8 @@ impl Live {
         let inst = self.installation;
         let has_settings = self.has_native_slot(native_slots::settings::SLOT);
         plugin_helpers::reconcile_scoped_mount(
-            &mut self.settings,
+            &mut self.scoped_mounts,
+            ScopedMountKey::Settings,
             has_settings,
             input
                 .and_then(|i| i.settings_slot.as_ref())
@@ -1211,7 +1211,8 @@ impl Live {
         }
         let has_setup = self.has_native_slot(native_slots::setup::SLOT);
         plugin_helpers::reconcile_scoped_mount(
-            &mut self.setup_provider,
+            &mut self.scoped_mounts,
+            ScopedMountKey::SetupProvider,
             has_setup,
             input
                 .and_then(|i| i.setup_provider_slot.as_ref())
@@ -1219,13 +1220,14 @@ impl Live {
             state,
             inst,
         );
-        let has_inbox = self.has_native_slot(native_slots::inbox_preview::BODY);
+        let has_inbox = self.has_native_slot(native_slots::inbox::BODY);
         plugin_helpers::reconcile_scoped_mount(
-            &mut self.inbox_preview_plugin,
+            &mut self.scoped_mounts,
+            ScopedMountKey::InboxPreview,
             has_inbox,
             input
                 .and_then(|i| i.inbox_preview_slot.as_ref())
-                .and_then(native_slots::inbox_preview::Preview::mount_spec),
+                .and_then(native_slots::inbox::InboxPreview::mount_spec),
             state,
             inst,
         );
@@ -1233,7 +1235,8 @@ impl Live {
             native_slots::agents::PLUGIN_DETAILS_SETTINGS_SLOT,
         );
         plugin_helpers::reconcile_scoped_mount(
-            &mut self.plugin_details_settings,
+            &mut self.scoped_mounts,
+            ScopedMountKey::PluginDetailsSettings,
             has_plugin_details,
             input.and_then(|i| i.plugin_details_settings.as_ref()).map(
                 native_slots::agents::PluginDetailsSettingsSlot::mount_spec,
@@ -1245,15 +1248,27 @@ impl Live {
             self.has_native_slot(native_slots::inspector::PANEL_SLOT);
         let drawer_open =
             self.overlays.contains(native_slots::inspector::DRAWER);
-        plugin_helpers::reconcile_keyed_scoped_mount(
-            &mut self.inspector_panel,
-            has_inspector,
-            input
-                .and_then(|i| i.inspector_slot.as_ref())
-                .and_then(|insp| insp.active_panel_spec(drawer_open)),
-            state,
-            inst,
-        );
+        let active_panel = input
+            .and_then(|i| i.inspector_slot.as_ref())
+            .and_then(|insp| insp.active_panel_spec(drawer_open))
+            .filter(|_| has_inspector);
+        let active_key = active_panel
+            .as_ref()
+            .map(|(id, _)| ScopedMountKey::InspectorPanel((*id).to_owned()));
+        self.scoped_mounts.retain(|k, _| {
+            !matches!(k, ScopedMountKey::InspectorPanel(_))
+                || active_key.as_ref() == Some(k)
+        });
+        if let (Some(key), Some((_, spec))) = (active_key, active_panel) {
+            plugin_helpers::reconcile_scoped_mount(
+                &mut self.scoped_mounts,
+                key,
+                true,
+                Some(spec),
+                state,
+                inst,
+            );
+        }
         let rendered_mounts: BTreeSet<MountId> = self
             .rendered
             .as_ref()
@@ -1696,7 +1711,7 @@ impl Live {
                 ))
             }
             native_slots::widgets::NEW_RUN_COMPOSER_SLOT => {
-                native_slots::widgets::draw_new_run_composer(
+                crate::composer::draw_new_run_composer(
                     state,
                     frame.layout,
                     frame.theme,
@@ -1710,7 +1725,7 @@ impl Live {
                     frame.layout,
                 )
             }
-            native_slots::inbox_preview::REPLY => {
+            native_slots::inbox::REPLY => {
                 let permits = input?
                     .inbox_preview_slot
                     .as_ref()?
@@ -1727,7 +1742,7 @@ impl Live {
                     submit,
                 ))
             }
-            native_slots::inbox_list::PLUGIN_ROWS => Some(
+            native_slots::inbox::PLUGIN_ROWS => Some(
                 input?
                     .inbox_slot
                     .as_ref()?
@@ -1741,11 +1756,11 @@ impl Live {
                 ))
             }
             native_slots::widgets::PAIR_FLOW_CONTROLS_SLOT => {
-                native_slots::widgets::draw_pair_flow(state, child_frame)
+                native_slots::pairing::draw_pair_flow(state, child_frame)
             }
             native_slots::widgets::SETUP_READY_TASK_SLOT => {
                 let window = Arc::downgrade(controller);
-                Some(crate::setup_controls::first_task_field(
+                Some(native_slots::setup::first_task_field(
                     state,
                     frame.layout.is_phone(),
                     frame.theme,
@@ -1761,23 +1776,27 @@ impl Live {
                 ))
             }
             native_slots::widgets::SETUP_REPOS_NAME_SLOT => Some(
-                crate::setup_controls::setup_project_name(state, frame.theme),
+                native_slots::setup::setup_project_name(state, frame.theme),
             ),
-            native_slots::widgets::SETUP_REPOS_FILTER_SLOT => Some(
-                crate::setup_controls::setup_repo_filter(state, frame.theme),
-            ),
+            native_slots::widgets::SETUP_REPOS_FILTER_SLOT => {
+                Some(native_slots::setup::setup_repo_filter(state, frame.theme))
+            }
             _ => draw_input_slot!(
-                native_slots::inspector::PANEL_SLOT => inspector_slot.draw_panel(state, child_frame, &self.inspector_panel.as_ref()?.1),
-                native_slots::setup::SLOT => setup_provider_slot.draw(state, child_frame, self.setup_provider.as_ref()?),
+                native_slots::inspector::PANEL_SLOT => inspector_slot.draw_panel(
+                    state,
+                    child_frame,
+                    self.scoped_mounts.iter().find_map(|(k, m)| matches!(k, ScopedMountKey::InspectorPanel(_)).then_some(m))?,
+                ),
+                native_slots::setup::SLOT => setup_provider_slot.draw(state, child_frame, self.scoped_mounts.get(&ScopedMountKey::SetupProvider)?),
                 native_slots::phones_management::PAIRING_SLOT => phones_pairing_slot.draw(state, child_frame),
                 ui_state::models::openrouter_account::SIGNIN_SLOT => openrouter_slot.draw(state, child_frame, &self.openrouter_signin),
                 ui_state::models::google_account::SIGNIN_SLOT => google_slot.draw(state, child_frame, &self.google_signin),
                 ui_state::models::chatgpt_account::SIGNIN_SLOT => chatgpt_slot.draw(state, child_frame, &self.chatgpt_signin),
-                native_slots::agents::PLUGIN_DETAILS_SETTINGS_SLOT => plugin_details_settings.draw(state, child_frame, self.plugin_details_settings.as_ref()?),
-                native_slots::issue_detail::TRIAGE_SLOT => issue_detail_slot.draw_triage(frame.theme),
-                native_slots::inbox_preview::BODY => inbox_preview_slot.draw_body(state, child_frame, self.inbox_preview_plugin.as_ref()),
-                native_slots::issues_board::MOVES_SLOT => issues_board_slot.draw_moves(frame.theme),
-                native_slots::settings::SLOT => settings_slot.draw(state, child_frame, self.settings.as_ref()?),
+                native_slots::agents::PLUGIN_DETAILS_SETTINGS_SLOT => plugin_details_settings.draw(state, child_frame, self.scoped_mounts.get(&ScopedMountKey::PluginDetailsSettings)?),
+                native_slots::issues::TRIAGE_SLOT => issue_detail_slot.draw_triage(frame.theme),
+                native_slots::inbox::BODY => inbox_preview_slot.draw_body(state, child_frame, self.scoped_mounts.get(&ScopedMountKey::InboxPreview)),
+                native_slots::issues::MOVES_SLOT => issues_board_slot.draw_moves(frame.theme),
+                native_slots::settings::SLOT => settings_slot.draw(state, child_frame, self.scoped_mounts.get(&ScopedMountKey::Settings)?),
             ),
         }
     }

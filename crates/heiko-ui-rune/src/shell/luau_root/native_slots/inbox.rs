@@ -1,11 +1,23 @@
-//! Native inbox plugin row and transcript preview helpers for Luau inbox slices.
+//! Native plugin-row and preview slots backing the Inbox list and preview pane.
+
+use std::{collections::BTreeSet, rc::Rc};
 
 use heiko_ui_data::theme::ToolKind;
 use heiko_ui_kit_rune::{
     assets::{Icon, State},
     pieces::{self, BtnKind, BtnSize, Hang},
-    theme::{Theme, Type, Weight, size, sp, text_style, text_style_weighted},
+    theme::{
+        Theme,
+        Type,
+        Weight,
+        radius,
+        size,
+        sp,
+        text_style,
+        text_style_weighted,
+    },
 };
+use heiko_ui_plugin::points::InboxItem as PluginItem;
 use heiko_ui_state::{
     plugins::Origin,
     route::Route,
@@ -14,13 +26,285 @@ use heiko_ui_state::{
 use rune::{El, ScrollSpec, col, el, row, text};
 
 use crate::{
+    RuneShellState,
     format::{format_retry_label, format_stop_notice},
-    state::{ResolvedInboxItem, RuneShellState, ShellAction, ShellLayout},
+    shell::luau_root::{
+        ActiveRoot,
+        ContentFrame,
+        plugin_helpers::{ScopedSlotSpec, draw_scoped_plugin_node},
+        scoped_plugin,
+        ui_dispatch::nav::apply_inbox_plugin_answer,
+    },
+    state::{
+        ResolvedInboxItem,
+        ShellAction,
+        ShellLayout,
+        WaitingInboxRun,
+        inbox_plugin_resolution_id,
+    },
 };
 
-pub(crate) fn inbox_plugin_row(
+pub(crate) const PLUGIN_ROWS: &str = "native/inbox-plugin-rows";
+pub(crate) const BODY: &str = "native/inbox-preview-body";
+pub(crate) const REPLY: &str = "native/inbox-preview-reply";
+pub(crate) const FETCH_PREFIX: &str = "heiko-inbox-preview/";
+
+#[derive(PartialEq)]
+pub(crate) struct InboxList {
+    pub(crate) has_plugin_rows: bool,
+    has_run_rows: bool,
+    project: String,
+    compact: bool,
+    plugin_rows: Vec<(&'static str, PluginItem)>,
+}
+
+impl InboxList {
+    pub(crate) fn capture(
+        state: &RuneShellState,
+        compact: bool,
+    ) -> Option<Self> {
+        let (done, project) = state.with_workspace(|workspace| {
+            let Route::Inbox { done, .. } = workspace.route() else {
+                return None;
+            };
+            Some((*done, workspace.active_project_id()))
+        })?;
+        let project = project.map(|id| id.0).unwrap_or_default();
+        let plugin_rows = if done {
+            Vec::new()
+        } else {
+            let plugins = state.plugin_inbox_items();
+            let mut seen_plugin_ids = BTreeSet::new();
+            let mut ambiguous = BTreeSet::new();
+            for (owner, item) in &plugins {
+                if !seen_plugin_ids.insert((*owner, item.id.as_str())) {
+                    ambiguous.insert((*owner, item.id.as_str()));
+                }
+            }
+            plugins
+                .iter()
+                .filter(|(owner, item)| {
+                    *owner != "heiko-direnv"
+                        && !ambiguous.contains(&(*owner, item.id.as_str()))
+                })
+                .cloned()
+                .collect()
+        };
+        let has_run_rows = !done
+            && state.with_workspace(|ws| {
+                ws.synced.runs.iter().any(|run| ws.run_in_inbox(run))
+            });
+        Some(Self {
+            has_plugin_rows: !plugin_rows.is_empty(),
+            has_run_rows,
+            project,
+            compact,
+            plugin_rows,
+        })
+    }
+
+    pub(crate) fn draw_plugins(&self, installation: u64, theme: &Theme) -> El {
+        let mut group = col()
+            .key("inbox-plugin-rows")
+            .w_full()
+            .min_h(0.0)
+            .my(sp(1.0))
+            .fill(theme.card)
+            .border(size::LINE, theme.border)
+            .radius(radius::BOX)
+            .clip_rounded(radius::BOX)
+            .scroll(Default::default())
+            .children(self.plugin_rows.iter().map(|(owner, item)| {
+                inbox_plugin_row(
+                    owner,
+                    item,
+                    &self.project,
+                    Some(installation),
+                    theme,
+                )
+            }));
+        if self.has_run_rows {
+            group = group.max_h(if self.compact { 192.0 } else { 260.0 });
+        } else {
+            group = group.grow(1.0);
+        }
+        group
+    }
+}
+
+#[derive(PartialEq)]
+pub(crate) struct InboxPreview {
+    pub(crate) has_reply: bool,
+    scope: scoped_plugin::Scope,
+    project: Option<String>,
+    target: Target,
+    open_run: Option<String>,
+}
+
+#[derive(PartialEq)]
+enum Target {
+    Waiting(WaitingInboxRun),
+    Done(ResolvedInboxItem),
+    Plugin {
+        owner: &'static str,
+        item: Box<PluginItem>,
+    },
+}
+
+impl InboxPreview {
+    pub(crate) fn capture(
+        state: &RuneShellState,
+        compact: bool,
+    ) -> Option<Self> {
+        let (route, project) = state.with_workspace(|workspace| {
+            (workspace.route().clone(), workspace.active_project_id())
+        });
+        let Route::Inbox { done, item } = &route else {
+            return None;
+        };
+        if compact && item.is_none() {
+            return None;
+        }
+        let project = project.map(|id| id.0);
+        let scope =
+            scoped_plugin::Scope::new(state, route.clone(), project.as_deref());
+        let target = if *done {
+            Target::Done(state.done_preview_item()?)
+        } else if let Some(selected) =
+            item.as_ref().filter(|id| id.starts_with("inbox-plugin/"))
+        {
+            let (owner, item) = state.plugin_inbox_items().into_iter().find(
+                |(owner, item)| {
+                    inbox_plugin_resolution_id(owner, &item.id) == *selected
+                },
+            )?;
+            Target::Plugin {
+                owner,
+                item: Box::new(item),
+            }
+        } else {
+            Target::Waiting(state.inbox_preview_run_entry()?)
+        };
+        let run = match &target {
+            Target::Waiting(item) => Some(item.run_id.as_str()),
+            Target::Done(item) => item.run_id.as_deref(),
+            Target::Plugin { item, .. } => {
+                item.run.as_ref().map(|id| id.0.as_ref())
+            }
+        };
+        let (open_run, has_reply) = state.with_workspace(|workspace| {
+            let target_run = run.and_then(|id| {
+                workspace.synced.runs.iter().find(|entry| {
+                    entry.id.0.as_ref() == id
+                        && workspace.run_in_active_project(entry)
+                })
+            });
+            let reply = matches!(target, Target::Waiting(_))
+                && target_run.is_some_and(|run| {
+                    run.ending.is_none()
+                        && workspace.composer_target_run().as_ref()
+                            == Some(&run.id)
+                });
+            (target_run.map(|run| run.id.0.to_string()), reply)
+        });
+        Some(Self {
+            has_reply,
+            scope,
+            project,
+            target,
+            open_run,
+        })
+    }
+
+    pub(crate) fn mount_spec(&self) -> Option<ScopedSlotSpec<'_>> {
+        match &self.target {
+            Target::Plugin { owner, .. } => Some(ScopedSlotSpec {
+                scope: &self.scope,
+                provider: owner,
+                fetch_prefix: FETCH_PREFIX,
+            }),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn draw_body(
+        &self,
+        state: &RuneShellState,
+        frame: &ContentFrame<'_>,
+        plugin: Option<&scoped_plugin::Mounted>,
+    ) -> Option<El> {
+        match &self.target {
+            Target::Waiting(item) => Some(inbox_waiting_body(
+                state,
+                &item.run_id,
+                &item.summary,
+                frame.layout,
+                frame.theme,
+            )),
+            Target::Done(item) => {
+                Some(inbox_done_body(state, item, frame.layout, frame.theme))
+            }
+            Target::Plugin { owner, item } => {
+                let mounted = plugin?;
+                let mut origin = Origin {
+                    run: item.run.clone(),
+                    params: Default::default(),
+                };
+                if let Some(project) = &self.project {
+                    origin.params.insert("project".into(), project.clone());
+                }
+                let width = if frame.layout.is_phone() {
+                    frame.viewport.0 - 32.0
+                } else {
+                    frame.viewport.0 - 570.0
+                };
+                Some(
+                    col()
+                        .w_full()
+                        .grow(1.0)
+                        .min_h(0.0)
+                        .scroll(Default::default())
+                        .child(draw_scoped_plugin_node(
+                            state,
+                            origin,
+                            owner,
+                            mounted.key(),
+                            &item.detail,
+                            width.max(160.0),
+                            mounted,
+                        )),
+                )
+            }
+        }
+    }
+
+    pub(crate) fn reply_authority(
+        &self,
+        installation: u64,
+    ) -> Option<crate::composer::ComposerAuthority> {
+        if !self.has_reply {
+            return None;
+        }
+        let run = self.open_run.clone()?;
+        let scope = self.scope.clone();
+        Some(Rc::new(move |state| {
+            matches!(&state.window_root, ActiveRoot::Installed { installation: active, .. } if *active == installation)
+                && scope.active(state)
+                && state.with_workspace(|workspace| {
+                    workspace
+                        .composer_target_run()
+                        .is_some_and(|id| id.0.as_ref() == run)
+                        && workspace.synced.runs.iter().any(|entry| {
+                            entry.id.0.as_ref() == run && entry.ending.is_none()
+                        })
+                })
+        }))
+    }
+}
+
+fn inbox_plugin_row(
     plugin: &'static str,
-    pitem: &heiko_ui_plugin::points::InboxItem,
+    pitem: &PluginItem,
     project: &str,
     installation: Option<u64>,
     t: &Theme,
@@ -33,7 +317,7 @@ pub(crate) fn inbox_plugin_row(
     let label = if let Some(installation) = installation {
         let bound_project = project.to_owned();
         let id = pitem.id.clone();
-        let selected = crate::state::inbox_plugin_resolution_id(plugin, &id);
+        let selected = inbox_plugin_resolution_id(plugin, &id);
         pieces::btn(&pitem.title, BtnKind::Ghost, BtnSize::Small, t)
             .key(format!("inbox-plugin-preview-{plugin}-{id}"))
             .on_press(move |state: &mut RuneShellState| {
@@ -133,49 +417,12 @@ fn inbox_plugin_row_current(
 ) -> bool {
     installation.is_none_or(|expected| matches!(
         &state.window_root,
-        crate::shell::root::ActiveRoot::Installed { installation, .. } if *installation == expected
+        ActiveRoot::Installed { installation, .. } if *installation == expected
     )) && state.with_workspace(|workspace| matches!(workspace.route(), Route::Inbox { done: false, .. }))
         && state.active_workspace_project_id().as_ref().is_some_and(|active| active.as_str() == project)
 }
 
-pub(crate) fn apply_inbox_plugin_answer(
-    state: &mut RuneShellState,
-    plugin: &'static str,
-    project: &str,
-    item: &heiko_ui_plugin::points::InboxItem,
-    action: &heiko_ui_plugin::points::InboxAction,
-) {
-    state.record_resolved_inbox(ResolvedInboxItem {
-        id: crate::state::inbox_plugin_resolution_id(plugin, &item.id),
-        project_id: project.to_owned(),
-        run_id: item.run.as_ref().map(|run| run.0.to_string()),
-        title: item.title.clone(),
-        summary: item.line.clone(),
-        resolution: if action.said.trim().is_empty() {
-            action.label.clone()
-        } else {
-            action.said.clone()
-        },
-    });
-    let mut origin = Origin {
-        run: item.run.clone(),
-        params: Default::default(),
-    };
-    if !project.is_empty() {
-        origin
-            .params
-            .insert("project".to_owned(), project.to_owned());
-    }
-    crate::plugins::dispatch_plugin_action(
-        state,
-        plugin,
-        &action.action,
-        &action.args,
-        &origin,
-    );
-}
-
-pub(crate) fn inbox_done_body(
+fn inbox_done_body(
     s: &RuneShellState,
     entry: &ResolvedInboxItem,
     layout: ShellLayout,
@@ -229,7 +476,7 @@ pub(crate) fn inbox_done_body(
         .child(detail)
 }
 
-pub(crate) fn inbox_waiting_body(
+fn inbox_waiting_body(
     s: &RuneShellState,
     run_id: &str,
     summary: &str,

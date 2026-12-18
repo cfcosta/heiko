@@ -335,8 +335,9 @@ pub(super) struct ScopedSlotSpec<'a> {
     pub(super) fetch_prefix: &'static str,
 }
 
-pub(super) fn reconcile_scoped_mount(
-    mounted: &mut Option<scoped_plugin::Mounted>,
+pub(super) fn reconcile_scoped_mount<K: Ord>(
+    mounts: &mut std::collections::BTreeMap<K, scoped_plugin::Mounted>,
+    key: K,
     slot_active: bool,
     spec: Option<ScopedSlotSpec<'_>>,
     state: &RuneShellState,
@@ -344,46 +345,25 @@ pub(super) fn reconcile_scoped_mount(
 ) {
     match spec.filter(|_| slot_active) {
         Some(spec)
-            if mounted
-                .as_ref()
+            if mounts
+                .get(&key)
                 .is_none_or(|m| !m.matches(spec.scope, spec.provider)) =>
         {
-            *mounted = scoped_plugin::Mounted::new(
+            if let Some(m) = scoped_plugin::Mounted::new(
                 state,
                 spec.scope.clone(),
                 spec.provider,
                 installation,
                 spec.fetch_prefix,
-            );
+            ) {
+                mounts.insert(key, m);
+            } else {
+                mounts.remove(&key);
+            }
         }
-        None => *mounted = None,
-        Some(_) => {}
-    }
-}
-
-pub(super) fn reconcile_keyed_scoped_mount(
-    mounted: &mut Option<(String, scoped_plugin::Mounted)>,
-    slot_active: bool,
-    spec: Option<(&str, ScopedSlotSpec<'_>)>,
-    state: &RuneShellState,
-    installation: u64,
-) {
-    match spec.filter(|_| slot_active) {
-        Some((id, spec))
-            if mounted.as_ref().is_none_or(|(mid, m)| {
-                mid != id || !m.matches(spec.scope, spec.provider)
-            }) =>
-        {
-            *mounted = scoped_plugin::Mounted::new(
-                state,
-                spec.scope.clone(),
-                spec.provider,
-                installation,
-                spec.fetch_prefix,
-            )
-            .map(|m| (id.to_owned(), m));
+        None => {
+            mounts.remove(&key);
         }
-        None => *mounted = None,
         Some(_) => {}
     }
 }

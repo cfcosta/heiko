@@ -1,4 +1,4 @@
-//! Native issue triage, edit-state, and proposed-move helpers for Luau issue slices.
+//! Native proposed-moves and triage slots for Issues board and issue detail.
 
 use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
@@ -13,20 +13,159 @@ use heiko_ui_kit_rune::{
         text_style_weighted,
     },
 };
-use heiko_ui_plugin::{
-    Request,
-    points::{IssueHead, MoveAnswer, ProposedMove},
+use heiko_ui_plugin::points::{
+    self,
+    AtProject,
+    IssueHead,
+    MoveAnswer,
+    ProposedMove,
 };
-use heiko_ui_state::plugins::Origin;
-use rune::{Color, Cursor, El, TextEdit, col, row, text};
+use heiko_ui_state::{plugins::Origin, route::Route};
+use rune::{Color, Cursor, El, col, row, text};
 use serde_json::{Value, json};
 
 use crate::{
-    plugins::{apply_plugin_request, dispatch_plugin_action},
-    state::RuneShellState,
+    RuneShellState,
+    plugins::{contributions_by, dispatch_plugin_action},
+    shell::luau_root::ui_dispatch::issues::open_issue_edit,
 };
 
-pub(crate) fn proposed_moves_view(
+pub(crate) const MOVES_SLOT: &str = "native/issues-proposed-moves";
+pub(crate) const TRIAGE_SLOT: &str = "native/issue-detail-triage";
+
+#[derive(PartialEq)]
+pub(crate) struct IssuesBoard {
+    project: String,
+    moves: Option<(&'static str, Vec<ProposedMove>)>,
+}
+
+impl IssuesBoard {
+    pub(crate) fn capture(state: &RuneShellState) -> Option<Self> {
+        let project = state.with_workspace(|workspace| {
+            let Route::Issues { .. } = workspace.route() else {
+                return None;
+            };
+            Some(
+                workspace
+                    .active_project_id()
+                    .map(|id| id.0)
+                    .unwrap_or_default(),
+            )
+        })?;
+
+        let book_entry = (!project.is_empty()).then(|| {
+            let at = AtProject::new(project.clone());
+            contributions_by(state, points::ISSUES, &at)
+                .into_iter()
+                .next()
+        })?;
+
+        let moves = book_entry.and_then(|(book_plugin, book)| {
+            (!book.moves.is_empty()).then_some((book_plugin, book.moves))
+        });
+
+        Some(Self { project, moves })
+    }
+
+    pub(crate) fn has_moves(&self) -> bool {
+        self.moves.is_some()
+    }
+
+    pub(crate) fn draw_moves(&self, theme: &Theme) -> Option<El> {
+        let (plugin, moves) = self.moves.as_ref()?;
+        Some(proposed_moves_view(plugin, &self.project, moves, theme))
+    }
+}
+
+#[derive(PartialEq)]
+pub(crate) struct IssueDetail {
+    project: String,
+    keeper: Option<(&'static str, Option<String>)>,
+    found_issue: Option<IssueHead>,
+    matching_moves: Vec<(&'static str, ProposedMove)>,
+}
+
+impl IssueDetail {
+    pub(crate) fn capture(state: &RuneShellState) -> Option<Self> {
+        let (issue_id, project) = state.with_workspace(|workspace| {
+            let Route::Issue { issue } = workspace.route() else {
+                return None;
+            };
+            Some((
+                issue.clone(),
+                workspace
+                    .active_project_id()
+                    .map(|id| id.0)
+                    .unwrap_or_default(),
+            ))
+        })?;
+
+        let mut found_issue: Option<IssueHead> = None;
+        let mut matching_moves: Vec<(&'static str, ProposedMove)> = Vec::new();
+        let mut keeper: Option<(&'static str, Option<String>)> = None;
+
+        if !project.is_empty() {
+            let at = AtProject::new(project.clone());
+            for (plugin, book) in contributions_by(state, points::ISSUES, &at) {
+                if let Some(issue) = book.issue(&issue_id) {
+                    for proposed in &book.moves {
+                        if proposed.issue == issue_id {
+                            matching_moves.push((plugin, proposed.clone()));
+                        }
+                    }
+                    found_issue = Some(issue.clone());
+                    keeper = Some((plugin, book.edit.clone()));
+                    break;
+                }
+            }
+        }
+
+        Some(Self {
+            project,
+            keeper,
+            found_issue,
+            matching_moves,
+        })
+    }
+
+    pub(crate) fn has_triage_slot(&self) -> bool {
+        !self.project.is_empty()
+            && ((self.found_issue.is_some() && self.keeper.is_some())
+                || !self.matching_moves.is_empty())
+    }
+
+    pub(crate) fn draw_triage(&self, theme: &Theme) -> Option<El> {
+        if self.project.is_empty() {
+            return None;
+        }
+        let mut stack = col().w_full().min_w(0.0).gap(sp(2.5));
+        let mut has_any = false;
+        if let (Some((plugin, edit_action)), Some(issue)) =
+            (&self.keeper, &self.found_issue)
+        {
+            stack = stack.child(issue_triage_bar(
+                plugin,
+                edit_action.as_deref(),
+                &self.project,
+                issue,
+                theme,
+            ));
+            has_any = true;
+        }
+        for (plugin, proposed) in &self.matching_moves {
+            stack = stack.child(proposed_moves_view(
+                plugin,
+                &self.project,
+                std::slice::from_ref(proposed),
+                theme,
+            ));
+            has_any = true;
+        }
+        has_any.then_some(stack)
+    }
+}
+
+fn proposed_moves_view(
     plugin: &'static str,
     proj_id: &str,
     moves: &[ProposedMove],
@@ -104,19 +243,13 @@ fn proposed_move_card(
                 .key(format!("move-confirm-{}", proposed.id))
                 .focusable(true)
                 .on_press(move |state: &mut RuneShellState| {
-                    if !confirm_action.is_empty() {
-                        let mut origin = Origin::default();
-                        origin
-                            .params
-                            .insert("project".to_owned(), confirm_proj.clone());
-                        dispatch_plugin_action(
-                            state,
-                            plugin,
-                            &confirm_action,
-                            &confirm_args,
-                            &origin,
-                        );
-                    }
+                    issue_action(
+                        state,
+                        plugin,
+                        &confirm_proj,
+                        &confirm_action,
+                        &confirm_args,
+                    );
                 }),
         )
         .child(
@@ -124,104 +257,17 @@ fn proposed_move_card(
                 .key(format!("move-refuse-{}", proposed.id))
                 .focusable(true)
                 .on_press(move |state: &mut RuneShellState| {
-                    if !refuse_action.is_empty() {
-                        let mut origin = Origin::default();
-                        origin
-                            .params
-                            .insert("project".to_owned(), refuse_proj.clone());
-                        dispatch_plugin_action(
-                            state,
-                            plugin,
-                            &refuse_action,
-                            &refuse_args,
-                            &origin,
-                        );
-                    }
+                    issue_action(
+                        state,
+                        plugin,
+                        &refuse_proj,
+                        &refuse_action,
+                        &refuse_args,
+                    );
                 }),
         );
 
     card.child(actions)
-}
-
-fn editing_key(issue: &str) -> String {
-    format!("issue-edit.{issue}")
-}
-
-fn draft_key(issue: &str, field: &str) -> String {
-    format!("issue-edit.{issue}.{field}.draft")
-}
-
-fn draft_text(
-    s: &RuneShellState,
-    plugin: &str,
-    issue: &str,
-    field: &str,
-    fallback: &str,
-) -> String {
-    let key = draft_key(issue, field);
-    if let Some(edit) = s.plugin_inputs.get(&format!("{plugin}:{key}")) {
-        return edit.text.clone();
-    }
-    s.with_workspace(|ws| {
-        ws.synced
-            .ui_state
-            .get(plugin, &key)
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-    })
-    .unwrap_or_else(|| fallback.to_owned())
-}
-
-/// Opens `issue`'s edit form, its fields seeded from the issue as it is.
-pub(crate) fn open_issue_edit(
-    state: &mut RuneShellState,
-    plugin: &'static str,
-    issue: &IssueHead,
-) {
-    for (field, value) in
-        [("title", &issue.title), ("description", &issue.description)]
-    {
-        let key = draft_key(&issue.id, field);
-        let input = format!("{plugin}:{key}");
-        state
-            .plugin_inputs
-            .insert(input.clone(), TextEdit::new(value.clone()));
-        state
-            .synced_plugin_inputs
-            .insert(input, (plugin.to_owned(), key.clone()));
-        state.sync_plugin_input_to_workspace(plugin, &key);
-    }
-    apply_plugin_request(
-        state,
-        plugin,
-        Request::Ui {
-            key: editing_key(&issue.id),
-            value: Some(Value::Bool(true)),
-        },
-    );
-}
-
-/// Closes `issue`'s edit form and forgets its drafts.
-fn close_issue_edit(
-    state: &mut RuneShellState,
-    plugin: &'static str,
-    issue: &str,
-) {
-    for field in ["title", "description"] {
-        let key = draft_key(issue, field);
-        let input = format!("{plugin}:{key}");
-        state.plugin_inputs.remove(&input);
-        state.synced_plugin_inputs.remove(&input);
-        state.clear_plugin_input_draft_in_workspace(plugin, &key);
-    }
-    apply_plugin_request(
-        state,
-        plugin,
-        Request::Ui {
-            key: editing_key(issue),
-            value: None,
-        },
-    );
 }
 
 fn issue_action(
@@ -241,9 +287,7 @@ fn issue_action(
     dispatch_plugin_action(state, plugin, action, args, &origin);
 }
 
-/// The bar under an issue's title: its priority, the moves the person
-/// may make by hand, and Edit, all with no run.
-pub(crate) fn issue_triage_bar(
+fn issue_triage_bar(
     plugin: &'static str,
     edit_action: Option<&str>,
     project: &str,
@@ -355,43 +399,4 @@ fn triage_button(
         .on_press(move |state: &mut RuneShellState| {
             issue_action(state, plugin, &project, &action, &args);
         })
-}
-
-#[derive(Clone)]
-pub(crate) struct PendingIssueEdit {
-    request: Option<String>,
-    title: String,
-    description: String,
-    error: Option<String>,
-}
-
-pub(crate) fn finish_issue_edit(
-    state: &mut RuneShellState,
-    plugin: &str,
-    request: &str,
-    error: Option<&str>,
-) {
-    let Some(key) = state.issue_edits.iter().find_map(|(key, edit)| {
-        (key.0 == plugin && edit.request.as_deref() == Some(request))
-            .then(|| key.clone())
-    }) else {
-        return;
-    };
-    if let Some(error) = error {
-        let edit = state
-            .issue_edits
-            .get_mut(&key)
-            .expect("matching issue edit");
-        edit.request = None;
-        edit.error = Some(error.to_owned());
-        return;
-    }
-    let edit = state.issue_edits.remove(&key).expect("matching issue edit");
-    let (plugin, _, issue) = key;
-    if draft_text(state, plugin, &issue, "title", "") == edit.title
-        && draft_text(state, plugin, &issue, "description", "")
-            == edit.description
-    {
-        close_issue_edit(state, plugin, &issue);
-    }
 }

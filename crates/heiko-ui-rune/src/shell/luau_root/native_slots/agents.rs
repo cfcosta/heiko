@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use crate::{
     RuneShellState,
-    plugin_page::plugin_page_width,
+    format::plugin_page_width,
     plugins,
     shell::{
         ContentFrame,

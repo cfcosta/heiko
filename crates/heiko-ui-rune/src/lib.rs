@@ -2,15 +2,10 @@
 
 mod composer;
 mod format;
-mod inbox_controls;
-mod issue_controls;
 pub mod machines;
-mod pairing_controls;
-mod plugin_page;
 pub mod plugins;
 mod sample;
 pub mod screen_runner;
-mod setup_controls;
 pub mod shell;
 pub mod state;
 mod workspace_view;

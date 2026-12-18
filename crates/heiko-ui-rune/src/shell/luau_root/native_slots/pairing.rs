@@ -1,16 +1,16 @@
-//! Pairing screen for connecting phones to a computer host.
+//! Pairing screen slot for connecting phones to a computer host.
 
 use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
     theme::{
+        Theme,
+        Type,
+        Weight,
         radius,
         size,
         sp,
         text_style,
         text_style_weighted,
-        Theme,
-        Type,
-        Weight,
     },
 };
 use heiko_ui_state::{
@@ -18,9 +18,30 @@ use heiko_ui_state::{
     route::Route,
     workspace::WorkspaceEvent,
 };
-use rune::{col, edit_access, row, text, text_input, El};
+use rune::{El, col, edit_access, row, text, text_input};
 
-use crate::state::{RuneShellState, ShellLayout};
+use crate::{
+    shell::ContentFrame,
+    state::{RuneShellState, ShellLayout},
+};
+
+pub(crate) fn draw_pair_flow(
+    state: &RuneShellState,
+    frame: &ContentFrame<'_>,
+) -> Option<El> {
+    let step = state.with_workspace(|ws| match ws.route() {
+        Route::Pair(step) => Some(*step),
+        _ => None,
+    })?;
+    Some(
+        col()
+            .w_full()
+            .h_full()
+            .min_h(0.)
+            .scroll(Default::default())
+            .child(pairing_body(state, step, frame.layout, frame.theme)),
+    )
+}
 
 fn btn_size(layout: ShellLayout) -> BtnSize {
     if layout.is_phone() {
@@ -75,41 +96,7 @@ fn summary_row(label: &str, value: impl Into<String>, t: &Theme) -> El {
         )
 }
 
-pub(crate) fn start_scan(state: &mut RuneShellState) {
-    state.update_workspace(|ws| {
-        ws.pairing
-            .update(PairingUpdate::Progress(Progress::Scanning));
-        let mut events = ws.navigate(Route::Pair(PairStep::Scan));
-        events.push(WorkspaceEvent::Pair(PairRequest::Scan));
-        ((), events)
-    });
-    state.overlay.dismiss();
-}
-
-pub(crate) fn enter_address(state: &mut RuneShellState) {
-    state.update_workspace(|ws| {
-        let cancel =
-            ws.route() == &Route::Pair(PairStep::Scan) && ws.pairing.leave();
-        let mut events = ws.navigate(Route::Pair(PairStep::Address));
-        if cancel {
-            events.insert(0, WorkspaceEvent::Pair(PairRequest::Cancel));
-        }
-        ((), events)
-    });
-}
-
-pub(crate) fn cancel_pairing(state: &mut RuneShellState) {
-    state.pair_code_mut().clear();
-    state.update_workspace(|ws| {
-        let event = ws
-            .pairing
-            .leave()
-            .then_some(WorkspaceEvent::Pair(PairRequest::Cancel));
-        ((), event.into_iter().collect())
-    });
-}
-
-pub(crate) fn pairing_body(
+fn pairing_body(
     s: &RuneShellState,
     step: PairStep,
     layout: ShellLayout,
@@ -176,32 +163,32 @@ pub(crate) fn pairing_body(
                 fingerprint,
             } => {
                 let mut cert_card = col()
-                        .key("pair-compare-card")
-                        .w_full()
-                        .min_w(0.0)
-                        .padding(sp(3.0))
-                        .gap(sp(1.5))
-                        .radius(radius::CONTROL)
-                        .fill(t.bg)
-                        .border(size::LINE, t.border_strong)
-                        .child(
-                            text(format!("Confirm certificate for {address}"))
-                                .font(text_style(Type::LABEL))
-                                .color(t.bright)
-                                .wrap(),
-                        )
-                        .child(
-                            text("Check that this fingerprint matches the one shown in heiko on your computer before pairing.")
-                                .font(text_style(Type::BODY))
-                                .color(t.text_soft)
-                                .wrap(),
-                        )
-                        .child(
-                            text(fingerprint.short())
-                                .font(text_style(Type::NAME))
-                                .color(t.text)
-                                .wrap(),
-                        );
+                    .key("pair-compare-card")
+                    .w_full()
+                    .min_w(0.0)
+                    .padding(sp(3.0))
+                    .gap(sp(1.5))
+                    .radius(radius::CONTROL)
+                    .fill(t.bg)
+                    .border(size::LINE, t.border_strong)
+                    .child(
+                        text(format!("Confirm certificate for {address}"))
+                            .font(text_style(Type::LABEL))
+                            .color(t.bright)
+                            .wrap(),
+                    )
+                    .child(
+                        text("Check that this fingerprint matches the one shown in heiko on your computer before pairing.")
+                            .font(text_style(Type::BODY))
+                            .color(t.text_soft)
+                            .wrap(),
+                    )
+                    .child(
+                        text(fingerprint.short())
+                            .font(text_style(Type::NAME))
+                            .color(t.text)
+                            .wrap(),
+                    );
                 for line in fingerprint.lines() {
                     cert_card = cert_card.child(
                         text(line).font(text_style(Type::NAME)).color(t.muted),

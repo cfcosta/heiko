@@ -1009,3 +1009,25 @@ fn workspace_run_footer_for(
         .pb(sp(4.0))
         .child(composer_stack)
 }
+
+pub(crate) fn draw_new_run_composer(
+    state: &RuneShellState,
+    layout: ShellLayout,
+    theme: &Theme,
+    installation: u64,
+) -> Option<El> {
+    let project = state.with_workspace(|ws| ws.active_project_id());
+    let permits: ComposerAuthority = Rc::new(move |s| {
+        matches!(
+            &s.window_root,
+            crate::shell::root::ActiveRoot::Installed {
+                installation: active,
+                ..
+            } if *active == installation
+        ) && s.with_workspace(|workspace| {
+            workspace.route() == &Route::NewRun
+                && workspace.active_project_id() == project
+        })
+    });
+    draw_scoped_composer(state, layout, theme, permits)
+}

@@ -172,3 +172,17 @@ pub(crate) fn content_width(s: &RuneShellState, layout: ShellLayout) -> f32 {
         (base - size::SIDEBAR - sp(12.0)).max(320.0)
     }
 }
+
+pub(crate) fn plugin_page_width(
+    s: &RuneShellState,
+    layout: ShellLayout,
+    framed: bool,
+) -> f32 {
+    if framed {
+        content_width(s, layout)
+    } else if layout.is_phone() {
+        s.screen_width()
+    } else {
+        (s.screen_width() - size::SIDEBAR).max(320.0)
+    }
+}

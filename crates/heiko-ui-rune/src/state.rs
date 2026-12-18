@@ -440,7 +440,7 @@ pub struct RuneShellState {
     pub(crate) forks: HashMap<RunId, ForkIntent>,
     pub(crate) issue_edits: HashMap<
         (&'static str, String, String),
-        crate::issue_controls::PendingIssueEdit,
+        crate::shell::luau_root::ui_dispatch::issues::PendingIssueEdit,
     >,
     /// Typed desktop host actions requested by the UI or plugins (URLs, editor, terminal, file reveal).
     pub desktop_actions: Vec<DesktopAction>,
@@ -1098,7 +1098,7 @@ impl RuneShellState {
                 let err = error.as_deref();
                 self.finish_composer_save(plugin, request, err);
                 crate::plugins::finish_plugin_save(self, plugin, request, err);
-                crate::issue_controls::finish_issue_edit(
+                crate::shell::luau_root::ui_dispatch::issues::finish_issue_edit(
                     self, plugin, request, err,
                 );
                 crate::shell::finish_issue_triage(self, plugin, request, err);

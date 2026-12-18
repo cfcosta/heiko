@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use heiko_ui_plugin::points::{SetupAt, SetupView};
 use heiko_ui_state::{
-    pairing::{PairStep, Progress as PairProgress},
+    pairing::{PairRequest, PairStep, PairingUpdate, Progress as PairProgress},
     route::Route,
     setup::{CloneState, ReposState, SetupStep},
     workspace::{
@@ -19,9 +19,7 @@ use serde_json::json;
 
 use crate::{
     RuneShellState,
-    pairing_controls,
     plugins::{plugin_setup_meta, plugin_setup_steps},
-    setup_controls,
     shell::luau_root::{
         canonical_digest as digest,
         display_capped as capped,
@@ -94,7 +92,7 @@ pub(super) fn apply(
                 .trim()
                 .is_empty()
             {
-                setup_controls::submit_first_run(state);
+                submit_first_run(state);
             }
         }
         SetupDispatchEvent::SetupReadySkip => {
@@ -111,7 +109,7 @@ pub(super) fn apply(
             if state.with_workspace(|ws| {
                 ws.route() == &Route::Pair(PairStep::Welcome)
             }) {
-                pairing_controls::start_scan(state);
+                start_scan(state);
             }
         }
         SetupDispatchEvent::PairFlowAddress => {
@@ -125,7 +123,7 @@ pub(super) fn apply(
                     )
                 )
             }) {
-                pairing_controls::enter_address(state);
+                enter_address(state);
             }
         }
         SetupDispatchEvent::PairFlowBack => {
@@ -152,7 +150,7 @@ pub(super) fn apply(
                     )
             });
             if allowed {
-                pairing_controls::cancel_pairing(state);
+                cancel_pairing(state);
             }
         }
         SetupDispatchEvent::PairFlowDone => {
@@ -658,4 +656,51 @@ fn apply_repo_add_retry_clone(state: &mut RuneShellState, row: &str) {
             ((), ws.retry_clone(&name).into_iter().collect())
         });
     }
+}
+
+/// Starts the first run in the project being set up (issue #109): at
+/// once when it is cloned, else once it is; the task stays typed while
+/// it waits.
+pub(crate) fn submit_first_run(state: &mut RuneShellState) {
+    let prompt = state
+        .synced_edit(crate::SyncedField::SetupFirstTask)
+        .text()
+        .to_owned();
+    let model = state.active_model_choice();
+    let now = heiko_ui_state::class_a::now_nanos();
+    state.update_workspace(|ws| ((), ws.start_first_run(prompt, model, now)));
+}
+
+fn start_scan(state: &mut RuneShellState) {
+    state.update_workspace(|ws| {
+        ws.pairing
+            .update(PairingUpdate::Progress(PairProgress::Scanning));
+        let mut events = ws.navigate(Route::Pair(PairStep::Scan));
+        events.push(WorkspaceEvent::Pair(PairRequest::Scan));
+        ((), events)
+    });
+    state.overlay.dismiss();
+}
+
+fn enter_address(state: &mut RuneShellState) {
+    state.update_workspace(|ws| {
+        let cancel =
+            ws.route() == &Route::Pair(PairStep::Scan) && ws.pairing.leave();
+        let mut events = ws.navigate(Route::Pair(PairStep::Address));
+        if cancel {
+            events.insert(0, WorkspaceEvent::Pair(PairRequest::Cancel));
+        }
+        ((), events)
+    });
+}
+
+fn cancel_pairing(state: &mut RuneShellState) {
+    state.pair_code_mut().clear();
+    state.update_workspace(|ws| {
+        let event = ws
+            .pairing
+            .leave()
+            .then_some(WorkspaceEvent::Pair(PairRequest::Cancel));
+        ((), event.into_iter().collect())
+    });
 }

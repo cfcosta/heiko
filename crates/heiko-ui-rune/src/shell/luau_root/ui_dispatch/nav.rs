@@ -155,7 +155,7 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
                         digest((owner, &item.id, index, action)) == id
                     })
             {
-                crate::inbox_controls::apply_inbox_plugin_answer(
+                apply_inbox_plugin_answer(
                     state,
                     owner,
                     &project.unwrap_or_default(),
@@ -611,4 +611,41 @@ fn apply_title_policy(state: &mut RuneShellState, package: Option<&str>) {
         choose_luau_title_policy(ws, &choice)
     });
     state.pending_workspace_events.extend(effect);
+}
+
+pub(crate) fn apply_inbox_plugin_answer(
+    state: &mut RuneShellState,
+    plugin: &'static str,
+    project: &str,
+    item: &heiko_ui_plugin::points::InboxItem,
+    action: &heiko_ui_plugin::points::InboxAction,
+) {
+    state.record_resolved_inbox(crate::state::ResolvedInboxItem {
+        id: crate::state::inbox_plugin_resolution_id(plugin, &item.id),
+        project_id: project.to_owned(),
+        run_id: item.run.as_ref().map(|run| run.0.to_string()),
+        title: item.title.clone(),
+        summary: item.line.clone(),
+        resolution: if action.said.trim().is_empty() {
+            action.label.clone()
+        } else {
+            action.said.clone()
+        },
+    });
+    let mut origin = heiko_ui_state::plugins::Origin {
+        run: item.run.clone(),
+        params: Default::default(),
+    };
+    if !project.is_empty() {
+        origin
+            .params
+            .insert("project".to_owned(), project.to_owned());
+    }
+    crate::plugins::dispatch_plugin_action(
+        state,
+        plugin,
+        &action.action,
+        &action.args,
+        &origin,
+    );
 }

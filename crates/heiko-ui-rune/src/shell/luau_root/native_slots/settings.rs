@@ -8,7 +8,8 @@ use rune::{El, col};
 
 use crate::{
     RuneShellState,
-    plugin_page::{local_plugin_page, plugin_page_width},
+    format::plugin_page_width,
+    plugins::local_plugin_page,
     shell::{
         ContentFrame,
         luau_root::{
