@@ -75,12 +75,12 @@ local function open_triage_chat(app)
 	assert(row_idx ~= nil, "missing triage-bot row on agents overview")
 	for index = row_idx + 1, #elements do
 		local el = elements[index]
-		if el.kind == "button" and el.text == "Open chat" and el.x >= 244 then
+		if el.kind == "button" and el.text == "Open triage-bot" and el.x >= 244 then
 			app:click(el.id)
 			return
 		end
 	end
-	error("missing Open chat button for triage-bot")
+	error("missing Open button for triage-bot")
 end
 
 t.screen("client_agent_keys adds replaces cancels and removes through trusted slot", function(app)

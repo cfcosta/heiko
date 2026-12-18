@@ -132,8 +132,8 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:assert_layout_clean()
 
 			-- Open beta's agent conversation -> inspector preview shows beta's wakes.
-			local open_beta = find_row_button(app, "beta", "Open chat", min_x)
-			assert(open_beta ~= nil, "expected Open chat button for beta")
+			local open_beta = find_row_button(app, "beta", "Open beta", min_x)
+			assert(open_beta ~= nil, "expected Open button for beta")
 			app:click(open_beta.id)
 			app:assert_route('Run(RunId("run-beta"))')
 			app:take_events()
@@ -239,7 +239,7 @@ t.screen("client_agent_wakes rejects stale confirmation and keeps item visible o
 	app:host_update({ Run = make_run("run-beta", "proj-beta") })
 	app:take_events()
 
-	local open_beta = find_row_button(app, "beta", "Open chat", min_x)
+	local open_beta = find_row_button(app, "beta", "Open beta", min_x)
 	assert(open_beta ~= nil)
 	app:click(open_beta.id)
 	local see_all = find_button(app, "See all", nil)

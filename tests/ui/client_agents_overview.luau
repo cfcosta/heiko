@@ -127,9 +127,9 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(allow_events[1].PluginAct.plugin, "heiko-agents")
 			t.equal(allow_events[1].PluginAct.action, { act = "allow_more", agent = "triage-bot-beta" })
 
-			-- Open chat for the 2nd similarly named agent -> navigates to its exact run.
-			local open_btn = find_row_button(app, "triage-bot-beta", "Open chat", min_x)
-			assert(open_btn ~= nil, "expected Open chat button for triage-bot-beta")
+			-- The row's Open button (named "Open <agent>") for the 2nd similarly named agent -> navigates to its exact run.
+			local open_btn = find_row_button(app, "triage-bot-beta", "Open triage-bot-beta", min_x)
+			assert(open_btn ~= nil, "expected Open button for triage-bot-beta")
 			app:assert_hittable(open_btn.id)
 			app:click(open_btn.id)
 			app:assert_route('Run(RunId("run-triage-2"))')
