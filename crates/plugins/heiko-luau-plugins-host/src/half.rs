@@ -191,13 +191,18 @@ impl HostHalf for LuauPluginsHost {
             .map(|_| "agent");
         // `env.run`: the project's id, which keys each plugin's store,
         // and the repositories the run works in, its home first.
-        let info = crate::place::run_info(
+        let mut info = crate::place::run_info(
             kind,
             run.project.id.as_str(),
             &run.repos,
             repo_kind,
             &run.model,
         );
+        if run.is_external_agent()
+            && let Some(obj) = info.as_object_mut()
+        {
+            obj.insert("external".into(), serde_json::Value::Bool(true));
+        }
         let decide = run
             .services
             .get::<std::sync::Arc<dyn heiko_decide::Decider>>()

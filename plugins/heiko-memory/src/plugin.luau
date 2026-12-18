@@ -285,7 +285,8 @@ function steps.memory_forget(input)
 end
 
 local function writer(model_, env)
-	local picked = ui_settings.model(env.settings, env.models)
+	local run_model = env.run and env.run.model or nil
+	local picked = ui_settings.model(env.settings, env.models, run_model)
 	if picked then
 		return picked
 	end
@@ -749,6 +750,9 @@ local plugin = heiko.plugin({
 
 	run_end = function(run, model, env)
 		if not env.settings.after_each_run or is_sub_agent(env) then
+			return
+		end
+		if env.run and env.run.external then
 			return
 		end
 		if type(run) == "table" and run.stop == "Cancelled" then

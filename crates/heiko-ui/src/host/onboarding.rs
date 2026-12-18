@@ -71,6 +71,30 @@ impl Host {
             .find_map(|(_, provider)| provider.stopped())
     }
 
+    /// Why the provider owning `run`'s model stopped it, if any. Never
+    /// attributes another provider's stopped state (e.g. a ChatGPT usage
+    /// limit) to a run using a different provider (e.g. Antigravity CLI).
+    pub(crate) fn stopped_for(
+        &self,
+        run: &RunId,
+    ) -> Option<heiko_ui_plugin::provider::Stopped> {
+        let model = self
+            .session_of(run)
+            .choice
+            .map(|choice| choice.model)
+            .filter(|model| !model.is_empty());
+        match model {
+            Some(model) => self
+                .providers()
+                .into_iter()
+                .find(|(_, provider)| {
+                    provider.is_ready() && provider.owns_model(&model)
+                })
+                .and_then(|(_, provider)| provider.stopped()),
+            None => self.stopped(),
+        }
+    }
+
     pub(super) fn access_label(&self) -> String {
         let labels: Vec<String> = self
             .providers()

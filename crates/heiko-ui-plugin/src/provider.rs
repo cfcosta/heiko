@@ -973,6 +973,21 @@ impl Llm for ProviderLlm {
         &self,
         mut settings: Settings,
     ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
+        if !settings.model.is_empty()
+            && self.providers().iter().any(|provider| {
+                provider.is_ready()
+                    && provider.owns_model(&settings.model)
+                    && provider.llm().is_none()
+            })
+        {
+            return Box::pin(std::future::ready(Err(LlmError {
+                message: format!(
+                    "model `{}` runs through an external CLI agent and does \
+                     not support direct model requests",
+                    settings.model
+                ),
+            })));
+        }
         match self.for_model(&settings.model) {
             Some((provider, llm)) => {
                 // The active account or provider may have changed since the host built
@@ -1270,5 +1285,93 @@ mod tests {
                 other => assert_eq!(shown, other),
             }
         }
+    }
+
+    struct FakeExternalOnlyProvider {
+        tag: &'static str,
+        model: &'static str,
+    }
+
+    impl Provider for FakeExternalOnlyProvider {
+        fn label(&self) -> Option<String> {
+            Some(self.tag.to_owned())
+        }
+
+        fn llm(&self) -> Option<Arc<dyn Llm>> {
+            None
+        }
+
+        fn is_ready(&self) -> bool {
+            true
+        }
+
+        fn models(&self) -> Vec<ModelOption> {
+            vec![ModelOption {
+                id: self.model.to_owned(),
+                name: None,
+                context: 128_000,
+                reasoning: false,
+                speeds: Vec::new(),
+                efforts: Vec::new(),
+                provider: self.tag.to_owned(),
+                provider_label: self.tag.to_owned(),
+                tier: Some(ModelTier::Balanced),
+            }]
+        }
+
+        fn stopped(&self) -> Option<Stopped> {
+            None
+        }
+
+        fn cache_lapse<'a>(&'a self, _: &'a str) -> Lapse<'a> {
+            Box::pin(std::future::ready(None))
+        }
+    }
+
+    #[test]
+    fn provider_llm_does_not_fall_back_from_external_model_to_other_provider() {
+        use futures_util::FutureExt as _;
+
+        let gpt_in = Arc::new(AtomicBool::new(true));
+        let mut fills = Fills::default();
+        fills.declare(PROVIDER.name(), &["heiko-chatgpt", "heiko-antigravity"]);
+        fills.filling("heiko-chatgpt", &[PROVIDER.name().to_owned()]);
+        fills.fill(
+            &PROVIDER,
+            Arc::new(FakeProvider {
+                tag: "chatgpt",
+                model: "gpt-6-luna",
+                signed_in: gpt_in,
+            }) as Arc<dyn Provider>,
+        );
+        fills.filling("heiko-antigravity", &[PROVIDER.name().to_owned()]);
+        fills.fill(
+            &PROVIDER,
+            Arc::new(FakeExternalOnlyProvider {
+                tag: "antigravity",
+                model: "antigravity/gemini-3-pro",
+            }) as Arc<dyn Provider>,
+        );
+
+        let llm = ProviderLlm::new(Arc::new(Mutex::new(fills)));
+        let err = llm
+            .open(Settings {
+                model: "antigravity/gemini-3-pro".to_owned(),
+                ..Settings::default()
+            })
+            .now_or_never()
+            .expect("ready immediately")
+            .err()
+            .expect("external model must not fall back to chatgpt");
+        assert!(
+            !err.message.starts_with("routed:chatgpt:"),
+            "unexpectedly routed external model to chatgpt: {}",
+            err.message
+        );
+        assert!(
+            err.message.contains("external CLI agent"),
+            "unexpected error: {}",
+            err.message
+        );
     }
 }

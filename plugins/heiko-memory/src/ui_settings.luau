@@ -20,12 +20,36 @@ function M.user_wake_lines(settings)
 	return math.clamp(math.floor(project_lines / 3 + 0.5), tree.MIN_WAKE_LINES, tree.USER_WAKE_LINES * 2)
 end
 
-function M.model(settings, models)
+local function models_for_run(models, run_model)
+	if type(models) ~= "table" or type(run_model) ~= "string" or run_model == "" then
+		return models
+	end
+	local provider = nil
+	for _, option in ipairs(models) do
+		if type(option) == "table" and option.id == run_model then
+			provider = option.provider
+			break
+		end
+	end
+	if type(provider) ~= "string" or provider == "" then
+		return models
+	end
+	local scoped = {}
+	for _, option in ipairs(models) do
+		if type(option) == "table" and option.provider == provider then
+			table.insert(scoped, option)
+		end
+	end
+	return scoped
+end
+
+function M.model(settings, models, run_model)
 	if settings and settings.follow_chat then
 		return nil
 	end
 	local family = settings and settings.family or "luna"
-	local model = heiko.find_model(models, family)
+	local pool = models_for_run(models, run_model)
+	local model = heiko.find_model(pool, family)
 	if model == nil then
 		return nil
 	end

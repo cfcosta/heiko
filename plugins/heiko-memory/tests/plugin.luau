@@ -326,3 +326,49 @@ t.case("start refreshes full wake mid-chat once omitted_before settles to 0", fu
 	-- Turn 4 deduplicates again.
 	t.equal(chat:start({ input = "turn 4" }), nil)
 end)
+
+t.case("external agent runs skip post-run distillation instead of calling another provider", function()
+	local inferred = 0
+	local run = t.run({
+		project = "alpha",
+		model = "antigravity/gemini-3-pro",
+		external = true,
+		models = {
+			{ id = "gpt-6-luna", family = "luna", provider = "heiko-chatgpt", efforts = { "low", "medium" } },
+			{ id = "antigravity/gemini-3-pro", provider = "heiko-antigravity", efforts = { "low", "medium" } },
+		},
+		transcript = {
+			{ role = "user", text = "Please remember this convention for future work." },
+			{ role = "assistant", text = "Got it, noted." },
+		},
+		infer = function()
+			inferred += 1
+			error("ChatGPT usage limit reached until tomorrow")
+		end,
+	})
+	run:run_end({ stop = "Stop", turns = 2 })
+	t.equal(inferred, 0)
+	t.equal(run:view().notes, {})
+end)
+
+t.case("non-ChatGPT runs keep memory distillation on their own provider", function()
+	local requested_models = {}
+	local run = t.run({
+		project = "alpha",
+		model = "google/gemini-3-flash",
+		models = {
+			{ id = "gpt-6-luna", family = "luna", provider = "heiko-chatgpt", efforts = { "low", "medium" } },
+			{ id = "google/gemini-3-flash", provider = "heiko-google", efforts = { "low", "medium" } },
+		},
+		transcript = {
+			{ role = "user", text = "Please remember this convention for future work." },
+			{ role = "assistant", text = "Got it, noted." },
+		},
+		infer = function(req)
+			table.insert(requested_models, req.model or "chat")
+			return "nothing to save"
+		end,
+	})
+	run:run_end({ stop = "Stop", turns = 2 })
+	t.equal(requested_models, { "chat" })
+end)

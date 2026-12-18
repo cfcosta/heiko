@@ -3023,9 +3023,10 @@ impl Host {
                     }
                     let stopped = match &event {
                         RunEvent::RunEnd {
+                            run,
                             stop: StopReason::Error(_),
                             ..
-                        } => host_ref.stopped(),
+                        } => host_ref.stopped_for(run),
                         _ => None,
                     };
                     let steered = match &event {
