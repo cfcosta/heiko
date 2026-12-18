@@ -61,18 +61,21 @@ local function render(repos: any, viewport: heiko.VirtualViewport?, _nav: heiko.
 	local footer: { heiko.Piece } = {}
 	local more_label = kit.non_empty(repos.more)
 	if more_label then
-		table.insert(footer, ui.button(more_label, dispatch({ kind = "setup_repos_more" }), "more"))
+		table.insert(footer, ui.style(ui.button(more_label, dispatch({ kind = "setup_repos_more" }), "more"), { variant = "secondary" }))
 	end
-	table.insert(footer, ui.style(ui.button(repos.submit, dispatch({ kind = "setup_repos_submit" }), "clone"), { disabled = not repos.can_submit }))
+	table.insert(footer, ui.style(ui.button(repos.submit, dispatch({ kind = "setup_repos_submit" }), "clone"), { disabled = not repos.can_submit, variant = "primary" }))
 	if not repos.can_submit and repos.unavailable_selected > 0 then
 		table.insert(header, kit.caption("Review unavailable selections before cloning."))
 	elseif not repos.can_submit and repos.show_project_name then
 		table.insert(header, kit.caption("Enter a project name to continue."))
 	end
 	if repos.can_skip then
-		table.insert(footer, ui.button("Skip for now", dispatch({ kind = "setup_repos_skip" }), "skip"))
+		table.insert(footer, ui.style(ui.button("Skip for now", dispatch({ kind = "setup_repos_skip" }), "skip"), { variant = "ghost" }))
 	end
-	return ui.with_header(kit.stack(header, "small"), ui.with_footer(list, kit.row(footer, "small")))
+	return ui.with_header(
+		ui.style(ui.stack(header), { spacing = "small", max_width = 640 }),
+		ui.with_footer(list, ui.style(ui.row(footer), { spacing = "small", max_width = 640 }))
+	)
 end
 
 return table.freeze({ render = render })

@@ -73,7 +73,7 @@ local function render(view_arg: heiko.ChatGptAccount, window: heiko.Window, _nav
 	local pieces: { heiko.Piece } = {}
 
 	if view.placement == "setup" then
-		table.insert(pieces, ui.style(ui.text(setup_heading(view.phase)), { text = "heading" }))
+		table.insert(pieces, ui.style(ui.text(setup_heading(view.phase)), { text = "title" }))
 		table.insert(pieces, ui.text(view.summary))
 
 		local active = view.active_account
@@ -142,16 +142,19 @@ local function render(view_arg: heiko.ChatGptAccount, window: heiko.Window, _nav
 		if view.can_continue then
 			table.insert(
 				actions,
-				ui.button("Continue", dispatch({ kind = "chatgpt_continue" }), "chatgpt-continue")
+				ui.style(ui.button("Continue", dispatch({ kind = "chatgpt_continue" }), "chatgpt-continue"), { variant = "primary" })
 			)
 		end
 		if view.can_enable_plan_use then
 			table.insert(
 				actions,
-				ui.button(
-					"Enable ChatGPT plan use",
-					dispatch({ kind = "chatgpt_sign_in", consent = true }),
-					"chatgpt-enable-plan-use"
+				ui.style(
+					ui.button(
+						"Enable ChatGPT plan use",
+						dispatch({ kind = "chatgpt_sign_in", consent = true }),
+						"chatgpt-enable-plan-use"
+					),
+					{ variant = "primary" }
 				)
 			)
 		end
@@ -162,20 +165,26 @@ local function render(view_arg: heiko.ChatGptAccount, window: heiko.Window, _nav
 				else "Continue with ChatGPT →"
 			table.insert(
 				actions,
-				ui.button(
-					label,
-					dispatch({ kind = "chatgpt_sign_in", consent = false }),
-					"chatgpt-sign-in"
+				ui.style(
+					ui.button(
+						label,
+						dispatch({ kind = "chatgpt_sign_in", consent = false }),
+						"chatgpt-sign-in"
+					),
+					{ variant = "primary" }
 				)
 			)
 		end
 		if view.can_cancel then
 			table.insert(
 				actions,
-				ui.button(
-					"Cancel",
-					dispatch({ kind = "chatgpt_cancel", attempt = view.attempt }),
-					"chatgpt-cancel"
+				ui.style(
+					ui.button(
+						"Cancel",
+						dispatch({ kind = "chatgpt_cancel", attempt = view.attempt }),
+						"chatgpt-cancel"
+					),
+					{ variant = "ghost" }
 				)
 			)
 		end
