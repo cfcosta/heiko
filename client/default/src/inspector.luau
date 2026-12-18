@@ -8,6 +8,7 @@ local kit = require("ui-kit")
 local DRAWER = "inspector-drawer"
 local CONTEXT_WINDOW_TOKENS = 272000
 local METER_TICKS = 24
+local LABEL_COL_WIDTH = 88
 
 local function parse_tokens(raw: string): number
 	local trimmed = string.match(raw, "^%s*(.-)%s*$") or ""
@@ -37,18 +38,24 @@ local function context_meter(tokens: string): string
 end
 
 local function meta_row(label: string, value: heiko.Piece): heiko.Piece
+	local label_col = ui.style(
+		ui.row({ ui.style(ui.text(label), { text = "caption" }) }),
+		{ max_width = LABEL_COL_WIDTH, align = "center" }
+	)
+	local value_col = ui.style(
+		ui.row({ value }),
+		{ grow = true, align = "center" }
+	)
 	return ui.style(
-		ui.row({
-			ui.style(ui.text(label), { text = "caption" }),
-			value,
-		}),
-		{ justify = "between", align = "center", spacing = "small" }
+		ui.row({ label_col, value_col }),
+		{ align = "center", spacing = "small" }
 	)
 end
 
 local function detail_body(
 	insp: any,
-	window: any
+	window: any,
+	nav: heiko.Navigation
 ): heiko.Piece
 	local sections: { heiko.Piece } = {}
 	local details = insp.details
@@ -65,13 +72,19 @@ local function detail_body(
 			meta_row("Mode", ui.badge(details.mode)),
 			meta_row("Agent", ui.style(ui.text(details.agent), { text = "body" })),
 		}
+		if type(details.started) == "string" and #details.started > 0 then
+			table.insert(
+				meta_items,
+				meta_row("Started", ui.style(ui.text(details.started), { text = "body" }))
+			)
+		end
 		if type(details.error) == "string" and #details.error > 0 then
 			table.insert(
 				meta_items,
 				ui.style(ui.text("Error · " .. details.error), { text = "caption", tone = "bad" })
 			)
 		end
-		table.insert(sections, ui.style(ui.stack(meta_items), { spacing = "small" }))
+		table.insert(sections, ui.style(ui.stack(meta_items), { spacing = "normal" }))
 
 		local repo_items: { heiko.Piece } = {}
 		if #details.repositories == 0 then
@@ -79,23 +92,31 @@ local function detail_body(
 		else
 			table.insert(repo_items, ui.style(ui.text("Repositories"), { text = "caption" }))
 			for _, repo in details.repositories do
-				table.insert(repo_items, ui.style(ui.text(repo), { text = "body", icon = "repo" }))
+				table.insert(repo_items, ui.style(ui.text(repo), { text = "body", icon = "fork" }))
 			end
 		end
-		if chrome ~= nil and chrome.available and type(chrome.branch) == "string" and #chrome.branch > 0 then
+		if
+			chrome ~= nil
+			and chrome.available
+			and type(chrome.branch) == "string"
+			and #chrome.branch > 0
+			and chrome.branch ~= "main"
+			and chrome.branch ~= "master"
+		then
 			table.insert(repo_items, meta_row("Branch", ui.badge(chrome.branch)))
 		end
 		table.insert(sections, ui.style(ui.stack(repo_items), { spacing = "small" }))
 
+		local context_style: heiko.Style = { text = "body" }
+		if parse_tokens(details.tokens) > 0 then
+			context_style.meter = context_meter(details.tokens)
+		end
 		table.insert(
 			sections,
 			ui.style(
 				ui.stack({
 					ui.style(ui.text("Context"), { text = "caption" }),
-					ui.style(ui.text(details.tokens .. " tokens"), {
-						text = "body",
-						meter = context_meter(details.tokens),
-					}),
+					ui.style(ui.text(details.tokens .. " tokens"), context_style),
 				}),
 				{ spacing = "small" }
 			)
@@ -118,22 +139,52 @@ local function detail_body(
 		end
 	end
 
-	local content = ui.style(ui.stack(sections), { spacing = "normal" })
+	local content = ui.style(ui.stack(sections), { spacing = "large" })
+
+	local details_action: any = if insp.placement == "drawer"
+		then nav.dismiss_overlay(DRAWER)
+		else { kind = "inspector_toggle" }
+	local details_row = ui.style(
+		ui.row({
+			ui.style(
+				ui.button("Details", details_action, "inspector-footer-details"),
+				{
+					variant = "ghost",
+					grow = true,
+					accessible_name = "Hide details",
+				}
+			),
+			ui.style(ui.text(""), { text = "caption", icon = "chevron" }),
+		}),
+		{ align = "center", spacing = "small" }
+	)
+
+	local events_chevron = if insp.events_open then "down" else "chevron"
+	local events_row = ui.style(
+		ui.row({
+			ui.style(
+				ui.button(
+					"Events",
+					{ kind = "inspector_toggle_events" },
+					"inspector-events-toggle"
+				),
+				{
+					selected = insp.events_open,
+					variant = "ghost",
+					grow = true,
+					accessible_name = string.format("Events (%d)", insp.event_count),
+				}
+			),
+			ui.style(ui.text(tostring(insp.event_count)), { text = "caption" }),
+			ui.style(ui.text(""), { text = "caption", icon = events_chevron }),
+		}),
+		{ align = "center", spacing = "small" }
+	)
 
 	local footer_items: { heiko.Piece } = {
-		ui.style(
-			ui.button(
-				"Events",
-				{ kind = "inspector_toggle_events" },
-				"inspector-events-toggle"
-			),
-			{
-				selected = insp.events_open,
-				variant = "ghost",
-				badge = tostring(insp.event_count),
-				accessible_name = string.format("Events (%d)", insp.event_count),
-			}
-		),
+		details_row,
+		ui.rule(),
+		events_row,
 	}
 	if insp.events_open then
 		if #insp.events == 0 then
@@ -252,7 +303,7 @@ local function render_panel(
 
 	local body: heiko.Piece
 	if insp.selected == "details" then
-		body = detail_body(insp, window)
+		body = detail_body(insp, window, nav)
 		local slot_ctx = { navigation = nav, children = children }
 		for _, header_piece in registry.slot("inspector.details", window, slot_ctx) do
 			body = ui.with_header(header_piece, body)
