@@ -3,7 +3,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -11,7 +11,7 @@ use heiko_ai::{
     llm::Llm,
     openrouter::{
         AccountId,
-        AccountRecord,
+        AccountStore,
         CREDITS_URL,
         Loopback,
         OpenRouter,
@@ -38,13 +38,12 @@ use heiko_ui_plugin::{
         ModelTier,
         OAUTH_CANCELLED,
         OAuthHost,
-        OAuthSignInTracker,
+        OAuthPlan,
         Provider,
         StopAction,
         Stopped,
         StoppingRecovery,
         SyncModels,
-        existing_subdir,
         provider_catalog_info,
         refusal_stopped,
         spawn_model_sync,
@@ -58,7 +57,7 @@ use crate::{
     LABEL,
     plan_account,
     plan_models,
-    ui::{Account, Act, Data, OpenRouterUi, SignIn},
+    ui::{Act, Data, OpenRouterUi, SignIn},
 };
 
 /// The host half for heiko's registry.
@@ -126,8 +125,7 @@ impl Host {
                         account: signed_in.account.label,
                     },
                 };
-                provider.client.clear();
-                provider.catalog.clear_ram();
+                provider.forget();
                 if matches!(next, SignIn::Connected { .. }) {
                     spawn_model_sync(provider, cx);
                 }
@@ -138,27 +136,19 @@ impl Host {
     }
 
     async fn sign_out(&self) -> Result<(), String> {
-        let Some(store) = self.0.provider.saved().await else {
-            return Ok(());
-        };
-        let Some(account) = store.active_async().await.ok().flatten() else {
+        let Some((store, account)) = self.0.provider.active_saved().await
+        else {
             return Ok(());
         };
         let auth = OpenRouterAuth::new(store);
         auth.sign_out(&account).await.map_err(|e| e.to_string())?;
-        self.0.provider.client.clear();
-        self.0.provider.catalog.clear_ram();
+        self.0.provider.forget();
         self.0.set(SignIn::None);
         Ok(())
     }
 
     async fn switch(&self, account: &str) -> Result<(), String> {
-        self.0
-            .provider
-            .switch_account(&self.0.state, account)
-            .await?;
-        self.0.provider.catalog.clear_ram();
-        self.0.cx.refresh();
+        self.0.switch(account).await?;
         spawn_model_sync(self.0.provider.clone(), self.0.cx.clone());
         Ok(())
     }
@@ -185,7 +175,7 @@ impl HostHalf for OpenRouterHost {
     }
 
     async fn data(&self, host: &Host, _cx: &ScopedHostCx) -> Data {
-        let (sign_in, accounts) = host.0.provider.snapshot(&host.0.state).await;
+        let (sign_in, accounts) = host.0.snapshot().await;
         Data { sign_in, accounts }
     }
 
@@ -196,23 +186,13 @@ impl HostHalf for OpenRouterHost {
         _cx: &ScopedHostCx,
     ) -> anyhow::Result<Option<Value>> {
         match serde_json::from_value::<Act>(action)? {
-            Act::SignIn => {
-                if let Err(error) = host.sign_in().await {
-                    host.0.set(SignIn::Failed { error });
-                }
-            }
+            Act::SignIn => host.0.settle(host.sign_in().await),
             Act::Callback { url } => host.0.paste(url),
             Act::Cancel => host.0.cancel(SignIn::None),
             Act::Switch { account } => {
-                if let Err(error) = host.switch(&account).await {
-                    host.0.set(SignIn::Failed { error });
-                }
+                host.0.settle(host.switch(&account).await);
             }
-            Act::SignOut => {
-                if let Err(error) = host.sign_out().await {
-                    host.0.set(SignIn::Failed { error });
-                }
-            }
+            Act::SignOut => host.0.settle(host.sign_out().await),
         }
         Ok(None)
     }
@@ -238,75 +218,8 @@ impl Plan {
         }
     }
 
-    fn account(&self) -> Option<AccountId> {
-        plan_account(self.config.as_deref()?)
-    }
-
     async fn account_async(&self) -> Option<AccountId> {
         crate::plan_account_async(self.config.as_deref()?).await
-    }
-
-    async fn saved(&self) -> Option<Store> {
-        existing_subdir(self.config.as_deref(), "openrouter")
-            .await
-            .map(Store::at)
-    }
-
-    async fn accounts(&self) -> Vec<Account> {
-        let Some(store) = self.saved().await else {
-            return Vec::new();
-        };
-        let active = store.active_async().await.ok().flatten();
-        store
-            .accounts()
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .map(|saved| Account {
-                active: active.as_ref() == Some(&saved.id),
-                id: saved.id.to_string(),
-                label: saved.label.clone(),
-                signed_in: saved.is_signed_in(),
-            })
-            .collect()
-    }
-
-    async fn snapshot(
-        &self,
-        tracker: &OAuthSignInTracker<SignIn>,
-    ) -> (SignIn, Vec<Account>) {
-        let accounts = self.accounts().await;
-        let active = self.account();
-        let sign_in = tracker
-            .state()
-            .hydrated(&accounts, active.as_ref().map(AccountId::as_str));
-        (sign_in, accounts)
-    }
-
-    async fn switch_account(
-        &self,
-        tracker: &OAuthSignInTracker<SignIn>,
-        account: &str,
-    ) -> Result<(), String> {
-        let store = self
-            .saved()
-            .await
-            .ok_or("no saved OpenRouter accounts to switch to")?;
-        let id =
-            AccountId::parse(account).ok_or("invalid OpenRouter account id")?;
-        let record = store
-            .load(&id)
-            .await
-            .map_err(|e| e.to_string())?
-            .filter(AccountRecord::is_signed_in)
-            .ok_or("that OpenRouter account is not signed in")?;
-        store
-            .set_active(Some(&record.id))
-            .await
-            .map_err(|e| e.to_string())?;
-        self.client.clear();
-        tracker.reset(SignIn::None);
-        Ok(())
     }
 
     fn client(&self) -> Option<OpenRouter> {
@@ -315,6 +228,27 @@ impl Plan {
             let store = Store::at(self.config.as_ref()?.join("openrouter"));
             Some(OpenRouter::new(OpenRouterAuth::new(store), account.clone()))
         })
+    }
+}
+
+impl OAuthPlan for Plan {
+    type Store = Store;
+
+    const DIR: &'static str = "openrouter";
+    const SERVICE: &'static str = "OpenRouter";
+
+    fn config(&self) -> Option<&Path> {
+        self.config.as_deref()
+    }
+
+    fn account(&self) -> Option<AccountId> {
+        plan_account(self.config.as_deref()?)
+    }
+
+    /// The client and the models listed for it go together.
+    fn forget(&self) {
+        self.client.clear();
+        self.catalog.clear_ram();
     }
 }
 
@@ -476,7 +410,11 @@ pub fn filter_live_openrouter_models(
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 mod tests {
+    use heiko_ai::openrouter::AccountRecord;
+    use heiko_ui_plugin::provider::OAuthSignInTracker;
+
     use super::*;
+    use crate::ui::Account;
 
     fn signed_record(seed: &str, label: &str) -> AccountRecord {
         AccountRecord {
@@ -498,7 +436,7 @@ mod tests {
         let second = signed_record("u-2", "or-team");
         store.save(&first).await.unwrap();
         store.save(&second).await.unwrap();
-        store.set_active(Some(&first.id)).await.unwrap();
+        store.set_active(&first.id).await.unwrap();
 
         let plan = Plan::new(Some(dir.path().to_path_buf()));
         let tracker: OAuthSignInTracker<SignIn> = OAuthSignInTracker::default();
@@ -570,5 +508,57 @@ mod tests {
         assert_eq!(filtered[1].context, 131_072);
         assert!(!filtered[1].reasoning);
         assert!(filtered[1].efforts.is_empty());
+    }
+    /// What the UI lists for each saved account, and the words a refused
+    /// switch is shown with.
+    #[tokio::test]
+    async fn accounts_and_switch_refusals_are_pinned() {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = Plan::new(Some(dir.path().to_path_buf()));
+        let tracker: OAuthSignInTracker<SignIn> = OAuthSignInTracker::default();
+        assert_eq!(plan.accounts().await, Vec::new());
+        assert_eq!(
+            plan.switch_account(&tracker, "any").await.unwrap_err(),
+            "no saved OpenRouter accounts to switch to"
+        );
+
+        let store = Store::open_async(dir.path().join("openrouter"))
+            .await
+            .unwrap();
+        let first = signed_record("u-1", "a-first");
+        let mut second = signed_record("u-2", "b-second");
+        second.api_key = "  ".into();
+        store.save(&first).await.unwrap();
+        store.save(&second).await.unwrap();
+        store.set_active(&first.id).await.unwrap();
+        assert_eq!(
+            plan.switch_account(&tracker, "not/an/id").await.unwrap_err(),
+            "invalid OpenRouter account id"
+        );
+        for id in ["unknown", second.id.as_str()] {
+            assert_eq!(
+                plan.switch_account(&tracker, id).await.unwrap_err(),
+                "that OpenRouter account is not signed in"
+            );
+        }
+        let mut accounts = plan.accounts().await;
+        accounts.sort_by(|a, b| a.label.cmp(&b.label));
+        assert_eq!(
+            accounts,
+            vec![
+                Account {
+                    id: first.id.to_string(),
+                    label: "a-first".into(),
+                    signed_in: true,
+                    active: true,
+                },
+                Account {
+                    id: second.id.to_string(),
+                    label: "b-second".into(),
+                    signed_in: false,
+                    active: false,
+                },
+            ]
+        );
     }
 }

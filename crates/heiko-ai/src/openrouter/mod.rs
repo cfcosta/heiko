@@ -21,7 +21,7 @@ pub use self::{
         build_request_body,
         classify_http_error,
     },
-    store::{AccountId, AccountRecord, Store},
+    store::{AccountId, AccountRecord, AccountStore, SavedAccount, Store},
 };
 pub use crate::oauth::Pkce;
 use crate::{
@@ -375,7 +375,7 @@ impl<D: Dialer> OpenRouterAuth<D> {
             user_id: exchanged.user_id,
         };
         self.store.save(&record).await?;
-        self.store.set_active(Some(&id)).await?;
+        self.store.set_active(&id).await?;
         Ok(SignedIn { account: record })
     }
 
@@ -399,7 +399,7 @@ impl<D: Dialer> OpenRouterAuth<D> {
     ) -> Result<String, AuthError> {
         let record = self
             .store
-            .load(account)
+            .load_async(account)
             .await?
             .filter(AccountRecord::is_signed_in)
             .ok_or_else(|| AuthError::NotSignedIn(account.clone()))?;
@@ -442,7 +442,10 @@ impl<D: Dialer> OpenRouterAuth<D> {
                 .into_iter()
                 .find(AccountRecord::is_signed_in)
                 .map(|r| r.id);
-            self.store.set_active(next.as_ref()).await?;
+            match next {
+                Some(next) => self.store.set_active(&next).await?,
+                None => self.store.clear_active().await?,
+            }
         }
         Ok(())
     }

@@ -41,7 +41,15 @@ pub use self::{
         classify_http_error,
         thinking_level,
     },
-    store::{AccountId, AccountRecord, DpopBinding, Store, Tokens},
+    store::{
+        AccountId,
+        AccountRecord,
+        AccountStore,
+        DpopBinding,
+        SavedAccount,
+        Store,
+        Tokens,
+    },
 };
 use crate::{
     http::{self, Dialer, Request, Response, Tls},
@@ -326,7 +334,7 @@ impl<D: Dialer> GoogleAuth<D> {
 
         let account_id = AccountId::from_subject(&identity.subject);
         let existing_label =
-            self.store.load_account(&account_id).await?.map(|r| r.label);
+            self.store.load_async(&account_id).await?.map(|r| r.label);
         let label = existing_label
             .filter(|l| !l.trim().is_empty())
             .or_else(|| identity.email.clone())
@@ -354,8 +362,8 @@ impl<D: Dialer> GoogleAuth<D> {
                 nonce: None,
             }),
         };
-        self.store.save_account(&record).await?;
-        self.store.set_active_async(&account_id).await?;
+        self.store.save(&record).await?;
+        self.store.set_active(&account_id).await?;
         Ok(SignedIn {
             account: account_id,
             label,
@@ -371,7 +379,7 @@ impl<D: Dialer> GoogleAuth<D> {
     ) -> Result<String, GoogleError> {
         let record = self
             .store
-            .load_account(account)
+            .load_async(account)
             .await?
             .ok_or_else(|| GoogleError::NotSignedIn(account.clone()))?;
         if let Some(token) = fresh_access_token(&record) {
@@ -379,7 +387,7 @@ impl<D: Dialer> GoogleAuth<D> {
         }
         let _lock = self.store.lock(account).await?;
         // Another instance may have refreshed while this one waited.
-        if let Some(record) = self.store.load_account(account).await?
+        if let Some(record) = self.store.load_async(account).await?
             && let Some(token) = fresh_access_token(&record)
         {
             return Ok(token);
@@ -408,7 +416,7 @@ impl<D: Dialer> GoogleAuth<D> {
     ) -> Result<AccountRecord, GoogleError> {
         let mut record = self
             .store
-            .load_account(account)
+            .load_async(account)
             .await?
             .ok_or_else(|| GoogleError::NotSignedIn(account.clone()))?;
         let Some(existing_tokens) = record.tokens.clone() else {
@@ -489,7 +497,7 @@ impl<D: Dialer> GoogleAuth<D> {
             pkcs8_b64: dpop_binding.pkcs8_b64,
             nonce: rotated_nonce,
         });
-        self.store.save_account(&record).await?;
+        self.store.save(&record).await?;
         if scope_missing {
             return Err(GoogleError::ScopeMissing);
         }
@@ -505,7 +513,7 @@ impl<D: Dialer> GoogleAuth<D> {
         // Not while a refresh of it is under way, whose save would bring
         // its tokens back.
         let _lock = self.store.lock(account).await?;
-        let Some(mut record) = self.store.load_account(account).await? else {
+        let Some(mut record) = self.store.load_async(account).await? else {
             return Ok(Revocation::Revoked);
         };
         let revocation = if let Some(tokens) = &record.tokens {
@@ -533,9 +541,9 @@ impl<D: Dialer> GoogleAuth<D> {
 
         record.tokens = None;
         record.dpop = None;
-        self.store.save_account(&record).await?;
+        self.store.save(&record).await?;
         if self.store.active_async().await?.as_ref() == Some(account) {
-            self.store.clear_active_async().await?;
+            self.store.clear_active().await?;
         }
         Ok(revocation)
     }

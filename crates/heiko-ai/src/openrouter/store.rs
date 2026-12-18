@@ -9,7 +9,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-pub use crate::files::AccountId;
+pub use crate::files::{AccountId, AccountStore, SavedAccount};
 use crate::files::{
     create_private_dir_async,
     ignore_not_found,
@@ -38,8 +38,16 @@ impl fmt::Debug for AccountRecord {
     }
 }
 
-impl AccountRecord {
-    pub fn is_signed_in(&self) -> bool {
+impl SavedAccount for AccountRecord {
+    fn id(&self) -> AccountId {
+        self.id.clone()
+    }
+
+    fn label(&self) -> &str {
+        &self.label
+    }
+
+    fn is_signed_in(&self) -> bool {
         !self.api_key.trim().is_empty()
     }
 }
@@ -56,10 +64,6 @@ pub struct Store {
 }
 
 impl Store {
-    pub fn at(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
-    }
-
     pub async fn open_async(root: impl Into<PathBuf>) -> io::Result<Self> {
         let root = root.into();
         create_private_dir_async(&root).await?;
@@ -83,17 +87,9 @@ impl Store {
             .await
     }
 
-    pub async fn load(
-        &self,
-        id: &AccountId,
-    ) -> io::Result<Option<AccountRecord>> {
-        read_json_async(&self.account_path(id)).await
-    }
-
-    pub fn load_sync(
-        &self,
-        id: &AccountId,
-    ) -> io::Result<Option<AccountRecord>> {
+    /// Synchronously loads one account record by `id`, or `None` if not
+    /// found.
+    pub fn load(&self, id: &AccountId) -> io::Result<Option<AccountRecord>> {
         read_json_sync(&self.account_path(id))
     }
 
@@ -101,31 +97,14 @@ impl Store {
         remove_if_exists_async(&self.account_path(id)).await
     }
 
-    pub async fn accounts(&self) -> io::Result<Vec<AccountRecord>> {
-        let mut out: Vec<AccountRecord> =
-            load_json_entries_async(&self.root, |name| {
-                name.starts_with("account-") && name.ends_with(".json")
-            })
-            .await?;
-        out.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
-        Ok(out)
-    }
-
     pub fn active(&self) -> io::Result<Option<AccountId>> {
         Ok(read_json_sync::<ActiveFile>(&self.active_path())?
             .and_then(|file| file.account))
     }
 
-    pub async fn active_async(&self) -> io::Result<Option<AccountId>> {
-        Ok(read_json_async::<ActiveFile>(&self.active_path())
-            .await?
-            .and_then(|file| file.account))
-    }
-
-    pub async fn set_active(&self, id: Option<&AccountId>) -> io::Result<()> {
-        let active = ActiveFile {
-            account: id.cloned(),
-        };
+    /// Leaves no account in use: the active file stays, naming none.
+    pub async fn clear_active(&self) -> io::Result<()> {
+        let active = ActiveFile { account: None };
         self.write_json_private(self.active_path(), &active).await
     }
 
@@ -137,6 +116,46 @@ impl Store {
         let bytes = serde_json::to_vec_pretty(value)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         write_private_async(&path, &bytes).await
+    }
+}
+
+impl AccountStore for Store {
+    type Record = AccountRecord;
+    type Error = io::Error;
+
+    fn at(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    /// Sorted by id.
+    async fn accounts(&self) -> io::Result<Vec<AccountRecord>> {
+        let mut out: Vec<AccountRecord> =
+            load_json_entries_async(&self.root, |name| {
+                name.starts_with("account-") && name.ends_with(".json")
+            })
+            .await?;
+        out.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+        Ok(out)
+    }
+
+    async fn load_async(
+        &self,
+        id: &AccountId,
+    ) -> io::Result<Option<AccountRecord>> {
+        read_json_async(&self.account_path(id)).await
+    }
+
+    async fn active_async(&self) -> io::Result<Option<AccountId>> {
+        Ok(read_json_async::<ActiveFile>(&self.active_path())
+            .await?
+            .and_then(|file| file.account))
+    }
+
+    async fn set_active(&self, id: &AccountId) -> io::Result<()> {
+        let active = ActiveFile {
+            account: Some(id.clone()),
+        };
+        self.write_json_private(self.active_path(), &active).await
     }
 }
 

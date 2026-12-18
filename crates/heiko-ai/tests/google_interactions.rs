@@ -10,7 +10,14 @@ use futures_util::StreamExt;
 use hegel::{Generator, TestCase, generators as gs};
 use heiko_ai::{
     event::Accumulator,
-    google::{DpopKey, Google, InteractionsParser, Store, build_request_body},
+    google::{
+        DpopKey,
+        Google,
+        InteractionsParser,
+        SavedAccount,
+        Store,
+        build_request_body,
+    },
     llm::{Llm, ReasoningEffort, Settings},
     message::{
         AssistantBlock,
@@ -53,7 +60,7 @@ async fn signed_in_google(port: u16) -> (tempfile::TempDir, Google<PlainTcp>) {
         &key,
     );
     let id = record.id();
-    store.save_account(&record).await.unwrap();
+    store.save(&record).await.unwrap();
     (dir, Google::new(google_auth(store, port), id))
 }
 

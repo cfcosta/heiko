@@ -15,6 +15,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use hegel::{TestCase, generators as gs};
 use heiko_ai::google::{
     AccountId,
+    AccountStore,
     CALLBACK_PATH,
     DpopKey,
     Endpoints,
@@ -25,6 +26,7 @@ use heiko_ai::google::{
     RedirectUri,
     Revocation,
     SCOPES,
+    SavedAccount,
     Store,
     verify_proof,
 };
@@ -200,7 +202,7 @@ async fn full_sign_in_exchanges_code_with_dpop_and_persists_account() {
 
     // Exchange nonce must not be persisted (refresh uses its own nonce).
     let saved = store
-        .load_account(&signed_in.account)
+        .load_async(&signed_in.account)
         .await
         .unwrap()
         .unwrap();
@@ -275,7 +277,7 @@ async fn refresh_retries_once_on_use_dpop_nonce_and_persists_rotated_nonce() {
         &key,
     );
     let id = record.id();
-    store.save_account(&record).await.unwrap();
+    store.save(&record).await.unwrap();
 
     let (port, recorded) = spawn_mock_server(vec![
         MockReply::json_with_headers(
@@ -308,7 +310,7 @@ async fn refresh_retries_once_on_use_dpop_nonce_and_persists_rotated_nonce() {
     assert_eq!(p2.nonce.as_deref(), Some("server-nonce-1"));
     assert_ne!(p1.jti, p2.jti, "retry uses a fresh jti");
 
-    let saved = store.load_account(&id).await.unwrap().unwrap();
+    let saved = store.load_async(&id).await.unwrap().unwrap();
     assert_eq!(saved.dpop.unwrap().nonce.as_deref(), Some("server-nonce-2"));
 }
 
@@ -322,7 +324,7 @@ async fn refresh_retries_once_on_invalid_dpop_proof_using_server_date_header() {
     );
     record.dpop.as_mut().unwrap().nonce = Some("n1".into());
     let id = record.id();
-    store.save_account(&record).await.unwrap();
+    store.save(&record).await.unwrap();
 
     let skewed_time = SystemTime::now() + Duration::from_secs(600);
     let date_header = httpdate::fmt_http_date(skewed_time);
@@ -373,8 +375,8 @@ async fn sign_out_revokes_without_dpop_and_clears_local_credentials() {
         &key,
     );
     let id = record.id();
-    store.save_account(&record).await.unwrap();
-    store.set_active_async(&id).await.unwrap();
+    store.save(&record).await.unwrap();
+    store.set_active(&id).await.unwrap();
 
     let (port, recorded) = spawn_mock_server(vec![MockReply::json(
         400,
@@ -395,7 +397,7 @@ async fn sign_out_revokes_without_dpop_and_clears_local_credentials() {
     );
     assert!(reqs[0].body.contains("token=1%2F%2Frevoke-me"));
 
-    let saved = store.load_account(&id).await.unwrap().unwrap();
+    let saved = store.load_async(&id).await.unwrap().unwrap();
     assert!(!saved.is_signed_in());
     assert_eq!(store.active_async().await.unwrap(), None);
 }
@@ -460,7 +462,7 @@ async fn expired_account(store: &Store) -> heiko_ai::google::AccountId {
         0,
         &key,
     );
-    store.save_account(&record).await.unwrap();
+    store.save(&record).await.unwrap();
     record.id()
 }
 
@@ -507,12 +509,12 @@ async fn a_refresh_without_the_plan_scope_keeps_the_rotated_token() {
         matches!(refreshed, Err(heiko_ai::google::GoogleError::ScopeMissing)),
         "{refreshed:?}"
     );
-    let saved = store.load_account(&id).await.unwrap().unwrap();
+    let saved = store.load_async(&id).await.unwrap().unwrap();
     assert_eq!(saved.tokens.unwrap().refresh_token, "1//rotated-1");
 }
 
 #[tokio::test]
-async fn store_save_account_leaves_no_temp_files_and_supports_sync_reads() {
+async fn store_save_leaves_no_temp_files_and_supports_sync_reads() {
     use std::os::unix::fs::PermissionsExt as _;
 
     let dir = tempfile::tempdir().unwrap();
@@ -530,15 +532,27 @@ async fn store_save_account_leaves_no_temp_files_and_supports_sync_reads() {
     );
     let id = record.id();
 
-    store.save_account(&record).await.unwrap();
-    store.set_active_async(&id).await.unwrap();
+    store.save(&record).await.unwrap();
+    store.set_active(&id).await.unwrap();
 
-    // Sync active() and load() match async active_async() and load_account().
+    // The active file is the id and nothing else; the record's file is
+    // named by the id.
+    assert_eq!(
+        std::fs::read_to_string(root.join("active")).unwrap(),
+        id.as_str()
+    );
+    assert!(
+        root.join("accounts")
+            .join(format!("{}.json", id.as_str()))
+            .is_file()
+    );
+
+    // Sync active() and load() match async active_async() and load_async().
     assert_eq!(store.active().unwrap(), Some(id.clone()));
     assert_eq!(store.active_async().await.unwrap(), Some(id.clone()));
     assert_eq!(store.load(&id).unwrap().as_ref(), Some(&record));
     assert_eq!(
-        store.load_account(&id).await.unwrap().as_ref(),
+        store.load_async(&id).await.unwrap().as_ref(),
         Some(&record)
     );
 
@@ -609,15 +623,15 @@ fn google_store_sync_and_async_views_agree_with_no_leaked_temps(tc: TestCase) {
                     tokens: None,
                     dpop: None,
                 };
-                rt.block_on(store.save_account(&record)).unwrap();
+                rt.block_on(store.save(&record)).unwrap();
                 model.insert(id, record);
             }
             1 => {
-                rt.block_on(store.set_active_async(&id)).unwrap();
+                rt.block_on(store.set_active(&id)).unwrap();
                 active = Some(id);
             }
             _ => {
-                rt.block_on(store.clear_active_async()).unwrap();
+                rt.block_on(store.clear_active()).unwrap();
                 active = None;
             }
         }
@@ -626,7 +640,7 @@ fn google_store_sync_and_async_views_agree_with_no_leaked_temps(tc: TestCase) {
         for (saved_id, expected) in &model {
             assert_eq!(store.load(saved_id).unwrap().as_ref(), Some(expected));
             assert_eq!(
-                rt.block_on(store.load_account(saved_id)).unwrap().as_ref(),
+                rt.block_on(store.load_async(saved_id)).unwrap().as_ref(),
                 Some(expected)
             );
         }

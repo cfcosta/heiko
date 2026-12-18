@@ -12,7 +12,7 @@ use std::path::Path;
 #[cfg(feature = "host")]
 pub use half::GoogleHost;
 #[cfg(feature = "host")]
-use heiko_ai::google::{AccountId, Store, has_plan_scope};
+use heiko_ai::google::{AccountId, AccountStore, Store, has_plan_scope};
 use heiko_ui_plugin::provider::{ModelOption, ModelTier};
 pub use ui::GoogleUi;
 
@@ -60,6 +60,7 @@ mod tests {
         DpopBinding,
         DpopKey,
         SCOPES,
+        SavedAccount,
         Store,
         Tokens,
     };
@@ -114,8 +115,8 @@ mod tests {
             }),
         };
         let id = record.id();
-        store.save_account(&record).await.unwrap();
-        store.set_active_async(&id).await.unwrap();
+        store.save(&record).await.unwrap();
+        store.set_active(&id).await.unwrap();
         assert_eq!(plan_account(config), Some(id));
     }
 }

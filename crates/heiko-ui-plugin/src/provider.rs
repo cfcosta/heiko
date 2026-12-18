@@ -14,6 +14,7 @@ use std::{
 
 use futures_util::future::BoxFuture;
 use heiko_ai::{
+    files::{AccountId, AccountStore, SavedAccount},
     llm::{CacheLapse, Llm, LlmError, LlmSession, ReasoningEffort, Settings},
     model::PlanModel,
     oauth::SignInMachine,
@@ -643,6 +644,142 @@ pub async fn existing_subdir(
         .await
         .is_ok_and(|meta| meta.is_dir())
         .then_some(dir)
+}
+
+/// A provider plan whose sign-ins are an [`AccountStore`] in a folder of
+/// heiko's config directory. The plan says where the store is and which
+/// account runs use; listing the accounts, the sign-in state the UI
+/// reads and switching between accounts are written here once.
+pub trait OAuthPlan: Provider + 'static {
+    type Store: AccountStore;
+
+    /// The store's folder in heiko's config directory.
+    const DIR: &'static str;
+    /// The provider, as an error names it to the person.
+    const SERVICE: &'static str;
+
+    /// heiko's config directory, when this host keeps sign-ins.
+    fn config(&self) -> Option<&Path>;
+
+    /// The account runs use: the active one, when it is signed in.
+    fn account(&self) -> Option<AccountId>;
+
+    /// Drops what is kept for the account in use (its client, its
+    /// models), so the next one asked for is the account's then.
+    fn forget(&self);
+
+    /// The store, when its folder exists. Makes nothing on disk.
+    fn saved(&self) -> impl Future<Output = Option<Self::Store>> + Send {
+        async move {
+            existing_subdir(self.config(), Self::DIR)
+                .await
+                .map(Self::Store::at)
+        }
+    }
+
+    /// The store and its active account, when there are both.
+    fn active_saved(
+        &self,
+    ) -> impl Future<Output = Option<(Self::Store, AccountId)>> + Send {
+        async move {
+            let store = self.saved().await?;
+            let account = store.active_async().await.ok().flatten()?;
+            Some((store, account))
+        }
+    }
+
+    /// Every saved sign-in, as the Models screen lists them.
+    fn accounts(&self) -> impl Future<Output = Vec<OAuthAccount>> + Send {
+        async move {
+            let Some(store) = self.saved().await else {
+                return Vec::new();
+            };
+            let active = store.active_async().await.ok().flatten();
+            store
+                .accounts()
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|saved| {
+                    let id = saved.id();
+                    OAuthAccount {
+                        active: active.as_ref() == Some(&id),
+                        id: id.to_string(),
+                        label: saved.label().to_owned(),
+                        signed_in: saved.is_signed_in(),
+                    }
+                })
+                .collect()
+        }
+    }
+
+    /// The sign-in state and the accounts the UI shows: an idle state
+    /// reads as connected while an account is in use.
+    fn snapshot(
+        &self,
+        tracker: &OAuthSignInTracker<OAuthSignIn>,
+    ) -> impl Future<Output = (OAuthSignIn, Vec<OAuthAccount>)> + Send {
+        async move {
+            let accounts = self.accounts().await;
+            let active = self.account();
+            let sign_in = tracker
+                .state()
+                .hydrated(&accounts, active.as_ref().map(AccountId::as_str));
+            (sign_in, accounts)
+        }
+    }
+
+    /// Makes the saved, signed-in `account` the one in use, and the
+    /// sign-in state idle.
+    fn switch_account(
+        &self,
+        tracker: &OAuthSignInTracker<OAuthSignIn>,
+        account: &str,
+    ) -> impl Future<Output = Result<(), String>> + Send {
+        async move {
+            let service = Self::SERVICE;
+            let store = self.saved().await.ok_or_else(|| {
+                format!("no saved {service} accounts to switch to")
+            })?;
+            let id = AccountId::parse(account)
+                .ok_or_else(|| format!("invalid {service} account id"))?;
+            store
+                .load_async(&id)
+                .await
+                .map_err(|e| e.to_string())?
+                .filter(SavedAccount::is_signed_in)
+                .ok_or_else(|| {
+                    format!("that {service} account is not signed in")
+                })?;
+            store.set_active(&id).await.map_err(|e| e.to_string())?;
+            self.forget();
+            tracker.reset(OAuthSignIn::None);
+            Ok(())
+        }
+    }
+}
+
+impl<P> OAuthHost<P, OAuthSignIn> {
+    /// Shows why an action failed as the sign-in state.
+    pub fn settle(&self, done: Result<(), String>) {
+        if let Err(error) = done {
+            self.set(OAuthSignIn::Failed { error });
+        }
+    }
+}
+
+impl<P: OAuthPlan> OAuthHost<P, OAuthSignIn> {
+    /// [`OAuthPlan::snapshot`] of this host's sign-in.
+    pub async fn snapshot(&self) -> (OAuthSignIn, Vec<OAuthAccount>) {
+        self.provider.snapshot(&self.state).await
+    }
+
+    /// [`OAuthPlan::switch_account`], then the UI reads the state again.
+    pub async fn switch(&self, account: &str) -> Result<(), String> {
+        self.provider.switch_account(&self.state, account).await?;
+        self.cx.refresh();
+        Ok(())
+    }
 }
 
 /// Standard [`PluginInfo`] description for an OAuth provider plugin.

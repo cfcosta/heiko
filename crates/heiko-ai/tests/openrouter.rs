@@ -15,6 +15,7 @@ use heiko_ai::{
     openrouter::{
         APP_REFERER,
         APP_TITLE,
+        AccountStore,
         Endpoints,
         OpenRouter,
         OpenRouterAuth,
@@ -344,4 +345,50 @@ async fn last_refusal_records_request_id_and_clears_on_next_success() {
         .await;
     assert!(matches!(events.last(), Some(AssistantEvent::Done { .. })));
     assert_eq!(client.last_refusal(), None);
+}
+
+/// The store's files, byte for byte: the record under its id, and the
+/// active file naming the account in use or none.
+#[tokio::test]
+async fn store_files_are_pinned() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("openrouter");
+    let store = Store::open_async(&root).await.unwrap();
+    let record = heiko_ai::openrouter::AccountRecord {
+        id: heiko_ai::openrouter::AccountId::from_seed("user-1"),
+        label: "heiko-key".into(),
+        api_key: "sk-or-v1-secret".into(),
+        user_id: None,
+    };
+    let id = record.id.as_str().to_owned();
+    store.save(&record).await.unwrap();
+    assert_eq!(
+        std::fs::read_to_string(root.join(format!("account-{id}.json")))
+            .unwrap(),
+        format!(
+            "{{\n  \"id\": \"{id}\",\n  \"label\": \"heiko-key\",\n  \
+             \"api_key\": \"sk-or-v1-secret\"\n}}"
+        )
+    );
+    assert_eq!(store.load(&record.id).unwrap().as_ref(), Some(&record));
+    assert_eq!(
+        store.load_async(&record.id).await.unwrap().as_ref(),
+        Some(&record)
+    );
+
+    let active = root.join("active.json");
+    store.set_active(&record.id).await.unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&active).unwrap(),
+        format!("{{\n  \"account\": \"{id}\"\n}}")
+    );
+    assert_eq!(store.active().unwrap(), Some(record.id.clone()));
+    assert_eq!(store.active_async().await.unwrap(), Some(record.id.clone()));
+
+    store.clear_active().await.unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&active).unwrap(),
+        "{\n  \"account\": null\n}"
+    );
+    assert_eq!(store.active().unwrap(), None);
 }

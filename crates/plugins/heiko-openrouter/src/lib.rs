@@ -12,7 +12,7 @@ use std::path::Path;
 #[cfg(feature = "host")]
 pub use half::OpenRouterHost;
 #[cfg(feature = "host")]
-use heiko_ai::openrouter::{AccountId, Store};
+use heiko_ai::openrouter::{AccountId, AccountStore, SavedAccount, Store};
 use heiko_ui_plugin::provider::{ModelOption, ModelTier};
 pub use ui::OpenRouterUi;
 
@@ -47,7 +47,7 @@ pub fn plan_account(config: &Path) -> Option<AccountId> {
     }
     let store = Store::at(dir);
     let id = store.active().ok()??;
-    let record = store.load_sync(&id).ok()??;
+    let record = store.load(&id).ok()??;
     record.is_signed_in().then_some(id)
 }
 
@@ -63,7 +63,7 @@ pub async fn plan_account_async(config: &Path) -> Option<AccountId> {
     }
     let store = Store::at(dir);
     let id = store.active_async().await.ok()??;
-    let record = store.load(&id).await.ok()??;
+    let record = store.load_async(&id).await.ok()??;
     record.is_signed_in().then_some(id)
 }
 
@@ -112,7 +112,7 @@ mod tests {
             user_id: Some("user-1".into()),
         };
         store.save(&record).await.unwrap();
-        store.set_active(Some(&id)).await.unwrap();
+        store.set_active(&id).await.unwrap();
         assert_eq!(plan_account(config), Some(id));
 
         let blank = AccountRecord {

@@ -4,6 +4,7 @@
 use std::{
     fmt,
     fs,
+    future::Future,
     io::{self, Write as _},
     path::{Path, PathBuf},
     time::Duration,
@@ -93,6 +94,51 @@ fn hex_digest_prefix(input: &str, bytes: usize) -> String {
         let _ = write!(&mut hex, "{byte:02x}");
     }
     hex
+}
+
+/// What a saved sign-in tells whoever lists the accounts. The record
+/// itself (tokens, keys) stays its provider's own.
+pub trait SavedAccount {
+    fn id(&self) -> AccountId;
+
+    /// The name the person knows the account by.
+    fn label(&self) -> &str;
+
+    /// Whether the record still holds what a request needs.
+    fn is_signed_in(&self) -> bool;
+}
+
+/// A provider's saved sign-ins in one folder, and which of them is in
+/// use: what an account list and an account switch ask of a store.
+/// Saving, removing and signing out stay each provider's own.
+pub trait AccountStore: Sized + Send + Sync {
+    type Record: SavedAccount + Send;
+    type Error: fmt::Display + Send;
+
+    /// The store kept in `root`. Makes nothing on disk.
+    fn at(root: impl Into<PathBuf>) -> Self;
+
+    /// Every saved account, in the provider's own order.
+    fn accounts(
+        &self,
+    ) -> impl Future<Output = Result<Vec<Self::Record>, Self::Error>> + Send;
+
+    /// The record saved for `id`, or `None` when there is none.
+    fn load_async(
+        &self,
+        id: &AccountId,
+    ) -> impl Future<Output = Result<Option<Self::Record>, Self::Error>> + Send;
+
+    /// The account in use, if one is set and its id is valid.
+    fn active_async(
+        &self,
+    ) -> impl Future<Output = Result<Option<AccountId>, Self::Error>> + Send;
+
+    /// Makes `id` the account in use.
+    fn set_active(
+        &self,
+        id: &AccountId,
+    ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 
 /// An account's lock file, locked via OS `flock`; dropping it unlocks.
