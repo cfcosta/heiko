@@ -155,6 +155,12 @@ impl Accounts {
         if route != &Route::Models {
             return None;
         }
+        // A phone's page has the height for the accounts a person signs
+        // in to and the models, and no more. A plugin only the computer
+        // may ask (`Declaration::computer_only`), such as one that runs
+        // a CLI there, has nothing a phone can do in its panel: in the
+        // phone's layout it is not mounted.
+        let phone = crate::shell::luau_root::phone_layout(state);
         let panels = crate::plugins::contributions_by(
             state,
             heiko_ui_plugin::points::MODELS,
@@ -165,6 +171,7 @@ impl Accounts {
             !crate::shell::luau_root::oauth_adapter::is_computer_local_oauth_plugin(
                 state, provider,
             ) && *provider != super::decide_settings::PLUGIN_NAME
+                && !(phone && heiko_ui_state::update::computer_only(provider))
         })
         .collect::<Vec<_>>();
         (!panels.is_empty()).then(|| Self {

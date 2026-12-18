@@ -99,3 +99,41 @@ for _, layout in ipairs({"desktop", "phone"}) do
 		for _, event in ipairs(app:take_events()) do t.equal(event.SetDefaultModel, nil) end
 	end)
 end
+
+-- A phone's Models page had no room left for its models: the panels of the
+-- providers that run a CLI on the computer filled it. They are not mounted
+-- in the phone's layout, where nothing in them can be done, and stay on the
+-- computer. The computer's phone preview keeps the accounts a person signs
+-- in to there; a phone itself has none of them.
+local cli_panels = { "Claude Code", "Antigravity" }
+local account_cards = { "ChatGPT", "OpenRouter", "Google AI Ultra" }
+
+t.screen("client_models_page phone mounts no CLI account panel and its first model is pressable", function(app)
+	app:phone()
+	app:open("client-models")
+	publish(app, { first, second }, second.id, true)
+	for _, panel in ipairs(cli_panels) do ui.assert_not_text(app, panel) end
+	if app:root().platform ~= "phone" then
+		for _, card in ipairs(account_cards) do app:assert_text(card) end
+	end
+	app:take_events()
+	app:assert_hittable("Shared label · model-first")
+	app:click("Shared label · model-first")
+	local changes = ui.events(app, "SetDefaultModel")
+	t.equal(#changes, 1)
+	t.equal(changes[1].choice.model, "model-first")
+	app:assert_layout_clean()
+end)
+
+t.screen("client_models_page desktop keeps the CLI account panels", function(app)
+	app:desktop()
+	app:open("client-models")
+	if app:root().platform == "phone" then
+		return
+	end
+	publish(app, { first, second }, second.id, true)
+	for _, panel in ipairs(cli_panels) do app:assert_text(panel) end
+	for _, card in ipairs(account_cards) do app:assert_text(card) end
+	app:assert_hittable("Shared label · model-first")
+	app:assert_layout_clean()
+end)
