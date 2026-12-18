@@ -68,7 +68,7 @@ local function render_nested_row(
 	}
 
 	if row.args_preview ~= "" then
-		table.insert(left_parts, ui.style(ui.text(row.args_preview), { text = "mono" }))
+		table.insert(left_parts, kit.mono(row.args_preview))
 	end
 
 	local right_parts: { heiko.Piece } = {}
@@ -82,16 +82,16 @@ local function render_nested_row(
 	if #receipt_bits > 0 then
 		table.insert(
 			right_parts,
-			ui.style(ui.text(table.concat(receipt_bits, " · ")), { text = "caption" })
+			kit.caption(table.concat(receipt_bits, " · "))
 		)
 	end
 	if row.status == "running" then
-		table.insert(right_parts, ui.style(ui.text("running"), { text = "caption", tone = "info" }))
+		table.insert(right_parts, kit.caption("running", "info"))
 	elseif row.status == "error" then
-		table.insert(right_parts, ui.style(ui.text("failed"), { text = "caption", tone = "bad" }))
+		table.insert(right_parts, kit.caption("failed", "bad"))
 	end
 	if row.usage_uncertain then
-		table.insert(right_parts, ui.style(ui.text("final usage unknown"), { text = "caption", tone = "warn" }))
+		table.insert(right_parts, kit.caption("final usage unknown", "warn"))
 	end
 
 	local header_row = if #right_parts > 0
@@ -115,11 +115,11 @@ local function render_nested_row(
 	end
 
 	if row.progress ~= nil and row.progress ~= "" then
-		table.insert(sections, ui.style(ui.text(row.progress), { text = "caption" }))
+		table.insert(sections, kit.caption(row.progress))
 	end
 
 	if row.error ~= nil and row.error ~= "" then
-		table.insert(sections, ui.style(ui.text(row.error), { text = "caption", tone = "bad" }))
+		table.insert(sections, kit.caption(row.error, "bad"))
 	end
 
 	if row.expanded then
@@ -128,19 +128,19 @@ local function render_nested_row(
 			table.insert(sections, slot_mount)
 		else
 			local detail_items: { heiko.Piece } = {
-				ui.style(ui.text("Call " .. row.scoped_key), { text = "caption" }),
+				kit.caption("Call " .. row.scoped_key),
 			}
 			if row.args_preview ~= "" then
-				table.insert(detail_items, ui.style(ui.text(row.args_preview), { text = "mono" }))
+				table.insert(detail_items, kit.mono(row.args_preview))
 			end
 			if row.error ~= nil and row.error ~= "" then
-				table.insert(detail_items, ui.style(ui.text(row.error), { text = "caption", tone = "bad" }))
+				table.insert(detail_items, kit.caption(row.error, "bad"))
 			end
 			table.insert(sections, ui.style(ui.stack(detail_items), { spacing = "none", surface = "inset" }))
 		end
 	end
 
-	return ui.style(ui.stack(sections), { spacing = "none" })
+	return kit.stack(sections, "none")
 end
 
 local function toggle_receipt_label(card: heiko.CodemodeCallCard): string
@@ -166,7 +166,7 @@ local function render_card(
 	children: heiko.RootChildren
 ): heiko.Piece
 	local left_parts: { heiko.Piece } = {
-		ui.style(ui.text("{}"), { text = "mono" }),
+		kit.mono("{}"),
 	}
 
 	if card.source_kind == "malformed" then
@@ -174,15 +174,15 @@ local function render_card(
 	end
 
 	local verb_tone: "info" | "bad" = if card.source_kind == "malformed" then "bad" else "info"
-	table.insert(left_parts, ui.style(ui.text("codemode"), { text = "mono", tone = verb_tone }))
+	table.insert(left_parts, kit.mono("codemode", verb_tone))
 
 	if card.subject ~= "" then
-		table.insert(left_parts, ui.style(ui.text(card.subject), { text = "mono" }))
+		table.insert(left_parts, kit.mono(card.subject))
 	end
 
 	local right_parts: { heiko.Piece } = {}
 	if card.failed ~= nil and card.failed ~= "" then
-		table.insert(right_parts, ui.style(ui.text(card.failed), { text = "caption", tone = "bad" }))
+		table.insert(right_parts, kit.caption(card.failed, "bad"))
 	end
 
 	local receipt_label = toggle_receipt_label(card)
@@ -226,7 +226,7 @@ local function render_card(
 			for _, row in card.rows do
 				table.insert(row_pieces, render_nested_row(card.call_id, row, nav, children))
 			end
-			table.insert(card_sections, ui.style(ui.stack(row_pieces), { spacing = "small" }))
+			table.insert(card_sections, kit.stack(row_pieces, "small"))
 		elseif card.source_kind == "malformed" then
 			table.insert(
 				card_sections,
@@ -236,22 +236,22 @@ local function render_card(
 				})
 			)
 		else
-			table.insert(card_sections, ui.style(ui.text("No nested calls recorded."), { text = "caption" }))
+			table.insert(card_sections, kit.caption("No nested calls recorded."))
 		end
 
 		if not card.complete then
 			table.insert(
 				card_sections,
-				ui.style(ui.text("More calls were made than the result lists."), { text = "caption" })
+				kit.caption("More calls were made than the result lists.")
 			)
 		end
 
 		local footer_left: { heiko.Piece } = {}
 		if card.elapsed_label ~= nil and card.elapsed_label ~= "" then
-			table.insert(footer_left, ui.style(ui.text(card.elapsed_label), { text = "caption" }))
+			table.insert(footer_left, kit.caption(card.elapsed_label))
 		end
 		if card.store_summary ~= nil and card.store_summary ~= "" then
-			table.insert(footer_left, ui.style(ui.text(card.store_summary), { text = "caption" }))
+			table.insert(footer_left, kit.caption(card.store_summary))
 		end
 
 		local footer_right: { heiko.Piece } = {}
@@ -319,10 +319,10 @@ local function render_card(
 		if card.printed_open and #card.printed_lines > 0 then
 			local printed_pieces: { heiko.Piece } = {}
 			for _, line in card.printed_lines do
-				table.insert(printed_pieces, ui.style(ui.text(line), { text = "mono" }))
+				table.insert(printed_pieces, kit.mono(line))
 			end
 			table.insert(card_sections, ui.rule())
-			table.insert(card_sections, ui.style(ui.stack(printed_pieces), { spacing = "none" }))
+			table.insert(card_sections, kit.stack(printed_pieces, "none"))
 		end
 
 		if card.code_open and card.script_text ~= nil and card.script_text ~= "" then
@@ -336,7 +336,7 @@ local function render_card(
 		)
 	end
 
-	return ui.style(ui.stack(sections), { spacing = "small" })
+	return kit.stack(sections, "small")
 end
 
 local function render(
@@ -351,7 +351,7 @@ local function render(
 	for _, card in view.cards do
 		table.insert(items, render_card(card, nav, children))
 	end
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 return table.freeze({

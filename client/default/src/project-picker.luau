@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 local function initials(name: string): string
 	if #name == 0 then
@@ -52,10 +53,10 @@ local function render(window: heiko.Window, nav: heiko.Navigation, name_field: h
 		table.insert(header_row, other)
 	end
 	table.insert(header_row, add_btn)
-	local trigger: heiko.Piece = ui.style(ui.row(header_row), {spacing = "small"})
+	local trigger: heiko.Piece = kit.row(header_row, "small")
 
 	local content: {heiko.Piece} = {
-		ui.style(ui.text("New project"), {text = "heading"}),
+		kit.heading("New project"),
 		name_field,
 	}
 	if picker.phase == "saving" then

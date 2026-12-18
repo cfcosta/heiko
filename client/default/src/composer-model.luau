@@ -1,6 +1,7 @@
 -- Bounded model, effort, and conditional speed pickers for one composer.
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 export type ModelOption = {
 	id: string,
@@ -60,7 +61,7 @@ local function render_model_menu(view: any): heiko.Piece?
 			)
 		)
 	end
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 local function render_effort_menu(view: any): heiko.Piece?
@@ -84,7 +85,7 @@ local function render_effort_menu(view: any): heiko.Piece?
 			)
 		)
 	end
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 local function render_speed_menu(view: any): heiko.Piece?
@@ -111,7 +112,7 @@ local function render_speed_menu(view: any): heiko.Piece?
 			)
 		)
 	end
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 local function render_triggers(view: any, _bind: any?, compact: boolean): heiko.Piece
@@ -161,7 +162,7 @@ local function render_triggers(view: any, _bind: any?, compact: boolean): heiko.
 	end
 
 	local spacing: "small" | "normal" = if compact then "small" else "normal"
-	return ui.style(ui.row(controls), { spacing = spacing })
+	return kit.row(controls, spacing)
 end
 
 local function render(view_arg: any, bind: any?, compact: boolean, window: any?): heiko.Piece
@@ -173,7 +174,7 @@ local function render(view_arg: any, bind: any?, compact: boolean, window: any?)
 		or render_speed_menu(view)
 	local triggers = render_triggers(view, bind, compact)
 	if popover ~= nil then
-		return ui.style(ui.stack({ popover, triggers }), { spacing = "small" })
+		return kit.stack({ popover, triggers }, "small")
 	end
 	return triggers
 end

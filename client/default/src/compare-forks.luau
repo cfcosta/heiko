@@ -18,22 +18,22 @@ local function render_branch_card(card: any, compact: boolean): heiko.Piece
 		ui.style(
 			ui.row({
 				ui.badge(role_label, card.role ~= "main"),
-				ui.style(ui.text(card.status), { text = "caption" }),
+				kit.caption(card.status),
 			}),
 			{ justify = "between", align = "center", spacing = "small" }
 		),
-		ui.style(ui.text(card.title), { text = "heading" }),
+		kit.heading(card.title),
 	}
 	if #meta_parts > 0 then
 		table.insert(
 			items,
 			if compact
-				then ui.style(ui.stack(meta_parts), { spacing = "small" })
+				then kit.stack(meta_parts, "small")
 				else ui.style(ui.row(meta_parts), { spacing = "small", align = "center" })
 		)
 	end
 	if type(card.diff_summary) == "string" and #card.diff_summary > 0 then
-		table.insert(items, ui.style(ui.text(card.diff_summary), { text = "mono" }))
+		table.insert(items, kit.mono(card.diff_summary))
 	end
 
 	-- Side by side the two cards share the row; stacked on a phone each
@@ -57,7 +57,7 @@ local function render(
 
 	local header_left = ui.style(
 		ui.row({
-			ui.style(ui.text("Compare"), { text = "heading" }),
+			kit.heading("Compare"),
 		}),
 		{ spacing = "small", align = "center" }
 	)
@@ -75,11 +75,11 @@ local function render(
 	local main_card = render_branch_card(view.main_card, compact)
 	local fork_card = render_branch_card(view.fork_card, compact)
 	local cards_section = if compact
-		then ui.style(ui.stack({ main_card, fork_card }), { spacing = "normal" })
+		then kit.stack({ main_card, fork_card }, "normal")
 		else ui.style(ui.row({ main_card, fork_card }), { spacing = "normal", align = "start" })
 
 	local body_items: { heiko.Piece } = {
-		ui.style(ui.text(compare_title), { text = "title" }),
+		kit.title(compare_title),
 		cards_section,
 	}
 
@@ -102,7 +102,7 @@ local function render(
 				ui.stack({
 					ui.style(ui.text("Drop fork branch? Main branch will remain untouched."), { tone = "bad" }),
 					if compact
-						then ui.style(ui.stack({ confirm_btn, cancel_btn }), { spacing = "small" })
+						then kit.stack({ confirm_btn, cancel_btn }, "small")
 						else ui.style(ui.row({ confirm_btn, cancel_btn }), { spacing = "small", align = "center" }),
 				}),
 				{ surface = "card", spacing = "small" }
@@ -126,7 +126,7 @@ local function render(
 		table.insert(
 			body_items,
 			if compact
-				then ui.style(ui.stack(decision_buttons), { spacing = "small" })
+				then kit.stack(decision_buttons, "small")
 				else ui.style(ui.row(decision_buttons), { spacing = "small", align = "center" })
 		)
 	end
@@ -136,7 +136,7 @@ local function render(
 		table.insert(body_items, ui.style(ui.text("Diff unavailable: " .. diff_state.reason), { tone = "bad" }))
 	elseif diff_state.kind == "ready" and #diff_state.between > 0 then
 		local diff_rows: { heiko.Piece } = {
-			ui.style(ui.text("Changes between fork and main"), { text = "caption" }),
+			kit.caption("Changes between fork and main"),
 		}
 		for _, file in diff_state.between do
 			local letter = if file.kind == "added" then "A" elseif file.kind == "removed" then "D" else "M"
@@ -145,8 +145,8 @@ local function render(
 				elseif file.kind == "removed" then "bad"
 				else "info"
 			local stat = string.format("+%d -%d", file.added, file.removed)
-			local kind = ui.style(ui.text(letter), { text = "mono", tone = tone })
-			local counts = ui.style(ui.text(stat), { text = "mono" })
+			local kind = kit.mono(letter, tone)
+			local counts = kit.mono(stat)
 			if compact then
 				-- A path has no place to break: on a phone it takes a
 				-- line of its own, under its kind and counts.
@@ -155,7 +155,7 @@ local function render(
 					ui.style(
 						ui.stack({
 							ui.style(ui.row({ kind, counts }), { align = "center", spacing = "small" }),
-							ui.style(ui.text(file.path), { text = "mono" }),
+							kit.mono(file.path),
 						}),
 						{ surface = "inset", spacing = "none" }
 					)

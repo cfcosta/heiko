@@ -65,7 +65,7 @@ local function render_steps(view: any, compact: boolean): heiko.Piece
 		)
 	end
 	if compact then
-		return ui.style(ui.stack(chunk_rows(items, 2)), { spacing = "none" })
+		return kit.stack(chunk_rows(items, 2), "none")
 	end
 	return ui.style(ui.row(items), { spacing = "normal", align = "center" })
 end
@@ -92,8 +92,8 @@ local function render_validation(item: any, compact: boolean): heiko.Piece
 		ui.stack({
 			ui.style(
 				ui.row({
-					ui.style(ui.text(item.repo .. " · " .. item.kind), { text = "caption" }),
-					ui.style(ui.text(item.outcome), { text = "caption", tone = outcome_tone }),
+					kit.caption(item.repo .. " · " .. item.kind),
+					kit.caption(item.outcome, outcome_tone),
 				}),
 				{ justify = "between", align = "center", spacing = "small" }
 			),
@@ -140,9 +140,9 @@ local function render(
 
 	local top_left = ui.style(
 		ui.row({
-			ui.style(ui.text("Review & ship"), { text = "caption" }),
-			ui.style(ui.text("/"), { text = "caption" }),
-			ui.style(ui.text(view.title), { text = "body" }),
+			kit.caption("Review & ship"),
+			kit.caption("/"),
+			kit.body(view.title),
 		}),
 		{ spacing = "small", align = "center" }
 	)
@@ -185,7 +185,7 @@ local function render(
 		)
 
 	local main_items: { heiko.Piece } = {
-		ui.style(ui.text(stage_heading(view.stage_key, view.title)), { text = "title" }),
+		kit.title(stage_heading(view.stage_key, view.title)),
 	}
 
 	-- The stage shows with or without a repository: before anything is
@@ -193,12 +193,12 @@ local function render(
 	local stage_items: { heiko.Piece } = {}
 	if selected_repo then
 		table.insert(stage_items, ui.badge(selected_repo.head_branch, false))
-		table.insert(stage_items, ui.style(ui.text("into"), { text = "caption" }))
+		table.insert(stage_items, kit.caption("into"))
 		table.insert(stage_items, ui.badge(selected_repo.base_branch, false))
 	end
 	table.insert(
 		stage_items,
-		ui.style(ui.text(view.stage), { text = "caption", tone = stage_tone(view.stage_key) })
+		kit.caption(view.stage, stage_tone(view.stage_key))
 	)
 	table.insert(main_items, ui.style(ui.row(stage_items), { spacing = "small", align = "center" }))
 
@@ -211,7 +211,7 @@ local function render(
 		for _, blocker in view.blockers do
 			table.insert(blocker_items, ui.style(ui.text(blocker), { tone = "warn" }))
 		end
-		table.insert(main_items, ui.style(ui.stack(blocker_items), { spacing = "none" }))
+		table.insert(main_items, kit.stack(blocker_items, "none"))
 	end
 
 	if #view.repos > 1 then
@@ -261,7 +261,7 @@ local function render(
 
 	if #view.commits > 0 then
 		local commit_items: { heiko.Piece } = {
-			ui.style(ui.text(string.format("Commits · %d", #view.commits)), { text = "caption" }),
+			kit.caption(string.format("Commits · %d", #view.commits)),
 		}
 		for _, commit in view.commits do
 			local stat = string.format("+%d -%d", commit.added, commit.removed)
@@ -270,23 +270,23 @@ local function render(
 				ui.style(
 					ui.row({
 						ui.style(ui.text(commit.title), { text = "body", grow = true }),
-						ui.style(ui.text(stat), { text = "mono" }),
+						kit.mono(stat),
 					}),
 					{ justify = "between", align = "start", spacing = "small" }
 				)
 			)
 		end
-		table.insert(rail_items, ui.style(ui.stack(commit_items), { spacing = "small" }))
+		table.insert(rail_items, kit.stack(commit_items, "small"))
 	end
 
 	if #view.validations > 0 then
 		local val_items: { heiko.Piece } = {
-			ui.style(ui.text("Validation"), { text = "caption" }),
+			kit.caption("Validation"),
 		}
 		for _, item in view.validations do
 			table.insert(val_items, render_validation(item, compact))
 		end
-		table.insert(rail_items, ui.style(ui.stack(val_items), { spacing = "small" }))
+		table.insert(rail_items, kit.stack(val_items, "small"))
 	end
 
 	-- On a phone the open and merge actions stay in a footer, so the
@@ -314,9 +314,9 @@ local function render(
 		for _, item in rail_items do
 			table.insert(main_items, item)
 		end
-		local body: heiko.Piece = ui.style(ui.stack(main_items), { spacing = "normal" })
+		local body: heiko.Piece = kit.stack(main_items, "normal")
 		if #action_items > 0 then
-			body = ui.with_footer(body, ui.style(ui.stack(action_items), { spacing = "small" }))
+			body = ui.with_footer(body, kit.stack(action_items, "small"))
 		end
 		return ui.with_header(header, body)
 	end
@@ -326,7 +326,7 @@ local function render(
 
 	local main_col = ui.style(ui.stack(main_items), { spacing = "normal", max_width = 740 })
 	if #rail_items > 0 then
-		local rail = ui.style(ui.stack(rail_items), { spacing = "normal" })
+		local rail = kit.stack(rail_items, "normal")
 		return ui.with_header(header, ui.split(rail, main_col, 320, "right"))
 	end
 	return ui.with_header(header, main_col)

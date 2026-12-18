@@ -86,7 +86,7 @@ local function render_change_row(change: heiko.VcsLandedChange): heiko.Piece
 
 	local suffix = if #flags > 0 then " [" .. table.concat(flags, ", ") .. "]" else ""
 	local line = string.format("%s %s%s", change.short_id, change.first_line, suffix)
-	return ui.style(ui.text(line), { text = "caption" })
+	return kit.caption(line)
 end
 
 local function render_file_row(
@@ -140,12 +140,12 @@ local function render_file_row(
 		else
 			table.insert(
 				parts,
-				ui.style(ui.text("Landed diff is unavailable."), { text = "caption", tone = "warn" })
+				kit.caption("Landed diff is unavailable.", "warn")
 			)
 		end
 	end
 
-	return ui.style(ui.stack(parts), { spacing = "small" })
+	return kit.stack(parts, "small")
 end
 
 local function render_selected_summary(
@@ -161,23 +161,23 @@ local function render_selected_summary(
 		plural(summary.file_count, "file", "files")
 	)
 	local items: { heiko.Piece } = {
-		ui.style(ui.text(meta_line), { text = "caption" }),
+		kit.caption(meta_line),
 	}
 
 	if summary.state == "unavailable" then
 		local reason = if summary.unavailable_reason and summary.unavailable_reason ~= ""
 			then summary.unavailable_reason
 			else "Landed changes are unavailable."
-		table.insert(items, ui.style(ui.text(reason), { text = "caption", tone = "warn" }))
-		return ui.style(ui.stack(items), { spacing = "small" })
+		table.insert(items, kit.caption(reason, "warn"))
+		return kit.stack(items, "small")
 	end
 
 	if summary.state == "empty" then
 		table.insert(
 			items,
-			ui.style(ui.text("Verified empty landing (0 changes)."), { text = "caption" })
+			kit.caption("Verified empty landing (0 changes).")
 		)
-		return ui.style(ui.stack(items), { spacing = "small" })
+		return kit.stack(items, "small")
 	end
 
 	for _, change in summary.changes do
@@ -191,11 +191,11 @@ local function render_selected_summary(
 	if summary.truncated then
 		table.insert(
 			items,
-			ui.style(ui.text("Additional landed entries were omitted."), { text = "caption" })
+			kit.caption("Additional landed entries were omitted.")
 		)
 	end
 
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 local function render(
@@ -213,13 +213,13 @@ local function render(
 	)
 
 	local header_items: { heiko.Piece } = {
-		ui.style(ui.text("Landed changes"), { text = "heading" }),
-		ui.style(ui.text(active_landed.owner), { text = "caption" }),
-		ui.style(ui.text(plural(#active_landed.landings, "landing", "landings")), { text = "caption" }),
+		kit.heading("Landed changes"),
+		kit.caption(active_landed.owner),
+		kit.caption(plural(#active_landed.landings, "landing", "landings")),
 	}
 
 	local items: { heiko.Piece } = {
-		ui.style(ui.row(header_items), { spacing = "small" }),
+		kit.row(header_items, "small"),
 	}
 
 	for _, row_piece in render_selector(active_landed, compact, available, nav) do
@@ -238,7 +238,7 @@ local function render(
 		table.insert(items, render_selected_summary(active, nav, children))
 	end
 
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 return table.freeze({ render = render })

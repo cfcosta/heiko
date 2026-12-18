@@ -12,15 +12,15 @@ local function render_preview(
 	compact: boolean,
 	children: heiko.RootChildren
 ): heiko.Piece
-	local title = ui.style(ui.text(preview.title), {text = "heading"})
+	local title = kit.heading(preview.title)
 	local leading: heiko.Piece = if compact
-		then ui.style(ui.row({
+		then kit.row({
 			ui.style(ui.button("Back", kit.dispatch({kind = "inbox_preview_back"}), "back"), {
 				icon = "back",
 				variant = "ghost",
 			}),
 			title,
-		}), {spacing = "small"})
+		}, "small")
 		else title
 	local top_row: heiko.Piece = if preview.can_open_run
 		then ui.style(ui.row({
@@ -32,10 +32,10 @@ local function render_preview(
 		}), {justify = "between"})
 		else leading
 	local header: heiko.Piece = if type(preview.caption) == "string" and #preview.caption > 0
-		then ui.style(ui.stack({
+		then kit.stack({
 			top_row,
-			ui.style(ui.text(preview.caption), {text = "caption"}),
-		}), {spacing = "small"})
+			kit.caption(preview.caption),
+		}, "small")
 		else top_row
 	local body = children["native/inbox-preview-body"] or ui.text("")
 	local footer_items: {heiko.Piece} = {}
@@ -71,7 +71,7 @@ local function render_preview(
 	end
 	local content = ui.with_header(header, body)
 	if #footer_items > 0 then
-		return ui.with_footer(content, ui.style(ui.stack(footer_items), {spacing = "small"}))
+		return ui.with_footer(content, kit.stack(footer_items, "small"))
 	end
 	return content
 end
@@ -130,13 +130,13 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 						then ui.style(ui.button(entry.title, kit.dispatch({kind = "inbox_select", row = entry.id}), "open"), name_style)
 						else ui.style(ui.text(entry.title), name_style)
 					local ts: heiko.Piece? = if type(entry.timestamp) == "string" and #entry.timestamp > 0
-						then ui.style(ui.text(entry.timestamp), {text = "caption"})
+						then kit.caption(entry.timestamp)
 						else nil
 					local preview_btn: heiko.Piece? = if compact and entry.selectable
 						then ui.button("Preview", kit.dispatch({kind = "inbox_preview", row = entry.id}), "preview")
 						else nil
 					local trailing: heiko.Piece? = if ts and preview_btn
-						then ui.style(ui.row({ts, preview_btn}), {spacing = "small"})
+						then kit.row({ts, preview_btn}, "small")
 						else ts or preview_btn
 					local heading: heiko.Piece = if trailing
 						then ui.style(ui.row({name, trailing}), {align = "center", spacing = "small"})
@@ -145,7 +145,7 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 						then {spacing = "none"}
 						else {spacing = "none", surface = "inset"}
 					local item = ui.style(
-						ui.stack({heading, ui.style(ui.text(entry.caption), {text = "caption"})}),
+						ui.stack({heading, kit.caption(entry.caption)}),
 						item_style
 					)
 					table.insert(rows, {id = entry.id, content = item})
@@ -179,7 +179,7 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 	end
 	local top_banners: heiko.Piece? = if #inbox_banners == 1
 		then inbox_banners[1]
-		elseif #inbox_banners > 1 then ui.style(ui.stack(inbox_banners), { spacing = "small" })
+		elseif #inbox_banners > 1 then kit.stack(inbox_banners, "small")
 		else nil
 	local body = if inbox_view.count > 0 then ui.virtual_list(source, window.virtual_lists[source.key]) else top_banners or plugins or ui.text(waiting)
 	if inbox_view.count > 0 and top_banners then

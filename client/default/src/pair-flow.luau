@@ -9,7 +9,7 @@ local function step_row(label: string, mark: string, detail: string?): heiko.Pie
 		ui.style(ui.text(label), { text = "body", mark = mark }),
 	}
 	if detail ~= nil and #detail > 0 then
-		table.insert(items, ui.style(ui.text(detail), { text = "caption" }))
+		table.insert(items, kit.caption(detail))
 	end
 	return ui.style(ui.stack(items), { surface = "inset", spacing = "none" })
 end
@@ -55,7 +55,7 @@ local function render(pair: any, _nav: heiko.Navigation, children: heiko.RootChi
 			body_items,
 			ui.style(
 				ui.stack({
-					ui.style(ui.text("Point the camera at the code on your computer"), { text = "body" }),
+					kit.body("Point the camera at the code on your computer"),
 					ui.style(
 						ui.text("Open Phones in heiko on your computer to show the QR code."),
 						{ text = "caption" }
@@ -71,7 +71,7 @@ local function render(pair: any, _nav: heiko.Navigation, children: heiko.RootChi
 			body_items,
 			ui.style(
 				ui.stack({
-					ui.style(ui.text("Pairing"), { text = "caption" }),
+					kit.caption("Pairing"),
 					step_row("Found heiko", "done", "Waiting for QR code on your local network or VPN"),
 					step_row("Certificate matches the code", "done", "Verified automatically from the scanned code"),
 					step_row("Pairing…", "working", nil),
@@ -99,7 +99,7 @@ local function render(pair: any, _nav: heiko.Navigation, children: heiko.RootChi
 		if data.can_back then
 			table.insert(
 				body_items,
-				ui.style(ui.text("Type your computer's address and pairing code to connect."), { text = "caption" })
+				kit.caption("Type your computer's address and pairing code to connect.")
 			)
 		end
 		if native then
@@ -112,7 +112,7 @@ local function render(pair: any, _nav: heiko.Navigation, children: heiko.RootChi
 			ui.style(
 				ui.stack({
 					ui.style(ui.text("Connected to your computer"), { text = "body", mark = "done" }),
-					ui.style(ui.text("Your runs and inbox will stay in sync."), { text = "caption" }),
+					kit.caption("Your runs and inbox will stay in sync."),
 				}),
 				{ surface = "card", spacing = "small" }
 			)
@@ -176,7 +176,7 @@ local function render(pair: any, _nav: heiko.Navigation, children: heiko.RootChi
 	end
 
 	local header = ui.style(ui.row(header_row_items), { spacing = "small", align = "center" })
-	local body = ui.style(ui.stack(body_items), { spacing = "normal" })
+	local body = kit.stack(body_items, "normal")
 
 	if #footer_actions > 0 then
 		local footer = ui.style(ui.row(footer_actions), { spacing = "small", align = "center" })

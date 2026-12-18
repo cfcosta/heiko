@@ -16,16 +16,16 @@ end
 
 local function render_card(decide: heiko.DecideSettings, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local items: { heiko.Piece } = {
-		ui.style(ui.row({
-			ui.style(ui.text("TypeSafe"), { text = "heading" }),
+		kit.row({
+			kit.heading("TypeSafe"),
 			status_badge(decide.status),
-		}), { spacing = "normal" }),
-		ui.style(ui.text(decide.summary), { text = "caption" }),
+		}, "normal"),
+		kit.caption(decide.summary),
 	}
 
 	local stats_line = decide.stats_line
 	if type(stats_line) == "string" and #stats_line > 0 then
-		table.insert(items, ui.style(ui.text(stats_line), { text = "caption" }))
+		table.insert(items, kit.caption(stats_line))
 	end
 
 	local actions: { heiko.Piece } = {}
@@ -48,7 +48,7 @@ local function render_card(decide: heiko.DecideSettings, _nav: heiko.Navigation,
 		)
 	end
 	if #actions > 0 then
-		table.insert(items, ui.style(ui.row(actions), { spacing = "normal" }))
+		table.insert(items, kit.row(actions, "normal"))
 	end
 
 	if decide.status == "unconfigured" and decide.can_enter_key and decide.has_key_slot then
@@ -58,13 +58,13 @@ local function render_card(decide: heiko.DecideSettings, _nav: heiko.Navigation,
 		end
 	end
 
-	return ui.style(ui.stack(items), { spacing = "normal" })
+	return kit.stack(items, "normal")
 end
 
 local function render(decide: heiko.DecideSettings, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local card = render_card(decide, nav, children)
 	if decide.placement == "key_page" then
-		return ui.with_header(ui.style(ui.text("TypeSafe key"), { text = "heading" }), card)
+		return ui.with_header(kit.heading("TypeSafe key"), card)
 	end
 	return card
 end

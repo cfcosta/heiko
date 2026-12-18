@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 local function render_pending_row(
 	steer: any,
@@ -9,21 +10,21 @@ local function render_pending_row(
 ): heiko.Piece
 	local items: { heiko.Piece } = {}
 	if type(row.text) == "string" and #row.text > 0 then
-		table.insert(items, ui.style(ui.text(row.text), { text = "body" }))
+		table.insert(items, kit.body(row.text))
 	end
 	for _, label in row.image_labels do
-		table.insert(items, ui.style(ui.text(label), { text = "caption" }))
+		table.insert(items, kit.caption(label))
 	end
 
 	local status_piece: heiko.Piece
 	if row.status.kind == "sending" then
-		status_piece = ui.style(ui.text("Sending…"), { text = "caption" })
+		status_piece = kit.caption("Sending…")
 	elseif row.status.kind == "queued" then
-		status_piece = ui.style(ui.text("Queued · waiting for agent"), { text = "caption", tone = "info" })
+		status_piece = kit.caption("Queued · waiting for agent", "info")
 	elseif row.status.kind == "cancelled" then
-		status_piece = ui.style(ui.text("Not read · the run was cancelled"), { text = "caption", tone = "bad" })
+		status_piece = kit.caption("Not read · the run was cancelled", "bad")
 	else
-		status_piece = ui.style(ui.text(row.status.error), { text = "caption", tone = "bad" })
+		status_piece = kit.caption(row.status.error, "bad")
 	end
 
 	local meta: { heiko.Piece } = { status_piece }
@@ -55,7 +56,7 @@ local function render_pending_row(
 		)
 	end
 
-	table.insert(items, ui.style(ui.row(meta), { spacing = "small" }))
+	table.insert(items, kit.row(meta, "small"))
 
 	return ui.style(
 		{
@@ -85,7 +86,7 @@ local function render_cancel(steer: any, _nav: heiko.Navigation?): heiko.Piece?
 				piece = "row",
 				key = "run-steer-cancelling",
 				children = {
-					ui.style(ui.text("Cancelling…"), { text = "caption" }),
+					kit.caption("Cancelling…"),
 				},
 			},
 			{ spacing = "small" }
@@ -97,7 +98,7 @@ local function render_cancel(steer: any, _nav: heiko.Navigation?): heiko.Piece?
 				piece = "row",
 				key = "run-steer-offline",
 				children = {
-					ui.style(ui.text("Offline · steering and cancel unavailable"), { text = "caption", tone = "warn" }),
+					kit.caption("Offline · steering and cancel unavailable", "warn"),
 				},
 			},
 			{ spacing = "small" }
@@ -152,8 +153,8 @@ local function render_ended(steer: any, _nav: heiko.Navigation?): heiko.Piece?
 			piece = "stack",
 			key = "run-ended-bar",
 			children = {
-				ui.style(ui.text(ended.headline), { text = "body" }),
-				ui.style(ui.row(actions), { spacing = "small" }),
+				kit.body(ended.headline),
+				kit.row(actions, "small"),
 			},
 		},
 		{ spacing = "small" }
@@ -176,7 +177,7 @@ local function render(steer_arg: any, nav: heiko.Navigation?, window: any?): hei
 	if #items == 0 then
 		return nil
 	end
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 return table.freeze({

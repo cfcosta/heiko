@@ -13,8 +13,8 @@ local function welcome_step(num: string, title: string, desc: string): heiko.Pie
 			ui.badge(num, false),
 			ui.style(
 				ui.stack({
-					ui.style(ui.text(title), { text = "body" }),
-					ui.style(ui.text(desc), { text = "caption" }),
+					kit.body(title),
+					kit.caption(desc),
 				}),
 				{ spacing = "none", grow = true }
 			),
@@ -57,7 +57,7 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 	if compact and type(setup_view.active_stage) == "number" then
 		local active_stage: number = setup_view.active_stage
 		local stage_count: number = #(setup_view.stages :: { string })
-		table.insert(progress, ui.style(ui.text(string.format("%d of %d", active_stage, stage_count)), {text = "caption"}))
+		table.insert(progress, kit.caption(string.format("%d of %d", active_stage, stage_count)))
 	end
 	local cancel_label = kit.non_empty(setup_view.cancel)
 	if cancel_label then
@@ -65,12 +65,12 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 	end
 
 	local brand_parts: { heiko.Piece } = {
-		ui.style(ui.text("heiko"), { text = "heading" }),
-		ui.style(ui.text("Setup"), { text = "caption" }),
+		kit.heading("heiko"),
+		kit.caption("Setup"),
 	}
 	if active_stage_name ~= nil then
-		table.insert(brand_parts, ui.style(ui.text("/"), { text = "caption" }))
-		table.insert(brand_parts, ui.style(ui.text(active_stage_name), { text = "body" }))
+		table.insert(brand_parts, kit.caption("/"))
+		table.insert(brand_parts, kit.body(active_stage_name))
 	end
 	local header = ui.style(
 		ui.row({
@@ -89,7 +89,7 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 	if setup_view.current.kind == "welcome" then
 		local welcome_column = ui.style(
 			ui.stack({
-				ui.style(ui.text("Coding agents on your repositories"), { text = "title" }),
+				kit.title("Coding agents on your repositories"),
 				ui.style(
 					ui.text("heiko runs agents on the repositories you choose. Every turn is a change you can go back to, fork or compare."),
 					{ text = "body" }
@@ -98,8 +98,8 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 					ui.stack({
 						ui.style(
 							ui.row({
-								ui.style(ui.text("Three steps"), { text = "caption" }),
-								ui.style(ui.text("about a minute"), { text = "caption" }),
+								kit.caption("Three steps"),
+								kit.caption("about a minute"),
 							}),
 							{ justify = "between", align = "center" }
 						),
@@ -126,7 +126,7 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 			}),
 			{ max_width = 560, spacing = "large" }
 		)
-		return ui.with_header(header, ui.style(ui.stack({ welcome_column }), { spacing = "none" }))
+		return ui.with_header(header, kit.stack({ welcome_column }, "none"))
 	end
 
 	-- A row does not wrap: provider tabs that do not fit the column continue
@@ -156,7 +156,7 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 				local disabled = kit.non_empty(choice.disabled)
 				if disabled then
 					local label = choice.label .. " · " .. disabled
-					providers.insert(ui.style(ui.text(label), {text = "caption"}), label)
+					providers.insert(kit.caption(label), label)
 				else
 					providers.insert(
 						ui.style(
@@ -199,7 +199,7 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 		for _, row in provider_rows do
 			table.insert(rows, ui.style(ui.row(row), { spacing = "small", align = "center" }))
 		end
-		table.insert(step_items, ui.style(ui.stack(rows), { spacing = "small" }))
+		table.insert(step_items, kit.stack(rows, "small"))
 	end
 	table.insert(step_items, provider_body or ui.text("This setup step is unavailable."))
 	local skip_label = kit.non_empty(setup_view.skip)
@@ -218,7 +218,7 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 		table.insert(step_items, skip)
 	end
 	local centered = ui.style(ui.stack(step_items), { max_width = 580, spacing = "normal" })
-	local body = ui.style(ui.stack({ centered }), { spacing = "none" })
+	local body = kit.stack({ centered }, "none")
 	if skip and compact then
 		body = ui.with_footer(body, skip)
 	end

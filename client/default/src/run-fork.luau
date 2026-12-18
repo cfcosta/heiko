@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 local function checkpoint_for_turn(
 	fork: any?,
@@ -49,7 +50,7 @@ local function render_checkpoint(checkpoint: any, _nav: heiko.Navigation?, revis
 			piece = "row",
 			key = "fork-turn-" .. item_key,
 			children = {
-				ui.style(ui.text(checkpoint.label), { text = "caption" }),
+				kit.caption(checkpoint.label),
 			},
 		}
 	end
@@ -59,7 +60,7 @@ local function render_checkpoint(checkpoint: any, _nav: heiko.Navigation?, revis
 			piece = "row",
 			key = "turn-checkpoint-" .. item_key,
 			children = {
-				ui.style(ui.text("Turn " .. turn_label .. " ended"), { text = "caption" }),
+				kit.caption("Turn " .. turn_label .. " ended"),
 				fork_control,
 			},
 		},
@@ -69,11 +70,11 @@ end
 
 local function render_failure(failure: any, _nav: heiko.Navigation?): heiko.Piece
 	local detail: { heiko.Piece } = {
-		ui.style(ui.text("Could not fork the run"), { text = "body", tone = "bad" }),
-		ui.style(ui.text(failure.error), { text = "caption" }),
+		kit.body("Could not fork the run", "bad"),
+		kit.caption(failure.error),
 	}
 	if type(failure.prompt) == "string" and #failure.prompt > 0 then
-		table.insert(detail, ui.style(ui.text(failure.prompt), { text = "caption" }))
+		table.insert(detail, kit.caption(failure.prompt))
 	end
 
 	local controls: { heiko.Piece } = {
@@ -89,7 +90,7 @@ local function render_failure(failure: any, _nav: heiko.Navigation?): heiko.Piec
 		controls,
 		ui.button("Dismiss", { kind = "run_fork_dismiss", request = failure.request }, "fork-dismiss-btn")
 	)
-	table.insert(detail, ui.style(ui.row(controls), { spacing = "small" }))
+	table.insert(detail, kit.row(controls, "small"))
 
 	return ui.style(
 		{
@@ -120,7 +121,7 @@ local function render(fork_arg: any, nav: heiko.Navigation?, window: any?): heik
 	if #items == 0 then
 		return nil
 	end
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 return table.freeze({

@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 local function render_row_controls(
 	row: heiko.OutputsSaveRowState,
@@ -141,7 +142,7 @@ local function render_row_controls(
 		end
 	end
 
-	return ui.style(ui.stack(items), { spacing = "none" })
+	return kit.stack(items, "none")
 end
 
 local function render(
@@ -246,10 +247,10 @@ local function render(
 			)
 		)
 		local action_group = if compact
-			then ui.style(ui.stack(confirm_actions), { spacing = "small" })
-			else ui.style(ui.row(confirm_actions), { spacing = "small" })
+			then kit.stack(confirm_actions, "small")
+			else kit.row(confirm_actions, "small")
 		table.insert(confirm_items, action_group)
-		table.insert(sections, ui.style(ui.stack(confirm_items), { spacing = "small" }))
+		table.insert(sections, kit.stack(confirm_items, "small"))
 	end
 
 	for _, row in active_view.rows do
@@ -260,11 +261,11 @@ local function render(
 		local row_controls = render_row_controls(row, active_view, compact)
 		table.insert(
 			sections,
-			ui.style(ui.stack({ row_header, row_controls }), { spacing = "none" })
+			kit.stack({ row_header, row_controls }, "none")
 		)
 	end
 
-	return ui.style(ui.stack(sections), { spacing = "small" })
+	return kit.stack(sections, "small")
 end
 
 return table.freeze({ render = render })

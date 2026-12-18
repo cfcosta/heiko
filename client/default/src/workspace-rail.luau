@@ -23,7 +23,7 @@ end
 
 local function render_header(rail: any, compact: boolean, available: number): heiko.Piece
 	local title_items: { heiko.Piece } = {
-		ui.style(ui.text("Workspace"), { text = "heading" }),
+		kit.heading("Workspace"),
 	}
 
 	if #rail.repo_names > 0 then
@@ -38,10 +38,10 @@ local function render_header(rail: any, compact: boolean, available: number): he
 				table.insert(parts, "updates on main")
 			end
 		end
-		table.insert(title_items, ui.style(ui.text(table.concat(parts, " · ")), { text = "caption" }))
+		table.insert(title_items, kit.caption(table.concat(parts, " · ")))
 	end
 
-	local title_block = ui.style(ui.stack(title_items), { spacing = "none" })
+	local title_block = kit.stack(title_items, "none")
 	local items: { heiko.Piece } = {}
 
 	if rail.surface ~= "empty_no_repos" and rail.snapshot_loaded then
@@ -85,7 +85,7 @@ local function render_header(rail: any, compact: boolean, available: number): he
 			if rail.resolving_with_agent then
 				table.insert(
 					actions,
-					ui.style(ui.text("Resolving with agent…"), { text = "caption", tone = "info" })
+					kit.caption("Resolving with agent…", "info")
 				)
 			else
 				table.insert(
@@ -164,7 +164,7 @@ local function render_header(rail: any, compact: boolean, available: number): he
 
 	if rail.can_open_terminal and rail.terminal_picker_open and #rail.repo_names > 1 then
 		local picker_items: { heiko.Piece } = {
-			ui.style(ui.text("Open terminal in"), { text = "caption" }),
+			kit.caption("Open terminal in"),
 		}
 		for _, repo in rail.repo_names do
 			table.insert(
@@ -219,7 +219,7 @@ local function render_header(rail: any, compact: boolean, available: number): he
 		table.insert(items, ui.style(ui.stack(picker_rows), { surface = "inset", spacing = "small" }))
 	end
 
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 local function render_banners(rail: any, state: any): { heiko.Piece }
@@ -254,7 +254,7 @@ local function render_banners(rail: any, state: any): { heiko.Piece }
 		for _, err in rail.repo_errors do
 			table.insert(
 				err_items,
-				ui.style(ui.text(string.format("%s: %s", err.repo, err.message)), { text = "caption" })
+				kit.caption(string.format("%s: %s", err.repo, err.message))
 			)
 		end
 		table.insert(banners, ui.style(ui.stack(err_items), { surface = "card", spacing = "small" }))
@@ -268,7 +268,7 @@ local function render_banners(rail: any, state: any): { heiko.Piece }
 			else "Excluded from Workspace actions because they exceed the size limit."
 		local omitted_items: { heiko.Piece } = {
 			ui.style(ui.text(string.format("%d oversized %s excluded", count, noun)), { tone = "warn" }),
-			ui.style(ui.text(explanation), { text = "caption" }),
+			kit.caption(explanation),
 		}
 		for _, file in rail.omitted_large_files do
 			local label: string = if file.repo == ""
@@ -289,7 +289,7 @@ local function render_banners(rail: any, state: any): { heiko.Piece }
 				)
 			)
 		end
-		table.insert(banners, ui.style(ui.stack(omitted_items), { spacing = "none" }))
+		table.insert(banners, kit.stack(omitted_items, "none"))
 	end
 
 	local feedback = rail.move_feedback
@@ -565,7 +565,7 @@ local function render_rail(rail: any, show_your_changes_summary: boolean, compac
 			ui.style(
 				ui.row({
 					ui.text("Your changes"),
-					ui.style(ui.text(receipt), { text = "caption", tone = receipt_tone }),
+					kit.caption(receipt, receipt_tone),
 				}),
 				{ surface = "inset", spacing = "small", justify = "between", align = "center" }
 			)
@@ -573,7 +573,7 @@ local function render_rail(rail: any, show_your_changes_summary: boolean, compac
 	end
 
 	local head_items: { heiko.Piece } = {
-		ui.style(ui.text("Runs in workspace"), { text = "caption" }),
+		kit.caption("Runs in workspace"),
 	}
 	if rail.included_run_count < #rail.runs then
 		table.insert(
@@ -604,13 +604,13 @@ end
 
 local function render_main_anchor(sync: any): heiko.Piece
 	local parts: { heiko.Piece } = {
-		ui.style(ui.text("main"), { text = "caption" }),
+		kit.caption("main"),
 	}
 	if not sync.up_to_date or sync.behind_commits > 0 then
 		local label = if sync.behind_commits > 0
 			then string.format("%d behind", sync.behind_commits)
 			else "updates ready"
-		table.insert(parts, ui.style(ui.text(label), { text = "caption", tone = "info" }))
+		table.insert(parts, kit.caption(label, "info"))
 	end
 	return ui.style(ui.row(parts), { surface = "inset", spacing = "small", justify = "between", align = "center" })
 end
@@ -652,7 +652,7 @@ local function render(
 				{ selected = true, variant = "primary" }
 			)
 		)
-		return ui.with_header(header, ui.style(ui.stack(empty_items), { spacing = "normal" }))
+		return ui.with_header(header, kit.stack(empty_items, "normal"))
 	end
 
 	local banners = render_banners(rail, state)
@@ -698,7 +698,7 @@ local function render(
 	if surface then
 		table.insert(right_items, surface)
 	end
-	local right_column = ui.style(ui.stack(right_items), { spacing = "normal" })
+	local right_column = kit.stack(right_items, "normal")
 	return ui.with_header(header, ui.split(left_column, right_column, rail_width))
 end
 

@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 local function change_kind_letter(kind: heiko.VcsChangeKind): string
 	if kind == "added" then
@@ -71,7 +72,7 @@ local function render_file_row(
 			)
 		)
 	else
-		table.insert(header_parts, ui.style(ui.text(file.path), { text = "body" }))
+		table.insert(header_parts, kit.body(file.path))
 	end
 
 	if file.conflicted then
@@ -79,7 +80,7 @@ local function render_file_row(
 	end
 
 	if not compact or not interactive then
-		table.insert(header_parts, ui.style(ui.text(stat), { text = "caption" }))
+		table.insert(header_parts, kit.caption(stat))
 	end
 
 	local row_items: { heiko.Piece } = {
@@ -94,33 +95,33 @@ local function render_file_row(
 			else
 				table.insert(
 					row_items,
-					ui.style(ui.text("The selected diff is unavailable."), { text = "caption", tone = "warn" })
+					kit.caption("The selected diff is unavailable.", "warn")
 				)
 			end
 		elseif file.empty_note ~= nil and file.empty_note ~= "" then
-			table.insert(row_items, ui.style(ui.text(file.empty_note), { text = "caption" }))
+			table.insert(row_items, kit.caption(file.empty_note))
 		else
-			table.insert(row_items, ui.style(ui.text("No lines changed."), { text = "caption" }))
+			table.insert(row_items, kit.caption("No lines changed."))
 		end
 	end
 
-	return ui.style(ui.stack(row_items), { spacing = "small" })
+	return kit.stack(row_items, "small")
 end
 
 local function render_change_detail(change: heiko.VcsChangeRow): heiko.Piece
 	local items: { heiko.Piece } = {
-		ui.style(ui.text(change.description), { text = "body" }),
+		kit.body(change.description),
 		ui.style(
 			ui.row({
-				ui.style(ui.text("change"), { text = "caption" }),
-				ui.style(ui.text(change.change_id), { text = "mono" }),
+				kit.caption("change"),
+				kit.mono(change.change_id),
 			}),
 			{ justify = "between", align = "center", spacing = "small" }
 		),
 		ui.style(
 			ui.row({
-				ui.style(ui.text("commit"), { text = "caption" }),
-				ui.style(ui.text(change.commit_id), { text = "mono" }),
+				kit.caption("commit"),
+				kit.mono(change.commit_id),
 			}),
 			{ justify = "between", align = "center", spacing = "small" }
 		),
@@ -134,8 +135,8 @@ local function render_change_detail(change: heiko.VcsChangeRow): heiko.Piece
 			items,
 			ui.style(
 				ui.row({
-					ui.style(ui.text("state"), { text = "caption" }),
-					ui.style(ui.text(table.concat(state_parts, " · ")), { text = "mono" }),
+					kit.caption("state"),
+					kit.mono(table.concat(state_parts, " · ")),
 				}),
 				{ justify = "between", align = "center", spacing = "small" }
 			)
@@ -150,8 +151,8 @@ local function render_change_detail(change: heiko.VcsChangeRow): heiko.Piece
 			items,
 			ui.style(
 				ui.row({
-					ui.style(ui.text("bookmarks"), { text = "caption" }),
-					ui.style(ui.text(table.concat(bm_parts, ", ")), { text = "mono", tone = "good" }),
+					kit.caption("bookmarks"),
+					kit.mono(table.concat(bm_parts, ", "), "good"),
 				}),
 				{ justify = "between", align = "center", spacing = "small" }
 			)
@@ -167,7 +168,7 @@ local function render_log_change(
 	nav: heiko.Navigation
 ): heiko.Piece
 	local left_parts: { heiko.Piece } = {
-		ui.style(ui.text(change.short_id), { text = "mono" }),
+		kit.mono(change.short_id),
 		ui.style(
 			ui.button(
 				change.first_line,
@@ -221,7 +222,7 @@ local function render_log_change(
 	if change.selected then
 		table.insert(items, render_change_detail(change))
 	end
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 local function render_card(
@@ -231,10 +232,10 @@ local function render_card(
 	children: heiko.RootChildren
 ): heiko.Piece
 	local left_head: { heiko.Piece } = {
-		ui.style(ui.text(card.tool), { text = "mono", tone = "info" }),
+		kit.mono(card.tool, "info"),
 	}
 	if card.subject ~= "" then
-		table.insert(left_head, ui.style(ui.text(card.subject), { text = "body" }))
+		table.insert(left_head, kit.body(card.subject))
 	end
 	if card.warning ~= nil and card.warning ~= "" then
 		local tone: "bad" | "warn" = if card.warning == "conflicts" then "bad" else "warn"
@@ -248,7 +249,7 @@ local function render_card(
 		end
 		table.insert(
 			right_head,
-			ui.style(ui.text(table.concat(receipt_parts, " · ")), { text = "caption" })
+			kit.caption(table.concat(receipt_parts, " · "))
 		)
 	end
 
@@ -271,15 +272,15 @@ local function render_card(
 		local note = if card.fallback_note ~= nil and card.fallback_note ~= ""
 			then card.fallback_note
 			else "VCS card details are unavailable."
-		table.insert(sections, ui.style(ui.text(note), { text = "caption", tone = "warn" }))
-		return ui.style(ui.stack(sections), { spacing = "small" })
+		table.insert(sections, kit.caption(note, "warn"))
+		return kit.stack(sections, "small")
 	end
 
 	if card.author ~= nil and card.author ~= "" then
-		table.insert(sections, ui.style(ui.text("author " .. card.author), { text = "caption" }))
+		table.insert(sections, kit.caption("author " .. card.author))
 	end
 	for _, parent in card.parents do
-		table.insert(sections, ui.style(ui.text("parent " .. parent), { text = "caption" }))
+		table.insert(sections, kit.caption("parent " .. parent))
 	end
 
 	for _, large in card.too_large do
@@ -294,7 +295,7 @@ local function render_card(
 
 	if card.kind == "log" then
 		if #card.changes == 0 then
-			table.insert(sections, ui.style(ui.text("No changes yet."), { text = "caption" }))
+			table.insert(sections, kit.caption("No changes yet."))
 		else
 			for _, change in card.changes do
 				table.insert(sections, render_log_change(card, change, compact, nav))
@@ -303,10 +304,10 @@ local function render_card(
 		if card.more_changes then
 			table.insert(
 				sections,
-				ui.style(ui.text("older changes are past the call's limit"), { text = "caption" })
+				kit.caption("older changes are past the call's limit")
 			)
 		end
-		return ui.style(ui.stack(sections), { spacing = "small" })
+		return kit.stack(sections, "small")
 	end
 
 	local interactive_files = card.kind == "diff" or card.kind == "status"
@@ -317,13 +318,13 @@ local function render_card(
 		)
 	end
 	if card.kind == "diff" and #card.files == 0 then
-		table.insert(sections, ui.style(ui.text("No changes."), { text = "caption" }))
+		table.insert(sections, kit.caption("No changes."))
 	end
 	if card.more_files > 0 then
 		local noun = if card.more_files == 1 then "more file" else "more files"
 		table.insert(
 			sections,
-			ui.style(ui.text(string.format("+ %d %s", card.more_files, noun)), { text = "caption" })
+			kit.caption(string.format("+ %d %s", card.more_files, noun))
 		)
 	end
 	if card.truncated then
@@ -336,7 +337,7 @@ local function render_card(
 		)
 	end
 
-	return ui.style(ui.stack(sections), { spacing = "small" })
+	return kit.stack(sections, "small")
 end
 
 local function find_card(cards: heiko.VcsCards?, call_id: string): heiko.VcsCard?
@@ -364,7 +365,7 @@ local function render(
 	for _, card in active_cards.cards do
 		table.insert(items, render_card(card, compact, nav, children))
 	end
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 return table.freeze({

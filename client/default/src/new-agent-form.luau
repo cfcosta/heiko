@@ -3,6 +3,7 @@
 local heiko = require("heiko")
 local state = require("new-agent-state")
 local ui = heiko.ui
+local kit = require("ui-kit")
 type Controls = {
 	cancel: () -> heiko.Action,
 	start: () -> heiko.Action,
@@ -83,7 +84,7 @@ local function add_choice(
 end
 
 local function render(form: heiko.AgentForm, controls: Controls): heiko.Piece
-	local children: { heiko.Piece } = { ui.style(ui.text("New agent"), { text = "heading" }) }
+	local children: { heiko.Piece } = { kit.heading("New agent") }
 	local name = form.candidate_name
 	local valid = valid_name(name)
 	table.insert(children, ui.text("Name"))

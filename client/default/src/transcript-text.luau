@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 local function find_row(view: any?, id: string): any?
 	if view == nil then
@@ -84,10 +85,10 @@ local function render_row(
 			elseif kind.retry then "warn"
 			else "neutral"
 		local lines: { heiko.Piece } = {
-			ui.style(ui.text(kind.label), { text = "body", tone = tone }),
+			kit.body(kind.label, tone),
 		}
 		if type(kind.detail) == "string" and #kind.detail > 0 then
-			table.insert(lines, ui.style(ui.text(kind.detail), { text = "caption" }))
+			table.insert(lines, kit.caption(kind.detail))
 		end
 		return {
 			piece = "stack",
@@ -103,7 +104,7 @@ local function render_row(
 			piece = "stack",
 			key = "transcript-anchor-" .. row.id,
 			children = {
-				ui.style(ui.text(kind.source_label .. " · " .. kind.key), { text = "caption" }),
+				kit.caption(kind.source_label .. " · " .. kind.key),
 			},
 		}
 	end

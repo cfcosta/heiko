@@ -3,6 +3,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 export type ComposerSubmitMode = "new_run" | "run" | "preview"
 
@@ -164,7 +165,7 @@ local function render_save_recovery(view: any, _bind: any?): heiko.Piece?
 			}
 		)
 	)
-	return ui.style(ui.row(items), { spacing = "small" })
+	return kit.row(items, "small")
 end
 
 local function render(view_arg: any, bind: any?, compact: boolean, window: any?): heiko.Piece
@@ -178,11 +179,11 @@ local function render(view_arg: any, bind: any?, compact: boolean, window: any?)
 		table.insert(controls, save_btn)
 	end
 	table.insert(controls, render_send_button(view, bind))
-	local action_row = ui.style(ui.row(controls), { spacing = spacing })
+	local action_row = kit.row(controls, spacing)
 
 	local recovery = render_save_recovery(view, bind)
 	if recovery ~= nil then
-		return ui.style(ui.stack({ recovery, action_row }), { spacing = "small" })
+		return kit.stack({ recovery, action_row }, "small")
 	end
 	return action_row
 end

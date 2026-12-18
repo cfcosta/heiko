@@ -6,34 +6,34 @@ local KEY = "setup-clones"
 local function clone_row(repo: any): heiko.Piece
 	local state = repo.state
 	local row: {heiko.Piece} = {
-		ui.style(ui.text(repo.name), {text = "body"}),
+		kit.body(repo.name),
 	}
 	if state.kind == "failed" then
-		table.insert(row, ui.style(ui.text(state.message), {text = "caption", tone = "bad"}))
+		table.insert(row, kit.caption(state.message, "bad"))
 		table.insert(row, ui.button("Retry clone", kit.dispatch({kind = "setup_ready_retry", row = repo.id}), "retry"))
 	elseif state.kind == "progress" then
 		local label = if type(state.detail) == "string" and #state.detail > 0 then state.detail else string.format("%d%%", state.percent)
-		table.insert(row, ui.style(ui.text(label), {text = "caption", tone = "info"}))
+		table.insert(row, kit.caption(label, "info"))
 	else
-		table.insert(row, ui.style(ui.text("Cloned"), {text = "caption", tone = "good"}))
+		table.insert(row, kit.caption("Cloned", "good"))
 	end
-	return ui.style(ui.row(row), {spacing = "normal"})
+	return kit.row(row, "normal")
 end
 
 local function render(ready: any, viewport: heiko.VirtualViewport?, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local title: {heiko.Piece} = {
-		ui.style(ui.text("Start your first run"), {text = "heading"}),
+		kit.heading("Start your first run"),
 	}
 	local details: {heiko.Piece} = {}
 	local prompt = children["native/setup-first-task"]
 	if prompt then table.insert(details, prompt) end
-	table.insert(details, ui.style(ui.text("with " .. ready.model), {text = "caption"}))
+	table.insert(details, kit.caption("with " .. ready.model))
 	if type(ready.waiting) == "string" and #ready.waiting > 0 then
-		table.insert(details, ui.style(ui.text(ready.waiting), {text = "caption"}))
+		table.insert(details, kit.caption(ready.waiting))
 	end
 	local start = ui.style(ui.button("Start run", kit.dispatch({kind = "setup_ready_start"}), "first-run"), {disabled = not ready.can_start})
 	local skip = ui.button("Skip to app", kit.dispatch({kind = "setup_ready_skip"}), "skip")
-	table.insert(details, ui.style(ui.row({start, skip}), {spacing = "normal"}))
+	table.insert(details, kit.row({start, skip}, "normal"))
 	local source: heiko.VirtualSource = {
 		key = KEY,
 		count = ready.count,

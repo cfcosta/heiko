@@ -76,17 +76,17 @@ local function render(
 	if type(triage.feedback) == "table" and kit.non_empty(triage.feedback.message) then
 		table.insert(
 			sections,
-			ui.style(ui.text(triage.feedback.message), { text = "caption", tone = triage.feedback.tone })
+			kit.caption(triage.feedback.message, triage.feedback.tone)
 		)
 	end
 
 	for _, proposal in triage.proposals do
 		local card_items: { heiko.Piece } = {}
 		if kit.non_empty(proposal.title) then
-			table.insert(card_items, ui.style(ui.text(proposal.title), { text = "body" }))
+			table.insert(card_items, kit.body(proposal.title))
 		end
 		if kit.non_empty(proposal.line) then
-			table.insert(card_items, ui.style(ui.text(proposal.line), { text = "caption" }))
+			table.insert(card_items, kit.caption(proposal.line))
 		end
 		table.insert(
 			card_items,
@@ -126,10 +126,10 @@ local function render(
 				{ spacing = "small", align = "center" }
 			)
 		)
-		table.insert(sections, ui.style(ui.stack(card_items), { spacing = "small" }))
+		table.insert(sections, kit.stack(card_items, "small"))
 	end
 
-	return ui.style(ui.stack(sections), { spacing = "small" })
+	return kit.stack(sections, "small")
 end
 
 return table.freeze({ render = render })

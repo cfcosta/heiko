@@ -78,7 +78,7 @@ local function render_banner(
 
 	local identity = ui.style(
 		ui.row({
-			ui.style(ui.text(data.agent), { text = "body", tone = kit.status_tone(data.status) }),
+			kit.body(data.agent, kit.status_tone(data.status)),
 			ui.badge(data.status_label, data.status == "at_cap" or data.status == "broken"),
 		}),
 		{ spacing = "small" }
@@ -87,23 +87,23 @@ local function render_banner(
 	if compact then
 		local lines: { heiko.Piece } = {
 			identity,
-			ui.style(ui.text(meta), { text = "caption" }),
+			kit.caption(meta),
 		}
 		if #controls > 0 then
-			table.insert(lines, ui.style(ui.row(controls), { spacing = "small" }))
+			table.insert(lines, kit.row(controls, "small"))
 		end
 		return {
 			piece = "stack",
 			key = "agent-panel-banner",
 			children = {
-				ui.style(ui.stack(lines), { spacing = "small" }),
+				kit.stack(lines, "small"),
 			},
 		}
 	end
 
 	local row_items: { heiko.Piece } = {
 		identity,
-		ui.style(ui.text(meta), { text = "caption" }),
+		kit.caption(meta),
 	}
 	for _, control in controls do
 		table.insert(row_items, control)
@@ -112,7 +112,7 @@ local function render_banner(
 		piece = "stack",
 		key = "agent-panel-banner",
 		children = {
-			ui.style(ui.row(row_items), { spacing = "small" }),
+			kit.row(row_items, "small"),
 		},
 	}
 end
@@ -121,8 +121,8 @@ local function render_event_card(card: heiko.AgentEventCard, compact: boolean): 
 	local items: { heiko.Piece } = {
 		ui.style(
 			ui.row({
-				ui.style(ui.text(events_count_label(card.count)), { text = "body" }),
-				ui.style(ui.text(card.span), { text = "caption" }),
+				kit.body(events_count_label(card.count)),
+				kit.caption(card.span),
 			}),
 			{ spacing = "small" }
 		),
@@ -131,41 +131,41 @@ local function render_event_card(card: heiko.AgentEventCard, compact: boolean): 
 	for _, ev in card.events do
 		local head_line = ui.style(
 			ui.row({
-				ui.style(ui.text(ev.kind), { text = "caption", tone = "info" }),
-				ui.style(ui.text(ev.trigger), { text = "caption" }),
-				ui.style(ui.text(ev.time), { text = "caption" }),
+				kit.caption(ev.kind, "info"),
+				kit.caption(ev.trigger),
+				kit.caption(ev.time),
 			}),
 			{ spacing = "small" }
 		)
 		if compact then
 			local ev_lines: { heiko.Piece } = {
 				head_line,
-				ui.style(ui.text(ev.id), { text = "caption" }),
+				kit.caption(ev.id),
 			}
 			if ev.data_preview ~= "" then
-				table.insert(ev_lines, ui.style(ui.text(ev.data_preview), { text = "caption" }))
+				table.insert(ev_lines, kit.caption(ev.data_preview))
 			end
-			table.insert(items, ui.style(ui.stack(ev_lines), { spacing = "none" }))
+			table.insert(items, kit.stack(ev_lines, "none"))
 		else
 			local ev_lines: { heiko.Piece } = {
 				ui.style(
 					ui.row({
-						ui.style(ui.text(ev.kind), { text = "caption", tone = "info" }),
-						ui.style(ui.text(ev.trigger), { text = "caption" }),
-						ui.style(ui.text(ev.id), { text = "caption" }),
-						ui.style(ui.text(ev.time), { text = "caption" }),
+						kit.caption(ev.kind, "info"),
+						kit.caption(ev.trigger),
+						kit.caption(ev.id),
+						kit.caption(ev.time),
 					}),
 					{ spacing = "small" }
 				),
 			}
 			if ev.data_preview ~= "" then
-				table.insert(ev_lines, ui.style(ui.text(ev.data_preview), { text = "caption" }))
+				table.insert(ev_lines, kit.caption(ev.data_preview))
 			end
-			table.insert(items, ui.style(ui.stack(ev_lines), { spacing = "none" }))
+			table.insert(items, kit.stack(ev_lines, "none"))
 		end
 	end
 
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 local function render_events(view: heiko.AgentPanel, window: heiko.Window): heiko.Piece
@@ -182,23 +182,23 @@ local function render_events(view: heiko.AgentPanel, window: heiko.Window): heik
 		piece = "stack",
 		key = "agent-panel-events",
 		children = {
-			ui.style(ui.stack(cards), { spacing = "small" }),
+			kit.stack(cards, "small"),
 		},
 	}
 end
 
 local function render_versions(versions: { heiko.AgentVersionRow }): heiko.Piece
 	local items: { heiko.Piece } = {
-		ui.style(ui.text("Versions"), { text = "heading" }),
+		kit.heading("Versions"),
 	}
 	for _, version in versions do
 		local label, tone = version_state_label(version.state)
 		local row_lines: { heiko.Piece } = {
 			ui.style(
 				ui.row({
-					ui.style(ui.text(label), { text = "caption", tone = tone }),
-					ui.style(ui.text(version.summary), { text = "body" }),
-					ui.style(ui.text(version.commit_short), { text = "caption" }),
+					kit.caption(label, tone),
+					kit.body(version.summary),
+					kit.caption(version.commit_short),
 				}),
 				{ spacing = "small" }
 			),
@@ -215,9 +215,9 @@ local function render_versions(versions: { heiko.AgentVersionRow }): heiko.Piece
 				)
 			)
 		end
-		table.insert(items, ui.style(ui.stack(row_lines), { spacing = "none" }))
+		table.insert(items, kit.stack(row_lines, "none"))
 	end
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 export type InspectorSlots = {
@@ -242,7 +242,7 @@ local function render_inspector(
 
 	local allowance_tone: "warn" | "neutral" = if data.status == "at_cap" then "warn" else "neutral"
 	local today_items: { heiko.Piece } = {
-		ui.style(ui.text("Today"), { text = "heading" }),
+		kit.heading("Today"),
 		ui.style(
 			ui.text(
 				string.format(
@@ -268,7 +268,7 @@ local function render_inspector(
 			)
 		)
 	end
-	table.insert(sections, ui.style(ui.stack(today_items), { spacing = "small" }))
+	table.insert(sections, kit.stack(today_items, "small"))
 
 	if slots ~= nil and slots.wakes ~= nil then
 		table.insert(sections, slots.wakes)
@@ -287,8 +287,8 @@ local function render_inspector(
 			sections,
 			ui.style(
 				ui.stack({
-					ui.style(ui.text("Commands"), { text = "heading" }),
-					ui.style(ui.text(data.sandbox_warning), { text = "caption", tone = "warn" }),
+					kit.heading("Commands"),
+					kit.caption(data.sandbox_warning, "warn"),
 				}),
 				{ spacing = "small" }
 			)
@@ -300,8 +300,8 @@ local function render_inspector(
 			sections,
 			ui.style(
 				ui.stack({
-					ui.style(ui.text("Broken"), { text = "heading" }),
-					ui.style(ui.text(data.broken_error), { text = "caption", tone = "bad" }),
+					kit.heading("Broken"),
+					kit.caption(data.broken_error, "bad"),
 				}),
 				{ spacing = "small" }
 			)
@@ -312,7 +312,7 @@ local function render_inspector(
 		piece = "stack",
 		key = "agent-panel-inspector",
 		children = {
-			ui.style(ui.stack(sections), { spacing = "normal" }),
+			kit.stack(sections, "normal"),
 		},
 	}
 end
@@ -331,7 +331,7 @@ local function render(
 	if #data.latest_events > 0 then
 		table.insert(items, render_events(data, window))
 	end
-	return ui.style(ui.stack(items), { spacing = "normal" })
+	return kit.stack(items, "normal")
 end
 
 return table.freeze({

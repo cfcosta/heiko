@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 local NAME_SLOT = "native/mcp-editor-name"
 local ENTRY_SLOT = "native/mcp-editor-entry"
@@ -45,20 +46,20 @@ local function render(
 				)
 			)
 		end
-		table.insert(items, ui.style(ui.row(bar), { spacing = "small" }))
+		table.insert(items, kit.row(bar, "small"))
 		if editor.phase.kind == "saved" then
 			table.insert(
 				items,
-				ui.style(ui.text("Saved MCP server configuration."), { text = "caption", tone = "good" })
+				kit.caption("Saved MCP server configuration.", "good")
 			)
 		end
-		return ui.style(ui.stack(items), { spacing = "small" })
+		return kit.stack(items, "small")
 	end
 
 	local mode = editor.mode
 	local heading = if mode.kind == "add" then "Add server" else ("Edit server · " .. mode.name)
-	table.insert(items, ui.style(ui.text(heading), { text = "heading" }))
-	table.insert(items, ui.style(ui.text(scope_label(editor.scope)), { text = "caption" }))
+	table.insert(items, kit.heading(heading))
+	table.insert(items, kit.caption(scope_label(editor.scope)))
 
 	if editor.offline then
 		table.insert(items, ui.badge("Offline · saving unavailable", true))
@@ -67,7 +68,7 @@ local function render(
 	if mode.kind == "add" then
 		local name_field = children[NAME_SLOT]
 		if name_field then
-			table.insert(items, ui.style(ui.text("Server name"), { text = "caption" }))
+			table.insert(items, kit.caption("Server name"))
 			table.insert(items, name_field)
 		end
 	end
@@ -77,7 +78,7 @@ local function render(
 		else ENTRY_SLOT
 	local entry_field = children[entry_slot]
 	if entry_field then
-		table.insert(items, ui.style(ui.text("Server configuration (JSON)"), { text = "caption" }))
+		table.insert(items, kit.caption("Server configuration (JSON)"))
 		table.insert(items, entry_field)
 	end
 
@@ -91,7 +92,7 @@ local function render(
 	if phase.kind == "saving" then
 		table.insert(
 			items,
-			ui.style(ui.text("Saving…"), { text = "caption", tone = "info" })
+			kit.caption("Saving…", "info")
 		)
 	elseif phase.kind == "confirming" then
 		table.insert(
@@ -162,8 +163,8 @@ local function render(
 	)
 
 	return ui.with_footer(
-		ui.style(ui.stack(items), { spacing = "small" }),
-		ui.style(ui.row(actions), { spacing = "small" })
+		kit.stack(items, "small"),
+		kit.row(actions, "small")
 	)
 end
 

@@ -141,14 +141,14 @@ local function render_selector_row(
 	local label_col: heiko.Piece = if sub ~= nil
 		then ui.style(
 			ui.stack({
-				ui.style(ui.text(title), { text = "body" }),
-				ui.style(ui.text(sub), { text = "caption" }),
+				kit.body(title),
+				kit.caption(sub),
 			}),
 			{ spacing = "none", grow = true }
 		)
 		else ui.style(ui.text(title), { text = "body", grow = true })
 	local header = if compact
-		then ui.style(ui.stack({ label_col, trigger }), { spacing = "small" })
+		then kit.stack({ label_col, trigger }, "small")
 		else ui.style(ui.row({ label_col, trigger }), { justify = "between", align = "center", spacing = "normal" })
 	if selector.open and #selector.options > 0 then
 		return ui.style(
@@ -168,7 +168,7 @@ local function render_app_and_plugin_models(models: ModelsPageView, compact: boo
 		return nil
 	end
 	local items: { heiko.Piece } = {
-		ui.style(ui.text("App & plugin models"), { text = "heading" }),
+		kit.heading("App & plugin models"),
 		render_selector_row(
 			"App / background model",
 			"Used by background jobs and plugins unless overridden",
@@ -207,7 +207,7 @@ local function render_app_and_plugin_models(models: ModelsPageView, compact: boo
 			)
 		end
 	end
-	return kit.card({ ui.style(ui.stack(items), { spacing = "small" }) })
+	return kit.card({ kit.stack(items, "small") })
 end
 
 local function render(models_arg: ModelsPageView, window: heiko.Window, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece

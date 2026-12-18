@@ -28,7 +28,7 @@ local function render_dependency_prompt(
 		for _, path in dep.paths do
 			table.insert(paths, path)
 		end
-		table.insert(items, ui.style(ui.text(table.concat(paths, ", ")), { text = "caption" }))
+		table.insert(items, kit.caption(table.concat(paths, ", ")))
 	end
 
 	local actions: { heiko.Piece } = {
@@ -73,7 +73,7 @@ local function render_dependency_prompt(
 		table.insert(items, line)
 	end
 
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 local function render_dirty_file(
@@ -104,7 +104,7 @@ local function render_dirty_file(
 			accessible_name = display_path,
 		}
 	)
-	local stats = ui.style(ui.text(string.format("+%d -%d", file.added, file.removed)), { text = "caption" })
+	local stats = kit.caption(string.format("+%d -%d", file.added, file.removed))
 	local open_btn: heiko.Piece? = if file.can_open_editor
 		then ui.style(
 			ui.button(
@@ -135,7 +135,7 @@ local function render_dirty_file(
 	if open_btn then
 		table.insert(parts, open_btn)
 	end
-	return ui.style(ui.row(parts), { spacing = "small" })
+	return kit.row(parts, "small")
 end
 
 local function render(
@@ -162,18 +162,18 @@ local function render(
 		else string.format("%d saved %s", saved_count, if saved_count == 1 then "change" else "changes")
 
 	local header_parts: { heiko.Piece } = {
-		ui.style(ui.text("Your changes"), { text = "heading" }),
-		ui.style(ui.text(count_label), { text = "caption" }),
+		kit.heading("Your changes"),
+		kit.caption(count_label),
 	}
 	if move.dirty_added > 0 or move.dirty_removed > 0 then
 		table.insert(
 			header_parts,
-			ui.style(ui.text(string.format("+%d -%d", move.dirty_added, move.dirty_removed)), { text = "caption" })
+			kit.caption(string.format("+%d -%d", move.dirty_added, move.dirty_removed))
 		)
 	end
 
 	local sections: { heiko.Piece } = {
-		ui.style(ui.row(header_parts), { spacing = "small" }),
+		kit.row(header_parts, "small"),
 	}
 
 	if type(move.dependency) == "table" then
@@ -190,7 +190,7 @@ local function render(
 
 	if #move.target_runs > 0 then
 		local picker_items: { heiko.Piece } = {
-			ui.style(ui.text("Target run"), { text = "caption" }),
+			kit.caption("Target run"),
 		}
 		for _, run in move.target_runs do
 			table.insert(
@@ -247,7 +247,7 @@ local function render(
 			)
 		)
 	else
-		table.insert(action_items, ui.style(ui.text(move_label), { text = "caption", tone = "info" }))
+		table.insert(action_items, kit.caption(move_label, "info"))
 	end
 
 	if type(extract_state) == "table" then
@@ -266,7 +266,7 @@ local function render(
 			)
 		)
 	else
-		table.insert(action_items, ui.style(ui.text(start_label), { text = "caption" }))
+		table.insert(action_items, kit.caption(start_label))
 	end
 
 	if type(discard_state) ~= "table" then
@@ -287,7 +287,7 @@ local function render(
 				)
 			)
 		else
-			table.insert(action_items, ui.style(ui.text("Discard"), { text = "caption" }))
+			table.insert(action_items, kit.caption("Discard"))
 		end
 	end
 
@@ -372,10 +372,10 @@ local function render(
 		for _, file in move.dirty_files do
 			table.insert(file_items, render_dirty_file(move.project, move.snapshot_revision, file, move.multi_repo, compact))
 		end
-		table.insert(sections, ui.style(ui.stack(file_items), { spacing = "small" }))
+		table.insert(sections, kit.stack(file_items, "small"))
 	end
 
-	return ui.style(ui.stack(sections), { spacing = "normal" })
+	return kit.stack(sections, "normal")
 end
 
 return table.freeze({ render = render })

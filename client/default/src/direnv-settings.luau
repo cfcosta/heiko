@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 export type DirenvRepoSetting = {
 	project_id: string,
@@ -40,8 +41,8 @@ local function render_row(
 	if not direnv_available then
 		return ui.style(
 			ui.stack({
-				ui.style(ui.text(row.label), { text = "body" }),
-				ui.style(ui.text("direnv is not installed."), { text = "caption", tone = "neutral" }),
+				kit.body(row.label),
+				kit.caption("direnv is not installed.", "neutral"),
 			}),
 			{ spacing = "small" }
 		)
@@ -69,9 +70,9 @@ local function render_row(
 
 	return ui.style(
 		ui.stack({
-			ui.style(ui.text(row.label), { text = "body" }),
+			kit.body(row.label),
 			toggle,
-			ui.style(ui.text("Load its .envrc for agent commands."), { text = "caption", tone = "neutral" }),
+			kit.caption("Load its .envrc for agent commands.", "neutral"),
 		}),
 		{ spacing = "small" }
 	)
@@ -84,13 +85,13 @@ local function render(
 	children: heiko.RootChildren?
 ): heiko.Piece
 	local data = resolve_direnv_settings(window, view)
-	local header = ui.style(ui.text("direnv"), { text = "heading" })
+	local header = kit.heading("direnv")
 
 	local items: { heiko.Piece } = {}
 	if #data.rows == 0 then
 		table.insert(
 			items,
-			ui.style(ui.text("No repository has an .envrc."), { text = "body", tone = "neutral" })
+			kit.body("No repository has an .envrc.", "neutral")
 		)
 	else
 		for _, row in data.rows do
@@ -105,7 +106,7 @@ local function render(
 		end
 	end
 
-	return ui.with_header(header, ui.style(ui.stack(items), { spacing = "normal" }))
+	return ui.with_header(header, kit.stack(items, "normal"))
 end
 
 return table.freeze({ render = render })

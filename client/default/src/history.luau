@@ -29,7 +29,7 @@ local function row_piece(run: heiko.HistoryRow, page: heiko.History, compact: bo
 	-- The button grows along a row of its own: straight in the stacks
 	-- below it would have no width, and without grow its name is
 	-- centred over the line under it.
-	local open_line = ui.style(ui.row({ open }), { spacing = "none" })
+	local open_line = kit.row({ open }, "none")
 	local tokens = run.tokens
 	local status_piece = ui.style(ui.text(kit.run_label(run.status)), {
 		text = "caption",
@@ -42,13 +42,13 @@ local function row_piece(run: heiko.HistoryRow, page: heiko.History, compact: bo
 		local name_row = ui.style(
 			ui.row({
 				open,
-				ui.style(ui.text(tokens), { text = "mono" }),
+				kit.mono(tokens),
 				status_piece,
 			}),
 			{ align = "center", spacing = "small" }
 		)
 		return ui.style(
-			ui.stack({ name_row, ui.style(ui.text(run.subtitle), { text = "caption" }) }),
+			ui.stack({ name_row, kit.caption(run.subtitle) }),
 			{ spacing = "none" }
 		)
 	end
@@ -56,7 +56,7 @@ local function row_piece(run: heiko.HistoryRow, page: heiko.History, compact: bo
 	local run_col = ui.style(
 		ui.stack({
 			open_line,
-			ui.style(ui.text(run.subtitle), { text = "caption" }),
+			kit.caption(run.subtitle),
 		}),
 		{ spacing = "none", grow = true }
 	)
@@ -117,7 +117,7 @@ local function render(
 	end
 	local title_row = kit.between(title_items, "normal", "center")
 	local header: heiko.Piece = if not compact and history_page.count > 0
-		then ui.style(ui.stack({ title_row, table_head() }), { spacing = "small" })
+		then kit.stack({ title_row, table_head() }, "small")
 		else title_row
 	local body = kit.virtual_list({
 		key = "history-runs",

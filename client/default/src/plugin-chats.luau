@@ -13,7 +13,7 @@ local function render_write_button(view: heiko.PluginChats, _nav: heiko.Navigati
 		)
 	end
 	if type(view.notice) == "string" and #view.notice > 0 then
-		return ui.style(ui.text(view.notice), { text = "caption", tone = "warn" })
+		return kit.caption(view.notice, "warn")
 	end
 	return nil
 end
@@ -52,12 +52,12 @@ local function render_scopes(
 	end
 
 	local picker = if compact
-		then ui.style(ui.stack(buttons), { spacing = "small" })
-		else ui.style(ui.row(buttons), { spacing = "small" })
+		then kit.stack(buttons, "small")
+		else kit.row(buttons, "small")
 
 	return ui.style(
 		ui.stack({
-			ui.style(ui.text("Applies to"), { text = "caption" }),
+			kit.caption("Applies to"),
 			picker,
 		}),
 		{ spacing = "small" }
@@ -73,11 +73,11 @@ local function render_chats(
 		then string.format("Chats (%d)", #view.chats)
 		else "Chats"
 	local items: { heiko.Piece } = {
-		ui.style(ui.text(heading), { text = "caption" }),
+		kit.caption(heading),
 	}
 
 	if #view.chats == 0 then
-		table.insert(items, ui.style(ui.text("None yet."), { text = "caption" }))
+		table.insert(items, kit.caption("None yet."))
 	else
 		for _, chat in view.chats do
 			local open_btn = ui.style(
@@ -98,13 +98,13 @@ local function render_chats(
 				{ text = "caption", tone = state_tone }
 			)
 			local row = if compact
-				then ui.style(ui.stack({ open_btn, badge }), { spacing = "none" })
-				else ui.style(ui.row({ open_btn, badge }), { spacing = "small" })
+				then kit.stack({ open_btn, badge }, "none")
+				else kit.row({ open_btn, badge }, "small")
 			table.insert(items, row)
 		end
 	end
 
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 local function render_overview(
@@ -118,7 +118,7 @@ local function render_overview(
 		table.insert(sections, write_piece)
 	end
 	table.insert(sections, render_chats(view, compact, nav))
-	return ui.style(ui.stack(sections), { spacing = "normal" })
+	return kit.stack(sections, "normal")
 end
 
 local function render(

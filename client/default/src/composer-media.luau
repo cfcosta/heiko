@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 export type AttachmentSummary = {
 	id: string,
@@ -44,11 +45,11 @@ local function render_chip(
 			)
 		)
 	else
-		table.insert(parts, ui.style(ui.text(item.label), { text = "body" }))
+		table.insert(parts, kit.body(item.label))
 	end
 
 	if type(item.size_label) == "string" and #item.size_label > 0 then
-		table.insert(parts, ui.style(ui.text(item.size_label), { text = "caption" }))
+		table.insert(parts, kit.caption(item.size_label))
 	end
 
 	if can_act then

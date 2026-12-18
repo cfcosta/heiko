@@ -24,7 +24,7 @@ local function render_secret_row(
 	local lead = ui.style(
 		ui.row({
 			status_badge(secret),
-			ui.style(ui.text(secret.name), { text = "body" }),
+			kit.body(secret.name),
 		}),
 		{ spacing = "small" }
 	)
@@ -67,7 +67,7 @@ local function render_secret_row(
 		return ui.style(
 			ui.stack({
 				lead,
-				ui.style(ui.row(actions), { spacing = "small" }),
+				kit.row(actions, "small"),
 			}),
 			{ spacing = "small" }
 		)
@@ -75,7 +75,7 @@ local function render_secret_row(
 	return ui.style(
 		ui.row({
 			lead,
-			ui.style(ui.row(actions), { spacing = "small" }),
+			kit.row(actions, "small"),
 		}),
 		{ spacing = "normal" }
 	)
@@ -92,14 +92,14 @@ local function render_body(
 	if type(offline) == "string" and #offline > 0 then
 		table.insert(
 			items,
-			ui.style(ui.text(offline), { text = "caption", tone = "warn" })
+			kit.caption(offline, "warn")
 		)
 	end
 
 	if #view.secrets == 0 then
 		table.insert(
 			items,
-			ui.style(ui.text("No keys needed yet."), { text = "caption", tone = "neutral" })
+			kit.caption("No keys needed yet.", "neutral")
 		)
 	else
 		for _, secret in view.secrets do
@@ -130,7 +130,7 @@ local function render_body(
 		end
 	end
 
-	return ui.style(ui.stack(items), { spacing = "normal" })
+	return kit.stack(items, "normal")
 end
 
 local function render_preview(
@@ -143,7 +143,7 @@ local function render_preview(
 	local view: heiko.AgentKeys = if state and state.agent_keys then state.agent_keys else view_arg
 	local compact = window.viewport.width < 720
 	local head_items: { heiko.Piece } = {
-		ui.style(ui.text("Keys"), { text = "heading" }),
+		kit.heading("Keys"),
 	}
 	if #view.secrets > 0 then
 		table.insert(head_items, ui.badge(tostring(#view.secrets), false))
@@ -160,7 +160,7 @@ local function render_preview(
 	end
 	return ui.style(
 		ui.stack({
-			ui.style(ui.row(head_items), { spacing = "small" }),
+			kit.row(head_items, "small"),
 			render_body(view, compact, children),
 		}),
 		{ spacing = "normal" }
@@ -181,14 +181,14 @@ local function render(
 	local compact = window.viewport.width < 720
 	local head_items: { heiko.Piece } = {
 		ui.button("Back", kit.dispatch({ kind = "agent_keys_back" }), "agent-keys-back"),
-		ui.style(ui.text(view.agent .. " / Keys"), { text = "heading" }),
+		kit.heading(view.agent .. " / Keys"),
 	}
 	if #view.secrets > 0 then
 		table.insert(head_items, ui.badge(tostring(#view.secrets), false))
 	end
 	local header = if compact
-		then ui.style(ui.stack(head_items), { spacing = "small" })
-		else ui.style(ui.row(head_items), { spacing = "normal" })
+		then kit.stack(head_items, "small")
+		else kit.row(head_items, "normal")
 	return ui.with_header(header, render_body(view, compact, children))
 end
 

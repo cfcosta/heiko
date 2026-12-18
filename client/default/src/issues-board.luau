@@ -45,7 +45,7 @@ local function issue_piece(item: any, show_column: boolean): heiko.Piece
 		table.insert(top_right, ui.badge(item.priority, false))
 	end
 
-	local id_text = ui.style(ui.text(item.id), { text = "mono" })
+	local id_text = kit.mono(item.id)
 	local top_row: heiko.Piece = if #top_right > 0
 		then ui.style(
 			ui.row({
@@ -108,8 +108,8 @@ local function issue_piece(item: any, show_column: boolean): heiko.Piece
 			card_items,
 			ui.style(
 				ui.row({
-					ui.style(ui.text("Waits on"), { text = "caption" }),
-					ui.style(ui.text(item.blocked_by), { text = "mono" }),
+					kit.caption("Waits on"),
+					kit.mono(item.blocked_by),
 				}),
 				{ spacing = "small", align = "center" }
 			)
@@ -155,8 +155,8 @@ local function issue_list_row(item: any, compact: boolean): heiko.Piece
 	elseif kit.non_empty(item.blocked_by) then
 		run_cell = ui.style(
 			ui.row({
-				ui.style(ui.text("Waits on"), { text = "caption" }),
-				ui.style(ui.text(item.blocked_by), { text = "mono" }),
+				kit.caption("Waits on"),
+				kit.mono(item.blocked_by),
 			}),
 			{ spacing = "small", align = "center" }
 		)
@@ -211,8 +211,8 @@ local function grouped_issue_list(board: any, compact: boolean): heiko.Piece
 		if #items > 0 then
 			local group_header = ui.style(
 				ui.row({
-					ui.style(ui.text(col.title), { text = "body" }),
-					ui.style(ui.text(tostring(#items)), { text = "mono" }),
+					kit.body(col.title),
+					kit.mono(tostring(#items)),
 				}),
 				{ spacing = "small", align = "center" }
 			)
@@ -222,18 +222,15 @@ local function grouped_issue_list(board: any, compact: boolean): heiko.Piece
 			end
 			table.insert(
 				sections,
-				ui.style(
-					ui.stack({
-						group_header,
-						ui.style(ui.stack(row_pieces), { spacing = "none" }),
-					}),
-					{ spacing = "small" }
-				)
+				kit.stack({
+					group_header,
+					kit.stack(row_pieces, "none"),
+				}, "small")
 			)
 		end
 	end
 
-	return ui.style(ui.stack(sections), { spacing = "normal" })
+	return kit.stack(sections, "normal")
 end
 
 local function virtual_issues(
@@ -336,10 +333,10 @@ local function render(
 	if not compact and available >= 640 then
 		local breadcrumb_items: { heiko.Piece } = {}
 		if project_name ~= "" then
-			table.insert(breadcrumb_items, ui.style(ui.text(project_name), { text = "caption" }))
-			table.insert(breadcrumb_items, ui.style(ui.text("/"), { text = "caption" }))
+			table.insert(breadcrumb_items, kit.caption(project_name))
+			table.insert(breadcrumb_items, kit.caption("/"))
 		end
-		table.insert(breadcrumb_items, ui.style(ui.text("Issues"), { text = "body" }))
+		table.insert(breadcrumb_items, kit.body("Issues"))
 		local breadcrumb_row = ui.style(ui.row(breadcrumb_items), { spacing = "small", align = "center" })
 		local tabs_row = ui.style(ui.row(view_buttons), { spacing = "small", align = "center" })
 		local left_row = ui.style(ui.row({ breadcrumb_row, tabs_row }), { spacing = "normal", align = "center" })
@@ -375,9 +372,9 @@ local function render(
 			table.insert(header_items, ui.style(ui.row(filter_buttons), { spacing = "small", align = "center" }))
 		end
 	else
-		local title_left: { heiko.Piece } = { ui.style(ui.text("Issues"), { text = "heading" }) }
+		local title_left: { heiko.Piece } = { kit.heading("Issues") }
 		if board.has_book then
-			table.insert(title_left, ui.style(ui.text(tostring(board.filtered_count)), { text = "caption" }))
+			table.insert(title_left, kit.caption(tostring(board.filtered_count)))
 		end
 		local title_left_row = ui.style(ui.row(title_left), { spacing = "small", align = "center" })
 		if new_issue_btn ~= nil then
@@ -428,7 +425,7 @@ local function render(
 
 	local header = if #header_items == 1
 		then header_items[1]
-		else ui.style(ui.stack(header_items), { spacing = "small" })
+		else kit.stack(header_items, "small")
 
 	if not board.has_book or board.total_count == 0 then
 		return ui.with_header(header, ui.text("No issues in this project."))
@@ -474,7 +471,7 @@ local function render(
 			for _, item in col_items do
 				table.insert(cards, issue_piece(item, false))
 			end
-			return ui.with_header(header, ui.style(ui.stack(cards), { spacing = "small" }))
+			return ui.with_header(header, kit.stack(cards, "small"))
 		end
 		return ui.with_header(
 			header,
@@ -506,8 +503,8 @@ local function render(
 	for _, col in board.columns do
 		local col_header = ui.style(
 			ui.row({
-				ui.style(ui.text(col.title), { text = "body" }),
-				ui.style(ui.text(tostring(col.count)), { text = "mono" }),
+				kit.body(col.title),
+				kit.mono(tostring(col.count)),
 			}),
 			{ spacing = "small", align = "center" }
 		)
@@ -546,7 +543,7 @@ local function render(
 		table.insert(bands, ui.style(ui.row(line), { spacing = "normal", align = "start" }))
 	end
 
-	return ui.with_header(header, ui.style(ui.stack(bands), { spacing = "normal" }))
+	return ui.with_header(header, kit.stack(bands, "normal"))
 end
 
 return table.freeze({ render = render })

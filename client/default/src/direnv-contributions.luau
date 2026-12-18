@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 local REVIEW_SLOT = "native/direnv-review"
 
@@ -16,8 +17,8 @@ local function render_banner(
 	if banner.kind == "loading" then
 		return ui.style(
 			ui.row({
-				ui.style(ui.text("Loading .envrc"), { text = "body", tone = "info" }),
-				ui.style(ui.text("commands wait for it"), { text = "caption" }),
+				kit.body("Loading .envrc", "info"),
+				kit.caption("commands wait for it"),
 			}),
 			{ spacing = "small" }
 		)
@@ -26,8 +27,8 @@ local function render_banner(
 		local items: { heiko.Piece } = {
 			ui.style(
 				ui.row({
-					ui.style(ui.text(".envrc did not load"), { text = "body", tone = "bad" }),
-					ui.style(ui.text(banner.exit_code), { text = "caption", tone = "bad" }),
+					kit.body(".envrc did not load", "bad"),
+					kit.caption(banner.exit_code, "bad"),
 					ui.button(
 						"Try again",
 						{
@@ -41,10 +42,10 @@ local function render_banner(
 			),
 		}
 		if type(banner.output_preview) == "string" and #banner.output_preview > 0 then
-			table.insert(items, ui.style(ui.text(banner.output_preview), { text = "caption" }))
+			table.insert(items, kit.caption(banner.output_preview))
 		end
-		table.insert(items, ui.style(ui.text("commands run without it"), { text = "caption" }))
-		return ui.style(ui.stack(items), { spacing = "small" })
+		table.insert(items, kit.caption("commands run without it"))
+		return kit.stack(items, "small")
 	end
 	return nil
 end
@@ -66,7 +67,7 @@ local function render_composer(
 	end
 	return ui.style(
 		ui.stack({
-			ui.style(ui.text(pending.repo .. "'s .envrc asks to load"), { text = "body" }),
+			kit.body(pending.repo .. "'s .envrc asks to load"),
 			ui.button(
 				"Review .envrc",
 				{
@@ -97,8 +98,8 @@ local function render_inbox(
 			items,
 			ui.style(
 				ui.row({
-					ui.style(ui.text("direnv"), { text = "caption" }),
-					ui.style(ui.text(pending.repo .. "'s .envrc asks to load"), { text = "body" }),
+					kit.caption("direnv"),
+					kit.body(pending.repo .. "'s .envrc asks to load"),
 					ui.button(
 						"Review .envrc",
 						{
@@ -120,7 +121,7 @@ local function render_inbox(
 			table.insert(items, slot)
 		end
 	end
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 local function render_project_menu(
@@ -133,14 +134,14 @@ local function render_project_menu(
 	if not view.direnv_installed then
 		return ui.style(
 			ui.stack({
-				ui.style(ui.text("Load .envrc for agent commands"), { text = "body" }),
-				ui.style(ui.text("direnv is not installed"), { text = "caption" }),
+				kit.body("Load .envrc for agent commands"),
+				kit.caption("direnv is not installed"),
 			}),
 			{ spacing = "small" }
 		)
 	end
 	local items: { heiko.Piece } = {
-		ui.style(ui.text("Load .envrc for agent commands"), { text = "caption" }),
+		kit.caption("Load .envrc for agent commands"),
 	}
 	for _, entry in view.menu_repos do
 		local state_label = if entry.enabled then "On" else "Off"
@@ -156,7 +157,7 @@ local function render_project_menu(
 		)
 		table.insert(items, ui.style(btn, { selected = entry.enabled }))
 	end
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 local function render(
@@ -184,7 +185,7 @@ local function render(
 	if #items == 0 then
 		return nil
 	end
-	return ui.style(ui.stack(items), { spacing = "normal" })
+	return kit.stack(items, "normal")
 end
 
 return table.freeze({

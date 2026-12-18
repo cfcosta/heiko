@@ -62,7 +62,7 @@ local function account_row(opts: AccountRowOptions): heiko.Piece
 	elseif opts.switch_action ~= nil and opts.switch_key ~= nil then
 		table.insert(items, switch_button(opts.label, opts.switch_action, opts.switch_key))
 	end
-	return ui.style(ui.row(items), { spacing = "small" })
+	return kit.row(items, "small")
 end
 
 --- Adds a card's head: in setup the heading of its phase over the
@@ -88,7 +88,7 @@ end
 --- Adds `actions` as a row, when there are any.
 local function add_actions(pieces: { heiko.Piece }, actions: { heiko.Piece })
 	if #actions > 0 then
-		table.insert(pieces, ui.style(ui.row(actions), { spacing = "normal" }))
+		table.insert(pieces, kit.row(actions, "normal"))
 	end
 end
 
@@ -110,8 +110,56 @@ local function add_accounts<T>(pieces: { heiko.Piece }, accounts: { T }, row: (T
 		for _, account in accounts do
 			table.insert(rows, row(account))
 		end
-		table.insert(pieces, ui.style(ui.stack(rows), { spacing = "small" }))
+		table.insert(pieces, kit.stack(rows, "small"))
 	end
+end
+
+export type ProviderCardSpec = {
+	name: string,
+	placement: string,
+	phase: string,
+	summary: string,
+	setup_headings: { [string]: string }?,
+	head: { heiko.Piece }?,
+	error: any?,
+	actions: { heiko.Piece },
+	has_signin_slot: boolean,
+	signin_slot: string,
+	children: heiko.RootChildren,
+	accounts: { any }?,
+	account_row: ((any) -> heiko.Piece)?,
+	footer: { heiko.Piece }?,
+}
+
+--- Renders a complete provider account card (head, error, actions, native
+--- sign-in slot, saved accounts list, and optional footer actions).
+local function render_provider(spec: ProviderCardSpec): heiko.Piece
+	local pieces: { heiko.Piece } = {}
+	if spec.head ~= nil then
+		for _, piece in spec.head do
+			table.insert(pieces, piece)
+		end
+	else
+		add_head(
+			pieces,
+			spec.placement,
+			setup_heading(spec.phase, spec.name, spec.setup_headings),
+			spec.name,
+			spec.summary
+		)
+	end
+	add_error(pieces, spec.error)
+	add_actions(pieces, spec.actions)
+	add_signin_slot(pieces, spec.has_signin_slot, spec.children, spec.signin_slot)
+	if spec.accounts ~= nil and spec.account_row ~= nil then
+		add_accounts(pieces, spec.accounts, spec.account_row)
+	end
+	if spec.footer ~= nil then
+		for _, piece in spec.footer do
+			table.insert(pieces, piece)
+		end
+	end
+	return kit.stack(pieces, "normal")
 end
 
 return table.freeze({
@@ -123,4 +171,5 @@ return table.freeze({
 	add_actions = add_actions,
 	add_signin_slot = add_signin_slot,
 	add_accounts = add_accounts,
+	render_provider = render_provider,
 })

@@ -101,11 +101,11 @@ end
 
 local function render_empty_state(diff: any, compact: boolean): heiko.Piece
 	if not diff.snapshot_loaded then
-		return ui.style(ui.text("Loading workspace…"), { text = "caption" })
+		return kit.caption("Loading workspace…")
 	end
 	if diff.total_file_count > 0 then
 		local items: { heiko.Piece } = {
-			ui.style(ui.text("No files match the current filter."), { text = "caption" }),
+			kit.caption("No files match the current filter."),
 		}
 		if kit.non_empty(diff.repo_filter) ~= nil or kit.non_empty(diff.run_filter) ~= nil then
 			table.insert(
@@ -127,7 +127,7 @@ local function render_empty_state(diff: any, compact: boolean): heiko.Piece
 		if compact then
 			return ui.style(ui.stack(items), { spacing = if compact then "none" else "small" })
 		end
-		return ui.style(ui.row(items), { spacing = "small" })
+		return kit.row(items, "small")
 	end
 	if diff.has_repo_errors then
 		return ui.style(
@@ -141,7 +141,7 @@ local function render_empty_state(diff: any, compact: boolean): heiko.Piece
 			{ text = "caption" }
 		)
 	end
-	return ui.style(ui.text("Matches main."), { text = "caption" })
+	return kit.caption("Matches main.")
 end
 
 local function render_selected_diff(
@@ -152,19 +152,19 @@ local function render_selected_diff(
 	children: heiko.RootChildren
 ): heiko.Piece
 	if type(state) ~= "table" or state.kind == "loading" then
-		return ui.style(ui.text("Loading diff…"), { text = "caption", tone = "info" })
+		return kit.caption("Loading diff…", "info")
 	end
 	if state.kind == "loaded" then
 		local surface = children[state.slot]
 		if surface then
 			return surface
 		end
-		return ui.style(ui.text("The selected diff is unavailable."), { text = "caption", tone = "warn" })
+		return kit.caption("The selected diff is unavailable.", "warn")
 	end
 	if state.kind == "unavailable" then
 		local message = kit.non_empty(state.reason) or "Diff preview is unavailable for this file."
 		local parts: { heiko.Piece } = {
-			ui.style(ui.text(message), { text = "caption", tone = "warn" }),
+			kit.caption(message, "warn"),
 			ui.style(
 				ui.button(
 					"Retry",
@@ -181,12 +181,12 @@ local function render_selected_diff(
 			),
 		}
 		if compact then
-			return ui.style(ui.stack(parts), { spacing = "small" })
+			return kit.stack(parts, "small")
 		end
-		return ui.style(ui.row(parts), { spacing = "small" })
+		return kit.row(parts, "small")
 	end
 	local parts: { heiko.Piece } = {
-		ui.style(ui.text("Could not load diff: " .. tostring(state.message or "")), { text = "caption", tone = "bad" }),
+		kit.caption("Could not load diff: " .. tostring(state.message or ""), "bad"),
 		ui.style(
 			ui.button(
 				"Retry",
@@ -203,9 +203,9 @@ local function render_selected_diff(
 		),
 	}
 	if compact then
-		return ui.style(ui.stack(parts), { spacing = "small" })
+		return kit.stack(parts, "small")
 	end
-	return ui.style(ui.row(parts), { spacing = "small" })
+	return kit.row(parts, "small")
 end
 
 local function render_file_row(
@@ -254,7 +254,7 @@ local function render_file_row(
 		for _, title in file.touched_by do
 			table.insert(runs, title)
 		end
-		touched_caption = ui.style(ui.text(table.concat(runs, ", ")), { text = "caption" })
+		touched_caption = kit.caption(table.concat(runs, ", "))
 	end
 
 	local row_items: { heiko.Piece } = {}
@@ -279,7 +279,7 @@ local function render_file_row(
 
 	if file.selected then
 		if string.find(display_path, "/", 1, true) ~= nil then
-			table.insert(row_items, ui.style(ui.text(display_path), { text = "caption" }))
+			table.insert(row_items, kit.caption(display_path))
 		end
 		table.insert(row_items, render_selected_diff(diff, file, selected_state, compact, children))
 	end
@@ -306,14 +306,14 @@ local function render(
 	)
 
 	local header_items: { heiko.Piece } = {
-		ui.style(ui.text("Combined changes from main"), { text = "heading" }),
+		kit.heading("Combined changes from main"),
 	}
 	local count = #diff.files
 	if count > 0 then
 		local noun = if count == 1 then "file" else "files"
 		table.insert(
 			header_items,
-			ui.style(ui.text(string.format("%d %s", count, noun)), { text = "caption" })
+			kit.caption(string.format("%d %s", count, noun))
 		)
 	end
 

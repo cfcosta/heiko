@@ -1,5 +1,6 @@
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 local run_fork = require("run-fork")
 local direnv_contributions = require("direnv-contributions")
 local agent_panel = require("agent-panel")
@@ -21,8 +22,8 @@ local function render(
 			piece = "stack",
 			key = "run-header",
 			children = {
-				ui.style(ui.text("Run not found"), { text = "heading" }),
-				ui.style(ui.text("Select a run from the sidebar or start a new run."), { text = "body" }),
+				kit.heading("Run not found"),
+				kit.body("Select a run from the sidebar or start a new run."),
 				ui.button("Back", { kind = "back" }, "run-missing-back"),
 			},
 		}
@@ -39,10 +40,10 @@ local function render(
 			else chrome.branch
 		local title_parts: { heiko.Piece } = {}
 		if type(breadcrumb) == "string" and #breadcrumb > 0 then
-			table.insert(title_parts, ui.style(ui.text(breadcrumb), { text = "caption" }))
-			table.insert(title_parts, ui.style(ui.text("/"), { text = "caption" }))
+			table.insert(title_parts, kit.caption(breadcrumb))
+			table.insert(title_parts, kit.caption("/"))
 		end
-		table.insert(title_parts, ui.style(ui.text(chrome.title), { text = "body" }))
+		table.insert(title_parts, kit.body(chrome.title))
 		local title_block = ui.style(ui.row(title_parts), { align = "center", spacing = "small" })
 
 		local action_parts: { heiko.Piece } = {}
@@ -76,7 +77,7 @@ local function render(
 			if chrome.cancelling then
 				table.insert(
 					action_parts,
-					ui.style(ui.text("Cancelling…"), { text = "caption" })
+					kit.caption("Cancelling…")
 				)
 			else
 				table.insert(
@@ -109,7 +110,7 @@ local function render(
 	if chrome.fork_origin ~= nil then
 		table.insert(
 			items,
-			ui.style(ui.text("Forked from turn " .. tostring(chrome.fork_origin)), { text = "caption" })
+			kit.caption("Forked from turn " .. tostring(chrome.fork_origin))
 		)
 	end
 
@@ -130,12 +131,12 @@ local function render(
 				ui.stack({
 					ui.style(
 						ui.row({
-							ui.style(ui.text(alert.title), { text = "body", tone = "bad" }),
+							kit.body(alert.title, "bad"),
 							ui.button("Dismiss", { kind = "run_header_dismiss_alert" }, "run-alert-dismiss-btn"),
 						}),
 						{ spacing = "normal" }
 					),
-					ui.style(ui.text(alert.message), { text = "caption" }),
+					kit.caption(alert.message),
 				}),
 				{ spacing = "small" }
 			)
@@ -174,11 +175,11 @@ local function render(
 		end
 	elseif fork_failure ~= nil then
 		local detail: { heiko.Piece } = {
-			ui.style(ui.text("Could not fork the run"), { text = "body", tone = "bad" }),
-			ui.style(ui.text(fork_failure.error), { text = "caption" }),
+			kit.body("Could not fork the run", "bad"),
+			kit.caption(fork_failure.error),
 		}
 		if type(fork_failure.prompt) == "string" and #fork_failure.prompt > 0 then
-			table.insert(detail, ui.style(ui.text(fork_failure.prompt), { text = "caption" }))
+			table.insert(detail, kit.caption(fork_failure.prompt))
 		end
 		local controls: { heiko.Piece } = {
 			ui.button("Retry", { kind = "run_header_retry_fork" }, "fork-retry-btn"),
@@ -187,8 +188,8 @@ local function render(
 			table.insert(controls, ui.button("Edit draft", { kind = "run_header_edit_fork" }, "fork-edit-btn"))
 		end
 		table.insert(controls, ui.button("Dismiss", { kind = "run_header_dismiss_fork" }, "fork-dismiss-btn"))
-		table.insert(detail, ui.style(ui.row(controls), { spacing = "small" }))
-		table.insert(items, ui.style(ui.stack(detail), { spacing = "small" }))
+		table.insert(detail, kit.row(controls, "small"))
+		table.insert(items, kit.stack(detail, "small"))
 	end
 
 	if #items == 0 then

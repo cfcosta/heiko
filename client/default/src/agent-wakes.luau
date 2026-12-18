@@ -2,32 +2,33 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 local function render_trigger_row(row: heiko.AgentWakeTriggerRow): heiko.Piece
 	local has_error = type(row.error) == "string" and #row.error > 0
 	local kind_tone: "info" | "bad" = if has_error then "bad" else "info"
 	local top_items: { heiko.Piece } = {
-		ui.style(ui.text(row.kind_label), { text = "caption", tone = kind_tone }),
+		kit.caption(row.kind_label, kind_tone),
 		ui.text(row.label),
 	}
 	if type(row.connection) == "string" and #row.connection > 0 then
 		local conn_tone: "good" | "neutral" = if row.live == true then "good" else "neutral"
 		table.insert(
 			top_items,
-			ui.style(ui.text(row.connection), { text = "caption", tone = conn_tone })
+			kit.caption(row.connection, conn_tone)
 		)
 	end
 
 	local lines: { heiko.Piece } = {
-		ui.style(ui.row(top_items), { spacing = "small" }),
+		kit.row(top_items, "small"),
 	}
 	if has_error then
 		table.insert(
 			lines,
-			ui.style(ui.text(row.error :: string), { text = "caption", tone = "bad" })
+			kit.caption(row.error :: string, "bad")
 		)
 	end
-	return ui.style(ui.stack(lines), { spacing = "none" })
+	return kit.stack(lines, "none")
 end
 
 local function render_scheduled_controls(
@@ -36,7 +37,7 @@ local function render_scheduled_controls(
 ): { heiko.Piece }
 	if row.pending then
 		return {
-			ui.style(ui.text("Cancelling..."), { text = "caption", tone = "info" }),
+			kit.caption("Cancelling...", "info"),
 		}
 	end
 
@@ -84,29 +85,29 @@ local function render_scheduled_row(
 	local details: { heiko.Piece } = {
 		ui.style(
 			ui.row({
-				ui.style(ui.text(kind_label), { text = "caption", tone = "info" }),
+				kit.caption(kind_label, "info"),
 				ui.text(row.name),
 			}),
 			{ spacing = "small" }
 		),
 	}
 	if type(row.note) == "string" and #row.note > 0 then
-		table.insert(details, ui.style(ui.text(row.note), { text = "caption", tone = "neutral" }))
+		table.insert(details, kit.caption(row.note, "neutral"))
 	end
 
 	local controls = render_scheduled_controls(row, confirming)
 	if compact then
 		local items: { heiko.Piece } = {
-			ui.style(ui.stack(details), { spacing = "none" }),
-			ui.style(ui.row(controls), { spacing = "small" }),
+			kit.stack(details, "none"),
+			kit.row(controls, "small"),
 		}
-		return ui.style(ui.stack(items), { spacing = "small" })
+		return kit.stack(items, "small")
 	end
 
 	return ui.style(
 		ui.row({
-			ui.style(ui.stack(details), { spacing = "none" }),
-			ui.style(ui.row(controls), { spacing = "small" }),
+			kit.stack(details, "none"),
+			kit.row(controls, "small"),
 		}),
 		{ spacing = "normal" }
 	)
@@ -126,7 +127,7 @@ local function render(
 	if #data.triggers == 0 and #data.scheduled == 0 then
 		table.insert(
 			rows,
-			ui.style(ui.text("Nothing yet."), { text = "caption", tone = "neutral" })
+			kit.caption("Nothing yet.", "neutral")
 		)
 	else
 		for _, trigger in data.triggers do
@@ -150,27 +151,27 @@ local function render(
 		end
 		table.insert(
 			header_items,
-			ui.style(ui.text(data.agent .. " / What wakes it"), { text = "heading" })
+			kit.heading(data.agent .. " / What wakes it")
 		)
 		if data.total_count > 0 then
 			table.insert(
 				header_items,
-				ui.style(ui.text(tostring(data.total_count)), { text = "caption" })
+				kit.caption(tostring(data.total_count))
 			)
 		end
 		local header = if compact
-			then ui.style(ui.stack(header_items), { spacing = "small" })
-			else ui.style(ui.row(header_items), { spacing = "normal" })
-		return ui.with_header(header, ui.style(ui.stack(rows), { spacing = "small" }))
+			then kit.stack(header_items, "small")
+			else kit.row(header_items, "normal")
+		return ui.with_header(header, kit.stack(rows, "small"))
 	end
 
 	local preview_head: { heiko.Piece } = {
-		ui.style(ui.text("What wakes it"), { text = "heading" }),
+		kit.heading("What wakes it"),
 	}
 	if data.total_count > 0 then
 		table.insert(
 			preview_head,
-			ui.style(ui.text(tostring(data.total_count)), { text = "caption" })
+			kit.caption(tostring(data.total_count))
 		)
 	end
 	if data.can_open_full then
@@ -188,12 +189,12 @@ local function render(
 	end
 
 	local sections: { heiko.Piece } = {
-		ui.style(ui.row(preview_head), { spacing = "small" }),
+		kit.row(preview_head, "small"),
 	}
 	for _, row in rows do
 		table.insert(sections, row)
 	end
-	return ui.style(ui.stack(sections), { spacing = "small" })
+	return kit.stack(sections, "small")
 end
 
 return table.freeze({ render = render })

@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 local function format_diff_stat(edit: heiko.ToolEditCard): string
 	if edit.created then
@@ -17,14 +18,14 @@ local function render_edit_card(
 ): heiko.Piece
 	local header_parts: { heiko.Piece } = {
 		ui.style(ui.badge(edit.tool), { tone = "info" }),
-		ui.style(ui.text(edit.root_label), { text = "caption" }),
-		ui.style(ui.text(edit.display_path), { text = "body" }),
+		kit.caption(edit.root_label),
+		kit.body(edit.display_path),
 	}
 
 	if edit.diff_slot ~= nil or edit.added > 0 or edit.removed > 0 or edit.created then
 		table.insert(
 			header_parts,
-			ui.style(ui.text(format_diff_stat(edit)), { text = "caption" })
+			kit.caption(format_diff_stat(edit))
 		)
 	end
 
@@ -59,11 +60,11 @@ local function render_edit_card(
 	if edit.unavailable ~= nil and edit.unavailable ~= "" then
 		table.insert(
 			sections,
-			ui.style(ui.text(edit.unavailable), { text = "caption", tone = "bad" })
+			kit.caption(edit.unavailable, "bad")
 		)
 	end
 
-	return ui.style(ui.stack(sections), { spacing = "small" })
+	return kit.stack(sections, "small")
 end
 
 local function find_edit(view: heiko.ToolArtifacts?, call_id: string): heiko.ToolEditCard?
@@ -95,7 +96,7 @@ local function render_artifact_row(
 			),
 			{ selected = row.selected, accessible_name = row.title }
 		),
-		ui.style(ui.text(row.meta), { text = "caption" }),
+		kit.caption(row.meta),
 	}
 
 	if type(row.error) == "string" and #row.error > 0 then
@@ -125,7 +126,7 @@ local function render_artifact_row(
 		end
 		table.insert(
 			sections,
-			ui.style(ui.text(row.preview_text), { text = "caption" })
+			kit.caption(row.preview_text)
 		)
 	end
 
@@ -176,7 +177,7 @@ local function render_artifact_row(
 		table.insert(sections, ui.style(ui.row(actions), { spacing = "small", align = "center" }))
 	end
 
-	return ui.style(ui.stack(sections), { spacing = "small" })
+	return kit.stack(sections, "small")
 end
 
 local function render_inspector(
@@ -204,7 +205,7 @@ local function render_inspector(
 	if #view.artifacts == 0 then
 		table.insert(
 			items,
-			ui.style(ui.text("No artifacts granted."), { text = "caption" })
+			kit.caption("No artifacts granted.")
 		)
 	else
 		for _, row in view.artifacts do
@@ -212,7 +213,7 @@ local function render_inspector(
 		end
 	end
 
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 local function render(
@@ -225,7 +226,7 @@ local function render(
 		table.insert(sections, render_edit_card(edit, nav, children))
 	end
 	table.insert(sections, render_inspector(view, nav, children))
-	return ui.style(ui.stack(sections), { spacing = "small" })
+	return kit.stack(sections, "small")
 end
 
 return table.freeze({

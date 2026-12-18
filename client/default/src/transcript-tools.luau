@@ -12,20 +12,20 @@ local codemode_card = require("codemode-card")
 local function render_fallback(fallback: any): heiko.Piece
 	local sections: { heiko.Piece } = {}
 	if type(fallback.args) == "string" and #fallback.args > 0 then
-		table.insert(sections, ui.style(ui.text("Arguments"), { text = "caption" }))
-		table.insert(sections, ui.style(ui.text(fallback.args), { text = "caption" }))
+		table.insert(sections, kit.caption("Arguments"))
+		table.insert(sections, kit.caption(fallback.args))
 	end
 	if type(fallback.output) == "string" and #fallback.output > 0 then
 		local heading = if fallback.output_is_error then "Error" else "Output"
 		local tone: "neutral" | "bad" = if fallback.output_is_error then "bad" else "neutral"
-		table.insert(sections, ui.style(ui.text(heading), { text = "caption", tone = tone }))
-		table.insert(sections, ui.style(ui.text(fallback.output), { text = "caption", tone = tone }))
+		table.insert(sections, kit.caption(heading, tone))
+		table.insert(sections, kit.caption(fallback.output, tone))
 	end
 	if type(fallback.error) == "string" and #fallback.error > 0 then
-		table.insert(sections, ui.style(ui.text("Error"), { text = "caption", tone = "bad" }))
-		table.insert(sections, ui.style(ui.text(fallback.error), { text = "caption", tone = "bad" }))
+		table.insert(sections, kit.caption("Error", "bad"))
+		table.insert(sections, kit.caption(fallback.error, "bad"))
 	end
-	return ui.style(ui.stack(sections), { spacing = "small" })
+	return kit.stack(sections, "small")
 end
 
 local function render_row(
@@ -106,9 +106,9 @@ local function render_row(
 			table.insert(left_parts, ui.style(ui.text(row.subject), { text = "body" }))
 		end
 	else
-		table.insert(left_parts, ui.style(ui.text(row.tool), { text = "mono", tone = "info" }))
+		table.insert(left_parts, kit.mono(row.tool, "info"))
 		if has_subject then
-			table.insert(left_parts, ui.style(ui.text(row.subject), { text = "body" }))
+			table.insert(left_parts, kit.body(row.subject))
 		end
 	end
 
@@ -119,7 +119,7 @@ local function render_row(
 	if receipt_mount ~= nil then
 		table.insert(right_parts, receipt_mount)
 	elseif type(row.receipt) == "string" and #row.receipt > 0 then
-		table.insert(right_parts, ui.style(ui.text(row.receipt), { text = "caption" }))
+		table.insert(right_parts, kit.caption(row.receipt))
 	end
 
 	local action_mount: heiko.Piece? = if type(row.action_slot) == "string" and #row.action_slot > 0
@@ -189,7 +189,7 @@ local function render_row(
 		end
 	end
 
-	return ui.style(ui.stack(sections), { spacing = "none" })
+	return kit.stack(sections, "none")
 end
 
 local function find_row(tools: any?, call_id: string): any?
@@ -217,7 +217,7 @@ local function render(
 	for _, row in tools.rows do
 		table.insert(items, render_row(row, nav, children, window))
 	end
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 return table.freeze({

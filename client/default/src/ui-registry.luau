@@ -12,12 +12,7 @@ export type RouteSpec = {
 	render: RenderFn,
 }
 
-export type RouteEntry = {
-	id: string,
-	title: string,
-	plugin: string?,
-	render: RenderFn,
-}
+export type RouteEntry = RouteSpec
 
 export type NavItemSpec = {
 	id: string,
@@ -55,21 +50,8 @@ export type InspectorTabEntry = {
 	render: RenderFn,
 }
 
-export type SettingsSectionSpec = {
-	id: string,
-	title: string,
-	order: number?,
-	plugin: string?,
-	render: RenderFn,
-}
-
-export type SettingsSectionEntry = {
-	id: string,
-	title: string,
-	order: number,
-	plugin: string?,
-	render: RenderFn,
-}
+export type SettingsSectionSpec = InspectorTabSpec
+export type SettingsSectionEntry = InspectorTabEntry
 
 export type SlotItemSpec = {
 	id: string,
@@ -90,13 +72,12 @@ type Ordered = {
 	order: number,
 }
 
-local DEFAULT_ORDER = 100
+type RegistryEntry = {
+	id: string,
+	plugin: string?,
+}
 
-local routes: { [string]: RouteEntry } = {}
-local nav_registry: { [string]: NavItemEntry } = {}
-local inspector_registry: { [string]: InspectorTabEntry } = {}
-local settings_registry: { [string]: SettingsSectionEntry } = {}
-local slot_registry: { [string]: { [string]: SlotItemEntry } } = {}
+local DEFAULT_ORDER = 100
 
 local function non_empty_string(value: any): string?
 	if type(value) == "string" and #value > 0 then
@@ -121,10 +102,7 @@ local function require_function(value: any, field: string, context: string): any
 end
 
 local function normalize_order(value: any): number
-	if type(value) == "number" then
-		return value
-	end
-	return DEFAULT_ORDER
+	return if type(value) == "number" then value else DEFAULT_ORDER
 end
 
 local function compare_ordered(a: Ordered, b: Ordered): boolean
@@ -134,15 +112,15 @@ local function compare_ordered(a: Ordered, b: Ordered): boolean
 	return a.id < b.id
 end
 
+local function compare_by_id(a: RegistryEntry, b: RegistryEntry): boolean
+	return a.id < b.id
+end
+
 local function extract_enabled_plugins(window: any): { [string]: boolean }?
-	if type(window) ~= "table" then
+	if type(window) ~= "table" or type(window.state) ~= "table" then
 		return nil
 	end
-	local state = window.state
-	if type(state) ~= "table" then
-		return nil
-	end
-	local raw = state.enabled_plugins
+	local raw = window.state.enabled_plugins
 	if type(raw) ~= "table" then
 		return nil
 	end
@@ -158,164 +136,144 @@ local function extract_enabled_plugins(window: any): { [string]: boolean }?
 end
 
 local function is_plugin_enabled(plugin_id: string?, enabled: { [string]: boolean }?): boolean
-	if plugin_id == nil or enabled == nil then
-		return true
+	return plugin_id == nil or enabled == nil or enabled[plugin_id] == true
+end
+
+type Registry<T> = {
+	entries: { [string]: T },
+	put: (entry: T) -> (),
+	get: (id: string, window: any?) -> T?,
+	list: (window: any?, predicate: ((T, any?) -> boolean)?) -> { T },
+	remove_plugin: (target: string) -> (),
+	clear: () -> (),
+}
+
+local function make_registry<T>(comparator: (T, T) -> boolean): Registry<T>
+	local entries: { [string]: any } = {}
+	return {
+		entries = entries,
+		put = function(entry: any)
+			entries[entry.id] = entry
+		end,
+		get = function(id: string, window: any?): any
+			local key = non_empty_string(id)
+			if key == nil then
+				return nil
+			end
+			local entry = entries[key]
+			if entry == nil then
+				return nil
+			end
+			if not is_plugin_enabled(entry.plugin, extract_enabled_plugins(window)) then
+				return nil
+			end
+			return entry
+		end,
+		list = function(window: any?, predicate: ((any, any?) -> boolean)?): { any }
+			local enabled = extract_enabled_plugins(window)
+			local items: { any } = {}
+			for _, entry in entries do
+				if is_plugin_enabled(entry.plugin, enabled) then
+					if predicate == nil or predicate(entry, window) then
+						table.insert(items, entry)
+					end
+				end
+			end
+			table.sort(items, comparator :: any)
+			return items
+		end,
+		remove_plugin = function(target: string)
+			for id, entry in entries do
+				if entry.plugin == target then
+					entries[id] = nil
+				end
+			end
+		end,
+		clear = function()
+			table.clear(entries)
+		end,
+	}
+end
+
+local routes = make_registry(compare_by_id :: (RouteEntry, RouteEntry) -> boolean)
+local nav_registry = make_registry(compare_ordered :: (NavItemEntry, NavItemEntry) -> boolean)
+local inspector_registry = make_registry(compare_ordered :: (InspectorTabEntry, InspectorTabEntry) -> boolean)
+local settings_registry = make_registry(compare_ordered :: (SettingsSectionEntry, SettingsSectionEntry) -> boolean)
+local slot_registries: { [string]: Registry<SlotItemEntry> } = {}
+
+local flat_registries: { Registry<any> } = {
+	routes,
+	nav_registry,
+	inspector_registry,
+	settings_registry,
+}
+
+local function require_spec_table(spec: any, context: string)
+	if type(spec) ~= "table" then
+		error(context .. ": expected spec table")
 	end
-	return enabled[plugin_id] == true
+end
+
+local function parse_titled_section(spec: any, context: string): InspectorTabEntry
+	require_spec_table(spec, context)
+	return {
+		id = require_non_empty_string(spec.id, "id", context),
+		title = require_non_empty_string(spec.title, "title", context),
+		order = normalize_order(spec.order),
+		plugin = non_empty_string(spec.plugin),
+		render = require_function(spec.render, "render", context),
+	}
 end
 
 local function register_route(spec: RouteSpec)
-	if type(spec) ~= "table" then
-		error("register_route: expected spec table")
-	end
-	local id = require_non_empty_string(spec.id, "id", "register_route")
-	local title = require_non_empty_string(spec.title, "title", "register_route")
-	local render: RenderFn = require_function(spec.render, "render", "register_route")
-	routes[id] = {
-		id = id,
-		title = title,
+	require_spec_table(spec, "register_route")
+	routes.put({
+		id = require_non_empty_string(spec.id, "id", "register_route"),
+		title = require_non_empty_string(spec.title, "title", "register_route"),
 		plugin = non_empty_string(spec.plugin),
-		render = render,
-	}
+		render = require_function(spec.render, "render", "register_route"),
+	})
 end
 
 local function register_nav_item(spec: NavItemSpec)
-	if type(spec) ~= "table" then
-		error("register_nav_item: expected spec table")
-	end
-	local id = require_non_empty_string(spec.id, "id", "register_nav_item")
-	local label = require_non_empty_string(spec.label, "label", "register_nav_item")
-	local target_route = require_non_empty_string(spec.route, "route", "register_nav_item")
-	local visible: VisibleFn? = if type(spec.visible) == "function" then spec.visible else nil
-	nav_registry[id] = {
-		id = id,
-		label = label,
+	require_spec_table(spec, "register_nav_item")
+	nav_registry.put({
+		id = require_non_empty_string(spec.id, "id", "register_nav_item"),
+		label = require_non_empty_string(spec.label, "label", "register_nav_item"),
 		icon = non_empty_string(spec.icon),
-		route = target_route,
+		route = require_non_empty_string(spec.route, "route", "register_nav_item"),
 		order = normalize_order(spec.order),
 		plugin = non_empty_string(spec.plugin),
-		visible = visible,
-	}
+		visible = if type(spec.visible) == "function" then spec.visible else nil,
+	})
 end
 
 local function register_inspector_tab(spec: InspectorTabSpec)
-	if type(spec) ~= "table" then
-		error("register_inspector_tab: expected spec table")
-	end
-	local id = require_non_empty_string(spec.id, "id", "register_inspector_tab")
-	local title = require_non_empty_string(spec.title, "title", "register_inspector_tab")
-	local render: RenderFn = require_function(spec.render, "render", "register_inspector_tab")
-	inspector_registry[id] = {
-		id = id,
-		title = title,
-		order = normalize_order(spec.order),
-		plugin = non_empty_string(spec.plugin),
-		render = render,
-	}
+	inspector_registry.put(parse_titled_section(spec, "register_inspector_tab"))
 end
 
 local function register_settings_section(spec: SettingsSectionSpec)
-	if type(spec) ~= "table" then
-		error("register_settings_section: expected spec table")
-	end
-	local id = require_non_empty_string(spec.id, "id", "register_settings_section")
-	local title = require_non_empty_string(spec.title, "title", "register_settings_section")
-	local render: RenderFn = require_function(spec.render, "render", "register_settings_section")
-	settings_registry[id] = {
-		id = id,
-		title = title,
-		order = normalize_order(spec.order),
-		plugin = non_empty_string(spec.plugin),
-		render = render,
-	}
+	settings_registry.put(parse_titled_section(spec, "register_settings_section"))
 end
 
 local function register_slot(slot_name: string, spec: SlotItemSpec)
 	local slot = require_non_empty_string(slot_name, "slot_name", "register_slot")
-	if type(spec) ~= "table" then
-		error("register_slot: expected spec table")
-	end
-	local id = require_non_empty_string(spec.id, "id", "register_slot")
-	local render: RenderFn = require_function(spec.render, "render", "register_slot")
-	local bucket = slot_registry[slot]
+	require_spec_table(spec, "register_slot")
+	local bucket = slot_registries[slot]
 	if bucket == nil then
-		bucket = {}
-		slot_registry[slot] = bucket
+		bucket = make_registry(compare_ordered :: (SlotItemEntry, SlotItemEntry) -> boolean)
+		slot_registries[slot] = bucket
 	end
-	bucket[id] = {
-		id = id,
+	bucket.put({
+		id = require_non_empty_string(spec.id, "id", "register_slot"),
 		order = normalize_order(spec.order),
 		plugin = non_empty_string(spec.plugin),
-		render = render,
-	}
+		render = require_function(spec.render, "render", "register_slot"),
+	})
 end
 
-local function route(id: string, window: any?): RouteEntry?
-	local key = non_empty_string(id)
-	if key == nil then
-		return nil
-	end
-	local entry = routes[key]
-	if entry == nil then
-		return nil
-	end
-	local enabled = extract_enabled_plugins(window)
-	if not is_plugin_enabled(entry.plugin, enabled) then
-		return nil
-	end
-	return entry
-end
-
-local function list_routes(window: any?): { RouteEntry }
-	local enabled = extract_enabled_plugins(window)
-	local items: { RouteEntry } = {}
-	for _, entry in routes do
-		if is_plugin_enabled(entry.plugin, enabled) then
-			table.insert(items, entry)
-		end
-	end
-	table.sort(items, function(a: RouteEntry, b: RouteEntry): boolean
-		return a.id < b.id
-	end)
-	return items
-end
-
-local function nav_items(window: any?): { NavItemEntry }
-	local enabled = extract_enabled_plugins(window)
-	local items: { NavItemEntry } = {}
-	for _, entry in nav_registry do
-		if is_plugin_enabled(entry.plugin, enabled) then
-			if entry.visible == nil or entry.visible(window :: any) == true then
-				table.insert(items, entry)
-			end
-		end
-	end
-	table.sort(items, compare_ordered)
-	return items
-end
-
-local function inspector_tabs(window: any?): { InspectorTabEntry }
-	local enabled = extract_enabled_plugins(window)
-	local items: { InspectorTabEntry } = {}
-	for _, entry in inspector_registry do
-		if is_plugin_enabled(entry.plugin, enabled) then
-			table.insert(items, entry)
-		end
-	end
-	table.sort(items, compare_ordered)
-	return items
-end
-
-local function settings_sections(window: any?): { SettingsSectionEntry }
-	local enabled = extract_enabled_plugins(window)
-	local items: { SettingsSectionEntry } = {}
-	for _, entry in settings_registry do
-		if is_plugin_enabled(entry.plugin, enabled) then
-			table.insert(items, entry)
-		end
-	end
-	table.sort(items, compare_ordered)
-	return items
+local function nav_visible(entry: NavItemEntry, window: any?): boolean
+	return entry.visible == nil or entry.visible(window :: any) == true
 end
 
 local function slot_items(slot_name: string, window: any?): { SlotItemEntry }
@@ -323,19 +281,8 @@ local function slot_items(slot_name: string, window: any?): { SlotItemEntry }
 	if slot == nil then
 		return {}
 	end
-	local bucket = slot_registry[slot]
-	if bucket == nil then
-		return {}
-	end
-	local enabled = extract_enabled_plugins(window)
-	local items: { SlotItemEntry } = {}
-	for _, entry in bucket do
-		if is_plugin_enabled(entry.plugin, enabled) then
-			table.insert(items, entry)
-		end
-	end
-	table.sort(items, compare_ordered)
-	return items
+	local bucket = slot_registries[slot]
+	return if bucket ~= nil then bucket.list(window) else {}
 end
 
 local function slot(slot_name: string, window: any?, ctx: any?): { heiko.Piece }
@@ -354,47 +301,22 @@ local function unregister_plugin(plugin_id: string)
 	if target == nil then
 		return
 	end
-	for id, entry in routes do
-		if entry.plugin == target then
-			routes[id] = nil
-		end
+	for _, registry in flat_registries do
+		registry.remove_plugin(target)
 	end
-	for id, entry in nav_registry do
-		if entry.plugin == target then
-			nav_registry[id] = nil
-		end
-	end
-	for id, entry in inspector_registry do
-		if entry.plugin == target then
-			inspector_registry[id] = nil
-		end
-	end
-	for id, entry in settings_registry do
-		if entry.plugin == target then
-			settings_registry[id] = nil
-		end
-	end
-	for slot_name, bucket in slot_registry do
-		local remaining = false
-		for id, entry in bucket do
-			if entry.plugin == target then
-				bucket[id] = nil
-			else
-				remaining = true
-			end
-		end
-		if not remaining then
-			slot_registry[slot_name] = nil
+	for slot_name, bucket in slot_registries do
+		bucket.remove_plugin(target)
+		if next(bucket.entries) == nil then
+			slot_registries[slot_name] = nil
 		end
 	end
 end
 
 local function reset()
-	table.clear(routes)
-	table.clear(nav_registry)
-	table.clear(inspector_registry)
-	table.clear(settings_registry)
-	table.clear(slot_registry)
+	for _, registry in flat_registries do
+		registry.clear()
+	end
+	table.clear(slot_registries)
 end
 
 return {
@@ -404,11 +326,19 @@ return {
 	register_inspector_tab = register_inspector_tab,
 	register_settings_section = register_settings_section,
 	register_slot = register_slot,
-	route = route,
-	routes = list_routes,
-	nav_items = nav_items,
-	inspector_tabs = inspector_tabs,
-	settings_sections = settings_sections,
+	route = routes.get,
+	routes = function(window: any?): { RouteEntry }
+		return routes.list(window)
+	end,
+	nav_items = function(window: any?): { NavItemEntry }
+		return nav_registry.list(window, nav_visible)
+	end,
+	inspector_tabs = function(window: any?): { InspectorTabEntry }
+		return inspector_registry.list(window)
+	end,
+	settings_sections = function(window: any?): { SettingsSectionEntry }
+		return settings_registry.list(window)
+	end,
 	slot_items = slot_items,
 	slot = slot,
 	unregister_plugin = unregister_plugin,

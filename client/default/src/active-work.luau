@@ -27,7 +27,7 @@ local function render_row(
 	-- The button grows along a row of its own: straight in the stack
 	-- below it would have no width, and without grow its label would
 	-- centre over the metadata line beneath it.
-	local open_line = ui.style(ui.row({ open_btn }), { spacing = "none" })
+	local open_line = kit.row({ open_btn }, "none")
 	local context_text = kit.caption(row.context)
 	local unread = kit.non_empty(row.unread_label)
 
@@ -121,7 +121,7 @@ local function render(
 			ui.style(
 				ui.stack({
 					render_lane_header(lane),
-					ui.style(ui.stack(row_items), { spacing = "none" }),
+					kit.stack(row_items, "none"),
 				}),
 				{ spacing = "none" }
 			)

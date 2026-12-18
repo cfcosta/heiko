@@ -15,7 +15,7 @@ local function compact_card(id: string, entry: heiko.DirectoryPackage): heiko.Pi
 			),
 			{ variant = "ghost", selected = entry.selected }
 		)
-		else ui.style(ui.text(entry.name), {text = "body"})
+		else kit.body(entry.name)
 	local status = if entry.enabled then "on" else "off"
 	local toggle = if entry.can_toggle
 		then ui.style(
@@ -35,16 +35,16 @@ local function compact_card(id: string, entry: heiko.DirectoryPackage): heiko.Pi
 				selected = entry.enabled,
 			}
 		)
-		else ui.style(ui.text(status), {text = "caption"})
+		else kit.caption(status)
 	local pieces: {heiko.Piece} = {ui.style(ui.row({open, toggle}), {justify = "between", align = "center", spacing = "small"})}
 	local description = entry.description
 	if type(entry.status) == "string" and #entry.status > 0 then
 		description = if #description > 0 then description .. " · " .. entry.status else entry.status
 	end
 	if #description > 0 then
-		table.insert(pieces, ui.style(ui.text(description), {text = "caption"}))
+		table.insert(pieces, kit.caption(description))
 	end
-	return ui.style(ui.stack(pieces), {spacing = "none"})
+	return kit.stack(pieces, "none")
 end
 
 local function rail_package(id: string, entry: heiko.DirectoryPackage): heiko.Piece
@@ -93,11 +93,11 @@ end
 local function row(id: string, item: heiko.DirectoryItem, desktop_rail: boolean): heiko.Piece
 	if item.kind == "heading" then
 		if string.find(item.label, ".", 1, true) ~= nil then
-			return ui.style(ui.text(item.label), {text = "mono"})
+			return kit.mono(item.label)
 		end
 		return ui.style(ui.text(item.label), {text = if desktop_rail then "caption" else "heading"})
 	elseif item.kind == "message" then
-		return ui.style(ui.text(item.text), {text = "caption"})
+		return kit.caption(item.text)
 	elseif item.kind == "package" then
 		return if desktop_rail then rail_package(id, item) else compact_card(id, item)
 	elseif item.kind == "role_choice" then
@@ -140,12 +140,12 @@ end
 
 local function rail_header(directory: heiko.PluginDirectory): heiko.Piece
 	local built_in_group = ui.style(ui.row({
-		ui.style(ui.text("Built in"), {text = "body"}),
-		ui.style(ui.text(tostring(directory.built_in_count)), {text = "caption"}),
+		kit.body("Built in"),
+		kit.caption(tostring(directory.built_in_count)),
 	}), {spacing = "small", align = "center"})
-	local own_items: {heiko.Piece} = {ui.style(ui.text("Your own"), {text = "body"})}
+	local own_items: {heiko.Piece} = {kit.body("Your own")}
 	if directory.user_count > 0 then
-		table.insert(own_items, ui.style(ui.text(tostring(directory.user_count)), {text = "caption"}))
+		table.insert(own_items, kit.caption(tostring(directory.user_count)))
 	end
 	local own_group = ui.style(ui.row(own_items), {spacing = "small", align = "center"})
 	return ui.style(ui.row({built_in_group, own_group}), {justify = "between", align = "center", spacing = "small"})
@@ -158,15 +158,15 @@ local function right_pane_summary(directory: heiko.PluginDirectory): heiko.Piece
 	local selected_id, selected = find_selected_package(directory)
 	if selected_id == nil or selected == nil then
 		local empty_items: {heiko.Piece} = {
-			ui.style(ui.text("Select a plugin to view its settings."), {text = "caption"}),
+			kit.caption("Select a plugin to view its settings."),
 		}
 		if write_btn ~= nil then
 			table.insert(empty_items, write_btn)
 		end
-		return ui.style(ui.stack(empty_items), {spacing = "normal"})
+		return kit.stack(empty_items, "normal")
 	end
 
-	local title_items: {heiko.Piece} = {ui.style(ui.text(selected.name), {text = "title"})}
+	local title_items: {heiko.Piece} = {kit.title(selected.name)}
 	if write_btn ~= nil then
 		table.insert(title_items, write_btn)
 	end
@@ -178,7 +178,7 @@ local function right_pane_summary(directory: heiko.PluginDirectory): heiko.Piece
 		description = if #description > 0 then description .. " · " .. selected.status else selected.status
 	end
 	if #description > 0 then
-		table.insert(header_lines, ui.style(ui.text(description), {text = "caption"}))
+		table.insert(header_lines, kit.caption(description))
 	end
 
 	local card_lines: {heiko.Piece} = {}
@@ -225,8 +225,8 @@ local function right_pane_summary(directory: heiko.PluginDirectory): heiko.Piece
 
 	local card = ui.style(ui.stack(card_lines), {surface = "card", spacing = "normal"})
 	return ui.with_header(
-		ui.style(ui.stack(header_lines), {spacing = "small"}),
-		ui.style(ui.stack({card}), {spacing = "normal"})
+		kit.stack(header_lines, "small"),
+		kit.stack({card}, "normal")
 	)
 end
 
@@ -279,12 +279,12 @@ local function render(
 			right_pane = ui.with_footer(right_pane, releases)
 		end
 		return ui.with_header(
-			ui.style(ui.text("Plugins"), {text = "heading"}),
+			kit.heading("Plugins"),
 			ui.split(left_rail, right_pane, 260)
 		)
 	end
 
-	local heading: {heiko.Piece} = {ui.style(ui.text("Plugins"), {text = "heading"})}
+	local heading: {heiko.Piece} = {kit.heading("Plugins")}
 	if dir.can_write then
 		table.insert(heading, ui.style(ui.button("Write a plugin", kit.dispatch({ kind = "plugin_directory_write" }), "write"), {variant = "secondary", icon = "plus"}))
 	end

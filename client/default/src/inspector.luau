@@ -39,7 +39,7 @@ end
 
 local function meta_row(label: string, value: heiko.Piece): heiko.Piece
 	local label_col = ui.style(
-		ui.row({ ui.style(ui.text(label), { text = "caption" }) }),
+		ui.row({ kit.caption(label) }),
 		{ max_width = LABEL_COL_WIDTH, align = "center" }
 	)
 	local value_col = ui.style(
@@ -67,30 +67,30 @@ local function detail_body(
 		local status_style: heiko.Style = { text = "body", mark = kit.run_group(details.status) }
 		local meta_items: { heiko.Piece } = {
 			meta_row("Status", ui.style(ui.text(kit.run_label(details.status)), status_style)),
-			meta_row("Turn", ui.style(ui.text(tostring(details.turns)), { text = "body" })),
+			meta_row("Turn", kit.body(tostring(details.turns))),
 			meta_row("Model", ui.badge(details.model)),
 			meta_row("Mode", ui.badge(details.mode)),
-			meta_row("Agent", ui.style(ui.text(details.agent), { text = "body" })),
+			meta_row("Agent", kit.body(details.agent)),
 		}
 		if type(details.started) == "string" and #details.started > 0 then
 			table.insert(
 				meta_items,
-				meta_row("Started", ui.style(ui.text(details.started), { text = "body" }))
+				meta_row("Started", kit.body(details.started))
 			)
 		end
 		if type(details.error) == "string" and #details.error > 0 then
 			table.insert(
 				meta_items,
-				ui.style(ui.text("Error · " .. details.error), { text = "caption", tone = "bad" })
+				kit.caption("Error · " .. details.error, "bad")
 			)
 		end
-		table.insert(sections, ui.style(ui.stack(meta_items), { spacing = "normal" }))
+		table.insert(sections, kit.stack(meta_items, "normal"))
 
 		local repo_items: { heiko.Piece } = {}
 		if #details.repositories == 0 then
-			table.insert(repo_items, meta_row("Repositories", ui.style(ui.text("None"), { text = "caption" })))
+			table.insert(repo_items, meta_row("Repositories", kit.caption("None")))
 		else
-			table.insert(repo_items, ui.style(ui.text("Repositories"), { text = "caption" }))
+			table.insert(repo_items, kit.caption("Repositories"))
 			for _, repo in details.repositories do
 				table.insert(repo_items, ui.style(ui.text(repo), { text = "body", icon = "fork" }))
 			end
@@ -105,7 +105,7 @@ local function detail_body(
 		then
 			table.insert(repo_items, meta_row("Branch", ui.badge(chrome.branch)))
 		end
-		table.insert(sections, ui.style(ui.stack(repo_items), { spacing = "small" }))
+		table.insert(sections, kit.stack(repo_items, "small"))
 
 		local context_style: heiko.Style = { text = "body" }
 		if parse_tokens(details.tokens) > 0 then
@@ -115,7 +115,7 @@ local function detail_body(
 			sections,
 			ui.style(
 				ui.stack({
-					ui.style(ui.text("Context"), { text = "caption" }),
+					kit.caption("Context"),
 					ui.style(ui.text(details.tokens .. " tokens"), context_style),
 				}),
 				{ spacing = "small" }
@@ -124,7 +124,7 @@ local function detail_body(
 
 		if details.limits ~= nil and #details.limits > 0 then
 			local limit_items: { heiko.Piece } = {
-				ui.style(ui.text("Limits"), { text = "caption" }),
+				kit.caption("Limits"),
 			}
 			for _, limit in details.limits do
 				table.insert(
@@ -135,11 +135,11 @@ local function detail_body(
 					})
 				)
 			end
-			table.insert(sections, ui.style(ui.stack(limit_items), { spacing = "small" }))
+			table.insert(sections, kit.stack(limit_items, "small"))
 		end
 	end
 
-	local content = ui.style(ui.stack(sections), { spacing = "large" })
+	local content = kit.stack(sections, "large")
 
 	local details_action: any = if insp.placement == "drawer"
 		then nav.dismiss_overlay(DRAWER)
@@ -175,7 +175,7 @@ local function detail_body(
 					accessible_name = string.format("Events (%d)", insp.event_count),
 				}
 			),
-			ui.style(ui.text(tostring(insp.event_count)), { text = "caption" }),
+			kit.caption(tostring(insp.event_count)),
 			ui.style(ui.text(""), { text = "caption", icon = events_chevron }),
 		}),
 		{ align = "center", spacing = "small" }
@@ -188,15 +188,15 @@ local function detail_body(
 	}
 	if insp.events_open then
 		if #insp.events == 0 then
-			table.insert(footer_items, ui.style(ui.text("No events yet."), { text = "caption" }))
+			table.insert(footer_items, kit.caption("No events yet."))
 		else
 			for _, ev in insp.events do
-				table.insert(footer_items, ui.style(ui.text(ev.text), { text = "caption" }))
+				table.insert(footer_items, kit.caption(ev.text))
 			end
 		end
 	end
 
-	return ui.with_footer(content, ui.style(ui.stack(footer_items), { spacing = "small" }))
+	return ui.with_footer(content, kit.stack(footer_items, "small"))
 end
 
 local function render_panel(
@@ -209,7 +209,7 @@ local function render_panel(
 		then window.state.inspector
 		else insp_arg
 	if not insp.open then
-		return ui.style(ui.text("Details"), { text = "caption" })
+		return kit.caption("Details")
 	end
 
 	local registered_tabs = registry.inspector_tabs(window)
@@ -232,7 +232,7 @@ local function render_panel(
 	if insp.placement == "drawer" then
 		local drawer_row = ui.style(
 			ui.row({
-				ui.style(ui.text("Details"), { text = "heading" }),
+				kit.heading("Details"),
 				ui.style(
 					ui.button("Close", nav.dismiss_overlay(DRAWER), "inspector-close-btn"),
 					{ variant = "ghost" }
@@ -267,7 +267,7 @@ local function render_panel(
 			header = ui.style(
 				ui.stack({
 					drawer_row,
-					ui.style(ui.row(tab_buttons), { spacing = "small" }),
+					kit.row(tab_buttons, "small"),
 				}),
 				{ spacing = "small" }
 			)
@@ -298,7 +298,7 @@ local function render_panel(
 				)
 			)
 		end
-		header = ui.style(ui.row(tab_buttons), { spacing = "small" })
+		header = kit.row(tab_buttons, "small")
 	end
 
 	local body: heiko.Piece
@@ -321,9 +321,9 @@ local function render_panel(
 			body = tab_piece
 		elseif insp.has_panel_body then
 			body = children["native/inspector-panel"]
-				or ui.style(ui.text("Panel unavailable."), { text = "caption" })
+				or kit.caption("Panel unavailable.")
 		else
-			body = ui.style(ui.text("Panel unavailable."), { text = "caption" })
+			body = kit.caption("Panel unavailable.")
 		end
 	end
 

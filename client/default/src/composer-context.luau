@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 export type IssueOption = {
 	id: string,
@@ -137,7 +138,7 @@ local function render_hint(context: any, _actions: any?): heiko.Piece?
 			}
 		)
 	end
-	return ui.style(ui.text(hint.placeholder), { text = "caption" })
+	return kit.caption(hint.placeholder)
 end
 
 local function render_answer_notice(context: any): heiko.Piece?
@@ -206,7 +207,7 @@ local function render(
 		table.insert(footer, hint)
 	end
 	if #footer > 0 then
-		table.insert(items, ui.style(ui.row(footer), { spacing = "small" }))
+		table.insert(items, kit.row(footer, "small"))
 	end
 
 	return ui.style(ui.stack(items), {

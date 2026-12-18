@@ -666,6 +666,57 @@ local function field(label: string, field_name: string, opts: FieldOptions?): he
 	return stack(items, "small")
 end
 
+export type AsyncActionSpec = {
+	phase: string,
+	pending_phase: string,
+	done_phase: string,
+	ready_phase: string?,
+	pending_text: string,
+	done_text: string,
+	failed_text: string,
+	error: any?,
+	can_trigger: boolean,
+	can_retry: boolean?,
+	button_label: string,
+	button_action: heiko.Action,
+	button_key: string,
+	button_variant: string?,
+}
+
+local function async_action(spec: AsyncActionSpec): heiko.Piece?
+	local ready_phase = spec.ready_phase or "ready"
+	local items: { heiko.Piece } = {}
+	local function make_button(): heiko.Piece
+		local btn = ui.button(spec.button_label, spec.button_action, spec.button_key)
+		if spec.button_variant ~= nil then
+			return ui.style(btn, { variant = spec.button_variant })
+		end
+		return btn
+	end
+
+	if spec.phase == spec.pending_phase then
+		table.insert(items, ui.style(ui.text(spec.pending_text), { text = "caption", tone = "info" }))
+	elseif spec.phase == spec.done_phase then
+		table.insert(items, ui.style(ui.text(spec.done_text), { text = "caption", tone = "good" }))
+	elseif spec.phase == "failed" then
+		table.insert(items, ui.style(ui.text(spec.failed_text), { text = "caption", tone = "bad" }))
+		local err = non_empty(spec.error)
+		if err ~= nil then
+			table.insert(items, ui.style(ui.text(err), { tone = "bad" }))
+		end
+		if spec.can_trigger and spec.can_retry == true then
+			table.insert(items, make_button())
+		end
+	elseif spec.phase == ready_phase and spec.can_trigger then
+		table.insert(items, make_button())
+	end
+
+	if #items == 0 then
+		return nil
+	end
+	return stack(items, "small")
+end
+
 return table.freeze({
 	non_empty = non_empty,
 	dispatch = dispatch,
@@ -690,6 +741,7 @@ return table.freeze({
 	card = card,
 	button = button,
 	action_row = action_row,
+	async_action = async_action,
 	chunk_rows = chunk_rows,
 	confirm_row = confirm_row,
 	page_header = page_header,

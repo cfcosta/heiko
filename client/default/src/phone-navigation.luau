@@ -32,7 +32,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 			mark = "project-filled:" .. initials(project_name),
 			variant = "ghost",
 		})
-	local actions = ui.style(ui.row({
+	local actions = kit.row({
 		ui.style(ui.button("", kit.dispatch({ kind = "phone_nav", action = "search" }), "phone-search"), {
 			accessible_name = "Search",
 			icon = "search",
@@ -43,7 +43,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 			icon = "plus",
 			variant = "ghost",
 		}),
-	}), {spacing = "small"})
+	}, "small")
 	local primary_row = ui.style(ui.row({leading, actions}), {justify = "between"})
 	local secondary: {heiko.Piece} = {}
 	if phone.details then
@@ -87,7 +87,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 		table.insert(secondary, ui.button(tostring(phone.unsent) .. " unsent", kit.dispatch({ kind = "phone_nav", action = "outbox" }), "phone-outbox"))
 	end
 	local header_bar = if #secondary > 0
-		then ui.style(ui.stack({primary_row, ui.row(secondary)}), {spacing = "small"})
+		then kit.stack({primary_row, ui.row(secondary)}, "small")
 		else primary_row
 
 	local tabs: {heiko.Piece} = {}
@@ -118,7 +118,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 	end
 	local drawer_data: heiko.Sidebar = assert((state and state.phone_drawer) or window.phone_drawer)
 	local rows = sidebar.rows(drawer_data, window.virtual_lists["phone-sidebar"], sidebar.dispatch(true), "phone-sidebar", 48)
-	local menu = ui.with_header(ui.style(ui.row(tools), {spacing = "small"}), rows)
+	local menu = ui.with_header(kit.row(tools, "small"), rows)
 	local drawer = ui.overlay({
 		id = DRAWER,
 		anchor = "phone-menu",

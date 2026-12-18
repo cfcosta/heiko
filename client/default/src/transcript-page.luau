@@ -43,7 +43,7 @@ local function render_row(
 		else window.run_fork
 
 	if item.kind == "pending" then
-		return ui.style(ui.text("Loading message…"), { text = "caption" })
+		return kit.caption("Loading message…")
 	elseif item.kind == "user" then
 		local text_row = transcript_text.find_row(text_state, row.id)
 		if text_row ~= nil then
@@ -81,7 +81,7 @@ local function render_row(
 					ui.button(title, { kind = "transcript_select", item = row.id }, "select"),
 					{ selected = row.selected, accessible_name = title }
 				),
-				ui.style(ui.text(detail), { text = "caption" }),
+				kit.caption(detail),
 			}),
 			{ spacing = "none" }
 		)
@@ -91,19 +91,19 @@ local function render_row(
 			return transcript_text.render_row(text_row, nav, children)
 		end
 		local lines: { heiko.Piece } = {
-			ui.style(ui.text(item.label), { text = "body", tone = if item.error then "bad" else "neutral" }),
+			kit.body(item.label, if item.error then "bad" else "neutral"),
 		}
 		if type(item.detail) == "string" and #item.detail > 0 then
-			table.insert(lines, ui.style(ui.text(item.detail), { text = "caption" }))
+			table.insert(lines, kit.caption(item.detail))
 		end
-		return ui.style(ui.stack(lines), { spacing = "none" })
+		return kit.stack(lines, "none")
 	elseif item.kind == "turn_end" then
 		local checkpoint = run_fork.checkpoint_for_turn(fork_state, row.id, item.turn)
 		if checkpoint ~= nil then
 			return run_fork.render_checkpoint(checkpoint, nav)
 		end
 		local parts: { heiko.Piece } = {
-			ui.style(ui.text("Turn " .. tostring(item.turn) .. " ended"), { text = "caption" }),
+			kit.caption("Turn " .. tostring(item.turn) .. " ended"),
 		}
 		if item.can_fork then
 			table.insert(
@@ -115,19 +115,19 @@ local function render_row(
 				)
 			)
 		else
-			table.insert(parts, ui.style(ui.text(item.fork_label), { text = "caption" }))
+			table.insert(parts, kit.caption(item.fork_label))
 		end
-		return ui.style(ui.row(parts), { spacing = "small" })
+		return kit.row(parts, "small")
 	elseif item.kind == "pictures" then
-		return ui.style(ui.text(string.format("%d image attachment(s)", item.count)), { text = "caption" })
+		return kit.caption(string.format("%d image attachment(s)", item.count))
 	elseif item.kind == "anchor" then
 		local text_row = transcript_text.find_row(text_state, row.id)
 		if text_row ~= nil then
 			return transcript_text.render_row(text_row, nav, children)
 		end
-		return ui.style(ui.text(item.plugin .. " · " .. item.key), { text = "caption" })
+		return kit.caption(item.plugin .. " · " .. item.key)
 	else
-		return ui.style(ui.text(item.label), { text = "caption" })
+		return kit.caption(item.label)
 	end
 end
 
@@ -166,7 +166,7 @@ local function render(
 		then state.transcript_page
 		else nil
 	if page == nil then
-		return ui.style(ui.text("No messages yet."), { text = "caption" })
+		return kit.caption("No messages yet.")
 	end
 
 	local compact = window ~= nil and window.viewport ~= nil and window.viewport.width < 720
@@ -187,7 +187,7 @@ local function render(
 		if run_header ~= nil then
 			table.insert(empty_items, run_header)
 		end
-		table.insert(empty_items, ui.style(ui.text("No messages yet."), { text = "caption" }))
+		table.insert(empty_items, kit.caption("No messages yet."))
 		content = ui.style(ui.stack(empty_items), { spacing = "large", max_width = 760 })
 	elseif page.count <= 64 and (text_state ~= nil or tools_state ~= nil) then
 		local row_items: { heiko.Piece } = {}
@@ -196,14 +196,14 @@ local function render(
 			if entry ~= nil then
 				table.insert(row_items, render_row(entry, window, nav, children))
 			else
-				table.insert(row_items, ui.style(ui.text("Loading message…"), { text = "caption" }))
+				table.insert(row_items, kit.caption("Loading message…"))
 			end
 		end
 		if run_header ~= nil then
 			content = ui.style(
 				ui.stack({
 					run_header,
-					ui.style(ui.stack(row_items), { spacing = "normal" }),
+					kit.stack(row_items, "normal"),
 				}),
 				{ spacing = "large", max_width = 760 }
 			)
@@ -229,7 +229,7 @@ local function render(
 					else
 						table.insert(rows, {
 							id = "pending:" .. page.run .. ":" .. tostring(index),
-							content = ui.style(ui.text("Loading message…"), { text = "caption" }),
+							content = kit.caption("Loading message…"),
 						})
 					end
 				end
@@ -275,7 +275,7 @@ local function render(
 		content = ui.with_header(vcs_landed.render(vcs_landed_view, window, nav, children), content)
 	end
 	if #status_items > 0 then
-		content = ui.with_header(ui.style(ui.row(status_items), { spacing = "small" }), content)
+		content = ui.with_header(kit.row(status_items, "small"), content)
 	end
 
 	local footer_parts: { heiko.Piece } = {}
@@ -292,7 +292,7 @@ local function render(
 	if #footer_parts == 1 then
 		content = ui.with_footer(content, footer_parts[1])
 	elseif #footer_parts > 1 then
-		content = ui.with_footer(content, ui.style(ui.stack(footer_parts), { spacing = "small" }))
+		content = ui.with_footer(content, kit.stack(footer_parts, "small"))
 	end
 	return content
 end

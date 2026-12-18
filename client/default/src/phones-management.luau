@@ -58,7 +58,7 @@ local function render_allow(view: PhonesManagementView): heiko.Piece
 	local items: { heiko.Piece } = {
 		ui.style(
 			ui.row({
-				ui.style(ui.text("Allow phones"), { text = "heading" }),
+				kit.heading("Allow phones"),
 				toggle,
 			}),
 			{ surface = "inset", justify = "between", align = "center", spacing = "normal" }
@@ -68,10 +68,10 @@ local function render_allow(view: PhonesManagementView): heiko.Piece
 
 	local err = kit.non_empty(view.error)
 	if err then
-		table.insert(items, ui.style(ui.text(err), { text = "caption", tone = "bad" }))
+		table.insert(items, kit.caption(err, "bad"))
 	end
 
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 -- `grow` fills a row's width. In a compact stack it would fill the height
@@ -116,7 +116,7 @@ local function render_addresses(view: PhonesManagementView, compact: boolean): h
 		end
 	end
 
-	return ui.style(ui.stack(rows), { spacing = "small" })
+	return kit.stack(rows, "small")
 end
 
 local function render_paired(view: PhonesManagementView, compact: boolean): heiko.Piece
@@ -132,7 +132,7 @@ local function render_paired(view: PhonesManagementView, compact: boolean): heik
 
 	if #view.paired == 0 then
 		table.insert(items, kit.caption("No phones yet.", "neutral"))
-		return ui.style(ui.stack(items), { spacing = "small" })
+		return kit.stack(items, "small")
 	end
 
 	for _, device in view.paired do
@@ -168,7 +168,7 @@ local function render_paired(view: PhonesManagementView, compact: boolean): heik
 		end
 	end
 
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 local function render(
@@ -187,12 +187,12 @@ local function render(
 	end
 	table.insert(main_sections, render_paired(data, compact))
 
-	local main_col = ui.style(ui.stack(main_sections), { spacing = "large" })
+	local main_col = kit.stack(main_sections, "large")
 	local pairing = if data.has_pairing_slot then children["native/phones-pairing"] else nil
 
 	if pairing then
 		if compact then
-			return ui.with_header(header, ui.style(ui.stack({ main_col, pairing }), { spacing = "large" }))
+			return ui.with_header(header, kit.stack({ main_col, pairing }, "large"))
 		end
 		return ui.with_header(header, ui.split(main_col, pairing, 460))
 	end

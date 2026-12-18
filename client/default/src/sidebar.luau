@@ -19,7 +19,7 @@ end
 local function row_piece(entry: heiko.SidebarRow, bind: (heiko.SidebarAction) -> heiko.Action, key_prefix: string?): heiko.Piece
 	local kind = entry.kind
 	if kind.kind == "heading" then
-		return ui.style(ui.text(entry.label), {text = "heading"})
+		return kit.heading(entry.label)
 	end
 	local style: heiko.Style = {
 		selected = entry.selected,
@@ -52,7 +52,7 @@ local function row_piece(entry: heiko.SidebarRow, bind: (heiko.SidebarAction) ->
 	local pieces: {heiko.Piece} = {open}
 	if kind.kind == "run" then
 		if kind.child then
-			table.insert(pieces, 1, ui.style(ui.text("    "), {text = "caption"}))
+			table.insert(pieces, 1, kit.caption("    "))
 		end
 		if kind.collapsed ~= nil then
 			local verb = if kind.collapsed then "Expand" else "Collapse"
@@ -64,7 +64,7 @@ local function row_piece(entry: heiko.SidebarRow, bind: (heiko.SidebarAction) ->
 			}))
 		end
 	elseif trailing_detail then
-		table.insert(pieces, ui.style(ui.text(trailing_detail), {text = "caption"}))
+		table.insert(pieces, kit.caption(trailing_detail))
 	end
 	return ui.style(ui.row(pieces), {spacing = "small", align = "center"})
 end
@@ -78,7 +78,7 @@ local function footer_piece(sidebar: heiko.Sidebar, bind: (heiko.SidebarAction) 
 	for _, entry in footer_rows do
 		table.insert(items, row_piece(entry, bind, "footer"))
 	end
-	return ui.style(ui.stack(items), {spacing = "none"})
+	return kit.stack(items, "none")
 end
 
 local function virtual_rows(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, bind: (heiko.SidebarAction) -> heiko.Action, key: string, row_height: number?): heiko.Piece
@@ -185,7 +185,7 @@ local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, 
 	if footer then
 		table.insert(pieces, footer)
 	end
-	return ui.style(ui.stack(pieces), {spacing = "none"})
+	return kit.stack(pieces, "none")
 end
 
 return table.freeze({render = render, rows = rows, dispatch = sidebar_dispatch})

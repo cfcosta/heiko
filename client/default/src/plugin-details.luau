@@ -167,9 +167,9 @@ local function render_scope_selector(
 	end
 
 	local segmented = ui.style(ui.row(buttons), { surface = "segmented", spacing = "none" })
-	local label = ui.style(ui.text("Applies to"), { text = "body" })
+	local label = kit.body("Applies to")
 	if compact then
-		return ui.style(ui.stack({ label, segmented }), { spacing = "small" })
+		return kit.stack({ label, segmented }, "small")
 	end
 	return ui.style(ui.row({ label, segmented }), { justify = "between", align = "center", spacing = "normal" })
 end
@@ -217,14 +217,14 @@ local function package_row(
 			),
 		}
 		if pkg.description ~= "" then
-			table.insert(lines, ui.style(ui.text(pkg.description), { text = "caption" }))
+			table.insert(lines, kit.caption(pkg.description))
 		end
 		table.insert(
 			lines,
 			ui.style(
 				ui.row({
-					ui.style(ui.text(status_text), { text = "caption", tone = standing_tone(pkg.standing) }),
-					ui.style(ui.text(tests_text), { text = "caption", tone = tests_tone }),
+					kit.caption(status_text, standing_tone(pkg.standing)),
+					kit.caption(tests_text, tests_tone),
 				}),
 				{ spacing = "small", align = "center" }
 			)
@@ -234,8 +234,8 @@ local function package_row(
 
 	local status_col = ui.style(
 		ui.stack({
-			ui.style(ui.text(status_text), { text = "caption", tone = standing_tone(pkg.standing) }),
-			ui.style(ui.text(tests_text), { text = "caption", tone = tests_tone }),
+			kit.caption(status_text, standing_tone(pkg.standing)),
+			kit.caption(tests_text, tests_tone),
 		}),
 		{ spacing = "none", grow = true }
 	)
@@ -256,7 +256,7 @@ local function overview_table_head(): heiko.Piece
 			ui.style(ui.text("Plugin"), { text = "caption", grow = true }),
 			ui.style(ui.text("What it does"), { text = "caption", grow = true }),
 			ui.style(ui.text("Status"), { text = "caption", grow = true }),
-			ui.style(ui.text(""), { text = "caption" }),
+			kit.caption(""),
 		}),
 		{ surface = "table_head", spacing = "normal", align = "center" }
 	)
@@ -291,7 +291,7 @@ local function render_overview(
 				{ variant = "primary" }
 			)
 		elseif type(chats.notice) == "string" and #chats.notice > 0 then
-			write_btn = ui.style(ui.text(chats.notice), { text = "caption", tone = "warn" })
+			write_btn = kit.caption(chats.notice, "warn")
 			write_is_notice = true
 		end
 	else
@@ -302,7 +302,7 @@ local function render_overview(
 	end
 
 	local right_items: { heiko.Piece } = {
-		ui.style(ui.text(table.concat(meta_parts, " · ")), { text = "caption" }),
+		kit.caption(table.concat(meta_parts, " · ")),
 	}
 	if write_btn ~= nil then
 		table.insert(right_items, write_btn)
@@ -311,17 +311,17 @@ local function render_overview(
 	-- takes its place) do not fit on one line: each gets its own.
 	-- A text line wraps; a button keeps its own width in a row.
 	local compact_lines: { heiko.Piece } = {
-		ui.style(ui.text("Your plugins"), { text = "heading" }),
+		kit.heading("Your plugins"),
 		right_items[1],
 	}
 	if write_btn ~= nil then
 		table.insert(compact_lines, if write_is_notice then write_btn else ui.row({ write_btn }))
 	end
 	local header = if compact
-		then ui.style(ui.stack(compact_lines), { spacing = "small" })
+		then kit.stack(compact_lines, "small")
 		else ui.style(
 			ui.row({
-				ui.style(ui.text("Your plugins"), { text = "heading" }),
+				kit.heading("Your plugins"),
 				ui.style(ui.row(right_items), { spacing = "normal", align = "center" }),
 			}),
 			{ justify = "between", align = "center", spacing = "normal" }
@@ -332,7 +332,7 @@ local function render_overview(
 		table.insert(body_items, ui.style(ui.text(view.overview_error), { tone = "bad" }))
 	end
 	if #view.packages == 0 then
-		table.insert(body_items, ui.style(ui.text("No plugins yet."), { text = "caption" }))
+		table.insert(body_items, kit.caption("No plugins yet."))
 	else
 		local rows: { heiko.Piece } = {}
 		if not compact then
@@ -341,21 +341,21 @@ local function render_overview(
 		for _, pkg in view.packages do
 			table.insert(rows, package_row(pkg, compact))
 		end
-		table.insert(body_items, ui.style(ui.stack(rows), { spacing = "small" }))
+		table.insert(body_items, kit.stack(rows, "small"))
 	end
 	if chats ~= nil then
 		table.insert(body_items, ui.style(ui.stack({ plugin_chats.render_chats(chats, compact, nav) }), { surface = "card", spacing = "small" }))
 	end
 
-	return ui.with_header(header, ui.style(ui.stack(body_items), { spacing = "normal" }))
+	return ui.with_header(header, kit.stack(body_items, "normal"))
 end
 
 local function render_section(title: string, items: { string }): heiko.Piece
 	local lines: { heiko.Piece } = {
-		ui.style(ui.text(string.format("%s (%d)", title, #items)), { text = "heading" }),
+		kit.heading(string.format("%s (%d)", title, #items)),
 	}
 	for _, item in items do
-		table.insert(lines, ui.style(ui.row({ ui.style(ui.text(item), { text = "body" }) }), { surface = "inset", justify = "between" }))
+		table.insert(lines, ui.style(ui.row({ kit.body(item) }), { surface = "inset", justify = "between" }))
 	end
 	return ui.style(ui.stack(lines), { surface = "card", spacing = "none" })
 end
@@ -373,13 +373,13 @@ local function render_plugin_model_selector(selector: PluginModelSelector, compa
 	)
 	local label_col = ui.style(
 		ui.stack({
-			ui.style(ui.text("Model"), { text = "heading" }),
-			ui.style(ui.text("Defaults to the app / background model"), { text = "caption" }),
+			kit.heading("Model"),
+			kit.caption("Defaults to the app / background model"),
 		}),
 		{ spacing = "none", grow = true }
 	)
 	local header = if compact
-		then ui.style(ui.stack({ label_col, trigger }), { spacing = "small" })
+		then kit.stack({ label_col, trigger }, "small")
 		else ui.style(ui.row({ label_col, trigger }), { justify = "between", align = "center", spacing = "normal" })
 	local items: { heiko.Piece } = { header }
 	if selector.open and #selector.options > 0 then
@@ -439,14 +439,14 @@ local function render_detail(
 		local header = ui.style(
 			ui.stack({
 				back_btn,
-				ui.style(ui.text(missing_name), { text = "title" }),
+				kit.title(missing_name),
 			}),
 			{ spacing = "small" }
 		)
 		local body = ui.style(
 			ui.stack({
 				ui.text(string.format("No plugin %s here.", missing_name)),
-				ui.style(ui.text("Unverified"), { text = "caption", tone = "warn" }),
+				kit.caption("Unverified", "warn"),
 			}),
 			{ surface = "card", spacing = "small" }
 		)
@@ -488,12 +488,12 @@ local function render_detail(
 	end
 
 	local controls_bar = if compact
-		then ui.style(ui.stack(controls), { spacing = "small" })
+		then kit.stack(controls, "small")
 		else ui.style(ui.row(controls), { spacing = "small", align = "center" })
 
 	local title_row = if compact
-		then ui.style(ui.stack({ ui.style(ui.text(title), { text = "title" }), controls_bar }), { spacing = "small" })
-		else ui.style(ui.row({ ui.style(ui.text(title), { text = "title" }), controls_bar }), { justify = "between", align = "center", spacing = "normal" })
+		then kit.stack({ kit.title(title), controls_bar }, "small")
+		else ui.style(ui.row({ kit.title(title), controls_bar }), { justify = "between", align = "center", spacing = "normal" })
 
 	local summary_text = if pkg.description ~= "" then pkg.description else pkg.standing_label
 	local summary_tone: kit.Tone = if pkg.description ~= "" then "neutral" else standing_tone(pkg.standing)
@@ -507,12 +507,12 @@ local function render_detail(
 	local header_lines: { heiko.Piece } = {
 		back_btn,
 		title_row,
-		ui.style(ui.text(summary_text), { text = "caption", tone = summary_tone }),
+		kit.caption(summary_text, summary_tone),
 	}
 	if pkg.description ~= "" then
 		table.insert(
 			header_lines,
-			ui.style(ui.text(pkg.standing_label), { text = "caption", tone = standing_tone(pkg.standing) })
+			kit.caption(pkg.standing_label, standing_tone(pkg.standing))
 		)
 	end
 
@@ -536,10 +536,10 @@ local function render_detail(
 				selected = active_tab == "how",
 			})
 		)
-		table.insert(header_lines, ui.style(ui.row(tabs), { spacing = "small" }))
+		table.insert(header_lines, kit.row(tabs, "small"))
 	end
 
-	local header = ui.style(ui.stack(header_lines), { spacing = "small" })
+	local header = kit.stack(header_lines, "small")
 
 	local body_items: { heiko.Piece } = {}
 
@@ -562,12 +562,12 @@ local function render_detail(
 		end
 	else
 		local tests_text, tests_tone = test_summary(pkg)
-		table.insert(body_items, ui.style(ui.text(tests_text), { text = "caption", tone = tests_tone }))
+		table.insert(body_items, kit.caption(tests_text, tests_tone))
 
 		if pkg.standing == "broken" and type(detail.broken_error) == "string" and #detail.broken_error > 0 then
 			table.insert(body_items, ui.style(ui.stack({ ui.style(ui.text(detail.broken_error), { tone = "bad" }) }), { surface = "card", spacing = "small" }))
 		elseif pkg.standing == "failing" and pkg.keeps_earlier then
-			table.insert(body_items, ui.style(ui.text("Runs keep the version before."), { text = "caption" }))
+			table.insert(body_items, kit.caption("Runs keep the version before."))
 		end
 
 		if #detail.steps_in > 0 then
@@ -584,7 +584,7 @@ local function render_detail(
 			),
 		}
 		if #detail.tests == 0 then
-			table.insert(test_items, ui.style(ui.text("No tests · unverified"), { text = "caption", tone = "warn" }))
+			table.insert(test_items, kit.caption("No tests · unverified", "warn"))
 		else
 			for _, test in detail.tests do
 				local mark = if test.passed then "PASS" else "FAIL"
@@ -595,8 +595,8 @@ local function render_detail(
 				)
 				if test.expanded then
 					local detail_line = if type(test.error) == "string" and #test.error > 0
-						then ui.style(ui.text(test.error), { text = "caption", tone = "bad" })
-						else ui.style(ui.text("Passed with no errors."), { text = "caption", tone = "good" })
+						then kit.caption(test.error, "bad")
+						else kit.caption("Passed with no errors.", "good")
 					table.insert(test_items, ui.style(ui.stack({ test_btn, detail_line }), { surface = "inset", spacing = "none" }))
 				else
 					table.insert(test_items, ui.style(ui.row({ test_btn }), { surface = "inset", justify = "between" }))
@@ -606,7 +606,7 @@ local function render_detail(
 		table.insert(body_items, ui.style(ui.stack(test_items), { surface = "card", spacing = "none" }))
 	end
 
-	return ui.with_header(header, ui.style(ui.stack(body_items), { spacing = "normal" }))
+	return ui.with_header(header, kit.stack(body_items, "normal"))
 end
 
 local function render(

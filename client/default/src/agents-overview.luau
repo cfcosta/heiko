@@ -41,8 +41,8 @@ local function render_wakes(wakes: { heiko.AgentsOverviewWake }): heiko.Piece
 			items,
 			ui.style(
 				ui.row({
-					ui.style(ui.text(wake.kind), { text = "mono", tone = if wake.error then "bad" else "info" }),
-					ui.style(ui.text(wake.label), { text = "caption", tone = if wake.error then "bad" else "neutral" }),
+					kit.mono(wake.kind, if wake.error then "bad" else "info"),
+					kit.caption(wake.label, if wake.error then "bad" else "neutral"),
 				}),
 				{ spacing = "small", align = "center" }
 			)
@@ -130,7 +130,7 @@ local function render_row(
 	if compact then
 		local items: { heiko.Piece } = {
 			kit.between({
-				ui.style(ui.stack(agent_lines), { spacing = "none" }),
+				kit.stack(agent_lines, "none"),
 				render_allowance(row, true),
 			}, "small", "center"),
 		}
@@ -140,7 +140,7 @@ local function render_row(
 		if #row.wakes > 0 then
 			-- In a row of its own: the wakes grow, and what grows in a
 			-- column has no width.
-			table.insert(items, ui.style(ui.row({ render_wakes(row.wakes) }), { spacing = "none" }))
+			table.insert(items, kit.row({ render_wakes(row.wakes) }, "none"))
 		end
 		table.insert(items, kit.caption(last_text))
 		table.insert(items, ui.style(ui.row(actions), { spacing = "small", align = "center" }))
@@ -168,7 +168,7 @@ local function table_head(): heiko.Piece
 			ui.style(ui.text("Wakes on"), { text = "caption", grow = true }),
 			ui.style(ui.text("Last"), { text = "caption", grow = true }),
 			ui.style(ui.text("Today"), { text = "caption", grow = true }),
-			ui.style(ui.text(""), { text = "caption" }),
+			kit.caption(""),
 		}),
 		{ surface = "table_head", spacing = "normal", align = "center" }
 	)
@@ -240,7 +240,7 @@ local function render(
 		for _, row in data.rows do
 			table.insert(table_rows, render_row(row, compact))
 		end
-		table.insert(sections, ui.style(ui.stack(table_rows), { spacing = "small" }))
+		table.insert(sections, kit.stack(table_rows, "small"))
 	end
 
 	return ui.with_header(header, kit.stack(sections, "normal"))

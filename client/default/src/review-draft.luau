@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 local function render_repo_draft(
 	repo: any,
@@ -14,11 +15,11 @@ local function render_repo_draft(
 		),
 	}
 	if type(repo.state_label) == "string" and #repo.state_label > 0 then
-		table.insert(header_parts, ui.style(ui.text(repo.state_label), { text = "caption" }))
+		table.insert(header_parts, kit.caption(repo.state_label))
 	end
 
 	local items: { heiko.Piece } = {
-		ui.style(ui.row(header_parts), { spacing = "small" }),
+		kit.row(header_parts, "small"),
 	}
 
 	if repo.editable then
@@ -41,7 +42,7 @@ local function render_repo_draft(
 		end
 	end
 
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 local function render(
@@ -58,7 +59,7 @@ local function render(
 	if view.write_state.kind == "writing" then
 		table.insert(
 			items,
-			ui.style(ui.text("Writing pull request..."), { text = "caption", tone = "info" })
+			kit.caption("Writing pull request...", "info")
 		)
 	elseif view.write_state.kind == "failed" then
 		if type(view.write_state.message) == "string" and #view.write_state.message > 0 then
@@ -111,7 +112,7 @@ local function render(
 		table.insert(items, render_repo_draft(view.repos[1], children))
 	end
 
-	return ui.style(ui.stack(items), { spacing = "normal" })
+	return kit.stack(items, "normal")
 end
 
 return table.freeze({ render = render })

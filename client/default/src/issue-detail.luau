@@ -18,7 +18,7 @@ local function render_dep(relation: string, dep: any, project: string, compact: 
 	if compact then
 		return ui.style(
 			ui.stack({
-				ui.style(ui.text(relation .. " · " .. dep.id), { text = "caption" }),
+				kit.caption(relation .. " · " .. dep.id),
 				btn,
 			}),
 			{ surface = "inset", spacing = "none" }
@@ -28,7 +28,7 @@ local function render_dep(relation: string, dep: any, project: string, compact: 
 		ui.row({
 			ui.style(
 				ui.row({
-					ui.style(ui.text(relation), { text = "caption" }),
+					kit.caption(relation),
 					btn,
 				}),
 				{ spacing = "small", align = "center" }
@@ -67,7 +67,7 @@ local function render(
 			ui.button("← Issues", kit.dispatch({ kind = "issue_detail_back" }), "issue-back-btn"),
 			{ variant = "ghost" }
 		),
-		ui.style(ui.text(detail.issue), { text = "caption" }),
+		kit.caption(detail.issue),
 	}
 	if kit.non_empty(detail.column) then
 		table.insert(meta_items, ui.badge(detail.column, false))
@@ -91,7 +91,7 @@ local function render(
 		)
 	end
 	if detail.launch_state == "pending" then
-		table.insert(action_items, ui.style(ui.text("Starting…"), { text = "caption", tone = "info" }))
+		table.insert(action_items, kit.caption("Starting…", "info"))
 	elseif detail.can_launch then
 		local launch_label = if detail.launch_state == "failed" then "Retry start" else "Start run"
 		table.insert(
@@ -127,17 +127,17 @@ local function render(
 	end
 
 	if kit.non_empty(detail.launch_error) then
-		table.insert(header_items, ui.style(ui.text(detail.launch_error), { text = "caption", tone = "bad" }))
+		table.insert(header_items, kit.caption(detail.launch_error, "bad"))
 	end
 
-	local header = ui.style(ui.stack(header_items), { spacing = "small" })
+	local header = kit.stack(header_items, "small")
 
 	if not detail.found then
 		return ui.with_header(
 			header,
 			ui.style(
 				ui.stack({
-					ui.style(ui.text(detail.title), { text = "heading" }),
+					kit.heading(detail.title),
 					ui.style(ui.text("This issue is no longer available in this project."), { tone = "neutral" }),
 				}),
 				{ spacing = "normal" }
@@ -147,7 +147,7 @@ local function render(
 
 	local body_items: { heiko.Piece } = {
 		ui.row({ ui.badge(detail.issue, false) }),
-		ui.style(ui.text(detail.title), { text = "title" }),
+		kit.title(detail.title),
 	}
 
 	if compact and triage then
@@ -162,21 +162,18 @@ local function render(
 			local edit_title = if kit.non_empty(detail.edit_title) then detail.edit_title else detail.title
 			local edit_desc = if kit.non_empty(detail.edit_description) then detail.edit_description else detail.description
 			local form_items: { heiko.Piece } = {
-				ui.style(ui.text("Edit issue"), { text = "heading" }),
+				kit.heading("Edit issue"),
 				ui.style(
 					ui.stack({
-						ui.style(ui.text("Title"), { text = "caption" }),
-						ui.style(ui.text(edit_title), { text = "body" }),
+						kit.caption("Title"),
+						kit.body(edit_title),
 					}),
 					{ surface = "inset", spacing = "none" }
 				),
 				ui.style(
 					ui.stack({
-						ui.style(ui.text("Description"), { text = "caption" }),
-						ui.style(
-							ui.text(if kit.non_empty(edit_desc) then edit_desc else "No description provided."),
-							{ text = if kit.non_empty(edit_desc) then "body" else "caption" }
-						),
+						kit.caption("Description"),
+						if kit.non_empty(edit_desc) then kit.body(edit_desc) else kit.caption("No description provided."),
 					}),
 					{ surface = "inset", spacing = "none" }
 				),
@@ -211,9 +208,9 @@ local function render(
 			)
 		end
 	elseif not kit.non_empty(detail.description) then
-		table.insert(body_items, ui.style(ui.text("No description provided."), { text = "caption" }))
+		table.insert(body_items, kit.caption("No description provided."))
 	else
-		table.insert(body_items, ui.style(ui.text(detail.description), { text = "body" }))
+		table.insert(body_items, kit.body(detail.description))
 	end
 
 	if #detail.tags > 0 then
@@ -229,7 +226,7 @@ local function render(
 
 	if #detail.runs > 0 then
 		local run_items: { heiko.Piece } = {
-			ui.style(ui.text("Runs"), { text = "caption" }),
+			kit.caption("Runs"),
 		}
 		for _, run in detail.runs do
 			local open = ui.style(
@@ -240,7 +237,7 @@ local function render(
 				table.insert(
 					run_items,
 					ui.style(
-						ui.row({ open, ui.style(ui.text(run.kind), { text = "caption" }) }),
+						ui.row({ open, kit.caption(run.kind) }),
 						{ surface = "inset", spacing = "small", align = "center", justify = "between" }
 					)
 				)
@@ -248,7 +245,7 @@ local function render(
 				table.insert(
 					run_items,
 					ui.style(
-						ui.row({ open, ui.style(ui.text(run.kind), { text = "caption" }) }),
+						ui.row({ open, kit.caption(run.kind) }),
 						{ surface = "inset", spacing = "small", align = "center", justify = "between" }
 					)
 				)
@@ -259,7 +256,7 @@ local function render(
 
 	if #detail.waits_on > 0 or #detail.blocks > 0 then
 		local dep_items: { heiko.Piece } = {
-			ui.style(ui.text("Dependencies"), { text = "caption" }),
+			kit.caption("Dependencies"),
 		}
 		for _, dep in detail.waits_on do
 			table.insert(dep_items, render_dep("Blocked by", dep, detail.project, compact))
@@ -272,7 +269,7 @@ local function render(
 
 	if #detail.prs > 0 then
 		local pr_items: { heiko.Piece } = {
-			ui.style(ui.text("Pull requests"), { text = "caption" }),
+			kit.caption("Pull requests"),
 		}
 		for _, pr in detail.prs do
 			local label = string.format("%s #%d", pr.repo, pr.number)
@@ -299,7 +296,7 @@ local function render(
 				rail_items,
 				ui.style(
 					ui.row({
-						ui.style(ui.text("Column"), { text = "caption" }),
+						kit.caption("Column"),
 						ui.badge(detail.column, false),
 					}),
 					{ justify = "between", align = "center", spacing = "small" }
@@ -311,7 +308,7 @@ local function render(
 				rail_items,
 				ui.style(
 					ui.row({
-						ui.style(ui.text("Priority"), { text = "caption" }),
+						kit.caption("Priority"),
 						ui.badge(detail.priority, false),
 					}),
 					{ justify = "between", align = "center", spacing = "small" }
@@ -322,7 +319,7 @@ local function render(
 			table.insert(rail_items, triage)
 		end
 		if #rail_items > 0 then
-			local rail = ui.style(ui.stack(rail_items), { spacing = "normal" })
+			local rail = kit.stack(rail_items, "normal")
 			return ui.with_header(header, ui.split(rail, main_content, 280, "right"))
 		end
 	end

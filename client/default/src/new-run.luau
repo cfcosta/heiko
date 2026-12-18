@@ -15,20 +15,20 @@ local function render_launch_row(
 
 	local head_parts: { heiko.Piece } = {
 		ui.text(launch.headline),
-		ui.style(ui.text(state_word), { text = "caption", tone = state_tone }),
+		kit.caption(state_word, state_tone),
 	}
 	if type(launch.model) == "string" and #launch.model > 0 then
-		table.insert(head_parts, ui.style(ui.text(launch.model), { text = "caption" }))
+		table.insert(head_parts, kit.caption(launch.model))
 	end
 	local head = if compact
-		then ui.style(ui.stack(head_parts), { spacing = "none" })
-		else ui.style(ui.row(head_parts), { spacing = "small" })
+		then kit.stack(head_parts, "none")
+		else kit.row(head_parts, "small")
 
 	local items: { heiko.Piece } = { head }
 
 	if launch.status.kind == "failed" then
 		if type(launch.status.reason) == "string" and #launch.status.reason > 0 then
-			table.insert(items, ui.style(ui.text(launch.status.reason), { text = "caption", tone = "bad" }))
+			table.insert(items, kit.caption(launch.status.reason, "bad"))
 		end
 		local actions: { heiko.Piece } = {
 			ui.button(
@@ -60,13 +60,13 @@ local function render_launch_row(
 			),
 		}
 		if compact then
-			table.insert(items, ui.style(ui.stack(actions), { spacing = "small" }))
+			table.insert(items, kit.stack(actions, "small"))
 		else
-			table.insert(items, ui.style(ui.row(actions), { spacing = "small" }))
+			table.insert(items, kit.row(actions, "small"))
 		end
 	end
 
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 local function active_project_name(view: any, window: any): string
@@ -105,9 +105,9 @@ local function render_recent_row(
 		),
 		{ accessible_name = recent.title, variant = "ghost", grow = not compact }
 	)
-	local meta = ui.style(ui.text(kit.run_group(recent.status)), { text = "mono" })
+	local meta = kit.mono(kit.run_group(recent.status))
 	if compact then
-		return ui.style(ui.stack({ open_btn, meta }), { spacing = "none" })
+		return kit.stack({ open_btn, meta }, "none")
 	end
 	return ui.style(ui.row({ open_btn, meta }), { justify = "between", align = "center", spacing = "normal" })
 end
@@ -115,7 +115,7 @@ end
 local function render_ready_issue_row(
 	issue: any
 ): heiko.Piece
-	local id_text = ui.style(ui.text(issue.id), { text = "mono" })
+	local id_text = kit.mono(issue.id)
 	local open_btn = ui.style(
 		ui.button(
 			issue.title,
@@ -149,10 +149,10 @@ local function render(
 
 	local top_parts: { heiko.Piece } = {}
 	if project_name ~= "" then
-		table.insert(top_parts, ui.style(ui.text(project_name), { text = "caption" }))
-		table.insert(top_parts, ui.style(ui.text("/"), { text = "caption" }))
+		table.insert(top_parts, kit.caption(project_name))
+		table.insert(top_parts, kit.caption("/"))
 	end
-	table.insert(top_parts, ui.style(ui.text("New run"), { text = "body" }))
+	table.insert(top_parts, kit.body("New run"))
 	local header = ui.style(ui.row(top_parts), { align = "center", spacing = "small" })
 
 	local body_items: { heiko.Piece } = {
@@ -171,7 +171,7 @@ local function render(
 		for _, launch in view.launches do
 			table.insert(launch_items, render_launch_row(launch, view.revision, compact))
 		end
-		table.insert(body_items, ui.style(ui.stack(launch_items), { spacing = "small" }))
+		table.insert(body_items, kit.stack(launch_items, "small"))
 	end
 
 	local ready_issues = if type(view.ready_issues) == "table" then view.ready_issues else {}
@@ -187,7 +187,7 @@ local function render(
 			body_items,
 			ui.style(
 				ui.stack({
-					ui.style(ui.text("Ready to pick up"), { text = "caption" }),
+					kit.caption("Ready to pick up"),
 					ui.style(ui.stack(issue_rows), { surface = "card", spacing = "small" }),
 				}),
 				{ spacing = "small" }
@@ -205,7 +205,7 @@ local function render(
 			body_items,
 			ui.style(
 				ui.stack({
-					ui.style(ui.text("Recent runs"), { text = "caption" }),
+					kit.caption("Recent runs"),
 					ui.style(ui.stack(recent_rows), { surface = "card", spacing = "small" }),
 				}),
 				{ spacing = "small" }
@@ -214,7 +214,7 @@ local function render(
 	end
 
 	local main_column = ui.style(ui.stack(body_items), { max_width = 680, spacing = "large" })
-	return ui.with_header(header, ui.style(ui.stack({ main_column }), { spacing = "none" }))
+	return ui.with_header(header, kit.stack({ main_column }, "none"))
 end
 
 return table.freeze({ render = render })

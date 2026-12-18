@@ -64,7 +64,7 @@ local function render(window: heiko.Window, children: heiko.RootChildren, naviga
 		then content
 		else ui.text(if message ~= nil then message else "This settings page is unavailable.")
 	if settings ~= nil and settings.framed then
-		return ui.with_header(ui.style(ui.text(settings.title), { text = "heading" }), body)
+		return ui.with_header(kit.heading(settings.title), body)
 	end
 	return body
 end

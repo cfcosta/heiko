@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 local function supports_tool(view: any?, tool: string): boolean
 	if view == nil or type(view.supported_tools) ~= "table" then
@@ -67,14 +68,14 @@ local function render_receipt_fallback(card: heiko.ToolOutputCard): heiko.Piece?
 		elseif has_warn then "warn"
 		elseif has_good then "good"
 		else "neutral"
-	return ui.style(ui.text(table.concat(parts, " · ")), { text = "caption", tone = tone })
+	return kit.caption(table.concat(parts, " · "), tone)
 end
 
 local function render_match_line(item: heiko.ToolOutputSearchMatch): heiko.Piece
 	local sep = if item.matched then ":" else "-"
 	local prefix = item.path .. sep .. tostring(item.number) .. sep .. " "
 	local row_parts: { heiko.Piece } = {
-		ui.style(ui.text(prefix), { text = "caption", tone = "neutral" }),
+		kit.caption(prefix, "neutral"),
 	}
 
 	if item.matched and #item.spans > 0 then
@@ -94,21 +95,21 @@ local function render_match_line(item: heiko.ToolOutputSearchMatch): heiko.Piece
 				if start_idx > cursor then
 					table.insert(
 						row_parts,
-						ui.style(ui.text(string.sub(text, cursor, start_idx - 1)), { text = "caption" })
+						kit.caption(string.sub(text, cursor, start_idx - 1))
 					)
 				end
 				table.insert(
 					row_parts,
-					ui.style(ui.text(string.sub(text, start_idx, end_idx)), { text = "caption", tone = "warn" })
+					kit.caption(string.sub(text, start_idx, end_idx), "warn")
 				)
 				cursor = end_idx + 1
 			end
 		end
 		if cursor <= len then
-			table.insert(row_parts, ui.style(ui.text(string.sub(text, cursor, len)), { text = "caption" }))
+			table.insert(row_parts, kit.caption(string.sub(text, cursor, len)))
 		end
 	else
-		table.insert(row_parts, ui.style(ui.text(item.text), { text = "caption" }))
+		table.insert(row_parts, kit.caption(item.text))
 	end
 
 	return ui.style(ui.row(row_parts), { spacing = "none", align = "center" })
@@ -158,10 +159,10 @@ local function render_body(card: heiko.ToolOutputCard, page_size: number?): heik
 
 	if card.family == "unavailable" then
 		local reason = card.unavailable_reason or "Tool output unavailable"
-		table.insert(sections, ui.style(ui.text(reason), { text = "caption", tone = "bad" }))
+		table.insert(sections, kit.caption(reason, "bad"))
 	elseif card.family == "grep" then
 		if #card.matches == 0 then
-			table.insert(sections, ui.style(ui.text("No matches"), { text = "caption" }))
+			table.insert(sections, kit.caption("No matches"))
 		else
 			for _, item in card.matches do
 				table.insert(sections, render_match_line(item))
@@ -169,24 +170,24 @@ local function render_body(card: heiko.ToolOutputCard, page_size: number?): heik
 		end
 	elseif card.family == "listing" or card.family == "find" then
 		if #card.names == 0 then
-			table.insert(sections, ui.style(ui.text("Empty"), { text = "caption" }))
+			table.insert(sections, kit.caption("Empty"))
 		else
 			for _, name in card.names do
-				table.insert(sections, ui.style(ui.text(name), { text = "caption" }))
+				table.insert(sections, kit.caption(name))
 			end
 		end
 	else
 		if #card.lines == 0 then
 			if card.failed ~= nil and card.failed ~= "" then
-				table.insert(sections, ui.style(ui.text(card.failed), { text = "caption", tone = "bad" }))
+				table.insert(sections, kit.caption(card.failed, "bad"))
 			elseif #card.foot == 0 then
-				table.insert(sections, ui.style(ui.text("No output"), { text = "caption" }))
+				table.insert(sections, kit.caption("No output"))
 			end
 		else
 			for _, line in card.lines do
 				local label = if line.number ~= nil then tostring(line.number) .. " " .. line.text else line.text
 				local tone: "neutral" | "bad" = if line.bad then "bad" else "neutral"
-				table.insert(sections, ui.style(ui.text(label), { text = "caption", tone = tone }))
+				table.insert(sections, kit.caption(label, tone))
 			end
 		end
 	end
@@ -198,11 +199,11 @@ local function render_body(card: heiko.ToolOutputCard, page_size: number?): heik
 		end
 		table.insert(
 			sections,
-			ui.style(ui.text(table.concat(foot_parts, " · ")), { text = "caption", tone = "neutral" })
+			kit.caption(table.concat(foot_parts, " · "), "neutral")
 		)
 	end
 
-	return ui.style(ui.stack(sections), { spacing = "none" })
+	return kit.stack(sections, "none")
 end
 
 local function render_card(
@@ -223,7 +224,7 @@ local function render_card(
 	end
 
 	-- Tool verb and subject are strictly inert display text (never executable buttons).
-	table.insert(left_parts, ui.style(ui.text(card.tool), { text = "mono", tone = "info" }))
+	table.insert(left_parts, kit.mono(card.tool, "info"))
 	if card.subject ~= "" then
 		-- The subject takes what is left of the line and wraps: a long
 		-- command does not run under the controls or past the edge.
@@ -276,7 +277,7 @@ local function render_card(
 		table.insert(sections, render_body(card, page_size))
 	end
 
-	return ui.style(ui.stack(sections), { spacing = "none" })
+	return kit.stack(sections, "none")
 end
 
 local function render(
@@ -288,7 +289,7 @@ local function render(
 	for _, card in view.cards do
 		table.insert(items, render_card(card, nav, children, view.page_size))
 	end
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 return table.freeze({

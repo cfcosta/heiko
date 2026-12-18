@@ -41,7 +41,7 @@ local function render_status(
 	end
 	return ui.style(
 		ui.row({
-			ui.style(ui.text(status.owner), { text = "caption" }),
+			kit.caption(status.owner),
 			ui.style(ui.text(status.state), {
 				text = "caption",
 				tone = kit.status_tone(status.tone),
@@ -57,12 +57,12 @@ local function render_pending(
 	local items: { heiko.Piece } = {
 		ui.style(
 			ui.row({
-				ui.style(ui.text("MCP servers"), { text = "caption" }),
-				ui.style(ui.text(item.server .. " asks to start"), { text = "body" }),
+				kit.caption("MCP servers"),
+				kit.body(item.server .. " asks to start"),
 			}),
 			{ spacing = "small", align = "center" }
 		),
-		ui.style(ui.text(item.prompt), { text = "caption" }),
+		kit.caption(item.prompt),
 	}
 
 	if item.repo ~= "" or item.transport ~= "" then
@@ -70,7 +70,7 @@ local function render_pending(
 			then item.repo .. " · " .. item.transport
 			elseif item.repo ~= "" then item.repo
 			else item.transport
-		table.insert(items, ui.style(ui.text(meta), { text = "caption" }))
+		table.insert(items, kit.caption(meta))
 	end
 
 	table.insert(
@@ -113,7 +113,7 @@ local function render_pending(
 		)
 	)
 
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 local function render_inbox(
@@ -127,7 +127,7 @@ local function render_inbox(
 	for _, pending in ipairs(view.inbox) do
 		table.insert(items, render_pending(pending))
 	end
-	return ui.style(ui.stack(items), { spacing = "normal" })
+	return kit.stack(items, "normal")
 end
 
 local function render_card(
@@ -136,7 +136,7 @@ local function render_card(
 	_nav: heiko.Navigation
 ): heiko.Piece
 	local header_parts: { heiko.Piece } = {
-		ui.style(ui.text(card.subject), { text = "body" }),
+		kit.body(card.subject),
 	}
 	for _, stamp in ipairs(card.hints) do
 		table.insert(
@@ -150,26 +150,26 @@ local function render_card(
 	}
 
 	if type(card.failed) == "string" and #card.failed > 0 then
-		table.insert(sections, ui.style(ui.text(card.failed), { text = "caption", tone = "bad" }))
+		table.insert(sections, kit.caption(card.failed, "bad"))
 	end
 
 	if card.body_kind == "args" then
 		for _, pair in ipairs(card.pairs) do
 			table.insert(
 				sections,
-				ui.style(ui.text(pair.key .. ": " .. pair.value), { text = "caption" })
+				kit.caption(pair.key .. ": " .. pair.value)
 			)
 		end
 	elseif card.preview ~= "" then
 		local preview_tone: "neutral" | "bad" = if card.body_kind == "error" then "bad" else "neutral"
 		table.insert(
 			sections,
-			ui.style(ui.text(card.preview), { text = "caption", tone = preview_tone })
+			kit.caption(card.preview, preview_tone)
 		)
 	end
 
 	if card.truncated then
-		table.insert(sections, ui.style(ui.text("Output truncated"), { text = "caption" }))
+		table.insert(sections, kit.caption("Output truncated"))
 	end
 
 	return {
@@ -190,7 +190,7 @@ local function render_cards(
 	for _, card in ipairs(view.cards) do
 		table.insert(items, render_card(card, view, nav))
 	end
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return kit.stack(items, "small")
 end
 
 local function render(
@@ -217,7 +217,7 @@ local function render(
 	if #sections == 0 then
 		return nil
 	end
-	return ui.style(ui.stack(sections), { spacing = "normal" })
+	return kit.stack(sections, "normal")
 end
 
 return table.freeze({

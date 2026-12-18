@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 local function render(view: heiko.Search, navigation: heiko.Navigation): heiko.SearchPalette
 	local index: number? = nil
@@ -40,7 +41,7 @@ local function render(view: heiko.Search, navigation: heiko.Navigation): heiko.S
 		)
 		local row_items: {heiko.Piece} = { row_btn }
 		if type(row.detail) == "string" and #row.detail > 0 then
-			table.insert(row_items, ui.style(ui.text(row.detail), { text = "caption" }))
+			table.insert(row_items, kit.caption(row.detail))
 		end
 		table.insert(
 			results,
@@ -48,7 +49,7 @@ local function render(view: heiko.Search, navigation: heiko.Navigation): heiko.S
 		)
 	end
 	if #results == 0 then
-		table.insert(results, ui.style(ui.text('No matches for "' .. view.query .. '"'), { text = "caption" }))
+		table.insert(results, kit.caption('No matches for "' .. view.query .. '"'))
 	end
 	return {
 		header = ui.style(
@@ -61,7 +62,7 @@ local function render(view: heiko.Search, navigation: heiko.Navigation): heiko.S
 			}),
 			{ spacing = "small", align = "center" }
 		),
-		results = ui.style(ui.stack(results), { spacing = "none" }),
+		results = kit.stack(results, "none"),
 		selected = selected,
 		previous = previous,
 		next = next,

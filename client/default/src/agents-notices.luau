@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 local function trim(input: string): string
 	return (string.gsub(input, "^%s*(.-)%s*$", "%1"))
@@ -22,7 +23,7 @@ local function render_notice_controls(
 		if row.pending then
 			table.insert(
 				controls,
-				ui.style(ui.text("Dismissing..."), { text = "caption", tone = "info" })
+				kit.caption("Dismissing...", "info")
 			)
 		else
 			table.insert(
@@ -45,7 +46,7 @@ local function render_notice_controls(
 		if row.pending then
 			table.insert(
 				controls,
-				ui.style(ui.text("Sending answer..."), { text = "caption", tone = "info" })
+				kit.caption("Sending answer...", "info")
 			)
 			return controls
 		end
@@ -79,13 +80,13 @@ local function render_notice_controls(
 	if slot then
 		table.insert(field_row, slot)
 	elseif type(row.draft) == "string" and #row.draft > 0 then
-		table.insert(field_row, ui.style(ui.text(row.draft), { text = "caption" }))
+		table.insert(field_row, kit.caption(row.draft))
 	end
 
 	if row.pending then
 		table.insert(
 			field_row,
-			ui.style(ui.text("Sending answer..."), { text = "caption", tone = "info" })
+			kit.caption("Sending answer...", "info")
 		)
 	elseif type(row.draft) == "string" and trim(row.draft) ~= "" then
 		table.insert(
@@ -123,7 +124,7 @@ local function render_notice(
 
 	local head = ui.style(
 		ui.row({
-			ui.style(ui.text(row.agent), { text = "body", tone = kind_tone }),
+			kit.body(row.agent, kind_tone),
 			ui.badge(kind_label, row.kind ~= "note"),
 		}),
 		{ spacing = "small" }
@@ -137,7 +138,7 @@ local function render_notice(
 	if type(row.error) == "string" and #row.error > 0 then
 		table.insert(
 			body_items,
-			ui.style(ui.text(row.error), { text = "caption", tone = "bad" })
+			kit.caption(row.error, "bad")
 		)
 	end
 
@@ -146,13 +147,13 @@ local function render_notice(
 		for _, control in controls do
 			table.insert(body_items, control)
 		end
-		return ui.style(ui.stack(body_items), { spacing = "small" })
+		return kit.stack(body_items, "small")
 	end
 
-	local right = ui.style(ui.stack(controls), { spacing = "small" })
+	local right = kit.stack(controls, "small")
 	return ui.style(
 		ui.row({
-			ui.style(ui.stack(body_items), { spacing = "none" }),
+			kit.stack(body_items, "none"),
 			right,
 		}),
 		{ spacing = "normal" }
@@ -174,20 +175,20 @@ local function render(
 
 	local compact = window.viewport.width < 720
 	local header_items: { heiko.Piece } = {
-		ui.style(ui.text("Needs you"), { text = "heading" }),
+		kit.heading("Needs you"),
 	}
 	if data.waiting_count > 0 then
 		table.insert(header_items, ui.badge(tostring(data.waiting_count), true))
 	end
 
 	local sections: { heiko.Piece } = {
-		ui.style(ui.row(header_items), { spacing = "small" }),
+		kit.row(header_items, "small"),
 	}
 	for _, row in data.notices do
 		table.insert(sections, render_notice(row, compact, children))
 	end
 
-	return ui.style(ui.stack(sections), { spacing = "small" })
+	return kit.stack(sections, "small")
 end
 
 return table.freeze({ render = render })

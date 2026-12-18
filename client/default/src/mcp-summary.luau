@@ -219,7 +219,7 @@ local function server_piece(
 ): heiko.Piece
 	local left: { heiko.Piece } = {
 		ui.style(ui.text(server.name), { text = "body", mark = server_mark(server.status) }),
-		ui.style(ui.text(labels[server.status]), { text = "caption", tone = server_tone(server.status) }),
+		kit.caption(labels[server.status], server_tone(server.status)),
 	}
 	if server.inherited then
 		table.insert(left, ui.badge("Inherited"))
@@ -245,7 +245,7 @@ local function server_piece(
 		for _, line in kit.chunk_rows(buttons, ACTIONS_PER_LINE, "small") do
 			table.insert(lines, line)
 		end
-		return ui.style(ui.stack(lines), { spacing = "small" })
+		return kit.stack(lines, "small")
 	end
 	local cells: { heiko.Piece } = { left_row }
 	if #buttons > 0 then
@@ -291,8 +291,8 @@ local function render(
 	local scope_text = scope_label(summary, window)
 	local title_group = ui.style(
 		ui.row({
-			ui.style(ui.text(scope_text), { text = "caption" }),
-			ui.style(ui.text("/"), { text = "caption" }),
+			kit.caption(scope_text),
+			kit.caption("/"),
 			kit.heading("MCP servers"),
 		}),
 		{ spacing = "small", align = "center" }
@@ -342,7 +342,7 @@ local function render(
 	if editor ~= nil and editor.mode == nil and editor.phase.kind == "saved" then
 		table.insert(
 			header_lines,
-			ui.style(ui.text("Saved MCP server configuration."), { text = "caption", tone = "good" })
+			kit.caption("Saved MCP server configuration.", "good")
 		)
 	end
 	if summary.phase == "cached" then
@@ -350,7 +350,7 @@ local function render(
 	end
 	local header: heiko.Piece = if #header_lines == 1
 		then header_top
-		else ui.style(ui.stack(header_lines), { spacing = "small" })
+		else kit.stack(header_lines, "small")
 
 	local actions_by_name: { [string]: heiko.McpRowCapabilities } = {}
 	if actions ~= nil then
@@ -367,11 +367,11 @@ local function render(
 
 	local body: heiko.Piece
 	if summary.phase == "loading" then
-		body = ui.style(ui.text("Loading MCP servers…"), { text = "caption" })
+		body = kit.caption("Loading MCP servers…")
 	elseif summary.phase == "denied" then
-		body = ui.style(ui.text("Access to these MCP servers was denied."), { text = "caption", tone = "bad" })
+		body = kit.caption("Access to these MCP servers was denied.", "bad")
 	elseif summary.phase == "too_many_servers" then
-		body = ui.style(ui.text("There are too many MCP servers to show here."), { text = "caption", tone = "warn" })
+		body = kit.caption("There are too many MCP servers to show here.", "warn")
 	else
 		local row_height = 56
 		if stacked then
@@ -397,7 +397,7 @@ local function render(
 			start = 0,
 			rows = summary.servers,
 			viewport = viewport,
-			empty = ui.style(ui.text("No MCP servers configured"), { text = "caption" }),
+			empty = kit.caption("No MCP servers configured"),
 			locate = function(id: string)
 				for index, row in summary.servers do
 					if row.id == id then

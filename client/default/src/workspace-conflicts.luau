@@ -31,14 +31,14 @@ local function render_conflict_block(
 
 	local block_items: { heiko.Piece } = {
 		ui.style(ui.text(pair_label), { tone = "bad" }),
-		ui.style(ui.text(display_path), { text = "body" }),
+		kit.body(display_path),
 	}
 
 	local meta_items: { heiko.Piece } = {}
 	if item.added > 0 or item.removed > 0 then
 		table.insert(
 			meta_items,
-			ui.style(ui.text(string.format("+%d -%d", item.added, item.removed)), { text = "caption" })
+			kit.caption(string.format("+%d -%d", item.added, item.removed))
 		)
 	end
 
@@ -120,7 +120,7 @@ local function render_conflict_block(
 		table.insert(block_items, ui.code(preview, "diff"))
 	end
 
-	return ui.style(ui.stack(block_items), { spacing = "small" })
+	return kit.stack(block_items, "small")
 end
 
 local function render(_conflicts: any, window: heiko.Window, _nav: heiko.Navigation?): heiko.Piece
@@ -136,8 +136,8 @@ local function render(_conflicts: any, window: heiko.Window, _nav: heiko.Navigat
 	local noun = if count == 1 then "file" else "files"
 
 	local header_items: { heiko.Piece } = {
-		ui.style(ui.text("Conflicts"), { text = "heading" }),
-		ui.style(ui.text(string.format("%d %s", count, noun)), { text = "caption", tone = "bad" }),
+		kit.heading("Conflicts"),
+		kit.caption(string.format("%d %s", count, noun), "bad"),
 	}
 	local rail_shows_resolve = type(state) == "table"
 		and type(state.workspace_rail) == "table"
@@ -146,7 +146,7 @@ local function render(_conflicts: any, window: heiko.Window, _nav: heiko.Navigat
 		if conflicts.resolving_with_agent then
 			table.insert(
 				header_items,
-				ui.style(ui.text("Resolving with agent…"), { text = "caption", tone = "info" })
+				kit.caption("Resolving with agent…", "info")
 			)
 		elseif count > 0 then
 			table.insert(
@@ -172,7 +172,7 @@ local function render(_conflicts: any, window: heiko.Window, _nav: heiko.Navigat
 	end
 
 	local sections: { heiko.Piece } = {
-		ui.style(ui.row(header_items), { spacing = "small" }),
+		kit.row(header_items, "small"),
 	}
 
 	local local_error = kit.non_empty(conflicts.local_error)
@@ -218,7 +218,7 @@ local function render(_conflicts: any, window: heiko.Window, _nav: heiko.Navigat
 		)
 	end
 
-	return ui.style(ui.stack(sections), { spacing = "normal" })
+	return kit.stack(sections, "normal")
 end
 
 return table.freeze({ render = render })
