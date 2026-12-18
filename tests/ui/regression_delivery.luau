@@ -62,7 +62,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				if on_active then
 					return find_active_stop(app, "retry-after", min_x)
 				end
-				return ui.find_button(app, "Cancel run", min_x)
+				return ui.find_button(app, "Cancel the run", min_x)
 			end
 			local on_active = path == "active"
 			app:take_events()

@@ -27,7 +27,7 @@ t.screen("steering and canceling an active run emits Say and Cancel events", fun
 	app:desktop()
 	app:open("run")
 	app:assert_visible("composer-input")
-	local stop_btn = assert(ui.find_button(app, "Cancel run", 244), "missing Cancel run button")
+	local stop_btn = assert(ui.find_button(app, "Cancel the run", 244), "missing Cancel the run button")
 	app:assert_visible(stop_btn.id)
 
 	app:click("composer-input")
@@ -45,7 +45,7 @@ t.screen("steering and canceling an active run emits Say and Cancel events", fun
 	t.equal(said.text, "Also add a unit test", "Say carries the typed steering text")
 
 	app:take_events()
-	ui.click_button(app, "Cancel run", 244)
+	ui.click_button(app, "Cancel the run", 244)
 	local cancel_events = app:take_events()
 	local canceled = false
 	for _, ev in ipairs(cancel_events) do

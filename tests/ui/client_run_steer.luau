@@ -95,13 +95,13 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 
 			-- Cancel active turn once; Cancelling state disables repeat cancel.
 			app:take_events()
-			click_button(app, "Cancel run", min_x)
+			click_button(app, "Cancel the run", min_x)
 			local cancel_events = app:take_events()
 			t.equal(#cancel_events, 1, "cancel emits one Cancel event")
 			assert(cancel_events[1].Cancel ~= nil, "expected Cancel event")
 			t.equal(cancel_events[1].Cancel.run, "run-live")
 			t.equal(has_text(app, "Cancelling…", min_x), true, "cancelling state is displayed")
-			assert(find_button(app, "Cancel run", min_x) == nil, "cancel button disappears while cancelling")
+			assert(find_button(app, "Cancel the run", min_x) == nil, "cancel button disappears while cancelling")
 			app:assert_layout_clean()
 		end
 	)

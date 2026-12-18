@@ -71,7 +71,7 @@ t.screen("client_inspector renders desktop pane, toggles Events, resizes desktop
 	t.equal(has_text_substr(app, "User: Inspector unique prompt text", 1100), false, "collapsing Events hides event summary")
 
 	-- Hide and re-show the desktop inspector pane.
-	click_button(app, "Hide", 1100)
+	click_button(app, "Details", 244)
 	t.equal(has_text_substr(app, "Status", 1100), false, "hiding desktop pane removes details")
 	app:assert_layout_clean()
 

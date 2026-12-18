@@ -161,8 +161,8 @@ t.screen_property("coordinate clicks on interactive controls mutate UI state or 
 		app:desktop()
 		app:open("run")
 		t.equal(has_text_substr(app, "Status", 1100), true, "inspector starts visible")
-		click_button_center(app, "Hide", 1100)
-		t.equal(has_text_substr(app, "Status", 1100), false, "click_xy on Hide hides inspector")
+		click_button_center(app, "Details", 244)
+		t.equal(has_text_substr(app, "Status", 1100), false, "click_xy on Details hides inspector")
 		click_button_center(app, "Details", 244)
 		t.equal(has_text_substr(app, "Status", 1100), true, "click_xy on Details restores inspector")
 	elseif scenario == "events-toggle" then
@@ -183,14 +183,14 @@ t.screen_property("coordinate clicks on interactive controls mutate UI state or 
 		app:desktop()
 		app:open("run")
 		app:take_events()
-		click_button_center(app, "Cancel run", 244)
+		click_button_center(app, "Cancel the run", 244)
 		local saw_cancel = false
 		for _, ev in ipairs(app:take_events()) do
 			if type(ev) == "table" and ev.Cancel ~= nil then
 				saw_cancel = true
 			end
 		end
-		t.equal(saw_cancel, true, "click_xy on Cancel run emits WorkspaceEvent::Cancel")
+		t.equal(saw_cancel, true, "click_xy on Cancel the run emits WorkspaceEvent::Cancel")
 	end
 	app:assert_layout_clean()
 end, { cases = 12 })
@@ -203,7 +203,7 @@ t.screen("a reset run stops again", function(app)
 		app:desktop()
 		app:open("run")
 		app:take_events()
-		click_button_center(app, "Cancel run", 244)
+		click_button_center(app, "Cancel the run", 244)
 		local saw_cancel = false
 		for _, ev in ipairs(app:take_events()) do
 			if type(ev) == "table" and ev.Cancel ~= nil then

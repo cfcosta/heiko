@@ -6,6 +6,27 @@ local fixtures = require("fixtures")
 local setup_catalog = fixtures.seed_alpha_beta
 local click_button, count_text, has_text = ui.click_button, ui.count_text, ui.has_text
 
+-- The run title is drawn exactly twice in the main pane: once as text in
+-- the run header and once as the heading above the transcript messages.
+-- A second copy of either one is a duplicated header.
+local function assert_title_once(app, title, message)
+	local in_header, above_transcript, other = 0, 0, 0
+	for _, el in ipairs(app:elements()) do
+		if el.text == title and el.x >= 244 then
+			if el.kind == "text" then
+				in_header += 1
+			elseif el.kind == "heading" then
+				above_transcript += 1
+			else
+				other += 1
+			end
+		end
+	end
+	t.equal(in_header, 1, message)
+	t.equal(above_transcript, 1, message .. " (transcript heading)")
+	t.equal(other, 0, message .. " (no other copy)")
+end
+
 t.screen("client_run_header updates title and review state, activates review, and ignores unrelated runs", function(app)
 	app:desktop()
 	setup_catalog(app)
@@ -37,14 +58,14 @@ t.screen("client_run_header updates title and review state, activates review, an
 
 	-- Branch and title render once in the main pane (no duplicate header from body).
 	t.equal(count_text(app, "main", 244), 1, "branch renders once in client run header")
-	t.equal(count_text(app, "Initial alpha run", 244), 1, "title renders once in client run header")
+	assert_title_once(app, "Initial alpha run", "title renders once in client run header")
 	t.equal(has_text(app, "Push", 244), true, "finished run offers review")
 	t.equal(has_text(app, "Ready for review", 244), true, "initial review stage is shown")
 	app:assert_layout_clean()
 
 	-- Unrelated run Titled update does not alter the displayed header.
 	app:host_update({ Titled = { run = "run-b", title = "Changed unrelated run" } })
-	t.equal(count_text(app, "Initial alpha run", 244), 1, "selected title stays unchanged")
+	assert_title_once(app, "Initial alpha run", "selected title stays unchanged")
 	t.equal(has_text(app, "Changed unrelated run", 244), false, "unrelated title does not leak into header")
 
 	-- Deliver Titled update and new PullRequest review state for the selected run.
@@ -68,7 +89,7 @@ t.screen("client_run_header updates title and review state, activates review, an
 			},
 		},
 	})
-	t.equal(count_text(app, "Titled header update", 244), 1, "updated title renders once")
+	assert_title_once(app, "Titled header update", "updated title renders once")
 	t.equal(has_text(app, "Initial alpha run", 244), false, "prior title is gone")
 	t.equal(has_text(app, "Push", 244), true, "review entry stays eligible")
 	t.equal(has_text(app, "Draft", 244), true, "new review stage is shown")
@@ -129,7 +150,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 		prompt = "Running again",
 	})
 	t.equal(has_text(app, "Soon replaced run", 244), false, "no stale title after replacement")
-	t.equal(count_text(app, "Replacement live run", 244), 1, "replacement title renders once")
+	assert_title_once(app, "Replacement live run", "replacement title renders once")
 	t.equal(has_text(app, "Push", 244), false, "no review offer from prior revision")
 
 	-- Move the run out of the active project so the selected run is unavailable.

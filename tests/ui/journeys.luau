@@ -255,7 +255,7 @@ t.screen("desktop chat journey creates, switches, steers, and cancels runs", fun
 	app:assert_text("Acknowledged: Include burst limit")
 
 	-- Cancel run 1 cleanly.
-	ui.click_button(app, "Cancel run")
+	ui.click_button(app, "Cancel the run")
 	host:step()
 	app:assert_layout_clean()
 
@@ -370,7 +370,7 @@ t.screen("phone chat journey creates, switches, steers, and cancels runs", funct
 	app:assert_text("Mobile steer: Check notch padding")
 	app:assert_layout_clean()
 
-	ui.click_button(app, "Cancel run")
+	ui.click_button(app, "Cancel the run")
 	host:step()
 	app:assert_layout_clean()
 
