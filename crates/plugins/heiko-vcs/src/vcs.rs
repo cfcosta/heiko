@@ -270,7 +270,7 @@ impl Vcs {
     /// after snapshotting it.
     pub async fn changes(
         &self,
-    ) -> Result<Vec<heiko_ui_plugin::vcs::FileChange>, VcsError> {
+    ) -> Result<Vec<heiko_ui_plugin::vcs::ChangedPath>, VcsError> {
         self.call(crate::ops::changes).await
     }
 

@@ -84,7 +84,7 @@ pub use config::{JjEnv, settings as jj_settings};
 pub use details::{
     ChangeInfo,
     ChangeKind,
-    FileChange,
+    ChangedPath,
     Landing,
     TooLarge,
     byte_size,

@@ -360,7 +360,7 @@ a change is a `ChangeInfo`:
 | `divergent`    | other visible commits share its change id   |
 | `bookmarks`    | its local bookmarks, sorted                 |
 
-A changed path is a `FileChange`:
+A changed path is a `ChangedPath`:
 `{ "path": "src/lib.rs", "kind": "added" | "modified" | "removed" }`.
 
 ## The repository a tool acts in

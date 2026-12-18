@@ -24,6 +24,7 @@ pub use shell::{
     view,
 };
 pub use state::{
+    BuiltInSlashCommand,
     ComposerImage,
     DesktopAction,
     PendingSteer,
@@ -35,7 +36,6 @@ pub use state::{
     ShellEvent,
     ShellLayout,
     ShellRoute,
-    SlashCommand,
     SteeringDelivery,
 };
 #[cfg(test)]

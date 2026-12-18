@@ -5,7 +5,7 @@ pub use heiko_ui_data::format::byte_size;
 pub use heiko_ui_plugin::vcs::{
     ChangeInfo,
     ChangeKind,
-    FileChange,
+    ChangedPath,
     Landing,
     SPAWN,
 };

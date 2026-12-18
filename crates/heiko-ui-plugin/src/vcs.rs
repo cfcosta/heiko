@@ -155,7 +155,7 @@ pub use heiko_ui_data::diff::ChangeKind;
     minicbor::Encode,
     minicbor::Decode,
 )]
-pub struct FileChange {
+pub struct ChangedPath {
     #[n(0)]
     pub path: String,
     #[n(1)]
@@ -341,7 +341,7 @@ pub struct MegamergeConflict {
 )]
 pub struct AttributedFileChange {
     #[n(0)]
-    pub change: FileChange,
+    pub change: ChangedPath,
     #[n(1)]
     pub touched_by: Vec<RunId>,
 }
@@ -371,7 +371,7 @@ pub struct MegamergeStatus {
     #[n(5)]
     pub conflicts: Vec<MegamergeConflict>,
     #[n(6)]
-    pub dirty_changes: Vec<FileChange>,
+    pub dirty_changes: Vec<ChangedPath>,
     #[n(7)]
     pub user_commits_above_m: usize,
     #[n(8)]

@@ -12,7 +12,7 @@ half, so a phone can draw the cards without it.
 | Item                                                      | What it is                                                            |
 | --------------------------------------------------------- | --------------------------------------------------------------------- |
 | `VcsUi`                                                   | The plugin's `UiPlugin`: the tools' cards                             |
-| `ChangeInfo`, `ChangeKind`, `FileChange`                  | One change, and one file's change, as the tools describe them         |
+| `ChangeInfo`, `ChangeKind`, `ChangedPath`                 | One change, and one file's change, as the tools describe them         |
 | `Landing`, `TooLarge`                                     | What landing a child did; a new file a snapshot left out for its size |
 | `details::STATUS`, `DIFF`, `LOG`, `SHOW`, `COMMIT`        | The tool names the cards match on                                     |
 | `details::SPAWN`                                          | The sub-agent tool name                                               |

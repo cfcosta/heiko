@@ -7,7 +7,7 @@
 )]
 
 use futures_util::StreamExt as _;
-use heiko_ui_plugin::vcs::{ChangeKind, FileChange, FileDiff};
+use heiko_ui_plugin::vcs::{ChangeKind, ChangedPath, FileDiff};
 use jj_lib::{
     backend::MergedTreeValue,
     conflicts::{ConflictMaterializeOptions, materialize_tree_value},
@@ -45,7 +45,7 @@ pub(crate) fn changed_paths(
     from: &MergedTree,
     to: &MergedTree,
     matcher: &dyn Matcher,
-) -> Result<Vec<FileChange>, VcsError> {
+) -> Result<Vec<ChangedPath>, VcsError> {
     block_on(async {
         let mut stream = from.diff(to, matcher);
         let mut changes = Vec::new();
@@ -56,7 +56,7 @@ pub(crate) fn changed_paths(
             if tree_values_match(&values.before, &values.after) {
                 continue;
             }
-            changes.push(FileChange {
+            changes.push(ChangedPath {
                 path: entry.path.as_internal_file_string().to_owned(),
                 kind: kind(values.before.is_absent(), values.after.is_absent()),
             });
@@ -132,7 +132,7 @@ pub(crate) fn unified(
     from: &MergedTree,
     to: &MergedTree,
     matcher: &dyn Matcher,
-) -> Result<(String, Vec<FileChange>), VcsError> {
+) -> Result<(String, Vec<ChangedPath>), VcsError> {
     let mut text = String::new();
     let mut changes = Vec::new();
     for_each_file_diff(
@@ -143,7 +143,7 @@ pub(crate) fn unified(
         matcher,
         |name, change, before, after, context| {
             file_diff(&mut text, &name, before, after, context);
-            changes.push(FileChange {
+            changes.push(ChangedPath {
                 path: name,
                 kind: change,
             });

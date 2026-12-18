@@ -10,7 +10,7 @@ use super::{
     change_diff::{FileDiff, files_of},
     change_log::Change,
 };
-use crate::{ChangeInfo, FileChange};
+use crate::{ChangeInfo, ChangedPath};
 
 /// What a `vcs_commit` result shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,11 +34,11 @@ struct Details {
     committed: ChangeInfo,
     working_copy: ChangeInfo,
     parent: Option<ChangeInfo>,
-    files: Vec<FileChange>,
+    files: Vec<ChangedPath>,
     diff: String,
     truncated: bool,
     #[serde(default)]
-    left_files: Vec<FileChange>,
+    left_files: Vec<ChangedPath>,
     #[serde(default)]
     left_diff: String,
     #[serde(default)]

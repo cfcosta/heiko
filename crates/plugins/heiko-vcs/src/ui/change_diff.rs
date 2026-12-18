@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::change_log::Change;
-use crate::{ChangeInfo, FileChange, details};
+use crate::{ChangeInfo, ChangedPath, details};
 
 /// The tool whose results read as a [`ChangeDiff`] of the files alone.
 pub const DIFF_TOOL: &str = details::DIFF;
@@ -47,7 +47,7 @@ pub struct Author {
 #[derive(Deserialize)]
 struct Details {
     change: ChangeInfo,
-    files: Vec<FileChange>,
+    files: Vec<ChangedPath>,
     diff: String,
     truncated: bool,
     #[serde(default)]
@@ -94,7 +94,7 @@ impl ChangeDiff {
 /// from the list; a cut diff leaves out the files past the cut.
 pub fn files_of(
     diff: &str,
-    changes: &[FileChange],
+    changes: &[ChangedPath],
     truncated: bool,
 ) -> Vec<FileDiff> {
     let mut files = parse_files(diff);

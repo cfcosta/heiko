@@ -23,7 +23,7 @@ use heiko_agent::{
 };
 use heiko_ui_plugin::{
     TurnCommit,
-    vcs::{ChangeKind, FileChange},
+    vcs::{ChangeKind, ChangedPath},
 };
 use serde_json::Value;
 
@@ -255,7 +255,7 @@ async fn repo_path(root: &Path, dir: &Path) -> Option<String> {
     Some(prefix)
 }
 
-fn mark(details: &mut Value, prefix: &str, changes: &[FileChange]) {
+fn mark(details: &mut Value, prefix: &str, changes: &[ChangedPath]) {
     let Some(entries) =
         details.get_mut("entries").and_then(Value::as_array_mut)
     else {
@@ -299,8 +299,8 @@ mod tests {
 
     use super::*;
 
-    fn change(path: &str, kind: ChangeKind) -> FileChange {
-        FileChange {
+    fn change(path: &str, kind: ChangeKind) -> ChangedPath {
+        ChangedPath {
             path: path.to_owned(),
             kind,
         }
@@ -340,7 +340,7 @@ mod tests {
 
     /// The changes from `before` to `after`, in jj's path order: by
     /// component, so `a/b` sorts before `a.rs`.
-    fn diff(before: &Tree, after: &Tree) -> Vec<FileChange> {
+    fn diff(before: &Tree, after: &Tree) -> Vec<ChangedPath> {
         let mut paths: Vec<&String> =
             before.keys().chain(after.keys()).collect();
         paths.sort_by(|x, y| x.split('/').cmp(y.split('/')));

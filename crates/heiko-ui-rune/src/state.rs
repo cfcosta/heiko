@@ -319,37 +319,38 @@ pub(crate) fn inbox_plugin_resolution_id(plugin: &str, item: &str) -> String {
     format!("inbox-plugin/{plugin}/{item}")
 }
 
-/// One slash command suggested by the composer popover.
+/// One of the shell's own slash commands, as the composer popover
+/// suggests it. A plugin's is a `heiko_ui_plugin::manifest::SlashCommand`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SlashCommand {
+pub struct BuiltInSlashCommand {
     pub name: &'static str,
     pub hint: &'static str,
     pub summary: &'static str,
 }
 
 /// Built-in slash commands shown when the composer starts with `/`.
-pub const SLASH_COMMANDS: &[SlashCommand] = &[
-    SlashCommand {
+pub const SLASH_COMMANDS: &[BuiltInSlashCommand] = &[
+    BuiltInSlashCommand {
         name: "/goal",
         hint: "/goal --budget 2m",
         summary: "Run until verification passes within a token budget",
     },
-    SlashCommand {
+    BuiltInSlashCommand {
         name: "/plan",
         hint: "/plan",
         summary: "Draft a step-by-step plan before editing files",
     },
-    SlashCommand {
+    BuiltInSlashCommand {
         name: "/review",
         hint: "/review",
         summary: "Review the current branch changes for defects",
     },
-    SlashCommand {
+    BuiltInSlashCommand {
         name: "/models",
         hint: "/models",
         summary: "Open model selection",
     },
-    SlashCommand {
+    BuiltInSlashCommand {
         name: "/clear",
         hint: "/clear",
         summary: "Clear the draft composer",
@@ -3474,7 +3475,7 @@ impl RuneShellState {
     }
 
     /// Matches typed command prefixes and lets the toolbar browse all commands.
-    pub fn slash_suggestions(&self) -> Vec<&'static SlashCommand> {
+    pub fn slash_suggestions(&self) -> Vec<&'static BuiltInSlashCommand> {
         if self.composer_popover == ComposerPopover::Slash {
             return SLASH_COMMANDS.iter().collect();
         }

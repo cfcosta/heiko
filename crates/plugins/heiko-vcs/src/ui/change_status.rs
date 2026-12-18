@@ -10,7 +10,7 @@ use super::{
     change_diff::{FileDiff, files_of},
     change_log::Change,
 };
-use crate::{ChangeInfo, ChangeKind, FileChange, TooLarge, details};
+use crate::{ChangeInfo, ChangeKind, ChangedPath, TooLarge, details};
 
 /// The tool whose results read as a [`ChangeStatus`].
 pub const TOOL: &str = details::STATUS;
@@ -35,7 +35,7 @@ struct Details {
     working_copy: ChangeInfo,
     #[serde(default)]
     parents: Vec<ChangeInfo>,
-    changes: Vec<FileChange>,
+    changes: Vec<ChangedPath>,
     #[serde(default)]
     conflicts: Vec<String>,
     #[serde(default)]

@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use futures_util::StreamExt as _;
 use heiko_ui_plugin::{
     TurnCommit,
-    vcs::{FileChange, RepoFileList, RepoFileSlice},
+    vcs::{ChangedPath, RepoFileList, RepoFileSlice},
 };
 use jj_lib::{
     backend::{CommitId, CopyId, TreeValue},
@@ -225,7 +225,7 @@ pub(crate) fn status(worker: &mut Worker) -> Result<Report, VcsError> {
 /// What `@` changes against its parents, after a snapshot.
 pub(crate) fn changes(
     worker: &mut Worker,
-) -> Result<Vec<FileChange>, VcsError> {
+) -> Result<Vec<ChangedPath>, VcsError> {
     let snapshot = session::snapshot(worker)?;
     let wc = &snapshot.wc;
     let parent_tree = block_on(wc.parent_tree(snapshot.repo.as_ref().index()))?;
@@ -939,7 +939,7 @@ pub(crate) fn restore(
         "Nothing to restore: those paths already match.".to_owned()
     } else {
         let mut text = "Restored:".to_owned();
-        for FileChange { path, .. } in &restored {
+        for ChangedPath { path, .. } in &restored {
             text.push_str(&format!("\n{path}"));
         }
         text
