@@ -415,7 +415,13 @@ mod ui_state;
 mod uploads;
 
 pub use self::{
-    attach::MirrorPublisher,
+    attach::{
+        FrontendEffects,
+        MirrorPublisher,
+        dispatch_frontend_effect,
+        drive_host_channels,
+        hydrate_workspace,
+    },
     config::{HostConfig, megamerge_workspace_name},
     driver::{HostChannels, HostEventsTx, HostOut, LocalEffectSession},
     forecast::RepoForecast,

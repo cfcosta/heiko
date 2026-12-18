@@ -109,6 +109,259 @@ impl Drop for HeadlessHost {
     }
 }
 
+/// Side-effects emitted by [`HostOut`] that differ between desktop,
+/// `heiko serve`, and headless test frontends.
+pub trait FrontendEffects: Send + 'static {
+    /// Called after a [`HostUpdate`] or non-delta [`RunEvent`] is applied to
+    /// the workspace.
+    fn on_state_changed(
+        &mut self,
+        _host: &Arc<Host>,
+        _workspace: &Arc<Mutex<HeadlessWorkspace>>,
+    ) {
+    }
+
+    /// Handles a plugin's [`HostOut::Steer`] request. Defaults to steering the
+    /// live [`HeadlessWorkspace`].
+    fn on_steer(
+        &mut self,
+        _host: &Arc<Host>,
+        workspace: &Arc<Mutex<HeadlessWorkspace>>,
+        _events_tx: &HostEventsTx,
+        run: RunId,
+        text: String,
+    ) -> anyhow::Result<()> {
+        let said = workspace
+            .lock()
+            .expect("headless workspace lock")
+            .steer(run, text);
+        if said {
+            Ok(())
+        } else {
+            Err(anyhow::anyhow!("That chat landed or was dropped"))
+        }
+    }
+
+    fn open_url(&mut self, _url: String) {}
+
+    fn open_terminal(&mut self, _dir: std::path::PathBuf) {}
+
+    fn open_in_editor(
+        &mut self,
+        _dir: std::path::PathBuf,
+        _file: Option<std::path::PathBuf>,
+    ) {
+    }
+
+    fn conflicts_on_main(
+        &mut self,
+        _main: RunId,
+        _repo: String,
+        _files: Vec<String>,
+    ) {
+    }
+}
+
+/// Hydrates a newly created [`HeadlessWorkspace`] with `host`'s initial
+/// plugin UI state and Class A CRDT state.
+pub fn hydrate_workspace(ws: &mut HeadlessWorkspace, host: &Host, now: u64) {
+    ws.apply(&HostUpdate::UiState(host.ui_state()), now);
+    let crdt = host.crdt_state();
+    if !crdt.is_empty() {
+        ws.apply(&HostUpdate::ClassADelta(Box::new(crdt)), now);
+    }
+}
+
+/// Dispatches a non-state [`HostOut`] side-effect (`OpenUrl`, `OpenTerminal`,
+/// `OpenInEditor`, `ConflictsOnMain`) to `effects`.
+pub fn dispatch_frontend_effect(
+    out: HostOut,
+    effects: &mut impl FrontendEffects,
+) -> Option<HostOut> {
+    match out {
+        HostOut::OpenUrl(url) => {
+            effects.open_url(url);
+            None
+        }
+        HostOut::OpenTerminal { dir } => {
+            effects.open_terminal(dir);
+            None
+        }
+        HostOut::OpenInEditor { dir, file } => {
+            effects.open_in_editor(dir, file);
+            None
+        }
+        HostOut::ConflictsOnMain { main, repo, files } => {
+            effects.conflicts_on_main(main, repo, files);
+            None
+        }
+        other => Some(other),
+    }
+}
+
+/// Spawns the shared [`HostChannels`] + [`Mirrored`] driver loop on `host`'s
+/// runtime: hydrates a [`HeadlessWorkspace`], attaches phone mirroring and
+/// heartbeats, batches streaming deltas, forwards workspace events back to
+/// `events_tx`, and delegates frontend-specific side-effects to `effects`.
+pub fn drive_host_channels(
+    host: Arc<Host>,
+    channels: HostChannels,
+    mut effects: impl FrontendEffects,
+) -> (
+    Arc<Mutex<HeadlessWorkspace>>,
+    HostEventsTx,
+    CancellationToken,
+    tokio::task::JoinHandle<()>,
+) {
+    let HostChannels {
+        events_tx,
+        mut updates_rx,
+        mirrored,
+        closed,
+    } = channels;
+
+    let workspace =
+        Arc::new(Mutex::new(HeadlessWorkspace::new(ReplicaId::random())));
+    {
+        let mut ws = workspace.lock().expect("headless workspace lock");
+        hydrate_workspace(&mut ws, &host, now_wall().as_nanos());
+    }
+
+    let publisher = mirrored
+        .map(|mirrored| {
+            mirrored.attach_headless(
+                Arc::clone(&workspace),
+                events_tx.clone(),
+                host.runtime.handle(),
+                closed.clone(),
+            )
+        })
+        .unwrap_or_default();
+
+    let host_bg = Arc::clone(&host);
+    let ws_bg = Arc::clone(&workspace);
+    let events_bg = events_tx.clone();
+    let closed_bg = closed.clone();
+    let handle = host.runtime.spawn(async move {
+        let mut next_out: Option<(HostOut, Option<super::Job>)> = None;
+        loop {
+            let (item, _guard) = match next_out.take() {
+                Some(item) => item,
+                None => {
+                    match recv_until_closed(&mut updates_rx, &closed_bg).await {
+                        Some(item) => item,
+                        None => break,
+                    }
+                }
+            };
+            let Some(item) = dispatch_frontend_effect(item, &mut effects)
+            else {
+                continue;
+            };
+            match item {
+                HostOut::Streamed(ev) if is_streaming_delta(&ev) => {
+                    let mut batch = Vec::with_capacity(8);
+                    let mut guards = Vec::with_capacity(8);
+                    batch.push(ev);
+                    while batch.len() < 32 {
+                        match updates_rx.try_recv() {
+                            Ok((HostOut::Streamed(more), g))
+                                if is_streaming_delta(&more) =>
+                            {
+                                batch.push(more);
+                                guards.push(g);
+                            }
+                            Ok(other) => {
+                                next_out = Some(other);
+                                break;
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    let now = now_wall().as_nanos();
+                    let closes: Vec<_> = {
+                        let mut ws =
+                            ws_bg.lock().expect("headless workspace lock");
+                        batch
+                            .iter()
+                            .filter_map(|ev| {
+                                publisher.apply_event(&mut ws, ev, now)
+                            })
+                            .collect()
+                    };
+                    for close in closes {
+                        events_bg.send(close);
+                    }
+                    drop(guards);
+                }
+                HostOut::Streamed(ev) => {
+                    let now = now_wall().as_nanos();
+                    let close = publisher.apply_event(
+                        &mut ws_bg.lock().expect("headless workspace lock"),
+                        &ev,
+                        now,
+                    );
+                    if let Some(close) = close {
+                        events_bg.send(close);
+                    }
+                    effects.on_state_changed(&host_bg, &ws_bg);
+                }
+                HostOut::Update(update) => {
+                    let now = now_wall().as_nanos();
+                    let events = publisher.apply(
+                        &mut ws_bg.lock().expect("headless workspace lock"),
+                        &update,
+                        now,
+                    );
+                    for event in events {
+                        events_bg.send(event);
+                    }
+                    effects.on_state_changed(&host_bg, &ws_bg);
+                }
+                HostOut::Steer { run, text, done } => {
+                    let _ = done.send(
+                        effects
+                            .on_steer(&host_bg, &ws_bg, &events_bg, run, text),
+                    );
+                }
+                HostOut::OpenUrl(_)
+                | HostOut::OpenTerminal { .. }
+                | HostOut::OpenInEditor { .. }
+                | HostOut::ConflictsOnMain { .. } => unreachable!(),
+            }
+        }
+    });
+
+    (workspace, events_tx, closed, handle)
+}
+
+struct HeadlessEffects {
+    planner: Arc<Mutex<ForecastPlanner>>,
+    shape_version: Arc<std::sync::atomic::AtomicU64>,
+    conflicts_hook: Option<super::lanes::ConflictsHook>,
+}
+
+impl FrontendEffects for HeadlessEffects {
+    fn on_state_changed(
+        &mut self,
+        host: &Arc<Host>,
+        workspace: &Arc<Mutex<HeadlessWorkspace>>,
+    ) {
+        schedule_forecasts(host, workspace, &self.planner, &self.shape_version);
+    }
+
+    fn conflicts_on_main(
+        &mut self,
+        main: RunId,
+        repo: String,
+        files: Vec<String>,
+    ) {
+        if let Some(hook) = self.conflicts_hook.as_ref() {
+            hook(&main, &repo, &files);
+        }
+    }
+}
+
 impl Host {
     /// Answers phones from a window's own `workspace` (the desktop app):
     /// their asks on the host's runtime, and what the window applies
@@ -134,168 +387,14 @@ impl Host {
         self,
         events: mpsc::UnboundedReceiver<RunEvent>,
     ) -> HeadlessHost {
-        let (
-            host,
-            HostChannels {
-                events_tx,
-                mut updates_rx,
-                mirrored,
-                closed,
-            },
-        ) = self.drive(events);
-
-        let workspace =
-            Arc::new(Mutex::new(HeadlessWorkspace::new(ReplicaId::random())));
-        {
-            let mut ws = workspace.lock().expect("headless workspace lock");
-            let now = now_wall().as_nanos();
-            ws.apply(&HostUpdate::UiState(host.ui_state()), now);
-            let crdt = host.crdt_state();
-            if !crdt.is_empty() {
-                ws.apply(&HostUpdate::ClassADelta(Box::new(crdt)), now);
-            }
-        }
-
-        let publisher = mirrored
-            .map(|mirrored| {
-                mirrored.attach_headless(
-                    Arc::clone(&workspace),
-                    events_tx.clone(),
-                    host.runtime.handle(),
-                    closed.clone(),
-                )
-            })
-            .unwrap_or_default();
-
-        let planner = Arc::new(Mutex::new(ForecastPlanner::default()));
-        let shape_version = Arc::new(std::sync::atomic::AtomicU64::new(0));
-
-        {
-            let host_bg = Arc::clone(&host);
-            let ws_bg = Arc::clone(&workspace);
-            let publisher_bg = publisher.clone();
-            let events_bg = events_tx.clone();
-            let planner_bg = Arc::clone(&planner);
-            let version_bg = Arc::clone(&shape_version);
-            let closed_bg = closed.clone();
-            host.runtime.spawn(async move {
-                let mut next_out: Option<(HostOut, Option<super::Job>)> = None;
-                loop {
-                    let (item, _guard) = match next_out.take() {
-                        Some(item) => item,
-                        None => {
-                            match recv_until_closed(&mut updates_rx, &closed_bg)
-                                .await
-                            {
-                                Some(item) => item,
-                                None => break,
-                            }
-                        }
-                    };
-                    match item {
-                        HostOut::Streamed(ev) if is_streaming_delta(&ev) => {
-                            let mut batch = Vec::with_capacity(8);
-                            let mut guards = Vec::with_capacity(8);
-                            batch.push(ev);
-                            while batch.len() < 32 {
-                                match updates_rx.try_recv() {
-                                    Ok((HostOut::Streamed(more), g))
-                                        if is_streaming_delta(&more) =>
-                                    {
-                                        batch.push(more);
-                                        guards.push(g);
-                                    }
-                                    Ok(other) => {
-                                        next_out = Some(other);
-                                        break;
-                                    }
-                                    Err(_) => break,
-                                }
-                            }
-                            let now = now_wall().as_nanos();
-                            let closes: Vec<_> = {
-                                let mut ws = ws_bg
-                                    .lock()
-                                    .expect("headless workspace lock");
-                                batch
-                                    .iter()
-                                    .filter_map(|ev| {
-                                        publisher_bg
-                                            .apply_event(&mut ws, ev, now)
-                                    })
-                                    .collect()
-                            };
-                            for close in closes {
-                                events_bg.send(close);
-                            }
-                            drop(guards);
-                        }
-                        HostOut::Streamed(ev) => {
-                            let now = now_wall().as_nanos();
-                            let close = publisher_bg.apply_event(
-                                &mut ws_bg
-                                    .lock()
-                                    .expect("headless workspace lock"),
-                                &ev,
-                                now,
-                            );
-                            if let Some(close) = close {
-                                events_bg.send(close);
-                            }
-                            schedule_forecasts(
-                                &host_bg,
-                                &ws_bg,
-                                &planner_bg,
-                                &version_bg,
-                            );
-                        }
-                        HostOut::Update(update) => {
-                            let now = now_wall().as_nanos();
-                            let events = publisher_bg.apply(
-                                &mut ws_bg
-                                    .lock()
-                                    .expect("headless workspace lock"),
-                                &update,
-                                now,
-                            );
-                            for event in events {
-                                events_bg.send(event);
-                            }
-                            schedule_forecasts(
-                                &host_bg,
-                                &ws_bg,
-                                &planner_bg,
-                                &version_bg,
-                            );
-                        }
-                        HostOut::Steer { run, text, done } => {
-                            let said = {
-                                let mut ws = ws_bg
-                                    .lock()
-                                    .expect("headless workspace lock");
-                                ws.steer(run, text)
-                            };
-                            let _ = done.send(if said {
-                                Ok(())
-                            } else {
-                                Err(anyhow::anyhow!(
-                                    "That chat landed or was dropped"
-                                ))
-                            });
-                        }
-                        HostOut::OpenUrl(_)
-                        | HostOut::OpenTerminal { .. }
-                        | HostOut::OpenInEditor { .. } => {}
-                        HostOut::ConflictsOnMain { main, repo, files } => {
-                            if let Some(hook) = host_bg.conflicts_hook.clone() {
-                                hook(&main, &repo, &files);
-                            }
-                        }
-                    }
-                }
-            });
-        }
-
+        let (host, channels) = self.drive(events);
+        let effects = HeadlessEffects {
+            planner: Arc::new(Mutex::new(ForecastPlanner::default())),
+            shape_version: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            conflicts_hook: host.conflicts_hook.clone(),
+        };
+        let (workspace, events_tx, closed, _handle) =
+            drive_host_channels(Arc::clone(&host), channels, effects);
         HeadlessHost {
             host,
             workspace,

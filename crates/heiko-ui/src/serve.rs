@@ -6,8 +6,9 @@ use std::{sync::Arc, time::Duration};
 use heiko_agent::event::RunEvent;
 use heiko_crdt::dot::{HlcClock, ReplicaId};
 use heiko_ui_plugin::app::{Feed, Sink};
+#[cfg(test)]
+use heiko_ui_state::class_a::ClassAState;
 use heiko_ui_state::{
-    class_a::ClassAState,
     update::HostUpdate,
     workspace::{RunFlows, Synced, WorkspaceEvent},
 };
@@ -33,9 +34,11 @@ struct ShownCode {
     certificate: String,
 }
 
+#[cfg(test)]
+use crate::mirror::{Ask, MirrorTarget};
 use crate::{
-    host::{Host, HostChannels, HostOut},
-    mirror::{Ask, HEARTBEAT_INTERVAL, MirrorReactor, MirrorTarget},
+    host::{Host, HostChannels},
+    mirror::MirrorReactor,
 };
 
 /// Configuration for running `heiko serve`.
@@ -60,6 +63,7 @@ impl Default for ServeConfig {
     }
 }
 
+#[cfg(test)]
 struct HeadlessMirrorTarget<'a> {
     synced: &'a mut Synced,
     flows: &'a mut RunFlows,
@@ -67,6 +71,7 @@ struct HeadlessMirrorTarget<'a> {
     now: u64,
 }
 
+#[cfg(test)]
 impl MirrorTarget for HeadlessMirrorTarget<'_> {
     fn synced(&self) -> &Synced {
         self.synced
@@ -192,6 +197,7 @@ impl HeadlessState {
         }
     }
 
+    #[cfg(test)]
     fn handle_ask(&mut self, ask: Ask, events_tx: &crate::host::HostEventsTx) {
         let now = self.now();
         let mut target = HeadlessMirrorTarget {
@@ -226,118 +232,90 @@ fn now_nanos() -> u64 {
     serve_wall_nanos_at(std::time::SystemTime::now()).as_nanos()
 }
 
+struct ServeEffects;
+
+impl crate::host::FrontendEffects for ServeEffects {
+    fn on_steer(
+        &mut self,
+        host: &Arc<Host>,
+        workspace: &Arc<
+            std::sync::Mutex<
+                heiko_ui_state::workspace::headless::HeadlessWorkspace,
+            >,
+        >,
+        events_tx: &crate::host::HostEventsTx,
+        run: heiko_agent::tool::RunId,
+        text: String,
+    ) -> anyhow::Result<()> {
+        let exists = workspace
+            .lock()
+            .expect("headless workspace lock")
+            .synced
+            .runs
+            .iter()
+            .any(|r| r.id == run);
+        if exists {
+            let model = host.choice_of(&run);
+            events_tx.send(WorkspaceEvent::Say {
+                run,
+                text,
+                model,
+                images: Vec::new(),
+                request: None,
+                class_a: None,
+            });
+            Ok(())
+        } else {
+            Err(anyhow::anyhow!("That chat landed or was dropped"))
+        }
+    }
+
+    fn open_url(&mut self, url: String) {
+        println!("heiko serve: open in browser: {url}");
+    }
+
+    fn open_terminal(&mut self, dir: std::path::PathBuf) {
+        println!("heiko serve: open terminal: {}", dir.display());
+    }
+
+    fn open_in_editor(
+        &mut self,
+        dir: std::path::PathBuf,
+        file: Option<std::path::PathBuf>,
+    ) {
+        match file {
+            Some(f) => println!(
+                "heiko serve: open in editor: {} ({})",
+                f.display(),
+                dir.display()
+            ),
+            None => println!("heiko serve: open in editor: {}", dir.display()),
+        }
+    }
+
+    fn conflicts_on_main(
+        &mut self,
+        main: heiko_agent::tool::RunId,
+        repo: String,
+        files: Vec<String>,
+    ) {
+        eprintln!(
+            "heiko serve: conflicts on {repo} ({}): {}",
+            main.0,
+            files.join(", ")
+        );
+    }
+}
+
 /// Spawns the pure-Tokio headless mirror loop driving `channels` and
 /// forwarding state between `host` and connected phones via `heiko-phones`.
 pub fn run_headless_mirror(
     host: Arc<Host>,
     channels: HostChannels,
 ) -> tokio::task::JoinHandle<()> {
-    let HostChannels {
-        events_tx,
-        mut updates_rx,
-        mirrored,
-        closed,
-    } = channels;
-    let mut state = HeadlessState::new(&host);
-    let mut asked = mirrored.map(|m| m.asked);
-
-    host.runtime_handle().spawn(async move {
-        let mut heartbeat = tokio::time::interval(HEARTBEAT_INTERVAL);
-        heartbeat.tick().await;
-        loop {
-            tokio::select! {
-                biased;
-                () = closed.cancelled() => break,
-                out = updates_rx.recv() => {
-                    let Some((item, _guard)) = out else { break };
-                    match item {
-                        HostOut::Update(update) => {
-                            if let Some(close_ev) =
-                                state.apply_update_inner(&update)
-                            {
-                                events_tx.send(close_ev);
-                            }
-                        }
-                        HostOut::Streamed(ev) => {
-                            if let Some(close_ev) =
-                                state.apply_event_inner(&ev)
-                            {
-                                events_tx.send(close_ev);
-                            }
-                        }
-                        HostOut::Steer { run, text, done } => {
-                            let exists = state
-                                .synced
-                                .runs
-                                .iter()
-                                .any(|r| r.id == run);
-                            if exists {
-                                let model = host.choice_of(&run);
-                                events_tx.send(WorkspaceEvent::Say {
-                                    run,
-                                    text,
-                                    model,
-                                    images: Vec::new(),
-                                    request: None,
-                                    class_a: None,
-                                });
-                                let _ = done.send(Ok(()));
-                            } else {
-                                let _ = done.send(Err(anyhow::anyhow!(
-                                    "That chat landed or was dropped"
-                                )));
-                            }
-                        }
-                        HostOut::OpenUrl(url) => {
-                            println!("heiko serve: open in browser: {url}");
-                        }
-                        HostOut::OpenTerminal { dir } => {
-                            println!(
-                                "heiko serve: open terminal: {}",
-                                dir.display()
-                            );
-                        }
-                        HostOut::OpenInEditor { dir, file } => {
-                            match file {
-                                Some(f) => println!(
-                                    "heiko serve: open in editor: {} ({})",
-                                    f.display(),
-                                    dir.display()
-                                ),
-                                None => println!(
-                                    "heiko serve: open in editor: {}",
-                                    dir.display()
-                                ),
-                            }
-                        }
-                        HostOut::ConflictsOnMain { main, repo, files } => {
-                            eprintln!(
-                                "heiko serve: conflicts on {repo} ({}): {}",
-                                main.0,
-                                files.join(", ")
-                            );
-                        }
-                    }
-                }
-                ask = async {
-                    match &mut asked {
-                        Some(rx) => rx.recv().await,
-                        None => std::future::pending().await,
-                    }
-                } => {
-                    match ask {
-                        Some(ask) => state.handle_ask(ask, &events_tx),
-                        None => asked = None,
-                    }
-                }
-                _ = heartbeat.tick(), if state.sink.is_some() => {
-                    for feed in state.reactor.heartbeat_feeds(&state.synced) {
-                        state.send_feed(feed);
-                    }
-                }
-            }
-        }
-    })
+    let (_workspace, _events_tx, _closed, handle) =
+        crate::host::drive_host_channels(host, channels, ServeEffects);
+    handle
 }
 
 /// Renders `text` as a compact Unicode half-block QR code for terminal output.

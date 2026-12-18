@@ -30,12 +30,14 @@ use heiko_agent::tool::RunId as AgentRunId;
 use heiko_ui::{
     accounts::Credentials,
     host::{
+        FrontendEffects,
         Host,
         HostChannels,
         HostConfig,
         HostEventsTx,
         HostOut,
         MirrorPublisher,
+        dispatch_frontend_effect,
     },
     mirror::Mirrored,
 };
@@ -1046,11 +1048,31 @@ fn execute_desktop_action(action: &DesktopAction) {
 
 /// Applies one host output to the window and publishes it to phones
 /// through the shared mirror step (#85).
+struct DesktopEffects;
+
+impl FrontendEffects for DesktopEffects {
+    fn open_url(&mut self, url: String) {
+        execute_desktop_action(&DesktopAction::OpenUrl(url));
+    }
+
+    fn open_terminal(&mut self, dir: PathBuf) {
+        execute_desktop_action(&DesktopAction::OpenTerminal { dir });
+    }
+
+    fn open_in_editor(&mut self, dir: PathBuf, file: Option<PathBuf>) {
+        execute_desktop_action(&DesktopAction::OpenInEditor { dir, file });
+    }
+}
+
 fn apply_host_out(
     state: &mut RuneShellState,
     publisher: &MirrorPublisher,
     out: HostOut,
 ) -> bool {
+    let mut effects = DesktopEffects;
+    let Some(out) = dispatch_frontend_effect(out, &mut effects) else {
+        return false;
+    };
     let now = now_nanos();
     match out {
         HostOut::Update(update) => {
@@ -1076,19 +1098,10 @@ fn apply_host_out(
             let _ = done.send(Ok(()));
             true
         }
-        HostOut::OpenUrl(url) => {
-            execute_desktop_action(&DesktopAction::OpenUrl(url));
-            false
-        }
-        HostOut::OpenTerminal { dir } => {
-            execute_desktop_action(&DesktopAction::OpenTerminal { dir });
-            false
-        }
-        HostOut::OpenInEditor { dir, file } => {
-            execute_desktop_action(&DesktopAction::OpenInEditor { dir, file });
-            false
-        }
-        HostOut::ConflictsOnMain { .. } => false,
+        HostOut::OpenUrl(_)
+        | HostOut::OpenTerminal { .. }
+        | HostOut::OpenInEditor { .. }
+        | HostOut::ConflictsOnMain { .. } => unreachable!(),
     }
 }
 
