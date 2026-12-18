@@ -14,7 +14,7 @@ use std::{
     sync::{
         Arc,
         Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -38,18 +38,55 @@ use tokio::{runtime::Runtime, sync::mpsc};
 /// order they come.
 const SCORES: [f64; 6] = [0.94, 0.41, 0.06, 0.12, 0.33, 0.71];
 
+#[derive(Default)]
+struct SettingsStore {
+    global: BTreeMap<String, Value>,
+    per_repo: BTreeMap<String, BTreeMap<String, Value>>,
+}
+
+impl SettingsStore {
+    fn read(&self, plugin: &str, repo: Option<&str>) -> Option<Value> {
+        repo.and_then(|r| self.per_repo.get(r)?.get(plugin))
+            .or_else(|| self.global.get(plugin))
+            .cloned()
+    }
+
+    fn write(
+        &mut self,
+        plugin: &str,
+        repo: Option<&str>,
+        value: Option<Value>,
+    ) {
+        match (repo, value) {
+            (None, Some(v)) => {
+                self.global.insert(plugin.to_owned(), v);
+            }
+            (Some(r), Some(v)) => {
+                self.per_repo
+                    .entry(r.to_owned())
+                    .or_default()
+                    .insert(plugin.to_owned(), v);
+            }
+            (Some(r), None) => {
+                if let Some(map) = self.per_repo.get_mut(r) {
+                    map.remove(plugin);
+                }
+            }
+            (None, None) => {}
+        }
+    }
+}
+
 /// The plugins' host halves for the demo.
 pub struct DemoHost {
     cx: UnscopedHostCx,
     hosted: Vec<Hosted>,
     built_in: Vec<heiko_luau_plugins::runtime::Loaded>,
-    settings: Arc<Mutex<BTreeMap<String, Value>>>,
-    /// The projects' own copies, by project id, then plugin.
-    repo_settings: Arc<Mutex<BTreeMap<String, BTreeMap<String, Value>>>>,
+    settings: Arc<Mutex<SettingsStore>>,
     pushed: Mutex<Option<mpsc::UnboundedReceiver<Push>>>,
     /// Whether the run that is ready to land has landed: it proposes
     /// moving its issue only then.
-    landed: std::sync::atomic::AtomicBool,
+    landed: AtomicBool,
     /// Plugins whose entry and data a screen set, whatever their host
     /// half says.
     pinned: Mutex<Vec<(PluginInfo, PluginValue)>>,
@@ -60,8 +97,7 @@ pub struct DemoHost {
     github: crate::github::GitHub,
     github_now:
         Mutex<(crate::github::State, heiko_luau_plugins::registry::DrawnApp)>,
-    // Dropped last: the plugins' files, and the runtime their work runs
-    // on.
+    // Dropped last: the plugins' files, and the runtime their work runs on.
     runtime: Runtime,
     _dir: tempfile::TempDir,
 }
@@ -85,6 +121,7 @@ impl DemoHost {
             .map(|repo| {
                 let checkout = dir.path().join("checkouts").join(&repo.name);
                 std::fs::create_dir_all(&checkout)?;
+                let project_dir = dir.path().join("projects").join(&repo.name);
                 Ok(RepoCtx {
                     id: repo.id.clone(),
                     project: repo.project.clone(),
@@ -92,13 +129,12 @@ impl DemoHost {
                     folder: None,
                     name: repo.name.clone(),
                     checkout,
-                    dir: dir.path().join("projects").join(&repo.name),
-                    workspaces: dir.path().join("projects").join(&repo.name),
+                    dir: project_dir.clone(),
+                    workspaces: project_dir,
                 })
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
-        // Each project with its repositories, in the project's order.
-        let projects: Vec<heiko_ui_plugin::ProjectCtx> = catalog
+        let projects = catalog
             .projects
             .iter()
             .map(|project| heiko_ui_plugin::ProjectCtx {
@@ -107,47 +143,23 @@ impl DemoHost {
                 repos: project
                     .repos
                     .iter()
-                    .filter_map(|id| repos.iter().find(|repo| &repo.id == id))
+                    .filter_map(|id| repos.iter().find(|r| &r.id == id))
                     .cloned()
                     .collect(),
             })
             .collect();
-        let settings: Arc<Mutex<BTreeMap<String, Value>>> = Arc::default();
-        let repo_settings: Arc<
-            Mutex<BTreeMap<String, BTreeMap<String, Value>>>,
-        > = Arc::default();
-        let (read, read_repos) = (settings.clone(), repo_settings.clone());
-        let (save, save_repos) = (settings.clone(), repo_settings.clone());
+        let settings: Arc<Mutex<SettingsStore>> = Arc::default();
+        let (read_s, write_s) = (settings.clone(), settings.clone());
         let saved = SavedSettings::new(
             move |plugin, repo| {
-                repo.and_then(|repo| {
-                    read_repos
-                        .lock()
-                        .expect("not poisoned")
-                        .get(repo)?
-                        .get(plugin)
-                        .cloned()
-                })
-                .or_else(|| {
-                    read.lock().expect("not poisoned").get(plugin).cloned()
-                })
+                read_s.lock().expect("not poisoned").read(plugin, repo)
             },
             move |plugin, repo, value| {
-                match repo {
-                    Some(repo) => {
-                        save_repos
-                            .lock()
-                            .expect("not poisoned")
-                            .entry(repo.to_owned())
-                            .or_default()
-                            .insert(plugin.to_owned(), value);
-                    }
-                    None => {
-                        save.lock()
-                            .expect("not poisoned")
-                            .insert(plugin.to_owned(), value);
-                    }
-                }
+                write_s.lock().expect("not poisoned").write(
+                    plugin,
+                    repo,
+                    Some(value),
+                );
                 Box::pin(std::future::ready(Ok(())))
             },
         );
@@ -206,9 +218,8 @@ impl DemoHost {
             hosted,
             built_in,
             settings,
-            repo_settings,
             pushed: Mutex::new(Some(pushed)),
-            landed: std::sync::atomic::AtomicBool::new(false),
+            landed: AtomicBool::new(false),
             pinned: Mutex::default(),
             skills_app,
             github,
@@ -218,18 +229,15 @@ impl DemoHost {
         })
     }
 
-    /// Undo the two host overrides that demo screens can set. The screen
-    /// harness captures UI commands instead of dispatching them to the host.
+    /// Undo the two host overrides that demo screens can set.
     #[cfg(feature = "test-harness")]
     pub(crate) fn reset_screen_overrides(&self) {
         self.pinned.lock().expect("not poisoned").clear();
-        self.landed
-            .store(false, std::sync::atomic::Ordering::Relaxed);
+        self.landed.store(false, Ordering::Relaxed);
     }
 
     /// Shows `info` and `data` for its plugin from now on, in place of
-    /// what its host half has: a screen's plugin in a state the demo's
-    /// host never reaches.
+    /// what its host half has.
     pub fn pin(&self, info: PluginInfo, data: PluginValue) {
         self.pinned.lock().expect("not poisoned").push((info, data));
     }
@@ -237,8 +245,7 @@ impl DemoHost {
     /// The run that was ready to land has landed: its issue's move is
     /// proposed from here on.
     pub fn landed(&self) {
-        self.landed
-            .store(true, std::sync::atomic::Ordering::Relaxed);
+        self.landed.store(true, Ordering::Relaxed);
     }
 
     /// `catalog` with what the plugins have now: their entries, data and
@@ -263,34 +270,29 @@ impl DemoHost {
             accent: None,
         }];
         let (registered, data, settings) = self.runtime.block_on(
-            hosted::catalog(&self.hosted, &self.cx, |plugin| {
-                self.settings_of(plugin)
-            }),
+            hosted::catalog(&self.hosted, &self.cx, |p| self.settings_of(p)),
         );
         plugins.extend(registered);
-        for plugin in &mut plugins {
-            if plugin.name == heiko_mcp::NAME {
-                let servers = heiko_mcp::demo::servers();
-                let connected = servers
+        if let Some(plugin) =
+            plugins.iter_mut().find(|p| p.name == heiko_mcp::NAME)
+        {
+            let servers = heiko_mcp::demo::servers();
+            let count = |st| {
+                servers
                     .servers
                     .iter()
-                    .filter(|s| s.state.as_deref() == Some("connected"))
-                    .count();
-                let sign_in = servers
-                    .servers
-                    .iter()
-                    .filter(|s| s.state.as_deref() == Some("needs_auth"))
-                    .count();
-                plugin.description = format!(
-                    "Connects to external MCP servers — {}.",
-                    heiko_mcp::ui::summary_with_sign_in(
-                        servers.servers.len(),
-                        servers.started.then_some(connected),
-                        sign_in,
-                        servers.pending.len(),
-                    )
-                );
-            }
+                    .filter(|s| s.state.as_deref() == Some(st))
+                    .count()
+            };
+            plugin.description = format!(
+                "Connects to external MCP servers — {}.",
+                heiko_mcp::ui::summary_with_sign_in(
+                    servers.servers.len(),
+                    servers.started.then(|| count("connected")),
+                    count("needs_auth"),
+                    servers.pending.len(),
+                )
+            );
         }
         catalog.plugins = plugins;
         catalog.plugin_data = data;
@@ -303,42 +305,40 @@ impl DemoHost {
                 candidates: slots.candidates(slot),
             })
             .collect();
-        // heiko's Luau plugins, loaded in canonical `built-in.toml` order
-        // with their real descriptions, versions and declarations (ADR 0050).
         let github = &self.github_now.lock().expect("not poisoned").1;
         let (info, data) = luau_built_ins(
             &self.built_in,
             &self.skills_app,
             self.github.entry(github.clone()),
         );
-        catalog
-            .plugins
-            .retain(|plugin| plugin.name != heiko_luau_plugins::NAME);
-        catalog.plugins.push(info);
-        catalog
-            .plugin_data
-            .insert(heiko_luau_plugins::NAME.into(), data);
-        for (info, data) in self.pinned.lock().expect("not poisoned").iter() {
-            catalog.plugins.retain(|plugin| plugin.name != info.name);
-            catalog.plugins.push(info.clone());
-            catalog.plugin_data.insert(info.name.clone(), data.clone());
+        let mut overrides = vec![(info, data)];
+        overrides
+            .extend(self.pinned.lock().expect("not poisoned").iter().cloned());
+        for (info, data) in overrides {
+            catalog.plugins.retain(|p| p.name != info.name);
+            catalog.plugin_data.insert(info.name.clone(), data);
+            catalog.plugins.push(info);
         }
         catalog.plugin_settings = settings;
         catalog.project_plugin_settings = self
-            .repo_settings
+            .settings
             .lock()
             .expect("not poisoned")
+            .per_repo
             .iter()
             .map(|(repo, plugins)| {
-                let plugins = plugins
-                    .iter()
-                    .map(|(plugin, value)| {
-                        (plugin.clone(), PluginValue::from_json(value.clone()))
-                    })
-                    .collect();
-                (repo.clone(), plugins)
+                (
+                    repo.clone(),
+                    plugins
+                        .iter()
+                        .map(|(p, v)| {
+                            (p.clone(), PluginValue::from_json(v.clone()))
+                        })
+                        .collect(),
+                )
             })
             .collect();
+        let landed = self.landed.load(Ordering::Relaxed);
         for repo in &mut catalog.projects {
             if let Some(ctx) = self.cx.project(&repo.id.0) {
                 repo.plugins = self.runtime.block_on(hosted::project_data(
@@ -347,21 +347,18 @@ impl DemoHost {
                     &self.cx,
                 ));
             }
-            // heiko-memory's, heiko-issues' and heiko-suggestions', Luau
-            // plugins': what their fixtures keep of the project, by its
-            // id.
-            let mut values: std::collections::BTreeMap<String, Value> = [
+            let mut values: BTreeMap<String, Value> = [
                 heiko_luau_plugins::names::MEMORY,
                 heiko_luau_plugins::names::ISSUES,
                 heiko_luau_plugins::names::SUGGESTIONS,
             ]
             .into_iter()
             .filter_map(|plugin| {
-                let kept = &crate::luau_fixture(plugin, "demo")["project_data"]
-                    [&repo.id.0];
-                let mut kept = kept.clone();
-                // A run proposes its issue's move once it landed.
-                if !self.landed.load(std::sync::atomic::Ordering::Relaxed)
+                let mut kept =
+                    crate::luau_fixture(plugin, "demo")["project_data"]
+                        [&repo.id.0]
+                        .clone();
+                if !landed
                     && let Some(moves) = kept.pointer_mut("/issues/moves")
                 {
                     *moves = serde_json::json!([]);
@@ -370,7 +367,6 @@ impl DemoHost {
             })
             .collect();
             if repo.name == "heiko-agent" {
-                // heiko-outputs': what its demo run handed over.
                 values.insert(
                     heiko_luau_plugins::names::OUTPUTS.to_owned(),
                     crate::luau_fixture(
@@ -379,6 +375,18 @@ impl DemoHost {
                     )["project_data"]
                         .clone(),
                 );
+                repo.plugins.insert(
+                    heiko_mcp::NAME.to_owned(),
+                    PluginValue::typed(heiko_mcp::demo::servers()),
+                );
+                repo.plugins.insert(
+                    heiko_direnv::NAME.to_owned(),
+                    PluginValue::typed(heiko_direnv::ProjectData {
+                        envrc: vec!["heiko-agent".to_owned()],
+                        direnv: true,
+                        ..Default::default()
+                    }),
+                );
             }
             if !values.is_empty() {
                 repo.plugins.insert(
@@ -386,24 +394,6 @@ impl DemoHost {
                     PluginValue::typed(heiko_luau_plugins::ProjectValues(
                         values.into_iter().collect(),
                     )),
-                );
-            }
-            // No server answers in a demo: heiko-agent's show as a host
-            // that started them would see them.
-            if repo.name == "heiko-agent" {
-                repo.plugins.insert(
-                    heiko_mcp::NAME.to_owned(),
-                    PluginValue::typed(heiko_mcp::demo::servers()),
-                );
-                // It has an `.envrc`, as the real one does, and direnv
-                // is there.
-                repo.plugins.insert(
-                    heiko_direnv::NAME.to_owned(),
-                    PluginValue::typed(heiko_direnv::ProjectData {
-                        envrc: vec!["heiko-agent".to_owned()],
-                        direnv: true,
-                        ..heiko_direnv::ProjectData::default()
-                    }),
                 );
             }
         }
@@ -415,9 +405,7 @@ impl DemoHost {
         self.github_now.lock().expect("not poisoned").0
     }
 
-    /// Has heiko-github's sign-in stand as `state` from now on: what the
-    /// plugin keeps of the app, then, and its entry among the Luau
-    /// plugins.
+    /// Has heiko-github's sign-in stand as `state` from now on.
     pub fn set_github(
         &self,
         state: crate::github::State,
@@ -457,33 +445,10 @@ impl DemoHost {
         repo: Option<&str>,
         value: Option<Value>,
     ) {
-        match (repo, value) {
-            (None, Some(value)) => {
-                self.settings
-                    .lock()
-                    .expect("not poisoned")
-                    .insert(plugin.to_owned(), value);
-            }
-            (Some(repo), Some(value)) => {
-                self.repo_settings
-                    .lock()
-                    .expect("not poisoned")
-                    .entry(repo.to_owned())
-                    .or_default()
-                    .insert(plugin.to_owned(), value);
-            }
-            (Some(repo), None) => {
-                if let Some(plugins) = self
-                    .repo_settings
-                    .lock()
-                    .expect("not poisoned")
-                    .get_mut(repo)
-                {
-                    plugins.remove(plugin);
-                }
-            }
-            (None, None) => {}
-        }
+        self.settings
+            .lock()
+            .expect("not poisoned")
+            .write(plugin, repo, value);
     }
 
     /// What the plugins push as their work finishes, once.
@@ -495,6 +460,7 @@ impl DemoHost {
         self.settings
             .lock()
             .expect("not poisoned")
+            .global
             .get(plugin.name())
             .cloned()
             .map(PluginValue::from_json)
@@ -502,7 +468,6 @@ impl DemoHost {
     }
 }
 
-/// The decider answering with [`SCORES`], in turn.
 fn scripted_decide() -> FakeDecider {
     let next = AtomicUsize::new(0);
     FakeDecider::predicates(move |_| {
@@ -510,29 +475,36 @@ fn scripted_decide() -> FakeDecider {
     })
 }
 
-/// heiko-luau-plugins' entry, with every built-in Luau plugin heiko ships,
-/// in `built-in.toml` order, with its real declaration, description and
-/// version (ADR 0050, ADR 0051).
 fn luau_built_ins(
     loaded: &[heiko_luau_plugins::runtime::Loaded],
     skills: &heiko_luau_plugins::AppView,
     github: heiko_luau_plugins::Entry,
 ) -> (PluginInfo, PluginValue) {
-    use heiko_luau_plugins::{Entry, EntryState, Overview, PluginOrigin};
+    use heiko_luau_plugins::{
+        Entry,
+        EntryState,
+        Overview,
+        PluginOrigin,
+        names,
+    };
     let plugins: Vec<Entry> = loaded
         .iter()
         .map(|plugin| {
             let declaration = &plugin.declaration;
-            if declaration.name == heiko_luau_plugins::names::GITHUB {
+            if declaration.name == names::GITHUB {
                 return github.clone();
             }
             let (app, setup) = match declaration.name.as_str() {
-                heiko_luau_plugins::names::SKILLS => {
-                    (Some(skills.clone()), None)
-                }
-                heiko_luau_plugins::names::MEMORY => {
-                    let (view, setup) = memory_app();
-                    (Some(view), setup)
+                names::SKILLS => (Some(skills.clone()), None),
+                names::MEMORY => {
+                    let demo = crate::luau_fixture(names::MEMORY, "demo");
+                    (
+                        Some(heiko_luau_plugins::AppView {
+                            value: demo["app"].clone(),
+                            ..Default::default()
+                        }),
+                        Some(demo["setup"].clone()),
+                    )
                 }
                 _ => (None, None),
             };
@@ -552,16 +524,7 @@ fn luau_built_ins(
             }
         })
         .collect();
-    let overview = Overview {
-        commit: None,
-        projects: Vec::new(),
-        own_project: None,
-        title_policy: None,
-        plugins,
-        error: None,
-    };
-    let entries = overview
-        .plugins
+    let entries = plugins
         .iter()
         .map(|entry| heiko_ui_plugin::CatalogEntry {
             name: entry.name.clone(),
@@ -575,7 +538,15 @@ fn luau_built_ins(
             accent: entry.declaration().and_then(|d| d.accent),
         })
         .collect();
-    let active = overview.plugins.len();
+    let active = plugins.len();
+    let overview = Overview {
+        commit: None,
+        projects: Vec::new(),
+        own_project: None,
+        title_policy: None,
+        plugins,
+        error: None,
+    };
     let info = PluginInfo {
         name: heiko_luau_plugins::NAME.into(),
         description: format!(
@@ -594,24 +565,6 @@ fn luau_built_ins(
     (info, PluginValue::typed(overview))
 }
 
-/// What heiko-memory keeps of the app in the demo, from its fixture: the
-/// person's notes, the imports, its menu entry and its setup step.
-fn memory_app() -> (heiko_luau_plugins::AppView, Option<Value>) {
-    let demo = crate::luau_fixture(heiko_luau_plugins::names::MEMORY, "demo");
-    (
-        heiko_luau_plugins::AppView {
-            value: demo["app"].clone(),
-            ..Default::default()
-        },
-        Some(demo["setup"].clone()),
-    )
-}
-
-/// The pages of the Luau plugins the demo cannot draw with Luau, as
-/// heiko-luau-plugins' host half answers them: heiko-memory's
-/// notes pages, a note open, its review page, its setup step and its
-/// settings pane, from its fixture `demo`; heiko-outputs' Outputs page of
-/// heiko-agent, from its fixture `page`. `None` for any other action.
 fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
     use heiko_luau_plugins::{Act, names, ui};
     if plugin != heiko_luau_plugins::NAME {
@@ -627,27 +580,22 @@ fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
             ..
         } if luau == names::MEMORY => {
             let demo = memory();
-            match params.get("project") {
-                Some(repo) => {
-                    let open = params
-                        .get("note")
-                        .map(|note| &demo["pages"][format!("{repo}/{note}")])
-                        .filter(|tree| !tree.is_null());
-                    let tree = open.unwrap_or(&demo["pages"][repo]);
-                    ui::embed_project(tree, &luau, repo)
-                }
-                None if page == "notes" => {
-                    let open = params
-                        .get("note")
-                        .map(|note| &demo["pages"][format!("you/{note}")])
-                        .filter(|tree| !tree.is_null());
-                    let tree = open.unwrap_or(&demo["pages"]["you"]);
-                    if tree.is_null() {
-                        return None;
-                    }
-                    ui::embed_app(tree, &luau)
-                }
+            let (prefix, embed_proj) = match params.get("project") {
+                Some(repo) => (repo.as_str(), Some(repo.as_str())),
+                None if page == "notes" => ("you", None),
                 None => return None,
+            };
+            let tree = params
+                .get("note")
+                .map(|n| &demo["pages"][format!("{prefix}/{n}")])
+                .filter(|t| !t.is_null())
+                .unwrap_or(&demo["pages"][prefix]);
+            if tree.is_null() {
+                return None;
+            }
+            match embed_proj {
+                Some(repo) => ui::embed_project(tree, &luau, repo),
+                None => ui::embed_app(tree, &luau),
             }
         }
         Act::Page {
