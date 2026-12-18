@@ -264,75 +264,54 @@ impl PluginHost for Registry {
             cx.plugin_dir(crate::NAME).join("disabled.json"),
             move || refresher(),
         );
-        {
-            let shared =
-                Arc::get_mut(&mut registry.0).expect("registry is still local");
-            shared.title_policy_settings = saved.clone();
-            shared.settings = Box::new(move || {
+        let built_in = crate::built_in::loaded()
+            .await
+            .map_err(anyhow::Error::msg)?;
+        let default_disabled = crate::built_in::default_disabled()
+            .await
+            .map_err(anyhow::Error::msg)?;
+        let changer = cx.refresher();
+        let project_data_gen = registry.0.project_data_gen.clone();
+        let plugin_dir = cx.plugin_dir(crate::NAME);
+        registry = registry.configure(|s| {
+            s.title_policy_settings = saved.clone();
+            s.settings = Box::new(move || {
                 saved
                     .as_ref()
                     .and_then(|saved| saved.read(crate::NAME, None))
                     .and_then(|value| serde_json::from_value(value).ok())
                     .unwrap_or_default()
             });
-            shared.chats = cx.conversations();
-            shared.blobs = cx.plugin_dir(crate::NAME).join("blobs");
-        }
-        let registry = registry
-            .with_built_in(
-                crate::built_in::loaded()
-                    .await
-                    .map_err(anyhow::Error::msg)?,
-            )
-            .with_default_disabled(
-                crate::built_in::default_disabled()
-                    .await
-                    .map_err(anyhow::Error::msg)?,
+            s.chats = cx.conversations();
+            s.blobs = plugin_dir.join("blobs");
+            s.built_in = built_in;
+            s.default_disabled = default_disabled;
+            s.config = cx.config_dir().map(Path::to_owned);
+            s.runtime = Some(cx.runtime.clone());
+            s.model = cx.services.get::<heiko_ui_plugin::Model>().cloned();
+            s.decide =
+                cx.services.get::<Arc<dyn heiko_decide::Decider>>().cloned();
+            s.stores = Arc::new(
+                crate::store::Stores::at(plugin_dir.join("stores"))
+                    .with_changed(Arc::new(move || {
+                        project_data_gen
+                            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        changer();
+                    })),
             );
-        let registry = match cx.config_dir() {
-            Some(config) => registry.with_config(config.to_owned()),
-            None => registry,
-        }
-        .with_runtime(cx.runtime.clone());
-        let registry = match cx.services.get::<heiko_ui_plugin::Model>() {
-            Some(model) => registry.with_model(model.clone()),
-            None => registry,
-        };
-        let registry = match cx
-            .services
-            .get::<Arc<dyn heiko_decide::Decider>>()
-            .cloned()
-        {
-            Some(decide) => registry.with_decide(decide),
-            None => registry,
-        };
-        // What draws from a store draws again once a hook wrote it.
-        let changer = cx.refresher();
-        let project_data_gen = registry.0.project_data_gen.clone();
-        let registry = registry.with_stores(Arc::new(
-            crate::store::Stores::at(cx.plugin_dir(crate::NAME).join("stores"))
-                .with_changed(Arc::new(move || {
-                    project_data_gen
-                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    changer();
-                })),
-        ));
-        let registry =
-            registry.with_searches(Arc::new(crate::search::SearchIndexes::at(
-                cx.plugin_dir(crate::NAME).join("search"),
-            )));
-        let registry = registry
-            .with_skills(
-                cx.services
-                    .get::<heiko_ui_plugin::SkillsDir>()
-                    .map(|dir| dir.0.clone()),
-            )
-            .with_home(cx.home().map(std::path::Path::to_path_buf))
-            .with_data(cx.dir.clone());
-        let registry = match cx.services.get::<Arc<dyn Vcs>>().cloned() {
-            Some(vcs) => registry.with_vcs(vcs),
-            None => registry,
-        };
+            s.searches = Arc::new(crate::search::SearchIndexes::at(
+                plugin_dir.join("search"),
+            ));
+            s.skills = cx
+                .services
+                .get::<heiko_ui_plugin::SkillsDir>()
+                .map(|dir| dir.0.clone());
+            s.home = cx.home().map(Path::to_path_buf);
+            s.data = Some(cx.dir.clone());
+            if let Some(vcs) = cx.services.get::<Arc<dyn Vcs>>().cloned() {
+                let _ = s.vcs.set(vcs);
+            }
+        });
         registry.load_built_in().await;
         let weak = Arc::downgrade(&registry.0);
         let task = cx.runtime.spawn(async move {
@@ -404,14 +383,15 @@ impl Registry {
         WeakRegistry(Arc::downgrade(&self.0))
     }
 
+    fn configure(mut self, f: impl FnOnce(&mut Shared)) -> Self {
+        f(Arc::get_mut(&mut self.0)
+            .expect("registry must be configured before it is shared"));
+        self
+    }
+
     /// Sets heiko's shared data directory (`HostCx::dir`).
     pub fn with_data(self, data: PathBuf) -> Self {
-        let shared = Arc::into_inner(self.0)
-            .expect("the data dir is given before the registry is shared");
-        Self(Arc::new(Shared {
-            data: Some(data),
-            ..shared
-        }))
+        self.configure(|s| s.data = Some(data))
     }
 
     pub(crate) fn data_dir(&self) -> Option<PathBuf> {
@@ -515,33 +495,24 @@ impl Registry {
             return None;
         }
         let snapshot = self.0.repos.read().expect("not poisoned");
-        let mut repos: Vec<&heiko_ui_plugin::RepoCtx> = project
+        let repos: Vec<&heiko_ui_plugin::RepoCtx> = project
             .and_then(|id| {
                 snapshot.projects.iter().find(|known| known.id.0 == id)
             })
             .map(|project| project.repos.iter().collect())
             .unwrap_or_default();
-        if let Some(at) = home
-            .and_then(|home| repos.iter().position(|repo| &*repo.id.0 == home))
-        {
-            let home = repos.remove(at);
-            repos.insert(0, home);
-        }
-        // By name, the repositories a hook finds: its project's own, or
-        // outside any project every one heiko knows.
-        let by_name = match project {
-            Some(_) => repos
+        let primary = home.and_then(|id| {
+            repos
                 .iter()
-                .map(|repo| (repo.name.clone(), repo.dir.clone()))
-                .collect(),
+                .find(|repo| &*repo.id.0 == id)
+                .map(|repo| repo.dir.as_path())
+        });
+        let (repository, siblings, project_repos) =
+            crate::files::repo_dirs(&repos, primary);
+        let repositories = match project {
+            Some(_) => project_repos,
             None => snapshot.known.clone(),
         };
-        let mut dirs = repos
-            .into_iter()
-            .map(|repo| repo.dir.clone())
-            .collect::<Vec<_>>()
-            .into_iter();
-        let repository = dirs.next();
         crate::files::Files::for_declaration(
             declaration,
             crate::files::FilesContext {
@@ -552,8 +523,8 @@ impl Registry {
                 home: self.0.home.clone(),
                 data: self.0.data.clone(),
                 repository,
-                siblings: dirs.collect(),
-                repositories: by_name,
+                siblings,
+                repositories,
                 listed: &snapshot.listed,
                 changed: Some(self.files_changed()),
             },
@@ -609,9 +580,7 @@ impl Registry {
 
     /// The registry, keeping each plugin's stores in `stores`.
     pub fn with_stores(self, stores: Arc<crate::store::Stores>) -> Self {
-        let shared = Arc::into_inner(self.0)
-            .expect("the stores are given before the registry is shared");
-        Self(Arc::new(Shared { stores, ..shared }))
+        self.configure(|s| s.stores = stores)
     }
 
     /// The registry, keeping each plugin's full-text search indexes in `searches`.
@@ -619,10 +588,7 @@ impl Registry {
         self,
         searches: Arc<crate::search::SearchIndexes>,
     ) -> Self {
-        let shared = Arc::into_inner(self.0).expect(
-            "the search indexes are given before the registry is shared",
-        );
-        Self(Arc::new(Shared { searches, ..shared }))
+        self.configure(|s| s.searches = searches)
     }
 
     /// Each plugin's store in each project.
@@ -638,21 +604,11 @@ impl Registry {
     /// The registry, keeping each plugin's blobs under `dir`
     /// (`ctx.blobs`).
     pub fn with_skills(self, dir: Option<PathBuf>) -> Self {
-        let shared = Arc::into_inner(self.0)
-            .expect("the skills folder is given before the registry is shared");
-        Self(Arc::new(Shared {
-            skills: dir,
-            ..shared
-        }))
+        self.configure(|s| s.skills = dir)
     }
 
     pub fn with_home(self, dir: Option<PathBuf>) -> Self {
-        let shared = Arc::into_inner(self.0)
-            .expect("the home folder is given before the registry is shared");
-        Self(Arc::new(Shared {
-            home: dir,
-            ..shared
-        }))
+        self.configure(|s| s.home = dir)
     }
 
     pub fn home(&self) -> Option<PathBuf> {
@@ -721,12 +677,7 @@ impl Registry {
 
     /// The registry, asking `model` for `infer` in hooks outside any run.
     pub fn with_model(self, model: heiko_ui_plugin::Model) -> Self {
-        let shared = Arc::into_inner(self.0)
-            .expect("the model is given before the registry is shared");
-        Self(Arc::new(Shared {
-            model: Some(model),
-            ..shared
-        }))
+        self.configure(|s| s.model = Some(model))
     }
 
     /// The person's model as the Luau plugin `plugin` asks it outside
@@ -821,12 +772,7 @@ impl Registry {
     /// The registry, asking `decide` for `decide` in hooks outside any run
     /// (ADR 0067).
     pub fn with_decide(self, decide: Arc<dyn heiko_decide::Decider>) -> Self {
-        let shared = Arc::into_inner(self.0)
-            .expect("the decider is given before the registry is shared");
-        Self(Arc::new(Shared {
-            decide: Some(decide),
-            ..shared
-        }))
+        self.configure(|s| s.decide = Some(decide))
     }
 
     /// The host's decider, when configured.
@@ -908,12 +854,7 @@ impl Registry {
     /// The registry, calling hooks asked from outside the host's runtime
     /// on `runtime`.
     pub fn with_runtime(self, runtime: tokio::runtime::Handle) -> Self {
-        let shared = Arc::into_inner(self.0)
-            .expect("the runtime is given before the registry is shared");
-        Self(Arc::new(Shared {
-            runtime: Some(runtime),
-            ..shared
-        }))
+        self.configure(|s| s.runtime = Some(runtime))
     }
 
     /// The host's runtime, once given, else the one this runs on.
@@ -927,9 +868,7 @@ impl Registry {
     /// The registry, with the Luau plugins heiko comes with, `built_in`:
     /// active once [`Self::load_built_in`] took them.
     pub fn with_built_in(self, built_in: Vec<Loaded>) -> Self {
-        let shared = Arc::into_inner(self.0)
-            .expect("built-in plugins are given before the registry is shared");
-        Self(Arc::new(Shared { built_in, ..shared }))
+        self.configure(|s| s.built_in = built_in)
     }
 
     /// Built-in plugins shipped disabled by default until `disabled.json`
@@ -938,13 +877,7 @@ impl Registry {
         self,
         default_disabled: BTreeSet<String>,
     ) -> Self {
-        let shared = Arc::into_inner(self.0).expect(
-            "default-disabled plugins are given before the registry is shared",
-        );
-        Self(Arc::new(Shared {
-            default_disabled,
-            ..shared
-        }))
+        self.configure(|s| s.default_disabled = default_disabled)
     }
 
     /// Recovery status if `disabled.json` could not be read or parsed on the
@@ -1014,12 +947,7 @@ impl Registry {
     /// The registry, keeping each plugin's secrets in heiko's configuration
     /// directory `config`.
     pub fn with_config(self, config: PathBuf) -> Self {
-        let shared = Arc::into_inner(self.0)
-            .expect("the directory is given before the registry is shared");
-        Self(Arc::new(Shared {
-            config: Some(config),
-            ..shared
-        }))
+        self.configure(|s| s.config = Some(config))
     }
 
     /// Where `plugin`'s secrets are kept, when the host keeps any.
@@ -1091,27 +1019,54 @@ impl Registry {
     /// any run: `env.run` is `{ project, repos }` with all the project's
     /// repositories in its order, `env.project` the project, and with
     /// them the person's settings for `active` and its store there.
+    async fn build_context(
+        &self,
+        declaration: &crate::Declaration,
+        settings: serde_json::Value,
+        project_id: Option<&str>,
+        run: serde_json::Value,
+        project: serde_json::Value,
+        state: serde_json::Value,
+    ) -> crate::runtime::Context {
+        let app_store = self.store_of(declaration, None).await;
+        let app_search = self.search_of(declaration, None);
+        let (store, search) = match project_id {
+            Some(id) => (
+                self.store_of(declaration, Some(id)).await,
+                self.search_of(declaration, Some(id)),
+            ),
+            None => (app_store.clone(), app_search.clone()),
+        };
+        crate::runtime::Context {
+            run,
+            project,
+            now: crate::agent::now(),
+            settings,
+            state,
+            secrets: self.secrets_of(&declaration.name),
+            store,
+            app_store,
+            search,
+            app_search,
+            job: None,
+        }
+    }
+
     async fn project_context(
         &self,
         active: &Active,
         project: &str,
     ) -> crate::runtime::Context {
         let at = self.project_at(project);
-        crate::runtime::Context {
-            run: at.run(),
-            project: at.value(),
-            now: crate::agent::now(),
-            settings: active.settings.clone(),
-            state: serde_json::json!({}),
-            secrets: self.secrets_of(&active.loaded.declaration.name),
-            store: self
-                .store_of(&active.loaded.declaration, Some(project))
-                .await,
-            app_store: self.store_of(&active.loaded.declaration, None).await,
-            search: self.search_of(&active.loaded.declaration, Some(project)),
-            app_search: self.search_of(&active.loaded.declaration, None),
-            job: None,
-        }
+        self.build_context(
+            &active.loaded.declaration,
+            active.settings.clone(),
+            Some(project),
+            at.run(),
+            at.value(),
+            serde_json::json!({}),
+        )
+        .await
     }
 
     /// The overview, with what each active plugin with an `app` keeps of
@@ -1183,22 +1138,32 @@ impl Registry {
 
     /// What an `app` hook of `active`'s runs in: no run, no project.
     async fn app_context(&self, active: &Active) -> crate::runtime::Context {
-        let declaration = &active.loaded.declaration;
-        let app_store = self.store_of(declaration, None).await;
-        let app_search = self.search_of(declaration, None);
-        crate::runtime::Context {
-            run: serde_json::json!({ "kind": "app" }),
-            project: serde_json::Value::Null,
-            now: crate::agent::now(),
-            settings: active.settings.clone(),
-            state: serde_json::json!({}),
-            secrets: self.secrets_of(&declaration.name),
-            store: app_store.clone(),
-            app_store,
-            search: app_search.clone(),
-            app_search,
-            job: None,
-        }
+        self.build_context(
+            &active.loaded.declaration,
+            active.settings.clone(),
+            None,
+            serde_json::json!({ "kind": "app" }),
+            serde_json::Value::Null,
+            serde_json::json!({}),
+        )
+        .await
+    }
+
+    fn interface_sink(
+        &self,
+        declaration: &crate::Declaration,
+        plugin: &str,
+    ) -> (
+        Arc<std::sync::Mutex<Option<serde_json::Value>>>,
+        crate::slots::InterfaceSink,
+    ) {
+        let recorded = Arc::new(std::sync::Mutex::new(None));
+        let sink = crate::slots::InterfaceSink {
+            declaration: declaration.clone(),
+            built_in: self.is_built_in(plugin),
+            recorded: recorded.clone(),
+        };
+        (recorded, sink)
     }
 
     /// Carries out `plugin`'s `actions[action]` with `args` from its page of
@@ -1246,7 +1211,6 @@ impl Registry {
             .plugin(plugin)
             .await
             .ok_or_else(|| anyhow::anyhow!("{plugin} is not active"))?;
-        let built_in = self.is_built_in(plugin);
         let mut context = match project {
             Some(project) => self.project_context(&active, project).await,
             None => self.app_context(&active).await,
@@ -1257,12 +1221,8 @@ impl Registry {
                 serde_json::json!(decide.is_some() || self.decide().is_some()),
             );
         }
-        let recorded = Arc::new(std::sync::Mutex::new(None));
-        let sink = crate::slots::InterfaceSink {
-            declaration: active.loaded.declaration.clone(),
-            built_in,
-            recorded: recorded.clone(),
-        };
+        let (recorded, sink) =
+            self.interface_sink(&active.loaded.declaration, plugin);
         let reach = self.action_reach(
             &active,
             project,
@@ -2275,7 +2235,7 @@ impl Registry {
     /// draws its view from the state it left (ADR 0045). An action that
     /// fails leaves the state as it was, and says why.
     pub async fn action(&self, call: ActionCall<'_>) -> crate::ActionDone {
-        use crate::runtime::{Context, Hook};
+        use crate::runtime::Hook;
         let ActionCall {
             plugin,
             action,
@@ -2337,29 +2297,17 @@ impl Registry {
                 .collect();
             info["repos"] = serde_json::json!(works_in);
         }
-        let context = Context {
-            run: info,
-            project: at
-                .as_ref()
-                .map_or(serde_json::Value::Null, |at| at.value()),
-            now: crate::agent::now(),
-            settings: crate::settings::effective(&loaded.declaration, settings)
-                .0,
-            state: state.clone(),
-            secrets: self.secrets_of(plugin),
-            store: self.store_of(&loaded.declaration, project).await,
-            app_store: self.store_of(&loaded.declaration, None).await,
-            search: self.search_of(&loaded.declaration, project),
-            app_search: self.search_of(&loaded.declaration, None),
-            job: None,
-        };
-        let built_in = self.is_built_in(plugin);
-        let recorded = Arc::new(std::sync::Mutex::new(None));
-        let sink = crate::slots::InterfaceSink {
-            declaration: loaded.declaration.clone(),
-            built_in,
-            recorded: recorded.clone(),
-        };
+        let context = self
+            .build_context(
+                &loaded.declaration,
+                crate::settings::effective(&loaded.declaration, settings).0,
+                project,
+                info,
+                at.as_ref().map_or(serde_json::Value::Null, |at| at.value()),
+                state.clone(),
+            )
+            .await;
+        let (recorded, sink) = self.interface_sink(&loaded.declaration, plugin);
         let active_for_reach = Active {
             loaded: loaded.clone(),
             settings: context.settings.clone(),
@@ -2413,32 +2361,18 @@ impl Registry {
             Some(model) => model,
             None => mailbox.model().await.unwrap_or_else(|_| state.clone()),
         };
-        let (value, error) = match ended {
-            crate::actor::Ended::Value { value } => (value, None),
-            crate::actor::Ended::Error { error } => {
-                (serde_json::Value::Null, Some(error))
-            }
-        };
-        let outcome = crate::runtime::Outcome {
-            value,
-            state: model,
-            logs: idle
-                .as_ref()
-                .map(|idle| idle.logs.take())
-                .unwrap_or_default(),
-            error,
-            raised: true,
-            wall: std::time::Duration::ZERO,
-        };
-        done.logs = outcome.logs;
-        if let Some(error) = outcome.error {
+        done.logs = idle
+            .as_ref()
+            .map(|idle| idle.logs.take())
+            .unwrap_or_default();
+        if let crate::actor::Ended::Error { error } = ended {
             done.error = Some((format!("actions.{action}"), error));
             return done;
         }
         // What the run's mailbox did, the run keeps; the interface keeps
         // the model of a run not going on, whole.
-        done.changed = live.is_none() && outcome.state != *state;
-        done.state = outcome.state;
+        done.changed = live.is_none() && model != *state;
+        done.state = model;
         done.interface =
             recorded.lock().unwrap_or_else(|e| e.into_inner()).take();
         if loaded.declaration.hooks.view && live.is_none() {

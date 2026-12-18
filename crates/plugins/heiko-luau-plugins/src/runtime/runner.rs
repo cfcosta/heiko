@@ -276,16 +276,15 @@ pub async fn run_all_with(
     // Each file's cases, all at once: a file runs as a function, from the
     // script's first line, so its errors keep their line numbers.
     let ran = join_all(files.tests.iter().map(|(file, source)| {
-        let script = format!(
-            "local __test = function() {source}\nend\n\
-             require(\"heiko_test\")\n\
-             require(\"heiko\").test.{subject} = require(\"{module}\")\n\
-             __test()\n\
-             return {{ cases = require(\"heiko\")._run_tests(), \
+        let script = test_script(
+            source,
+            module,
+            subject,
+            "{ cases = require(\"heiko\")._run_tests(), \
              properties = require(\"heiko\")._properties(), \
              fixtures = require(\"heiko\")._run_fixtures(), \
              loops = require(\"heiko\")._loops(), \
-             screens = require(\"heiko\")._screens() }}\n"
+             screens = require(\"heiko\")._screens() }",
         );
         let (modules, cancel, progress) =
             (modules.clone(), cancel.clone(), progress.clone());
@@ -328,14 +327,12 @@ pub async fn run_all_with(
     for ((file, source), (value, error)) in files.tests.iter().zip(ran) {
         let whole = format!("tests/{file}.luau");
         if let Some(failed) = error {
-            slots.push(Slot::Done(Box::new(progress.ended(TestResult {
-                file: file.clone(),
-                name: whole,
-                passed: false,
-                error: Some(failed.why),
-                kind: TestKind::File,
-                ..TestResult::default()
-            }))));
+            slots.push(Slot::Done(Box::new(progress.ended(test_failure(
+                file,
+                whole,
+                TestKind::File,
+                failed.why,
+            )))));
             continue;
         }
         for case in value["cases"].as_array().into_iter().flatten() {
@@ -367,14 +364,12 @@ pub async fn run_all_with(
                 Some(error) => {
                     if options.matches(file, &format!("fixture {name}")) {
                         slots.push(Slot::Done(Box::new(progress.ended(
-                            TestResult {
-                                file: file.clone(),
-                                name: format!("fixture {name}"),
-                                passed: false,
-                                error: Some(error),
-                                kind: TestKind::Fixture,
-                                ..TestResult::default()
-                            },
+                            test_failure(
+                                file,
+                                format!("fixture {name}"),
+                                TestKind::Fixture,
+                                error,
+                            ),
                         ))));
                     }
                 }
@@ -415,7 +410,12 @@ pub async fn run_all_with(
                 modules: modules.clone(),
                 digest: digest.clone(),
                 file: file.clone(),
-                script: property_script(source, module, subject),
+                script: test_script(
+                    source,
+                    module,
+                    subject,
+                    "require(\"heiko\")._run_cases(__property)",
+                ),
             };
             let (cancel, progress, prop_opts) =
                 (cancel.clone(), progress.clone(), options.clone());
@@ -431,13 +431,8 @@ pub async fn run_all_with(
                     .await
                 })
                 .await
-                .unwrap_or_else(|why| TestResult {
-                    file: prop_file,
-                    name: prop_name,
-                    passed: false,
-                    error: Some(why),
-                    kind: TestKind::Property,
-                    ..TestResult::default()
+                .unwrap_or_else(|why| {
+                    test_failure(&prop_file, prop_name, TestKind::Property, why)
                 });
                 progress.ended(result)
             }));
@@ -449,7 +444,12 @@ pub async fn run_all_with(
                 continue;
             }
             let cost = crate::pool::took(name, file, &loop_name).unwrap_or(300);
-            let script = loop_script(source, module, subject);
+            let script = test_script(
+                source,
+                module,
+                subject,
+                "require(\"heiko\")._check_loop(__loop, __run)",
+            );
             let (modules, shared, cancel, progress) = (
                 modules.clone(),
                 shared.clone(),
@@ -480,13 +480,8 @@ pub async fn run_all_with(
                     result
                 })
                 .await
-                .unwrap_or_else(|why| TestResult {
-                    file: fail_file,
-                    name: fail_name,
-                    passed: false,
-                    error: Some(why),
-                    kind: TestKind::Loop,
-                    ..TestResult::default()
+                .unwrap_or_else(|why| {
+                    test_failure(&fail_file, fail_name, TestKind::Loop, why)
                 });
                 progress.ended(result)
             }));
@@ -499,24 +494,25 @@ pub async fn run_all_with(
             }
             let Some(runner) = options.screen_runner.clone() else {
                 slots.push(Slot::Done(Box::new(
-                    progress.ended(TestResult {
-                        file: file.clone(),
-                        name: screen_name,
-                        passed: false,
-                        error: Some(
-                            "screen tests require a Rune harness (run via \
-                         heiko-plugin test)"
-                                .into(),
-                        ),
-                        kind: TestKind::Screen,
-                        ..TestResult::default()
-                    }),
+                    progress.ended(test_failure(
+                        file,
+                        screen_name,
+                        TestKind::Screen,
+                        "screen tests require a Rune harness (run via \
+                     heiko-plugin test)"
+                            .into(),
+                    )),
                 )));
                 continue;
             };
             let cost =
                 crate::pool::took(name, file, &screen_name).unwrap_or(200);
-            let script = screen_script(source, module, subject);
+            let script = test_script(
+                source,
+                module,
+                subject,
+                "require(\"heiko\")._run_screen(__screen)",
+            );
             let (modules, cancel, progress) =
                 (modules.clone(), cancel.clone(), progress.clone());
             let (name, file) = (name.to_owned(), file.clone());
@@ -547,13 +543,8 @@ pub async fn run_all_with(
                     result
                 })
                 .await
-                .unwrap_or_else(|why| TestResult {
-                    file: fail_file,
-                    name: fail_name,
-                    passed: false,
-                    error: Some(why),
-                    kind: TestKind::Screen,
-                    ..TestResult::default()
+                .unwrap_or_else(|why| {
+                    test_failure(&fail_file, fail_name, TestKind::Screen, why)
                 });
                 progress.ended(result)
             }));
@@ -605,16 +596,35 @@ struct PropertySource {
     script: String,
 }
 
-/// The script a screen test runs: the file, registering its screen tests,
-/// then the check of the screen test `__screen` names.
-fn screen_script(source: &str, module: &str, subject: &str) -> String {
+fn test_script(
+    source: &str,
+    module: &str,
+    subject: &str,
+    tail: &str,
+) -> String {
     format!(
         "local __test = function() {source}\nend\n\
          require(\"heiko_test\")\n\
          require(\"heiko\").test.{subject} = require(\"{module}\")\n\
          __test()\n\
-         return require(\"heiko\")._run_screen(__screen)\n"
+         return {tail}\n"
     )
+}
+
+fn test_failure(
+    file: &str,
+    name: String,
+    kind: TestKind,
+    error: String,
+) -> TestResult {
+    TestResult {
+        file: file.to_owned(),
+        name,
+        passed: false,
+        error: Some(error),
+        kind,
+        ..TestResult::default()
+    }
 }
 
 /// Runs one `t.screen` test against a fresh headless Rune session.
@@ -630,14 +640,12 @@ async fn run_screen(
     let session = match runner.start() {
         Ok(session) => Arc::new(tokio::sync::Mutex::new(session)),
         Err(why) => {
-            return TestResult {
-                file: file.to_owned(),
-                name: screen_name.to_owned(),
-                passed: false,
-                error: Some(why),
-                kind: TestKind::Screen,
-                ..TestResult::default()
-            };
+            return test_failure(
+                file,
+                screen_name.to_owned(),
+                TestKind::Screen,
+                why,
+            );
         }
     };
     let inputs = vec![("__screen".into(), json!(screen_name))];
@@ -676,18 +684,6 @@ async fn run_screen(
         kind: TestKind::Screen,
         ..TestResult::default()
     }
-}
-
-/// The script a loop's check runs: the file, registering its loops,
-/// then the check of the loop `__loop` names on `__run`.
-fn loop_script(source: &str, module: &str, subject: &str) -> String {
-    format!(
-        "local __test = function() {source}\nend\n\
-         require(\"heiko_test\")\n\
-         require(\"heiko\").test.{subject} = require(\"{module}\")\n\
-         __test()\n\
-         return require(\"heiko\")._check_loop(__loop, __run)\n"
-    )
 }
 
 /// Runs the loop `loop_name` of `file`: its `spec` in a real agent loop,
@@ -737,18 +733,6 @@ async fn run_loop(
         Some(true) => None,
         _ => Some(value["error"].as_str().unwrap_or("it failed").to_owned()),
     })
-}
-
-/// The script a property runs: the file, registering its cases and
-/// properties, then every case of the property `__property` names.
-fn property_script(source: &str, module: &str, subject: &str) -> String {
-    format!(
-        "local __test = function() {source}\nend\n\
-         require(\"heiko_test\")\n\
-         require(\"heiko\").test.{subject} = require(\"{module}\")\n\
-         __test()\n\
-         return require(\"heiko\")._run_cases(__property)\n"
-    )
 }
 
 /// The seed a property runs from: its version's, file's and name's, so
@@ -1013,41 +997,37 @@ struct TestHost {
     search: Arc<crate::search::SearchIndexes>,
 }
 
+fn test_tool(name: &str, description: &str) -> ToolEntry {
+    ToolEntry {
+        name: name.into(),
+        description: description.into(),
+        input_schema: json!({ "type": "object" }),
+        output_schema: None,
+        namespace: None,
+        sequential: false,
+    }
+}
+
 #[async_trait]
 impl Host for TestHost {
     fn tools(&self) -> Vec<ToolEntry> {
-        let mut entries = vec![ToolEntry {
-            name: "search".into(),
-            description:
-                "RAM-backed Tantivy full-text search for plugin tests.".into(),
-            input_schema: json!({ "type": "object" }),
-            output_schema: None,
-            namespace: None,
-            sequential: false,
-        }];
+        let mut entries = vec![test_tool(
+            "search",
+            "RAM-backed Tantivy full-text search for plugin tests.",
+        )];
         if self.hegel.is_some() {
-            entries.push(ToolEntry {
-                name: "hegel".into(),
-                description: "A draw from the property case going on.".into(),
-                input_schema: json!({ "type": "object" }),
-                output_schema: None,
-                namespace: None,
-                // Not codemode's sequential lock: a property's VM is one
-                // thread, and the driver has its own. Under that lock a
-                // long case stalled for good (ADR 0050, "As built").
-                sequential: false,
-            });
+            // Not codemode's sequential lock: a property's VM is one
+            // thread, and the driver has its own.
+            entries.push(test_tool(
+                "hegel",
+                "A draw from the property case going on.",
+            ));
         }
         if self.screen.is_some() {
-            entries.push(ToolEntry {
-                name: "ui".into(),
-                description: "Drive a headless Rune screen test session."
-                    .into(),
-                input_schema: json!({ "type": "object" }),
-                output_schema: None,
-                namespace: None,
-                sequential: false,
-            });
+            entries.push(test_tool(
+                "ui",
+                "Drive a headless Rune screen test session.",
+            ));
         }
         entries
     }

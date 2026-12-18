@@ -82,11 +82,9 @@ impl Inner {
             .project
             .as_ref()
             .map_or(&[][..], |project| project.repos.as_slice());
-        let siblings = repos
-            .iter()
-            .map(|repo| repo.dir.clone())
-            .filter(|dir| Some(dir) != self.repository.as_ref())
-            .collect();
+        let repo_refs: Vec<&heiko_ui_plugin::RepoCtx> = repos.iter().collect();
+        let (repository, siblings, repositories) =
+            crate::files::repo_dirs(&repo_refs, self.repository.as_deref());
         let listed = self
             .dispatch
             .as_ref()
@@ -102,12 +100,9 @@ impl Inner {
                 skills: self.skills.clone(),
                 home: self.home.clone(),
                 data: self.data.clone(),
-                repository: self.repository.clone(),
+                repository,
                 siblings,
-                repositories: repos
-                    .iter()
-                    .map(|repo| (repo.name.clone(), repo.dir.clone()))
-                    .collect(),
+                repositories,
                 listed: &listed,
                 changed: self.files_changed.clone(),
             },

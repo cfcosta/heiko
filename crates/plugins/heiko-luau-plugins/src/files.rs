@@ -85,6 +85,27 @@ pub(crate) struct FilesContext<'a> {
     pub changed: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
 }
 
+/// Derives `(repository, siblings, repositories)` from a project's ordered
+/// repositories, optionally pinning `primary` as the home repository.
+pub(crate) fn repo_dirs(
+    repos: &[&heiko_ui_plugin::RepoCtx],
+    primary: Option<&Path>,
+) -> (Option<PathBuf>, Vec<PathBuf>, Vec<(String, PathBuf)>) {
+    let repository = primary
+        .map(Path::to_path_buf)
+        .or_else(|| repos.first().map(|repo| repo.dir.clone()));
+    let siblings = repos
+        .iter()
+        .map(|repo| repo.dir.clone())
+        .filter(|dir| Some(dir) != repository.as_ref())
+        .collect();
+    let repositories = repos
+        .iter()
+        .map(|repo| (repo.name.clone(), repo.dir.clone()))
+        .collect();
+    (repository, siblings, repositories)
+}
+
 impl Files {
     /// Build a [`Files`] capability for `declaration` from host-supplied
     /// repository, blob, and folder paths, or `None` if `uses.files` is empty.

@@ -1501,37 +1501,17 @@ pub use runner::{
     run_tests,
 };
 
-/// The HTTP requests a plugin may send (`uses.network`): to these hosts,
-/// naming these secrets from its own store.
-#[derive(Clone)]
-struct Network {
-    hosts: Vec<String>,
-    secrets: Vec<String>,
-    store: Option<heiko_net::secrets::SecretStore>,
-}
-
 /// Command dispatcher for one actor step: gates host commands against the
 /// plugin's `uses` declaration and routes them to `reach`, `store`, `job`,
 /// or `network`.
 struct PluginHost {
     reach: Arc<dyn Reach>,
-    /// The tools `uses` names.
-    tools: Vec<String>,
-    infer: bool,
-    decide: bool,
-    network: Option<Network>,
+    uses: crate::Uses,
+    secrets_store: Option<heiko_net::secrets::SecretStore>,
     store: Option<SessionRef>,
     app_store: Option<SessionRef>,
     search: Option<SearchRef>,
     app_search: Option<SearchRef>,
-    /// Whether it reads the run's conversation (`uses.transcript`).
-    transcript: bool,
-    /// Whether its tools read folders it declares (`uses.files`).
-    files: bool,
-    /// Whether it starts, steers, or wakes chats (`uses.chats`).
-    chats: bool,
-    /// Whether it reaches autonomous-agent control (`uses.agents`).
-    agents: bool,
     job: Option<Arc<JobReaches>>,
 }
 
@@ -1547,38 +1527,30 @@ impl PluginHost {
         app_search: Option<SearchRef>,
         job: Option<Arc<JobReaches>>,
     ) -> Self {
-        let uses = &declaration.uses;
         Self {
             reach,
-            tools: uses.tools.clone(),
-            infer: uses.infer,
-            decide: uses.decide,
-            network: (!uses.network.is_empty()).then(|| Network {
-                hosts: uses.network.clone(),
-                secrets: uses.secrets.clone(),
-                store: secrets.map(heiko_net::secrets::SecretStore::new),
-            }),
+            uses: declaration.uses.clone(),
+            secrets_store: secrets.map(heiko_net::secrets::SecretStore::new),
             store,
             app_store,
             search,
             app_search,
-            transcript: uses.transcript,
-            files: !uses.files.is_empty(),
-            chats: uses.chats,
-            agents: uses.agents,
             job,
         }
     }
-}
 
-impl PluginHost {
+    fn check_secret(&self, name: &str) -> Result<(), String> {
+        if !self.uses.secrets.iter().any(|secret| secret == name) {
+            return Err(format!(
+                "this plugin does not use the secret `{name}`: add it to `uses.secrets`"
+            ));
+        }
+        Ok(())
+    }
+
     /// Sends the HTTP request `args` names, when it goes to a host the
     /// plugin declares and names only the secrets it declares.
-    async fn request(
-        &self,
-        network: &Network,
-        args: &Value,
-    ) -> Result<ToolReply, String> {
+    async fn request(&self, args: &Value) -> Result<ToolReply, String> {
         use heiko_net::http;
         // `keep` is the host's, not the request's (gap H).
         let mut sent = args.clone();
@@ -1589,21 +1561,17 @@ impl PluginHost {
         let args = &sent;
         let request = http::Request::parse(args)?;
         let host = request.url.host_str().unwrap_or_default();
-        if !network.hosts.iter().any(|allowed| allowed == host) {
+        if !self.uses.network.iter().any(|allowed| allowed == host) {
             return Err(format!(
                 "this plugin does not reach `{host}`: add it to `uses.network`"
             ));
         }
         let names = http::secret_names(args);
-        if let Some(name) =
-            names.iter().find(|name| !network.secrets.contains(name))
-        {
-            return Err(format!(
-                "this plugin does not use the secret `{name}`: add it to `uses.secrets`"
-            ));
+        for name in &names {
+            self.check_secret(name)?;
         }
         let empty;
-        let store = match &network.store {
+        let store = match &self.secrets_store {
             Some(store) => store,
             None if names.is_empty() => {
                 empty = heiko_net::secrets::SecretStore::new(
@@ -1624,15 +1592,11 @@ impl PluginHost {
                 let from = keep["from"]
                     .as_str()
                     .ok_or("`keep` names the field it is `from`")?;
-                if !network.secrets.iter().any(|name| name == secret) {
-                    return Err(format!(
-                        "this plugin does not use the secret `{secret}`: add it to `uses.secrets`"
-                    ));
-                }
+                self.check_secret(secret)?;
                 Some((secret.to_owned(), from.to_owned()))
             }
         };
-        if keep.is_some() && network.store.is_none() {
+        if keep.is_some() && self.secrets_store.is_none() {
             return Err("this host keeps no secrets".into());
         }
         let mut fetched = http::fetch(
@@ -1679,13 +1643,13 @@ use crate::command_op::{CommandOp, SearchScope, StoreOp, StoreScope, TimeOp};
 impl PluginHost {
     fn allowed_reach(&self, op: CommandOp) -> bool {
         match op {
-            CommandOp::Infer => self.infer,
-            CommandOp::Transcript => self.transcript,
+            CommandOp::Infer => self.uses.infer,
+            CommandOp::Transcript => self.uses.transcript,
             CommandOp::FilesRead
             | CommandOp::FilesWrite
-            | CommandOp::BlobsWrite => self.files,
-            CommandOp::Chat => self.chats,
-            CommandOp::Agents => self.agents,
+            | CommandOp::BlobsWrite => !self.uses.files.is_empty(),
+            CommandOp::Chat => self.uses.chats,
+            CommandOp::Agents => self.uses.agents,
             CommandOp::BuiltIn => true,
             _ => false,
         }
@@ -1737,10 +1701,8 @@ impl PluginHost {
             .as_str()
             .filter(|name| !name.is_empty())
             .ok_or("`heiko.cmd.tool` takes a non-empty tool name")?;
-        if !self.tools.iter().any(|tool| tool == name) {
-            return Err(format!(
-                "this plugin does not use `{name}`: add it to `uses.tools`"
-            ));
+        if !self.uses.tools.iter().any(|tool| tool == name) {
+            return Err(Self::denied(name, None));
         }
         let tool_args = args.get("args").cloned().unwrap_or(Value::Null);
         let call = ToolCall {
@@ -1760,7 +1722,8 @@ impl PluginHost {
     /// charged, and the answer shaped back, with its cost.
     async fn decide_command(&self, args: &Value) -> Result<Vec<Value>, String> {
         let function = args["fn"].as_str().unwrap_or("ask");
-        let Some(client) = self.reach.decide().filter(|_| self.decide) else {
+        let Some(client) = self.reach.decide().filter(|_| self.uses.decide)
+        else {
             return Err("The decider is not available in this run".into());
         };
         let (request, shape) =
@@ -1785,36 +1748,30 @@ impl PluginHost {
             return Err(Self::denied(&call.name, None));
         };
         match op {
-            CommandOp::Store(StoreScope::Own, store_op) => {
-                let store = self
-                    .store
+            CommandOp::Store(
+                scope @ (StoreScope::Own | StoreScope::App),
+                store_op,
+            ) => {
+                let slot = match scope {
+                    StoreScope::Own => &self.store,
+                    StoreScope::App => &self.app_store,
+                    StoreScope::Project => unreachable!(),
+                };
+                let store = slot
                     .as_ref()
                     .ok_or_else(|| Self::denied(&call.name, Some(op)))?;
                 store_call(store, store_op, &call).await
             }
-            CommandOp::Store(StoreScope::App, store_op) => {
-                let store = self
-                    .app_store
-                    .as_ref()
-                    .ok_or_else(|| Self::denied(&call.name, Some(op)))?;
-                store_call(store, store_op, &call).await
-            }
-            CommandOp::Search(SearchScope::Own, search_op) => {
-                let search = self
-                    .search
-                    .as_ref()
-                    .ok_or_else(|| Self::denied(&call.name, Some(op)))?;
-                crate::search::dispatch_op(
-                    &search.0,
-                    search_op.as_str(),
-                    &call.args,
-                    &call.name,
-                )
-                .map(ToolReply::success)
-            }
-            CommandOp::Search(SearchScope::App, search_op) => {
-                let search = self
-                    .app_search
+            CommandOp::Search(
+                scope @ (SearchScope::Own | SearchScope::App),
+                search_op,
+            ) => {
+                let slot = match scope {
+                    SearchScope::Own => &self.search,
+                    SearchScope::App => &self.app_search,
+                    SearchScope::Project => unreachable!(),
+                };
+                let search = slot
                     .as_ref()
                     .ok_or_else(|| Self::denied(&call.name, Some(op)))?;
                 crate::search::dispatch_op(
@@ -1854,25 +1811,19 @@ impl PluginHost {
                 job.call(op, &call).await.map(ToolReply::success)
             }
             CommandOp::Http => {
-                let network = self
-                    .network
-                    .as_ref()
-                    .ok_or_else(|| Self::denied(&call.name, Some(op)))?;
-                self.request(network, &call.args).await
+                if self.uses.network.is_empty() {
+                    return Err(Self::denied(&call.name, Some(op)));
+                }
+                self.request(&call.args).await
             }
             CommandOp::SecretHas | CommandOp::SecretForget => {
-                let network = self
-                    .network
-                    .as_ref()
-                    .ok_or_else(|| Self::denied(&call.name, Some(op)))?;
-                let name = call.args["name"].as_str().unwrap_or_default();
-                if !network.secrets.iter().any(|secret| secret == name) {
-                    return Err(format!(
-                        "this plugin does not use the secret `{name}`: add it to `uses.secrets`"
-                    ));
+                if self.uses.network.is_empty() {
+                    return Err(Self::denied(&call.name, Some(op)));
                 }
-                let store = network
-                    .store
+                let name = call.args["name"].as_str().unwrap_or_default();
+                self.check_secret(name)?;
+                let store = self
+                    .secrets_store
                     .as_ref()
                     .ok_or("this host keeps no secrets")?;
                 if op == CommandOp::SecretForget {
