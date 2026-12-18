@@ -362,7 +362,7 @@ define_workspace_events! {
         /// A plugin's UI asks its host half to carry out `action`.
         10 => PluginAct {
             0 => plugin: String,
-            1 [with = "heiko_ai::cbor_json"] => action: serde_json::Value,
+            1 [with = "heiko_cbor_json"] => action: serde_json::Value,
             /// The phone's call that asked, if one did (ADR 0046).
             2 => asker: Option<u64>,
             /// The native setup contribution that may receive this action's reply.
@@ -391,21 +391,21 @@ define_workspace_events! {
         14 => PluginFetch {
             0 => plugin: String,
             1 => key: String,
-            2 [with = "heiko_ai::cbor_json"] => action: serde_json::Value,
+            2 [with = "heiko_cbor_json"] => action: serde_json::Value,
         },
         /// Save a plugin's settings: everywhere, or as `project`'s own copy.
         /// No settings drops the project's copy (ADR 0029).
         15 => PluginSettings {
             0 => plugin: String,
             1 => project: Option<String>,
-            2 [with = "heiko_ai::cbor_json::option"] => settings: Option<serde_json::Value>,
+            2 [with = "heiko_cbor_json::option"] => settings: Option<serde_json::Value>,
         },
         /// Store `body` as `plugin`'s record with `run`; every interface
         /// folds it once stored.
         16 => PluginRecord {
             0 => run: RunId,
             1 => plugin: String,
-            2 [with = "heiko_ai::cbor_json"] => body: serde_json::Value,
+            2 [with = "heiko_cbor_json"] => body: serde_json::Value,
             #[serde(default, skip_serializing_if = "Option::is_none")]
             3 => class_a: Option<ClassAStamp>,
         },

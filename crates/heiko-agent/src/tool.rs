@@ -45,12 +45,12 @@ pub struct ToolOutput {
     pub content: Vec<InputBlock>,
     /// Tool-specific details for callers and hooks; the model never sees
     /// them.
-    #[cbor(n(1), with = "heiko_ai::cbor_json::option")]
+    #[cbor(n(1), with = "heiko_cbor_json::option")]
     pub details: Option<Value>,
     /// What a calling tool gets instead of the text, shaped by
     /// [`AgentTool::output_schema`]; the model never sees it, and the
     /// transcript does not keep it.
-    #[cbor(n(2), with = "heiko_ai::cbor_json::option")]
+    #[cbor(n(2), with = "heiko_cbor_json::option")]
     pub structured: Option<Value>,
 }
 

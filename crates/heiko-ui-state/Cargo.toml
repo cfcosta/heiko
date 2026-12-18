@@ -19,6 +19,7 @@ url.workspace = true
 uuid = { workspace = true, features = ["serde"] }
 heiko-agent = { workspace = true, features = ["serde"] }
 heiko-ai.workspace = true
+heiko-cbor-json.workspace = true
 heiko-crdt.workspace = true
 heiko-remote.workspace = true
 heiko-store.workspace = true

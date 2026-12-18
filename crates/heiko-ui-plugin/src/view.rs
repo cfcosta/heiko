@@ -375,15 +375,15 @@ pub struct PlanField {
 pub enum Request {
     /// The plugin's host half carries it out (`UiPlugin::act`).
     #[n(0)]
-    Act(#[cbor(n(0), with = "heiko_ai::cbor_json")] Value),
+    Act(#[cbor(n(0), with = "heiko_cbor_json")] Value),
     /// Dispatches an action with a request ID and tracks it on the current page.
     #[n(1)]
     TrackAction {
-        #[cbor(n(0), with = "heiko_ai::cbor_json")]
+        #[cbor(n(0), with = "heiko_cbor_json")]
         action: Value,
         #[n(1)]
         key: String,
-        #[cbor(n(2), with = "heiko_ai::cbor_json")]
+        #[cbor(n(2), with = "heiko_cbor_json")]
         data: Value,
     },
 
@@ -402,7 +402,7 @@ pub enum Request {
     Settings {
         #[n(0)]
         project: Option<String>,
-        #[cbor(n(1), with = "heiko_ai::cbor_json::option")]
+        #[cbor(n(1), with = "heiko_cbor_json::option")]
         value: Option<Value>,
     },
     /// Folds `body` into the run's state now, and stores it as the
@@ -412,7 +412,7 @@ pub enum Request {
     Record {
         #[n(0)]
         run: RunId,
-        #[cbor(n(1), with = "heiko_ai::cbor_json")]
+        #[cbor(n(1), with = "heiko_cbor_json")]
         body: Value,
     },
     /// Sends `text` to a run going on.
@@ -491,7 +491,7 @@ pub enum Request {
     Ui {
         #[n(0)]
         key: String,
-        #[cbor(n(1), with = "heiko_ai::cbor_json::option")]
+        #[cbor(n(1), with = "heiko_cbor_json::option")]
         value: Option<Value>,
     },
     /// Keeps a value in this window only, including drafts with credentials.
@@ -499,7 +499,7 @@ pub enum Request {
     LocalUi {
         #[n(0)]
         key: String,
-        #[cbor(n(1), with = "heiko_ai::cbor_json::option")]
+        #[cbor(n(1), with = "heiko_cbor_json::option")]
         value: Option<Value>,
     },
     /// Sets window-local UI state that expires when its page is left.
@@ -507,7 +507,7 @@ pub enum Request {
     TransientUi {
         #[n(0)]
         key: String,
-        #[cbor(n(1), with = "heiko_ai::cbor_json::option")]
+        #[cbor(n(1), with = "heiko_cbor_json::option")]
         value: Option<Value>,
     },
     /// Sets state that follows the current page even when settings change.
@@ -515,14 +515,14 @@ pub enum Request {
     PageUi {
         #[n(0)]
         key: String,
-        #[cbor(n(1), with = "heiko_ai::cbor_json::option")]
+        #[cbor(n(1), with = "heiko_cbor_json::option")]
         value: Option<Value>,
     },
     /// Submits a local editor and closes it only after the matching save.
     /// The status key exposes pending state and a recoverable error to the page.
     #[n(26)]
     SaveUi {
-        #[cbor(n(0), with = "heiko_ai::cbor_json")]
+        #[cbor(n(0), with = "heiko_cbor_json")]
         action: Value,
         #[n(1)]
         editor: String,
@@ -538,7 +538,7 @@ pub enum Request {
     Fetch {
         #[n(0)]
         key: String,
-        #[cbor(n(1), with = "heiko_ai::cbor_json")]
+        #[cbor(n(1), with = "heiko_cbor_json")]
         action: Value,
     },
 }

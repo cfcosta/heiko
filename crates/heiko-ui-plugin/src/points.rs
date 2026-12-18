@@ -352,7 +352,7 @@ pub struct ComposerAnswer {
     /// The plugin's action the words go to.
     #[n(1)]
     pub action: String,
-    #[cbor(n(2), with = "heiko_ai::cbor_json")]
+    #[cbor(n(2), with = "heiko_cbor_json")]
     #[serde(default)]
     pub args: serde_json::Value,
 }
@@ -469,7 +469,7 @@ pub struct InboxAction {
     #[n(1)]
     #[serde(default)]
     pub action: String,
-    #[cbor(n(2), with = "heiko_ai::cbor_json")]
+    #[cbor(n(2), with = "heiko_cbor_json")]
     #[serde(default)]
     pub args: serde_json::Value,
     /// The answer the card leads with.
@@ -894,7 +894,7 @@ pub struct MoveAnswer {
     #[n(1)]
     #[serde(default)]
     pub action: String,
-    #[cbor(n(2), with = "heiko_ai::cbor_json")]
+    #[cbor(n(2), with = "heiko_cbor_json")]
     #[serde(default)]
     pub args: serde_json::Value,
 }

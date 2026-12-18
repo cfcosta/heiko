@@ -22,7 +22,7 @@ pub struct CardInfo {
     #[n(1)]
     pub tool: String,
     /// The arguments the model sent.
-    #[cbor(n(2), with = "heiko_ai::cbor_json")]
+    #[cbor(n(2), with = "heiko_cbor_json")]
     pub args: Value,
     /// The argument worth reading at a glance.
     #[n(3)]
@@ -53,10 +53,10 @@ pub struct CardInfo {
     minicbor::Decode,
 )]
 pub struct CallData {
-    #[cbor(n(0), with = "heiko_ai::cbor_json")]
+    #[cbor(n(0), with = "heiko_cbor_json")]
     pub args: Value,
     /// Each update's details while it ran, oldest first.
-    #[cbor(n(1), with = "heiko_ai::cbor_json::vec")]
+    #[cbor(n(1), with = "heiko_cbor_json::vec")]
     pub updates: Vec<Value>,
     /// The text of the latest update.
     #[n(2)]
@@ -108,7 +108,7 @@ pub struct CallData {
 pub enum Later {
     /// It ended and said this ([`LaterEnd::details`]).
     #[n(0)]
-    Ended(#[cbor(n(0), with = "heiko_ai::cbor_json")] Value),
+    Ended(#[cbor(n(0), with = "heiko_cbor_json")] Value),
     /// It ended unseen: heiko started again since, and the work ended
     /// with the heiko before.
     #[n(1)]
@@ -145,7 +145,7 @@ pub struct LaterEnd {
     pub call: String,
     /// What the tool's plugin reads of the end, in the shape of its
     /// result's details.
-    #[cbor(n(1), with = "heiko_ai::cbor_json")]
+    #[cbor(n(1), with = "heiko_cbor_json")]
     pub details: Value,
 }
 
@@ -193,7 +193,7 @@ pub struct NestedCall {
     #[n(2)]
     pub tool: String,
     /// The arguments as the loop ran it, repaired.
-    #[cbor(n(3), with = "heiko_ai::cbor_json")]
+    #[cbor(n(3), with = "heiko_cbor_json")]
     pub args: Value,
     /// Updates it reported.
     #[n(4)]
@@ -343,7 +343,7 @@ pub fn nested_under(id: &str, call_id: &str) -> bool {
 pub struct CallResult {
     #[n(0)]
     pub text: String,
-    #[cbor(n(1), with = "heiko_ai::cbor_json::option")]
+    #[cbor(n(1), with = "heiko_cbor_json::option")]
     pub details: Option<Value>,
     #[n(2)]
     pub error: bool,

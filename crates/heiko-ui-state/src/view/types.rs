@@ -995,7 +995,7 @@ pub enum Stored {
     Record {
         #[n(0)]
         plugin: String,
-        #[cbor(n(1), with = "heiko_ai::cbor_json")]
+        #[cbor(n(1), with = "heiko_cbor_json")]
         body: Value,
     },
     /// A context rewrite, in place: the details the plugin gave it, the
@@ -1005,7 +1005,7 @@ pub enum Stored {
     Rewrite {
         #[n(0)]
         plugin: String,
-        #[cbor(n(1), with = "heiko_ai::cbor_json")]
+        #[cbor(n(1), with = "heiko_cbor_json")]
         body: Value,
         #[n(2)]
         tokens: Option<(u64, u64)>,

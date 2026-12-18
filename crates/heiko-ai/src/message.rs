@@ -223,7 +223,7 @@ pub struct ToolCall {
     pub id: String,
     #[n(1)]
     pub name: String,
-    #[cbor(n(2), with = "crate::cbor_json::map")]
+    #[cbor(n(2), with = "heiko_cbor_json::map")]
     pub arguments: Map<String, Value>,
     /// Present when the provider's final arguments payload was missing,
     /// truncated, malformed JSON, or not a JSON object. Preserved through
@@ -304,7 +304,7 @@ pub struct ToolResultMessage {
     pub content: Vec<InputBlock>,
     /// Tool-specific details. `Some(Value::Null)` is an explicit `null`,
     /// which pi keeps apart from an absent field.
-    #[cbor(n(3), with = "crate::cbor_json::option")]
+    #[cbor(n(3), with = "heiko_cbor_json::option")]
     #[serde(
         default,
         deserialize_with = "present",

@@ -1,6 +1,5 @@
 //! OpenAI Responses over WebSocket: types, events, connection pool, retry and cost.
 
-pub mod cbor_json;
 pub mod chatgpt;
 pub mod client;
 pub mod cost;

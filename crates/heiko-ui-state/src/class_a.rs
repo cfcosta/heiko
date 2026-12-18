@@ -246,7 +246,7 @@ mod cbor_lww_json {
         K: Ord + Encode<C>,
         W: mc_encode::Write,
     {
-        encode_with(map, e, ctx, heiko_ai::cbor_json::encode)
+        encode_with(map, e, ctx, heiko_cbor_json::encode)
     }
 
     pub fn decode<'b, K, C>(
@@ -256,7 +256,7 @@ mod cbor_lww_json {
     where
         K: Ord + Decode<'b, C>,
     {
-        decode_with(d, ctx, heiko_ai::cbor_json::decode)
+        decode_with(d, ctx, heiko_cbor_json::decode)
     }
 
     pub mod option {
@@ -271,7 +271,7 @@ mod cbor_lww_json {
             K: Ord + Encode<C>,
             W: mc_encode::Write,
         {
-            encode_with(map, e, ctx, heiko_ai::cbor_json::option::encode)
+            encode_with(map, e, ctx, heiko_cbor_json::option::encode)
         }
 
         pub fn decode<'b, K, C>(
@@ -281,7 +281,7 @@ mod cbor_lww_json {
         where
             K: Ord + Decode<'b, C>,
         {
-            decode_with(d, ctx, heiko_ai::cbor_json::option::decode)
+            decode_with(d, ctx, heiko_cbor_json::option::decode)
         }
     }
 }

@@ -299,7 +299,7 @@ pub enum HostUpdate {
         run: RunId,
         #[n(1)]
         plugin: String,
-        #[cbor(n(2), with = "heiko_ai::cbor_json")]
+        #[cbor(n(2), with = "heiko_cbor_json")]
         body: serde_json::Value,
     },
     /// A body to fold into a run's view without storing it: what a plugin
@@ -310,7 +310,7 @@ pub enum HostUpdate {
         run: RunId,
         #[n(1)]
         plugin: String,
-        #[cbor(n(2), with = "heiko_ai::cbor_json")]
+        #[cbor(n(2), with = "heiko_cbor_json")]
         body: serde_json::Value,
     },
     /// The folded state and structural [`crate::view::FoldEffect`]s the
@@ -334,7 +334,7 @@ pub enum HostUpdate {
     PluginReply {
         #[n(0)]
         plugin: String,
-        #[cbor(n(1), with = "heiko_ai::cbor_json")]
+        #[cbor(n(1), with = "heiko_cbor_json")]
         reply: serde_json::Value,
         /// The phone's call whose action it answers, when a phone's
         /// click asked (ADR 0046).
@@ -382,7 +382,7 @@ pub enum HostUpdate {
         plugin: String,
         #[n(1)]
         key: String,
-        #[cbor(n(2), with = "heiko_ai::cbor_json")]
+        #[cbor(n(2), with = "heiko_cbor_json")]
         reply: serde_json::Value,
     },
     /// A model wrote a run's title.

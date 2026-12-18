@@ -199,11 +199,11 @@ pub struct ModelSettings {
     #[n(1)]
     pub hidden: Vec<String>,
     /// Each plugin's settings, as it saves them, by plugin (ADR 0017).
-    #[cbor(n(2), with = "heiko_ai::cbor_json::btree")]
+    #[cbor(n(2), with = "heiko_cbor_json::btree")]
     pub plugins: std::collections::BTreeMap<String, serde_json::Value>,
     /// The repositories' own copies, by repository, then plugin: they
     /// win in that repository's runs (ADR 0029).
-    #[cbor(n(3), with = "heiko_ai::cbor_json::btree::nested")]
+    #[cbor(n(3), with = "heiko_cbor_json::btree::nested")]
     pub project_plugins: std::collections::BTreeMap<
         String,
         std::collections::BTreeMap<String, serde_json::Value>,

@@ -322,7 +322,7 @@ pub mod codemode {
     #[derive(Default, Deserialize, minicbor::Encode, minicbor::Decode)]
     #[serde(default)]
     pub struct StoreWritesMirror {
-        #[cbor(n(0), with = "heiko_ai::cbor_json::btree")]
+        #[cbor(n(0), with = "heiko_cbor_json::btree")]
         pub set: BTreeMap<String, Value>,
         #[n(1)]
         pub delete: Vec<String>,
@@ -1124,7 +1124,7 @@ pub mod mcp {
         pub state: Option<String>,
         #[n(4)]
         pub off: Option<String>,
-        #[cbor(n(5), with = "heiko_ai::cbor_json::option")]
+        #[cbor(n(5), with = "heiko_cbor_json::option")]
         pub entry: Option<Value>,
         #[n(6)]
         pub auth: Option<McpAuthInfo>,

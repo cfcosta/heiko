@@ -194,7 +194,7 @@ impl<C> minicbor::Encode<C> for PluginValue {
         e: &mut minicbor::Encoder<W>,
         ctx: &mut C,
     ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        heiko_ai::cbor_json::encode(self.json(), e, ctx)
+        heiko_cbor_json::encode(self.json(), e, ctx)
     }
 }
 
@@ -203,7 +203,7 @@ impl<'b, C> minicbor::Decode<'b, C> for PluginValue {
         d: &mut minicbor::Decoder<'b>,
         ctx: &mut C,
     ) -> Result<Self, minicbor::decode::Error> {
-        heiko_ai::cbor_json::decode(d, ctx).map(Self::from_json)
+        heiko_cbor_json::decode(d, ctx).map(Self::from_json)
     }
 }
 

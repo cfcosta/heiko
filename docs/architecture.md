@@ -12,6 +12,8 @@ heiko/
 │   │                        # limits, sub-agents, forks, context estimate
 │   ├── heiko-artifacts/     # content-addressed artifact store and byte-range pagination
 │   ├── heiko-built-in-tests/# integration tests for built-in Luau plugins
+│   ├── heiko-cbor-json/     # minicbor codecs for serde_json values as native CBOR
+│   │                        # items; no heiko deps, so heiko-ui-client may use it
 │   ├── heiko-clock/         # the host's clock and local days: agents' schedules,
 │   │                        # Luau plugins' local time (ADR 0037, 0050)
 │   ├── heiko-crdt/          # causal delta-state CRDTs, Eg-walker drafts, BLAKE3 Merkle trees,

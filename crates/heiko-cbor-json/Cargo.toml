@@ -1,0 +1,12 @@
+[package]
+name = "heiko-cbor-json"
+description = "minicbor codecs for serde_json values as native CBOR items; no heiko dependencies."
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+minicbor.workspace = true
+serde_json.workspace = true

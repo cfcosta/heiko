@@ -19,7 +19,7 @@ impl<C> minicbor::Encode<C> for UiState {
         e: &mut minicbor::Encoder<W>,
         ctx: &mut C,
     ) -> Result<(), minicbor::encode::Error<W::Error>> {
-        heiko_ai::cbor_json::btree::nested::encode(&self.0, e, ctx)
+        heiko_cbor_json::btree::nested::encode(&self.0, e, ctx)
     }
 }
 
@@ -28,7 +28,7 @@ impl<'b, C> minicbor::Decode<'b, C> for UiState {
         d: &mut minicbor::Decoder<'b>,
         ctx: &mut C,
     ) -> Result<Self, minicbor::decode::Error> {
-        heiko_ai::cbor_json::btree::nested::decode(d, ctx).map(Self)
+        heiko_cbor_json::btree::nested::decode(d, ctx).map(Self)
     }
 }
 
@@ -48,7 +48,7 @@ pub struct UiEvent {
     pub plugin: String,
     #[n(1)]
     pub key: String,
-    #[cbor(n(2), with = "heiko_ai::cbor_json::option")]
+    #[cbor(n(2), with = "heiko_cbor_json::option")]
     pub value: Option<Value>,
 }
 

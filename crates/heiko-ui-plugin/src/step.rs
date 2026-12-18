@@ -280,7 +280,7 @@ pub struct Call {
     pub id: String,
     #[n(1)]
     pub tool: String,
-    #[cbor(n(2), with = "heiko_ai::cbor_json")]
+    #[cbor(n(2), with = "heiko_cbor_json")]
     #[serde(default)]
     pub args: serde_json::Value,
     /// What its line says when its tool's plugin says nothing: the

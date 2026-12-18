@@ -196,7 +196,7 @@ pub enum PluginCall {
     Action {
         #[n(0)]
         action: String,
-        #[cbor(n(1), with = "heiko_ai::cbor_json")]
+        #[cbor(n(1), with = "heiko_cbor_json")]
         args: Value,
     },
     /// A slash command typed in the composer, in the project `project`.

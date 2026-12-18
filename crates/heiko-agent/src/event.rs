@@ -252,7 +252,7 @@ pub enum RunEvent {
         call_id: String,
         #[cbor(n(2), with = "cbor_arc::str")]
         tool: Arc<str>,
-        #[cbor(n(3), with = "heiko_ai::cbor_json")]
+        #[cbor(n(3), with = "heiko_cbor_json")]
         args: Value,
         #[n(4)]
         parent: Option<String>,
@@ -359,7 +359,7 @@ pub enum RunEvent {
         run: RunId,
         #[cbor(n(1), with = "cbor_arc::str")]
         plugin: Arc<str>,
-        #[cbor(n(2), with = "heiko_ai::cbor_json")]
+        #[cbor(n(2), with = "heiko_cbor_json")]
         body: Value,
     },
     /// A plugin charged usage to the run (`PluginCtx::charge`): a side

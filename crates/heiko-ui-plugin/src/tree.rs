@@ -226,7 +226,7 @@ pub enum Act {
     Plugin {
         #[n(0)]
         action: String,
-        #[cbor(n(1), with = "heiko_ai::cbor_json")]
+        #[cbor(n(1), with = "heiko_cbor_json")]
         args: Value,
     },
     /// Opens a page.
@@ -300,7 +300,7 @@ mod cbor_json_serde {
 pub struct FetchSpec {
     #[n(0)]
     pub key: String,
-    #[cbor(n(1), with = "heiko_ai::cbor_json")]
+    #[cbor(n(1), with = "heiko_cbor_json")]
     pub fetch: Value,
 }
 
@@ -374,7 +374,7 @@ pub enum Node {
     Fetched {
         #[n(0)]
         key: String,
-        #[cbor(n(1), with = "heiko_ai::cbor_json")]
+        #[cbor(n(1), with = "heiko_cbor_json")]
         fetch: Value,
     },
 }

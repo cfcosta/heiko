@@ -3187,6 +3187,7 @@ dependencies = [
  "hegeltest",
  "heiko-ai",
  "heiko-artifacts",
+ "heiko-cbor-json",
  "heiko-store",
  "heiko-store-sqlite",
  "heiko-testing",
@@ -3249,6 +3250,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "hegeltest",
+ "heiko-cbor-json",
  "heiko-testing",
  "httparse",
  "httpdate",
@@ -3330,6 +3332,14 @@ dependencies = [
  "tokio",
  "tokio-util",
  "toml",
+]
+
+[[package]]
+name = "heiko-cbor-json"
+version = "0.1.0"
+dependencies = [
+ "minicbor",
+ "serde_json",
 ]
 
 [[package]]
@@ -4105,6 +4115,7 @@ dependencies = [
  "hegeltest",
  "heiko-agent",
  "heiko-ai",
+ "heiko-cbor-json",
  "heiko-store",
  "heiko-store-sqlite",
  "heiko-testing",
@@ -4153,6 +4164,7 @@ dependencies = [
  "hegeltest",
  "heiko-agent",
  "heiko-ai",
+ "heiko-cbor-json",
  "heiko-crdt",
  "heiko-remote",
  "heiko-store",

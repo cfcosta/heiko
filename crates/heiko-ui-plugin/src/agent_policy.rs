@@ -254,7 +254,7 @@ pub struct BatchEvent {
     pub id: String,
     #[n(3)]
     pub at: i64,
-    #[cbor(n(4), with = "heiko_ai::cbor_json")]
+    #[cbor(n(4), with = "heiko_cbor_json")]
     pub data: Value,
 }
 
