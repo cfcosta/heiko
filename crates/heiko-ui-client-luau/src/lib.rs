@@ -562,4 +562,54 @@ return left.label
             "ok"
         );
     }
+
+    #[test]
+    fn sdk_strict_bytecode_compiles_and_runs_machine_and_layout() {
+        assert!(!v1_sdk_bytecode().is_empty());
+        let program = Program::v1(
+            PackageId::new("strict-sdk-test"),
+            BTreeMap::from([(
+                "client".to_owned(),
+                r#"
+                local heiko = require("heiko")
+                local m = heiko.machine({
+                    states = {
+                        idle = { "count" },
+                        done = { "count", "note?" },
+                    },
+                    initial = { state = "idle", count = 0 },
+                    effects = { "notify" },
+                    on = {
+                        finish = {
+                            idle = function(s, ev)
+                                return { state = "done", count = s.count + 1, note = ev.note }, { "notify" }
+                            end,
+                        },
+                    },
+                })
+                local next_state, effects = m:step(nil, { event = "finish", note = "hi" })
+                assert(m:is(next_state, "done"))
+                assert(next_state.count == 1)
+                assert(next_state.note == "hi")
+                assert(#effects == 1 and effects[1] == "notify")
+                local layout = heiko.ui.dependency_layout(
+                    { "a", "b" },
+                    function(id) return if id == "b" then { "a" } else {} end,
+                    function(id) return id == "a" end
+                )
+                assert(layout.done == 1 and layout.total == 2)
+                assert(#layout.nodes == 2 and #layout.edges == 1)
+                local row = heiko.ui.row({ "hello", heiko.ui.badge("1", true) })
+                assert(row.piece == "row" and #row.children == 2)
+                return "ok"
+                "#
+                .to_owned(),
+            )]),
+        );
+        let mut vm = ClientVm::new(program).unwrap();
+        assert_eq!(
+            vm.load_string("client", Cancellation::default()).unwrap(),
+            "ok"
+        );
+    }
 }

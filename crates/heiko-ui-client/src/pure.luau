@@ -1,28 +1,97 @@
+--!strict
 -- Pure state machines and layout builders used by both SDKs.
-local function install_pure(heiko, array, copy)
-	local ui = heiko.ui
+
+type FieldKind = "required" | "optional"
+type FieldMap = { [string]: FieldKind }
+type StateTable = { [string]: any }
+type EventTable = { event: string, [string]: any }
+type EffectEntry = string | { any }
+type ArmFn = (state: StateTable, event: EventTable) -> (StateTable, { EffectEntry }?)
+
+type MachineSpec = {
+	states: { [string]: { string } },
+	initial: StateTable,
+	on: { [string]: { [string]: ArmFn } },
+	effects: { string }?,
+	strict: boolean?,
+	tag: string?,
+}
+
+type MachineData = {
+	fields: { [string]: FieldMap },
+	on: { [string]: { [string]: ArmFn } },
+	strict: boolean,
+	tag: string,
+	effects: { [string]: boolean }?,
+	initial: StateTable,
+}
+
+type MachineMethods = {
+	__index: MachineMethods,
+	shape: (self: Machine, state: any) -> (boolean, string?),
+	is: (self: Machine, state: any, tag: string) -> boolean,
+	tags: (self: Machine) -> { string },
+	events: (self: Machine) -> { string },
+	handles: (self: Machine, state: any, event: string) -> boolean,
+	step: (self: Machine, state: StateTable?, event: EventTable) -> (StateTable, { EffectEntry }),
+}
+
+type Machine = typeof(setmetatable({} :: MachineData, {} :: MachineMethods))
+
+type Piece = { piece: string, [string]: any }
+type DependencyTone = "good" | "warn" | "neutral"
+type DependencyNode = {
+	id: string,
+	label: string,
+	x: number,
+	y: number,
+	tone: DependencyTone,
+	focus: boolean,
+}
+type DependencyLayout = {
+	nodes: { DependencyNode },
+	edges: { { string } },
+	done: number,
+	total: number,
+}
+
+type ArrayFn = <T>({ T }) -> { T }
+type CopyFn = (value: any) -> any
+type PureHeikoHost = {
+	ui: { [string]: any },
+	machine: ((spec: MachineSpec) -> Machine)?,
+}
+
+local function install_pure(
+	heiko: PureHeikoHost,
+	array_fn: ArrayFn,
+	copy_fn: CopyFn
+): ((children: { any }?) -> { Piece }, (value: any, what: string) -> boolean)
+	local ui: { [string]: any } = heiko.ui
 	-- State machines (ADR 0054): a machine holds no state. A state is a
 	-- plain table, `{ state = "<tag>", ...fields }`, kept where the plugin
 	-- keeps state, so it persists and replicates; `step` moves it.
-	local Machine = {}
+	local Machine = {} :: MachineMethods
 	Machine.__index = Machine
 
 	-- `fields` of a tag as a set: `name` required, `name?` optional. `key`
 	-- is the field that names the tag.
-	local function field_set(tag, fields, key)
+	local function field_set(tag: string, fields: any, key: string): FieldMap
 		if type(fields) ~= "table" then
-			error("heiko.machine: the state `" .. tostring(tag) .. "` needs a list of fields", 3)
+			error(`heiko.machine: the state \`{tag}\` needs a list of fields`, 3)
 		end
-		local set = {}
-		for _, field in ipairs(fields) do
-			local name, optional = tostring(field), false
+		local set: FieldMap = {}
+		for _, field in fields :: { any } do
+			local name = tostring(field)
+			local optional = false
 			if string.sub(name, -1) == "?" then
-				name, optional = string.sub(name, 1, -2), true
+				name = string.sub(name, 1, -2)
+				optional = true
 			end
 			if name == key then
-				error("heiko.machine: `" .. key .. "` names the tag, not a field of `" .. tag .. "`", 3)
+				error(`heiko.machine: \`{key}\` names the tag, not a field of \`{tag}\``, 3)
 			end
-			set[name] = optional and "optional" or "required"
+			set[name] = if optional then "optional" else "required"
 		end
 		return set
 	end
@@ -33,72 +102,85 @@ local function install_pure(heiko, array, copy)
 	-- (the names effects may have), `strict` (an event with no arm is an
 	-- error, not a step that changes nothing) and `tag` (the field that names
 	-- a state's tag, `state` unless said: data kept before can keep its own).
-	function heiko.machine(spec)
+	function heiko.machine(spec: MachineSpec): Machine
 		if type(spec) ~= "table" or type(spec.states) ~= "table" or type(spec.on) ~= "table" then
 			error("heiko.machine needs `states` and `on`", 2)
 		end
-		local machine = setmetatable({
+		local tag_field = if spec.tag then tostring(spec.tag) else "state"
+		local machine_data: MachineData = {
 			fields = {},
 			on = {},
 			strict = spec.strict == true,
-			tag = spec.tag and tostring(spec.tag) or "state",
-		}, Machine)
-		for tag, fields in pairs(spec.states) do
-			machine.fields[tostring(tag)] = field_set(tostring(tag), fields, machine.tag)
+			tag = tag_field,
+			effects = nil,
+			initial = spec.initial,
+		}
+		local machine = setmetatable(machine_data, Machine)
+		for tag, fields in spec.states :: { [any]: any } do
+			local tag_name = tostring(tag)
+			machine.fields[tag_name] = field_set(tag_name, fields, machine.tag)
 		end
-		for event, arms in pairs(spec.on) do
+		for event, arms in spec.on :: { [any]: any } do
+			local event_name = tostring(event)
 			if type(arms) ~= "table" then
-				error("heiko.machine: the event `" .. tostring(event) .. "` needs its arms, by state", 2)
+				error(`heiko.machine: the event \`{event_name}\` needs its arms, by state`, 2)
 			end
-			local expanded = {}
-			local wildcard = nil
-			for tag, arm in pairs(arms) do
+			local expanded: { [string]: ArmFn } = {}
+			local wildcard: ArmFn? = nil
+			for tag, arm in arms :: { [any]: any } do
+				local tag_name = tostring(tag)
 				if type(arm) ~= "function" then
-					error("heiko.machine: `" .. event .. "` from `" .. tostring(tag) .. "` is no function", 2)
+					error(`heiko.machine: \`{event_name}\` from \`{tag_name}\` is no function`, 2)
 				end
+				local arm_fn: ArmFn = arm
 				if tag == "*" then
-					wildcard = arm
+					wildcard = arm_fn
 				elseif type(tag) == "string" and string.find(tag, "|", 1, true) ~= nil then
-					if string.sub(tag, 1, 1) == "|" or string.sub(tag, -1) == "|" or string.find(tag, "||", 1, true) ~= nil then
-						error("heiko.machine: `" .. event .. "` has an empty state name in `" .. tag .. "`", 2)
+					if
+						string.sub(tag, 1, 1) == "|"
+						or string.sub(tag, -1) == "|"
+						or string.find(tag, "||", 1, true) ~= nil
+					then
+						error(`heiko.machine: \`{event_name}\` has an empty state name in \`{tag}\``, 2)
 					end
 					for part in string.gmatch(tag, "[^|]+") do
 						if machine.fields[part] == nil then
-							error("heiko.machine: `" .. event .. "` leaves `" .. tostring(part) .. "`, which is no state", 2)
+							error(`heiko.machine: \`{event_name}\` leaves \`{part}\`, which is no state`, 2)
 						end
 						if expanded[part] ~= nil then
-							error("heiko.machine: `" .. event .. "` lists `" .. part .. "` twice", 2)
+							error(`heiko.machine: \`{event_name}\` lists \`{part}\` twice`, 2)
 						end
-						expanded[part] = arm
+						expanded[part] = arm_fn
 					end
 				else
-					if machine.fields[tag] == nil then
-						error("heiko.machine: `" .. event .. "` leaves `" .. tostring(tag) .. "`, which is no state", 2)
+					if machine.fields[tag_name] == nil then
+						error(`heiko.machine: \`{event_name}\` leaves \`{tag_name}\`, which is no state`, 2)
 					end
-					if expanded[tag] ~= nil then
-						error("heiko.machine: `" .. event .. "` lists `" .. tostring(tag) .. "` twice", 2)
+					if expanded[tag_name] ~= nil then
+						error(`heiko.machine: \`{event_name}\` lists \`{tag_name}\` twice`, 2)
 					end
-					expanded[tag] = arm
+					expanded[tag_name] = arm_fn
 				end
 			end
 			if wildcard ~= nil then
-				for tag in pairs(machine.fields) do
+				for tag in machine.fields do
 					if expanded[tag] == nil then
 						expanded[tag] = wildcard
 					end
 				end
 			end
-			machine.on[tostring(event)] = expanded
+			machine.on[event_name] = expanded
 		end
 		if spec.effects ~= nil then
-			machine.effects = {}
-			for _, name in ipairs(spec.effects) do
-				machine.effects[tostring(name)] = true
+			local allowed: { [string]: boolean } = {}
+			for _, name in spec.effects do
+				allowed[tostring(name)] = true
 			end
+			machine.effects = allowed
 		end
 		local ok, why = machine:shape(spec.initial)
 		if not ok then
-			error("heiko.machine: `initial` " .. why, 2)
+			error(`heiko.machine: \`initial\` {why or ""}`, 2)
 		end
 		machine.initial = spec.initial
 		return machine
@@ -106,37 +188,39 @@ local function install_pure(heiko, array, copy)
 
 	-- Whether `state` is in shape: a known tag, and exactly its fields.
 	-- Returns false and why when it is not.
-	function Machine:shape(state)
+	function Machine:shape(state: any): (boolean, string?)
 		if type(state) ~= "table" then
-			return false, "is " .. type(state) .. ", not a state"
+			return false, `is {type(state)}, not a state`
 		end
-		local tag = state[self.tag]
-		local fields = self.fields[tag]
+		local tbl: StateTable = state
+		local tag = tbl[self.tag]
+		local fields = if type(tag) == "string" then self.fields[tag] else nil
 		if fields == nil then
-			return false, "names no state: `" .. tostring(tag) .. "`"
+			return false, `names no state: \`{tostring(tag)}\``
 		end
-		for key in pairs(state) do
+		local tag_name = tag :: string
+		for key in tbl do
 			if key ~= self.tag and fields[key] == nil then
-				return false, "of `" .. tag .. "` has `" .. tostring(key) .. "`, which it does not carry"
+				return false, `of \`{tag_name}\` has \`{tostring(key)}\`, which it does not carry`
 			end
 		end
-		for name, kind in pairs(fields) do
-			if kind == "required" and state[name] == nil then
-				return false, "of `" .. tag .. "` lacks `" .. name .. "`"
+		for name, kind in fields do
+			if kind == "required" and tbl[name] == nil then
+				return false, `of \`{tag_name}\` lacks \`{name}\``
 			end
 		end
-		return true
+		return true, nil
 	end
 
 	-- Whether `state` is the tag `tag`.
-	function Machine:is(state, tag)
-		return type(state) == "table" and state[self.tag] == tag
+	function Machine:is(state: any, tag: string): boolean
+		return type(state) == "table" and (state :: StateTable)[self.tag] == tag
 	end
 
 	-- The states' tags, sorted.
-	function Machine:tags()
-		local tags = {}
-		for tag in pairs(self.fields) do
+	function Machine:tags(): { string }
+		local tags: { string } = {}
+		for tag in self.fields do
 			table.insert(tags, tag)
 		end
 		table.sort(tags)
@@ -144,9 +228,9 @@ local function install_pure(heiko, array, copy)
 	end
 
 	-- The events, sorted.
-	function Machine:events()
-		local events = {}
-		for event in pairs(self.on) do
+	function Machine:events(): { string }
+		local events: { string } = {}
+		for event in self.on do
 			table.insert(events, event)
 		end
 		table.sort(events)
@@ -154,159 +238,181 @@ local function install_pure(heiko, array, copy)
 	end
 
 	-- Whether `event` has an arm from `state`'s tag.
-	function Machine:handles(state, event)
+	function Machine:handles(state: any, event: string): boolean
 		local arms = self.on[event]
-		return arms ~= nil and type(state) == "table" and arms[state[self.tag]] ~= nil
+		if arms == nil or type(state) ~= "table" then
+			return false
+		end
+		local tag = (state :: StateTable)[self.tag]
+		return type(tag) == "string" and arms[tag] ~= nil
 	end
 
 	-- The state after `event` (a table whose `event` names it) from
 	-- `state` (nil: `initial`), and the effects to carry out. An event with
 	-- no arm from the state changes nothing, unless the machine is strict.
-	function Machine:step(state, event)
-		if state == nil then
-			state = copy(self.initial)
-		end
-		local ok, why = self:shape(state)
+	function Machine:step(state: StateTable?, event: EventTable): (StateTable, { EffectEntry })
+		local current: StateTable = if state == nil then copy_fn(self.initial) else state
+		local ok, why = self:shape(current)
 		if not ok then
-			error("heiko.machine: the state " .. why, 2)
+			error(`heiko.machine: the state {why or ""}`, 2)
 		end
 		if type(event) ~= "table" or type(event.event) ~= "string" then
 			error("heiko.machine: an event is a table whose `event` names it", 2)
 		end
-		local from = state[self.tag]
+		local from = current[self.tag] :: string
 		local arms = self.on[event.event]
-		local arm = arms and arms[from]
+		local arm = if arms ~= nil then arms[from] else nil
 		if arm == nil then
 			if self.strict then
-				error("heiko.machine: `" .. event.event .. "` has no arm from `" .. from .. "`", 2)
+				error(`heiko.machine: \`{event.event}\` has no arm from \`{from}\``, 2)
 			end
-			return state, {}
+			return current, {}
 		end
-		local next, effects = arm(state, event)
-		ok, why = self:shape(next)
+		local next_state, effects = arm(current, event)
+		ok, why = self:shape(next_state)
 		if not ok then
-			error("heiko.machine: `" .. event.event .. "` from `" .. from .. "` gave a state that " .. why, 2)
+			error(`heiko.machine: \`{event.event}\` from \`{from}\` gave a state that {why or ""}`, 2)
 		end
-		effects = effects or {}
-		if type(effects) ~= "table" then
-			error("heiko.machine: `" .. event.event .. "` from `" .. from .. "` gave effects that are no list", 2)
+		local out_effects: { EffectEntry } = if effects == nil then {} else effects
+		if type(out_effects) ~= "table" then
+			error(`heiko.machine: \`{event.event}\` from \`{from}\` gave effects that are no list`, 2)
 		end
-		for _, effect in ipairs(effects) do
-			local name = type(effect) == "table" and effect[1] or effect
+		for _, effect in out_effects do
+			local name = if type(effect) == "table" then (effect :: { any })[1] else effect
 			if type(name) ~= "string" then
-				error("heiko.machine: an effect of `" .. event.event .. "` is named by no string", 2)
+				error(`heiko.machine: an effect of \`{event.event}\` is named by no string`, 2)
 			end
 			if self.effects ~= nil and not self.effects[name] then
-				error("heiko.machine: `" .. event.event .. "` gave the effect `" .. name .. "`, which the machine does not declare", 2)
+				error(
+					`heiko.machine: \`{event.event}\` gave the effect \`{name}\`, which the machine does not declare`,
+					2
+				)
 			end
 		end
-		return next, effects
+		return next_state, out_effects
 	end
 
-	local function pieces(children)
-		local out = array({})
-		for _, child in ipairs(children or {}) do
-			if type(child) == "string" then
-				child = ui.text(child)
-			end
-			table.insert(out, child)
+	local function pieces(children: { any }?): { Piece }
+		local out: { Piece } = array_fn({} :: { Piece })
+		if children == nil then
+			return out
+		end
+		for _, child in children do
+			local item: Piece = if type(child) == "string" then ui.text(child) else child
+			table.insert(out, item)
 		end
 		return out
 	end
 
-	function ui.text(text)
+	function ui.text(text: any): Piece
 		return { piece = "text", text = tostring(text) }
 	end
 
 	-- Whether a piece's flag is set: `true`, or left out.
-	local function flag(value, what)
+	local function flag(value: any, what: string): boolean
 		if value ~= nil and type(value) ~= "boolean" then
-			error(what .. " is true or false, not " .. tostring(value), 3)
+			error(`{what} is true or false, not {tostring(value)}`, 3)
 		end
 		return value == true
 	end
 
 	-- A count; `hot` is one that needs the person.
-	function ui.badge(text, hot)
+	function ui.badge(text: any, hot: boolean?): Piece
 		return { piece = "badge", text = tostring(text), hot = flag(hot, "a badge's hot") }
 	end
 
-	function ui.stack(children)
+	function ui.stack(children: { any }?): Piece
 		return { piece = "stack", children = pieces(children) }
 	end
 
-	function ui.row(children)
+	function ui.row(children: { any }?): Piece
 		return { piece = "row", children = pieces(children) }
 	end
 
 	-- Lay out dependency links between ordered member IDs. Both Issues views
 	-- supply their own confirmed members and read each participant's blockers.
-	function ui.dependency_layout(members, predecessors, complete)
-		local member = {}
-		for _, id in ipairs(members) do
+	function ui.dependency_layout(
+		members: { string },
+		predecessors: (id: string) -> { string },
+		complete: (id: string) -> boolean
+	): DependencyLayout
+		local member: { [string]: boolean } = {}
+		for _, id in members do
 			member[id] = true
 		end
 		-- Each member's depth: the longest way to it through blockers.
-		local depth = {}
-		local function depth_of(id, seen)
-			if depth[id] then
-				return depth[id]
+		local depth: { [string]: number } = {}
+		local function depth_of(id: string, seen: { [string]: boolean }?): number
+			local cached = depth[id]
+			if cached ~= nil then
+				return cached
 			end
-			seen = seen or {}
-			if seen[id] then
+			local visited: { [string]: boolean } = if seen ~= nil then seen else {}
+			if visited[id] then
 				return 0
 			end
-			seen[id] = true
+			visited[id] = true
 			local d = 0
-			for _, by in ipairs(predecessors(id)) do
+			for _, by in predecessors(id) do
 				if member[by] then
-					d = math.max(d, depth_of(by, seen) + 1)
+					d = math.max(d, depth_of(by, visited) + 1)
 				end
 			end
 			depth[id] = d
 			return d
 		end
 		local deepest = 0
-		for _, id in ipairs(members) do
+		for _, id in members do
 			deepest = math.max(deepest, depth_of(id))
 		end
-		local rows = {}
-		for _, id in ipairs(members) do
-			rows[depth[id]] = rows[depth[id]] or {}
-			table.insert(rows[depth[id]], id)
+		local rows: { [number]: { string } } = {}
+		for _, id in members do
+			local d = depth[id]
+			local row = rows[d]
+			if row == nil then
+				row = {}
+				rows[d] = row
+			end
+			table.insert(row, id)
 		end
 		-- The critical way: back from the deepest member not Done.
-		local critical = {}
-		local last
-		for _, id in ipairs(members) do
+		local critical: { [string]: boolean } = {}
+		local last: string? = nil
+		for _, id in members do
 			if not complete(id) and (last == nil or depth[id] > depth[last]) then
 				last = id
 			end
 		end
-		while last do
-			critical[last] = true
-			local before
-			for _, by in ipairs(predecessors(last)) do
-				if member[by] and depth[by] == depth[last] - 1 then
+		while last ~= nil do
+			local current_id = last
+			critical[current_id] = true
+			local before: string? = nil
+			for _, by in predecessors(current_id) do
+				if member[by] and depth[by] == depth[current_id] - 1 then
 					before = by
 				end
 			end
 			last = before
 		end
-		local nodes, edges = {}, {}
+		local nodes: { DependencyNode } = {}
+		local edges: { { string } } = {}
 		for d = 0, deepest do
 			local here = rows[d] or {}
-			for n, id in ipairs(here) do
+			for n, id in here do
 				local finished = complete(id)
+				local tone: DependencyTone = if finished
+					then "good"
+					elseif critical[id] then "warn"
+					else "neutral"
 				table.insert(nodes, {
 					id = id,
 					label = id,
 					x = (d + 0.5) / (deepest + 1),
 					y = n / (#here + 1),
-					tone = finished and "good" or (critical[id] and "warn" or "neutral"),
+					tone = tone,
 					focus = critical[id] == true and not finished,
 				})
-				for _, by in ipairs(predecessors(id)) do
+				for _, by in predecessors(id) do
 					if member[by] then
 						table.insert(edges, { by, id })
 					end
@@ -315,7 +421,7 @@ local function install_pure(heiko, array, copy)
 		end
 
 		local done = 0
-		for _, id in ipairs(members) do
+		for _, id in members do
 			if complete(id) then
 				done += 1
 			end

@@ -27,11 +27,11 @@ pub trait ClientSlice: 'static {
     /// Runtime error message when `bind` refuses an action.
     const UNAVAILABLE: &'static str;
     /// Luau type definitions emitted before `Window` / `Navigation`.
-    /// Leave empty if the slice's types are still inline in `CLIENT`.
+    /// Leave empty if the slice's types are declared directly in `heiko.d.luau`.
     const LUAU_TYPES: &'static str = "";
-    /// Whether `heiko-plugin` should auto-emit `Window` / `Navigation`
-    /// declarations for this slice. False for slices whose declarations
-    /// remain inline in `client_types::CLIENT`.
+    /// Whether `heiko.d.luau` generation should auto-emit `Window` / `Navigation`
+    /// declarations for this slice. False for slices declared directly in
+    /// `heiko.d.luau`.
     const EMIT_IN_CLIENT: bool = true;
 
     type View: Serialize + DeserializeOwned + Clone + Send + Sync + 'static;
