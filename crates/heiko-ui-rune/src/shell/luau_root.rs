@@ -2717,9 +2717,6 @@ impl Live {
                 }
                 return;
             }
-            Effect::IssueForm(_) => {
-                return;
-            }
             Effect::SecretEntry(binding) => {
                 if state.allows_secret_entry(*binding)
                     && self.activate_direct(&owner, &event, &effect)

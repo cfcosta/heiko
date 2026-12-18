@@ -83,7 +83,7 @@ define_effect! {
         Dispatch(Value),
     }
     bindings {
-        AgentForm => agent_form, IssueForm => issue_form,
+        AgentForm => agent_form,
         SecretEntry => secret_entry, ProjectPicker => project_picker,
         Search => search,
     }

@@ -914,42 +914,9 @@ where
     )
 }
 
-fn bind_slice<S: heiko_ui_client::slice::ClientSlice>(
-    lua: &Lua,
-    nav: &Table,
-    frame: &Arc<()>,
-    view: &impl WindowView,
-) -> mlua::Result<()>
-where
-    S::View: Clone,
-{
-    bind_view_action::<S::View, S::Action>(
-        lua,
-        nav,
-        frame,
-        parse_view_prop(view, S::PROP)?,
-        S::NAV,
-        S::UNAVAILABLE,
-        |view, action| {
-            let binding = S::bind(view, action)?;
-            Some((S::key(&binding), S::into_effect(binding)))
-        },
-    )
-}
-
 fn absent_nav_unavailable(name: &str) -> Option<&'static str> {
-    macro_rules! check_registered_slice {
-        ($slice:ty) => {
-            if name == <$slice as heiko_ui_client::slice::ClientSlice>::NAV {
-                return Some(
-                    <$slice as heiko_ui_client::slice::ClientSlice>::UNAVAILABLE,
-                );
-            }
-        };
-    }
-    heiko_ui_client::for_each_client_slice!(check_registered_slice);
-
     match name {
+        "agent_form" => Some("this Agent form action is unavailable"),
         "workspace_repository" => {
             Some("repository is not available to this workspace filter")
         }
@@ -1003,12 +970,22 @@ fn navigation(
     search: Option<search::View>,
 ) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
-    macro_rules! bind_registered_slice {
-        ($slice:ty) => {
-            bind_slice::<$slice>(lua, &nav, frame, view)?;
-        };
-    }
-    heiko_ui_client::for_each_client_slice!(bind_registered_slice);
+    bind_view_action::<
+        heiko_ui_client::agent_form::View,
+        heiko_ui_client::agent_form::Action,
+    >(
+        lua,
+        &nav,
+        frame,
+        parse_view_prop(view, "agent_form")?,
+        "agent_form",
+        "this Agent form action is unavailable",
+        |view, action| {
+            let binding = view.bind(action)?;
+            let key = format!("agent-form:{:?}", binding.action);
+            Some((key, Effect::AgentForm(binding)))
+        },
+    )?;
 
     let current = frame.clone();
     nav.raw_set(
@@ -1597,13 +1574,10 @@ mod route_type_tests {
 local ui = require("heiko").ui
 return ui.root { id = "window", render = function(window, nav)
     assert(nav.nonexistent_slice == nil, "unknown nav key must be nil")
-    assert(type(nav.issue_form) == "function", "absent registered slice stays callable")
     assert(type(nav.agent_form) == "function", "absent manual slice stays callable")
     assert(type(nav.project_picker) == "function", "absent custom slice stays callable")
     assert(type(nav.secret_entry) == "function", "absent secret_entry stays callable")
-    if window.call_absent == "issue_form" then
-        nav.issue_form({ kind = "cancel" })
-    elseif window.call_absent == "agent_form" then
+    if window.call_absent == "agent_form" then
         nav.agent_form({ kind = "cancel" })
     elseif window.call_absent == "secret_entry" then
         nav.secret_entry("request")
@@ -1629,7 +1603,6 @@ end }
         // Null slice values in view must not trigger serde deserialization errors,
         // and spoofed `secret_entry` in `view` must be stripped when `secret` is None.
         let view = json!({
-            "issue_form": null,
             "agent_form": null,
             "project_picker": null,
             "search": null,
@@ -1656,7 +1629,6 @@ end }
 
         // Calling absent slice actions still rejects with the slice's unavailable error.
         for (mode, expected) in [
-            ("issue_form", "this issue editor action is unavailable"),
             ("agent_form", "this Agent form action is unavailable"),
             (
                 "secret_entry",
