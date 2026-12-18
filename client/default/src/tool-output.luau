@@ -213,53 +213,62 @@ local function render_card(
 	nav: heiko.Navigation,
 	children: heiko.RootChildren?
 ): heiko.Piece
-	local header_parts: { heiko.Piece } = {}
+	local left_parts: { heiko.Piece } = {}
 
 	local mark_mount: heiko.Piece? = if children ~= nil and card.mark_slot ~= nil
 		then children[card.mark_slot]
 		else nil
 	if mark_mount ~= nil then
-		table.insert(header_parts, mark_mount)
+		table.insert(left_parts, mark_mount)
 	elseif card.mark ~= "none" and card.mark ~= "" then
-		table.insert(header_parts, ui.style(ui.badge(card.mark), { tone = tone_for_mark(card.mark) }))
+		table.insert(left_parts, ui.style(ui.badge(card.mark), { tone = tone_for_mark(card.mark) }))
 	end
 
 	-- Tool verb and subject are strictly inert display text (never executable buttons).
-	table.insert(header_parts, ui.style(ui.text(card.tool), { text = "caption", tone = "info" }))
+	table.insert(left_parts, ui.style(ui.text(card.tool), { text = "mono", tone = "info" }))
 	if card.subject ~= "" then
-		table.insert(header_parts, ui.style(ui.text(card.subject), { text = "body" }))
+		table.insert(left_parts, ui.style(ui.text(card.subject), { text = "mono" }))
 	end
 
+	local right_parts: { heiko.Piece } = {}
 	local receipt_mount: heiko.Piece? = if children ~= nil and card.receipt_slot ~= nil
 		then children[card.receipt_slot]
 		else nil
 	if receipt_mount ~= nil then
-		table.insert(header_parts, receipt_mount)
+		table.insert(right_parts, receipt_mount)
 	else
 		local fallback_receipt = render_receipt_fallback(card)
 		if fallback_receipt ~= nil then
-			table.insert(header_parts, fallback_receipt)
+			table.insert(right_parts, fallback_receipt)
 		end
 	end
 
 	if has_body(card) then
 		local toggle_label = if card.expanded then "Hide" else "Show"
 		table.insert(
-			header_parts,
+			right_parts,
 			ui.style(
 				ui.button(
 					toggle_label,
 					{ kind = "tool_output_toggle_expand", call_id = card.call_id },
 					"tool-output-toggle-" .. card.call_id
 				),
-				{ selected = card.expanded, accessible_name = toggle_label .. " " .. card.tool }
+				{ selected = card.expanded, accessible_name = toggle_label .. " " .. card.tool, variant = "ghost" }
 			)
 		)
 	end
 
-	local sections: { heiko.Piece } = {
-		ui.style(ui.row(header_parts), { spacing = "small", align = "center" }),
-	}
+	local header_row = if #right_parts > 0
+		then ui.style(
+			ui.row({
+				ui.style(ui.row(left_parts), { spacing = "small", align = "center" }),
+				ui.style(ui.row(right_parts), { spacing = "small", align = "center" }),
+			}),
+			{ justify = "between", align = "center", spacing = "small" }
+		)
+		else ui.style(ui.row(left_parts), { spacing = "small", align = "center" })
+
+	local sections: { heiko.Piece } = { header_row }
 
 	if card.expanded and has_body(card) then
 		table.insert(sections, render_body(card))

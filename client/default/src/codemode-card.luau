@@ -37,7 +37,7 @@ local function render_nested_row(
 				},
 				"codemode-nested-" .. row.scoped_key
 			),
-			{ selected = row.expanded, accessible_name = title }
+			{ selected = row.expanded, accessible_name = title, variant = "ghost" }
 		)
 	)
 
@@ -115,7 +115,7 @@ local function render_card(
 				},
 				"codemode-calls-" .. card.call_id
 			),
-			{ selected = card.calls_open, accessible_name = title }
+			{ selected = card.calls_open, accessible_name = title, variant = "ghost" }
 		)
 	)
 

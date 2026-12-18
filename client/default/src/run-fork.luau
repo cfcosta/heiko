@@ -39,7 +39,7 @@ local function render_checkpoint(checkpoint: any, _nav: heiko.Navigation?, revis
 				},
 				"fork-turn-" .. turn_key
 			),
-			{ accessible_name = "Fork from turn " .. turn_key }
+			{ accessible_name = "Fork from turn " .. turn_key, variant = "ghost" }
 		)
 	else
 		fork_control = {

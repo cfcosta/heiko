@@ -106,22 +106,8 @@ local function render_cancel(steer: any, _nav: heiko.Navigation?): heiko.Piece?
 	if not steer.can_cancel then
 		return nil
 	end
-	return ui.style(
-		ui.row({
-			ui.style(
-				ui.button(
-					"Stop run",
-					{
-						kind = "run_steer_cancel_run",
-						run = steer.run,
-					},
-					"run-steer-cancel"
-				),
-				{ variant = "danger", accessible_name = "Cancel run" }
-			),
-		}),
-		{ justify = "end", spacing = "small" }
-	)
+	-- Run cancellation already lives in the top-right run header ("Cancel the run").
+	return nil
 end
 
 local function render_ended(steer: any, _nav: heiko.Navigation?): heiko.Piece?

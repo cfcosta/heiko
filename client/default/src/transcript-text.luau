@@ -29,13 +29,22 @@ local function render_row(
 			end
 		end
 		local label = if type(kind.text) == "string" and #kind.text > 0 then kind.text else "Message"
-		return {
-			piece = "stack",
-			key = "transcript-user-" .. row.id,
-			children = {
-				ui.style(ui.text(label), { text = "body" }),
+		return ui.style(
+			{
+				piece = "row",
+				key = "transcript-user-" .. row.id,
+				children = {
+					ui.style(ui.badge("C"), { tone = "info" }),
+					ui.style(
+						ui.stack({
+							ui.style(ui.text(label), { text = "body" }),
+						}),
+						{ surface = "card", grow = true }
+					),
+				},
 			},
-		}
+			{ spacing = "small", align = "start" }
+		)
 	elseif kind.kind == "assistant" then
 		local rich = children[kind.rich_slot]
 		if rich ~= nil then

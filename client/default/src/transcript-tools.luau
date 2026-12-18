@@ -82,15 +82,15 @@ local function render_row(
 			end
 		end
 	end
-	local header_parts: { heiko.Piece } = {}
+	local left_parts: { heiko.Piece } = {}
 
 	local mark_mount: heiko.Piece? = if type(row.mark_slot) == "string" and #row.mark_slot > 0
 		then children[row.mark_slot]
 		else nil
 	if mark_mount ~= nil then
-		table.insert(header_parts, mark_mount)
+		table.insert(left_parts, mark_mount)
 	elseif type(row.mark) == "string" and row.mark ~= "none" and #row.mark > 0 then
-		table.insert(header_parts, ui.style(ui.badge(row.mark), { tone = tone_for_mark(row.mark) }))
+		table.insert(left_parts, ui.style(ui.badge(row.mark), { tone = tone_for_mark(row.mark) }))
 	end
 
 	local title = if type(row.subject) == "string" and #row.subject > 0
@@ -98,39 +98,48 @@ local function render_row(
 		else row.tool
 	if row.has_body and not row.always_open then
 		table.insert(
-			header_parts,
+			left_parts,
 			ui.style(
 				ui.button(
 					title,
 					{ kind = "transcript_toggle_tool", call_id = row.call_id },
 					"tool-toggle-" .. row.call_id
 				),
-				{ selected = row.expanded, accessible_name = title }
+				{ selected = row.expanded, accessible_name = title, variant = "ghost" }
 			)
 		)
 	else
-		table.insert(header_parts, ui.style(ui.text(title), { text = "body" }))
+		table.insert(left_parts, ui.style(ui.text(title), { text = "body" }))
 	end
 
+	local right_parts: { heiko.Piece } = {}
 	local receipt_mount: heiko.Piece? = if type(row.receipt_slot) == "string" and #row.receipt_slot > 0
 		then children[row.receipt_slot]
 		else nil
 	if receipt_mount ~= nil then
-		table.insert(header_parts, receipt_mount)
+		table.insert(right_parts, receipt_mount)
 	elseif type(row.receipt) == "string" and #row.receipt > 0 then
-		table.insert(header_parts, ui.style(ui.text(row.receipt), { text = "caption" }))
+		table.insert(right_parts, ui.style(ui.text(row.receipt), { text = "caption" }))
 	end
 
 	local action_mount: heiko.Piece? = if type(row.action_slot) == "string" and #row.action_slot > 0
 		then children[row.action_slot]
 		else nil
 	if action_mount ~= nil then
-		table.insert(header_parts, action_mount)
+		table.insert(right_parts, action_mount)
 	end
 
-	local sections: { heiko.Piece } = {
-		ui.style(ui.row(header_parts), { spacing = "small", align = "center" }),
-	}
+	local header_row = if #right_parts > 0
+		then ui.style(
+			ui.row({
+				ui.style(ui.row(left_parts), { spacing = "small", align = "center" }),
+				ui.style(ui.row(right_parts), { spacing = "small", align = "center" }),
+			}),
+			{ justify = "between", align = "center", spacing = "small" }
+		)
+		else ui.style(ui.row(left_parts), { spacing = "small", align = "center" })
+
+	local sections: { heiko.Piece } = { header_row }
 
 	if #row.badge_slots > 0 then
 		local badges: { heiko.Piece } = {}

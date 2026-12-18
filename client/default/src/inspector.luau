@@ -5,8 +5,6 @@ local ui = heiko.ui
 local registry = require("ui-registry")
 
 local DRAWER = "inspector-drawer"
-local DETAILS_LIST_KEY = "inspector-details"
-local ROW_HEIGHT = 42
 local CONTEXT_WINDOW_TOKENS = 272000
 local METER_TICKS = 24
 
@@ -57,122 +55,119 @@ local function context_meter(tokens: string): string
 	return tostring(filled) .. "/" .. tostring(METER_TICKS)
 end
 
-local function meta_row(label: string, value: string, value_style: heiko.Style?): heiko.Piece
-	local style: heiko.Style = value_style or { text = "body" }
+local function meta_row(label: string, value: heiko.Piece): heiko.Piece
 	return ui.style(
 		ui.row({
 			ui.style(ui.text(label), { text = "caption" }),
-			ui.style(ui.text(value), style),
+			value,
 		}),
 		{ justify = "between", align = "center", spacing = "small" }
 	)
 end
 
-local function detail_rows(
+local function detail_body(
 	insp: any,
 	window: any
-): { heiko.VirtualRow }
-	local rows: { heiko.VirtualRow } = {}
+): heiko.Piece
+	local sections: { heiko.Piece } = {}
 	local details = insp.details
 	local chrome = if window and window.state and window.state.run_chrome ~= nil
 		then window.state.run_chrome
 		else window.run_chrome
+
 	if details ~= nil then
 		local mark = status_mark(details.status)
 		local status_style: heiko.Style = if mark ~= nil
 			then { text = "body", mark = mark }
 			else { text = "body" }
-		table.insert(rows, { id = "status", content = meta_row("Status", details.status, status_style) })
-		table.insert(rows, { id = "turn", content = meta_row("Turn", tostring(details.turns)) })
-		table.insert(rows, { id = "model", content = meta_row("Model", details.model, { text = "mono" }) })
-		table.insert(rows, { id = "mode", content = meta_row("Mode", details.mode, { text = "mono" }) })
-		table.insert(rows, { id = "agent", content = meta_row("Agent", details.agent) })
+		local meta_items: { heiko.Piece } = {
+			meta_row("Status", ui.style(ui.text(details.status), status_style)),
+			meta_row("Turn", ui.style(ui.text(tostring(details.turns)), { text = "body" })),
+			meta_row("Model", ui.badge(details.model)),
+			meta_row("Mode", ui.badge(details.mode)),
+			meta_row("Agent", ui.style(ui.text(details.agent), { text = "body" })),
+		}
 		if type(details.error) == "string" and #details.error > 0 then
-			table.insert(rows, {
-				id = "error",
-				content = ui.style(ui.text("Error · " .. details.error), { text = "caption", tone = "bad" }),
-			})
+			table.insert(
+				meta_items,
+				ui.style(ui.text("Error · " .. details.error), { text = "caption", tone = "bad" })
+			)
 		end
+		table.insert(sections, ui.style(ui.stack(meta_items), { spacing = "small" }))
+
+		local repo_items: { heiko.Piece } = {}
 		if #details.repositories == 0 then
-			table.insert(rows, {
-				id = "repos-empty",
-				content = meta_row("Repositories", "None"),
-			})
+			table.insert(repo_items, meta_row("Repositories", ui.style(ui.text("None"), { text = "caption" })))
 		else
-			table.insert(rows, {
-				id = "repos-heading",
-				content = ui.style(ui.text("Repositories"), { text = "caption" }),
-			})
-			for idx, repo in details.repositories do
-				table.insert(rows, {
-					id = "repo-" .. tostring(idx),
-					content = ui.style(ui.text(repo), { text = "body", icon = "repo" }),
-				})
+			table.insert(repo_items, ui.style(ui.text("Repositories"), { text = "caption" }))
+			for _, repo in details.repositories do
+				table.insert(repo_items, ui.style(ui.text(repo), { text = "body", icon = "repo" }))
 			end
 		end
 		if chrome ~= nil and chrome.available and type(chrome.branch) == "string" and #chrome.branch > 0 then
-			table.insert(rows, {
-				id = "branch",
-				content = meta_row("Branch", chrome.branch, { text = "mono" }),
-			})
+			table.insert(repo_items, meta_row("Branch", ui.badge(chrome.branch)))
 		end
-		table.insert(rows, {
-			id = "context-heading",
-			content = ui.style(ui.text("Context"), { text = "caption" }),
-		})
-		table.insert(rows, {
-			id = "context",
-			content = ui.style(ui.text(details.tokens .. " tokens"), {
-				text = "body",
-				meter = context_meter(details.tokens),
-			}),
-		})
+		table.insert(sections, ui.style(ui.stack(repo_items), { spacing = "small" }))
+
+		table.insert(
+			sections,
+			ui.style(
+				ui.stack({
+					ui.style(ui.text("Context"), { text = "caption" }),
+					ui.style(ui.text(details.tokens .. " tokens"), {
+						text = "body",
+						meter = context_meter(details.tokens),
+					}),
+				}),
+				{ spacing = "small" }
+			)
+		)
+
 		if details.limits ~= nil and #details.limits > 0 then
-			table.insert(rows, {
-				id = "limits-heading",
-				content = ui.style(ui.text("Limits"), { text = "caption" }),
-			})
-			for idx, limit in details.limits do
-				table.insert(rows, {
-					id = "limit-" .. tostring(idx),
-					content = ui.style(ui.text(limit.label .. "  " .. limit.value), {
+			local limit_items: { heiko.Piece } = {
+				ui.style(ui.text("Limits"), { text = "caption" }),
+			}
+			for _, limit in details.limits do
+				table.insert(
+					limit_items,
+					ui.style(ui.text(limit.label .. "  " .. limit.value), {
 						text = "caption",
 						meter = limit.meter,
-					}),
-				})
+					})
+				)
 			end
+			table.insert(sections, ui.style(ui.stack(limit_items), { spacing = "small" }))
 		end
 	end
 
-	table.insert(rows, {
-		id = "events-toggle",
-		content = ui.style(
+	local content = ui.style(ui.stack(sections), { spacing = "normal" })
+
+	local footer_items: { heiko.Piece } = {
+		ui.style(
 			ui.button(
-				string.format("Events (%d)", insp.event_count),
+				"Events",
 				{ kind = "inspector_toggle_events" },
 				"inspector-events-toggle"
 			),
-			{ selected = insp.events_open, variant = "ghost" }
+			{
+				selected = insp.events_open,
+				variant = "ghost",
+				badge = tostring(insp.event_count),
+				accessible_name = string.format("Events (%d)", insp.event_count),
+			}
 		),
-	})
-
+	}
 	if insp.events_open then
 		if #insp.events == 0 then
-			table.insert(rows, {
-				id = "events-empty",
-				content = ui.style(ui.text("No events yet."), { text = "caption" }),
-			})
+			table.insert(footer_items, ui.style(ui.text("No events yet."), { text = "caption" }))
 		else
 			for _, ev in insp.events do
-				table.insert(rows, {
-					id = ev.id,
-					content = ui.style(ui.text(ev.text), { text = "caption" }),
-				})
+				table.insert(footer_items, ui.style(ui.text(ev.text), { text = "caption" }))
 			end
 		end
 	end
 
-	return rows
+	return ui.with_footer(content, ui.style(ui.stack(footer_items), { spacing = "small" }))
 end
 
 local function render_panel(
@@ -188,28 +183,6 @@ local function render_panel(
 		return ui.style(ui.text("Details"), { text = "caption" })
 	end
 
-	local header_controls: { heiko.Piece } = {
-		ui.style(ui.text("Details"), { text = "heading" }),
-	}
-	if insp.placement == "drawer" then
-		table.insert(
-			header_controls,
-			ui.style(
-				ui.button("Close", nav.dismiss_overlay(DRAWER), "inspector-close-btn"),
-				{ variant = "ghost" }
-			)
-		)
-	else
-		table.insert(
-			header_controls,
-			ui.style(
-				ui.button("Hide", { kind = "inspector_toggle" }, "inspector-hide-btn"),
-				{ variant = "ghost" }
-			)
-		)
-	end
-
-	local header_row = ui.style(ui.row(header_controls), { justify = "between", align = "center", spacing = "small" })
 	local registered_tabs = registry.inspector_tabs(window)
 	local merged_tabs: { { id: string, title: string } } = {}
 	local seen_tabs: { [string]: boolean } = { details = true }
@@ -226,8 +199,53 @@ local function render_panel(
 		end
 	end
 
-	local header: heiko.Piece
-	if #merged_tabs > 0 then
+	local header: heiko.Piece? = nil
+	if insp.placement == "drawer" then
+		local drawer_row = ui.style(
+			ui.row({
+				ui.style(ui.text("Details"), { text = "heading" }),
+				ui.style(
+					ui.button("Close", nav.dismiss_overlay(DRAWER), "inspector-close-btn"),
+					{ variant = "ghost" }
+				),
+			}),
+			{ justify = "between", align = "center", spacing = "small" }
+		)
+		if #merged_tabs > 0 then
+			local tab_buttons: { heiko.Piece } = {
+				ui.style(
+					ui.button(
+						"Details",
+						{ kind = "inspector_select", section = "details" },
+						"inspector-tab-details"
+					),
+					{ selected = insp.selected == "details", accessible_name = "Details", variant = "tab" }
+				),
+			}
+			for _, tab in merged_tabs do
+				table.insert(
+					tab_buttons,
+					ui.style(
+						ui.button(
+							tab.title,
+							{ kind = "inspector_select", section = tab.id },
+							"inspector-tab-" .. tab.id
+						),
+						{ selected = insp.selected == tab.id, accessible_name = tab.title, variant = "tab" }
+					)
+				)
+			end
+			header = ui.style(
+				ui.stack({
+					drawer_row,
+					ui.style(ui.row(tab_buttons), { spacing = "small" }),
+				}),
+				{ spacing = "small" }
+			)
+		else
+			header = drawer_row
+		end
+	elseif #merged_tabs > 0 then
 		local tab_buttons: { heiko.Piece } = {
 			ui.style(
 				ui.button(
@@ -251,41 +269,12 @@ local function render_panel(
 				)
 			)
 		end
-
-		header = ui.style(
-			ui.stack({
-				header_row,
-				ui.style(ui.row(tab_buttons), { spacing = "small" }),
-			}),
-			{ spacing = "small" }
-		)
-	else
-		header = header_row
+		header = ui.style(ui.row(tab_buttons), { spacing = "small" })
 	end
 
 	local body: heiko.Piece
 	if insp.selected == "details" then
-		local rows = detail_rows(insp, window)
-		local source: heiko.VirtualSource = {
-			key = DETAILS_LIST_KEY,
-			count = #rows,
-			revision = insp.revision,
-			row_height = ROW_HEIGHT,
-			locate = function(_)
-				return nil
-			end,
-			read_rows = function(start, length)
-				local slice: { heiko.VirtualRow } = {}
-				for index = start, start + length - 1 do
-					local entry = rows[index + 1]
-					if entry ~= nil then
-						table.insert(slice, entry)
-					end
-				end
-				return { revision = insp.revision, rows = slice }
-			end,
-		}
-		body = ui.virtual_list(source, window.virtual_lists[DETAILS_LIST_KEY])
+		body = detail_body(insp, window)
 		local slot_ctx = { navigation = nav, children = children }
 		for _, header_piece in registry.slot("inspector.details", window, slot_ctx) do
 			body = ui.with_header(header_piece, body)
@@ -309,7 +298,10 @@ local function render_panel(
 		end
 	end
 
-	return ui.with_header(header, body)
+	if header ~= nil then
+		return ui.with_header(header, body)
+	end
+	return body
 end
 
 local function render_drawer(

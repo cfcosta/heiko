@@ -158,6 +158,12 @@ local function render(
 		content = ui.style(ui.text("No messages yet."), { text = "caption" })
 	elseif page.count <= 64 and (text_state ~= nil or tools_state ~= nil) then
 		local items: { heiko.Piece } = {}
+		local chrome = if state ~= nil and state.run_chrome ~= nil
+			then state.run_chrome
+			else window.run_chrome
+		if chrome ~= nil and type(chrome.title) == "string" and #chrome.title > 0 then
+			table.insert(items, ui.style(ui.text(chrome.title), { text = "title" }))
+		end
 		for index = 0, page.count - 1 do
 			local entry = page.rows[index - page.start + 1]
 			if entry ~= nil then
@@ -166,7 +172,7 @@ local function render(
 				table.insert(items, ui.style(ui.text("Loading message…"), { text = "caption" }))
 			end
 		end
-		content = ui.style(ui.stack(items), { spacing = "small" })
+		content = ui.style(ui.stack(items), { spacing = "normal", max_width = 780 })
 	else
 		local no_mounts: heiko.RootChildren = {}
 		local source: heiko.VirtualSource = {
@@ -231,7 +237,9 @@ local function render(
 	if vcs_landed_view ~= nil and #vcs_landed_view.landings > 0 then
 		content = ui.with_header(vcs_landed.render(vcs_landed_view, window, nav, children), content)
 	end
-	content = ui.with_header(ui.style(ui.row(status_items), { spacing = "small" }), content)
+	if #status_items > 0 then
+		content = ui.with_header(ui.style(ui.row(status_items), { spacing = "small" }), content)
+	end
 
 	local footer_parts: { heiko.Piece } = {}
 	if state ~= nil and state.direnv_contributions ~= nil then
