@@ -41,6 +41,24 @@ local function render(
 		if view.can_open and view.can_retry then
 			table.insert(
 				items,
+				ui.style(
+					ui.button(
+						view.label,
+						{
+							kind = "review_open",
+							run = view.run,
+							proposal_version = view.proposal_version,
+						},
+						"ship-open"
+					),
+					{ variant = "primary" }
+				)
+			)
+		end
+	elseif view.state == "ready" and view.can_open then
+		table.insert(
+			items,
+			ui.style(
 				ui.button(
 					view.label,
 					{
@@ -49,20 +67,8 @@ local function render(
 						proposal_version = view.proposal_version,
 					},
 					"ship-open"
-				)
-			)
-		end
-	elseif view.state == "ready" and view.can_open then
-		table.insert(
-			items,
-			ui.button(
-				view.label,
-				{
-					kind = "review_open",
-					run = view.run,
-					proposal_version = view.proposal_version,
-				},
-				"ship-open"
+				),
+				{ variant = "primary" }
 			)
 		)
 	end

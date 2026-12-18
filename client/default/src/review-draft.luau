@@ -71,13 +71,21 @@ local function render(
 	if view.can_write and view.write_state.kind ~= "writing" and view.write_state.kind ~= "unavailable" then
 		table.insert(
 			items,
-			ui.button(
-				view.write_label,
-				{
-					kind = "review_draft_write",
-					run = view.run,
-				},
-				"review-draft-write"
+			ui.style(
+				ui.row({
+					ui.style(
+						ui.button(
+							view.write_label,
+							{
+								kind = "review_draft_write",
+								run = view.run,
+							},
+							"review-draft-write"
+						),
+						{ variant = "secondary" }
+					),
+				}),
+				{ align = "center" }
 			)
 		)
 	end

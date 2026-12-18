@@ -66,6 +66,7 @@ local function render_file_row(
 				{
 					selected = file.expanded,
 					accessible_name = file.path,
+					variant = "ghost",
 				}
 			)
 		)
@@ -109,8 +110,20 @@ end
 local function render_change_detail(change: heiko.VcsChangeRow): heiko.Piece
 	local items: { heiko.Piece } = {
 		ui.style(ui.text(change.description), { text = "body" }),
-		ui.style(ui.text("change " .. change.change_id), { text = "caption" }),
-		ui.style(ui.text("commit " .. change.commit_id), { text = "caption" }),
+		ui.style(
+			ui.row({
+				ui.style(ui.text("change"), { text = "caption" }),
+				ui.style(ui.text(change.change_id), { text = "mono" }),
+			}),
+			{ justify = "between", align = "center", spacing = "small" }
+		),
+		ui.style(
+			ui.row({
+				ui.style(ui.text("commit"), { text = "caption" }),
+				ui.style(ui.text(change.commit_id), { text = "mono" }),
+			}),
+			{ justify = "between", align = "center", spacing = "small" }
+		),
 	}
 	if #change.state > 0 then
 		local state_parts: { string } = {}
@@ -119,7 +132,13 @@ local function render_change_detail(change: heiko.VcsChangeRow): heiko.Piece
 		end
 		table.insert(
 			items,
-			ui.style(ui.text("state " .. table.concat(state_parts, " · ")), { text = "caption" })
+			ui.style(
+				ui.row({
+					ui.style(ui.text("state"), { text = "caption" }),
+					ui.style(ui.text(table.concat(state_parts, " · ")), { text = "mono" }),
+				}),
+				{ justify = "between", align = "center", spacing = "small" }
+			)
 		)
 	end
 	if #change.bookmarks > 0 then
@@ -129,10 +148,16 @@ local function render_change_detail(change: heiko.VcsChangeRow): heiko.Piece
 		end
 		table.insert(
 			items,
-			ui.style(ui.text("bookmarks " .. table.concat(bm_parts, ", ")), { text = "caption", tone = "good" })
+			ui.style(
+				ui.row({
+					ui.style(ui.text("bookmarks"), { text = "caption" }),
+					ui.style(ui.text(table.concat(bm_parts, ", ")), { text = "mono", tone = "good" }),
+				}),
+				{ justify = "between", align = "center", spacing = "small" }
+			)
 		)
 	end
-	return ui.style(ui.stack(items), { spacing = "small" })
+	return ui.style(ui.stack(items), { surface = "card", spacing = "small" })
 end
 
 local function render_log_change(
@@ -141,13 +166,11 @@ local function render_log_change(
 	compact: boolean,
 	nav: heiko.Navigation
 ): heiko.Piece
-	local row_parts: { heiko.Piece } = {}
-	local label = string.format("%s %s", change.short_id, change.first_line)
-	table.insert(
-		row_parts,
+	local left_parts: { heiko.Piece } = {
+		ui.style(ui.text(change.short_id), { text = "mono" }),
 		ui.style(
 			ui.button(
-				label,
+				change.first_line,
 				{
 					kind = "vcs_cards_pick_change",
 					call_id = card.call_id,
@@ -158,30 +181,41 @@ local function render_log_change(
 			{
 				selected = change.selected,
 				accessible_name = change.change_id,
+				variant = "ghost",
+				grow = true,
 			}
-		)
-	)
+		),
+	}
+	local right_parts: { heiko.Piece } = {}
 	if change.working_copy then
-		table.insert(row_parts, ui.style(ui.badge("@"), { tone = "info" }))
+		table.insert(right_parts, ui.style(ui.badge("@"), { tone = "info" }))
 	end
 	if change.conflict then
-		table.insert(row_parts, ui.style(ui.badge("Conflict"), { tone = "bad" }))
+		table.insert(right_parts, ui.style(ui.badge("Conflict"), { tone = "bad" }))
 	end
 	if change.divergent then
-		table.insert(row_parts, ui.style(ui.badge("divergent"), { tone = "warn" }))
+		table.insert(right_parts, ui.style(ui.badge("divergent"), { tone = "warn" }))
 	end
 	if change.empty then
-		table.insert(row_parts, ui.style(ui.badge("empty"), { tone = "neutral" }))
+		table.insert(right_parts, ui.style(ui.badge("empty"), { tone = "neutral" }))
 	end
 	if not compact then
 		for _, bookmark in change.bookmarks do
-			table.insert(row_parts, ui.style(ui.badge(bookmark), { tone = "good" }))
+			table.insert(right_parts, ui.style(ui.badge(bookmark), { tone = "good" }))
 		end
 	end
 
-	local items: { heiko.Piece } = {
-		ui.style(ui.row(row_parts), { spacing = "small", align = "center" }),
-	}
+	local row_piece: heiko.Piece = if #right_parts > 0
+		then ui.style(
+			ui.row({
+				ui.style(ui.row(left_parts), { spacing = "small", align = "center", grow = true }),
+				ui.style(ui.row(right_parts), { spacing = "small", align = "center" }),
+			}),
+			{ justify = "between", align = "center", spacing = "small" }
+		)
+		else ui.style(ui.row(left_parts), { spacing = "small", align = "center" })
+
+	local items: { heiko.Piece } = { row_piece }
 	if change.selected then
 		table.insert(items, render_change_detail(change))
 	end
@@ -194,33 +228,42 @@ local function render_card(
 	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
-	local header_parts: { heiko.Piece } = {
-		ui.style(ui.text(card.tool), { text = "heading" }),
+	local left_head: { heiko.Piece } = {
+		ui.style(ui.text(card.tool), { text = "mono", tone = "info" }),
 	}
 	if card.subject ~= "" then
-		table.insert(header_parts, ui.style(ui.text(card.subject), { text = "body" }))
+		table.insert(left_head, ui.style(ui.text(card.subject), { text = "body" }))
 	end
 	if card.warning ~= nil and card.warning ~= "" then
 		local tone: "bad" | "warn" = if card.warning == "conflicts" then "bad" else "warn"
-		table.insert(header_parts, ui.style(ui.badge(card.warning), { tone = tone }))
+		table.insert(left_head, ui.style(ui.badge(card.warning), { tone = tone }))
 	end
+	local right_head: { heiko.Piece } = {}
 	if #card.receipt > 0 then
 		local receipt_parts: { string } = {}
 		for _, item in card.receipt do
 			table.insert(receipt_parts, item)
 		end
 		table.insert(
-			header_parts,
+			right_head,
 			ui.style(ui.text(table.concat(receipt_parts, " · ")), { text = "caption" })
 		)
 	end
 
-	local sections: { heiko.Piece } = {
-		ui.style(
-			if compact then ui.stack(header_parts) else ui.row(header_parts),
+	local head_row: heiko.Piece = if not compact and #right_head > 0
+		then ui.style(
+			ui.row({
+				ui.style(ui.row(left_head), { spacing = "small", align = "center" }),
+				ui.style(ui.row(right_head), { spacing = "small", align = "center" }),
+			}),
+			{ justify = "between", align = "center", spacing = "small" }
+		)
+		else ui.style(
+			if compact then ui.stack(left_head) else ui.row(left_head),
 			{ spacing = "small" }
-		),
-	}
+		)
+
+	local sections: { heiko.Piece } = { head_row }
 
 	if card.kind == "fallback" then
 		local note = if card.fallback_note ~= nil and card.fallback_note ~= ""

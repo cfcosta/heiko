@@ -35,17 +35,22 @@ local function render_steps(view: any, compact: boolean): heiko.Piece
 	local items: { heiko.Piece } = {}
 	for index, name in view.steps do
 		local step_idx = index - 1
-		local tone: "neutral" | "good" | "info" = if step_idx < view.step
-			then "good"
-			elseif step_idx == view.step then "info"
-			else "neutral"
-		local label = string.format("%d %s", index, name)
-		table.insert(items, ui.style(ui.text(label), { text = "caption", tone = tone }))
+		local active = step_idx == view.step
+		table.insert(
+			items,
+			ui.style(
+				ui.row({
+					ui.badge(tostring(index), active),
+					ui.style(ui.text(name), { text = if active then "body" else "caption" }),
+				}),
+				{ spacing = "small", align = "center" }
+			)
+		)
 	end
 	if compact then
 		return ui.style(ui.stack(chunk_rows(items, 2)), { spacing = "none" })
 	end
-	return ui.style(ui.row(items), { spacing = "small" })
+	return ui.style(ui.row(items), { spacing = "normal", align = "center" })
 end
 
 local function render_validation(item: any, compact: boolean): heiko.Piece
@@ -66,31 +71,21 @@ local function render_validation(item: any, compact: boolean): heiko.Piece
 		else "neutral"
 
 	local on_label = "on " .. item.on_short
-	if compact then
-		return ui.style(
-			ui.stack({
-				ui.style(
-					ui.text(string.format("%s · %s · %s", item.repo, item.kind, item.outcome)),
-					{ tone = outcome_tone }
-				),
-				ui.style(
-					ui.text(string.format("%s · %s", on_label, freshness_label)),
-					{ text = "caption", tone = freshness_tone }
-				),
-			}),
-			{ spacing = "none" }
-		)
-	end
-
 	return ui.style(
-		ui.row({
-			ui.style(ui.text(item.repo), { text = "caption" }),
-			ui.style(ui.text(item.kind), { text = "caption" }),
-			ui.style(ui.text(item.outcome), { tone = outcome_tone }),
-			ui.style(ui.text(on_label), { text = "caption" }),
-			ui.style(ui.text(freshness_label), { text = "caption", tone = freshness_tone }),
+		ui.stack({
+			ui.style(
+				ui.row({
+					ui.style(ui.text(item.repo .. " · " .. item.kind), { text = "caption" }),
+					ui.style(ui.text(item.outcome), { text = "caption", tone = outcome_tone }),
+				}),
+				{ justify = "between", align = "center", spacing = "small" }
+			),
+			ui.style(
+				ui.text(string.format("%s · %s", on_label, freshness_label)),
+				{ text = "caption", tone = freshness_tone }
+			),
 		}),
-		{ spacing = "small" }
+		{ spacing = "none" }
 	)
 end
 
@@ -107,41 +102,77 @@ local function render(
 	local available = math.max(200, viewport_width - (if (((window :: any).state and (window :: any).state.sidebar) or window.sidebar) then 244 else 0))
 	local selected_repo = find_selected_repo(view)
 
-	local header_items: { heiko.Piece } = {
-		ui.style(ui.text("Review & ship"), { text = "caption" }),
-		ui.style(ui.text(view.title), { text = "heading" }),
+	local nav_buttons: { heiko.Piece } = {}
+	if selected_repo and selected_repo.link then
+		table.insert(
+			nav_buttons,
+			ui.style(
+				ui.button(
+					selected_repo.link.label,
+					{ kind = "review_open_link", repo = selected_repo.repo },
+					"review-open-link"
+				),
+				{ variant = "ghost" }
+			)
+		)
+	end
+	table.insert(
+		nav_buttons,
+		ui.style(ui.button("Back to run", { kind = "review_back_to_run" }, "review-back-to-run"), { variant = "ghost" })
+	)
+
+	local top_left = ui.style(
+		ui.row({
+			ui.style(ui.text("Review & ship"), { text = "caption" }),
+			ui.style(ui.text("/"), { text = "caption" }),
+			ui.style(ui.text(view.title), { text = "body" }),
+		}),
+		{ spacing = "small", align = "center" }
+	)
+	local header: heiko.Piece = if compact
+		then ui.style(
+			ui.stack({
+				top_left,
+				render_steps(view, true),
+				ui.style(ui.row(nav_buttons), { spacing = "small", align = "center" }),
+			}),
+			{ spacing = "small" }
+		)
+		else ui.style(
+			ui.row({
+				top_left,
+				ui.style(
+					ui.row({
+						render_steps(view, false),
+						ui.style(ui.row(nav_buttons), { spacing = "small", align = "center" }),
+					}),
+					{ spacing = "normal", align = "center" }
+				),
+			}),
+			{ justify = "between", align = "center", spacing = "normal" }
+		)
+
+	local main_items: { heiko.Piece } = {
+		ui.style(ui.text("Open a pull request"), { text = "title" }),
 	}
 
 	if selected_repo then
 		table.insert(
-			header_items,
+			main_items,
 			ui.style(
-				ui.text(string.format("%s (%s -> %s)", selected_repo.name, selected_repo.head_branch, selected_repo.base_branch)),
-				{ text = "caption", tone = "info" }
+				ui.row({
+					ui.badge(selected_repo.head_branch, false),
+					ui.style(ui.text("into"), { text = "caption" }),
+					ui.badge(selected_repo.base_branch, false),
+					ui.style(ui.text(view.stage), { text = "caption", tone = stage_tone(view.stage_key) }),
+				}),
+				{ spacing = "small", align = "center" }
 			)
 		)
 	end
 
-	table.insert(header_items, render_steps(view, compact))
-
-	local stage_parts: { heiko.Piece } = {
-		ui.style(ui.text(view.stage), { text = "caption", tone = stage_tone(view.stage_key) }),
-	}
-	if type(view.review_label) == "string" and #view.review_label > 0 then
-		table.insert(stage_parts, ui.style(ui.text(view.review_label), { text = "caption" }))
-	end
-	table.insert(header_items, ui.style(ui.row(stage_parts), { spacing = "small" }))
-
-	if type(view.summary) == "string" and #view.summary > 0 then
-		table.insert(header_items, ui.style(ui.text(view.summary), { text = "caption" }))
-	end
-
-	local header = ui.style(ui.stack(header_items), { spacing = "small" })
-
-	local body_items: { heiko.Piece } = {}
-
 	if type(view.error) == "string" and #view.error > 0 then
-		table.insert(body_items, ui.style(ui.text(view.error), { tone = "bad" }))
+		table.insert(main_items, ui.style(ui.text(view.error), { tone = "bad" }))
 	end
 
 	if #view.blockers > 0 then
@@ -149,35 +180,10 @@ local function render(
 		for _, blocker in view.blockers do
 			table.insert(blocker_items, ui.style(ui.text(blocker), { tone = "warn" }))
 		end
-		table.insert(body_items, ui.style(ui.stack(blocker_items), { spacing = "none" }))
+		table.insert(main_items, ui.style(ui.stack(blocker_items), { spacing = "none" }))
 	end
 
-	-- Navigation and safe external link controls (read-only).
-	local nav_buttons: { heiko.Piece } = {}
-	if selected_repo and selected_repo.link then
-		table.insert(
-			nav_buttons,
-			ui.button(
-				selected_repo.link.label,
-				{ kind = "review_open_link", repo = selected_repo.repo },
-				"review-open-link"
-			)
-		)
-	end
-	table.insert(
-		nav_buttons,
-		ui.button("Back to run", { kind = "review_back_to_run" }, "review-back-to-run")
-	)
-	local nav_per_row = if compact then 1 else 2
-	for _, line in chunk_rows(nav_buttons, nav_per_row) do
-		table.insert(body_items, line)
-	end
-
-	-- Multi-repository selector (preserves full opaque repo + revision).
 	if #view.repos > 1 then
-		local repo_items: { heiko.Piece } = {
-			ui.style(ui.text("Repositories"), { text = "caption" }),
-		}
 		local repo_buttons: { heiko.Piece } = {}
 		for _, repo in view.repos do
 			local label = string.format("%s · %s", repo.name, repo.state_label)
@@ -193,44 +199,55 @@ local function render(
 						},
 						"review-repo-" .. repo.repo
 					),
-					{ selected = repo.selected }
+					{ selected = repo.selected, variant = "tab" }
 				)
 			)
 		end
 		local per_row = if compact then 1 else math.clamp(math.floor(available / 220), 2, 4)
 		for _, line in chunk_rows(repo_buttons, per_row) do
-			table.insert(repo_items, line)
+			table.insert(main_items, line)
 		end
-		table.insert(body_items, ui.style(ui.stack(repo_items), { spacing = "small" }))
 	end
 
-	local footer_items: { heiko.Piece } = {}
-
-	-- Pull request write & per-repository draft editors (#357).
 	local review_draft_state = if state then state.review_draft else nil
 	if review_draft_state ~= nil then
-		table.insert(body_items, review_draft.render(review_draft_state, nav, children, window))
+		table.insert(main_items, review_draft.render(review_draft_state, nav, children, window))
 	end
 
-	-- Pull request open control (#358).
-	local review_open_state = if state then state.review_open else nil
-	if review_open_state ~= nil then
-		local open = review_open.render(review_open_state, window, nav)
-		if open then
-			table.insert(footer_items, open)
+	if type(view.diff_slot) == "string" and #view.diff_slot > 0 then
+		local diff = children[view.diff_slot]
+		if diff then
+			table.insert(main_items, diff)
 		end
 	end
 
-	-- Pull request merge control (#359).
-	local review_merge_state = if state then state.review_merge else nil
-	if review_merge_state ~= nil then
-		local merge = review_merge.render(review_merge_state, window, nav)
-		if merge then
-			table.insert(footer_items, merge)
-		end
+	local vcs_landed_view: any = (state and state.vcs_landed) or window.vcs_landed
+	if vcs_landed_view ~= nil and #vcs_landed_view.landings > 0 then
+		table.insert(main_items, vcs_landed.render(vcs_landed_view, window, nav, children))
 	end
 
-	-- Validation rows bound to revision freshness.
+	local rail_items: { heiko.Piece } = {}
+
+	if #view.commits > 0 then
+		local commit_items: { heiko.Piece } = {
+			ui.style(ui.text(string.format("Commits · %d", #view.commits)), { text = "caption" }),
+		}
+		for _, commit in view.commits do
+			local stat = string.format("+%d -%d", commit.added, commit.removed)
+			table.insert(
+				commit_items,
+				ui.style(
+					ui.row({
+						ui.style(ui.text(commit.title), { text = "body", grow = true }),
+						ui.style(ui.text(stat), { text = "mono" }),
+					}),
+					{ justify = "between", align = "start", spacing = "small" }
+				)
+			)
+		end
+		table.insert(rail_items, ui.style(ui.stack(commit_items), { spacing = "small" }))
+	end
+
 	if #view.validations > 0 then
 		local val_items: { heiko.Piece } = {
 			ui.style(ui.text("Validation"), { text = "caption" }),
@@ -238,65 +255,38 @@ local function render(
 		for _, item in view.validations do
 			table.insert(val_items, render_validation(item, compact))
 		end
-		table.insert(body_items, ui.style(ui.stack(val_items), { spacing = "small" }))
+		table.insert(rail_items, ui.style(ui.stack(val_items), { spacing = "small" }))
 	end
 
-	-- Commits for the selected repository.
-	if #view.commits > 0 then
-		local commit_items: { heiko.Piece } = {
-			ui.style(ui.text(string.format("Commits (%d)", #view.commits)), { text = "caption" }),
-		}
-		for _, commit in view.commits do
-			local stat = string.format("+%d -%d", commit.added, commit.removed)
-			if compact then
-				table.insert(
-					commit_items,
-					ui.style(
-						ui.stack({
-							ui.text(commit.title),
-							ui.style(ui.text(stat), { text = "caption" }),
-						}),
-						{ spacing = "none" }
-					)
-				)
-			else
-				table.insert(
-					commit_items,
-					ui.style(
-						ui.row({
-							ui.text(commit.title),
-							ui.style(ui.text(stat), { text = "caption" }),
-						}),
-						{ spacing = "small" }
-					)
-				)
-			end
-		end
-		table.insert(body_items, ui.style(ui.stack(commit_items), { spacing = "small" }))
-	end
-
-	-- Native diff slot when applicable.
-	if type(view.diff_slot) == "string" and #view.diff_slot > 0 then
-		local diff = children[view.diff_slot]
-		if diff then
-			table.insert(body_items, diff)
+	local review_open_state = if state then state.review_open else nil
+	if review_open_state ~= nil then
+		local open = review_open.render(review_open_state, window, nav)
+		if open then
+			table.insert(rail_items, open)
 		end
 	end
 
-	-- Landed VCS changes summary when present.
-	local vcs_landed_view: any = (state and state.vcs_landed) or window.vcs_landed
-	if vcs_landed_view ~= nil and #vcs_landed_view.landings > 0 then
-		table.insert(body_items, vcs_landed.render(vcs_landed_view, window, nav, children))
+	local review_merge_state = if state then state.review_merge else nil
+	if review_merge_state ~= nil then
+		local merge = review_merge.render(review_merge_state, window, nav)
+		if merge then
+			table.insert(rail_items, merge)
+		end
 	end
 
-	local body: heiko.Piece = ui.style(ui.stack(body_items), { spacing = "normal" })
-	if #footer_items > 0 then
-		local footer = if #footer_items == 1
-			then footer_items[1]
-			else ui.style(ui.stack(footer_items), { spacing = "small" })
-		body = ui.with_footer(body, footer)
+	if compact then
+		for _, item in rail_items do
+			table.insert(main_items, item)
+		end
+		return ui.with_header(header, ui.style(ui.stack(main_items), { spacing = "normal" }))
 	end
-	return ui.with_header(header, body)
+
+	local main_col = ui.style(ui.stack(main_items), { spacing = "normal", max_width = 740 })
+	if #rail_items > 0 then
+		local rail = ui.style(ui.stack(rail_items), { spacing = "normal" })
+		return ui.with_header(header, ui.split(rail, main_col, 320, "right"))
+	end
+	return ui.with_header(header, main_col)
 end
 
 return table.freeze({ render = render })
