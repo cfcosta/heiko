@@ -2,13 +2,11 @@
 
 use std::sync::Arc;
 
-use heiko_agent::plugin::Plugin;
 use heiko_ui_plugin::{
     HostHalf,
     PluginInfo,
     Prompt,
     Provide,
-    RunCtx,
     RunKind,
     ScopedHostCx,
     slots::Fills,
@@ -35,15 +33,6 @@ impl HostHalf for VcsHost {
 
     /// None here: the host builds the tools with the run's workspace,
     /// which they act on.
-    async fn agent_plugins(
-        &self,
-        _host: &JjVcs,
-        _run: &RunCtx,
-        _settings: &(),
-    ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-        Ok(Vec::new())
-    }
-
     async fn catalog(
         &self,
         _host: &JjVcs,

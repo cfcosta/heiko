@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use heiko_agent::{launch::Launcher, plugin::Plugin};
+use heiko_agent::launch::Launcher;
 use heiko_ui_client::operation::create::Frozen;
 use heiko_ui_data::theme::Tone;
 use heiko_ui_plugin::{
@@ -13,7 +13,6 @@ use heiko_ui_plugin::{
     PluginInfo,
     RepoCtx,
     RepoId,
-    RunCtx,
     ScopedHostCx,
     agents::{CreationEvidence, CreationGuard},
     client_services::{Error as ClientError, Origin},
@@ -42,15 +41,6 @@ impl HostHalf for AgentsHost {
     /// Autonomous-agent tools live in the built-in Luau plugin
     /// `plugins/heiko-agents-tools` (ADR 0071), reaching this host via
     /// `services::names::AGENTS`.
-    async fn agent_plugins(
-        &self,
-        _host: &Agents,
-        _run: &RunCtx,
-        _settings: &Settings,
-    ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-        Ok(Vec::new())
-    }
-
     /// An agent's commands, and its stdio MCP servers, run in its
     /// sandbox; without `bwrap` there is none, and its runs have no
     /// its command tools (the host leaves them out).

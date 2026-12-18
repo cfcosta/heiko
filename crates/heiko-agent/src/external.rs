@@ -625,7 +625,7 @@ impl ExternalRunSession {
             self.end_turn(Usage::default(), msg_stop, msg_err).await?;
         }
         let total = self.total();
-        let text = last_text(&self.transcript);
+        let text = crate::runner::last_text(&self.transcript);
         let (status, error) = match &stop {
             StopReason::Stop => (Status::Done, None),
             StopReason::Limit(_) => (Status::Limit, None),
@@ -723,12 +723,7 @@ impl ExternalRunSession {
     }
 
     async fn save_charged(&mut self) -> Result<(), StoreError> {
-        let unsaved = {
-            let charged = self.charged.lock().expect("not poisoned");
-            charged.unsaved != Usage::default()
-                || !charged.unsaved_by.is_empty()
-        };
-        if !unsaved {
+        if !self.charged.lock().expect("not poisoned").has_unsaved() {
             return Ok(());
         }
         self.persist_entries(Vec::new(), &Usage::default(), 0).await
@@ -773,17 +768,6 @@ fn message_entry(message: &Message) -> Entry {
         role: role.to_owned(),
         body: serde_json::to_string(message).expect("message serializes"),
     }
-}
-
-fn last_text(transcript: &[Message]) -> String {
-    transcript
-        .iter()
-        .rev()
-        .find_map(|message| match message {
-            Message::Assistant(assistant) => Some(assistant.text()),
-            _ => None,
-        })
-        .unwrap_or_default()
 }
 
 fn user_content_text(content: &UserContent) -> String {

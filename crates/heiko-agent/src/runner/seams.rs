@@ -610,12 +610,7 @@ impl Runner {
 
     /// Stores the usage plugins charged since the last write, if any.
     pub(super) async fn save_charged(&mut self) -> Result<(), StoreError> {
-        let unsaved = {
-            let charged = self.charged.lock().expect("not poisoned");
-            charged.unsaved != Usage::default()
-                || !charged.unsaved_by.is_empty()
-        };
-        if !unsaved {
+        if !self.charged.lock().expect("not poisoned").has_unsaved() {
             return Ok(());
         }
         self.persist_entries(Vec::new(), &Usage::default(), 0).await

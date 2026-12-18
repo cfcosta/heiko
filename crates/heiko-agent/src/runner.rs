@@ -1039,7 +1039,8 @@ fn fmt_meter_tokens(tokens: u64) -> String {
     }
 }
 
-fn last_text(transcript: &[Message]) -> String {
+/// What the model last said in `transcript`; nothing if it said nothing.
+pub(crate) fn last_text(transcript: &[Message]) -> String {
     transcript
         .iter()
         .rev()

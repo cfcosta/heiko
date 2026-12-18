@@ -4,13 +4,12 @@
 
 use std::{marker::PhantomData, sync::Arc};
 
-use heiko_agent::{external::ExternalAgent, plugin::Plugin};
+use heiko_agent::external::ExternalAgent;
 use heiko_ai::llm::Llm;
 use heiko_ui_plugin::{
     HostHalf,
     PluginHost,
     PluginInfo,
-    RunCtx,
     ScopedHostCx,
     provider::{
         Lapse,
@@ -79,15 +78,6 @@ impl<P: CliBackend> Host<P> {
 impl<P: CliBackend> HostHalf for CliHost<P> {
     type Plugin = CliUi<P>;
     type Host = Host<P>;
-
-    async fn agent_plugins(
-        &self,
-        _: &Host<P>,
-        _: &RunCtx,
-        _: &CliSettings,
-    ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-        Ok(Vec::new())
-    }
 
     fn fill(&self, host: &Host<P>, fills: &mut Fills) {
         fills.fill(&PROVIDER, host.provider.clone());

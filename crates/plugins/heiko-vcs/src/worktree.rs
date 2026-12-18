@@ -32,7 +32,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::error::VcsError;
+use crate::{config::canonical, error::VcsError};
 
 /// The folder under the Git store that holds the worktrees' own files.
 const WORKTREES: &str = "worktrees";
@@ -279,19 +279,6 @@ fn under_worktrees(common: &Path, admin: &Path) -> bool {
 /// Whether `a` and `b` are one path, compared by [`canonical`].
 fn same(a: &Path, b: &Path) -> bool {
     a == b || canonical(a) == canonical(b)
-}
-
-/// `path` with its longest existing start made canonical: so a path
-/// that is gone still compares with the one recorded while it was
-/// there.
-fn canonical(path: &Path) -> PathBuf {
-    if let Ok(path) = std::fs::canonicalize(path) {
-        return path;
-    }
-    match (path.parent(), path.file_name()) {
-        (Some(parent), Some(name)) => canonical(parent).join(name),
-        _ => path.to_owned(),
-    }
 }
 
 /// Whether `dir` is a folder with nothing in it.

@@ -3,7 +3,6 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use heiko_agent::plugin::Plugin;
 use heiko_ai::{
     chatgpt::{
         AccountId,
@@ -24,7 +23,6 @@ use heiko_ui_plugin::{
     HostHalf,
     PluginHost,
     PluginInfo,
-    RunCtx,
     ScopedHostCx,
     provider::{
         AccountClientCache,
@@ -268,15 +266,6 @@ pub fn not_eligible(error: &ChatGptError) -> Option<String> {
 impl HostHalf for ChatGptHost {
     type Plugin = ChatGptUi;
     type Host = Host;
-
-    async fn agent_plugins(
-        &self,
-        _: &Host,
-        _: &RunCtx,
-        _: &(),
-    ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-        Ok(Vec::new())
-    }
 
     async fn catalog(
         &self,

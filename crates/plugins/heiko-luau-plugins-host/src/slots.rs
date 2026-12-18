@@ -4,6 +4,7 @@
 //! slot no active plugin fills answers as an empty filler would, and a
 //! hook that fails or runs out of time answers nothing.
 
+use heiko_luau_plugins::interned;
 use heiko_ui_plugin::{
     agent_policy::{
         AgentPolicy,
@@ -655,20 +656,6 @@ impl heiko_ui_plugin::sub_agent_policy::SubAgentPolicy for LuauSubAgentPolicy {
 /// store, which the plugin never reads; what it asks the forge goes to
 /// its hooks, which reach it over HTTP.
 pub struct LuauForge(pub Registry);
-
-/// The forge's words as a `&'static str`, as the slot gives them: each
-/// once, for the few forges a person writes.
-fn interned(text: &str) -> &'static str {
-    static SEEN: std::sync::Mutex<Vec<&'static str>> =
-        std::sync::Mutex::new(Vec::new());
-    let mut seen = SEEN.lock().expect("not poisoned");
-    if let Some(known) = seen.iter().find(|known| **known == text) {
-        return known;
-    }
-    let leaked: &'static str = Box::leak(text.to_owned().into_boxed_str());
-    seen.push(leaked);
-    leaked
-}
 
 impl LuauForge {
     fn active(

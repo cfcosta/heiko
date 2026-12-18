@@ -6,14 +6,12 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use heiko_agent::plugin::Plugin;
 use heiko_ui_plugin::{
     Group,
     HostHalf,
     PluginHost,
     PluginInfo,
     Provide,
-    RunCtx,
     ScopedHostCx,
 };
 
@@ -81,15 +79,6 @@ impl PluginHost for Host {
 impl HostHalf for DecideHost {
     type Plugin = DecideUi;
     type Host = Host;
-
-    async fn agent_plugins(
-        &self,
-        _: &Host,
-        _: &RunCtx,
-        _: &(),
-    ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-        Ok(Vec::new())
-    }
 
     async fn catalog(
         &self,

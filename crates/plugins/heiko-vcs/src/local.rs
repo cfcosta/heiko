@@ -44,7 +44,12 @@ use jj_lib::{
 };
 use pollster::block_on;
 
-use crate::{Identity, config::JjEnv, revsets::ConfigRevsets};
+use crate::{
+    Identity,
+    config::JjEnv,
+    error::submodules_text,
+    revsets::ConfigRevsets,
+};
 
 mod setup;
 
@@ -189,14 +194,6 @@ fn worktree_text(main: Option<&Path>) -> String {
         None => "This folder is a Git worktree of a bare repository, which \
                  has no main checkout to add"
             .to_owned(),
-    }
-}
-
-fn submodules_text(paths: &[String]) -> String {
-    if paths.is_empty() {
-        ".gitmodules".to_owned()
-    } else {
-        paths.join(", ")
     }
 }
 

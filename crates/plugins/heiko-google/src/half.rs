@@ -3,7 +3,6 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use heiko_agent::plugin::Plugin;
 use heiko_ai::{
     google::{
         AccountId,
@@ -25,7 +24,6 @@ use heiko_ui_plugin::{
     HostHalf,
     PluginHost,
     PluginInfo,
-    RunCtx,
     ScopedHostCx,
     provider::{
         AccountClientCache,
@@ -163,15 +161,6 @@ impl Host {
 impl HostHalf for GoogleHost {
     type Plugin = GoogleUi;
     type Host = Host;
-
-    async fn agent_plugins(
-        &self,
-        _: &Host,
-        _: &RunCtx,
-        _: &(),
-    ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-        Ok(Vec::new())
-    }
 
     fn fill(&self, host: &Host, fills: &mut Fills) {
         host.0.fill_provider(fills);

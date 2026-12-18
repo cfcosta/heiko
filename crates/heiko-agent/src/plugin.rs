@@ -682,6 +682,11 @@ impl Charged {
         )
     }
 
+    /// Whether anything charged is not in the store yet.
+    pub(crate) fn has_unsaved(&self) -> bool {
+        self.unsaved != Usage::default() || !self.unsaved_by.is_empty()
+    }
+
     /// Puts back what [`Self::take_unsaved`] took, when it could not be
     /// written, for the next write. What it took was charged before
     /// anything charged since, so it goes first.
@@ -1204,11 +1209,69 @@ pub enum AskError {
     Unavailable(String),
 }
 
+/// A digest of `text`, the context a plugin gave a run, as the plugin's
+/// record of it keeps it: the run is given the text again only when it
+/// changed. Stored in runs' records, so its form does not change.
+pub fn context_digest(text: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("fnv1a64:{hash:016x}:{}", text.len())
+}
+
+/// The digest in the last of a plugin's `records` of the kind `context`
+/// ([`context_digest`]); none when it has no such record, or the last
+/// one has no digest.
+pub fn last_context_digest(records: &[Value]) -> Option<String> {
+    records.iter().rev().find_map(|record| {
+        if record.get("kind").and_then(Value::as_str) != Some("context") {
+            return None;
+        }
+        Some(
+            record
+                .get("digest")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        )
+    })?
+}
+
 #[cfg(test)]
 mod tests {
     use hegel::generators as gs;
 
     use super::*;
+
+    /// The digest is stored in runs' records: its form is pinned.
+    #[test]
+    fn a_context_digest_is_fnv1a_with_the_length() {
+        assert_eq!(context_digest(""), "fnv1a64:cbf29ce484222325:0");
+        assert_eq!(context_digest("a"), "fnv1a64:af63dc4c8601ec8c:1");
+    }
+
+    #[test]
+    fn the_last_context_record_gives_its_digest() {
+        let records = [
+            serde_json::json!({ "kind": "context", "digest": "first" }),
+            serde_json::json!({ "kind": "other", "digest": "no" }),
+            serde_json::json!({ "kind": "context", "digest": "last" }),
+            serde_json::json!({ "kind": "other" }),
+        ];
+        assert_eq!(last_context_digest(&records).as_deref(), Some("last"));
+        assert_eq!(
+            last_context_digest(&records[..2]).as_deref(),
+            Some("first")
+        );
+        assert_eq!(last_context_digest(&records[3..]), None);
+        // The last context record counts, with or without a digest.
+        let bare = [
+            serde_json::json!({ "kind": "context", "digest": "old" }),
+            serde_json::json!({ "kind": "context" }),
+        ];
+        assert_eq!(last_context_digest(&bare), None);
+    }
 
     #[derive(Debug, Clone, Copy)]
     enum Step {

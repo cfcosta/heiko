@@ -27,7 +27,6 @@ use heiko_ui_plugin::{
     JobInfo,
     Manifest,
     PluginInfo,
-    RunCtx,
     ScopedHostCx,
     UiPlugin,
     points::{SetupClone, SetupRepo},
@@ -76,15 +75,6 @@ struct ResumerHost;
 impl HostHalf for ResumerHost {
     type Plugin = Resumer;
     type Host = ();
-
-    async fn agent_plugins(
-        &self,
-        _: &(),
-        _: &RunCtx,
-        _: &(),
-    ) -> anyhow::Result<Vec<Box<dyn heiko_agent::plugin::Plugin>>> {
-        Ok(Vec::new())
-    }
 
     async fn catalog(&self, _: &(), _: &ScopedHostCx, _: &()) -> PluginInfo {
         PluginInfo::default()

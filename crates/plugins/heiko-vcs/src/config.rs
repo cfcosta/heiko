@@ -421,9 +421,10 @@ fn load_paths(
     Ok(())
 }
 
-/// `path` canonical, as far as it exists: the rest is joined on as
-/// given.
-fn canonical(path: &Path) -> PathBuf {
+/// `path` with its longest existing start made canonical, and the rest
+/// joined on as given: so a path that is gone still compares with the one
+/// recorded while it was there.
+pub(crate) fn canonical(path: &Path) -> PathBuf {
     if let Ok(path) = std::fs::canonicalize(path) {
         return path;
     }

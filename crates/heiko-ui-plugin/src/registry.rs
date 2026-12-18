@@ -1215,15 +1215,6 @@ mod tests {
         type Plugin = Counter;
         type Host = ();
 
-        async fn agent_plugins(
-            &self,
-            _: &(),
-            _: &RunCtx,
-            _: &(),
-        ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-            Ok(Vec::new())
-        }
-
         async fn catalog(
             &self,
             _: &(),

@@ -25,7 +25,7 @@ use heiko_ui_state::{
     class_a::ClassAState,
     class_b::ClassBMerkle,
     view::{Origin, RunView},
-    workspace::{Synced, headless::HeadlessWorkspace},
+    workspace::{Synced, headless::HeadlessWorkspace, is_streaming_delta},
 };
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -56,15 +56,6 @@ pub(crate) fn wall_nanos_at(time: SystemTime) -> WallNanos {
 
 fn now_wall() -> WallNanos {
     wall_nanos_at(SystemTime::now())
-}
-
-pub(crate) fn is_streaming_delta(event: &RunEvent) -> bool {
-    matches!(
-        event,
-        RunEvent::TextDelta { .. }
-            | RunEvent::ThinkingDelta { .. }
-            | RunEvent::ToolCallDelta { .. }
-    )
 }
 
 /// Handle returned by [`Host::attach_headless`], owning the live [`Host`],

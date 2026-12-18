@@ -3,14 +3,12 @@
 
 use std::{path::Path, sync::Arc};
 
-use heiko_agent::plugin::Plugin;
 use heiko_ui_plugin::{
     Declaration,
     Group,
     HostHalf,
     Manifest,
     PluginInfo,
-    RunCtx,
     ScopedHostCx,
     UiPlugin,
     slots::Fills,
@@ -51,15 +49,6 @@ pub struct SqliteHost;
 impl HostHalf for SqliteHost {
     type Plugin = SqliteUi;
     type Host = ();
-
-    async fn agent_plugins(
-        &self,
-        _: &(),
-        _: &RunCtx,
-        _: &(),
-    ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-        Ok(Vec::new())
-    }
 
     async fn catalog(&self, _: &(), _: &ScopedHostCx, _: &()) -> PluginInfo {
         PluginInfo {

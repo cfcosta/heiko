@@ -23,7 +23,14 @@ use std::{collections::BTreeSet, path::PathBuf, sync::Arc, time::Duration};
 use async_trait::async_trait;
 use heiko_agent::{
     error::{PluginError, ToolError},
-    plugin::{Plugin, PluginCtx, PluginRun, RunPlan},
+    plugin::{
+        Plugin,
+        PluginCtx,
+        PluginRun,
+        RunPlan,
+        context_digest,
+        last_context_digest,
+    },
     tool::{AgentTool, Catalog, ExecutionMode, Exposure, ToolCtx, ToolOutput},
 };
 use heiko_ai::message::{ImageContent, InputBlock, Usage};
@@ -267,29 +274,6 @@ impl PluginRun for CodemodeRun {
         }
         Ok(())
     }
-}
-
-fn context_digest(text: &str) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in text.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    format!("fnv1a64:{hash:016x}:{}", text.len())
-}
-
-fn last_context_digest(records: &[Value]) -> Option<String> {
-    records.iter().rev().find_map(|record| {
-        if record.get("kind").and_then(Value::as_str) != Some("context") {
-            return None;
-        }
-        Some(
-            record
-                .get("digest")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-        )
-    })?
 }
 
 /// The run context listing `tools`' signatures within the budget, or

@@ -1,13 +1,11 @@
 //! heiko-phones' host half: the server phones connect to, on the window
 //! the host gives as [`heiko_ui_plugin::app::App`].
 
-use heiko_agent::plugin::Plugin;
 use heiko_ui_plugin::{
     Group,
     HostHalf,
     PluginHost,
     PluginInfo,
-    RunCtx,
     ScopedHostCx,
 };
 
@@ -52,15 +50,6 @@ impl PluginHost for Host {
 impl HostHalf for PhonesHost {
     type Plugin = PhonesUi;
     type Host = Host;
-
-    async fn agent_plugins(
-        &self,
-        _: &Host,
-        _: &RunCtx,
-        _: &(),
-    ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-        Ok(Vec::new())
-    }
 
     async fn catalog(
         &self,

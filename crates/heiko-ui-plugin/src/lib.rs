@@ -611,7 +611,10 @@ pub trait HostHalf: Send + Sync + 'static {
         host: &Self::Host,
         run: &RunCtx,
         settings: &SettingsOf<Self>,
-    ) -> impl Future<Output = anyhow::Result<Vec<Box<dyn Plugin>>>> + Send;
+    ) -> impl Future<Output = anyhow::Result<Vec<Box<dyn Plugin>>>> + Send {
+        let _ = (host, run, settings);
+        std::future::ready(Ok(Vec::new()))
+    }
 
     /// The tools for one run or sub-agent that keep state per workspace,
     /// such as the commands it leaves running: built on the run's

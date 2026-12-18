@@ -303,7 +303,7 @@ pub enum VcsError {
 }
 
 /// Formats submodule paths for [`VcsError::Submodules`].
-fn submodules_text(paths: &[String]) -> String {
+pub(crate) fn submodules_text(paths: &[String]) -> String {
     if paths.is_empty() {
         ".gitmodules".to_owned()
     } else {

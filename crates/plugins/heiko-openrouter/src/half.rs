@@ -7,7 +7,6 @@ use std::{
     sync::Arc,
 };
 
-use heiko_agent::plugin::Plugin;
 use heiko_ai::{
     llm::Llm,
     openrouter::{
@@ -28,7 +27,6 @@ use heiko_ui_plugin::{
     HostHalf,
     PluginHost,
     PluginInfo,
-    RunCtx,
     ScopedHostCx,
     provider::{
         AccountClientCache,
@@ -169,15 +167,6 @@ impl Host {
 impl HostHalf for OpenRouterHost {
     type Plugin = OpenRouterUi;
     type Host = Host;
-
-    async fn agent_plugins(
-        &self,
-        _: &Host,
-        _: &RunCtx,
-        _: &(),
-    ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-        Ok(Vec::new())
-    }
 
     fn fill(&self, host: &Host, fills: &mut Fills) {
         host.0.fill_provider(fills);

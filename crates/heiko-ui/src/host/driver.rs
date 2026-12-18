@@ -2982,7 +2982,7 @@ impl Host {
                 while let Some(event) =
                     recv_until_closed(&mut events, &closed).await
                 {
-                    if super::attach::is_streaming_delta(&event) {
+                    if heiko_ui_state::workspace::is_streaming_delta(&event) {
                         if !host_ref.hold_unshown(&event)
                             && out.send(HostOut::Streamed(event)).is_err()
                         {

@@ -12,7 +12,15 @@ use async_trait::async_trait;
 use futures_util::future::join_all;
 use heiko_agent::{
     output::Spill,
-    plugin::{Plugin, PluginCtx, PluginError, PluginRun, RunPlan},
+    plugin::{
+        Plugin,
+        PluginCtx,
+        PluginError,
+        PluginRun,
+        RunPlan,
+        context_digest,
+        last_context_digest,
+    },
     tool::{AgentTool, Exposure as ToolExposure, Namespace, ToolSource},
 };
 use tokio_util::sync::CancellationToken;
@@ -652,8 +660,8 @@ impl Plugin for McpPlugin {
             }
         }
         if let Some(block) = self.shared.servers_block() {
-            let digest = mcp_context_digest(&block);
-            if last_mcp_context_digest(plan.records()).as_deref()
+            let digest = context_digest(&block);
+            if last_context_digest(plan.records()).as_deref()
                 != Some(digest.as_str())
             {
                 plan.context.push(block);
@@ -691,27 +699,3 @@ impl heiko_agent::plugin::PluginRun for McpRun {
     }
 }
 
-fn mcp_context_digest(text: &str) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in text.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    format!("fnv1a64:{hash:016x}:{}", text.len())
-}
-
-fn last_mcp_context_digest(records: &[serde_json::Value]) -> Option<String> {
-    records.iter().rev().find_map(|record| {
-        if record.get("kind").and_then(serde_json::Value::as_str)
-            != Some("context")
-        {
-            return None;
-        }
-        Some(
-            record
-                .get("digest")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_owned),
-        )
-    })?
-}
