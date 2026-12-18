@@ -251,7 +251,6 @@ impl Routes {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// The call with `token` goes out: its progress is kept from now on.
     fn sent(&self, token: ProgressToken) {
         let mut routes = self.lock();
         let route = routes.entry(token.clone()).or_default();
@@ -262,8 +261,6 @@ impl Routes {
         }
     }
 
-    /// The call with `token` takes its progress: what came already, and
-    /// from now on what comes.
     fn attach(
         &self,
         token: ProgressToken,
@@ -277,15 +274,12 @@ impl Routes {
         route.sender = Some(sender);
     }
 
-    /// The call with `token` ended.
     fn end(&self, token: &ProgressToken) {
-        let mut routes = self.lock();
-        if let Entry::Occupied(mut entry) = routes.entry(token.clone()) {
-            if entry.get().sent {
-                entry.remove();
+        if let Entry::Occupied(mut e) = self.lock().entry(token.clone()) {
+            if e.get().sent {
+                e.remove();
             } else {
-                // It never went out; [`Self::sent`] removes it if it does.
-                *entry.get_mut() = Route {
+                *e.get_mut() = Route {
                     ended: true,
                     ..Route::default()
                 };
@@ -293,20 +287,16 @@ impl Routes {
         }
     }
 
-    /// A progress notification for `token`, as it arrives.
     fn deliver(&self, token: &ProgressToken, update: Progress) {
-        let mut routes = self.lock();
-        let Some(route) = routes.get_mut(token) else {
-            return;
-        };
-        if route.ended {
-            return;
-        }
-        match &route.sender {
-            Some(sender) => {
-                let _ = sender.send(update);
+        if let Some(route) = self.lock().get_mut(token)
+            && !route.ended
+        {
+            match &route.sender {
+                Some(sender) => {
+                    let _ = sender.send(update);
+                }
+                None => route.early.push(update),
             }
-            None => route.early.push(update),
         }
     }
 }
@@ -391,53 +381,39 @@ struct Handler {
 }
 
 impl ClientHandler for Handler {
-    async fn on_tool_list_changed(
-        &self,
-        _context: NotificationContext<RoleClient>,
-    ) {
+    async fn on_tool_list_changed(&self, _: NotificationContext<RoleClient>) {
         let _ = self.events.send(SessionEvent::ToolsChanged);
     }
-
     async fn on_resource_list_changed(
         &self,
-        _context: NotificationContext<RoleClient>,
+        _: NotificationContext<RoleClient>,
     ) {
         let _ = self.events.send(SessionEvent::ResourcesChanged);
     }
-
-    async fn on_prompt_list_changed(
-        &self,
-        _context: NotificationContext<RoleClient>,
-    ) {
+    async fn on_prompt_list_changed(&self, _: NotificationContext<RoleClient>) {
         let _ = self.events.send(SessionEvent::PromptsChanged);
     }
-
     async fn on_resource_updated(
         &self,
-        params: ResourceUpdatedNotificationParam,
-        _context: NotificationContext<RoleClient>,
+        p: ResourceUpdatedNotificationParam,
+        _: NotificationContext<RoleClient>,
     ) {
-        let _ = self.events.send(SessionEvent::ResourceUpdated(params.uri));
+        let _ = self.events.send(SessionEvent::ResourceUpdated(p.uri));
     }
-
     async fn on_logging_message(
         &self,
-        params: LoggingMessageNotificationParam,
-        _context: NotificationContext<RoleClient>,
+        p: LoggingMessageNotificationParam,
+        _: NotificationContext<RoleClient>,
     ) {
-        log_message(&self.server, &params);
+        log_message(&self.server, &p);
     }
-
     async fn list_roots(
         &self,
-        _context: RequestContext<RoleClient>,
+        _: RequestContext<RoleClient>,
     ) -> Result<ListRootsResult, rmcp::ErrorData> {
         Ok(ListRootsResult::new(self.roots.clone()))
     }
-
     fn get_info(&self) -> ClientConfig {
-        // Roots is a deprecated field of the capabilities, so it is set
-        // through serde rather than by name.
         let capabilities: ClientCapabilities =
             serde_json::from_value(serde_json::json!({ "roots": {} }))
                 .unwrap_or_default();
@@ -563,62 +539,44 @@ impl Drop for ResourceSub {
         match self.ends.take() {
             Some(SubEnd::Listen(task)) => task.abort(),
             Some(SubEnd::Legacy(peer, uri, unsubscribing)) => {
-                if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-                    static UNSUB_SEQ: std::sync::atomic::AtomicU64 =
-                        std::sync::atomic::AtomicU64::new(1);
-                    let seq = UNSUB_SEQ.fetch_add(1, Ordering::Relaxed);
-                    let request = ClientRequest::UnsubscribeRequest(
-                        UnsubscribeRequest::new(UnsubscribeRequestParams::new(
-                            uri.clone(),
-                        )),
-                    );
-                    let cleanup_map = unsubscribing.clone();
-                    let cleanup_uri = uri.clone();
-                    // Until the server answers: a subscribe after it is
-                    // then one the server keeps. Remove our own entry on
-                    // completion so `unsubscribing` never leaks.
-                    let going = runtime.spawn(async move {
-                        struct RemoveOnDone {
-                            map: Unsubscribing,
-                            uri: String,
-                            seq: u64,
-                        }
-                        impl Drop for RemoveOnDone {
-                            fn drop(&mut self) {
-                                let mut map = self
-                                    .map
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner());
-                                if map
-                                    .get(&self.uri)
-                                    .is_some_and(|(s, _)| *s == self.seq)
-                                {
-                                    map.remove(&self.uri);
-                                }
+                let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+                    return;
+                };
+                static UNSUB_SEQ: std::sync::atomic::AtomicU64 =
+                    std::sync::atomic::AtomicU64::new(1);
+                let seq = UNSUB_SEQ.fetch_add(1, Ordering::Relaxed);
+                let request =
+                    ClientRequest::UnsubscribeRequest(UnsubscribeRequest::new(
+                        UnsubscribeRequestParams::new(uri.clone()),
+                    ));
+                let (map, key) = (unsubscribing.clone(), uri.clone());
+                let going = runtime.spawn(async move {
+                    struct RemoveOnDone(Unsubscribing, String, u64);
+                    impl Drop for RemoveOnDone {
+                        fn drop(&mut self) {
+                            let mut m = self
+                                .0
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner());
+                            if m.get(&self.1).is_some_and(|(s, _)| *s == self.2)
+                            {
+                                m.remove(&self.1);
                             }
                         }
-                        let _cleanup = RemoveOnDone {
-                            map: cleanup_map,
-                            uri: cleanup_uri,
-                            seq,
-                        };
-                        if let Ok(sent) = peer
-                            .send_request_with_option(
-                                request,
-                                PeerRequestOptions::with_timeout(
-                                    UNSUBSCRIBE_TIMEOUT,
-                                ),
-                            )
-                            .await
-                        {
-                            let _ = sent.await_response().await;
-                        }
-                    });
-                    unsubscribing
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .insert(uri, (seq, going));
-                }
+                    }
+                    let _cleanup = RemoveOnDone(map, key, seq);
+                    let opts =
+                        PeerRequestOptions::with_timeout(UNSUBSCRIBE_TIMEOUT);
+                    if let Ok(sent) =
+                        peer.send_request_with_option(request, opts).await
+                    {
+                        let _ = sent.await_response().await;
+                    }
+                });
+                unsubscribing
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(uri, (seq, going));
             }
             None => {}
         }
@@ -695,35 +653,30 @@ impl Session {
             .filter(|text| !text.trim().is_empty());
         let protocol =
             info.as_ref().map(|info| info.protocol_version.to_string());
-        let capabilities = info.as_ref().map(|info| &info.capabilities);
+        let capabilities = info.as_ref().map(|i| &i.capabilities);
+        let res_cap = capabilities.and_then(|c| c.resources.as_ref());
         let features = Features {
-            resources: capabilities.is_some_and(|c| c.resources.is_some()),
-            subscribe: capabilities
-                .and_then(|c| c.resources.as_ref())
-                .and_then(|resources| resources.subscribe)
-                .unwrap_or(false),
+            resources: res_cap.is_some(),
+            subscribe: res_cap.and_then(|r| r.subscribe).unwrap_or(false),
             prompts: capabilities.is_some_and(|c| c.prompts.is_some()),
         };
         // On 2026-07-28 list changes come only through
         // `subscriptions/listen`, for the lists the server says change.
-        let listens = info.as_ref().is_some_and(|info| {
-            info.protocol_version >= ProtocolVersion::V_2026_07_28
+        let listens = info.as_ref().is_some_and(|i| {
+            i.protocol_version >= ProtocolVersion::V_2026_07_28
         });
         let changes = Changes {
             tools: listens
                 && capabilities
                     .and_then(|c| c.tools.as_ref())
-                    .and_then(|tools| tools.list_changed)
+                    .and_then(|t| t.list_changed)
                     .unwrap_or(false),
             resources: listens
-                && capabilities
-                    .and_then(|c| c.resources.as_ref())
-                    .and_then(|resources| resources.list_changed)
-                    .unwrap_or(false),
+                && res_cap.and_then(|r| r.list_changed).unwrap_or(false),
             prompts: listens
                 && capabilities
                     .and_then(|c| c.prompts.as_ref())
-                    .and_then(|prompts| prompts.list_changed)
+                    .and_then(|p| p.list_changed)
                     .unwrap_or(false),
         };
         let stop = service.cancellation_token();
@@ -936,43 +889,38 @@ impl Session {
 
     /// Every resource, every page of `resources/list`.
     pub async fn list_resources(&self) -> Result<Vec<ResourceInfo>, String> {
-        let resources =
-            self.peer.list_all_resources().await.map_err(|error| {
-                format!("cannot list the resources: {error}")
-            })?;
+        let resources = self
+            .peer
+            .list_all_resources()
+            .await
+            .map_err(|e| format!("cannot list the resources: {e}"))?;
         Ok(resources
-            .iter()
-            .filter_map(|resource| serde_json::to_value(resource).ok())
-            .map(|value| ResourceInfo {
-                uri: text(&value, "uri").unwrap_or_default(),
-                name: text(&value, "name").unwrap_or_default(),
-                title: text(&value, "title"),
-                description: text(&value, "description"),
-                mime_type: text(&value, "mimeType"),
-                size: value.get("size").and_then(Value::as_u64),
+            .into_iter()
+            .map(|r| ResourceInfo {
+                uri: r.uri,
+                name: r.name,
+                title: r.title,
+                description: r.description,
+                mime_type: r.mime_type,
+                size: r.size,
             })
             .collect())
     }
 
-    /// Every resource template, every page of
-    /// `resources/templates/list`.
+    /// Every resource template, every page of `resources/templates/list`.
     pub async fn list_templates(&self) -> Result<Vec<TemplateInfo>, String> {
         let templates =
-            self.peer
-                .list_all_resource_templates()
-                .await
-                .map_err(|error| {
-                    format!("cannot list the resource templates: {error}")
-                })?;
+            self.peer.list_all_resource_templates().await.map_err(|e| {
+                format!("cannot list the resource templates: {e}")
+            })?;
         Ok(templates
-            .iter()
-            .filter_map(|template| serde_json::to_value(template).ok())
-            .map(|value| TemplateInfo {
-                uri_template: text(&value, "uriTemplate").unwrap_or_default(),
-                name: text(&value, "name").unwrap_or_default(),
-                title: text(&value, "title"),
-                description: text(&value, "description"),
-                mime_type: text(&value, "mimeType"),
+            .into_iter()
+            .map(|t| TemplateInfo {
+                uri_template: t.uri_template,
+                name: t.name,
+                title: t.title,
+                description: t.description,
+                mime_type: t.mime_type,
             })
             .collect())
     }
@@ -983,32 +931,23 @@ impl Session {
             .peer
             .list_all_prompts()
             .await
-            .map_err(|error| format!("cannot list the prompts: {error}"))?;
+            .map_err(|e| format!("cannot list the prompts: {e}"))?;
         Ok(prompts
-            .iter()
-            .filter_map(|prompt| serde_json::to_value(prompt).ok())
-            .map(|value| PromptInfo {
-                name: text(&value, "name").unwrap_or_default(),
-                title: text(&value, "title"),
-                description: text(&value, "description"),
-                arguments: value
-                    .get("arguments")
-                    .and_then(Value::as_array)
-                    .map(|arguments| {
-                        arguments
-                            .iter()
-                            .map(|argument| PromptArgument {
-                                name: text(argument, "name")
-                                    .unwrap_or_default(),
-                                description: text(argument, "description"),
-                                required: argument
-                                    .get("required")
-                                    .and_then(Value::as_bool)
-                                    .unwrap_or(false),
-                            })
-                            .collect()
+            .into_iter()
+            .map(|p| PromptInfo {
+                name: p.name,
+                title: p.title,
+                description: p.description,
+                arguments: p
+                    .arguments
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|a| PromptArgument {
+                        name: a.name,
+                        description: a.description,
+                        required: a.required.unwrap_or(false),
                     })
-                    .unwrap_or_default(),
+                    .collect(),
             })
             .collect())
     }
@@ -1054,8 +993,14 @@ impl Session {
         }
     }
 
-    /// Sends `request` and waits up to `timeout` for its answer, or until
-    /// `cancel`, which tells the server.
+    async fn cancel_request(&self, id: rmcp::model::RequestId) {
+        let notice = CancelledNotificationParam::new(
+            Some(id),
+            Some("cancelled by heiko".to_owned()),
+        );
+        let _ = self.peer.notify_cancelled(notice).await;
+    }
+
     async fn request(
         &self,
         request: ClientRequest,
@@ -1063,32 +1008,26 @@ impl Session {
         cancel: &CancellationToken,
     ) -> Result<ServerResult, CallError> {
         let _in_flight = InFlight::new(&self.in_flight);
-        let options = PeerRequestOptions::with_timeout(timeout);
         let handle = self
             .peer
-            .send_cancellable_request(request, options)
+            .send_cancellable_request(
+                request,
+                PeerRequestOptions::with_timeout(timeout),
+            )
             .await
             .map_err(call_error)?;
         let id = handle.id.clone();
         tokio::select! {
             biased;
             () = cancel.cancelled() => {
-                let notice = CancelledNotificationParam::new(
-                    Some(id),
-                    Some("cancelled by heiko".to_owned()),
-                );
-                let _ = self.peer.notify_cancelled(notice).await;
+                self.cancel_request(id).await;
                 Err(CallError::Cancelled)
             }
             response = handle.await_response() => response.map_err(call_error),
         }
     }
 
-    /// Calls `tool` and returns its `CallToolResult` as JSON. `timeout`
-    /// starts again at each progress notification, which also goes to
-    /// `on_progress`. Cancelling `cancel` sends `notifications/cancelled`
-    /// and fails the call; the server may still finish it. The call is
-    /// never sent twice.
+    /// Calls `tool` and returns its `CallToolResult` as JSON.
     pub async fn call(
         &self,
         tool: &str,
@@ -1122,19 +1061,13 @@ impl Session {
             tokio::select! {
                 biased;
                 () = cancel.cancelled() => {
-                    let notice = CancelledNotificationParam::new(
-                        Some(id),
-                        Some("cancelled by heiko".to_owned()),
-                    );
-                    let _ = self.peer.notify_cancelled(notice).await;
+                    self.cancel_request(id).await;
                     return Err(CallError::Cancelled);
                 }
                 response = &mut response => break response,
                 Some(update) = progress.recv() => on_progress(update),
             }
         };
-        // [`Ordered`] routed every update the server sent before its
-        // result before rmcp saw the result: they are all queued.
         while let Ok(update) = progress.try_recv() {
             on_progress(update);
         }
@@ -1142,18 +1075,13 @@ impl Session {
         match response.map_err(call_error)? {
             ServerResult::CallToolResult(result) => {
                 serde_json::to_value(&result)
-                    .map_err(|error| CallError::Protocol(error.to_string()))
+                    .map_err(|e| CallError::Protocol(e.to_string()))
             }
-            ServerResult::InputRequiredResult(_) => Err(CallError::Protocol(
-                "the server asked for input, which heiko cannot give".into(),
-            )),
             ServerResult::CreateTaskResult(_) => Err(CallError::Protocol(
                 "the server started a task, which heiko does not support"
                     .into(),
             )),
-            _ => Err(CallError::Protocol(
-                "the server's answer is not a tool result".into(),
-            )),
+            other => Err(unexpected(&other, "a tool result")),
         }
     }
 
@@ -1293,34 +1221,23 @@ async fn open(
                 .map_err(ours)?,
                 None => None,
             };
+            let client = HttpClient::new(handler.events.clone());
             match manager {
-                // Signed in: the access token goes with every request,
-                // refreshed when it is about to expire or turned down.
                 Some(manager) => {
-                    let transport = StreamableHttpClientTransport::with_client(
-                        AuthClient::new(
-                            HttpClient::new(handler.events.clone()),
-                            manager,
-                        ),
+                    let t = StreamableHttpClientTransport::with_client(
+                        AuthClient::new(client, manager),
                         config,
                     );
                     handler
-                        .serve_with_lifecycle(
-                            ordered(transport, routes),
-                            lifecycle,
-                        )
+                        .serve_with_lifecycle(ordered(t, routes), lifecycle)
                         .await
                 }
                 None => {
-                    let transport = StreamableHttpClientTransport::with_client(
-                        HttpClient::new(handler.events.clone()),
-                        config,
+                    let t = StreamableHttpClientTransport::with_client(
+                        client, config,
                     );
                     handler
-                        .serve_with_lifecycle(
-                            ordered(transport, routes),
-                            lifecycle,
-                        )
+                        .serve_with_lifecycle(ordered(t, routes), lifecycle)
                         .await
                 }
             }
@@ -1359,6 +1276,16 @@ async fn open(
 /// rmcp then posts again in a new session ([`SessionEvent::Renewed`]),
 /// or a stream of messages the server no longer knows
 /// ([`SessionEvent::Stale`]).
+type HttpHeaders =
+    HashMap<reqwest::header::HeaderName, reqwest::header::HeaderValue>;
+type PostResp =
+    rmcp::transport::streamable_http_client::StreamableHttpPostResponse;
+type HttpErr = StreamableHttpError<reqwest::Error>;
+type SseStream = futures_util::stream::BoxStream<
+    'static,
+    Result<sse_stream::Sse, rmcp::transport::streamable_http_client::SseError>,
+>;
+
 #[derive(Clone)]
 struct HttpClient {
     client: reqwest::Client,
@@ -1373,29 +1300,40 @@ impl HttpClient {
         }
     }
 
-    /// Tells the session of a request the server answered as one in a
-    /// session it does not know.
-    fn posted<T>(
+    fn finish_post(
         &self,
-        response: &Result<T, StreamableHttpError<reqwest::Error>>,
+        response: Result<PostResp, HttpErr>,
         request_in_session: bool,
-    ) {
+    ) -> Result<PostResp, HttpErr> {
+        let response = match response {
+            Ok(PostResp::Json(ServerJsonRpcMessage::Error(error), _))
+                if request_in_session && error.id.is_none() =>
+            {
+                tracing::debug!(
+                    target: "crate::server",
+                    "an uncorrelated error answered a request in a session, \
+                     taken as an expired session: {}",
+                    error.error.message
+                );
+                Err(StreamableHttpError::SessionExpired)
+            }
+            other => other,
+        };
         if request_in_session
             && matches!(response, Err(StreamableHttpError::SessionExpired))
         {
             let _ = self.events.send(SessionEvent::Renewed);
         }
+        response
     }
 
-    /// Tells the session of a stream the server would not open in it: 404
-    /// as the spec has it, 400 as the TypeScript SDK's examples do.
-    fn streamed<T>(
+    fn finish_stream(
         &self,
-        response: &Result<T, StreamableHttpError<reqwest::Error>>,
+        response: Result<SseStream, HttpErr>,
         in_session: bool,
-    ) {
+    ) -> Result<SseStream, HttpErr> {
         if in_session
-            && let Err(StreamableHttpError::Client(error)) = response
+            && let Err(StreamableHttpError::Client(error)) = &response
             && matches!(
                 error.status(),
                 Some(
@@ -1406,6 +1344,7 @@ impl HttpClient {
         {
             let _ = self.events.send(SessionEvent::Stale);
         }
+        response
     }
 }
 
@@ -1420,24 +1359,15 @@ impl rmcp::transport::streamable_http_client::StreamableHttpClient
         message: rmcp::model::ClientJsonRpcMessage,
         session_id: Option<Arc<str>>,
         auth_header: Option<String>,
-        custom_headers: HashMap<
-            reqwest::header::HeaderName,
-            reqwest::header::HeaderValue,
-        >,
-    ) -> Result<
-        rmcp::transport::streamable_http_client::StreamableHttpPostResponse,
-        StreamableHttpError<reqwest::Error>,
-    > {
-        let in_session = session_id.is_some();
-        let is_request =
-            matches!(message, rmcp::model::ClientJsonRpcMessage::Request(_));
-        let response = self
+        custom_headers: HttpHeaders,
+    ) -> Result<PostResp, HttpErr> {
+        let req = session_id.is_some()
+            && matches!(message, rmcp::model::ClientJsonRpcMessage::Request(_));
+        let resp = self
             .client
             .post_message(uri, message, session_id, auth_header, custom_headers)
             .await;
-        let response = expired_session(response, in_session && is_request);
-        self.posted(&response, in_session && is_request);
-        response
+        self.finish_post(resp, req)
     }
 
     async fn post_message_with_max_sse_event_size(
@@ -1446,19 +1376,12 @@ impl rmcp::transport::streamable_http_client::StreamableHttpClient
         message: rmcp::model::ClientJsonRpcMessage,
         session_id: Option<Arc<str>>,
         auth_header: Option<String>,
-        custom_headers: HashMap<
-            reqwest::header::HeaderName,
-            reqwest::header::HeaderValue,
-        >,
+        custom_headers: HttpHeaders,
         max_sse_event_size: usize,
-    ) -> Result<
-        rmcp::transport::streamable_http_client::StreamableHttpPostResponse,
-        StreamableHttpError<reqwest::Error>,
-    > {
-        let in_session = session_id.is_some();
-        let is_request =
-            matches!(message, rmcp::model::ClientJsonRpcMessage::Request(_));
-        let response = self
+    ) -> Result<PostResp, HttpErr> {
+        let req = session_id.is_some()
+            && matches!(message, rmcp::model::ClientJsonRpcMessage::Request(_));
+        let resp = self
             .client
             .post_message_with_max_sse_event_size(
                 uri,
@@ -1469,9 +1392,7 @@ impl rmcp::transport::streamable_http_client::StreamableHttpClient
                 max_sse_event_size,
             )
             .await;
-        let response = expired_session(response, in_session && is_request);
-        self.posted(&response, in_session && is_request);
-        response
+        self.finish_post(resp, req)
     }
 
     async fn delete_session(
@@ -1479,11 +1400,8 @@ impl rmcp::transport::streamable_http_client::StreamableHttpClient
         uri: Arc<str>,
         session_id: Arc<str>,
         auth_header: Option<String>,
-        custom_headers: HashMap<
-            reqwest::header::HeaderName,
-            reqwest::header::HeaderValue,
-        >,
-    ) -> Result<(), StreamableHttpError<reqwest::Error>> {
+        custom_headers: HttpHeaders,
+    ) -> Result<(), HttpErr> {
         self.client
             .delete_session(uri, session_id, auth_header, custom_headers)
             .await
@@ -1495,22 +1413,10 @@ impl rmcp::transport::streamable_http_client::StreamableHttpClient
         session_id: Option<Arc<str>>,
         last_event_id: Option<String>,
         auth_header: Option<String>,
-        custom_headers: HashMap<
-            reqwest::header::HeaderName,
-            reqwest::header::HeaderValue,
-        >,
-    ) -> Result<
-        futures_util::stream::BoxStream<
-            'static,
-            Result<
-                sse_stream::Sse,
-                rmcp::transport::streamable_http_client::SseError,
-            >,
-        >,
-        StreamableHttpError<reqwest::Error>,
-    > {
+        custom_headers: HttpHeaders,
+    ) -> Result<SseStream, HttpErr> {
         let in_session = session_id.is_some();
-        let response = self
+        let resp = self
             .client
             .get_stream(
                 uri,
@@ -1520,8 +1426,7 @@ impl rmcp::transport::streamable_http_client::StreamableHttpClient
                 custom_headers,
             )
             .await;
-        self.streamed(&response, in_session);
-        response
+        self.finish_stream(resp, in_session)
     }
 
     async fn get_stream_with_max_sse_event_size(
@@ -1530,23 +1435,11 @@ impl rmcp::transport::streamable_http_client::StreamableHttpClient
         session_id: Option<Arc<str>>,
         last_event_id: Option<String>,
         auth_header: Option<String>,
-        custom_headers: HashMap<
-            reqwest::header::HeaderName,
-            reqwest::header::HeaderValue,
-        >,
+        custom_headers: HttpHeaders,
         max_sse_event_size: usize,
-    ) -> Result<
-        futures_util::stream::BoxStream<
-            'static,
-            Result<
-                sse_stream::Sse,
-                rmcp::transport::streamable_http_client::SseError,
-            >,
-        >,
-        StreamableHttpError<reqwest::Error>,
-    > {
+    ) -> Result<SseStream, HttpErr> {
         let in_session = session_id.is_some();
-        let response = self
+        let resp = self
             .client
             .get_stream_with_max_sse_event_size(
                 uri,
@@ -1557,41 +1450,7 @@ impl rmcp::transport::streamable_http_client::StreamableHttpClient
                 max_sse_event_size,
             )
             .await;
-        self.streamed(&response, in_session);
-        response
-    }
-}
-
-/// A request posted in a session answered by an error that names no
-/// request becomes [`StreamableHttpError::SessionExpired`].
-fn expired_session(
-    response: Result<
-        rmcp::transport::streamable_http_client::StreamableHttpPostResponse,
-        StreamableHttpError<reqwest::Error>,
-    >,
-    request_in_session: bool,
-) -> Result<
-    rmcp::transport::streamable_http_client::StreamableHttpPostResponse,
-    StreamableHttpError<reqwest::Error>,
-> {
-    use rmcp::{
-        model::ServerJsonRpcMessage,
-        transport::streamable_http_client::StreamableHttpPostResponse,
-    };
-    match response {
-        Ok(StreamableHttpPostResponse::Json(
-            ServerJsonRpcMessage::Error(error),
-            _,
-        )) if request_in_session && error.id.is_none() => {
-            tracing::debug!(
-                target: "crate::server",
-                "an uncorrelated error answered a request in a session, \
-                 taken as an expired session: {}",
-                error.error.message
-            );
-            Err(StreamableHttpError::SessionExpired)
-        }
-        other => other,
+        self.finish_stream(resp, in_session)
     }
 }
 
@@ -1732,11 +1591,6 @@ fn unexpected(result: &ServerResult, what: &str) -> CallError {
     })
 }
 
-/// The string field `key` of `value`.
-fn text(value: &Value, key: &str) -> Option<String> {
-    value.get(key).and_then(Value::as_str).map(str::to_owned)
-}
-
 /// What a failed connect says.
 fn describe(error: &ClientInitializeError) -> String {
     match error {
@@ -1837,66 +1691,61 @@ fn auth_need(error: &ClientInitializeError) -> Option<AuthNeed> {
 }
 
 fn auth_source(error: &(dyn std::error::Error + 'static)) -> Option<AuthNeed> {
-    if let Some(error) =
-        error.downcast_ref::<StreamableHttpError<reqwest::Error>>()
-    {
-        match error {
-            StreamableHttpError::AuthRequired(error) => {
-                return Some(AuthNeed::challenged(
-                    &error.www_authenticate_header,
-                ));
+    if let Some(err) = error.downcast_ref::<HttpErr>() {
+        match err {
+            StreamableHttpError::AuthRequired(e) => {
+                return Some(AuthNeed::challenged(&e.www_authenticate_header));
             }
-            StreamableHttpError::InsufficientScope(error) => {
+            StreamableHttpError::InsufficientScope(e) => {
                 return Some(AuthNeed {
-                    scope: error
+                    scope: e
                         .required_scope
                         .clone()
-                        .or_else(|| scope_of(&error.www_authenticate_header)),
-                    ..AuthNeed::challenged(&error.www_authenticate_header)
+                        .or_else(|| scope_of(&e.www_authenticate_header)),
+                    ..AuthNeed::challenged(&e.www_authenticate_header)
                 });
             }
             StreamableHttpError::Auth(AuthError::AuthorizationRequired) => {
                 return Some(AuthNeed::default());
             }
-            StreamableHttpError::UnexpectedServerResponse(text)
-                if response_status(text) == Some(401) =>
+            StreamableHttpError::UnexpectedServerResponse(t)
+                if response_status(t) == Some(401) =>
             {
                 return Some(AuthNeed::default());
             }
-            StreamableHttpError::Client(error)
-                if error.status().map(|s| s.as_u16()) == Some(401) =>
+            StreamableHttpError::Client(e)
+                if e.status().map(|s| s.as_u16()) == Some(401) =>
             {
                 return Some(AuthNeed::default());
             }
             _ => {}
         }
     }
-    if let Some(error) = error.downcast_ref::<AuthRequiredError>() {
-        return Some(AuthNeed::challenged(&error.www_authenticate_header));
+    if let Some(e) = error.downcast_ref::<AuthRequiredError>() {
+        return Some(AuthNeed::challenged(&e.www_authenticate_header));
     }
-    if let Some(error) = error.downcast_ref::<InsufficientScopeError>() {
+    if let Some(e) = error.downcast_ref::<InsufficientScopeError>() {
         return Some(AuthNeed {
-            scope: error.required_scope.clone(),
-            ..AuthNeed::challenged(&error.www_authenticate_header)
+            scope: e.required_scope.clone(),
+            ..AuthNeed::challenged(&e.www_authenticate_header)
         });
     }
     if let Some(source) = error.source() {
         return auth_source(source);
     }
-    // The HTTP worker may hand the error on as text only.
     let text = error.to_string();
-    if let Some((_, challenge)) = text.split_once("authorization required: ") {
-        return Some(AuthNeed::challenged(challenge));
+    if let Some((_, ch)) = text.split_once("authorization required: ") {
+        return Some(AuthNeed::challenged(ch));
     }
-    if let Some((_, challenge)) = text.split_once("insufficient scope: ") {
+    if let Some((_, ch)) = text.split_once("insufficient scope: ") {
         return Some(AuthNeed {
-            scope: scope_of(challenge),
-            ..AuthNeed::challenged(challenge)
+            scope: scope_of(ch),
+            ..AuthNeed::challenged(ch)
         });
     }
     text.split_once("unexpected server response: ")
         .and_then(|(_, rest)| response_status(rest))
-        .filter(|status| *status == 401)
+        .filter(|&s| s == 401)
         .map(|_| AuthNeed::default())
 }
 

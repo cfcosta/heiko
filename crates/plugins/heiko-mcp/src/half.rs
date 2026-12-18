@@ -103,14 +103,13 @@ pub struct Place {
 }
 
 impl Place {
-    /// `home`, a repository of `project`.
     pub fn in_project(project: &ProjectCtx, home: &RepoCtx) -> Self {
         let mut repos: Vec<(String, PathBuf)> = project
             .repos
             .iter()
-            .map(|repo| (repo.name.clone(), repo.checkout.clone()))
+            .map(|r| (r.name.clone(), r.checkout.clone()))
             .collect();
-        if !repos.iter().any(|(_, checkout)| *checkout == home.checkout) {
+        if !repos.iter().any(|(_, c)| *c == home.checkout) {
             repos.push((home.name.clone(), home.checkout.clone()));
         }
         Self {
@@ -120,13 +119,10 @@ impl Place {
         }
     }
 
-    /// Where `run` works: its home, in its project.
     pub fn of_run(run: &RunCtx) -> Self {
         Self::in_project(&run.project, run.home())
     }
 
-    /// `project`'s place: its repositories, and its first repository as
-    /// `home` when it has one (or `None` for a 0-repo project).
     pub fn of_project(project: &ProjectCtx) -> Self {
         match project.first() {
             Some(first) => Self::in_project(project, first),
@@ -138,12 +134,10 @@ impl Place {
         }
     }
 
-    /// The repository checked out at `checkout`, the one repository of
-    /// `project`, named as its directory is.
     pub fn alone(project: impl Into<ProjectId>, checkout: &Path) -> Self {
         let name = checkout
             .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
+            .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         Self {
             project: project.into(),
@@ -152,8 +146,6 @@ impl Place {
         }
     }
 
-    /// The checkout of the repository whose file names the repository
-    /// server `name` of `sources`.
     fn defining(
         &self,
         sources: &Sources,
@@ -367,13 +359,17 @@ impl Host {
         *self.servers.lock().expect("not poisoned") = servers;
     }
 
-    /// Reads `place`'s servers (or the user's alone), and the shared
-    /// ones, now.
     async fn load(&self, place: Option<&Place>, settings: &Settings) -> Loaded {
-        let user = read_user_async(self.user_dir.as_deref()).await;
+        let user = match self.user_dir.as_deref() {
+            Some(dir) => {
+                read_file_async(&dir.join(USER_FILE), Origin::User).await
+            }
+            None => Read::default(),
+        };
         let mut repos = Vec::new();
-        for (_, checkout) in place.iter().flat_map(|place| &place.repos) {
-            repos.push(read_repo_async(checkout).await);
+        for (_, checkout) in place.iter().flat_map(|p| &p.repos) {
+            let path = checkout.join(crate::config::REPO_FILE);
+            repos.push(read_file_async(&path, Origin::Repo).await);
         }
         self.build_loaded(place, settings, user, repos)
     }
@@ -420,14 +416,6 @@ impl Host {
                 .collect(),
             sources,
         }
-    }
-
-    async fn sources(
-        &self,
-        place: Option<&Place>,
-        settings: &Settings,
-    ) -> Sources {
-        self.load(place, settings).await.sources
     }
 
     /// Snapshots the shared pool's connections once so callers inspecting
@@ -707,13 +695,19 @@ impl Host {
         )
     }
 
+    /// Every connection across the shared pool and all repository pools.
+    fn all_connections(&self, scopes: &Scopes) -> Vec<Arc<Connection>> {
+        let mut conns = self.shared.connections();
+        for pool in scopes.pools.values() {
+            conns.extend(pool.connections());
+        }
+        conns
+    }
+
     /// Every connection signing in with `key`, in every pool.
     fn signed_with(&self, key: &GrantKey) -> Vec<Arc<Connection>> {
-        let mut connections = self.shared.connections();
-        for pool in self.scopes.lock().expect("not poisoned").pools.values() {
-            connections.extend(pool.connections());
-        }
-        connections
+        let scopes = self.scopes.lock().expect("not poisoned");
+        self.all_connections(&scopes)
             .into_iter()
             .filter(|c| c.oauth().is_some_and(|(_, k)| k == *key))
             .collect()
@@ -838,10 +832,7 @@ impl Drop for Host {
         let scopes = std::mem::take(
             &mut *self.scopes.lock().unwrap_or_else(|e| e.into_inner()),
         );
-        let mut connections = self.shared.connections();
-        for pool in scopes.pools.values() {
-            connections.extend(pool.connections());
-        }
+        let mut connections = self.all_connections(&scopes);
         for built in scopes.built.values() {
             connections.extend(built.plugin.connections().iter().cloned());
         }
@@ -857,31 +848,17 @@ async fn read_file_async(path: &Path, origin: Origin) -> Read {
     Read::from_result(path, origin, tokio::fs::read_to_string(path).await)
 }
 
-async fn read_user_async(user_dir: Option<&Path>) -> Read {
-    match user_dir {
-        Some(dir) => read_file_async(&dir.join(USER_FILE), Origin::User).await,
-        None => Read::default(),
-    }
-}
-
-async fn read_repo_async(repo: &Path) -> Read {
-    read_file_async(&repo.join(crate::config::REPO_FILE), Origin::Repo).await
-}
-
 /// The names in `<dir>/mcp.json`'s `mcpServers`, whether their entries
 /// are valid or not.
 pub async fn user_file_names(dir: &Path) -> BTreeSet<String> {
-    parse_user_file_names(
-        tokio::fs::read_to_string(dir.join(USER_FILE)).await.ok(),
-    )
-}
-
-fn parse_user_file_names(text: Option<String>) -> BTreeSet<String> {
-    text.and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|value| {
-            value.get("mcpServers")?.as_object().map(|servers| {
-                servers.keys().cloned().collect::<BTreeSet<String>>()
-            })
+    tokio::fs::read_to_string(dir.join(USER_FILE))
+        .await
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|v| {
+            v.get("mcpServers")?
+                .as_object()
+                .map(|m| m.keys().cloned().collect())
         })
         .unwrap_or_default()
 }
@@ -902,8 +879,7 @@ fn auth_row(
     };
     let grant = grants
         .iter()
-        .find(|grant| grant.key() == key)
-        .filter(|grant| grant.is_signed_in())
+        .find(|g| g.key() == key && g.is_signed_in())
         .cloned()
         .unwrap_or_default();
     Some(AuthRow {
@@ -919,32 +895,27 @@ fn auth_row(
     })
 }
 
+fn names_suffix(label: &str, pairs: &[(String, String)]) -> String {
+    if pairs.is_empty() {
+        return String::new();
+    }
+    let names: Vec<&str> = pairs.iter().map(|(k, _)| k.as_str()).collect();
+    format!(" ({label} {})", names.join(", "))
+}
+
 /// How heiko reaches a server, in a line: the command and its arguments,
-/// or the URL. Headers and variables show by name only: their values
-/// may hold tokens.
+/// or the URL. Headers and variables show by name only.
 pub fn transport(server: &ServerConfig) -> String {
     match &server.transport {
-        Transport::Stdio(stdio) => {
-            let mut line = std::iter::once(stdio.command.as_str())
-                .chain(stdio.args.iter().map(String::as_str))
+        Transport::Stdio(s) => {
+            let line = std::iter::once(s.command.as_str())
+                .chain(s.args.iter().map(String::as_str))
                 .collect::<Vec<_>>()
                 .join(" ");
-            if !stdio.env.is_empty() {
-                let names: Vec<&str> =
-                    stdio.env.iter().map(|(name, _)| name.as_str()).collect();
-                line.push_str(&format!(" (env {})", names.join(", ")));
-            }
-            line
+            format!("{line}{}", names_suffix("env", &s.env))
         }
-        Transport::Http(http) => {
-            let mut line = http.url.clone();
-            let headers = http.headers();
-            if !headers.is_empty() {
-                let names: Vec<&str> =
-                    headers.iter().map(|(name, _)| name.as_str()).collect();
-                line.push_str(&format!(" (headers {})", names.join(", ")));
-            }
-            line
+        Transport::Http(h) => {
+            format!("{}{}", h.url, names_suffix("headers", h.headers()))
         }
         Transport::Stream(_) => "in-process".to_owned(),
     }
@@ -963,39 +934,27 @@ fn servers_view(
 ) -> Servers {
     let sources = &loaded.sources;
     let place = loaded.place.as_ref();
-    // The repository whose file names a repository server.
     let defining = |name: &str| {
         place
-            .and_then(|place| place.defining(sources, name))
+            .and_then(|p| p.defining(sources, name))
             .map(|(repo, _)| repo.clone())
     };
     let tools = plugin.tools();
     let prompts = plugin.prompts();
+    let conns = plugin.connections();
     let servers = sources
         .servers
         .iter()
         .map(|(origin, config)| {
-            let connection = plugin
-                .connections()
+            let conn = conns
                 .iter()
                 .find(|c| c.name() == config.name && c.started());
-            let status = connection.map(|connection| connection.status());
-            let listed = connection.map(|c| c.tools()).unwrap_or_default();
-            let resources =
-                connection.map(|c| c.resources()).unwrap_or_default();
-            let templates =
-                connection.map(|c| c.templates()).unwrap_or_default();
-            let prompts: Vec<PromptRow> = prompts
-                .iter()
-                .filter(|prompt| prompt.connection.name() == config.name)
-                .map(|prompt| PromptRow {
-                    command: prompt.command.clone(),
-                    name: prompt.info.name.clone(),
-                    title: prompt.info.title.clone(),
-                    description: prompt.info.description.clone(),
-                    arguments: prompt.info.arguments.clone(),
-                })
-                .collect();
+            let status = conn.map(|c| c.status());
+            let state = if !config.enabled {
+                Some("disabled".to_owned())
+            } else {
+                status.as_ref().map(|s| s.state.to_string())
+            };
             ServerRow {
                 name: config.name.clone(),
                 defined: Defined::of(*origin),
@@ -1003,45 +962,51 @@ fn servers_view(
                 exposure: config.exposure.to_string(),
                 enabled: config.enabled,
                 description: config.description.clone(),
-                // A disabled server is never connected.
-                state: match &status {
-                    _ if !config.enabled => Some("disabled".to_owned()),
-                    status => {
-                        status.as_ref().map(|status| status.state.to_string())
-                    }
-                },
+                state,
                 shared: shared.contains(&config.name),
                 repo: (*origin == Origin::Repo)
                     .then(|| defining(&config.name))
                     .flatten(),
                 off: sources.off.get(&config.name).copied(),
-                error: status.and_then(|status| status.error),
-                tools: listed
+                error: status.and_then(|s| s.error),
+                tools: conn
+                    .map(|c| c.tools())
+                    .unwrap_or_default()
                     .into_iter()
                     .map(|info| ToolRow {
                         name: tools
                             .iter()
-                            .find(|tool| {
-                                tool.server() == config.name
-                                    && tool.info().name == info.name
+                            .find(|t| {
+                                t.server() == config.name
+                                    && t.info().name == info.name
                             })
-                            .map(|tool| {
-                                heiko_agent::tool::AgentTool::name(&**tool)
+                            .map(|t| {
+                                heiko_agent::tool::AgentTool::name(&**t)
                                     .to_owned()
                             }),
                         exposure: config.exposure_of(&info.name).to_string(),
-                        description: info.description.clone(),
+                        description: info.description,
                         annotations: info.annotations,
                         tool: info.name,
                     })
                     .collect(),
-                resources,
-                templates,
-                prompts,
+                resources: conn.map(|c| c.resources()).unwrap_or_default(),
+                templates: conn.map(|c| c.templates()).unwrap_or_default(),
+                prompts: prompts
+                    .iter()
+                    .filter(|p| p.connection.name() == config.name)
+                    .map(|p| PromptRow {
+                        command: p.command.clone(),
+                        name: p.info.name.clone(),
+                        title: p.info.title.clone(),
+                        description: p.info.description.clone(),
+                        arguments: p.info.arguments.clone(),
+                    })
+                    .collect(),
                 entry: (*origin == Origin::Settings)
                     .then(|| settings.servers.get(&config.name).cloned())
                     .flatten(),
-                auth: auth_row(grants, config, connection),
+                auth: auth_row(grants, config, conn),
             }
         })
         .collect();
@@ -1051,34 +1016,29 @@ fn servers_view(
         pending: sources
             .pending
             .iter()
-            .map(|pending| PendingRow {
-                name: pending.server.name.clone(),
-                repo: defining(&pending.server.name).unwrap_or_default(),
-                transport: transport(&pending.server),
-                entry: pending.server.to_entry().unwrap_or(Value::Null),
-                hash: pending.hash.clone(),
-                later: pending.later,
+            .map(|p| PendingRow {
+                name: p.server.name.clone(),
+                repo: defining(&p.server.name).unwrap_or_default(),
+                transport: transport(&p.server),
+                entry: p.server.to_entry().unwrap_or(Value::Null),
+                hash: p.hash.clone(),
+                later: p.later,
             })
             .collect(),
         errors: sources.errors.iter().map(ToString::to_string).collect(),
         user_names,
-        user_file: user_dir
-            .map(|dir| dir.join(USER_FILE).display().to_string()),
+        user_file: user_dir.map(|d| d.join(USER_FILE).display().to_string()),
         repo_files: place
             .iter()
-            .flat_map(|place| &place.repos)
-            .map(|(_, checkout)| {
-                checkout
-                    .join(crate::config::REPO_FILE)
-                    .display()
-                    .to_string()
+            .flat_map(|p| &p.repos)
+            .map(|(_, c)| {
+                c.join(crate::config::REPO_FILE).display().to_string()
             })
             .collect(),
     }
 }
 
-/// How long the host waits for a prompt, at most: a connect and the
-/// server's own timeout fit in it.
+/// How long the host waits for a prompt, at most.
 pub const PROMPT_WAIT: std::time::Duration =
     std::time::Duration::from_secs(120);
 
@@ -1107,11 +1067,7 @@ impl Host {
     }
 }
 
-/// The settings after `act`, or why it is refused. `user_names` are the
-/// names the user's file has; `pending` the servers of the act's
-/// project waiting for approval, as the host reads them now. An
-/// approval and a switch are saved under the act's project, and hold in
-/// it alone.
+/// The settings after `act`, or why it is refused.
 pub fn apply(
     settings: &Settings,
     user_names: &BTreeSet<String>,
@@ -1125,19 +1081,19 @@ pub fn apply(
             .get(name)
             .ok_or_else(|| format!("No server `{name}` was added here."))
     };
+    let find_pending = |server: &str| {
+        pending
+            .iter()
+            .find(|p| p.server.name == server)
+            .ok_or_else(|| format!("`{server}` is not waiting for approval."))
+    };
     match act {
         Act::Approve {
             project,
             server,
             hash,
         } => {
-            let waiting = pending
-                .iter()
-                .find(|pending| pending.server.name == *server)
-                .ok_or_else(|| {
-                    format!("`{server}` is not waiting for approval.")
-                })?;
-            if waiting.hash != *hash {
+            if find_pending(server)?.hash != *hash {
                 return Err(format!(
                     "The entry for `{server}` changed since the page showed \
                      it. Look at it again before approving."
@@ -1150,14 +1106,7 @@ pub fn apply(
             server,
             hash,
         } => {
-            let waiting = pending
-                .iter()
-                .find(|pending| pending.server.name == *server)
-                .ok_or_else(|| {
-                    format!("`{server}` is not waiting for approval.")
-                })?;
-            // The entry changed since: the new one asks for itself.
-            if waiting.hash == *hash {
+            if find_pending(server)?.hash == *hash {
                 next.leave_for_later(project, hash);
             }
         }
@@ -1174,11 +1123,11 @@ pub fn apply(
                 ));
             }
             let entry = server_entry(name, entry)?;
-            let namespace = crate::names::namespace(name);
+            let ns = crate::names::namespace(name);
             if let Some(other) = user_names
                 .iter()
                 .chain(settings.servers.keys())
-                .find(|other| crate::names::namespace(other) == namespace)
+                .find(|other| crate::names::namespace(other) == ns)
             {
                 return Err(format!(
                     "`{name}` clashes with `{other}`: names that differ only \
@@ -1339,6 +1288,35 @@ struct Outside {
     saved: Option<heiko_ui_plugin::SavedSettings>,
 }
 
+impl Outside {
+    fn place(checkout: &Path) -> Place {
+        Place::alone(ProjectId::default(), checkout)
+    }
+
+    fn settings(&self) -> Settings {
+        self.saved
+            .as_ref()
+            .and_then(|s| s.read(NAME, None))
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default()
+    }
+
+    async fn connection(
+        &self,
+        checkout: &Path,
+        server: &str,
+    ) -> Option<Arc<Connection>> {
+        let settings = self.settings();
+        self.host
+            .plugin(Some(&Self::place(checkout)), &settings)
+            .await
+            .connections()
+            .iter()
+            .find(|c| c.name() == server)
+            .cloned()
+    }
+}
+
 impl heiko_ui_plugin::ToolSource for Outside {
     fn call<'a>(
         &'a self,
@@ -1356,8 +1334,6 @@ impl heiko_ui_plugin::ToolSource for Outside {
                 .host
                 .plugin(Some(&Self::place(checkout)), &settings)
                 .await;
-            // A server that only now started lists its tools once it
-            // connects.
             let cancel = tokio_util::sync::CancellationToken::new();
             let settling = join_all(
                 plugin.connections().iter().map(|c| c.settled(&cancel)),
@@ -1368,42 +1344,6 @@ impl heiko_ui_plugin::ToolSource for Outside {
             })?;
             tool.call_outside(args, &cancel).await
         }))
-    }
-}
-
-impl Outside {
-    /// The repository at `checkout`, on its own: outside any run the
-    /// host says where, not for which project, so no project's
-    /// approvals or switches reach it. A repository no person attends
-    /// needs no approval.
-    fn place(checkout: &Path) -> Place {
-        Place::alone(ProjectId::default(), checkout)
-    }
-
-    /// heiko-mcp's settings as they are saved now.
-    fn settings(&self) -> Settings {
-        self.saved
-            .as_ref()
-            .and_then(|saved| saved.read(NAME, None))
-            .and_then(|value| serde_json::from_value(value).ok())
-            .unwrap_or_default()
-    }
-
-    /// The connection to `server` for the repository at `checkout`, if
-    /// it has one.
-    async fn connection(
-        &self,
-        checkout: &Path,
-        server: &str,
-    ) -> Option<Arc<crate::connection::Connection>> {
-        let settings = self.settings();
-        self.host
-            .plugin(Some(&Self::place(checkout)), &settings)
-            .await
-            .connections()
-            .iter()
-            .find(|connection| connection.name() == server)
-            .cloned()
     }
 }
 
@@ -1461,196 +1401,6 @@ impl heiko_ui_plugin::ResourceSource for Outside {
     }
 }
 
-/// The servers of the run's project, for its home, started on its
-/// first run, when it has any that would connect.
-async fn agent_plugins(
-    host: &Host,
-    run: &RunCtx,
-    settings: &Settings,
-) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-    let loaded = host.load(Some(&Place::of_run(run)), settings).await;
-    if !loaded
-        .sources
-        .servers
-        .iter()
-        .any(|(_, server)| server.enabled)
-    {
-        return Ok(Vec::new());
-    }
-    let plugin = host.fresh(
-        &loaded,
-        true,
-        run.services.get::<heiko_ui_plugin::RepoLauncher>(),
-    );
-    Ok(vec![Box::new(RunServers {
-        plugin,
-        runtime: host.runtime.clone(),
-    })])
-}
-
-async fn catalog(
-    host: &Host,
-    cx: &ScopedHostCx,
-    settings: &Settings,
-) -> PluginInfo {
-    // Servers by name, connected where any project connected it.
-    let mut names = BTreeSet::new();
-    let mut connected = BTreeSet::new();
-    let mut sign_in = BTreeSet::new();
-    let mut started = false;
-    let mut pending = 0;
-    let places = std::iter::once(None).chain(
-        cx.projects
-            .iter()
-            .map(|project| Some(Place::of_project(project))),
-    );
-    for place in places {
-        let servers = host.servers(place.as_ref(), settings).await;
-        started |= servers.started;
-        pending += servers.pending.len();
-        for server in &servers.servers {
-            names.insert(server.name.clone());
-            if server.state.as_deref() == Some("connected") {
-                connected.insert(server.name.clone());
-            }
-            if server.state.as_deref() == Some(NEEDS_AUTH) {
-                sign_in.insert(server.name.clone());
-            }
-        }
-    }
-    let description = if names.is_empty() && pending == 0 {
-        "Connects to external MCP servers and exposes their tools, prompts, \
-         and resources to agents."
-            .to_owned()
-    } else {
-        format!(
-            "Connects to external MCP servers — {}.",
-            summary_with_sign_in(
-                names.len(),
-                started.then_some(connected.len()),
-                sign_in.len(),
-                pending
-            )
-        )
-    };
-    PluginInfo {
-        description,
-        page: Some(Link::page("servers").param("project", "")),
-        ..Default::default()
-    }
-}
-
-async fn data(host: &Host, cx: &ScopedHostCx) -> Servers {
-    host.servers(None, &cx.settings(NAME)).await
-}
-
-/// The project's servers: those of the files of all its repositories,
-/// as its first repository has them.
-async fn project_data(
-    host: &Host,
-    project: &ProjectCtx,
-    cx: &ScopedHostCx,
-) -> Servers {
-    let place = Place::of_project(project);
-    host.servers(Some(&place), &cx.settings(NAME)).await
-}
-
-async fn act(
-    host: &Host,
-    action: Value,
-    cx: &ScopedHostCx,
-) -> anyhow::Result<Option<Value>> {
-    let act: Act = serde_json::from_value(action)?;
-    let settings: Settings = cx.settings(NAME);
-    match &act {
-        Act::Prompt {
-            project,
-            command,
-            arguments,
-        } => {
-            let place = place(cx, project.as_deref())?;
-            let reply = match host
-                .prompt(place.as_ref(), &settings, command, arguments)
-                .await
-            {
-                Ok(text) => Reply::Prompt { text },
-                Err(error) => Reply::PromptFailed {
-                    error,
-                    command: format!("/{command} {arguments}")
-                        .trim_end()
-                        .to_owned(),
-                },
-            };
-            return Ok(Some(serde_json::to_value(reply)?));
-        }
-        Act::SignIn { project, server } => {
-            let place = place(cx, project.as_deref())?;
-            let (done_cx, name) = (cx.clone(), server.clone());
-            let url = host
-                .sign_in(place.as_ref(), &settings, server, move |done| {
-                    if let Err(error) = done {
-                        done_cx.alert(
-                            format!("Signing in to {name} did not finish"),
-                            error,
-                        );
-                    }
-                    done_cx.refresh();
-                })
-                .await
-                .map_err(anyhow::Error::msg)?;
-            cx.refresh();
-            let reply = Reply::SignIn {
-                server: server.clone(),
-                url,
-            };
-            return Ok(Some(serde_json::to_value(reply)?));
-        }
-        Act::SignOut { project, server } => {
-            let place = place(cx, project.as_deref())?;
-            host.sign_out(place.as_ref(), &settings, server)
-                .await
-                .map_err(anyhow::Error::msg)?;
-        }
-        Act::Reconnect { project, server } => {
-            let place = place(cx, project.as_deref())?;
-            let plugin = host.plugin(place.as_ref(), &settings).await;
-            let _runtime = host.runtime.enter();
-            match server {
-                Some(server) => plugin.reconnect(server),
-                None => {
-                    for connection in plugin.connections() {
-                        plugin.reconnect(connection.name());
-                    }
-                }
-            }
-        }
-        act => {
-            let _save = host.settings_save.lock().await;
-            let settings: Settings = cx.settings(NAME);
-            let place = match act {
-                Act::Approve { project, .. }
-                | Act::Later { project, .. }
-                | Act::Enable {
-                    project: Some(project),
-                    ..
-                } => place(cx, Some(project))?,
-                _ => None,
-            };
-            let sources = host.sources(place.as_ref(), &settings).await;
-            if let Act::Enable { name, enabled, .. } = act {
-                enabling(&sources, place.is_some(), name, *enabled)
-                    .map_err(anyhow::Error::msg)?;
-            }
-            let user_names = host.user_names().await;
-            let next = apply(&settings, &user_names, &sources.pending, act)
-                .map_err(anyhow::Error::msg)?;
-            cx.save_settings(&next).await?;
-        }
-    }
-    cx.refresh();
-    Ok(None)
-}
-
 /// heiko-mcp on the host.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct McpHost;
@@ -1659,8 +1409,6 @@ impl HostHalf for McpHost {
     type Plugin = McpUi;
     type Host = Host;
 
-    /// The servers of the run's project, started on its first run,
-    /// when it has any that would connect.
     async fn agent_plugins(
         &self,
         host: &Host,
@@ -1670,7 +1418,19 @@ impl HostHalf for McpHost {
         if run.is_external_agent() {
             return Ok(Vec::new());
         }
-        agent_plugins(host, run, settings).await
+        let loaded = host.load(Some(&Place::of_run(run)), settings).await;
+        if !loaded.sources.servers.iter().any(|(_, s)| s.enabled) {
+            return Ok(Vec::new());
+        }
+        let plugin = host.fresh(
+            &loaded,
+            true,
+            run.services.get::<heiko_ui_plugin::RepoLauncher>(),
+        );
+        Ok(vec![Box::new(RunServers {
+            plugin,
+            runtime: host.runtime.clone(),
+        })])
     }
 
     async fn catalog(
@@ -1679,11 +1439,48 @@ impl HostHalf for McpHost {
         cx: &ScopedHostCx,
         settings: &Settings,
     ) -> PluginInfo {
-        catalog(host, cx, settings).await
+        let (mut names, mut connected, mut sign_in) =
+            (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+        let (mut started, mut pending) = (false, 0);
+        let places = std::iter::once(None)
+            .chain(cx.projects.iter().map(|p| Some(Place::of_project(p))));
+        for place in places {
+            let servers = host.servers(place.as_ref(), settings).await;
+            started |= servers.started;
+            pending += servers.pending.len();
+            for s in &servers.servers {
+                names.insert(s.name.clone());
+                if s.state.as_deref() == Some("connected") {
+                    connected.insert(s.name.clone());
+                } else if s.state.as_deref() == Some(NEEDS_AUTH) {
+                    sign_in.insert(s.name.clone());
+                }
+            }
+        }
+        let description = if names.is_empty() && pending == 0 {
+            "Connects to external MCP servers and exposes their tools, \
+             prompts, and resources to agents."
+                .to_owned()
+        } else {
+            format!(
+                "Connects to external MCP servers — {}.",
+                summary_with_sign_in(
+                    names.len(),
+                    started.then_some(connected.len()),
+                    sign_in.len(),
+                    pending,
+                )
+            )
+        };
+        PluginInfo {
+            description,
+            page: Some(Link::page("servers").param("project", "")),
+            ..Default::default()
+        }
     }
 
     async fn data(&self, host: &Host, cx: &ScopedHostCx) -> Servers {
-        data(host, cx).await
+        host.servers(None, &cx.settings(NAME)).await
     }
 
     async fn project_data(
@@ -1692,7 +1489,8 @@ impl HostHalf for McpHost {
         project: &ProjectCtx,
         cx: &ScopedHostCx,
     ) -> Servers {
-        project_data(host, project, cx).await
+        let place = Place::of_project(project);
+        host.servers(Some(&place), &cx.settings(NAME)).await
     }
 
     async fn act(
@@ -1701,7 +1499,96 @@ impl HostHalf for McpHost {
         action: Value,
         cx: &ScopedHostCx,
     ) -> anyhow::Result<Option<Value>> {
-        act(host, action, cx).await
+        let act: Act = serde_json::from_value(action)?;
+        let settings: Settings = cx.settings(NAME);
+        match &act {
+            Act::Prompt {
+                project,
+                command,
+                arguments,
+            } => {
+                let place = place(cx, project.as_deref())?;
+                let reply = match host
+                    .prompt(place.as_ref(), &settings, command, arguments)
+                    .await
+                {
+                    Ok(text) => Reply::Prompt { text },
+                    Err(error) => Reply::PromptFailed {
+                        error,
+                        command: format!("/{command} {arguments}")
+                            .trim_end()
+                            .to_owned(),
+                    },
+                };
+                return Ok(Some(serde_json::to_value(reply)?));
+            }
+            Act::SignIn { project, server } => {
+                let place = place(cx, project.as_deref())?;
+                let (done_cx, name) = (cx.clone(), server.clone());
+                let url = host
+                    .sign_in(place.as_ref(), &settings, server, move |done| {
+                        if let Err(error) = done {
+                            done_cx.alert(
+                                format!("Signing in to {name} did not finish"),
+                                error,
+                            );
+                        }
+                        done_cx.refresh();
+                    })
+                    .await
+                    .map_err(anyhow::Error::msg)?;
+                cx.refresh();
+                let reply = Reply::SignIn {
+                    server: server.clone(),
+                    url,
+                };
+                return Ok(Some(serde_json::to_value(reply)?));
+            }
+            Act::SignOut { project, server } => {
+                let place = place(cx, project.as_deref())?;
+                host.sign_out(place.as_ref(), &settings, server)
+                    .await
+                    .map_err(anyhow::Error::msg)?;
+            }
+            Act::Reconnect { project, server } => {
+                let place = place(cx, project.as_deref())?;
+                let plugin = host.plugin(place.as_ref(), &settings).await;
+                let _runtime = host.runtime.enter();
+                match server {
+                    Some(server) => plugin.reconnect(server),
+                    None => {
+                        for c in plugin.connections() {
+                            plugin.reconnect(c.name());
+                        }
+                    }
+                }
+            }
+            act => {
+                let _save = host.settings_save.lock().await;
+                let settings: Settings = cx.settings(NAME);
+                let place = match act {
+                    Act::Approve { project, .. }
+                    | Act::Later { project, .. }
+                    | Act::Enable {
+                        project: Some(project),
+                        ..
+                    } => place(cx, Some(project))?,
+                    _ => None,
+                };
+                let sources =
+                    host.load(place.as_ref(), &settings).await.sources;
+                if let Act::Enable { name, enabled, .. } = act {
+                    enabling(&sources, place.is_some(), name, *enabled)
+                        .map_err(anyhow::Error::msg)?;
+                }
+                let user_names = host.user_names().await;
+                let next = apply(&settings, &user_names, &sources.pending, act)
+                    .map_err(anyhow::Error::msg)?;
+                cx.save_settings(&next).await?;
+            }
+        }
+        cx.refresh();
+        Ok(None)
     }
 }
 

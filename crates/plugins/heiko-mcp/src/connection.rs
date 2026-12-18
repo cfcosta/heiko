@@ -267,26 +267,21 @@ impl Environment {
         self.auth = store;
         self
     }
-}
 
-impl Environment {
     /// The entry's endpoint, or why it cannot be reached.
     pub(crate) fn endpoint(
         &self,
         config: &ServerConfig,
     ) -> Result<Endpoint, String> {
+        let expand_var = |value: &str| {
+            expand_vars(value, &*self.env).map_err(|name| {
+                format!("the environment variable `{name}` is not set")
+            })
+        };
         let expand = |pairs: &[(String, String)]| {
             pairs
                 .iter()
-                .map(|(key, value)| {
-                    expand_vars(value, &*self.env)
-                        .map(|value| (key.clone(), value))
-                        .map_err(|name| {
-                            format!(
-                                "the environment variable `{name}` is not set"
-                            )
-                        })
-                })
+                .map(|(k, v)| expand_var(v).map(|v| (k.clone(), v)))
                 .collect::<Result<Vec<_>, String>>()
         };
         let home = self.home.as_deref();
@@ -330,11 +325,8 @@ impl Environment {
             Transport::Stream(dial) => Endpoint::Stream(dial.clone()),
         })
     }
-}
 
-impl Environment {
-    /// Where `config`'s sign-in is kept, when OAuth applies: an HTTP
-    /// server without an `Authorization` header, and a grants file.
+    /// Where `config`'s sign-in is kept, when OAuth applies.
     pub fn oauth(
         &self,
         config: &ServerConfig,
@@ -350,13 +342,12 @@ impl Environment {
         Some((store, key))
     }
 
-    /// The configured client's secret, `${VAR}` expanded.
     fn client_secret(
         &self,
         http: &HttpConfig,
     ) -> Result<Option<String>, String> {
         http.oauth()
-            .and_then(|oauth| oauth.client_secret.as_deref())
+            .and_then(|o| o.client_secret.as_deref())
             .map(|secret| {
                 expand_vars(secret, &*self.env).map_err(|name| {
                     format!("the environment variable `{name}` is not set")
@@ -517,6 +508,16 @@ impl Connection {
         })
     }
 
+    fn lock_inner(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner.lock().expect("connection lock")
+    }
+
+    fn lock_watched(
+        &self,
+    ) -> std::sync::MutexGuard<'_, BTreeMap<String, Watched>> {
+        self.watched.lock().expect("watch lock")
+    }
+
     /// Where its sign-in is kept, when OAuth applies to it.
     pub fn oauth(&self) -> Option<(TokenStore, GrantKey)> {
         self.environment.oauth(&self.config)
@@ -525,13 +526,7 @@ impl Connection {
     /// Why it waits for a sign-in, while it does.
     pub fn auth_need(&self) -> Option<AuthNeed> {
         (self.status().state == State::NeedsAuth)
-            .then(|| {
-                self.inner
-                    .lock()
-                    .expect("connection lock")
-                    .auth_need
-                    .clone()
-            })
+            .then(|| self.lock_inner().auth_need.clone())
             .flatten()
     }
 
@@ -581,26 +576,19 @@ impl Connection {
         self.inner.lock().expect("connection lock").auth_fingerprint != now
     }
 
-    /// Drops the session, if any, and connects again: after a sign-in
-    /// or a sign-out. A connect under way began under the grant before,
-    /// so it connects again once it ends.
+    /// Drops the session, if any, and connects again.
     pub fn restart(self: &Arc<Self>) {
-        let mut inner = self.inner.lock().expect("connection lock");
+        let mut inner = self.lock_inner();
         if let Some(session) = inner.session.take() {
             tokio::spawn(async move { session.close().await });
         }
         if inner.phase.take(phase::Input::Restart) != phase::Answer::Connect {
-            // Closed, or a connect under way connects again once it ends.
             return;
         }
         if self.status().state == State::Connected {
             self.set_status(&inner, State::Disconnected, None);
         }
-        if self.begin_connect(&mut inner) {
-            drop(inner);
-            let this = self.clone();
-            tokio::spawn(async move { this.run_connect().await });
-        }
+        self.spawn_connect(inner);
     }
 
     pub fn name(&self) -> &str {
@@ -615,7 +603,6 @@ impl Connection {
         self.origin
     }
 
-    /// A number that grows whenever the tools or instructions change.
     pub fn generation(&self) -> u64 {
         self.generation.load(Ordering::SeqCst)
     }
@@ -624,113 +611,77 @@ impl Connection {
         self.status.borrow().clone()
     }
 
-    /// Publishes the status. It takes the connection's state, so it is
-    /// only published under its lock; a closed connection stays closed.
     fn set_status(&self, inner: &Inner, state: State, error: Option<String>) {
         if inner.phase.is_closed() && state != State::Closed {
             return;
         }
         self.status.send_replace(Status { state, error });
-        self.revision.send_modify(|revision| *revision += 1);
+        self.revision.send_modify(|r| *r += 1);
     }
 
     fn changed(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
-        self.revision.send_modify(|revision| *revision += 1);
+        self.revision.send_modify(|r| *r += 1);
     }
 
-    /// A receiver that sees a change whenever the status, the tools, the
-    /// instructions, the resources, the templates or the prompts change,
-    /// for an interface that shows them. It ends when the connection is
-    /// dropped.
     pub fn watch(&self) -> watch::Receiver<u64> {
         self.revision.subscribe()
     }
 
-    /// The tools last listed.
     pub fn tools(&self) -> Vec<ToolInfo> {
-        self.inner.lock().expect("connection lock").tools.clone()
+        self.lock_inner().tools.clone()
     }
 
     pub fn instructions(&self) -> Option<String> {
-        self.inner
-            .lock()
-            .expect("connection lock")
-            .instructions
-            .clone()
+        self.lock_inner().instructions.clone()
     }
 
-    /// The protocol version the last session agreed on with the server,
-    /// such as `2025-11-25`; none before the first connect.
     pub fn protocol(&self) -> Option<String> {
-        self.inner.lock().expect("connection lock").protocol.clone()
+        self.lock_inner().protocol.clone()
     }
 
-    /// Whether the server lists `tool` now.
     pub fn offers(&self, tool: &str) -> bool {
-        self.inner
-            .lock()
-            .expect("connection lock")
-            .tools
-            .iter()
-            .any(|info| info.name == tool)
+        self.lock_inner().tools.iter().any(|info| info.name == tool)
     }
 
-    /// Whether the server offers resources.
     pub fn offers_resources(&self) -> bool {
-        self.inner
-            .lock()
-            .expect("connection lock")
-            .features
-            .resources
+        self.lock_inner().features.resources
     }
 
-    /// Whether the server offers prompts.
     pub fn offers_prompts(&self) -> bool {
-        self.inner.lock().expect("connection lock").features.prompts
+        self.lock_inner().features.prompts
     }
 
-    /// The resources last listed, but MCP apps' (`ui://`).
     pub fn resources(&self) -> Vec<ResourceInfo> {
-        self.inner
-            .lock()
-            .expect("connection lock")
-            .resources
-            .clone()
+        self.lock_inner().resources.clone()
     }
 
-    /// The resource templates last listed, but MCP apps'.
     pub fn templates(&self) -> Vec<TemplateInfo> {
-        self.inner
-            .lock()
-            .expect("connection lock")
-            .templates
-            .clone()
+        self.lock_inner().templates.clone()
     }
 
-    /// The prompts last listed.
     pub fn prompts(&self) -> Vec<PromptInfo> {
-        self.inner.lock().expect("connection lock").prompts.clone()
+        self.lock_inner().prompts.clone()
     }
 
-    /// Whether it ever started connecting.
     pub fn started(&self) -> bool {
         self.started.load(Ordering::SeqCst)
     }
 
-    /// Starts connecting in the background if it never did: a server
-    /// that failed is not tried again here, only by a call,
-    /// [`Self::connect`] or a reconnect.
     pub fn start(self: &Arc<Self>) {
         if !self.started() {
             self.connect();
         }
     }
 
-    /// Starts connecting in the background, unless the connection is
-    /// connected, connecting, or closed.
     pub fn connect(self: &Arc<Self>) {
-        let mut inner = self.inner.lock().expect("connection lock");
+        self.spawn_connect(self.lock_inner());
+    }
+
+    fn spawn_connect(
+        self: &Arc<Self>,
+        mut inner: std::sync::MutexGuard<'_, Inner>,
+    ) {
         if self.begin_connect(&mut inner) {
             drop(inner);
             let this = self.clone();
@@ -875,20 +826,13 @@ impl Connection {
         ))
     }
 
-    /// A live session, connecting first when there is none. Waits for a
-    /// connect under way. Fails when the connect fails, the connection is
-    /// closed, or `cancel` fires.
     pub(crate) async fn session(
         self: &Arc<Self>,
         cancel: &CancellationToken,
     ) -> Result<Arc<Session>, String> {
         loop {
             if self.grant_changed().await {
-                // Signed in or out since: the session's authorization is
-                // not the grant's any more.
-                let session =
-                    self.inner.lock().expect("connection lock").session.take();
-                if let Some(session) = session {
+                if let Some(session) = self.lock_inner().session.take() {
                     tokio::spawn(async move { session.close().await });
                 }
             } else if self.status().state == State::NeedsAuth {
@@ -897,18 +841,16 @@ impl Connection {
                     .error
                     .unwrap_or_else(|| AuthNeed::default().message()));
             }
-            let live = {
-                let inner = self.inner.lock().expect("connection lock");
-                inner
-                    .session
-                    .as_ref()
-                    .filter(|session| !session.is_closed())
-                    .cloned()
-            };
+            let live = self
+                .lock_inner()
+                .session
+                .as_ref()
+                .filter(|s| !s.is_closed())
+                .cloned();
             if let Some(session) = live {
                 let mut renewing = self.renewing.subscribe();
                 tokio::select! {
-                    _ = renewing.wait_for(|renewing| !renewing) => {}
+                    _ = renewing.wait_for(|r| !r) => {}
                     () = cancel.cancelled() => return Err("cancelled".into()),
                 }
                 return Ok(session);
@@ -916,8 +858,8 @@ impl Connection {
             let mut status = self.status.subscribe();
             self.connect();
             let settled = tokio::select! {
-                status = status.wait_for(|status| status.state != State::Connecting) => {
-                    status.map(|status| status.clone()).ok()
+                s = status.wait_for(|s| s.state != State::Connecting) => {
+                    s.map(|s| s.clone()).ok()
                 }
                 () = cancel.cancelled() => return Err("cancelled".into()),
             };
@@ -930,9 +872,7 @@ impl Connection {
                     state: State::Closed,
                     ..
                 })
-                | None => {
-                    return Err("the connection is closed".into());
-                }
+                | None => return Err("the connection is closed".into()),
                 Some(Status { error, .. }) => {
                     return Err(
                         error.unwrap_or_else(|| "cannot connect".into())
@@ -1033,19 +973,37 @@ impl Connection {
             .await
     }
 
+    fn format_call_error(&self, what: &str, err: CallError) -> String {
+        let server = &self.config.name;
+        match err {
+            CallError::Disconnected => {
+                format!(
+                    "MCP server {server} closed the connection during {what}"
+                )
+            }
+            CallError::Timeout(after) => format!(
+                "MCP server {server} gave no answer to {what} in {} s",
+                after.as_secs_f64()
+            ),
+            CallError::Cancelled => format!("{what} was cancelled"),
+            CallError::Protocol(msg) => {
+                format!("MCP server {server} failed {what}: {msg}")
+            }
+        }
+    }
+
     async fn read_only(
         self: &Arc<Self>,
         request: ReadOnly<'_>,
         cancel: &CancellationToken,
     ) -> Result<Value, String> {
-        let server = self.config.name.clone();
+        let server = &self.config.name;
         let timeout = self.config.timeout();
-        let mut tries = 0;
-        loop {
-            tries += 1;
+        let what = request.what();
+        for attempt in 1..=2 {
             let session = self.session(cancel).await.map_err(|error| {
                 if cancel.is_cancelled() {
-                    format!("{} was cancelled", request.what())
+                    format!("{what} was cancelled")
                 } else {
                     format!("MCP server {server} is not connected: {error}")
                 }
@@ -1073,44 +1031,27 @@ impl Connection {
             };
             match result {
                 Ok(value) => return Ok(value),
-                Err(CallError::Disconnected) => {
+                Err(CallError::Disconnected) if attempt < 2 => {
                     self.lost(&session);
-                    if tries >= 2 {
-                        return Err(format!(
-                            "MCP server {server} closed the connection during {}",
-                            request.what()
-                        ));
+                }
+                Err(err) => {
+                    if matches!(err, CallError::Disconnected) {
+                        self.lost(&session);
                     }
-                }
-                Err(CallError::Timeout(after)) => {
-                    return Err(format!(
-                        "MCP server {server} gave no answer to {} in {} s",
-                        request.what(),
-                        after.as_secs_f64()
-                    ));
-                }
-                Err(CallError::Cancelled) => {
-                    return Err(format!("{} was cancelled", request.what()));
-                }
-                Err(CallError::Protocol(message)) => {
-                    return Err(format!(
-                        "MCP server {server} failed {}: {message}",
-                        request.what()
-                    ));
+                    return Err(self.format_call_error(&what, err));
                 }
             }
         }
+        unreachable!()
     }
 
-    /// Watches the resource `uri`, connecting first when there is no
-    /// session: each time the server says it changed, the watch says so.
-    /// Watches of one resource share one subscription.
+    /// Watches the resource `uri`, connecting first when there is no session.
     pub async fn watch_resource(
         self: &Arc<Self>,
         uri: &str,
         cancel: &CancellationToken,
     ) -> Result<ResourceWatch, WatchError> {
-        let server = self.config.name.clone();
+        let server = &self.config.name;
         let session = self.session(cancel).await.map_err(|error| {
             WatchError::Failed(format!(
                 "MCP server {server} is not connected: {error}"
@@ -1130,56 +1071,34 @@ impl Connection {
         }
         let id = self.watches.fetch_add(1, Ordering::SeqCst);
         let (sender, updates) = mpsc::unbounded_channel();
+        let what = format!("the subscription to {uri}");
         let _subscribing = tokio::select! {
             biased;
             () = cancel.cancelled() => {
-                return Err(WatchError::Failed(format!(
-                    "the subscription to {uri} was cancelled"
-                )));
+                return Err(WatchError::Failed(format!("{what} was cancelled")));
             }
             guard = self.subscribing.lock() => guard,
         };
-        let joined = {
-            let mut watched = self.watched.lock().expect("watch lock");
-            match watched.get_mut(uri) {
-                Some(watched) if Arc::ptr_eq(&watched.session, &session) => {
-                    watched.watchers.insert(id, sender.clone());
-                    true
-                }
-                _ => false,
+        let joined = match self.lock_watched().get_mut(uri) {
+            Some(w) if Arc::ptr_eq(&w.session, &session) => {
+                w.watchers.insert(id, sender.clone());
+                true
             }
+            _ => false,
         };
         if !joined {
             let subscription = session
                 .subscribe_resource(uri, self.config.timeout(), cancel)
                 .await
-                .map_err(|error| {
-                    WatchError::Failed(match error {
-                        CallError::Disconnected => format!(
-                            "MCP server {server} closed the connection as it \
-                             subscribed to {uri}"
-                        ),
-                        CallError::Timeout(after) => format!(
-                            "MCP server {server} gave no answer to the \
-                             subscription to {uri} in {} s",
-                            after.as_secs_f64()
-                        ),
-                        CallError::Cancelled => {
-                            format!("the subscription to {uri} was cancelled")
-                        }
-                        CallError::Protocol(message) => format!(
-                            "MCP server {server} would not subscribe to \
-                             {uri}: {message}"
-                        ),
-                    })
+                .map_err(|err| {
+                    WatchError::Failed(self.format_call_error(&what, err))
                 })?;
-            // A session lost meanwhile already ended its watches.
             if session.is_closed() {
                 return Err(WatchError::Failed(format!(
                     "MCP server {server} closed the connection"
                 )));
             }
-            let replaced = self.watched.lock().expect("watch lock").insert(
+            let replaced = self.lock_watched().insert(
                 uri.to_owned(),
                 Watched {
                     session,
@@ -1199,58 +1118,41 @@ impl Connection {
         ))
     }
 
-    /// How many resources it subscribes to now.
     pub fn subscriptions(&self) -> usize {
-        self.watched.lock().expect("watch lock").len()
+        self.lock_watched().len()
     }
 
-    /// Tells `uri`'s watches on `session` that it changed.
     fn resource_updated(&self, session: &Arc<Session>, uri: &str) {
-        let mut watched = self.watched.lock().expect("watch lock");
-        if let Some(watched) = watched.get_mut(uri)
-            && Arc::ptr_eq(&watched.session, session)
+        if let Some(w) = self.lock_watched().get_mut(uri)
+            && Arc::ptr_eq(&w.session, session)
         {
-            watched
-                .watchers
-                .retain(|_, watcher| watcher.send(()).is_ok());
+            w.watchers.retain(|_, watcher| watcher.send(()).is_ok());
         }
     }
 
-    /// Ends the watch `id` of `uri`; the last one unsubscribes.
     fn unwatch(&self, uri: &str, id: u64) {
         let removed = {
-            let mut watched = self.watched.lock().expect("watch lock");
-            if let Some(entry) = watched.get_mut(uri) {
+            let mut watched = self.lock_watched();
+            let empty = watched.get_mut(uri).is_some_and(|entry| {
                 entry.watchers.remove(&id);
-                if entry.watchers.is_empty() {
-                    watched.remove(uri)
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
+                entry.watchers.is_empty()
+            });
+            empty.then(|| watched.remove(uri)).flatten()
         };
         drop(removed);
     }
 
-    /// Waits until the connection is not connecting, or `cancel`.
     pub async fn settled(&self, cancel: &CancellationToken) {
         let mut status = self.status.subscribe();
         tokio::select! {
-            _ = status.wait_for(|status| status.state != State::Connecting) => {}
+            _ = status.wait_for(|s| s.state != State::Connecting) => {}
             () = cancel.cancelled() => {}
         }
     }
 
-    /// Forgets `session` after it failed under a call: the next call
-    /// connects again.
     pub(crate) fn lost(&self, session: &Arc<Session>) {
-        // Its subscriptions went with it: their watches end, and watch
-        // again on a new one. Drop them outside `watched` so
-        // `ResourceSub::drop` does not run while holding the map lock.
         let dropped: Vec<Watched> = {
-            let mut watched = self.watched.lock().expect("watch lock");
+            let mut watched = self.lock_watched();
             let stale: Vec<String> = watched
                 .iter()
                 .filter(|(_, w)| Arc::ptr_eq(&w.session, session))
@@ -1262,11 +1164,11 @@ impl Connection {
                 .collect()
         };
         drop(dropped);
-        let mut inner = self.inner.lock().expect("connection lock");
+        let mut inner = self.lock_inner();
         if inner
             .session
             .as_ref()
-            .is_some_and(|current| Arc::ptr_eq(current, session))
+            .is_some_and(|c| Arc::ptr_eq(c, session))
         {
             inner.session = None;
             if self.status().state == State::Connected {
@@ -1279,13 +1181,11 @@ impl Connection {
         }
     }
 
-    /// Closes the connection for good.
     pub async fn shutdown(&self) {
-        let dropped =
-            std::mem::take(&mut *self.watched.lock().expect("watch lock"));
+        let dropped = std::mem::take(&mut *self.lock_watched());
         drop(dropped);
         let session = {
-            let mut inner = self.inner.lock().expect("connection lock");
+            let mut inner = self.lock_inner();
             inner.phase.take(phase::Input::Close);
             self.set_status(&inner, State::Closed, None);
             inner.session.take()
@@ -1295,36 +1195,17 @@ impl Connection {
         }
     }
 
-    /// Lists the tools again, after the server said they changed.
     async fn relist(&self, session: &Arc<Session>) {
-        let Ok(tools) = session.list_tools().await else {
-            return;
-        };
-        let mut inner = self.inner.lock().expect("connection lock");
-        if inner
-            .session
-            .as_ref()
-            .is_some_and(|current| Arc::ptr_eq(current, session))
-        {
-            inner.tools = tools;
-            drop(inner);
-            self.changed();
+        if let Ok(tools) = session.list_tools().await {
+            self.update(session, |inner| inner.tools = tools);
         }
     }
-}
 
-impl Connection {
-    /// The server forgot `session` and it goes on anew, as when an HTTP
-    /// server restarts (`docs/reference/mcp.md`, "Lost HTTP sessions"):
-    /// lists what it offers again, listens for list changes again, and
-    /// subscribes every watched resource again, so their watches go on
-    /// and read it again.
     async fn renew(&self, session: &Arc<Session>) {
         session.idle().await;
         if !self.is_current(session) {
             return;
         }
-        /// Clears [`Connection::renewing`] however the renewal ends.
         struct Renewing<'a>(&'a watch::Sender<bool>);
         impl Drop for Renewing<'_> {
             fn drop(&mut self) {
@@ -1334,8 +1215,6 @@ impl Connection {
         self.renewing.send_replace(true);
         let _renewing = Renewing(&self.renewing);
         session.listen_for_changes();
-        // Only lists the server gave: the session may be ending too, and
-        // a list that fails would empty what heiko shows.
         self.relist(session).await;
         if session.features().resources
             && let Ok(lists) = try_list_resources(session).await
@@ -1353,24 +1232,18 @@ impl Connection {
     }
 
     fn is_current(&self, session: &Arc<Session>) -> bool {
-        self.inner
-            .lock()
-            .expect("connection lock")
+        self.lock_inner()
             .session
             .as_ref()
-            .is_some_and(|current| Arc::ptr_eq(current, session))
+            .is_some_and(|c| Arc::ptr_eq(c, session))
     }
 
-    /// Subscribes again every resource watched on `session`. One the
-    /// server refuses now ends its watches, as a lost session's do.
     async fn resubscribe(&self, session: &Arc<Session>) {
         let _subscribing = self.subscribing.lock().await;
         let uris: Vec<String> = self
-            .watched
-            .lock()
-            .expect("watch lock")
+            .lock_watched()
             .iter()
-            .filter(|(_, watched)| Arc::ptr_eq(&watched.session, session))
+            .filter(|(_, w)| Arc::ptr_eq(&w.session, session))
             .map(|(uri, _)| uri.clone())
             .collect();
         for uri in uris {
@@ -1381,24 +1254,17 @@ impl Connection {
                     &CancellationToken::new(),
                 )
                 .await;
-            let mut watched = self.watched.lock().expect("watch lock");
+            let mut watched = self.lock_watched();
             let Some(entry) = watched
                 .get_mut(&uri)
-                .filter(|entry| Arc::ptr_eq(&entry.session, session))
+                .filter(|e| Arc::ptr_eq(&e.session, session))
             else {
-                // Its watches went meanwhile; a new subscription drops,
-                // and unsubscribes.
                 continue;
             };
             match subscribed {
-                Ok(subscription) => {
-                    std::mem::replace(&mut entry.subscription, subscription)
-                        .forget();
-                    // What changed before this subscription reached no
-                    // one: its watchers read it again.
-                    entry
-                        .watchers
-                        .retain(|_, watcher| watcher.send(()).is_ok());
+                Ok(sub) => {
+                    std::mem::replace(&mut entry.subscription, sub).forget();
+                    entry.watchers.retain(|_, w| w.send(()).is_ok());
                 }
                 Err(error) => {
                     tracing::warn!(
@@ -1414,8 +1280,6 @@ impl Connection {
         }
     }
 
-    /// Lists the resources and templates again, after the server said
-    /// they changed.
     async fn relist_resources(&self, session: &Arc<Session>) {
         let (resources, templates) =
             list_resources(&self.config.name, session).await;
@@ -1425,19 +1289,17 @@ impl Connection {
         });
     }
 
-    /// Lists the prompts again, after the server said they changed.
     async fn relist_prompts(&self, session: &Arc<Session>) {
         let prompts = list_prompts(&self.config.name, session).await;
         self.update(session, |inner| inner.prompts = prompts);
     }
 
-    /// Applies `change` if `session` is still the connection's.
     fn update(&self, session: &Arc<Session>, change: impl FnOnce(&mut Inner)) {
-        let mut inner = self.inner.lock().expect("connection lock");
+        let mut inner = self.lock_inner();
         if inner
             .session
             .as_ref()
-            .is_some_and(|current| Arc::ptr_eq(current, session))
+            .is_some_and(|c| Arc::ptr_eq(c, session))
         {
             change(&mut inner);
             drop(inner);
