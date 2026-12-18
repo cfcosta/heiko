@@ -222,7 +222,7 @@ local function grouped_issue_list(board: any, compact: boolean): heiko.Piece
 			local group_header = ui.style(
 				ui.row({
 					ui.style(ui.text(col.title), { text = "body" }),
-					ui.style(ui.text(tostring(#items)), { text = "caption" }),
+					ui.style(ui.text(tostring(#items)), { text = "mono" }),
 				}),
 				{ spacing = "small", align = "center" }
 			)
@@ -335,16 +335,15 @@ local function render(
 	local buttons_per_row = math.clamp(math.floor(available / 100), 2, 8)
 
 	if not compact and available >= 640 then
-		local left_items: { heiko.Piece } = {}
+		local breadcrumb_items: { heiko.Piece } = {}
 		if project_name ~= "" then
-			table.insert(left_items, ui.style(ui.text(project_name), { text = "caption" }))
-			table.insert(left_items, ui.style(ui.text("/"), { text = "caption" }))
+			table.insert(breadcrumb_items, ui.style(ui.text(project_name), { text = "caption" }))
+			table.insert(breadcrumb_items, ui.style(ui.text("/"), { text = "caption" }))
 		end
-		table.insert(left_items, ui.style(ui.text("Issues"), { text = "heading" }))
-		for _, btn in view_buttons do
-			table.insert(left_items, btn)
-		end
-		local left_row = ui.style(ui.row(left_items), { spacing = "small", align = "center" })
+		table.insert(breadcrumb_items, ui.style(ui.text("Issues"), { text = "body" }))
+		local breadcrumb_row = ui.style(ui.row(breadcrumb_items), { spacing = "small", align = "center" })
+		local tabs_row = ui.style(ui.row(view_buttons), { spacing = "small", align = "center" })
+		local left_row = ui.style(ui.row({ breadcrumb_row, tabs_row }), { spacing = "normal", align = "center" })
 
 		local right_items: { heiko.Piece } = {}
 		for _, btn in filter_buttons do
@@ -508,15 +507,8 @@ local function render(
 	for _, col in board.columns do
 		local col_header = ui.style(
 			ui.row({
-				ui.style(
-					ui.button(
-						col.title,
-						kit.dispatch({ kind = "issues_board_column", column = col.id }),
-						"issues-column-" .. col.id
-					),
-					{ selected = col.selected, variant = "ghost" }
-				),
-				ui.style(ui.text(tostring(col.count)), { text = "caption" }),
+				ui.style(ui.text(col.title), { text = "body" }),
+				ui.style(ui.text(tostring(col.count)), { text = "mono" }),
 			}),
 			{ spacing = "small", align = "center" }
 		)

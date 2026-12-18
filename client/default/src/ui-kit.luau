@@ -165,6 +165,10 @@ local function title(text: string, tone: Tone?): heiko.Piece
 	return ui.style(ui.text(text), { text = "title" })
 end
 
+local function display_title(text: string, _compact: boolean?, tone: Tone?): heiko.Piece
+	return title(text, tone)
+end
+
 local function body(text: string, tone: Tone?): heiko.Piece
 	if tone ~= nil then
 		return ui.style(ui.text(text), { text = "body", tone = tone })
@@ -660,6 +664,7 @@ return table.freeze({
 	truncate = truncate,
 	heading = heading,
 	title = title,
+	display_title = display_title,
 	body = body,
 	caption = caption,
 	mono = mono,

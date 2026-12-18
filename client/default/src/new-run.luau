@@ -69,6 +69,25 @@ local function render_launch_row(
 	return ui.style(ui.stack(items), { spacing = "small" })
 end
 
+local function active_project_name(view: any, window: any): string
+	local target: any = if type(view.project) == "string" and #view.project > 0
+		then view.project
+		elseif window ~= nil and window.navigation ~= nil then window.navigation.project
+		else nil
+	if type(target) == "string" and #target > 0 then
+		local projects = if window ~= nil and window.navigation ~= nil then window.navigation.projects else nil
+		if type(projects) == "table" then
+			for _, project in projects do
+				if project.id == target and type(project.name) == "string" and #project.name > 0 then
+					return project.name
+				end
+			end
+		end
+		return target
+	end
+	return ""
+end
+
 local function render_recent_row(
 	recent: any,
 	revision: string,
@@ -84,13 +103,13 @@ local function render_recent_row(
 			},
 			"recent-run-" .. recent.run
 		),
-		{ variant = "ghost" }
+		{ accessible_name = recent.title, variant = "ghost", grow = not compact }
 	)
 	local meta = ui.style(ui.text(kit.run_group(recent.status)), { text = "mono" })
 	if compact then
-		return ui.style(ui.stack({ open_btn, meta }), { spacing = "none", surface = "inset" })
+		return ui.style(ui.stack({ open_btn, meta }), { spacing = "none" })
 	end
-	return ui.style(ui.row({ open_btn, meta }), { justify = "between", align = "center", spacing = "small", surface = "inset" })
+	return ui.style(ui.row({ open_btn, meta }), { justify = "between", align = "center", spacing = "normal" })
 end
 
 local function render_ready_issue_row(
@@ -106,16 +125,16 @@ local function render_ready_issue_row(
 			},
 			"ready-issue-" .. issue.id
 		),
-		{ variant = "ghost", grow = true }
+		{ accessible_name = issue.title, variant = "ghost", grow = true }
 	)
-	local left = ui.style(ui.row({ id_text, open_btn }), { spacing = "small", align = "center", grow = true })
+	local left = ui.style(ui.row({ id_text, open_btn }), { spacing = "normal", align = "center", grow = true })
 	if type(issue.priority) == "string" and #issue.priority > 0 then
 		-- One row at every width: stacked, the growing row had no width
 		-- and the priority's badge took the whole line.
 		local pri = ui.badge(issue.priority, false)
-		return ui.style(ui.row({ left, pri }), { justify = "between", align = "center", spacing = "small", surface = "inset" })
+		return ui.style(ui.row({ left, pri }), { justify = "between", align = "center", spacing = "small" })
 	end
-	return ui.style(ui.row({ left }), { align = "center", spacing = "small", surface = "inset" })
+	return ui.style(ui.row({ left }), { align = "center", spacing = "small" })
 end
 
 local function render(
@@ -128,17 +147,18 @@ local function render(
 		then window.state.new_run
 		else view_arg
 	local compact = window.viewport.width < 720
+	local project_name = active_project_name(view, window)
 
 	local top_parts: { heiko.Piece } = {}
-	if type(view.project) == "string" and #view.project > 0 then
-		table.insert(top_parts, ui.style(ui.text(view.project), { text = "caption" }))
+	if project_name ~= "" then
+		table.insert(top_parts, ui.style(ui.text(project_name), { text = "caption" }))
 		table.insert(top_parts, ui.style(ui.text("/"), { text = "caption" }))
 	end
 	table.insert(top_parts, ui.style(ui.text("New run"), { text = "body" }))
 	local header = ui.style(ui.row(top_parts), { align = "center", spacing = "small" })
 
 	local body_items: { heiko.Piece } = {
-		ui.style(ui.text(view.headline), { text = "title" }),
+		kit.display_title(view.headline, compact),
 	}
 
 	if view.has_composer_slot then
@@ -159,7 +179,10 @@ local function render(
 	local ready_issues = if type(view.ready_issues) == "table" then view.ready_issues else {}
 	if #ready_issues > 0 then
 		local issue_rows: { heiko.Piece } = {}
-		for _, issue in ready_issues do
+		for index, issue in ready_issues do
+			if index > 1 then
+				table.insert(issue_rows, ui.rule())
+			end
 			table.insert(issue_rows, render_ready_issue_row(issue))
 		end
 		table.insert(
@@ -167,14 +190,17 @@ local function render(
 			ui.style(
 				ui.stack({
 					ui.style(ui.text("Ready to pick up"), { text = "caption" }),
-					ui.style(ui.stack(issue_rows), { surface = "card", spacing = "none" }),
+					ui.style(ui.stack(issue_rows), { surface = "card", spacing = "small" }),
 				}),
 				{ spacing = "small" }
 			)
 		)
 	elseif #view.recent_runs > 0 then
 		local recent_rows: { heiko.Piece } = {}
-		for _, recent in view.recent_runs do
+		for index, recent in view.recent_runs do
+			if index > 1 then
+				table.insert(recent_rows, ui.rule())
+			end
 			table.insert(recent_rows, render_recent_row(recent, view.revision, compact))
 		end
 		table.insert(
@@ -182,7 +208,7 @@ local function render(
 			ui.style(
 				ui.stack({
 					ui.style(ui.text("Recent runs"), { text = "caption" }),
-					ui.style(ui.stack(recent_rows), { surface = "card", spacing = "none" }),
+					ui.style(ui.stack(recent_rows), { surface = "card", spacing = "small" }),
 				}),
 				{ spacing = "small" }
 			)

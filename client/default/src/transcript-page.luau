@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 local transcript_text = require("transcript-text")
 local transcript_tools = require("transcript-tools")
 local run_fork = require("run-fork")
@@ -130,6 +131,28 @@ local function render_row(
 	end
 end
 
+local function render_run_header(page: any, chrome: any, compact: boolean): heiko.Piece?
+	local slug = if chrome ~= nil and type(chrome.slug) == "string" and #chrome.slug > 0
+		then chrome.slug
+		elseif page ~= nil and type(page.run) == "string" and #page.run > 0
+		then page.run
+		else nil
+	local title = if chrome ~= nil and type(chrome.title) == "string" and #chrome.title > 0
+		then chrome.title
+		else nil
+	local parts: { heiko.Piece } = {}
+	if slug ~= nil and slug ~= title then
+		table.insert(parts, ui.badge(slug, false))
+	end
+	if title ~= nil then
+		table.insert(parts, kit.display_title(title, compact))
+	end
+	if #parts == 0 then
+		return nil
+	end
+	return ui.style(ui.stack(parts), { spacing = "small", align = "start" })
+end
+
 local function render(
 	page_arg: any,
 	window: any,
@@ -146,33 +169,47 @@ local function render(
 		return ui.style(ui.text("No messages yet."), { text = "caption" })
 	end
 
+	local compact = window ~= nil and window.viewport ~= nil and window.viewport.width < 720
+	local chrome = if state ~= nil and state.run_chrome ~= nil
+		then state.run_chrome
+		else window.run_chrome
 	local text_state = if state ~= nil and state.transcript_text ~= nil
 		then state.transcript_text
 		else window.transcript_text
 	local tools_state = if state ~= nil and state.transcript_tools ~= nil
 		then state.transcript_tools
 		else window.transcript_tools
+	local run_header = render_run_header(page, chrome, compact)
 
 	local content: heiko.Piece
 	if page.count == 0 then
-		content = ui.style(ui.text("No messages yet."), { text = "caption" })
-	elseif page.count <= 64 and (text_state ~= nil or tools_state ~= nil) then
-		local items: { heiko.Piece } = {}
-		local chrome = if state ~= nil and state.run_chrome ~= nil
-			then state.run_chrome
-			else window.run_chrome
-		if chrome ~= nil and type(chrome.title) == "string" and #chrome.title > 0 then
-			table.insert(items, ui.style(ui.text(chrome.title), { text = "title" }))
+		local empty_items: { heiko.Piece } = {}
+		if run_header ~= nil then
+			table.insert(empty_items, run_header)
 		end
+		table.insert(empty_items, ui.style(ui.text("No messages yet."), { text = "caption" }))
+		content = ui.style(ui.stack(empty_items), { spacing = "large", max_width = 760 })
+	elseif page.count <= 64 and (text_state ~= nil or tools_state ~= nil) then
+		local row_items: { heiko.Piece } = {}
 		for index = 0, page.count - 1 do
 			local entry = page.rows[index - page.start + 1]
 			if entry ~= nil then
-				table.insert(items, render_row(entry, window, nav, children))
+				table.insert(row_items, render_row(entry, window, nav, children))
 			else
-				table.insert(items, ui.style(ui.text("Loading message…"), { text = "caption" }))
+				table.insert(row_items, ui.style(ui.text("Loading message…"), { text = "caption" }))
 			end
 		end
-		content = ui.style(ui.stack(items), { spacing = "normal", max_width = 780 })
+		if run_header ~= nil then
+			content = ui.style(
+				ui.stack({
+					run_header,
+					ui.style(ui.stack(row_items), { spacing = "normal" }),
+				}),
+				{ spacing = "large", max_width = 760 }
+			)
+		else
+			content = ui.style(ui.stack(row_items), { spacing = "normal", max_width = 760 })
+		end
 	else
 		local no_mounts: heiko.RootChildren = {}
 		local source: heiko.VirtualSource = {
