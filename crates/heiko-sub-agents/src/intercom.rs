@@ -11,11 +11,15 @@ use std::{
 use async_trait::async_trait;
 use heiko_agent::{
     error::ToolError,
-    tool::{AgentTool, ExecutionMode, Exposure, RunId, ToolCtx, ToolOutput},
+    tool::{ExecutionMode, Exposure, RunId, ToolCtx, ToolOutput},
 };
 use serde_json::{Value, json};
 
-use crate::{RefusingTool, SiblingInfo, SubAgents};
+use crate::{
+    SiblingInfo,
+    SubAgents,
+    tools::{Action, Declaration, RefusingTool, SubAgentTool},
+};
 
 /// Tool name for sibling sub-agent coordination.
 pub const INTERCOM: &str = "intercom";
@@ -221,6 +225,18 @@ impl Intercom {
     }
 }
 
+/// What `intercom` declares: `Exposure::Direct`, so the model and
+/// `codemode` both call it.
+fn declaration() -> Declaration {
+    Declaration {
+        name: INTERCOM,
+        description: Cow::Borrowed(intercom_description()),
+        parameters: intercom_parameters(),
+        execution_mode: ExecutionMode::Parallel,
+        exposure: Exposure::Direct,
+    }
+}
+
 fn intercom_description() -> &'static str {
     "Coordinate with sibling sub-agents spawned under the same parent run. \
      Use `action: \"list\"` to inspect siblings (`run_id`, `title`, `task`, \
@@ -291,23 +307,25 @@ fn format_sibling_line(sibling: &SiblingInfo, unread: usize) -> String {
     format!("- {label} [{}] ({unread} unread) — {task}", sibling.status)
 }
 
-/// Sibling sub-agent intercom tool (`Exposure::Direct`, callable from both the
-/// model and Luau `codemode`).
-pub struct IntercomTool {
+/// Sibling sub-agent intercom tool, callable from both the model and Luau
+/// `codemode`.
+pub type IntercomTool = SubAgentTool<IntercomAction>;
+
+pub struct IntercomAction {
     agents: SubAgents,
     intercom: Intercom,
-    parameters: Value,
 }
 
 impl IntercomTool {
     pub fn new(agents: SubAgents, intercom: Intercom) -> Self {
         Self {
-            agents,
-            intercom,
-            parameters: intercom_parameters(),
+            declared: declaration(),
+            action: IntercomAction { agents, intercom },
         }
     }
+}
 
+impl IntercomAction {
     fn handle_list(&self, parent: &RunId, caller: &RunId) -> ToolOutput {
         let siblings = self.agents.siblings_of(parent, caller);
         let self_unread = self.intercom.unread_count(parent, caller);
@@ -449,27 +467,7 @@ impl IntercomTool {
 }
 
 #[async_trait]
-impl AgentTool for IntercomTool {
-    fn name(&self) -> &str {
-        INTERCOM
-    }
-
-    fn description(&self) -> &str {
-        intercom_description()
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Parallel
-    }
-
-    fn exposure(&self) -> Exposure {
-        Exposure::Direct
-    }
-
+impl Action for IntercomAction {
     async fn call(
         &self,
         args: Value,
@@ -493,13 +491,6 @@ impl RefusingTool {
     /// `intercom` on a run that is no sub-agent: the refusing counterpart
     /// of [`IntercomTool`].
     pub fn intercom() -> Self {
-        Self {
-            name: INTERCOM,
-            description: Cow::Borrowed(intercom_description()),
-            parameters: intercom_parameters(),
-            execution_mode: ExecutionMode::Parallel,
-            exposure: Exposure::Direct,
-            refusal: ONLY_SUBAGENTS_INTERCOM.into(),
-        }
+        Self::refusing(declaration(), ONLY_SUBAGENTS_INTERCOM)
     }
 }
