@@ -18,8 +18,10 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     ABORTED,
     beneath::{Folder, Stat},
+    blocking,
     details::{Entry, EntryKind, Listing},
     path::{Root, gitignore_walk},
+    schema_of,
     truncate::{MAX_BYTES, format_size, truncate_head},
 };
 
@@ -45,11 +47,9 @@ pub struct Ls {
 
 impl Ls {
     pub fn new(root: Root) -> Self {
-        let parameters = serde_json::to_value(schemars::schema_for!(LsArgs))
-            .expect("a generated schema is valid JSON");
         Self {
             root,
-            parameters,
+            parameters: schema_of::<LsArgs>(),
             output_schema: ls_output_schema(),
         }
     }
@@ -120,12 +120,8 @@ impl AgentTool for Ls {
         args: Value,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let args: LsArgs = serde_json::from_value(args)?;
-        let root = self.root.clone();
-        let cancel = ctx.cancel.clone();
         let (text, listing, structured) =
-            tokio::task::spawn_blocking(move || run(&root, args, &cancel))
-                .await??;
+            blocking::run(&self.root, args, &ctx, run).await?;
         let mut output = ToolOutput::text(text);
         output.details = listing.map(serde_json::to_value).transpose()?;
         output.structured = Some(serde_json::to_value(structured)?);
@@ -138,16 +134,7 @@ fn run(
     args: LsArgs,
     cancel: &CancellationToken,
 ) -> Result<(String, Option<Listing>, StructuredListing), ToolError> {
-    if cancel.is_cancelled() {
-        return Err(ToolError::from(ABORTED));
-    }
-    let dir_path = root.resolve_checked(args.path.as_deref().unwrap_or("."))?;
-    if !dir_path.exists() {
-        return Err(ToolError::from(format!(
-            "Path not found: {}",
-            dir_path.display()
-        )));
-    }
+    let dir_path = blocking::start(root, args.path.as_deref(), cancel)?;
     if !dir_path.is_dir() {
         return Err(ToolError::from(format!(
             "Not a directory: {}",

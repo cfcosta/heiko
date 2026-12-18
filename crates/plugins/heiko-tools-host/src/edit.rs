@@ -56,8 +56,7 @@ pub struct Edit {
 
 impl Edit {
     pub fn new(root: Root) -> Self {
-        let parameters = serde_json::to_value(schemars::schema_for!(EditArgs))
-            .expect("a generated schema is valid JSON");
+        let parameters = crate::schema_of::<EditArgs>();
         Self { root, parameters }
     }
 }

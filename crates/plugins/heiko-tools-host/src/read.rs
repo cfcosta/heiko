@@ -153,8 +153,7 @@ impl Read {
         Self {
             root,
             artifacts: None,
-            parameters: serde_json::to_value(schemars::schema_for!(Args))
-                .expect("a generated schema is valid JSON"),
+            parameters: crate::schema_of::<Args>(),
             output_schema: output_schema(),
             description: format!(
                 "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to {MAX_LINES} lines or {}KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.",

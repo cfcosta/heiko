@@ -25,7 +25,9 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     ABORTED,
     SearchError,
+    blocking,
     path::{Root, gitignore_walk},
+    schema_of,
     truncate::{MAX_BYTES, format_size, truncate_head},
 };
 
@@ -77,16 +79,10 @@ pub struct Find {
 
 impl Find {
     pub fn new(root: Root) -> Self {
-        let parameters_schema =
-            serde_json::to_value(schemars::schema_for!(FindArgs))
-                .expect("a generated schema is valid JSON");
-        let output_schema =
-            serde_json::to_value(schemars::schema_for!(FindOutput))
-                .expect("a generated schema is valid JSON");
         Self {
             root,
-            parameters_schema,
-            output_schema,
+            parameters_schema: schema_of::<FindArgs>(),
+            output_schema: schema_of::<FindOutput>(),
         }
     }
 }
@@ -114,12 +110,7 @@ impl AgentTool for Find {
         args: Value,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let args: FindArgs = serde_json::from_value(args)?;
-        let root = self.root.clone();
-        let cancel = ctx.cancel.clone();
-        let result =
-            tokio::task::spawn_blocking(move || run(&root, args, &cancel))
-                .await??;
+        let result = blocking::run(&self.root, args, &ctx, run).await?;
         let mut output = ToolOutput::text(result.text);
         output.structured = Some(
             serde_json::to_value(result.output)
@@ -196,17 +187,7 @@ fn run(
     args: FindArgs,
     cancel: &CancellationToken,
 ) -> Result<FindResult, ToolError> {
-    if cancel.is_cancelled() {
-        return Err(ToolError::from(ABORTED));
-    }
-    let search_path =
-        root.resolve_checked(args.path.as_deref().unwrap_or("."))?;
-    if !search_path.exists() {
-        return Err(ToolError::from(format!(
-            "Path not found: {}",
-            search_path.display()
-        )));
-    }
+    let search_path = blocking::start(root, args.path.as_deref(), cancel)?;
     let limit = args.limit.unwrap_or(DEFAULT_LIMIT) as usize;
     let (full_path_mode, pattern) = effective_pattern(&args.pattern);
     let glob = glob(&pattern)?;

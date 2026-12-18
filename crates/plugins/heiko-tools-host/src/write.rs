@@ -33,8 +33,7 @@ pub struct Write {
 
 impl Write {
     pub fn new(root: Root) -> Self {
-        let parameters = serde_json::to_value(schemars::schema_for!(WriteArgs))
-            .expect("a generated schema is valid JSON");
+        let parameters = crate::schema_of::<WriteArgs>();
         Self { root, parameters }
     }
 }

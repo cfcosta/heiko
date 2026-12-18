@@ -175,8 +175,7 @@ impl ExecCommand {
     pub fn new(root: Root, processes: Processes) -> Self {
         Self {
             root,
-            parameters: serde_json::to_value(schemars::schema_for!(ExecArgs))
-                .expect("a generated schema is valid JSON"),
+            parameters: crate::schema_of::<ExecArgs>(),
             output_schema: output_schema(),
             launcher: None,
             processes,
@@ -327,8 +326,7 @@ impl WriteStdin {
     pub fn new(processes: Processes) -> Self {
         Self {
             processes,
-            parameters: serde_json::to_value(schemars::schema_for!(WriteArgs))
-                .expect("a generated schema is valid JSON"),
+            parameters: crate::schema_of::<WriteArgs>(),
             output_schema: output_schema(),
         }
     }

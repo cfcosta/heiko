@@ -47,7 +47,9 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     ABORTED,
     SearchError,
+    blocking,
     path::{Root, gitignore_walk},
+    schema_of,
     truncate::{
         GREP_MAX_LINE,
         MAX_BYTES,
@@ -91,15 +93,10 @@ pub struct Grep {
 
 impl Grep {
     pub fn new(root: Root) -> Self {
-        let schema = serde_json::to_value(schemars::schema_for!(GrepArgs))
-            .expect("a generated schema is valid JSON");
-        let output_schema =
-            serde_json::to_value(schemars::schema_for!(GrepOutput))
-                .expect("a generated schema is valid JSON");
         Self {
             root,
-            schema,
-            output_schema,
+            schema: schema_of::<GrepArgs>(),
+            output_schema: schema_of::<GrepOutput>(),
         }
     }
 }
@@ -127,12 +124,7 @@ impl AgentTool for Grep {
         args: Value,
         ctx: ToolCtx,
     ) -> Result<ToolOutput, ToolError> {
-        let args: GrepArgs = serde_json::from_value(args)?;
-        let root = self.root.clone();
-        let cancel = ctx.cancel.clone();
-        let result =
-            tokio::task::spawn_blocking(move || run(&root, args, &cancel))
-                .await??;
+        let result = blocking::run(&self.root, args, &ctx, run).await?;
         Ok(ToolOutput {
             structured: Some(
                 serde_json::to_value(result.structured)
@@ -460,17 +452,7 @@ fn run(
     args: GrepArgs,
     cancel: &CancellationToken,
 ) -> Result<GrepResult, ToolError> {
-    if cancel.is_cancelled() {
-        return Err(ToolError::from(ABORTED));
-    }
-    let search_path =
-        root.resolve_checked(args.path.as_deref().unwrap_or("."))?;
-    if !search_path.exists() {
-        return Err(ToolError::from(format!(
-            "Path not found: {}",
-            search_path.display()
-        )));
-    }
+    let search_path = blocking::start(root, args.path.as_deref(), cancel)?;
     let is_dir = search_path.is_dir();
     let limit = args.limit.unwrap_or(DEFAULT_LIMIT).max(1) as usize;
     let context = args.context.unwrap_or(0) as usize;

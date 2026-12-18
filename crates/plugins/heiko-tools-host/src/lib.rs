@@ -19,6 +19,7 @@
 pub mod artifact_grant;
 pub mod artifact_read;
 pub mod beneath;
+mod blocking;
 pub mod edit;
 pub mod errno;
 /// Unix only: it runs commands in their own process group.
@@ -46,6 +47,12 @@ use heiko_tools::ui;
 pub use heiko_tools::ui::ToolsUi;
 
 pub const ABORTED: &str = "Operation aborted";
+
+/// The JSON Schema of `T`, for a tool's arguments or its result.
+pub(crate) fn schema_of<T: schemars::JsonSchema>() -> serde_json::Value {
+    serde_json::to_value(schemars::schema_for!(T))
+        .expect("a generated schema is valid JSON")
+}
 
 /// A search that could not start: its glob or its pattern does not
 /// parse. The model reads the parser's own message.
