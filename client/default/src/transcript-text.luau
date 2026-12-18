@@ -37,7 +37,7 @@ local function render_row(
 					ui.style(ui.badge("C"), { tone = "info" }),
 					ui.style(
 						ui.stack({
-							ui.style(ui.text(label), { text = "body" }),
+							ui.prose(label),
 						}),
 						{ surface = "card", grow = true }
 					),

@@ -16,6 +16,7 @@ use heiko_ui_plugin::client_surface::{
     MountedNativeSlot,
     NativeSlot,
     SurfaceToolCard,
+    SurfaceToolState,
     bool_field,
     bounded_unified_within,
     display_capped as display,
@@ -339,6 +340,12 @@ fn project_edit_card(
         "write" => EditTool::Write,
         _ => return None,
     };
+    if matches!(
+        card.state,
+        SurfaceToolState::Blocked { .. } | SurfaceToolState::Flagged { .. }
+    ) {
+        return None;
+    }
     let args = &card.data.args;
     let details = card.data.result.as_ref().and_then(|r| r.details.as_ref());
 
@@ -402,8 +409,13 @@ fn project_edit_card(
                 }
                 can_open = true;
             } else if unavailable.is_none() {
+                if trim_non_empty(&result.text).is_some() {
+                    return None;
+                }
                 unavailable = Some("Diff unavailable.".into());
             }
+        } else if trim_non_empty(&result.text).is_some() {
+            return None;
         } else {
             unavailable = Some("Diff unavailable.".into());
         }
@@ -585,4 +597,91 @@ fn capture_view(
         selected_artifact,
     };
     Some((run.id, view, slots))
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_ui_plugin::{CallData, CallResult};
+
+    use super::*;
+
+    fn edit_card(
+        state: SurfaceToolState,
+        result: Option<CallResult>,
+    ) -> SurfaceToolCard {
+        SurfaceToolCard {
+            call_id: "c4".into(),
+            tool: "edit".into(),
+            summary: "crates/heiko-ai/src/retry.rs".into(),
+            state,
+            dropped: None,
+            cut: None,
+            data: CallData {
+                args: json!({ "path": "crates/heiko-ai/src/retry.rs" }),
+                result,
+                ..CallData::default()
+            },
+        }
+    }
+
+    #[test]
+    fn blocked_and_flagged_edits_skip_edit_card_projection() {
+        let blocked = edit_card(
+            SurfaceToolState::Blocked {
+                plugin: "heiko-constitution".into(),
+                reason: "Rule R2".into(),
+            },
+            Some(CallResult {
+                text: "Blocked by Rule R2".into(),
+                details: None,
+                error: false,
+            }),
+        );
+        let flagged = edit_card(
+            SurfaceToolState::Flagged {
+                plugin: "heiko-constitution".into(),
+            },
+            None,
+        );
+        let mut slots = Vec::new();
+        assert!(
+            project_edit_card(&blocked, "heiko-agent", &mut slots).is_none()
+        );
+        assert!(
+            project_edit_card(&flagged, "heiko-agent", &mut slots).is_none()
+        );
+        assert!(slots.is_empty());
+    }
+
+    #[test]
+    fn edit_without_diff_but_non_empty_text_skips_edit_card() {
+        let card = edit_card(
+            SurfaceToolState::Done { summary: None },
+            Some(CallResult {
+                text: "Blocked: library code returns errors; no unwrap or expect outside tests."
+                    .into(),
+                details: None,
+                error: false,
+            }),
+        );
+        let mut slots = Vec::new();
+        assert!(project_edit_card(&card, "heiko-agent", &mut slots).is_none());
+        assert!(slots.is_empty());
+    }
+
+    #[test]
+    fn edit_without_diff_and_empty_text_keeps_diff_unavailable() {
+        let card = edit_card(
+            SurfaceToolState::Done { summary: None },
+            Some(CallResult {
+                text: String::new(),
+                details: None,
+                error: false,
+            }),
+        );
+        let mut slots = Vec::new();
+        let projected = project_edit_card(&card, "heiko-agent", &mut slots)
+            .expect("edit card projected");
+        assert_eq!(projected.unavailable.as_deref(), Some("Diff unavailable."));
+    }
 }

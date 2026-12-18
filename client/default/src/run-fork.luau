@@ -25,7 +25,10 @@ local function checkpoint_for_turn(
 end
 
 local function render_checkpoint(checkpoint: any, _nav: heiko.Navigation?, revision: string?): heiko.Piece
-	local turn_key = tostring(checkpoint.turn)
+	local turn_label = tostring(checkpoint.turn)
+	local item_key = if type(checkpoint.id) == "string" and #checkpoint.id > 0
+		then checkpoint.id
+		else turn_label
 	local fork_control: heiko.Piece
 	if checkpoint.can_fork then
 		fork_control = ui.style(
@@ -37,14 +40,14 @@ local function render_checkpoint(checkpoint: any, _nav: heiko.Navigation?, revis
 					turn = checkpoint.turn,
 					revision = checkpoint.revision or revision,
 				},
-				"fork-turn-" .. turn_key
+				"fork-turn-" .. item_key
 			),
-			{ accessible_name = "Fork from turn " .. turn_key, variant = "ghost" }
+			{ accessible_name = "Fork from turn " .. turn_label, variant = "ghost" }
 		)
 	else
 		fork_control = {
 			piece = "row",
-			key = "fork-turn-" .. turn_key,
+			key = "fork-turn-" .. item_key,
 			children = {
 				ui.style(ui.text(checkpoint.label), { text = "caption" }),
 			},
@@ -54,9 +57,9 @@ local function render_checkpoint(checkpoint: any, _nav: heiko.Navigation?, revis
 	return ui.style(
 		{
 			piece = "row",
-			key = "turn-checkpoint-" .. turn_key,
+			key = "turn-checkpoint-" .. item_key,
 			children = {
-				ui.style(ui.text("Turn " .. turn_key .. " ended"), { text = "caption" }),
+				ui.style(ui.text("Turn " .. turn_label .. " ended"), { text = "caption" }),
 				fork_control,
 			},
 		},

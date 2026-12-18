@@ -163,31 +163,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("agent-new", |ws, host| agents(ws, host, AgentsAt::New)),
     ("agents-home", |ws, host| agents(ws, host, AgentsAt::Home)),
     // Background commands & Ask & PR
-    ("background-commands", |ws, _| {
-        ensure_retry_after(ws);
-        let run = run_id();
-        if !has_tool_call(ws, &run, "bg1") {
-            for (_, update) in background_script() {
-                if let Some(view) =
-                    ws.synced.runs.iter_mut().find(|v| v.id == run)
-                {
-                    view.update(update);
-                }
-            }
-            for ended in background_ends() {
-                let _ = ws.apply(
-                    &HostUpdate::CallEnded {
-                        run: run.clone(),
-                        ended,
-                        text: None,
-                        turn: false,
-                    },
-                    0,
-                );
-            }
-        }
-        let _ = ws.navigate(Route::Run(run));
-    }),
+    ("background-commands", |ws, _| open_background_commands(ws)),
     ("ask", |ws, _| ask_at(ws, "ask")),
     ("ask-note", |ws, _| ask_at(ws, "ask-note")),
     ("ask-review", |ws, _| ask_at(ws, "ask-review")),
@@ -978,11 +954,56 @@ fn seed_turn(ws: &mut HeadlessWorkspace, run: &RunId, turn: u32, used: u64) {
     );
 }
 
+fn open_background_commands(ws: &mut HeadlessWorkspace) {
+    ensure_retry_after(ws);
+    let run = run_id();
+    if !has_tool_call(ws, &run, "bg1") {
+        let turn_offset = ws
+            .synced
+            .runs
+            .iter()
+            .find(|v| v.id == run)
+            .map_or(0, |v| v.turn);
+        for (_, mut update) in background_script() {
+            if turn_offset > 0
+                && let heiko_ui_state::view::RunUpdate::Event(event) =
+                    &mut update
+            {
+                match event {
+                    RunEvent::TurnStart { turn, .. }
+                    | RunEvent::TurnEnd { turn, .. } => {
+                        *turn += turn_offset;
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(view) = ws.synced.runs.iter_mut().find(|v| v.id == run)
+            {
+                view.update(update);
+            }
+        }
+        for ended in background_ends() {
+            let _ = ws.apply(
+                &HostUpdate::CallEnded {
+                    run: run.clone(),
+                    ended,
+                    text: None,
+                    turn: false,
+                },
+                0,
+            );
+        }
+    }
+    let _ = ws.navigate(Route::Run(run));
+}
+
 fn open_vcs_log(ws: &mut HeadlessWorkspace) {
     ensure_retry_after(ws);
     let run = run_id();
-    if run_is_empty(ws, &run) {
-        seed_turn(ws, &run, 5, 81_000);
+    if !has_tool_call(ws, &run, LOG_CALL) {
+        if run_is_empty(ws, &run) {
+            seed_turn(ws, &run, 5, 81_000);
+        }
         apply_tool_call(
             ws,
             &run,
@@ -1005,6 +1026,34 @@ fn open_vcs_log(ws: &mut HeadlessWorkspace) {
 fn open_vcs_card(ws: &mut HeadlessWorkspace, call: &str, file: &str) {
     ensure_retry_after(ws);
     let run = run_id();
+    if !has_tool_call(ws, &run, call) {
+        if run_is_empty(ws, &run) {
+            seed_turn(ws, &run, 5, 81_000);
+        }
+        let (tool, args, output) = match call {
+            STATUS_CALL => ("vcs_status", json!({}), crate::change_status()),
+            SHOW_CALL => (
+                "vcs_show",
+                json!({ "change": "onvkmqwo" }),
+                crate::change_show(),
+            ),
+            DIFF_CALL => (
+                "vcs_diff",
+                json!({ "change": "szmltytw" }),
+                crate::change_diff(),
+            ),
+            COMMIT_CALL => (
+                "vcs_commit",
+                json!({
+                    "message": "feat(heiko-ai): honor retry-after on 429 and 503",
+                    "paths": ["crates/heiko-ai/src"],
+                }),
+                crate::change_commit(),
+            ),
+            _ => unreachable!("unknown vcs card call {call}"),
+        };
+        apply_tool_call(ws, &run, call, tool, args, output, false);
+    }
     set_ui_state(
         ws,
         heiko_vcs::ui::NAME,
@@ -1857,4 +1906,65 @@ pub fn open(name: &str, ws: &mut HeadlessWorkspace, host: &DemoHost) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_crdt::ReplicaId;
+    use heiko_ui_state::{view::Item, workspace::headless::HeadlessWorkspace};
+
+    use super::*;
+
+    #[test]
+    fn background_commands_advances_turn_on_non_empty_run() {
+        let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
+        ensure_retry_after(&mut ws);
+        let run = run_id();
+        seed_turn(&mut ws, &run, 1, 12_000);
+
+        open_background_commands(&mut ws);
+        let view = ws
+            .synced
+            .runs
+            .iter()
+            .find(|v| v.id == run)
+            .expect("retry-after run");
+        let turns: Vec<u32> = view
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::TurnEnd { turn, .. } => Some(*turn),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(turns, vec![1, 2]);
+        assert!(has_tool_call(&ws, &run, "bg1"));
+    }
+
+    #[test]
+    fn vcs_screens_insert_tool_calls_on_non_empty_run() {
+        let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
+        ensure_retry_after(&mut ws);
+        let run = run_id();
+        seed_turn(&mut ws, &run, 1, 12_000);
+        open_vcs_log(&mut ws);
+        assert!(has_tool_call(&ws, &run, LOG_CALL));
+
+        for (call_id, file) in [
+            (STATUS_CALL, SHOW_FILE),
+            (SHOW_CALL, SHOW_FILE),
+            (DIFF_CALL, DIFF_FILE),
+            (COMMIT_CALL, DIFF_FILE),
+        ] {
+            let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
+            ensure_retry_after(&mut ws);
+            let run = run_id();
+            seed_turn(&mut ws, &run, 1, 12_000);
+            open_vcs_card(&mut ws, call_id, file);
+            assert!(
+                has_tool_call(&ws, &run, call_id),
+                "vcs card should insert tool call {call_id}"
+            );
+        }
+    }
 }

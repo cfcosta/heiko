@@ -186,15 +186,13 @@ local function render_card(
 	end
 
 	local receipt_label = toggle_receipt_label(card)
-	local chevron = if card.calls_open then "▴" else "▾"
-	local toggle_text = receipt_label .. " " .. chevron
 	local title = if card.subject ~= "" then "codemode " .. card.subject else "codemode"
 	local accessible_toggle = (if card.calls_open then "Hide " else "Show ") .. title .. " (" .. receipt_label .. ")"
 	table.insert(
 		right_parts,
 		ui.style(
 			ui.button(
-				toggle_text,
+				receipt_label,
 				{
 					kind = "codemode_toggle_calls",
 					call_id = card.call_id,
@@ -203,6 +201,7 @@ local function render_card(
 			),
 			{
 				variant = "ghost",
+				icon = if card.calls_open then "down" else "chevron",
 				selected = card.calls_open,
 				accessible_name = accessible_toggle,
 			}

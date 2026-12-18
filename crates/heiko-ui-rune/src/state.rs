@@ -2797,6 +2797,26 @@ impl RuneShellState {
         }
     }
 
+    /// Selects a plugin-contributed inspector tab by its visible title and
+    /// opens the inspector panel on the active run.
+    pub fn select_inspector_tab(&mut self, title: &str) {
+        let Some(run) =
+            self.with_workspace(|ws| ws.selected_client_run().run().cloned())
+        else {
+            return;
+        };
+        if let Some((id, _, _, _)) =
+            crate::shell::luau_root::ui_state::run::inspector_tab_ids(
+                self, &run,
+            )
+            .into_iter()
+            .find(|(_, tab_title, _, _)| tab_title == title)
+        {
+            self.inspector_open = true;
+            self.inspector_selected = Some((run.id, id));
+        }
+    }
+
     /// The run id when the active route is a `Run` screen.
     pub fn active_run_id(&self) -> Option<RunId> {
         self.with_workspace(|ws| match ws.route() {

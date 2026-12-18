@@ -83,23 +83,33 @@ local function render_row(
 		table.insert(left_parts, ui.style(ui.badge(row.mark), { tone = tool_output.tone_for_mark(row.mark) }))
 	end
 
-	local title = if type(row.subject) == "string" and #row.subject > 0
-		then row.tool .. " " .. row.subject
-		else row.tool
+	local has_subject = type(row.subject) == "string" and #row.subject > 0
+	local title = if has_subject then row.tool .. " " .. row.subject else row.tool
 	if row.has_body and not row.always_open then
 		table.insert(
 			left_parts,
 			ui.style(
 				ui.button(
-					title,
+					row.tool,
 					{ kind = "transcript_toggle_tool", call_id = row.call_id },
 					"tool-toggle-" .. row.call_id
 				),
-				{ selected = row.expanded, accessible_name = title, variant = "ghost" }
+				{
+					tone = "info",
+					selected = row.expanded,
+					accessible_name = title,
+					variant = "ghost",
+				}
 			)
 		)
+		if has_subject then
+			table.insert(left_parts, ui.style(ui.text(row.subject), { text = "body" }))
+		end
 	else
-		table.insert(left_parts, ui.style(ui.text(title), { text = "body" }))
+		table.insert(left_parts, ui.style(ui.text(row.tool), { text = "mono", tone = "info" }))
+		if has_subject then
+			table.insert(left_parts, ui.style(ui.text(row.subject), { text = "body" }))
+		end
 	end
 
 	local right_parts: { heiko.Piece } = {}

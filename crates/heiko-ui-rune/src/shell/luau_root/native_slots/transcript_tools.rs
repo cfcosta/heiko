@@ -166,13 +166,14 @@ pub(in crate::shell::luau_root) fn resolve_tool_step(
     };
     let receipt = capped(&raw_receipt, MAX_LABEL_BYTES);
 
-    let fallback = step
-        .body
-        .is_none()
+    let has_card_body =
+        !contributions_by(state, points::CARD_BODY, &at).is_empty();
+    let fallback = (step.body.is_none() && !has_card_body)
         .then(|| fallback_summary(card))
         .flatten();
     let always_open =
-        matches!(step.body, Some(Body::Tree { folds: false, .. }));
+        matches!(step.body, Some(Body::Tree { folds: false, .. }))
+            || (step.body.is_none() && has_card_body);
     let has_body = step.body.is_some() || fallback.is_some();
     let expanded = always_open
         || state
@@ -676,7 +677,7 @@ pub(crate) fn draw_receipt_slot(
     }
     if show_chevron {
         r = r.child(icon(
-            if expanded { Icon::Down } else { Icon::Chevron },
+            if expanded { Icon::Up } else { Icon::Chevron },
             IconSize::SMALL,
             t.dim,
         ));
