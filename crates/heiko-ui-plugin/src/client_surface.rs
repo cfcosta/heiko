@@ -658,7 +658,11 @@ pub fn plugin_input_key(plugin: &str, key: &str, secret: bool) -> String {
 }
 
 pub fn valid_server_name(name: &str) -> bool {
-    name.len() <= 64 && heiko_ui_client::contract::valid_server_name(name)
+    !name.is_empty()
+        && name.len() <= 64
+        && name.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
+        })
 }
 pub fn display_capped(raw: &str, max_bytes: usize) -> String {
     let mut out = String::new();

@@ -99,8 +99,6 @@ pub enum ShellCommand {
     SearchOpen { row: String },
     /// Closes the search palette.
     SearchClose,
-    /// Applies an agent-form action.
-    AgentForm { action: crate::agent_form::Action },
     /// Patches or unsets keys in a unified settings namespace (`heiko.settings.set`/`reset`).
     SettingsPatch {
         namespace: String,

@@ -32,7 +32,6 @@ use sqlx::{
     },
 };
 
-pub(crate) mod client_effects;
 
 /// Maximum bytes in a single KV key.
 pub const MAX_KEY_BYTES: usize = 4 * 1024;
@@ -935,7 +934,6 @@ type StoreCell = Arc<tokio::sync::OnceCell<Arc<Kv>>>;
 pub struct Stores {
     dir: Option<PathBuf>,
     open: RwLock<HashMap<(String, String), StoreCell>>,
-    client_effects: tokio::sync::OnceCell<Arc<client_effects::Ledger>>,
     /// By plugin, the projects its folder held when first looked at:
     /// what it gets since is opened here, so a job that asks each second
     /// reads the folder once.
@@ -976,44 +974,6 @@ impl Stores {
     pub fn with_fuse(mut self, fuse: Arc<Fuse>) -> Self {
         self.fuse = Some(fuse);
         self
-    }
-
-    pub(crate) async fn client_effects(
-        &self,
-    ) -> Result<Arc<client_effects::Ledger>, client_effects::Error> {
-        self.client_effects
-            .get_or_try_init(|| async {
-                use heiko_ai::files::AccountLock;
-
-                let storage = client_effects::Error::Storage;
-                let fuse = self.fuse.clone().unwrap_or_else(Fuse::never);
-                let (kv, lock) = match &self.dir {
-                    Some(dir) => {
-                        let effects = dir.join(".client-effects");
-                        let lock = tokio::time::timeout(
-                            Duration::from_secs(2),
-                            AccountLock::acquire(&effects.join("owner.lock")),
-                        )
-                        .await
-                        .map_err(|_| client_effects::Error::Busy)?
-                        .map_err(|error| storage(error.to_string()))?;
-                        let kv = Kv::open_with_sync(
-                            &effects.join("receipts.db"),
-                            fuse,
-                            SqliteSynchronous::Full,
-                        )
-                        .await
-                        .map_err(storage)?;
-                        (kv, Some(lock))
-                    }
-                    None => (Kv::memory(fuse).await.map_err(storage)?, None),
-                };
-                Ok(Arc::new(
-                    client_effects::Ledger::open(Arc::new(kv), lock).await?,
-                ))
-            })
-            .await
-            .cloned()
     }
 
     /// `plugin`'s store in the project with the id `project`: its own

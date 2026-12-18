@@ -1,17 +1,11 @@
 //! One native gate for pointer, keyboard and accessibility activations.
 
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, Mutex, Weak},
-};
+use std::sync::{Arc, Mutex, Weak};
 
 use serde_json::Value;
 
 use crate::{
-    RecordRef,
     binding::{Handle, Owner, Registry},
-    contract::QueryScope,
-    resolve::PublicPin,
     route::Route,
 };
 
@@ -51,15 +45,6 @@ impl Event {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Proposal {
-    pub scope: QueryScope,
-    pub pin: PublicPin,
-    pub command: String,
-    pub record: RecordRef,
-    pub arguments: BTreeMap<String, Value>,
-}
-
 macro_rules! define_effect {
     (
         fixed { $( $fixed:ident $( ( $fixed_ty:ty ) )? ),* $(,)? }
@@ -75,7 +60,7 @@ macro_rules! define_effect {
 
 define_effect! {
     fixed {
-        Service(Box<Proposal>), Navigate(Route), Back, SelectProject(String),
+        Navigate(Route), Back, SelectProject(String),
         SwitchTab(crate::route::Tab), OpenOverlay(crate::plan::NodeKey),
         DismissOverlay(crate::plan::NodeKey),
         LocalWorkspace(crate::workspace_filter::SelectRepository),
@@ -83,7 +68,6 @@ define_effect! {
         Dispatch(Value),
     }
     bindings {
-        AgentForm => agent_form,
         ProjectPicker => project_picker,
         Search => search,
     }

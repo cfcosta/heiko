@@ -65,8 +65,6 @@ pub struct UiStateSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search: Option<crate::search::View>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub agent_form: Option<crate::agent_form::View>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub issues_graph: Option<serde_json::Value>,
     #[serde(flatten)]
     pub domains: BTreeMap<String, serde_json::Value>,

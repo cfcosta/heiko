@@ -16,7 +16,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock, RwLock},
+    sync::{Arc, RwLock},
     time::Duration,
 };
 
@@ -40,8 +40,6 @@ pub use crate::{
     repository::{ROOT, first_files},
 };
 
-pub mod agent_effects;
-pub mod external_effects;
 mod title_policy;
 
 pub use title_policy::{TitlePolicy, UnavailableTitlePolicy};
@@ -76,11 +74,6 @@ struct Shared {
     /// kept; one is let go as its run goes on again.
     idle: std::sync::Mutex<Vec<(RunPlugin, Arc<Idle>)>>,
     state: RwLock<State>,
-    external_effects: OnceLock<external_effects::Effects>,
-    bundled_agent_form: OnceLock<(
-        String,
-        heiko_ui_client::operation::create::confirmation::GrantRevision,
-    )>,
     title_policy: RwLock<Option<String>>,
     title_policy_settings: Option<heiko_ui_plugin::SavedSettings>,
     /// Versions read from runs' workspaces, by their files' digest: how
@@ -369,8 +362,6 @@ impl Registry {
             live: Default::default(),
             idle: Default::default(),
             state: RwLock::default(),
-            external_effects: OnceLock::new(),
-            bundled_agent_form: OnceLock::new(),
             title_policy: RwLock::default(),
             title_policy_settings: None,
             tried: std::sync::Mutex::default(),
@@ -632,42 +623,6 @@ impl Registry {
             "the search indexes are given before the registry is shared",
         );
         Self(Arc::new(Shared { searches, ..shared }))
-    }
-
-    pub fn with_external_effects(
-        self,
-        handler: Arc<dyn external_effects::Handler>,
-    ) -> Self {
-        let shared = Arc::into_inner(self.0)
-            .expect("the external effect handler is given before the registry is shared");
-        Self(Arc::new(Shared {
-            external_effects: OnceLock::from(external_effects::Effects::new(
-                handler,
-            )),
-            ..shared
-        }))
-    }
-
-    fn external_effects(&self) -> Option<&external_effects::Effects> {
-        if let Some(effects) = self.0.external_effects.get() {
-            return Some(effects);
-        }
-        self.0.agents.get()?;
-        Some(self.0.external_effects.get_or_init(|| {
-            external_effects::Effects::new(Arc::new(
-                agent_effects::AgentEffects(Arc::downgrade(&self.0)),
-            ))
-        }))
-    }
-
-    pub async fn recover_external_effects(
-        &self,
-        host: &str,
-    ) -> Result<(), heiko_ui_plugin::client_services::Error> {
-        if let Some(effects) = self.external_effects() {
-            effects.recover_host(self, host).await?;
-        }
-        Ok(())
     }
 
     /// Each plugin's store in each project.

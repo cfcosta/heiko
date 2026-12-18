@@ -17,9 +17,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::*;
 
-mod create_confirmation;
 mod events;
-pub use create_confirmation::LocalEffectSession;
 use events::handle_workspace_event;
 
 /// What a running [`Host`] emits to its attached frontend (desktop Rune

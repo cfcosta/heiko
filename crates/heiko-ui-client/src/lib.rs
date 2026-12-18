@@ -2,21 +2,17 @@
 
 use std::fmt;
 pub mod activation;
-pub mod agent_form;
 pub mod binding;
 pub mod bridge;
 pub mod common;
 pub mod composer;
-pub mod contract;
 pub mod diagnostic;
-pub mod imports;
 pub mod luau_sdk;
 pub mod oauth_account;
 pub mod operation;
 pub mod plan;
 pub mod points;
 pub mod project_picker;
-pub mod resolve;
 pub mod route;
 pub mod search;
 pub mod workspace_filter;
@@ -66,65 +62,6 @@ impl<'b, C> minicbor::Decode<'b, C> for ApiVersion {
     ) -> Result<Self, minicbor::decode::Error> {
         let value = d.u32()?;
         Self::try_from(value).map_err(minicbor::decode::Error::message)
-    }
-}
-
-pub(crate) mod cbor_unique_map {
-    use std::collections::BTreeMap;
-
-    use minicbor::{Decode, Decoder, Encode, Encoder};
-
-    pub fn encode<T, C, W>(
-        map: &BTreeMap<String, T>,
-        e: &mut Encoder<W>,
-        ctx: &mut C,
-    ) -> Result<(), minicbor::encode::Error<W::Error>>
-    where
-        T: Encode<C>,
-        W: minicbor::encode::Write,
-    {
-        e.map(map.len() as u64)?;
-        for (key, value) in map {
-            e.str(key)?;
-            value.encode(e, ctx)?;
-        }
-        Ok(())
-    }
-
-    pub fn decode<'b, T, C>(
-        d: &mut Decoder<'b>,
-        ctx: &mut C,
-    ) -> Result<BTreeMap<String, T>, minicbor::decode::Error>
-    where
-        T: Decode<'b, C>,
-    {
-        let mut entries = BTreeMap::new();
-        match d.map()? {
-            Some(len) => {
-                for _ in 0..len {
-                    let key = d.str()?.to_owned();
-                    let value = T::decode(d, ctx)?;
-                    if entries.insert(key, value).is_some() {
-                        return Err(minicbor::decode::Error::message(
-                            "duplicate map key",
-                        ));
-                    }
-                }
-            }
-            None => {
-                while d.datatype()? != minicbor::data::Type::Break {
-                    let key = d.str()?.to_owned();
-                    let value = T::decode(d, ctx)?;
-                    if entries.insert(key, value).is_some() {
-                        return Err(minicbor::decode::Error::message(
-                            "duplicate map key",
-                        ));
-                    }
-                }
-                d.skip()?;
-            }
-        }
-        Ok(entries)
     }
 }
 

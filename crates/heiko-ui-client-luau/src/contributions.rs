@@ -9,7 +9,6 @@ use heiko_ui_client::{
     ClientContribution,
     ContributionId,
     points::Point,
-    resolve::PublicPin,
 };
 use mlua::{Error, ErrorContext, Function, Lua, Table, Value};
 
@@ -39,7 +38,6 @@ impl Collection {
     pub fn load(
         program: Program,
         module: String,
-        _pins: BTreeMap<String, PublicPin>,
         cancel: &Cancellation,
     ) -> Result<Self, Failure> {
         let mut vm = ClientVm::new(program.clone())?;

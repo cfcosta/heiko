@@ -30,7 +30,6 @@
 pub mod agent_policy;
 pub mod agents;
 pub mod app;
-pub mod client_services;
 pub mod client_surface;
 pub mod declare;
 pub mod forge;

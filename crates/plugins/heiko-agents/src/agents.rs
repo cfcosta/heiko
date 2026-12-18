@@ -22,7 +22,6 @@ use std::{
     time::Duration,
 };
 
-use heiko_ui_client::operation::create::Frozen;
 use heiko_ui_plugin::{
     By,
     PluginHost,
@@ -35,7 +34,6 @@ use heiko_ui_plugin::{
         DeliveryInput,
         ScheduleEvalInput,
     },
-    client_services::Origin,
     luau::long_string,
 };
 use serde_json::{Value, json};
@@ -59,7 +57,6 @@ use crate::{
     Trigger,
     TriggerKind,
     clock::{self, Clock, SystemClock},
-    creation::{Created, Journal, Recovery, Stage},
     env::{Env, HostEnv},
     event::{Event, Kind},
     poll::{self, Polled},
@@ -186,7 +183,6 @@ struct Inner {
     env: Arc<dyn Env>,
     clock: Arc<dyn Clock>,
     store: Store,
-    creations: PathBuf,
     /// What is kept of each agent, sharded per agent so one agent's disk I/O
     /// never blocks another agent's ticks, streams, or overview reads.
     kept: std::sync::Mutex<BTreeMap<String, KeptSlot>>,
@@ -367,7 +363,6 @@ impl Agents {
             env,
             clock,
             store: Store::at(dir.join("agents")),
-            creations: dir.join("agent-creations"),
             kept: std::sync::Mutex::default(),
             used: std::sync::Mutex::default(),
             told: std::sync::Mutex::new(told),
@@ -1488,135 +1483,6 @@ impl Agents {
             })
             .await
     }
-
-    pub(crate) fn validate_creation(
-        &self,
-        request: &Frozen,
-    ) -> anyhow::Result<()> {
-        let input = CreationArguments::decode(request)?;
-        let _ = input.plan()?;
-        anyhow::ensure!(
-            self.0.env.conversations().is_some(),
-            "This host makes no agents"
-        );
-        Ok(())
-    }
-
-    /// Runs an approved creation once and records each confirmed native identity.
-    pub async fn create_tracked(
-        &self,
-        origin: &Origin,
-        request: &Frozen,
-        authorized: impl Fn() -> bool + Send + Sync,
-    ) -> anyhow::Result<Created> {
-        check_creation_access(&authorized)?;
-        let input = CreationArguments::decode(request)?;
-        let (settings, text) = input.plan()?;
-        let conversations = self
-            .0
-            .env
-            .conversations()
-            .ok_or_else(|| anyhow::anyhow!("This host makes no agents"))?;
-        let journal =
-            Journal::enter(&self.0.creations, origin, request).await?;
-        check_creation_access(&authorized)?;
-        journal.save(Stage::MakingRepository).await?;
-        check_creation_access(&authorized)?;
-        let repository = conversations
-            .make_repo_with_identity(crate::KIND, &input.name)
-            .await?;
-        journal
-            .save(Stage::SavingSettings(repository.clone()))
-            .await?;
-        check_creation_access(&authorized)?;
-        self.0
-            .env
-            .save_created_settings(&repository, settings.clone())
-            .await?;
-        journal.save(Stage::OpeningChat(repository.clone())).await?;
-        check_creation_access(&authorized)?;
-        let chat = conversations.chat_in(&repository.id).await?;
-        let created = Created { repository, chat };
-        journal.save(Stage::StartingTurn(created.clone())).await?;
-        self.with_kept(&input.name, |kept| {
-            kept.chat = Some(created.chat.clone());
-        })
-        .await;
-        check_creation_access(&authorized)?;
-        conversations
-            .turn(Turn {
-                run: created.chat.clone(),
-                text,
-                by: By::Person,
-                model: settings.model_in(&self.live_models()),
-                effort: settings.effort().to_owned(),
-            })
-            .await?;
-        journal.save(Stage::Complete(created.clone())).await?;
-        check_creation_access(&authorized)?;
-        self.0.env.refresh();
-        Ok(created)
-    }
-
-    /// Looks up only the native evidence recorded for this admitted request.
-    pub async fn reconcile_creation(
-        &self,
-        origin: &Origin,
-        request: &Frozen,
-        authorized: impl Fn() -> bool + Send + Sync,
-    ) -> anyhow::Result<Recovery> {
-        check_creation_access(&authorized)?;
-        let state = Journal::recover(&self.0.creations, origin, request).await;
-        check_creation_access(&authorized)?;
-        state
-    }
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CreationArguments {
-    name: String,
-    purpose: String,
-    model: Option<String>,
-    daily_cap: Option<String>,
-    window_secs: Option<String>,
-    #[serde(default)]
-    servers: Vec<String>,
-}
-
-impl CreationArguments {
-    fn plan(&self) -> anyhow::Result<(Settings, String)> {
-        create_plan(
-            &self.name,
-            &self.purpose,
-            self.model.clone(),
-            parse_creation_limit(self.daily_cap.as_deref())?,
-            parse_creation_limit(self.window_secs.as_deref())?,
-            &self.servers,
-        )
-    }
-
-    fn decode(request: &Frozen) -> anyhow::Result<Self> {
-        anyhow::ensure!(
-            request.request().method == "create",
-            "Invalid agent creation method"
-        );
-        let arguments = serde_json::to_value(&request.request().arguments)?;
-        serde_json::from_value(arguments)
-            .map_err(|_| anyhow::anyhow!("Invalid agent creation arguments"))
-    }
-}
-
-fn parse_creation_limit(value: Option<&str>) -> anyhow::Result<Option<u64>> {
-    value
-        .map(str::parse)
-        .transpose()
-        .map_err(|_| anyhow::anyhow!("Invalid agent creation limit"))
-}
-
-fn check_creation_access(authorized: &impl Fn() -> bool) -> anyhow::Result<()> {
-    anyhow::ensure!(authorized(), "Agent creation is unavailable");
-    Ok(())
 }
 
 fn create_plan(

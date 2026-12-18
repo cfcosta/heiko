@@ -2482,9 +2482,6 @@ impl Live {
                 }
                 return;
             }
-            Effect::AgentForm(_) => {
-                return;
-            }
             Effect::OpenOverlay(id) => {
                 let opened_from = current
                     .frame

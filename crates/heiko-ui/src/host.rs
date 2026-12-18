@@ -423,7 +423,7 @@ pub use self::{
         hydrate_workspace,
     },
     config::{HostConfig, megamerge_workspace_name},
-    driver::{HostChannels, HostEventsTx, HostOut, LocalEffectSession},
+    driver::{HostChannels, HostEventsTx, HostOut},
     forecast::RepoForecast,
     history::history,
     landing::{LANDING_INTENT, LandingStep, LandingTarget},

@@ -142,12 +142,8 @@ impl UserData for Navigation {}
 
 impl Root {
     pub fn load(program: Program, module: String) -> Result<Self, Failure> {
-        let collection = Collection::load(
-            program,
-            module,
-            BTreeMap::new(),
-            &Cancellation::default(),
-        )?;
+        let collection =
+            Collection::load(program, module, &Cancellation::default())?;
         Self::from_collection(collection, None)
     }
 
@@ -176,68 +172,6 @@ impl Root {
             self.identity.package.as_str(),
             self.collection.module(),
             self.identity.contribution.as_str(),
-        )
-    }
-
-    /// Runs the form reducer in the selected package's budgeted client VM.
-    pub fn start_agent_form(
-        &self,
-        instance: &str,
-        draft: &Data,
-    ) -> Result<Data, Failure> {
-        self.collection.render(
-            self.identity.contribution.as_str(),
-            Cancellation::default(),
-            |lua| {
-                let module = agent_reducer(lua)?;
-                let init: mlua::Function = module.raw_get("init")?;
-                let model: Value =
-                    init.call((instance, snapshot(lua, draft)?))?;
-                output(lua, model)
-            },
-        )
-    }
-
-    pub fn reduce_agent_form(
-        &self,
-        model: &Data,
-        event: &Data,
-    ) -> Result<(Data, Option<Data>), Failure> {
-        self.collection.render(
-            self.identity.contribution.as_str(),
-            Cancellation::default(),
-            |lua| {
-                let module = agent_reducer(lua)?;
-                let update: mlua::Function = module.raw_get("update")?;
-                let (model, event): (Value, Value) = update
-                    .call((snapshot(lua, model)?, snapshot(lua, event)?))?;
-                let event = (!matches!(event, Value::Nil))
-                    .then(|| output(lua, event))
-                    .transpose()?;
-                Ok((output(lua, model)?, event))
-            },
-        )
-    }
-
-    pub fn agent_form_name(
-        &self,
-        name: &str,
-        purpose: &str,
-    ) -> Result<String, Failure> {
-        self.collection.render(
-            self.identity.contribution.as_str(),
-            Cancellation::default(),
-            |lua| {
-                let Value::Table(module) =
-                    crate::require(lua, "new-agent-form")?
-                else {
-                    return Err(Error::runtime(
-                        "New Agent form has no name rules",
-                    ));
-                };
-                let name_for: mlua::Function = module.raw_get("name_for")?;
-                name_for.call((name, purpose))
-            },
         )
     }
 
@@ -954,22 +888,6 @@ fn navigation(
     search: Option<search::View>,
 ) -> mlua::Result<Table> {
     let nav = lua.create_table()?;
-    bind_view_action::<
-        heiko_ui_client::agent_form::View,
-        heiko_ui_client::agent_form::Action,
-    >(
-        lua,
-        &nav,
-        frame,
-        parse_view_prop(view, "agent_form")?,
-        "agent_form",
-        "this Agent form action is unavailable",
-        |view, action| {
-            let binding = view.bind(action)?;
-            let key = format!("agent-form:{:?}", binding.action);
-            Some((key, Effect::AgentForm(binding)))
-        },
-    )?;
 
     let current = frame.clone();
     nav.raw_set(
@@ -1117,13 +1035,6 @@ fn navigation(
     nav.set_metatable(Some(nav_fallback_metatable(lua)?))?;
     nav.set_readonly(true);
     Ok(nav)
-}
-
-fn agent_reducer(lua: &Lua) -> mlua::Result<Table> {
-    let Value::Table(module) = crate::require(lua, "new-agent-form")? else {
-        return Err(Error::runtime("New Agent state did not return a reducer"));
-    };
-    module.raw_get("state")
 }
 
 static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
@@ -1425,22 +1336,6 @@ fn decode_output<T: serde::de::DeserializeOwned>(
 ) -> mlua::Result<T> {
     client_budget().check_lua_plain(&value)?;
     lua.from_value(value)
-}
-
-fn snapshot(lua: &Lua, value: &Data) -> mlua::Result<Value> {
-    fn freeze(value: &Value) -> mlua::Result<()> {
-        if let Value::Table(table) = value {
-            for pair in table.pairs::<Value, Value>() {
-                freeze(&pair?.1)?;
-            }
-            table.set_readonly(true);
-        }
-        Ok(())
-    }
-    client_budget().check_json(value)?;
-    let value = heiko_luau::value::to_lua(lua, value)?;
-    freeze(&value)?;
-    Ok(value)
 }
 
 #[cfg(test)]

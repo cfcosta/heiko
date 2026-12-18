@@ -137,7 +137,6 @@ pub(super) fn capture(
         settings_store,
         project_picker: None,
         search: None,
-        agent_form: None,
         issues_graph: None,
         domains,
     }

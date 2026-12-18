@@ -133,7 +133,6 @@ fn apply_shell(state: &mut RuneShellState, event: ShellCommand) {
         | ShellCommand::DismissOverlay { .. }
         | ShellCommand::ProjectPickerCancel
         | ShellCommand::ProjectPickerSubmit
-        | ShellCommand::SearchOpen { .. }
-        | ShellCommand::AgentForm { .. } => {}
+        | ShellCommand::SearchOpen { .. } => {}
     }
 }

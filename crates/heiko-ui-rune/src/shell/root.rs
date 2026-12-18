@@ -95,7 +95,6 @@ impl Catalog {
                 let collection = Collection::load(
                     program.clone(),
                     module.clone(),
-                    BTreeMap::new(),
                     &Cancellation::default(),
                 )
                 .map_err(|error| error.safe_summary())?;
