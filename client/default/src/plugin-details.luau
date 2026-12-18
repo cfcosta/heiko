@@ -207,6 +207,7 @@ local function render_overview(
 	end
 
 	local write_btn: heiko.Piece? = nil
+	local write_is_notice = false
 	if chats ~= nil then
 		if chats.can_write_plugin and chats.workspace_available then
 			write_btn = ui.style(
@@ -215,6 +216,7 @@ local function render_overview(
 			)
 		elseif type(chats.notice) == "string" and #chats.notice > 0 then
 			write_btn = ui.style(ui.text(chats.notice), { text = "caption", tone = "warn" })
+			write_is_notice = true
 		end
 	else
 		write_btn = ui.style(
@@ -229,14 +231,18 @@ local function render_overview(
 	if write_btn ~= nil then
 		table.insert(right_items, write_btn)
 	end
+	-- On a narrow window the counts and the action (or the notice that
+	-- takes its place) do not fit on one line: each gets its own.
+	-- A text line wraps; a button keeps its own width in a row.
+	local compact_lines: { heiko.Piece } = {
+		ui.style(ui.text("Your plugins"), { text = "heading" }),
+		right_items[1],
+	}
+	if write_btn ~= nil then
+		table.insert(compact_lines, if write_is_notice then write_btn else ui.row({ write_btn }))
+	end
 	local header = if compact
-		then ui.style(
-			ui.stack({
-				ui.style(ui.text("Your plugins"), { text = "heading" }),
-				ui.style(ui.row(right_items), { spacing = "small", align = "center" }),
-			}),
-			{ spacing = "small" }
-		)
+		then ui.style(ui.stack(compact_lines), { spacing = "small" })
 		else ui.style(
 			ui.row({
 				ui.style(ui.text("Your plugins"), { text = "heading" }),
