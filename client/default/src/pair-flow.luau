@@ -1,3 +1,5 @@
+--!strict
+
 local heiko = require("heiko")
 local ui = heiko.ui
 
@@ -5,50 +7,181 @@ local function dispatch(payload: { [string]: any }): heiko.Action
 	return payload :: any
 end
 
+local function step_row(label: string, mark: string, detail: string?): heiko.Piece
+	local items: { heiko.Piece } = {
+		ui.style(ui.text(label), { text = "body", mark = mark }),
+	}
+	if detail ~= nil and #detail > 0 then
+		table.insert(items, ui.style(ui.text(detail), { text = "caption" }))
+	end
+	return ui.style(ui.stack(items), { surface = "inset", spacing = "none" })
+end
+
 local function render(pair: any, _nav: heiko.Navigation, children: heiko.RootChildren, window: heiko.Window?): heiko.Piece
 	local state: any = if window then (window :: any).state else nil
 	local data: any = if state and state.pair_flow then state.pair_flow else pair
 	local step = data.step
+
 	local heading: string
-	local detail: string
-	local actions: {heiko.Piece} = {}
+	local body_items: { heiko.Piece } = {}
+	local footer_actions: { heiko.Piece } = {}
+	local native = if data.has_native_controls then children["native/pairing-controls"] else nil
+
 	if step == "welcome" then
 		heading = "Pair with your computer"
-		detail = "Scan the QR code from heiko on your computer or enter its address to connect."
-		table.insert(actions, ui.button("Scan QR code", dispatch({kind = "pair_flow_scan"}), "scan"))
-		table.insert(actions, ui.button("Enter address", dispatch({kind = "pair_flow_address"}), "address"))
+		table.insert(
+			body_items,
+			ui.style(
+				ui.stack({
+					ui.text("Scan the QR code from heiko on your computer or enter its address to connect."),
+				}),
+				{ surface = "card", spacing = "small" }
+			)
+		)
+		table.insert(
+			footer_actions,
+			ui.style(
+				ui.button("Scan QR code", dispatch({ kind = "pair_flow_scan" }), "scan"),
+				{ variant = "primary", accessible_name = "Scan QR code" }
+			)
+		)
+		table.insert(
+			footer_actions,
+			ui.style(
+				ui.button("Enter address", dispatch({ kind = "pair_flow_address" }), "address"),
+				{ variant = "secondary", accessible_name = "Enter address" }
+			)
+		)
 	elseif step == "scan" then
 		heading = "Scan pairing code"
-		detail = "Open Phones in heiko on your computer and point the camera at its pairing QR code."
-		table.insert(actions, ui.button("Enter address instead", dispatch({kind = "pair_flow_address"}), "address"))
+		table.insert(
+			body_items,
+			ui.style(
+				ui.stack({
+					ui.style(ui.text("Point the camera at the code on your computer"), { text = "body" }),
+					ui.style(
+						ui.text("Open Phones in heiko on your computer to show the QR code."),
+						{ text = "caption" }
+					),
+				}),
+				{ surface = "card", align = "center", spacing = "small" }
+			)
+		)
+		if native then
+			table.insert(body_items, native)
+		end
+		table.insert(
+			body_items,
+			ui.style(
+				ui.stack({
+					ui.style(ui.text("Pairing"), { text = "caption" }),
+					step_row("Found heiko", "done", "Waiting for QR code on your local network or VPN"),
+					step_row("Certificate matches the code", "done", "Verified automatically from the scanned code"),
+					step_row("Pairing…", "working", nil),
+				}),
+				{ spacing = "none" }
+			)
+		)
+		table.insert(
+			body_items,
+			ui.style(
+				ui.text("The code works once and expires in a few minutes. If the certificate doesn't match, heiko stops here and tells you."),
+				{ text = "caption" }
+			)
+		)
+		table.insert(
+			footer_actions,
+			ui.style(
+				ui.button("Enter address instead", dispatch({ kind = "pair_flow_address" }), "address"),
+				{ variant = "ghost", accessible_name = "Enter address instead" }
+			)
+		)
 	elseif step == "address" then
 		heading = "Enter computer address"
-		detail = "Type your computer's address and pairing code to connect."
+		table.insert(
+			body_items,
+			ui.style(ui.text("Type your computer's address and pairing code to connect."), { text = "caption" })
+		)
+		if native then
+			table.insert(body_items, native)
+		end
 	elseif step == "paired" then
 		heading = "Paired"
-		detail = "Connected to your computer. Your runs and inbox will stay in sync."
-		table.insert(actions, ui.button("Done", dispatch({kind = "pair_flow_done"}), "done"))
+		table.insert(
+			body_items,
+			ui.style(
+				ui.stack({
+					ui.style(ui.text("Connected to your computer"), { text = "body", mark = "done" }),
+					ui.style(ui.text("Your runs and inbox will stay in sync."), { text = "caption" }),
+				}),
+				{ surface = "card", spacing = "small" }
+			)
+		)
+		if native then
+			table.insert(body_items, native)
+		end
+		table.insert(
+			footer_actions,
+			ui.style(
+				ui.button("Done", dispatch({ kind = "pair_flow_done" }), "done"),
+				{ variant = "primary", accessible_name = "Done" }
+			)
+		)
 	else
 		heading = "Computer unreachable"
-		detail = "Check that heiko is running on your computer and try again."
-		table.insert(actions, ui.button("Enter address", dispatch({kind = "pair_flow_address"}), "address"))
+		table.insert(
+			body_items,
+			ui.style(
+				ui.stack({
+					ui.style(
+						ui.text("Check that heiko is running on your computer and try again."),
+						{ text = "body", mark = "failed" }
+					),
+				}),
+				{ surface = "card", spacing = "small" }
+			)
+		)
+		if native then
+			table.insert(body_items, native)
+		end
+		table.insert(
+			footer_actions,
+			ui.style(
+				ui.button("Enter address", dispatch({ kind = "pair_flow_address" }), "address"),
+				{ variant = "secondary", accessible_name = "Enter address" }
+			)
+		)
 	end
-	if data.can_cancel then
-		table.insert(actions, ui.button("Cancel", dispatch({kind = "pair_flow_cancel"}), "cancel"))
-	end
+
+	local header_row_items: { heiko.Piece } = {}
 	if data.can_back then
-		table.insert(actions, ui.button("Back", dispatch({kind = "pair_flow_back"}), "back"))
+		table.insert(
+			header_row_items,
+			ui.style(
+				ui.button("Back", dispatch({ kind = "pair_flow_back" }), "back"),
+				{ variant = "ghost", icon = "back", accessible_name = "Back" }
+			)
+		)
 	end
-	local header = ui.style(ui.stack({
-		ui.style(ui.text(heading), {text = "heading"}),
-		ui.text(detail),
-	}), {spacing = "normal"})
-	local native = if data.has_native_controls then children["native/pairing-controls"] else nil
-	local outgoing = ui.style(ui.row(actions), {spacing = "normal"})
-	if native then
-		return ui.with_header(header, ui.with_footer(native, outgoing))
+	table.insert(header_row_items, ui.style(ui.text(heading), { text = "heading", grow = true }))
+	if data.can_cancel then
+		table.insert(
+			header_row_items,
+			ui.style(
+				ui.button("Cancel", dispatch({ kind = "pair_flow_cancel" }), "cancel"),
+				{ variant = "ghost", accessible_name = "Cancel" }
+			)
+		)
 	end
-	return ui.with_header(header, outgoing)
+
+	local header = ui.style(ui.row(header_row_items), { spacing = "small", align = "center" })
+	local body = ui.style(ui.stack(body_items), { spacing = "normal" })
+
+	if #footer_actions > 0 then
+		local footer = ui.style(ui.row(footer_actions), { spacing = "small", align = "center" })
+		return ui.with_header(header, ui.with_footer(body, footer))
+	end
+	return ui.with_header(header, body)
 end
 
-return table.freeze({render = render})
+return table.freeze({ render = render })

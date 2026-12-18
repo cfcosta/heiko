@@ -257,7 +257,7 @@ local function virtual_issues(
 		key = key,
 		count = count,
 		revision = revision,
-		row_height = if list_style then 44 else 104,
+		row_height = if list_style then 44 else 148,
 		start = 0,
 		rows = items,
 		viewport = window.virtual_lists[key],
@@ -369,6 +369,19 @@ local function render(
 		else
 			table.insert(header_items, left_row)
 		end
+	elseif compact then
+		local top_left = ui.style(ui.row(view_buttons), { spacing = "none", align = "center" })
+		if new_issue_btn ~= nil then
+			table.insert(
+				header_items,
+				ui.style(ui.row({ top_left, new_issue_btn }), { spacing = "small", justify = "between", align = "center" })
+			)
+		else
+			table.insert(header_items, top_left)
+		end
+		if #filter_buttons > 0 then
+			table.insert(header_items, ui.style(ui.row(filter_buttons), { spacing = "small", align = "center" }))
+		end
 	else
 		local title_left: { heiko.Piece } = { ui.style(ui.text("Issues"), { text = "heading" }) }
 		if board.has_book then
@@ -396,23 +409,19 @@ local function render(
 	if compact and board.mode == "board" and #board.columns > 0 then
 		local col_buttons: { heiko.Piece } = {}
 		for _, col in board.columns do
-			local label = string.format("%s (%d)", col.title, col.count)
 			table.insert(
 				col_buttons,
 				ui.style(
 					ui.button(
-						label,
+						col.title,
 						dispatch({ kind = "issues_board_column", column = col.id }),
 						"issues-column-" .. col.id
 					),
-					{ selected = col.selected, variant = "tab" }
+					{ selected = col.selected, variant = "tab", badge = tostring(col.count) }
 				)
 			)
 		end
-		local cols_per_line = math.clamp(math.floor(available / 130), 2, 6)
-		for _, line in chunk_rows(col_buttons, cols_per_line, "small") do
-			table.insert(header_items, line)
-		end
+		table.insert(header_items, ui.style(ui.row(col_buttons), { spacing = "none", align = "center" }))
 	end
 
 	local moves = if board.has_moves then children["native/issues-proposed-moves"] else nil
@@ -462,6 +471,13 @@ local function render(
 		end
 		if #col_items == 0 then
 			return ui.with_header(header, ui.style(ui.stack({}), { surface = "drop_zone" }))
+		end
+		if #col_items <= 64 then
+			local cards: { heiko.Piece } = {}
+			for _, item in col_items do
+				table.insert(cards, issue_piece(item, false))
+			end
+			return ui.with_header(header, ui.style(ui.stack(cards), { spacing = "small" }))
 		end
 		return ui.with_header(
 			header,
