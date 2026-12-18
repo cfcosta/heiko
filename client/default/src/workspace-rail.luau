@@ -483,7 +483,7 @@ local function render_run_row(
 			),
 		}
 		else {
-			ui.style(ui.row({ toggle, open_btn }), { spacing = "small" }),
+			ui.style(ui.row({ toggle, open_btn }), { spacing = "small", align = "center" }),
 			kit.caption(table.concat(meta_parts, " · "), standing_tone),
 		}
 
@@ -584,18 +584,22 @@ local function render_rail(rail: any, show_your_changes_summary: boolean, compac
 			)
 		)
 	end
-	table.insert(items, ui.style(ui.row(head_items), { spacing = "small", justify = "between", align = "center" }))
+	local runs_items: { heiko.Piece } = {
+		ui.style(ui.row(head_items), { spacing = "small", justify = "between", align = "center" }),
+	}
 
 	if #rail.runs == 0 then
-		table.insert(items, kit.caption("No active runs."))
+		table.insert(runs_items, kit.caption("No active runs."))
 	else
 		local multi_repo = #rail.repo_names > 1
 		for _, row in rail.runs do
-			table.insert(items, render_run_row(rail.project, rail.snapshot_revision, row, multi_repo, compact))
+			table.insert(runs_items, render_run_row(rail.project, rail.snapshot_revision, row, multi_repo, compact))
 		end
 	end
 
-	return kit.stack(items, if compact then "none" else "small")
+	table.insert(items, kit.stack(runs_items, if compact then "none" else "small"))
+
+	return kit.stack(items, if compact then "none" else "normal")
 end
 
 local function render_main_anchor(sync: any): heiko.Piece
@@ -686,7 +690,7 @@ local function render(
 	end
 
 	local rail_width = if available >= 1000 then 304 else 252
-	local left_column = ui.with_footer(main_anchor, render_rail(rail, true, false))
+	local left_column = kit.stack({ render_rail(rail, true, false), main_anchor }, "normal")
 	local right_items: { heiko.Piece } = {}
 	for _, banner in banners do
 		table.insert(right_items, banner)
