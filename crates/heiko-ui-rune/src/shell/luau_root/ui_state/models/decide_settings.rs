@@ -248,7 +248,7 @@ pub(crate) fn confirm_key(
 
 fn placement_for(route: &Route) -> Option<Placement> {
     match route {
-        Route::Models => Some(Placement::Models),
+        Route::Models | Route::Accounts => Some(Placement::Models),
         Route::Plugin { plugin, page, .. }
             if plugin == PLUGIN_NAME && page == KEY_PAGE =>
         {

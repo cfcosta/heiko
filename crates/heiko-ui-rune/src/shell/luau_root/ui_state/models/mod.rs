@@ -62,18 +62,32 @@ pub(super) fn populate(
     project: Option<&str>,
 ) {
     let route = state.with_workspace(|ws| ws.route().clone());
-    let has_accounts =
-        models_page::Accounts::capture(state, &route, project).is_some();
+    let accounts = models_page::Accounts::capture(state, &route, project)
+        .map_or(0, |accounts| accounts.count());
 
+    let phone = super::super::phone_layout(state);
     if let Some(view) = state.with_workspace(|ws| {
         models_page::Index::capture(
             ws,
-            has_accounts,
+            accounts,
+            phone,
             state.open_model_selector.as_deref(),
         )
         .map(|index| index.full_view(state.models_page_error))
     }) {
         insert_view(map, "models_page", view);
+    }
+    if models_page::Screen::of(&route, phone)
+        == Some(models_page::Screen::Accounts)
+    {
+        let view = state.with_workspace(|ws| {
+            models_page::AccountsView::capture(
+                ws,
+                accounts,
+                state.open_model_selector.as_deref(),
+            )
+        });
+        insert_view(map, "model_accounts", view);
     }
 
     populate_oauth(map, state, &state.openrouter_signin, "openrouter_account");

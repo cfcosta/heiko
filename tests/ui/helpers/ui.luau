@@ -240,6 +240,18 @@ function ui.assert_no_canary(app, canary)
 	end
 end
 
+-- Shows the accounts of the Models screen the app is on. In the phone's
+-- layout they are on a page of their own, behind the screen's Accounts row,
+-- which this opens; a wider window has them on the screen already.
+function ui.open_accounts(app)
+	for _, element in ipairs(app:elements()) do
+		if element.kind == "button" and element.text == "Accounts" then
+			ui.click_button(app, "Accounts")
+			return
+		end
+	end
+end
+
 function ui.quiet(app)
 	t.equal(app:take_events(), {})
 	t.equal(app:take_clipboard(), {})

@@ -63,6 +63,7 @@ t.screen("client_openrouter_account_replays_setup_and_models_lifecycle_and_same_
 		-- Models placement: switch between two same-label accounts, then sign out.
 		app:open("models")
 		owner(app, "Models")
+		ui.open_accounts(app)
 		publish_openrouter(app, {
 			sign_in = { state = "connected", account = "Work" },
 			accounts = {
@@ -86,6 +87,7 @@ t.screen("client_openrouter_account_rejects_late_callback_redacts_tokens_and_blo
 		app:fresh()
 		app:resize(width, 900)
 		app:open("models")
+		ui.open_accounts(app)
 		publish_openrouter(app, {
 			sign_in = {
 				state = "waiting",

@@ -96,6 +96,12 @@ fn apply_shell(state: &mut RuneShellState, event: ShellCommand) {
                 "workspace" => Some(Route::Workspace),
                 _ => None,
             };
+            // The accounts' own page is the phone layout's, opened
+            // from the Models screen that keeps them behind a row.
+            let accounts = route == "accounts"
+                && super::phone_layout(state)
+                && state.with_workspace(|ws| ws.route() == &Route::Models);
+            let target = target.or(accounts.then_some(Route::Accounts));
             if let Some(target) = target {
                 state.navigate_workspace(target);
             }

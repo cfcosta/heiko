@@ -165,14 +165,17 @@ pub(super) fn apply(state: &mut RuneShellState, event: ModelsDispatchEvent) {
     }
     match event {
         ModelsDispatchEvent::ModelsSelect { row } => {
+            let phone = super::super::phone_layout(state);
             if let Some(index) = state.with_workspace(|ws| {
-                models_page::Index::capture(ws, false, None)
+                models_page::Index::capture(ws, 0, phone, None)
             }) {
                 index.select_row(state, &row);
             }
         }
         ModelsDispatchEvent::ModelsRefresh => {
-            if state.with_workspace(|ws| ws.route() == &Route::Models) {
+            if state.with_workspace(|ws| {
+                matches!(ws.route(), Route::Models | Route::Accounts)
+            }) {
                 state
                     .pending_workspace_events
                     .push(WorkspaceEvent::RefreshModels);

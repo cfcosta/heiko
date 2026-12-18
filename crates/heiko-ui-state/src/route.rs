@@ -51,6 +51,10 @@ pub enum Route {
     PullRequest(RunId),
     /// Model settings: defaults, what the picker shows, what to ask about.
     Models,
+    /// The accounts of the Models screen on a page of their own, as a
+    /// phone shows them: its Models screen has the height for the
+    /// models alone. A wider window draws the Models screen for it.
+    Accounts,
     /// The open project's repositories: each one's branch, the runs
     /// working in it, and what is not pushed.
     Repositories,
@@ -222,7 +226,9 @@ impl Route {
                 }
             }
             Self::History => "history".to_owned(),
-            Self::Models => "models".to_owned(),
+            // The accounts' own page is the Models screen's: it has no
+            // slug of its own, and a wider window draws Models for it.
+            Self::Models | Self::Accounts => "models".to_owned(),
             Self::Plugins => "plugins".to_owned(),
             Self::Repositories => "repositories".to_owned(),
             Self::Workspace => "workspace".to_owned(),
@@ -328,6 +334,7 @@ impl Route {
             Self::History
             | Self::Plugins
             | Self::Models
+            | Self::Accounts
             | Self::More
             | Self::Active
             | Self::Workspace => Tab::More,
@@ -351,6 +358,7 @@ impl Route {
             Self::Pair(step) => step.title(),
             Self::PullRequest(_) => "Review & ship",
             Self::Models => "Models",
+            Self::Accounts => "Accounts",
             Self::Repositories => "Repositories",
             Self::Workspace => "Workspace",
             Self::Active => "Active work",
@@ -437,6 +445,7 @@ impl From<&Route> for client::Route {
                 run: run.0.to_string(),
             },
             Route::Models => Self::Models,
+            Route::Accounts => Self::Accounts,
             Route::Repositories => Self::Repositories,
             Route::Active => Self::Active,
             Route::Workspace => Self::Workspace,
@@ -535,6 +544,7 @@ impl Route {
                 Self::PullRequest(run_id(run, "run")?)
             }
             client::Route::Models => Self::Models,
+            client::Route::Accounts => Self::Accounts,
             client::Route::Repositories => Self::Repositories,
             client::Route::Active => Self::Active,
             client::Route::Workspace => Self::Workspace,
@@ -625,6 +635,7 @@ mod tests {
             Route::Plugins,
             Route::PullRequest(run),
             Route::Models,
+            Route::Accounts,
             Route::Repositories,
             Route::Active,
             Route::Workspace,

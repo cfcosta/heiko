@@ -15,6 +15,7 @@ local BEFORE_WORK_ROUTES: { RouteMatcher } = {
 	{ id = "inbox-list", active = function(_, s) return s ~= nil and s.inbox_list ~= nil end },
 	{ id = "repository-rows", active = function(_, s) return s ~= nil and s.repository_rows ~= nil end },
 	{ id = "models-page", active = function(_, s) return s ~= nil and s.models_page ~= nil end },
+	{ id = "model-accounts", active = function(_, s) return s ~= nil and s.model_accounts ~= nil end },
 	{ id = "plugin-directory", active = function(_, s) return s ~= nil and s.plugin_directory ~= nil end },
 	{ id = "phone-lists", active = function(_, s) return s ~= nil and s.phone_list ~= nil end },
 	{ id = "issues-board", active = function(_, s) return s ~= nil and s.issues_board ~= nil end },

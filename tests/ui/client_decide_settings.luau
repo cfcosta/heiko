@@ -44,6 +44,7 @@ t.screen("client_decide_settings_navigates_saves_observes_and_forgets_from_model
 		app[layout](app)
 		app:open("client-models")
 		ui.assert_default_root(app, "Models")
+		ui.open_accounts(app)
 		publish_decide(app, { keyed = false })
 		app:assert_text("No key")
 		app:assert_layout_clean()
@@ -111,6 +112,7 @@ t.screen("client_decide_settings_rejects_scope_change_stale_success_invalid_and_
 	app:desktop()
 	app:open("client-models")
 	ui.assert_default_root(app, "Models")
+	ui.open_accounts(app)
 	publish_decide(app, { keyed = false })
 
 	-- Invalid key is rejected without leaking the input or emitting PluginAct.

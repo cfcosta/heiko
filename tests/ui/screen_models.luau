@@ -42,10 +42,11 @@ end)
 local first = { id = "model-first", name = "Shared label", provider = "Alpha" }
 local second = { id = "model-second", name = "Shared label", provider = "Beta" }
 
-local function publish(app, models, active, beta)
+local function publish(app, models, active, beta, connected)
 	app:seed_catalog({
 		models = models,
 		default_model = active,
+		chatgpt_connected = connected,
 		providers = {
 			{ id = "Alpha", label = "Alpha", signed_in = true },
 			{ id = "Beta", label = "Beta", signed_in = beta },
@@ -100,22 +101,33 @@ for _, layout in ipairs({"desktop", "phone"}) do
 	end)
 end
 
--- A phone's Models page had no room left for its models: the panels of the
--- providers that run a CLI on the computer filled it. They are not mounted
--- in the phone's layout, where nothing in them can be done, and stay on the
--- computer. The computer's phone preview keeps the accounts a person signs
--- in to there; a phone itself has none of them.
+-- A phone's Models page had no room left for its models: the accounts
+-- filled it, and the page does not scroll. In the phone's layout the models
+-- come first and the accounts are on a page of their own, behind one row.
+-- The panels of the providers that run a CLI on the computer are mounted on
+-- neither, where nothing in them can be done. A wider window keeps the
+-- accounts beside the models, those panels among them.
 local cli_panels = { "Claude Code", "Antigravity" }
 local account_cards = { "ChatGPT", "OpenRouter", "Google AI Ultra" }
+-- What a ChatGPT account that is signed in, with a second account, shows:
+-- the tallest state of its card.
+local signed_in = { "Runs use your ChatGPT plan", "you@work.example" }
 
-t.screen("client_models_page phone mounts no CLI account panel and its first model is pressable", function(app)
+local function assert_no_account(app)
+	for _, panel in ipairs(cli_panels) do ui.assert_not_text(app, panel) end
+	for _, card in ipairs(account_cards) do ui.assert_not_text(app, card) end
+	for _, line in ipairs(signed_in) do ui.assert_not_text(app, line) end
+end
+
+-- The models the app and its plugins use are a card among the accounts.
+local app_models = "App & plugin models"
+
+t.screen("client_models_page phone shows its models first with the accounts behind one row", function(app)
 	app:phone()
 	app:open("client-models")
-	publish(app, { first, second }, second.id, true)
-	for _, panel in ipairs(cli_panels) do ui.assert_not_text(app, panel) end
-	if app:root().platform ~= "phone" then
-		for _, card in ipairs(account_cards) do app:assert_text(card) end
-	end
+	publish(app, { first, second }, second.id, true, true)
+	assert_no_account(app)
+	if app:root().platform ~= "phone" then ui.assert_not_text(app, app_models) end
 	app:take_events()
 	app:assert_hittable("Shared label · model-first")
 	app:click("Shared label · model-first")
@@ -123,17 +135,45 @@ t.screen("client_models_page phone mounts no CLI account panel and its first mod
 	t.equal(#changes, 1)
 	t.equal(changes[1].choice.model, "model-first")
 	app:assert_layout_clean()
+
+	if app:root().platform == "phone" then
+		-- A phone itself has no account to sign in to, and so no row.
+		ui.assert_not_text(app, "accounts and providers")
+		return
+	end
+
+	publish(app, { first, second }, first.id, true, true)
+	app:assert_text("Alpha · 200k context · Active model")
+	app:assert_text("accounts and providers")
+	ui.click_button(app, "Accounts")
+	ui.assert_default_root(app, "Accounts")
+	for _, card in ipairs(account_cards) do app:assert_text(card) end
+	for _, line in ipairs(signed_in) do app:assert_text(line) end
+	app:assert_text(app_models)
+	for _, panel in ipairs(cli_panels) do ui.assert_not_text(app, panel) end
+	ui.assert_not_hittable(app, "Shared label · model-first")
+	t.equal(ui.events(app, "SetDefaultModel"), {})
+
+	ui.click_button(app, "Back")
+	ui.assert_default_root(app, "Models")
+	assert_no_account(app)
+	app:assert_text("Alpha · 200k context · Active model")
+	app:assert_hittable("Shared label · model-second")
+	app:assert_layout_clean()
 end)
 
-t.screen("client_models_page desktop keeps the CLI account panels", function(app)
+t.screen("client_models_page desktop keeps the accounts and the CLI panels beside its models", function(app)
 	app:desktop()
 	app:open("client-models")
 	if app:root().platform == "phone" then
 		return
 	end
-	publish(app, { first, second }, second.id, true)
+	publish(app, { first, second }, second.id, true, true)
 	for _, panel in ipairs(cli_panels) do app:assert_text(panel) end
 	for _, card in ipairs(account_cards) do app:assert_text(card) end
+	for _, line in ipairs(signed_in) do app:assert_text(line) end
+	app:assert_text(app_models)
+	ui.assert_not_text(app, "accounts and providers")
 	app:assert_hittable("Shared label · model-first")
 	app:assert_layout_clean()
 end)

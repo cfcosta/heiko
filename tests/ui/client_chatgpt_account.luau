@@ -63,6 +63,7 @@ t.screen("client_chatgpt_account_three_states_switch_reauth_consent_and_cancel",
 		-- request reauth with consent=true and consent=false, then sign out.
 		app:open("models")
 		owner(app, "Models")
+		ui.open_accounts(app)
 		publish_chatgpt(app, {
 			sign_in = { state = "none" },
 			accounts = {
@@ -112,6 +113,7 @@ t.screen("client_chatgpt_account_drops_stale_attempt_and_blocks_consent_escalati
 		app:fresh()
 		app:resize(width, 900)
 		app:open("client-models")
+		ui.open_accounts(app)
 		publish_chatgpt(app, {
 			sign_in = {
 				state = "waiting",
@@ -132,7 +134,8 @@ t.screen("client_chatgpt_account_drops_stale_attempt_and_blocks_consent_escalati
 				assert(not element.text:find("Enable ChatGPT plan use", 1, true), "actual phone must not expose ChatGPT consent controls")
 			end
 		else
-			owner(app, "Models")
+			-- The phone's layout has the accounts on a page of their own.
+			owner(app, if width < 520 then "Accounts" else "Models")
 			app:take_events()
 			click(app, "chatgpt-callback")
 			app:type(CALLBACK_CANARY)

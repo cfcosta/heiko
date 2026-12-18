@@ -52,7 +52,18 @@ export type ModelsPageView = {
 	has_accounts: boolean,
 	app_model: AppModelSelector?,
 	plugin_models: { PluginModelSelector }?,
+	-- How many panels plugins drew for the accounts' native slot.
+	native_accounts: number?,
+	-- The accounts are on a page of their own: the phone's layout.
+	accounts_page: boolean?,
 	error: string?,
+}
+
+-- What the accounts' own page draws: the selectors of the Models screen.
+export type AccountsView = {
+	has_accounts: boolean,
+	app_model: AppModelSelector?,
+	plugin_models: { PluginModelSelector }?,
 }
 
 type ModelsWindowState = {
@@ -111,7 +122,7 @@ local function map_select_options(
 	return out
 end
 
-local function render_app_and_plugin_models(models: ModelsPageView, compact: boolean): heiko.Piece?
+local function render_app_and_plugin_models(models: ModelsPageView | AccountsView, compact: boolean): heiko.Piece?
 	local app_model = models.app_model
 	if app_model == nil then
 		return nil
@@ -164,6 +175,26 @@ local function render_app_and_plugin_models(models: ModelsPageView, compact: boo
 	return kit.card({ kit.stack(items, "small") })
 end
 
+--- The cards of the accounts: what `models.accounts` and `models.providers`
+--- draw, then the plugins' own panels when there are any (`native`).
+local function account_cards(window: heiko.Window, nav: heiko.Navigation, children: heiko.RootChildren, native: boolean): { heiko.Piece }
+	local cards: { heiko.Piece } = {}
+	local slot_ctx = { navigation = nav, children = children }
+	for _, piece in registry.slot("models.accounts", window, slot_ctx) do
+		table.insert(cards, kit.card({ piece }))
+	end
+	for _, piece in registry.slot("models.providers", window, slot_ctx) do
+		table.insert(cards, kit.card({ piece }))
+	end
+	if native then
+		local native_accounts = children["native/model-accounts"]
+		if native_accounts then
+			table.insert(cards, native_accounts)
+		end
+	end
+	return cards
+end
+
 local function render(models_arg: ModelsPageView, window: heiko.Window, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local models = resolve_models(window, models_arg)
 	local compact = window.viewport.width < 520
@@ -197,34 +228,48 @@ local function render(models_arg: ModelsPageView, window: heiko.Window, nav: hei
 			return { id = model.id, content = model_row(model) }
 		end,
 	})
-	local account_pieces: { heiko.Piece } = {}
-	local slot_ctx = { navigation = nav, children = children }
-	for _, piece in registry.slot("models.accounts", window, slot_ctx) do
-		table.insert(account_pieces, kit.card({ piece }))
-	end
-	for _, piece in registry.slot("models.providers", window, slot_ctx) do
-		table.insert(account_pieces, kit.card({ piece }))
-	end
-	if models.has_accounts then
-		local native_accounts = children["native/model-accounts"]
-		if native_accounts then
-			table.insert(account_pieces, native_accounts)
+	local paged: boolean = models.accounts_page == true
+	local accounts = account_cards(window, nav, children, models.has_accounts and not paged)
+	-- A phone has the height for the models alone: the accounts are on a
+	-- page of their own, behind one row that counts them, and the models
+	-- the app and its plugins use are with them. The plugins' own panels
+	-- are not mounted here, only counted. With no account, as on a phone
+	-- itself, there is no such page.
+	local count = #accounts + (models.native_accounts or 0)
+	paged = paged and count > 0
+	if not paged then
+		local app_and_plugins = render_app_and_plugin_models(models, compact)
+		if app_and_plugins then
+			table.insert(accounts, app_and_plugins)
 		end
 	end
-	local app_and_plugins = render_app_and_plugin_models(models, compact)
-	if app_and_plugins then
-		table.insert(account_pieces, app_and_plugins)
-	end
-	local accounts: heiko.Piece? = nil
-	if #account_pieces == 1 then
-		accounts = account_pieces[1]
-	elseif #account_pieces > 1 then
-		accounts = kit.stack(account_pieces, "normal")
-	end
-	if accounts then
-		body = if window.viewport.width >= 1100 then ui.split(accounts, body, 360) else ui.with_header(accounts, body)
+	if paged then
+		local open = kit.between({
+			kit.body(if count == 1 then "1 account or provider" else tostring(count) .. " accounts and providers"),
+			kit.button("Accounts", kit.dispatch({ kind = "navigate", route = "accounts" }), "accounts", "secondary"),
+		}, "normal", "center")
+		body = ui.with_header(open, body)
+	elseif #accounts > 0 then
+		local stacked = if #accounts == 1 then accounts[1] else kit.stack(accounts, "normal")
+		body = if window.viewport.width >= 1100 then ui.split(stacked, body, 360) else ui.with_header(stacked, body)
 	end
 	return ui.with_header(heading, body)
 end
 
-return table.freeze({ render = render })
+--- The accounts' own page, which a phone opens from the Models screen.
+local function render_accounts(view: AccountsView, window: heiko.Window, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+	local heading = kit.page_header({ title = "Accounts", compact = window.viewport.width < 520 })
+	local accounts = account_cards(window, nav, children, view.has_accounts)
+	-- The models the app and its plugins use are beside the accounts in a
+	-- wider window, and with them here.
+	local app_and_plugins = render_app_and_plugin_models(view, true)
+	if app_and_plugins then
+		table.insert(accounts, app_and_plugins)
+	end
+	if #accounts == 0 then
+		return ui.with_header(heading, ui.text("No accounts to sign in to here."))
+	end
+	return ui.with_header(heading, kit.stack(accounts, "normal"))
+end
+
+return table.freeze({ render = render, render_accounts = render_accounts })

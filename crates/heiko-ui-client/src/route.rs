@@ -174,6 +174,7 @@ tagged!(Route, "route" {
     15 => Issues = "issues" { 0 => view: IssuesView, 1 => column: Option<String>, 2 => filters: BTreeSet<String> },
     16 => Issue = "issue" { 0 => issue: String },
     17 => Plugin = "plugin" { 0 => address: PageAddress },
+    18 => Accounts = "accounts",
 });
 
 tagged!(SetupStep, "kind" {

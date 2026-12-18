@@ -161,8 +161,89 @@ pub(crate) struct View {
     pub(crate) has_accounts: bool,
     pub(crate) app_model: AppModelSelector,
     pub(crate) plugin_models: Vec<PluginModelSelector>,
+    /// How many panels plugins drew for the accounts' native slot.
+    pub(crate) native_accounts: usize,
+    /// The accounts are on a page of their own ([`Route::Accounts`]),
+    /// behind one row of this one: the phone's layout.
+    pub(crate) accounts_page: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) error: Option<String>,
+}
+
+/// The accounts' own page, as the phone's layout has it: the cards the
+/// Models screen has beside its models in a wider window, the models
+/// the app and its plugins use among them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct AccountsView {
+    pub(crate) has_accounts: bool,
+    pub(crate) app_model: AppModelSelector,
+    pub(crate) plugin_models: Vec<PluginModelSelector>,
+}
+
+impl AccountsView {
+    pub(crate) fn capture(
+        workspace: &HeadlessWorkspace,
+        native_accounts: usize,
+        open_selector: Option<&str>,
+    ) -> Self {
+        let (app_model, plugin_models) =
+            capture_selectors(&workspace.synced.catalog.models, open_selector);
+        Self {
+            has_accounts: native_accounts > 0,
+            app_model,
+            plugin_models,
+        }
+    }
+}
+
+/// The selectors of the models the app and each plugin that asks a
+/// model use.
+fn capture_selectors(
+    models: &heiko_ui_state::models::Models,
+    open_selector: Option<&str>,
+) -> (AppModelSelector, Vec<PluginModelSelector>) {
+    let app_model = capture_app_model(models, open_selector);
+    let plugin_models = models
+        .infer_plugins
+        .iter()
+        .map(|plugin| {
+            capture_plugin_model(
+                models,
+                &plugin.id,
+                &plugin.title,
+                open_selector,
+            )
+        })
+        .collect();
+    (app_model, plugin_models)
+}
+
+/// Where the accounts of the Models screen are drawn on `route`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Screen {
+    /// The Models screen, its accounts on it or behind a row
+    /// (`accounts_page`).
+    Models { accounts_page: bool },
+    /// The accounts' own page.
+    Accounts,
+}
+
+impl Screen {
+    /// The screen `route` draws in a layout that is the phone's or not.
+    /// Only the phone's has the accounts' own page: a wider window on
+    /// its route draws the Models screen, accounts and all.
+    pub(crate) fn of(route: &Route, phone: bool) -> Option<Self> {
+        match (route, phone) {
+            (Route::Models, accounts_page) => {
+                Some(Self::Models { accounts_page })
+            }
+            (Route::Accounts, true) => Some(Self::Accounts),
+            (Route::Accounts, false) => Some(Self::Models {
+                accounts_page: false,
+            }),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -181,20 +262,26 @@ pub(crate) struct Index {
     revision: String,
     rows: Vec<Row>,
     choices: BTreeMap<String, (String, String)>,
-    accounts: bool,
+    accounts: usize,
+    accounts_page: bool,
     app_model: AppModelSelector,
     plugin_models: Vec<PluginModelSelector>,
 }
 
 impl Index {
+    /// The Models screen's rows, in a layout that is the `phone`'s or
+    /// not.
     pub(crate) fn capture(
         workspace: &HeadlessWorkspace,
-        accounts: bool,
+        accounts: usize,
+        phone: bool,
         open_selector: Option<&str>,
     ) -> Option<Self> {
-        if workspace.route() != &Route::Models {
+        let Screen::Models { accounts_page } =
+            Screen::of(workspace.route(), phone)?
+        else {
             return None;
-        }
+        };
         let catalog = &workspace.synced.catalog;
         let agent = if catalog.agent.is_empty() {
             "coder"
@@ -253,19 +340,8 @@ impl Index {
                 })
             })
             .collect::<Vec<_>>();
-        let app_model = capture_app_model(models, open_selector);
-        let plugin_models = models
-            .infer_plugins
-            .iter()
-            .map(|plugin| {
-                capture_plugin_model(
-                    models,
-                    &plugin.id,
-                    &plugin.title,
-                    open_selector,
-                )
-            })
-            .collect::<Vec<_>>();
+        let (app_model, plugin_models) =
+            capture_selectors(models, open_selector);
         let revision = digest((
             rows.iter().map(|row| &row.id).collect::<Vec<_>>(),
             &app_model,
@@ -276,6 +352,7 @@ impl Index {
             rows,
             choices,
             accounts,
+            accounts_page,
             app_model,
             plugin_models,
         })
@@ -288,7 +365,9 @@ impl Index {
             start: 0,
             anchor_index: None,
             rows: self.rows,
-            has_accounts: self.accounts,
+            has_accounts: self.accounts > 0,
+            native_accounts: self.accounts,
+            accounts_page: self.accounts_page,
             app_model: self.app_model,
             plugin_models: self.plugin_models,
             error: error.map(str::to_owned),
@@ -316,7 +395,7 @@ impl Accounts {
         route: &Route,
         project: Option<&str>,
     ) -> Option<Self> {
-        if route != &Route::Models {
+        if !matches!(route, Route::Models | Route::Accounts) {
             return None;
         }
         // A phone's page has the height for the accounts a person signs
@@ -346,6 +425,11 @@ impl Accounts {
             ),
             panels,
         })
+    }
+
+    /// How many panels there are.
+    pub(crate) fn count(&self) -> usize {
+        self.panels.len()
     }
 
     pub(crate) fn providers(&self) -> impl Iterator<Item = &'static str> + '_ {

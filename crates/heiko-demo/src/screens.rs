@@ -111,6 +111,12 @@ pub static SCREENS: &[(&str, Screen)] = &[
         luau_entry(ws, luau_names::COMPACTION)
     }),
     ("models", |ws, _| nav(ws, Route::Models)),
+    // The accounts' own page, which a phone opens from its Models
+    // screen; a wider window draws the Models screen for it.
+    ("accounts", |ws, _| {
+        nav(ws, Route::Models);
+        nav(ws, Route::Accounts);
+    }),
     ("compare", open_compare),
     ("new", open_new_run),
     ("new-run", open_new_run),

@@ -543,7 +543,7 @@ impl OAuthProviderConfig {
             {
                 Some(Placement::Setup)
             }
-            Route::Models => Some(Placement::Models),
+            Route::Models | Route::Accounts => Some(Placement::Models),
             _ => None,
         }
     }

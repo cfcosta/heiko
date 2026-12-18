@@ -84,6 +84,10 @@ local function register_routes()
 		return require("./models-page")
 	end))
 
+	state_route("model-accounts", "Accounts", nil, "model_accounts", nil, function(view, window, ctx)
+		return require("./models-page").render_accounts(view, window, ctx.navigation, ctx.children)
+	end)
+
 	state_route("plugin-directory", "Plugins", nil, "plugin_directory", nil, function(view, window, ctx)
 		return require("./plugin-directory").render(
 			view,

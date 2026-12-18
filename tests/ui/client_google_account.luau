@@ -82,6 +82,7 @@ t.screen("client_google_account_signin_consent_cancel_and_switch_with_fake_provi
 		-- Models placement: summary, switch between same-label accounts, sign out.
 		app:open("models")
 		owner(app, "Models")
+		ui.open_accounts(app)
 		publish_google(app, {
 			configured = true,
 			sign_in = { state = "connected", account = "me@example.com" },
@@ -107,6 +108,7 @@ t.screen("client_google_account_rejects_stale_wrong_provider_callback_and_hides_
 		app:fresh()
 		app:resize(width, 900)
 		app:open("models")
+		ui.open_accounts(app)
 		publish_google(app, {
 			configured = true,
 			sign_in = {
