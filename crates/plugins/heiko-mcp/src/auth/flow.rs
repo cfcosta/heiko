@@ -26,7 +26,7 @@ use super::{
     http::OAuthHttp,
     store::{Grant, GrantKey, Pending, TokenStore},
 };
-use crate::config::{LoopbackCallback, OAuthClient, OAuthConfig};
+use crate::config::{LoopbackCallback, OAuthConfig};
 
 /// How long the browser has to come back.
 pub const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
@@ -56,7 +56,7 @@ impl SignInRequest {
     pub fn key(&self) -> GrantKey {
         GrantKey {
             url: self.url.clone(),
-            client: self.oauth.client.client_id().map(str::to_owned),
+            client: self.oauth.client_id.clone(),
         }
     }
 }
@@ -138,21 +138,17 @@ pub async fn begin(
     }
 
     let reused = previous.filter(|grant| {
-        oauth.client.is_dynamic()
+        oauth.is_dynamic()
             && !grant.client_id.is_empty()
             && grant.redirect_uri == redirect
             && grant.issuer == metadata.issuer
     });
-    let (client_id, registered_secret) = match (&oauth.client, reused) {
-        (OAuthClient::Registered { client_id, .. }, _) => {
-            (client_id.as_str().to_owned(), None)
-        }
-        (OAuthClient::Dynamic { .. }, Some(grant)) => {
-            (grant.client_id, grant.client_secret)
-        }
-        (OAuthClient::Dynamic { client_name }, None) => {
+    let (client_id, registered_secret) = match (&oauth.client_id, reused) {
+        (Some(client_id), _) => (client_id.clone(), None),
+        (None, Some(grant)) => (grant.client_id, grant.client_secret),
+        (None, None) => {
             let refs: Vec<&str> = scopes.iter().map(String::as_str).collect();
-            let name = client_name.as_deref().unwrap_or(CLIENT_NAME);
+            let name = oauth.client_name.as_deref().unwrap_or(CLIENT_NAME);
             let config: OAuthClientConfig = manager
                 .register_client(name, &redirect, &refs)
                 .await
@@ -177,12 +173,7 @@ pub async fn begin(
     let mut authorization = AuthorizationRequest::new(redirect)
         .with_preregistered_client(client_id)
         .with_scopes(scopes);
-    if let Some(secret) = oauth
-        .client
-        .client_secret()
-        .map(str::to_owned)
-        .or(registered_secret)
-    {
+    if let Some(secret) = oauth.client_secret.clone().or(registered_secret) {
         authorization = authorization.with_client_secret(secret);
     }
     let session = AuthorizationSession::new(manager, authorization)
@@ -224,7 +215,7 @@ async fn bind(
     oauth: &OAuthConfig,
 ) -> Result<Loopback, String> {
     let registered = previous
-        .filter(|_| oauth.client.is_dynamic() && callback.port() == 0)
+        .filter(|_| oauth.is_dynamic() && callback.port() == 0)
         .and_then(|grant| Url::parse(&grant.redirect_uri).ok())
         .filter(|url| {
             url.path() == callback.path()

@@ -13,14 +13,9 @@ use hegel::{
 use heiko_mcp::config::{
     ConfigError,
     Exposure,
-    HttpAuth,
     HttpConfig,
-    HttpUrl,
     LoopbackCallback,
     McpConfig,
-    NonAuthHeaders,
-    NonEmptyString,
-    OAuthClient,
     OAuthConfig,
     Origin,
     SSE_REFUSED,
@@ -62,46 +57,37 @@ fn transport(tc: &TestCase) -> Transport {
     } else {
         let url = tc.draw(gs::from_regex("https?://[a-z0-9.:/${}_]{1,20}"));
         let headers = tc.draw(pairs());
-        let http = match NonAuthHeaders::new(headers.clone()) {
-            Ok(non_auth) => HttpConfig {
-                url,
-                auth: HttpAuth::OAuth {
-                    headers: non_auth,
-                    config: tc.draw(gs::optional(oauth()).print_as_debug()),
-                },
-            },
-            Err(_) => HttpConfig::with_headers(url, headers),
+        let oauth = if headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("authorization"))
+        {
+            None
+        } else {
+            tc.draw(gs::optional(oauth()).print_as_debug())
         };
-        Transport::Http(http)
+        Transport::Http(HttpConfig::from_parts(url, headers, oauth).unwrap())
     }
 }
 
-/// A valid `oauth` block constructed through the validated typestate types.
+/// A valid `oauth` block.
 #[hegel::composite]
 fn oauth(tc: &TestCase) -> OAuthConfig {
     let text = |pattern: &'static str| gs::optional(gs::from_regex(pattern));
-    let client = if tc.draw(gs::booleans()) {
-        OAuthClient::Registered {
-            client_id: NonEmptyString::new(
-                tc.draw(gs::from_regex("[a-z0-9-]{1,10}")),
-            )
-            .unwrap(),
-            client_secret: tc
-                .draw(text("[a-z0-9${}_]{1,10}"))
-                .and_then(NonEmptyString::new),
-        }
+    let ne = |v: Option<String>| v.filter(|s| !s.is_empty());
+    let (client_id, client_secret, client_name) = if tc.draw(gs::booleans()) {
+        (
+            Some(tc.draw(gs::from_regex("[a-z0-9-]{1,10}"))),
+            ne(tc.draw(text("[a-z0-9${}_]{1,10}"))),
+            None,
+        )
     } else {
-        OAuthClient::Dynamic {
-            client_name: tc
-                .draw(text("[A-Za-z ]{1,10}"))
-                .and_then(NonEmptyString::new),
-        }
+        (None, None, ne(tc.draw(text("[A-Za-z ]{1,10}"))))
     };
     let callback = match tc.draw(gs::integers::<u8>().max_value(2)) {
-        0 => LoopbackCallback::Default { port: None },
-        1 => LoopbackCallback::Default {
-            port: NonZeroU16::new(tc.draw(gs::integers().min_value(1_u16))),
-        },
+        0 => LoopbackCallback::default(),
+        1 => LoopbackCallback::with_port(
+            NonZeroU16::new(tc.draw(gs::integers().min_value(1_u16))).unwrap(),
+        ),
         _ => {
             let port: u16 = tc.draw(gs::integers().min_value(1_u16));
             let host = tc.draw(gs::sampled_from(vec![
@@ -117,14 +103,13 @@ fn oauth(tc: &TestCase) -> OAuthConfig {
         }
     };
     OAuthConfig {
-        client,
+        client_id,
+        client_secret,
+        client_name,
         callback,
-        scope: tc
-            .draw(text("[a-z:]{1,6}( [a-z:]{1,6}){0,2}"))
-            .and_then(NonEmptyString::new),
+        scope: ne(tc.draw(text("[a-z:]{1,6}( [a-z:]{1,6}){0,2}"))),
         auth_server_metadata_url: tc
-            .draw(text("https://[a-z]{1,8}\\.dev/meta"))
-            .map(|url| HttpUrl::parse(&url).unwrap()),
+            .draw(text("https://[a-z]{1,8}\\.dev/meta")),
     }
 }
 
@@ -745,10 +730,8 @@ fn oauth_json_boundary_validation_and_redaction() {
     );
 
     let secret = OAuthConfig {
-        client: OAuthClient::Registered {
-            client_id: NonEmptyString::new("c").unwrap(),
-            client_secret: NonEmptyString::new("zqhush"),
-        },
+        client_id: Some("c".into()),
+        client_secret: Some("zqhush".into()),
         ..OAuthConfig::default()
     };
     assert!(!format!("{secret:?}").contains("zqhush"));

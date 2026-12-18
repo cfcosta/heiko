@@ -898,10 +898,7 @@ fn auth_row(
     let grants = grants.filter(|_| http.uses_oauth())?;
     let key = GrantKey {
         url: http.url.clone(),
-        client: http
-            .oauth()
-            .and_then(|o| o.client.client_id())
-            .map(str::to_owned),
+        client: http.oauth().and_then(|o| o.client_id.clone()),
     };
     let grant = grants
         .iter()

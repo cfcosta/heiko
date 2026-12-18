@@ -43,8 +43,6 @@ use crate::{
     config::{
         EnvLookup,
         HttpConfig,
-        NonEmptyString,
-        OAuthClient,
         Origin,
         ServerConfig,
         Transport,
@@ -347,10 +345,7 @@ impl Environment {
         let store = self.auth.clone().filter(|_| http.uses_oauth())?;
         let key = GrantKey {
             url: http.url.clone(),
-            client: http
-                .oauth()
-                .and_then(|o| o.client.client_id())
-                .map(str::to_owned),
+            client: http.oauth().and_then(|o| o.client_id.clone()),
         };
         Some((store, key))
     }
@@ -361,7 +356,7 @@ impl Environment {
         http: &HttpConfig,
     ) -> Result<Option<String>, String> {
         http.oauth()
-            .and_then(|oauth| oauth.client.client_secret())
+            .and_then(|oauth| oauth.client_secret.as_deref())
             .map(|secret| {
                 expand_vars(secret, &*self.env).map_err(|name| {
                     format!("the environment variable `{name}` is not set")
@@ -558,12 +553,11 @@ impl Connection {
             )
         })?;
         let mut oauth = http.oauth().cloned().unwrap_or_default();
-        if let OAuthClient::Registered { client_secret, .. } = &mut oauth.client
-        {
-            *client_secret = self
+        if oauth.client_id.is_some() {
+            oauth.client_secret = self
                 .environment
                 .client_secret(http)?
-                .and_then(NonEmptyString::new);
+                .filter(|s| !s.is_empty());
         }
         let need = self.auth_need().unwrap_or_default();
         Ok((
