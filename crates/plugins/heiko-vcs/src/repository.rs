@@ -263,17 +263,9 @@ impl JjRepository {
     }
 }
 
-impl vcs::Repository for JjRepository {
-    fn main_workspace(&self) -> &str {
-        self.checkout.main_workspace()
-    }
-
+impl vcs::ShipVcs for JjRepository {
     fn workspace_dir(&self, name: &str) -> PathBuf {
         self.checkout.workspace_dir(name)
-    }
-
-    fn root(&self) -> &Path {
-        self.checkout.root()
     }
 
     fn trunk_name(&self) -> HostFuture<'_, anyhow::Result<String>> {
@@ -292,48 +284,6 @@ impl vcs::Repository for JjRepository {
                 .checkout
                 .read(move |checkout| checkout.head(&head))
                 .await?)
-        })
-    }
-
-    fn current(
-        &self,
-        links: Vec<Link>,
-    ) -> HostFuture<'_, anyhow::Result<Vec<Link>>> {
-        Box::pin(async move {
-            Ok(self
-                .checkout
-                .read(move |checkout| checkout.current(links))
-                .await?)
-        })
-    }
-
-    fn diff<'a>(
-        &'a self,
-        from: &'a str,
-        to: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Vec<FileDiff>>> {
-        Box::pin(async move {
-            let (from, to) = (from.to_owned(), to.to_owned());
-            let diff = self
-                .checkout
-                .read(move |checkout| checkout.diff(&from, &to));
-            Ok(diff.await?)
-        })
-    }
-
-    fn diff_path<'a>(
-        &'a self,
-        from: &'a str,
-        to: &'a str,
-        path: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Option<FileDiff>>> {
-        Box::pin(async move {
-            let (from, to, path) =
-                (from.to_owned(), to.to_owned(), path.to_owned());
-            let diff = self
-                .checkout
-                .read(move |checkout| checkout.diff_path(&from, &to, &path));
-            Ok(diff.await?)
         })
     }
 
@@ -376,6 +326,192 @@ impl vcs::Repository for JjRepository {
                 checkout.push_branch(to, &branch, expected.as_deref(), &head)
             });
             Ok(pushed.await?)
+        })
+    }
+
+    fn newest<'a>(
+        &'a self,
+        run: &'a RunId,
+        workspace: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<Newest>> {
+        Box::pin(async move {
+            let copy = self.open(workspace).await?.working_copy().await?;
+            if !copy.is_committed() {
+                return Ok(Newest::Uncommitted);
+            }
+            // A run that never committed and ended no turn with a
+            // snapshot has no head: its working copy's parent is its
+            // newest commit.
+            let head = Head::Run(run.clone());
+            let newest = self
+                .checkout
+                .read(move |checkout| checkout.head(&head))
+                .await?
+                .unwrap_or(copy.head);
+            Ok(Newest::Commit(newest))
+        })
+    }
+
+    fn forget_workspaces(
+        &self,
+        names: Vec<String>,
+    ) -> HostFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            self.checkout
+                .run(move |checkout| {
+                    names.iter().try_for_each(|name| {
+                        match crate::RunWorkspaceName::new(name) {
+                            Some(name) => checkout.forget_workspace(&name),
+                            None => Ok(()),
+                        }
+                    })
+                })
+                .await?;
+            Ok(())
+        })
+    }
+
+    fn forget_run<'a>(
+        &'a self,
+        run: &'a RunId,
+    ) -> HostFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            let head = Head::Run(run.clone());
+            let removed = self
+                .checkout
+                .run(move |checkout| checkout.remove_head(&head));
+            Ok(removed.await?)
+        })
+    }
+
+    fn has_upstream(&self) -> HostFuture<'_, anyhow::Result<bool>> {
+        Box::pin(async move {
+            self.checkout
+                .read(|checkout| anyhow::Ok(checkout.upstream()?.is_some()))
+                .await
+        })
+    }
+
+    fn run_stack<'a>(
+        &'a self,
+        run: &'a RunId,
+    ) -> HostFuture<'a, anyhow::Result<Vec<heiko_ui_plugin::vcs::StackChange>>>
+    {
+        let head = Head::Run(run.clone());
+        Box::pin(async move {
+            self.checkout
+                .read(move |checkout| {
+                    let Some(commit) = checkout.head(&head)? else {
+                        return anyhow::Ok(Vec::new());
+                    };
+                    Ok(checkout.stack(&commit)?)
+                })
+                .await
+        })
+    }
+
+    fn local_bookmarks<'a>(
+        &'a self,
+        prefix: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<Vec<String>>> {
+        let prefix = prefix.to_owned();
+        Box::pin(async move {
+            self.checkout
+                .read(move |checkout| anyhow::Ok(checkout.bookmarks(&prefix)?))
+                .await
+        })
+    }
+
+    fn has_run_commits<'a>(
+        &'a self,
+        run: &'a RunId,
+    ) -> HostFuture<'a, anyhow::Result<bool>> {
+        let head = Head::Run(run.clone());
+        Box::pin(async move {
+            self.checkout
+                .read(move |checkout| Ok(!checkout.stack_of(&head)?.is_empty()))
+                .await
+        })
+    }
+
+    fn keep_local_bookmark_cas<'a>(
+        &'a self,
+        run: &'a RunId,
+        bookmark: &'a str,
+        expected: Option<&'a str>,
+    ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
+        let head = Head::Run(run.clone());
+        let bookmark = bookmark.to_owned();
+        let expected = expected.map(str::to_owned);
+        Box::pin(async move {
+            self.checkout
+                .run(move |checkout| {
+                    let Some(commit) = checkout.head(&head)? else {
+                        return anyhow::Ok(None);
+                    };
+                    if checkout.stack_of(&head)?.is_empty() {
+                        return Ok(None);
+                    }
+                    checkout.set_bookmark_cas(
+                        &bookmark,
+                        expected.as_deref(),
+                        &commit,
+                    )?;
+                    Ok(Some(commit))
+                })
+                .await
+        })
+    }
+}
+
+impl vcs::Repository for JjRepository {
+    fn main_workspace(&self) -> &str {
+        self.checkout.main_workspace()
+    }
+
+    fn root(&self) -> &Path {
+        self.checkout.root()
+    }
+
+    fn current(
+        &self,
+        links: Vec<Link>,
+    ) -> HostFuture<'_, anyhow::Result<Vec<Link>>> {
+        Box::pin(async move {
+            Ok(self
+                .checkout
+                .read(move |checkout| checkout.current(links))
+                .await?)
+        })
+    }
+
+    fn diff<'a>(
+        &'a self,
+        from: &'a str,
+        to: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<Vec<FileDiff>>> {
+        Box::pin(async move {
+            let (from, to) = (from.to_owned(), to.to_owned());
+            let diff = self
+                .checkout
+                .read(move |checkout| checkout.diff(&from, &to));
+            Ok(diff.await?)
+        })
+    }
+
+    fn diff_path<'a>(
+        &'a self,
+        from: &'a str,
+        to: &'a str,
+        path: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<Option<FileDiff>>> {
+        Box::pin(async move {
+            let (from, to, path) =
+                (from.to_owned(), to.to_owned(), path.to_owned());
+            let diff = self
+                .checkout
+                .read(move |checkout| checkout.diff_path(&from, &to, &path));
+            Ok(diff.await?)
         })
     }
 
@@ -437,29 +573,6 @@ impl vcs::Repository for JjRepository {
         Box::pin(
             async move { Ok(self.open(workspace).await?.conflicts().await?) },
         )
-    }
-
-    fn newest<'a>(
-        &'a self,
-        run: &'a RunId,
-        workspace: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Newest>> {
-        Box::pin(async move {
-            let copy = self.open(workspace).await?.working_copy().await?;
-            if !copy.is_committed() {
-                return Ok(Newest::Uncommitted);
-            }
-            // A run that never committed and ended no turn with a
-            // snapshot has no head: its working copy's parent is its
-            // newest commit.
-            let head = Head::Run(run.clone());
-            let newest = self
-                .checkout
-                .read(move |checkout| checkout.head(&head))
-                .await?
-                .unwrap_or(copy.head);
-            Ok(Newest::Commit(newest))
-        })
     }
 
     fn ready_workspace<'a>(
@@ -529,38 +642,6 @@ impl vcs::Repository for JjRepository {
                 .run(move |checkout| checkout.clear_landing_receipt(&child))
                 .await?;
             Ok(())
-        })
-    }
-
-    fn forget_workspaces(
-        &self,
-        names: Vec<String>,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        Box::pin(async move {
-            self.checkout
-                .run(move |checkout| {
-                    names.iter().try_for_each(|name| {
-                        match crate::RunWorkspaceName::new(name) {
-                            Some(name) => checkout.forget_workspace(&name),
-                            None => Ok(()),
-                        }
-                    })
-                })
-                .await?;
-            Ok(())
-        })
-    }
-
-    fn forget_run<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        Box::pin(async move {
-            let head = Head::Run(run.clone());
-            let removed = self
-                .checkout
-                .run(move |checkout| checkout.remove_head(&head));
-            Ok(removed.await?)
         })
     }
 
@@ -683,85 +764,6 @@ impl vcs::Repository for JjRepository {
                 .checkout
                 .read(move |checkout| checkout.change_id_of(&commit))
                 .await?)
-        })
-    }
-
-    fn has_upstream(&self) -> HostFuture<'_, anyhow::Result<bool>> {
-        Box::pin(async move {
-            self.checkout
-                .read(|checkout| anyhow::Ok(checkout.upstream()?.is_some()))
-                .await
-        })
-    }
-
-    fn run_stack<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<Vec<heiko_ui_plugin::vcs::StackChange>>>
-    {
-        let head = Head::Run(run.clone());
-        Box::pin(async move {
-            self.checkout
-                .read(move |checkout| {
-                    let Some(commit) = checkout.head(&head)? else {
-                        return anyhow::Ok(Vec::new());
-                    };
-                    Ok(checkout.stack(&commit)?)
-                })
-                .await
-        })
-    }
-
-    fn local_bookmarks<'a>(
-        &'a self,
-        prefix: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Vec<String>>> {
-        let prefix = prefix.to_owned();
-        Box::pin(async move {
-            self.checkout
-                .read(move |checkout| anyhow::Ok(checkout.bookmarks(&prefix)?))
-                .await
-        })
-    }
-
-    fn has_run_commits<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<bool>> {
-        let head = Head::Run(run.clone());
-        Box::pin(async move {
-            self.checkout
-                .read(move |checkout| Ok(!checkout.stack_of(&head)?.is_empty()))
-                .await
-        })
-    }
-
-    fn keep_local_bookmark_cas<'a>(
-        &'a self,
-        run: &'a RunId,
-        bookmark: &'a str,
-        expected: Option<&'a str>,
-    ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
-        let head = Head::Run(run.clone());
-        let bookmark = bookmark.to_owned();
-        let expected = expected.map(str::to_owned);
-        Box::pin(async move {
-            self.checkout
-                .run(move |checkout| {
-                    let Some(commit) = checkout.head(&head)? else {
-                        return anyhow::Ok(None);
-                    };
-                    if checkout.stack_of(&head)?.is_empty() {
-                        return Ok(None);
-                    }
-                    checkout.set_bookmark_cas(
-                        &bookmark,
-                        expected.as_deref(),
-                        &commit,
-                    )?;
-                    Ok(Some(commit))
-                })
-                .await
         })
     }
 

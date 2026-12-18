@@ -49,7 +49,15 @@ use heiko_testing::scripted::ScriptedModel;
 use heiko_tools_host::{path::Root, plugin::CodingTools};
 use heiko_ui_plugin::{
     RunKind,
-    vcs::{self, Link, Newest, Repository as _, RunSpec, WORKSPACE_PLUGIN},
+    vcs::{
+        self,
+        Link,
+        Newest,
+        Repository as _,
+        RunSpec,
+        ShipVcs as _,
+        WORKSPACE_PLUGIN,
+    },
 };
 use heiko_vcs::{
     COMMIT_THERE,

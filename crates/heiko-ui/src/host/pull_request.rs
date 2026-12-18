@@ -12,7 +12,7 @@ use heiko_ui_plugin::{
     forge::{Forge, MergeMethod, Opened},
     pr_draft::{PR_DRAFT, PrDraftCommit, PrDraftInput},
     registry::HostFuture,
-    vcs::{RepositoryPort, ShipVcs},
+    vcs::ShipVcs,
 };
 
 pub(super) use super::shipping_coordinator::{
@@ -92,7 +92,7 @@ impl ShippingPort for HostShippingPort<'_> {
                 handles.push(ShipRepoHandle {
                     repo_name: slot.name,
                     forge_repo,
-                    vcs: Arc::new(RepositoryPort(repository)),
+                    vcs: repository,
                 });
             }
             Ok(handles)
@@ -113,7 +113,7 @@ impl ShippingPort for HostShippingPort<'_> {
             Ok(ShipRepoHandle {
                 repo_name: slot.name,
                 forge_repo: resolved_forge,
-                vcs: Arc::new(RepositoryPort(repository)),
+                vcs: repository,
             })
         })
     }
@@ -127,9 +127,7 @@ impl ShippingPort for HostShippingPort<'_> {
                 return Ok(None);
             };
             let repository = slot.repository().await?;
-            Ok(Some(
-                Arc::new(RepositoryPort(repository)) as Arc<dyn ShipVcs>
-            ))
+            Ok(Some(repository as Arc<dyn ShipVcs>))
         })
     }
 

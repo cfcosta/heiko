@@ -1098,17 +1098,14 @@ pub enum LandingLookup {
     Inconclusive,
 }
 
-/// One repository's checkout, as the kernel asks it: its workspaces, and
-/// its runs' landings.
-pub trait Repository: Send + Sync {
-    /// The name of the main chat's workspace.
-    fn main_workspace(&self) -> &str;
-
+/// What shipping a run asks of a repository: pull requests across
+/// repositories, keep-pushing, unshipped-work detection and the cleanup
+/// of shipped workspaces. Every [`Repository`] is one; the shipping
+/// coordinator and its model tests take `Arc<dyn ShipVcs>`, so a small
+/// in-memory fake can stand in.
+pub trait ShipVcs: Send + Sync {
     /// Where the workspace `name` is, whether or not it exists.
     fn workspace_dir(&self, name: &str) -> PathBuf;
-
-    /// Where the checkout keeps its repository and runs' workspaces.
-    fn root(&self) -> &Path;
 
     /// The name of trunk's branch, such as `main`.
     fn trunk_name(&self) -> HostFuture<'_, anyhow::Result<String>>;
@@ -1119,6 +1116,113 @@ pub trait Repository: Send + Sync {
         &'a self,
         run: &'a RunId,
     ) -> HostFuture<'a, anyhow::Result<Option<String>>>;
+
+    /// Brings in what the remote `from` has: new commits, and trunk where
+    /// the remote has it now. Runs keep their workspaces and commits.
+    fn update(&self, from: Remote) -> HostFuture<'_, anyhow::Result<Updated>>;
+
+    /// `run`'s commits replayed onto the remote's trunk as the last fetch
+    /// left it, so a pull request carries only the run's own work. With
+    /// `after`, only the commits after the one it names replay, onto its
+    /// branch. Refuses a run with no commits, and a replay that would
+    /// conflict, naming its files.
+    fn replay_run<'a>(
+        &'a self,
+        run: &'a RunId,
+        after: Option<After>,
+    ) -> HostFuture<'a, anyhow::Result<Replayed>>;
+
+    /// Points the remote's branch `branch` at `head` (a full commit id in
+    /// hex) if the remote has it at `expected` (absent when `None`).
+    /// Returns the commit pushed, which signing on push may have copied.
+    fn push_branch(
+        &self,
+        to: Remote,
+        branch: String,
+        expected: Option<String>,
+        head: String,
+    ) -> HostFuture<'_, anyhow::Result<String>>;
+
+    /// `run`'s newest commit, which works in `workspace`: its head's, or
+    /// the one its working copy stands on when it has no head.
+    fn newest<'a>(
+        &'a self,
+        run: &'a RunId,
+        workspace: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<Newest>>;
+
+    /// Removes these run workspaces, by name. Their commits stay.
+    fn forget_workspaces(
+        &self,
+        names: Vec<String>,
+    ) -> HostFuture<'_, anyhow::Result<()>>;
+
+    /// Removes `run`'s head. Its commits stay.
+    fn forget_run<'a>(
+        &'a self,
+        run: &'a RunId,
+    ) -> HostFuture<'a, anyhow::Result<()>>;
+
+    /// Whether the remote has an upstream default branch (`origin/<trunk>`)
+    /// that a pull request can target.
+    fn has_upstream(&self) -> HostFuture<'_, anyhow::Result<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+
+    /// Commits on `run`'s stack ahead of trunk, oldest first.
+    fn run_stack<'a>(
+        &'a self,
+        run: &'a RunId,
+    ) -> HostFuture<'a, anyhow::Result<Vec<StackChange>>> {
+        let _ = run;
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Local bookmarks whose names start with `prefix`, sorted.
+    fn local_bookmarks<'a>(
+        &'a self,
+        prefix: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<Vec<String>>> {
+        let _ = prefix;
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Whether `run` has at least one commit ahead of trunk in this
+    /// repository (ADR 0077). Used to skip untouched repositories when
+    /// shipping a multi-repo run.
+    fn has_run_commits<'a>(
+        &'a self,
+        run: &'a RunId,
+    ) -> HostFuture<'a, anyhow::Result<bool>> {
+        Box::pin(async move { Ok(self.run_head(run).await?.is_some()) })
+    }
+
+    /// Creates (when `expected` is `None`) or advances (when `expected`
+    /// matches the current bookmark target) a local bookmark `bookmark` at
+    /// `run`'s head without overwriting a different run's bookmark.
+    fn keep_local_bookmark_cas<'a>(
+        &'a self,
+        run: &'a RunId,
+        bookmark: &'a str,
+        expected: Option<&'a str>,
+    ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
+        let _ = (run, bookmark, expected);
+        Box::pin(async {
+            anyhow::bail!(
+                "this repository does not support `keep_local_bookmark`"
+            )
+        })
+    }
+}
+
+/// One repository's checkout, as the kernel asks it: its workspaces, and
+/// its runs' landings. What shipping asks of it is [`ShipVcs`]'s.
+pub trait Repository: ShipVcs {
+    /// The name of the main chat's workspace.
+    fn main_workspace(&self) -> &str;
+
+    /// Where the checkout keeps its repository and runs' workspaces.
+    fn root(&self) -> &Path;
 
     /// `links` with each commit moved to where its change is now, as a
     /// rewrite leaves it. A turn's snapshot stays the commit it is.
@@ -1150,32 +1254,6 @@ pub trait Repository: Send + Sync {
         })
     }
 
-    /// Brings in what the remote `from` has: new commits, and trunk where
-    /// the remote has it now. Runs keep their workspaces and commits.
-    fn update(&self, from: Remote) -> HostFuture<'_, anyhow::Result<Updated>>;
-
-    /// `run`'s commits replayed onto the remote's trunk as the last fetch
-    /// left it, so a pull request carries only the run's own work. With
-    /// `after`, only the commits after the one it names replay, onto its
-    /// branch. Refuses a run with no commits, and a replay that would
-    /// conflict, naming its files.
-    fn replay_run<'a>(
-        &'a self,
-        run: &'a RunId,
-        after: Option<After>,
-    ) -> HostFuture<'a, anyhow::Result<Replayed>>;
-
-    /// Points the remote's branch `branch` at `head` (a full commit id in
-    /// hex) if the remote has it at `expected` (absent when `None`).
-    /// Returns the commit pushed, which signing on push may have copied.
-    fn push_branch(
-        &self,
-        to: Remote,
-        branch: String,
-        expected: Option<String>,
-        head: String,
-    ) -> HostFuture<'_, anyhow::Result<String>>;
-
     /// The names of the workspaces runs have ([`Held::workspaces`]).
     fn workspaces(&self) -> HostFuture<'_, anyhow::Result<Vec<String>>>;
 
@@ -1198,14 +1276,6 @@ pub trait Repository: Send + Sync {
         &'a self,
         workspace: &'a str,
     ) -> HostFuture<'a, anyhow::Result<Vec<String>>>;
-
-    /// `run`'s newest commit, which works in `workspace`: its head's, or
-    /// the one its working copy stands on when it has no head.
-    fn newest<'a>(
-        &'a self,
-        run: &'a RunId,
-        workspace: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Newest>>;
 
     /// Makes the workspace `name` on trunk, unless it is there.
     fn ready_workspace<'a>(
@@ -1243,18 +1313,6 @@ pub trait Repository: Send + Sync {
         let _ = child;
         Box::pin(async { Ok(()) })
     }
-
-    /// Removes these run workspaces, by name. Their commits stay.
-    fn forget_workspaces(
-        &self,
-        names: Vec<String>,
-    ) -> HostFuture<'_, anyhow::Result<()>>;
-
-    /// Removes `run`'s head. Its commits stay.
-    fn forget_run<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<()>>;
 
     /// Throws a run's work away: its own commits, those its parent lacks,
     /// its workspace and its head.
@@ -1304,40 +1362,6 @@ pub trait Repository: Send + Sync {
         description: &'a str,
     ) -> HostFuture<'a, anyhow::Result<String>>;
 
-    /// Whether the remote has an upstream default branch (`origin/<trunk>`)
-    /// that a pull request can target.
-    fn has_upstream(&self) -> HostFuture<'_, anyhow::Result<bool>> {
-        Box::pin(async { Ok(true) })
-    }
-
-    /// Commits on `run`'s stack ahead of trunk, oldest first.
-    fn run_stack<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<Vec<StackChange>>> {
-        let _ = run;
-        Box::pin(async { Ok(Vec::new()) })
-    }
-
-    /// Local bookmarks whose names start with `prefix`, sorted.
-    fn local_bookmarks<'a>(
-        &'a self,
-        prefix: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Vec<String>>> {
-        let _ = prefix;
-        Box::pin(async { Ok(Vec::new()) })
-    }
-
-    /// Whether `run` has at least one commit ahead of trunk in this
-    /// repository (ADR 0077). Used to skip untouched repositories when
-    /// shipping a multi-repo run.
-    fn has_run_commits<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<bool>> {
-        Box::pin(async move { Ok(self.run_head(run).await?.is_some()) })
-    }
-
     /// Creates or advances a local bookmark `bookmark` at `run`'s head in
     /// a local-only repository without touching `main`/trunk (ADR 0077).
     /// Returns `Ok(Some(commit_hex))` when `run` had commits, `Ok(None)`
@@ -1348,23 +1372,6 @@ pub trait Repository: Send + Sync {
         bookmark: &'a str,
     ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
         self.keep_local_bookmark_cas(run, bookmark, None)
-    }
-
-    /// Creates (when `expected` is `None`) or advances (when `expected`
-    /// matches the current bookmark target) a local bookmark `bookmark` at
-    /// `run`'s head without overwriting a different run's bookmark.
-    fn keep_local_bookmark_cas<'a>(
-        &'a self,
-        run: &'a RunId,
-        bookmark: &'a str,
-        expected: Option<&'a str>,
-    ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
-        let _ = (run, bookmark, expected);
-        Box::pin(async {
-            anyhow::bail!(
-                "this repository does not support `keep_local_bookmark`"
-            )
-        })
     }
 
     /// Provisions (if missing) or incrementally updates `project`'s
@@ -1564,1013 +1571,5 @@ pub trait Repository: Send + Sync {
         Box::pin(async {
             anyhow::bail!("this repository does not support megamerge")
         })
-    }
-}
-
-/// Narrow VCS port for multi-repository pull request shipping, keep-pushing,
-/// unshipped-work detection, and shipped workspace cleanup.
-///
-/// Any [`Repository`] automatically implements [`ShipVcs`] via the blanket
-/// implementation below; coordinators and model tests can accept `&dyn ShipVcs`
-/// or `Arc<dyn ShipVcs>` with small in-memory fakes.
-pub trait ShipVcs: Send + Sync {
-    fn workspace_dir(&self, name: &str) -> PathBuf;
-
-    fn trunk_name(&self) -> HostFuture<'_, anyhow::Result<String>>;
-
-    fn run_head<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<Option<String>>>;
-
-    fn run_stack<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<Vec<StackChange>>>;
-
-    fn has_run_commits<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<bool>>;
-
-    fn newest<'a>(
-        &'a self,
-        run: &'a RunId,
-        workspace: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Newest>>;
-
-    fn update(&self, from: Remote) -> HostFuture<'_, anyhow::Result<Updated>>;
-
-    fn has_upstream(&self) -> HostFuture<'_, anyhow::Result<bool>>;
-
-    fn replay_run<'a>(
-        &'a self,
-        run: &'a RunId,
-        after: Option<After>,
-    ) -> HostFuture<'a, anyhow::Result<Replayed>>;
-
-    fn push_branch(
-        &self,
-        to: Remote,
-        branch: String,
-        expected: Option<String>,
-        head: String,
-    ) -> HostFuture<'_, anyhow::Result<String>>;
-
-    fn local_bookmarks<'a>(
-        &'a self,
-        prefix: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Vec<String>>>;
-
-    fn keep_local_bookmark_cas<'a>(
-        &'a self,
-        run: &'a RunId,
-        bookmark: &'a str,
-        expected: Option<&'a str>,
-    ) -> HostFuture<'a, anyhow::Result<Option<String>>>;
-
-    fn forget_workspaces(
-        &self,
-        names: Vec<String>,
-    ) -> HostFuture<'_, anyhow::Result<()>>;
-
-    fn forget_run<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<()>>;
-}
-
-impl<T: Repository + ?Sized> ShipVcs for T {
-    fn workspace_dir(&self, name: &str) -> PathBuf {
-        Repository::workspace_dir(self, name)
-    }
-
-    fn trunk_name(&self) -> HostFuture<'_, anyhow::Result<String>> {
-        Repository::trunk_name(self)
-    }
-
-    fn run_head<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
-        Repository::run_head(self, run)
-    }
-
-    fn run_stack<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<Vec<StackChange>>> {
-        Repository::run_stack(self, run)
-    }
-
-    fn has_run_commits<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<bool>> {
-        Repository::has_run_commits(self, run)
-    }
-
-    fn newest<'a>(
-        &'a self,
-        run: &'a RunId,
-        workspace: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Newest>> {
-        Repository::newest(self, run, workspace)
-    }
-
-    fn update(&self, from: Remote) -> HostFuture<'_, anyhow::Result<Updated>> {
-        Repository::update(self, from)
-    }
-
-    fn has_upstream(&self) -> HostFuture<'_, anyhow::Result<bool>> {
-        Repository::has_upstream(self)
-    }
-
-    fn replay_run<'a>(
-        &'a self,
-        run: &'a RunId,
-        after: Option<After>,
-    ) -> HostFuture<'a, anyhow::Result<Replayed>> {
-        Repository::replay_run(self, run, after)
-    }
-
-    fn push_branch(
-        &self,
-        to: Remote,
-        branch: String,
-        expected: Option<String>,
-        head: String,
-    ) -> HostFuture<'_, anyhow::Result<String>> {
-        Repository::push_branch(self, to, branch, expected, head)
-    }
-
-    fn local_bookmarks<'a>(
-        &'a self,
-        prefix: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Vec<String>>> {
-        Repository::local_bookmarks(self, prefix)
-    }
-
-    fn keep_local_bookmark_cas<'a>(
-        &'a self,
-        run: &'a RunId,
-        bookmark: &'a str,
-        expected: Option<&'a str>,
-    ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
-        Repository::keep_local_bookmark_cas(self, run, bookmark, expected)
-    }
-
-    fn forget_workspaces(
-        &self,
-        names: Vec<String>,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        Repository::forget_workspaces(self, names)
-    }
-
-    fn forget_run<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        Repository::forget_run(self, run)
-    }
-}
-
-/// Narrow VCS port for always-on project megamerge orchestration (ADR 0078).
-///
-/// Any [`Repository`] automatically implements [`MegamergeVcs`] via the
-/// blanket implementation below.
-pub trait MegamergeVcs: Send + Sync {
-    fn workspace_dir(&self, name: &str) -> PathBuf;
-
-    fn run_head<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<Option<String>>>;
-
-    fn has_run_commits<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<bool>>;
-
-    fn diff<'a>(
-        &'a self,
-        from: &'a str,
-        to: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Vec<FileDiff>>>;
-
-    fn description_of<'a>(
-        &'a self,
-        commit: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<String>>;
-
-    fn change_id_of<'a>(
-        &'a self,
-        commit: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<String>>;
-
-    fn ready_workspace<'a>(
-        &'a self,
-        name: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>>;
-
-    fn ready_fork_workspace<'a>(
-        &'a self,
-        name: &'a str,
-        parent_run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<()>>;
-
-    fn refresh_megamerge(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>>;
-
-    fn snapshot_megamerge(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>>;
-
-    fn resolve_megamerge_from_working_copy(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        included_runs: Vec<RunId>,
-        paths: Vec<String>,
-        choice: Option<ManualConflictChoice>,
-    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>>;
-
-    fn discard_megamerge_edits(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>>;
-
-    fn preflight_move_to_run(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        target_run: RunId,
-        included_runs: Vec<RunId>,
-        pinned: Option<PinnedPatch>,
-    ) -> HostFuture<'_, anyhow::Result<MoveToRunPreflight>>;
-
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "mirrors Repository::move_megamerge_to_run"
-    )]
-    fn move_megamerge_to_run(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        target_run: RunId,
-        target_run_dir: Option<PathBuf>,
-        message: String,
-        included_runs: Vec<RunId>,
-        pinned: Option<PinnedPatch>,
-    ) -> HostFuture<'_, anyhow::Result<MoveToRunOutcome>>;
-
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "mirrors Repository::extract_megamerge_to_new_run"
-    )]
-    fn extract_megamerge_to_new_run(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        new_run: RunId,
-        new_workspace_name: String,
-        new_workspace_dir: PathBuf,
-        message: String,
-        included_runs: Vec<RunId>,
-        pinned: Option<PinnedPatch>,
-    ) -> HostFuture<'_, anyhow::Result<ExtractToRunOutcome>>;
-
-    fn update_megamerge_from_main(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        idle_runs: Vec<RunId>,
-        included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<UpdateFromMainOutcome>>;
-
-    fn rebase_run_onto_main(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        run: RunId,
-        included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<(Vec<String>, MegamergeStatus)>>;
-
-    fn detach_run_from_megamerge(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        dropping_run: RunId,
-        remaining_included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<Option<MegamergeStatus>>>;
-
-    fn forget_megamerge(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-    ) -> HostFuture<'_, anyhow::Result<()>>;
-}
-
-impl<T: Repository + ?Sized> MegamergeVcs for T {
-    fn workspace_dir(&self, name: &str) -> PathBuf {
-        Repository::workspace_dir(self, name)
-    }
-
-    fn run_head<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
-        Repository::run_head(self, run)
-    }
-
-    fn has_run_commits<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<bool>> {
-        Repository::has_run_commits(self, run)
-    }
-
-    fn diff<'a>(
-        &'a self,
-        from: &'a str,
-        to: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Vec<FileDiff>>> {
-        Repository::diff(self, from, to)
-    }
-
-    fn description_of<'a>(
-        &'a self,
-        commit: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<String>> {
-        Repository::description_of(self, commit)
-    }
-
-    fn change_id_of<'a>(
-        &'a self,
-        commit: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<String>> {
-        Repository::change_id_of(self, commit)
-    }
-
-    fn ready_workspace<'a>(
-        &'a self,
-        name: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        Repository::ready_workspace(self, name)
-    }
-
-    fn ready_fork_workspace<'a>(
-        &'a self,
-        name: &'a str,
-        parent_run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        Repository::ready_fork_workspace(self, name, parent_run)
-    }
-
-    fn refresh_megamerge(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
-        Repository::refresh_megamerge(self, project, dir, included_runs)
-    }
-
-    fn snapshot_megamerge(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
-        Repository::snapshot_megamerge(self, project, dir, included_runs)
-    }
-
-    fn resolve_megamerge_from_working_copy(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        included_runs: Vec<RunId>,
-        paths: Vec<String>,
-        choice: Option<ManualConflictChoice>,
-    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
-        Repository::resolve_megamerge_from_working_copy(
-            self,
-            project,
-            dir,
-            included_runs,
-            paths,
-            choice,
-        )
-    }
-
-    fn discard_megamerge_edits(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
-        Repository::discard_megamerge_edits(self, project, dir, included_runs)
-    }
-
-    fn preflight_move_to_run(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        target_run: RunId,
-        included_runs: Vec<RunId>,
-        pinned: Option<PinnedPatch>,
-    ) -> HostFuture<'_, anyhow::Result<MoveToRunPreflight>> {
-        Repository::preflight_move_to_run(
-            self,
-            project,
-            dir,
-            target_run,
-            included_runs,
-            pinned,
-        )
-    }
-
-    fn move_megamerge_to_run(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        target_run: RunId,
-        target_run_dir: Option<PathBuf>,
-        message: String,
-        included_runs: Vec<RunId>,
-        pinned: Option<PinnedPatch>,
-    ) -> HostFuture<'_, anyhow::Result<MoveToRunOutcome>> {
-        Repository::move_megamerge_to_run(
-            self,
-            project,
-            dir,
-            target_run,
-            target_run_dir,
-            message,
-            included_runs,
-            pinned,
-        )
-    }
-
-    fn extract_megamerge_to_new_run(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        new_run: RunId,
-        new_workspace_name: String,
-        new_workspace_dir: PathBuf,
-        message: String,
-        included_runs: Vec<RunId>,
-        pinned: Option<PinnedPatch>,
-    ) -> HostFuture<'_, anyhow::Result<ExtractToRunOutcome>> {
-        Repository::extract_megamerge_to_new_run(
-            self,
-            project,
-            dir,
-            new_run,
-            new_workspace_name,
-            new_workspace_dir,
-            message,
-            included_runs,
-            pinned,
-        )
-    }
-
-    fn update_megamerge_from_main(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        idle_runs: Vec<RunId>,
-        included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<UpdateFromMainOutcome>> {
-        Repository::update_megamerge_from_main(
-            self,
-            project,
-            dir,
-            idle_runs,
-            included_runs,
-        )
-    }
-
-    fn rebase_run_onto_main(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        run: RunId,
-        included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<(Vec<String>, MegamergeStatus)>> {
-        Repository::rebase_run_onto_main(self, project, dir, run, included_runs)
-    }
-
-    fn detach_run_from_megamerge(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        dropping_run: RunId,
-        remaining_included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<Option<MegamergeStatus>>> {
-        Repository::detach_run_from_megamerge(
-            self,
-            project,
-            dir,
-            dropping_run,
-            remaining_included_runs,
-        )
-    }
-
-    fn forget_megamerge(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        Repository::forget_megamerge(self, project, dir)
-    }
-}
-
-/// Narrow VCS port for child-run landing, recovery, and discard flows.
-///
-/// Any [`Repository`] automatically implements [`LandVcs`] via the blanket
-/// implementation below.
-pub trait LandVcs: Send + Sync {
-    fn workspace_dir(&self, name: &str) -> PathBuf;
-
-    fn workspaces(&self) -> HostFuture<'_, anyhow::Result<Vec<String>>>;
-
-    fn newest<'a>(
-        &'a self,
-        run: &'a RunId,
-        workspace: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Newest>>;
-
-    fn ready_workspace<'a>(
-        &'a self,
-        name: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>>;
-
-    fn land(&self, land: Land) -> HostFuture<'_, anyhow::Result<Landing>>;
-
-    fn landed<'a>(
-        &'a self,
-        child: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<LandingLookup>>;
-
-    fn clear_landing_receipt<'a>(
-        &'a self,
-        child: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>>;
-
-    fn forget_workspaces(
-        &self,
-        names: Vec<String>,
-    ) -> HostFuture<'_, anyhow::Result<()>>;
-
-    fn forget_run<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<()>>;
-
-    fn discard(&self, discard: Discard) -> HostFuture<'_, anyhow::Result<()>>;
-}
-
-impl<T: Repository + ?Sized> LandVcs for T {
-    fn workspace_dir(&self, name: &str) -> PathBuf {
-        Repository::workspace_dir(self, name)
-    }
-
-    fn workspaces(&self) -> HostFuture<'_, anyhow::Result<Vec<String>>> {
-        Repository::workspaces(self)
-    }
-
-    fn newest<'a>(
-        &'a self,
-        run: &'a RunId,
-        workspace: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Newest>> {
-        Repository::newest(self, run, workspace)
-    }
-
-    fn ready_workspace<'a>(
-        &'a self,
-        name: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        Repository::ready_workspace(self, name)
-    }
-
-    fn land(&self, land: Land) -> HostFuture<'_, anyhow::Result<Landing>> {
-        Repository::land(self, land)
-    }
-
-    fn landed<'a>(
-        &'a self,
-        child: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<LandingLookup>> {
-        Repository::landed(self, child)
-    }
-
-    fn clear_landing_receipt<'a>(
-        &'a self,
-        child: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        Repository::clear_landing_receipt(self, child)
-    }
-
-    fn forget_workspaces(
-        &self,
-        names: Vec<String>,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        Repository::forget_workspaces(self, names)
-    }
-
-    fn forget_run<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        Repository::forget_run(self, run)
-    }
-
-    fn discard(&self, discard: Discard) -> HostFuture<'_, anyhow::Result<()>> {
-        Repository::discard(self, discard)
-    }
-}
-
-/// Thin owned adapter letting an `Arc<dyn Repository>` be passed wherever an
-/// owned `Arc<dyn ShipVcs>`, `Arc<dyn MegamergeVcs>`, or `Arc<dyn LandVcs>` is
-/// expected without duplicating `Repository` implementations.
-#[derive(Clone)]
-pub struct RepositoryPort(pub Arc<dyn Repository>);
-
-impl ShipVcs for RepositoryPort {
-    fn workspace_dir(&self, name: &str) -> PathBuf {
-        self.0.workspace_dir(name)
-    }
-
-    fn trunk_name(&self) -> HostFuture<'_, anyhow::Result<String>> {
-        self.0.trunk_name()
-    }
-
-    fn run_head<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
-        self.0.run_head(run)
-    }
-
-    fn run_stack<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<Vec<StackChange>>> {
-        self.0.run_stack(run)
-    }
-
-    fn has_run_commits<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<bool>> {
-        self.0.has_run_commits(run)
-    }
-
-    fn newest<'a>(
-        &'a self,
-        run: &'a RunId,
-        workspace: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Newest>> {
-        self.0.newest(run, workspace)
-    }
-
-    fn update(&self, from: Remote) -> HostFuture<'_, anyhow::Result<Updated>> {
-        self.0.update(from)
-    }
-
-    fn has_upstream(&self) -> HostFuture<'_, anyhow::Result<bool>> {
-        self.0.has_upstream()
-    }
-
-    fn replay_run<'a>(
-        &'a self,
-        run: &'a RunId,
-        after: Option<After>,
-    ) -> HostFuture<'a, anyhow::Result<Replayed>> {
-        self.0.replay_run(run, after)
-    }
-
-    fn push_branch(
-        &self,
-        to: Remote,
-        branch: String,
-        expected: Option<String>,
-        head: String,
-    ) -> HostFuture<'_, anyhow::Result<String>> {
-        self.0.push_branch(to, branch, expected, head)
-    }
-
-    fn local_bookmarks<'a>(
-        &'a self,
-        prefix: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Vec<String>>> {
-        self.0.local_bookmarks(prefix)
-    }
-
-    fn keep_local_bookmark_cas<'a>(
-        &'a self,
-        run: &'a RunId,
-        bookmark: &'a str,
-        expected: Option<&'a str>,
-    ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
-        self.0.keep_local_bookmark_cas(run, bookmark, expected)
-    }
-
-    fn forget_workspaces(
-        &self,
-        names: Vec<String>,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        self.0.forget_workspaces(names)
-    }
-
-    fn forget_run<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        self.0.forget_run(run)
-    }
-}
-
-impl MegamergeVcs for RepositoryPort {
-    fn workspace_dir(&self, name: &str) -> PathBuf {
-        self.0.workspace_dir(name)
-    }
-
-    fn run_head<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
-        self.0.run_head(run)
-    }
-
-    fn has_run_commits<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<bool>> {
-        self.0.has_run_commits(run)
-    }
-
-    fn diff<'a>(
-        &'a self,
-        from: &'a str,
-        to: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Vec<FileDiff>>> {
-        self.0.diff(from, to)
-    }
-
-    fn description_of<'a>(
-        &'a self,
-        commit: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<String>> {
-        self.0.description_of(commit)
-    }
-
-    fn change_id_of<'a>(
-        &'a self,
-        commit: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<String>> {
-        self.0.change_id_of(commit)
-    }
-
-    fn ready_workspace<'a>(
-        &'a self,
-        name: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        self.0.ready_workspace(name)
-    }
-
-    fn ready_fork_workspace<'a>(
-        &'a self,
-        name: &'a str,
-        parent_run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        self.0.ready_fork_workspace(name, parent_run)
-    }
-
-    fn refresh_megamerge(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
-        self.0.refresh_megamerge(project, dir, included_runs)
-    }
-
-    fn snapshot_megamerge(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
-        self.0.snapshot_megamerge(project, dir, included_runs)
-    }
-
-    fn resolve_megamerge_from_working_copy(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        included_runs: Vec<RunId>,
-        paths: Vec<String>,
-        choice: Option<ManualConflictChoice>,
-    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
-        self.0.resolve_megamerge_from_working_copy(
-            project,
-            dir,
-            included_runs,
-            paths,
-            choice,
-        )
-    }
-
-    fn discard_megamerge_edits(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<MegamergeStatus>> {
-        self.0.discard_megamerge_edits(project, dir, included_runs)
-    }
-
-    fn preflight_move_to_run(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        target_run: RunId,
-        included_runs: Vec<RunId>,
-        pinned: Option<PinnedPatch>,
-    ) -> HostFuture<'_, anyhow::Result<MoveToRunPreflight>> {
-        self.0.preflight_move_to_run(
-            project,
-            dir,
-            target_run,
-            included_runs,
-            pinned,
-        )
-    }
-
-    fn move_megamerge_to_run(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        target_run: RunId,
-        target_run_dir: Option<PathBuf>,
-        message: String,
-        included_runs: Vec<RunId>,
-        pinned: Option<PinnedPatch>,
-    ) -> HostFuture<'_, anyhow::Result<MoveToRunOutcome>> {
-        self.0.move_megamerge_to_run(
-            project,
-            dir,
-            target_run,
-            target_run_dir,
-            message,
-            included_runs,
-            pinned,
-        )
-    }
-
-    fn extract_megamerge_to_new_run(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        new_run: RunId,
-        new_workspace_name: String,
-        new_workspace_dir: PathBuf,
-        message: String,
-        included_runs: Vec<RunId>,
-        pinned: Option<PinnedPatch>,
-    ) -> HostFuture<'_, anyhow::Result<ExtractToRunOutcome>> {
-        self.0.extract_megamerge_to_new_run(
-            project,
-            dir,
-            new_run,
-            new_workspace_name,
-            new_workspace_dir,
-            message,
-            included_runs,
-            pinned,
-        )
-    }
-
-    fn update_megamerge_from_main(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        idle_runs: Vec<RunId>,
-        included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<UpdateFromMainOutcome>> {
-        self.0.update_megamerge_from_main(
-            project,
-            dir,
-            idle_runs,
-            included_runs,
-        )
-    }
-
-    fn rebase_run_onto_main(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        run: RunId,
-        included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<(Vec<String>, MegamergeStatus)>> {
-        self.0
-            .rebase_run_onto_main(project, dir, run, included_runs)
-    }
-
-    fn detach_run_from_megamerge(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-        dropping_run: RunId,
-        remaining_included_runs: Vec<RunId>,
-    ) -> HostFuture<'_, anyhow::Result<Option<MegamergeStatus>>> {
-        self.0.detach_run_from_megamerge(
-            project,
-            dir,
-            dropping_run,
-            remaining_included_runs,
-        )
-    }
-
-    fn forget_megamerge(
-        &self,
-        project: ProjectId,
-        dir: PathBuf,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        self.0.forget_megamerge(project, dir)
-    }
-}
-
-impl LandVcs for RepositoryPort {
-    fn workspace_dir(&self, name: &str) -> PathBuf {
-        self.0.workspace_dir(name)
-    }
-
-    fn workspaces(&self) -> HostFuture<'_, anyhow::Result<Vec<String>>> {
-        self.0.workspaces()
-    }
-
-    fn newest<'a>(
-        &'a self,
-        run: &'a RunId,
-        workspace: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Newest>> {
-        self.0.newest(run, workspace)
-    }
-
-    fn ready_workspace<'a>(
-        &'a self,
-        name: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        self.0.ready_workspace(name)
-    }
-
-    fn land(&self, land: Land) -> HostFuture<'_, anyhow::Result<Landing>> {
-        self.0.land(land)
-    }
-
-    fn landed<'a>(
-        &'a self,
-        child: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<LandingLookup>> {
-        self.0.landed(child)
-    }
-
-    fn clear_landing_receipt<'a>(
-        &'a self,
-        child: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        self.0.clear_landing_receipt(child)
-    }
-
-    fn forget_workspaces(
-        &self,
-        names: Vec<String>,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        self.0.forget_workspaces(names)
-    }
-
-    fn forget_run<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        self.0.forget_run(run)
-    }
-
-    fn discard(&self, discard: Discard) -> HostFuture<'_, anyhow::Result<()>> {
-        self.0.discard(discard)
     }
 }

@@ -104,6 +104,7 @@ use heiko_ui_plugin::{
         Repository,
         RunSpec,
         RunWorkspace,
+        ShipVcs,
         StackChange,
         UpdateFromMainOutcome,
         Updated,
@@ -441,17 +442,9 @@ fn closed<'a, T: Send + 'a>(
     Box::pin(async move { Err(error) })
 }
 
-impl Repository for FusedRepository {
-    fn main_workspace(&self) -> &str {
-        self.inner.main_workspace()
-    }
-
+impl ShipVcs for FusedRepository {
     fn workspace_dir(&self, name: &str) -> PathBuf {
         self.inner.workspace_dir(name)
-    }
-
-    fn root(&self) -> &Path {
-        self.inner.root()
     }
 
     fn trunk_name(&self) -> HostFuture<'_, anyhow::Result<String>> {
@@ -463,21 +456,6 @@ impl Repository for FusedRepository {
         run: &'a RunId,
     ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
         self.inner.run_head(run)
-    }
-
-    fn current(
-        &self,
-        links: Vec<Link>,
-    ) -> HostFuture<'_, anyhow::Result<Vec<Link>>> {
-        self.inner.current(links)
-    }
-
-    fn diff<'a>(
-        &'a self,
-        from: &'a str,
-        to: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Vec<FileDiff>>> {
-        self.inner.diff(from, to)
     }
 
     fn update(&self, from: Remote) -> HostFuture<'_, anyhow::Result<Updated>> {
@@ -506,6 +484,59 @@ impl Repository for FusedRepository {
             Ok(()) => self.inner.push_branch(to, branch, expected, head),
             Err(error) => closed(error),
         }
+    }
+
+    fn newest<'a>(
+        &'a self,
+        run: &'a RunId,
+        workspace: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<Newest>> {
+        self.inner.newest(run, workspace)
+    }
+
+    fn forget_workspaces(
+        &self,
+        names: Vec<String>,
+    ) -> HostFuture<'_, anyhow::Result<()>> {
+        match self.fuse.write("forget_workspaces") {
+            Ok(()) => self.inner.forget_workspaces(names),
+            Err(error) => closed(error),
+        }
+    }
+
+    fn forget_run<'a>(
+        &'a self,
+        run: &'a RunId,
+    ) -> HostFuture<'a, anyhow::Result<()>> {
+        match self.fuse.write("forget_run") {
+            Ok(()) => self.inner.forget_run(run),
+            Err(error) => closed(error),
+        }
+    }
+}
+
+impl Repository for FusedRepository {
+    fn main_workspace(&self) -> &str {
+        self.inner.main_workspace()
+    }
+
+    fn root(&self) -> &Path {
+        self.inner.root()
+    }
+
+    fn current(
+        &self,
+        links: Vec<Link>,
+    ) -> HostFuture<'_, anyhow::Result<Vec<Link>>> {
+        self.inner.current(links)
+    }
+
+    fn diff<'a>(
+        &'a self,
+        from: &'a str,
+        to: &'a str,
+    ) -> HostFuture<'a, anyhow::Result<Vec<FileDiff>>> {
+        self.inner.diff(from, to)
     }
 
     fn workspaces(&self) -> HostFuture<'_, anyhow::Result<Vec<String>>> {
@@ -537,14 +568,6 @@ impl Repository for FusedRepository {
         spec: RunSpec,
     ) -> HostFuture<'_, anyhow::Result<Arc<dyn RunWorkspace>>> {
         self.inner.run_workspace(spec)
-    }
-
-    fn newest<'a>(
-        &'a self,
-        run: &'a RunId,
-        workspace: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Newest>> {
-        self.inner.newest(run, workspace)
     }
 
     fn ready_workspace<'a>(
@@ -592,26 +615,6 @@ impl Repository for FusedRepository {
     ) -> HostFuture<'a, anyhow::Result<()>> {
         match self.fuse.write("clear_landing_receipt") {
             Ok(()) => self.inner.clear_landing_receipt(child),
-            Err(error) => closed(error),
-        }
-    }
-
-    fn forget_workspaces(
-        &self,
-        names: Vec<String>,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        match self.fuse.write("forget_workspaces") {
-            Ok(()) => self.inner.forget_workspaces(names),
-            Err(error) => closed(error),
-        }
-    }
-
-    fn forget_run<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        match self.fuse.write("forget_run") {
-            Ok(()) => self.inner.forget_run(run),
             Err(error) => closed(error),
         }
     }
