@@ -26,7 +26,7 @@ local function fill(app, kind, text)
 	if text ~= "" then app:type(text) end
 end
 
-local function submit(app, label)
+local function submit(app, label, name)
 	if label == "Save" then
 		click_btn(app, "Save")
 		t.equal(#app:take_events(), 0)
@@ -38,7 +38,7 @@ local function submit(app, label)
 	t.equal(#events, 1)
 	local save = events[1].PluginAct
 	t.equal(save.plugin, "heiko-mcp")
-	t.equal(save.action.name, "temp")
+	t.equal(save.action.name, name or "temp")
 	t.equal(save.action.entry, { url = "https://example.invalid/mcp" })
 	t.equal(type(save.request), "string")
 	return save
@@ -131,6 +131,54 @@ t.screen("#158 MCP save replies are isolated by project", function(app)
 	assert_btn_hittable(app, "Retry save")
 end)
 
+-- Pinned: "Retry save" sends the draft that was already confirmed, without a
+-- second confirmation. An edit makes a new draft, so the retry goes away and
+-- the draft goes through Save and Confirm save again.
+for _, kind in ipairs({ "add", "edit" }) do
+	t.screen("#158 an edit after rejected retries goes back through Save and Confirm save on " .. kind, function(app)
+		app:desktop()
+		app:open("mcp")
+		app:take_events()
+		local name = kind == "edit" and "git" or "temp"
+		if kind == "edit" then
+			click_btn(app, "Edit git")
+			app:assert_text("Edit server")
+		else
+			click_btn(app, "Add a server")
+			fill(app, "name", "temp")
+		end
+		fill(app, "entry", config)
+
+		local first = submit(app, "Save", name)
+		t.equal(first.action.act, kind)
+		finish(app, first, "Write failed")
+		app:assert_text("Write failed")
+		local retry = submit(app, "Retry save", name)
+		t.equal(retry.action, first.action)
+		t.equal(retry.request == first.request, false)
+		finish(app, retry, "Write failed")
+		assert_btn_hittable(app, "Retry save")
+
+		fill(app, "entry", "{")
+		assert_btn_absent(app, "Retry save")
+		assert_btn_absent(app, "Confirm save")
+		assert_btn_hittable(app, "Save")
+		t.equal(#app:take_events(), 0)
+		click_btn(app, "Save")
+		app:assert_text("The entry is not valid JSON")
+		assert_btn_absent(app, "Confirm save")
+		t.equal(#app:take_events(), 0)
+
+		fill(app, "entry", config)
+		assert_btn_absent(app, "Retry save")
+		local again = submit(app, "Save", name)
+		t.equal(again.action, first.action)
+		t.equal(again.request == first.request, false)
+		t.equal(again.request == retry.request, false)
+		app:assert_text("Saving")
+	end)
+end
+
 t.screen_machine("#158 Add and Edit preserve the current draft across generated save histories", {
 	init = function(draw, app)
 		app:desktop()
@@ -155,7 +203,9 @@ t.screen_machine("#158 Add and Edit preserve the current draft across generated 
 		invalid = function(m)
 			t.assume(m.phase == "ready" or m.phase == "rejected")
 			fill(m.app, "entry", "{")
-			click_btn(m.app, m.phase == "rejected" and "Retry save" or "Save")
+			-- An edit ends the retry: the edited draft is saved with Save.
+			assert_btn_absent(m.app, "Retry save")
+			click_btn(m.app, "Save")
 			m.app:assert_text("The entry is not valid JSON")
 			t.equal(#m.app:take_events(), 0)
 			fill(m.app, "entry", m.entry)
