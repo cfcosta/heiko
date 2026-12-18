@@ -7,7 +7,8 @@ use heiko_ui_data::format::counted;
 use heiko_ui_state::{
     pull_request::{Checks, PrCommit, PrState, PullRequest, Review, Revisions},
     route::Route,
-    view::{CodeState, Ending, FileKind, FileStat, Origin, RunStatus, RunView},
+    run_display::RunDisplay,
+    view::{CodeState, Ending, FileKind, FileStat, Origin, RunView},
     workspace::{headless::HeadlessWorkspace, replies},
 };
 use serde::Serialize;
@@ -1083,12 +1084,7 @@ fn build_branch_card(
         .filter(|t| !t.is_empty())
         .unwrap_or(run_id.0.as_ref());
     let status = run_view
-        .map(|r| match &r.status {
-            RunStatus::Planning => "Planning",
-            RunStatus::Running => "Running",
-            RunStatus::Finished(_) => "Finished",
-            RunStatus::Interrupted => "Interrupted",
-        })
+        .map(|run| RunDisplay::of(run).label())
         .unwrap_or("Ready");
     let model = run_view
         .map(|r| r.model.as_str())

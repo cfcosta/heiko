@@ -17,6 +17,7 @@ use heiko_ui_state::{
     pairing::PairStep,
     project_workspace::WorkspaceSidebarIndicator,
     route::Route,
+    run_display::RunDisplay,
     setup::SetupStep,
     update::HostUpdate,
     workspace::{
@@ -28,7 +29,7 @@ use rune::TextEdit;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    format::{attention_summary, project_run_status},
+    format::attention_summary,
     machines::{ComposerPopover, ShellOverlay, SyncedEdit},
 };
 
@@ -291,29 +292,6 @@ pub enum DesktopAction {
     },
 }
 
-/// Lifecycle state of a run shown in the sidebar and run header.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RunStatus {
-    Running,
-    Waiting,
-    Done,
-    Failed,
-    Stopped,
-}
-
-impl RunStatus {
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Running => "running",
-            Self::Waiting => "waiting",
-            Self::Done => "done",
-            Self::Failed => "failed",
-            Self::Stopped => "stopped",
-        }
-    }
-}
-
 /// On-demand view of a waiting run in the Inbox, computed from [`HeadlessWorkspace`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WaitingInboxRun {
@@ -321,7 +299,7 @@ pub(crate) struct WaitingInboxRun {
     pub(crate) run_id: RunId,
     pub(crate) title: String,
     pub(crate) summary: String,
-    pub(crate) status: RunStatus,
+    pub(crate) display: RunDisplay,
 }
 
 /// Resolved attention item shown on the Inbox Done tab.
@@ -2805,13 +2783,12 @@ impl RuneShellState {
                 .map(|run| {
                     let attention = run_attention(run);
                     let unread = ws.unread(run);
-                    let status = project_run_status(&run.status, &attention);
                     WaitingInboxRun {
                         id: format!("inbox-{}", run.id.0),
                         run_id: run.id.0.to_string(),
                         title: run.title.clone(),
                         summary: attention_summary(&attention, unread),
-                        status,
+                        display: RunDisplay::of(run),
                     }
                 })
                 .collect()
@@ -2888,14 +2865,13 @@ impl RuneShellState {
                 })
                 .map(|run| {
                     let attention = run_attention(run);
-                    let status = project_run_status(&run.status, &attention);
                     ResolvedInboxItem {
                         id: format!("inbox-done-{}", run.id.0),
                         project_id: ws.project_of(run).0,
                         run_id: Some(run.id.0.to_string()),
                         title: run.title.clone(),
                         summary: attention_summary(&attention, 0),
-                        resolution: status.label().to_owned(),
+                        resolution: RunDisplay::of(run).word().to_owned(),
                     }
                 })
                 .collect()
@@ -2940,13 +2916,12 @@ impl RuneShellState {
                 .find(|run| run.id == run_id && ws.run_in_inbox(run))?;
             let attention = run_attention(run);
             let unread = ws.unread(run);
-            let status = project_run_status(&run.status, &attention);
             Some(WaitingInboxRun {
                 id: format!("inbox-{}", run.id.0),
                 run_id: run.id.0.to_string(),
                 title: run.title.clone(),
                 summary: attention_summary(&attention, unread),
-                status,
+                display: RunDisplay::of(run),
             })
         })
     }

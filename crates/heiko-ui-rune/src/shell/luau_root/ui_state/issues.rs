@@ -3,17 +3,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use heiko_agent::event::StopReason;
 use heiko_ui_plugin::{
     client_surface::{bool_field, display_multiline_capped, str_field},
     points::{self, AtProject, IssueBook, IssueHead},
 };
 use heiko_ui_state::{
-    attention::Attention,
     launch::LaunchState,
     route::{IssuesView, PROJECT_PARAM, Route},
-    view::{RunStatus as ViewRunStatus, RunView},
-    workspace::headless::run_attention,
+    run_display::RunDisplay,
 };
 use serde_json::{Map, Value, json};
 
@@ -89,29 +86,6 @@ fn label_or(primary: &str, fallback: &str, limit: usize) -> String {
     }
 }
 
-fn run_view_status_mark(run: &RunView) -> &'static str {
-    match run_attention(run) {
-        Attention::Working { .. } => "working",
-        Attention::Asks { .. }
-        | Attention::WouldConflict { .. }
-        | Attention::ConflictsOnMain { .. }
-        | Attention::Queued(_) => "asks",
-        Attention::ReadyToLand { .. } => "ready_to_land",
-        Attention::Failed => "failed",
-        Attention::Landed => "done",
-        Attention::Interrupted | Attention::Dropped => "stopped",
-        Attention::Idle => match &run.status {
-            ViewRunStatus::Planning | ViewRunStatus::Running => "working",
-            ViewRunStatus::Finished(StopReason::Stop) => "done",
-            ViewRunStatus::Finished(StopReason::Error(_)) => "failed",
-            ViewRunStatus::Interrupted
-            | ViewRunStatus::Finished(
-                StopReason::Cancelled | StopReason::Limit(_),
-            ) => "stopped",
-        },
-    }
-}
-
 fn capture_issues_board(state: &RuneShellState) -> Option<Value> {
     let (route_view, route_column, route_filters, project, ws_runs) = state
         .with_workspace(|workspace| {
@@ -130,7 +104,7 @@ fn capture_issues_board(state: &RuneShellState) -> Option<Value> {
                 .map(|run| {
                     let id = run.id.0.to_string();
                     let title = label_or(&run.title, &id, 180);
-                    let status = run_view_status_mark(run);
+                    let status = RunDisplay::of(run).word();
                     (id, (title, status))
                 })
                 .collect();

@@ -8,46 +8,6 @@ local function dispatch(payload: { [string]: any }): heiko.Action
 	return payload :: any
 end
 
-local function extract_tokens(meta: string): string
-	local sep = string.find(meta, " · ", 1, true)
-	if sep ~= nil then
-		return string.sub(meta, 1, sep - 1)
-	end
-	return meta
-end
-
-local function history_mark(status: string): string
-	local lower = string.lower(status)
-	if lower == "working" or lower == "running" then
-		return "working"
-	elseif lower == "needs you" or lower == "waiting" or lower == "asks" then
-		return "ask"
-	elseif lower == "failed" or lower == "error" then
-		return "failed"
-	elseif lower == "ready to land" or lower == "landed" then
-		return "ready_to_land"
-	elseif lower == "held" or lower == "paused" then
-		return "held"
-	elseif lower == "done" or lower == "finished" then
-		return "done"
-	end
-	return "idle"
-end
-
-local function history_tone(status: string): "neutral" | "good" | "warn" | "bad" | "info"
-	local lower = string.lower(status)
-	if lower == "working" or lower == "running" then
-		return "info"
-	elseif lower == "needs you" or lower == "waiting" or lower == "held" or lower == "paused" then
-		return "warn"
-	elseif lower == "failed" or lower == "error" then
-		return "bad"
-	elseif lower == "done" or lower == "finished" or lower == "ready to land" or lower == "landed" then
-		return "good"
-	end
-	return "neutral"
-end
-
 local function row_piece(run: heiko.HistoryRow, page: heiko.History, compact: boolean): heiko.Piece
 	local open = ui.style(
 		ui.button(
@@ -63,7 +23,7 @@ local function row_piece(run: heiko.HistoryRow, page: heiko.History, compact: bo
 		{
 			variant = "ghost",
 			selected = run.selected,
-			mark = history_mark(run.status),
+			mark = kit.run_group(run.status),
 			grow = true,
 		}
 	)
@@ -71,10 +31,10 @@ local function row_piece(run: heiko.HistoryRow, page: heiko.History, compact: bo
 	-- below it would have no width, and without grow its name is
 	-- centred over the line under it.
 	local open_line = ui.style(ui.row({ open }), { spacing = "none" })
-	local tokens = extract_tokens(run.meta)
-	local status_piece = ui.style(ui.text(run.status), {
+	local tokens = run.tokens
+	local status_piece = ui.style(ui.text(kit.run_label(run.status)), {
 		text = "caption",
-		tone = history_tone(run.status),
+		tone = kit.run_tone(run.status),
 	})
 
 	if compact then

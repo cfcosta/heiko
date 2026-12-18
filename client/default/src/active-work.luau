@@ -22,7 +22,7 @@ local function render_row(
 			}),
 			"active-run-" .. row.run
 		),
-		{ tone = row.tone }
+		{ tone = kit.run_tone(row.status) }
 	)
 	local context_text = kit.caption(row.context)
 

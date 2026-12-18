@@ -3,30 +3,11 @@
 local heiko = require("heiko")
 local ui = heiko.ui
 local registry = require("ui-registry")
+local kit = require("ui-kit")
 
 local DRAWER = "inspector-drawer"
 local CONTEXT_WINDOW_TOKENS = 272000
 local METER_TICKS = 24
-
-local function status_mark(status: string): string?
-	local lower = string.lower(status)
-	if lower == "working" or lower == "running" then
-		return "working"
-	elseif lower == "waiting" or lower == "asks" or lower == "ask" then
-		return "waiting"
-	elseif lower == "done" or lower == "met" or lower == "finished" then
-		return "done"
-	elseif lower == "failed" or lower == "error" then
-		return "failed"
-	elseif lower == "stopped" or lower == "idle" then
-		return "stopped"
-	elseif lower == "held" or lower == "paused" then
-		return "held"
-	elseif lower == "ready to land" or lower == "landed" or lower == "ready" then
-		return "ready_to_land"
-	end
-	return nil
-end
 
 local function parse_tokens(raw: string): number
 	local trimmed = string.match(raw, "^%s*(.-)%s*$") or ""
@@ -76,12 +57,9 @@ local function detail_body(
 		else window.run_chrome
 
 	if details ~= nil then
-		local mark = status_mark(details.status)
-		local status_style: heiko.Style = if mark ~= nil
-			then { text = "body", mark = mark }
-			else { text = "body" }
+		local status_style: heiko.Style = { text = "body", mark = kit.run_group(details.status) }
 		local meta_items: { heiko.Piece } = {
-			meta_row("Status", ui.style(ui.text(details.status), status_style)),
+			meta_row("Status", ui.style(ui.text(kit.run_label(details.status)), status_style)),
 			meta_row("Turn", ui.style(ui.text(tostring(details.turns)), { text = "body" })),
 			meta_row("Model", ui.badge(details.model)),
 			meta_row("Mode", ui.badge(details.mode)),

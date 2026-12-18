@@ -2,20 +2,19 @@
 
 use std::collections::BTreeSet;
 
-use heiko_agent::event::StopReason;
 use heiko_ui_data::format::counted;
 use heiko_ui_plugin::{ENTRY, points::SetupAt};
 use heiko_ui_state::{
-    attention::Attention,
     catalog::Repo,
     client_navigation::NavigationSnapshot,
     pairing::{PairStep, Progress as PairProgress},
     route::Route,
+    run_display::RunDisplay,
     setup::{CloneState, ReposState, SetupStep, Stage},
-    view::{Item, Origin, RunStatus, RunView},
+    view::{Item, Origin},
     workspace::{
         AddTo,
-        headless::{HeadlessWorkspace, run_attention},
+        headless::HeadlessWorkspace,
     },
 };
 use serde::Deserialize;
@@ -569,34 +568,10 @@ fn repo_runs(workspace: &HeadlessWorkspace, repo: &Repo) -> Vec<Value> {
         .map(|run| {
             json!({
                 "title": capped(&run.title, 80),
-                "status": run_status_mark(run),
+                "status": RunDisplay::of(run).word(),
             })
         })
         .collect()
-}
-
-fn run_status_mark(run: &RunView) -> &'static str {
-    match run_attention(run) {
-        Attention::Working { .. } => "running",
-        Attention::Asks { .. } => "waiting",
-        Attention::ReadyToLand { .. } => "ready",
-        Attention::WouldConflict { .. } | Attention::ConflictsOnMain { .. } => {
-            "flagged"
-        }
-        Attention::Queued(_) => "held",
-        Attention::Failed => "failed",
-        Attention::Interrupted | Attention::Dropped => "stopped",
-        Attention::Landed => "landed",
-        Attention::Idle => match &run.status {
-            RunStatus::Planning | RunStatus::Running => "running",
-            RunStatus::Interrupted => "stopped",
-            RunStatus::Finished(StopReason::Stop) => "done",
-            RunStatus::Finished(StopReason::Error(_)) => "failed",
-            RunStatus::Finished(
-                StopReason::Cancelled | StopReason::Limit(_),
-            ) => "stopped",
-        },
-    }
 }
 
 fn repo_unpushed(workspace: &HeadlessWorkspace, repo: &Repo) -> usize {

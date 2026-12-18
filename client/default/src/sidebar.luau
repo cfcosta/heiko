@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 local registry = require("ui-registry")
 
 local function sidebar_dispatch(compact: boolean): (heiko.SidebarAction) -> heiko.Action
@@ -25,7 +26,7 @@ local function row_piece(entry: heiko.SidebarRow, bind: (heiko.SidebarAction) ->
 	}
 	local trailing_detail: string? = if type(entry.detail) == "string" and #entry.detail > 0 then entry.detail else nil
 	if kind.kind == "run" then
-		style.mark = kind.status
+		style.mark = kit.run_group(kind.status)
 		trailing_detail = nil
 	elseif entry.label == "New run" then
 		style.icon = "plus"

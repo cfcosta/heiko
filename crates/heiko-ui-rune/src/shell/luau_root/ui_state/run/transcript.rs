@@ -11,8 +11,8 @@ use heiko_ui_plugin::{
 };
 use heiko_ui_state::{
     route::Route,
+    run_display::RunDisplay,
     view::{Item, RunStatus as ViewRunStatus, RunView, ToolCard, ToolState},
-    workspace::headless::run_attention,
 };
 use serde_json::{Map, Value, json};
 
@@ -31,9 +31,7 @@ use crate::{
         format_retry_label,
         format_stop_notice,
         format_tokens,
-        project_run_status,
         resolve_run_repository_names,
-        status_display_label,
     },
     plugins::contributions_by,
     shell::luau_root::{
@@ -811,12 +809,7 @@ fn capture_inspector(
         }
 
         if active_selected == DETAILS_SECTION {
-            let attention = run_attention(live_run);
-            let status = status_display_label(project_run_status(
-                &live_run.status,
-                &attention,
-            ))
-            .to_owned();
+            let status = RunDisplay::of(live_run).word();
             let turns = live_run
                 .items
                 .iter()

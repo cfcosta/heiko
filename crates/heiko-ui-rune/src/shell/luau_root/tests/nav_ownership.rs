@@ -158,3 +158,74 @@ fn client_nav_ownership_journey_matches_state_focus_and_actions() {
     assert_eq!(luau[3].route, Route::History);
     assert_eq!(luau[4].route, Route::Active);
 }
+
+/// What `state` sends the client at `size`.
+fn sent(state: &RuneShellState, size: (f32, f32)) -> serde_json::Value {
+    let nav = state
+        .with_workspace(|ws| {
+            ws.client_navigation(
+                std::num::NonZeroUsize::new(MAX_RUN_PAGE).unwrap(),
+                None,
+            )
+        })
+        .expect("navigation");
+    serde_json::Value::Object(super::super::ui_state::capture(
+        state, &nav, size,
+    ))
+}
+
+/// The word each of the two seeded runs' rows carries.
+fn row_statuses(rows: &serde_json::Value) -> Vec<(String, String)> {
+    rows.as_array()
+        .expect("rows")
+        .iter()
+        .filter_map(|row| {
+            let status = row["kind"]["status"]
+                .as_str()
+                .or_else(|| row["status"].as_str())?;
+            let title =
+                row["label"].as_str().or_else(|| row["title"].as_str())?;
+            ["Going", "Over"]
+                .contains(&title)
+                .then(|| (title.to_owned(), status.to_owned()))
+        })
+        .collect()
+}
+
+/// A run the model finished, with nothing to land, is "done" on every
+/// list: the phone's run list sent "landed" for it and the sidebar
+/// "done", from two tables of their own.
+#[test]
+fn a_finished_run_is_the_same_word_on_every_list() {
+    let finished = |state: &mut RuneShellState| {
+        let mut going =
+            RunView::new(RunId("going".into()), "Going", "coder", "m")
+                .in_project("work", "heiko");
+        going.status = RunStatus::Running;
+        let mut over = RunView::new(RunId("over".into()), "Over", "coder", "m")
+            .in_project("work", "heiko");
+        over.status =
+            RunStatus::Finished(heiko_agent::event::StopReason::Stop);
+        state.apply_host_update(&HostUpdate::History(vec![going, over]), 0);
+        state.select_workspace_project(&"work".into());
+    };
+    let expected = vec![
+        ("Going".to_owned(), "working".to_owned()),
+        ("Over".to_owned(), "done".to_owned()),
+    ];
+
+    let mut desktop = workspace(1280.0);
+    desktop.window_size = (1280.0, 800.0);
+    finished(&mut desktop);
+    desktop.navigate_workspace(Route::History);
+    let ui = sent(&desktop, (1280.0, 800.0));
+    assert_eq!(row_statuses(&ui["sidebar"]["rows"]), expected);
+    assert_eq!(row_statuses(&ui["history"]["rows"]), expected);
+
+    let mut phone = workspace(390.0);
+    phone.window_size = (390.0, 844.0);
+    finished(&mut phone);
+    phone.navigate_workspace(Route::Runs);
+    let ui = sent(&phone, (390.0, 844.0));
+    assert_eq!(row_statuses(&ui["phone_list"]["page"]["rows"]), expected);
+}

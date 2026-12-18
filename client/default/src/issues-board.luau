@@ -29,7 +29,9 @@ local function active_project_name(board: any, window: heiko.Window): string
 	return ""
 end
 
-local function run_status_mark(column: string): string
+-- The mark an issue with runs draws when the newest is not on this
+-- computer: what its column says of it.
+local function column_mark(column: string): string
 	if column == "in_progress" then
 		return "working"
 	elseif column == "to_land" or column == "review" then
@@ -90,14 +92,14 @@ local function issue_piece(item: any, show_column: boolean): heiko.Piece
 			)
 		)
 	elseif non_empty(item.run_title) then
-		local status_mark = if non_empty(item.run_status)
-			then item.run_status
-			else run_status_mark(item.column)
+		local mark = if non_empty(item.run_status)
+			then kit.run_group(item.run_status, "board")
+			else column_mark(item.column)
 		table.insert(
 			card_items,
 			ui.style(ui.text(item.run_title), {
 				text = "caption",
-				mark = status_mark,
+				mark = mark,
 			})
 		)
 	elseif item.runs > 0 then
@@ -106,7 +108,7 @@ local function issue_piece(item: any, show_column: boolean): heiko.Piece
 			card_items,
 			ui.style(ui.text(run_label), {
 				text = "caption",
-				mark = run_status_mark(item.column),
+				mark = column_mark(item.column),
 			})
 		)
 	elseif non_empty(item.blocked_by) then
@@ -154,10 +156,10 @@ local function issue_list_row(item: any, compact: boolean): heiko.Piece
 			{ variant = "secondary" }
 		)
 	elseif non_empty(item.run_title) then
-		local status_mark = if non_empty(item.run_status)
-			then item.run_status
-			else run_status_mark(item.column)
-		run_cell = ui.style(ui.text(item.run_title), { text = "caption", mark = status_mark })
+		local mark = if non_empty(item.run_status)
+			then kit.run_group(item.run_status, "board")
+			else column_mark(item.column)
+		run_cell = ui.style(ui.text(item.run_title), { text = "caption", mark = mark })
 	elseif non_empty(item.blocked_by) then
 		run_cell = ui.style(
 			ui.row({

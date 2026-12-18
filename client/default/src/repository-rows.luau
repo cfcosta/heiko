@@ -51,7 +51,7 @@ local function repository_row(
 		{ selected = selected_id == repo.id, icon = "repo", variant = "ghost" }
 	)
 	local run_items: { heiko.Piece } = {}
-	local runs: { { title: string, status: string } }? = repo.runs
+	local runs: { { title: string, status: kit.RunWord } }? = repo.runs
 	if runs then
 		local max_runs = if compact then 5 else math.clamp(math.floor((available - 470) / 145), 2, 5)
 		for i, run in runs do

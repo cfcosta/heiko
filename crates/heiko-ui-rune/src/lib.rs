@@ -29,7 +29,6 @@ pub use state::{
     PendingSteer,
     RunAlert,
     RunId,
-    RunStatus,
     RuneShellState,
     SLASH_COMMANDS,
     ShellAction,

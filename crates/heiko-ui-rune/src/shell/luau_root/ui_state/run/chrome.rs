@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use heiko_ui_state::{
     launch::LaunchState,
     route::Route,
+    run_display::RunDisplay,
     view::{Item, Origin},
 };
 use serde_json::{Map, Value, json};
@@ -92,16 +93,10 @@ fn capture_new_run(state: &RuneShellState) -> Option<Value> {
                 .iter()
                 .take(MAX_RECENT_RUNS)
                 .map(|run| {
-                    let status = crate::format::project_run_status(
-                        &run.status,
-                        &heiko_ui_state::workspace::headless::run_attention(
-                            run,
-                        ),
-                    );
                     json!({
                         "run": run.id.0.as_ref(),
                         "title": capped(&run.title, 200),
-                        "status_label": status.label(),
+                        "status": RunDisplay::of(run).word(),
                     })
                 })
                 .collect()

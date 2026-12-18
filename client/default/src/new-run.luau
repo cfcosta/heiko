@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 
 local function render_launch_row(
 	launch: any,
@@ -85,7 +86,7 @@ local function render_recent_row(
 		),
 		{ variant = "ghost" }
 	)
-	local meta = ui.style(ui.text(recent.status_label), { text = "mono" })
+	local meta = ui.style(ui.text(kit.run_group(recent.status)), { text = "mono" })
 	if compact then
 		return ui.style(ui.stack({ open_btn, meta }), { spacing = "none", surface = "inset" })
 	end

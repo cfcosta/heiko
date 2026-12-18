@@ -1,19 +1,12 @@
-//! Shared formatting and status helpers for Luau shell slices.
+//! Shared formatting helpers for Luau shell slices.
 
 use std::time::Duration;
 
 use heiko_agent::event::{LimitKind, StopReason};
-use heiko_ui_kit_rune::{
-    assets::State,
-    theme::{size, sp},
-};
-use heiko_ui_state::{
-    attention::Attention,
-    view::{RunStatus as ViewRunStatus, RunView},
-    workspace::headless::{HeadlessWorkspace, run_attention},
-};
+use heiko_ui_kit_rune::theme::{size, sp};
+use heiko_ui_state::attention::Attention;
 
-use crate::state::{RunStatus, RuneShellState, ShellLayout};
+use crate::state::{RuneShellState, ShellLayout};
 
 /// Formats token counts compactly (e.g., `184k`, `1M`) with no dollar amounts.
 pub(crate) fn format_tokens(tokens: u64) -> String {
@@ -29,32 +22,6 @@ pub(crate) fn format_tokens(tokens: u64) -> String {
         format!("{}k", tokens / 1_000)
     } else {
         tokens.to_string()
-    }
-}
-
-/// Projects a [`ViewRunStatus`] and [`Attention`] into a shell [`RunStatus`].
-pub(crate) fn project_run_status(
-    status: &ViewRunStatus,
-    attention: &Attention,
-) -> RunStatus {
-    if matches!(
-        attention,
-        Attention::Asks { .. }
-            | Attention::WouldConflict { .. }
-            | Attention::ReadyToLand { .. }
-            | Attention::ConflictsOnMain { .. }
-            | Attention::Queued(_)
-    ) {
-        return RunStatus::Waiting;
-    }
-    match status {
-        ViewRunStatus::Planning | ViewRunStatus::Running => RunStatus::Running,
-        ViewRunStatus::Interrupted => RunStatus::Stopped,
-        ViewRunStatus::Finished(StopReason::Stop) => RunStatus::Done,
-        ViewRunStatus::Finished(StopReason::Error(_)) => RunStatus::Failed,
-        ViewRunStatus::Finished(
-            StopReason::Cancelled | StopReason::Limit(_),
-        ) => RunStatus::Stopped,
     }
 }
 
@@ -110,30 +77,6 @@ pub(crate) fn attention_summary(
                 "Waiting for your next message.".to_owned()
             }
         }
-    }
-}
-
-/// Maps a [`RunView`] to its ADR 0075 status mark [`State`].
-pub(crate) fn run_state(workspace: &HeadlessWorkspace, run: &RunView) -> State {
-    let attention = run_attention(run);
-    let needs_attention = attention.needs_you() || workspace.unread(run) > 0;
-    match project_run_status(&run.status, &attention) {
-        RunStatus::Running => State::Working,
-        RunStatus::Waiting => State::Asks,
-        RunStatus::Failed => State::Failing,
-        RunStatus::Done if needs_attention => State::ReadyToLand,
-        RunStatus::Done => State::Met,
-        RunStatus::Stopped => State::Idle,
-    }
-}
-
-pub(crate) fn status_display_label(status: RunStatus) -> &'static str {
-    match status {
-        RunStatus::Running => "Working",
-        RunStatus::Waiting => "Waiting",
-        RunStatus::Done => "Done",
-        RunStatus::Failed => "Failed",
-        RunStatus::Stopped => "Stopped",
     }
 }
 

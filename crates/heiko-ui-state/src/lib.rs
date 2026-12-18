@@ -21,6 +21,7 @@ pub mod pull_request;
 pub mod queue;
 pub mod remote;
 pub mod route;
+pub mod run_display;
 pub mod setup;
 #[cfg(test)]
 pub(crate) mod test_support;

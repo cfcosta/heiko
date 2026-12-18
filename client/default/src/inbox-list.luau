@@ -2,6 +2,7 @@
 
 local heiko = require("heiko")
 local ui = heiko.ui
+local kit = require("ui-kit")
 local direnv_contributions = require("direnv-contributions")
 local agents_notices = require("agents-notices")
 local mcp_contributions = require("mcp-contributions")
@@ -126,17 +127,13 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 					local name_style: heiko.Style = if entry.selectable
 						then {selected = entry.selected, variant = "ghost"}
 						else {}
-					if type(entry.mark) == "string" and #entry.mark > 0 then
-						if entry.mark == "repo" or entry.mark == "issues" or entry.mark == "plug" then
-							name_style.icon = entry.mark
-						else
-							name_style.mark = entry.mark
-						end
-					end
+					-- A waiting row says its run's state; a resolved one is done.
+					name_style.mark = if type(entry.status) == "string"
+						then kit.run_group(entry.status, "inbox")
+						else "done"
 					local name: heiko.Piece = if entry.selectable
 						then ui.style(ui.button(entry.title, dispatch({kind = "inbox_select", row = entry.id}), "open"), name_style)
-						elseif type(entry.mark) == "string" and #entry.mark > 0 then ui.style(ui.text(entry.title), name_style)
-						else ui.text(entry.title)
+						else ui.style(ui.text(entry.title), name_style)
 					local ts: heiko.Piece? = if type(entry.timestamp) == "string" and #entry.timestamp > 0
 						then ui.style(ui.text(entry.timestamp), {text = "caption"})
 						else nil

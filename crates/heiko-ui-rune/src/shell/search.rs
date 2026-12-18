@@ -365,13 +365,9 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         for run in &ws.synced.runs {
             let run_id = run.id.0.as_ref();
             if matches(&run.title) || matches(run_id) {
-                let status = crate::format::project_run_status(
-                    &run.status,
-                    &heiko_ui_state::workspace::headless::run_attention(run),
-                );
                 push_result(
                     run.title.clone(),
-                    status.label(),
+                    heiko_ui_state::run_display::RunDisplay::of(run).word(),
                     SearchTarget::Shell(ShellRoute::Run(run_id.to_owned())),
                 );
             }

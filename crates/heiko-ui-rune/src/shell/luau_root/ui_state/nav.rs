@@ -19,6 +19,7 @@ use heiko_ui_state::{
     plugins::registry,
     project_workspace::WorkspaceSidebarIndicator,
     route::{Route, Tab as WorkspaceTab},
+    run_display::RunDisplay,
     view::{Origin, RunView},
     workspace::headless::{HeadlessWorkspace, run_attention},
 };
@@ -26,12 +27,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     RuneShellState,
-    format::{
-        format_tokens,
-        project_run_status,
-        run_state,
-        status_display_label,
-    },
+    format::format_tokens,
     plugins::{
         CatalogPlugin,
         catalog_plugins,
@@ -48,7 +44,6 @@ use crate::{
     },
     state::{
         ResolvedInboxItem,
-        RunStatus,
         ShellRoute,
         WaitingInboxRun,
         inbox_plugin_resolution_id,
@@ -201,19 +196,8 @@ pub(in crate::shell::luau_root) struct ActiveRunRow {
     issue: Option<String>,
     lane: ActiveLane,
     unread: usize,
-    tone: &'static str,
+    display: RunDisplay,
     pub(in crate::shell::luau_root) live: bool,
-}
-
-fn state_tone(state: heiko_ui_kit_rune::assets::State) -> &'static str {
-    use heiko_ui_kit_rune::assets::State as S;
-    match state {
-        S::Working => "info",
-        S::Asks | S::Flagged | S::Held | S::Limit | S::Cap => "warn",
-        S::Failing => "bad",
-        S::ReadyToLand | S::Met | S::Goal => "good",
-        S::Idle => "neutral",
-    }
 }
 
 pub(in crate::shell::luau_root) fn active_work_runs(
@@ -247,7 +231,7 @@ pub(in crate::shell::luau_root) fn active_work_runs(
                     issue: run.issue.clone(),
                     lane: ActiveLane::of(run, unread),
                     unread,
-                    tone: state_tone(run_state(workspace, run)),
+                    display: RunDisplay::of(run),
                     live: run.status.is_live(),
                 },
             ))
@@ -309,7 +293,7 @@ fn capture_active_work(
                     "project": item.project.0,
                     "title": display(&item.title, 200),
                     "context": context,
-                    "tone": item.tone,
+                    "status": item.display.word(),
                     "unread_label": (item.unread > 0).then(|| {
                         heiko_ui_data::format::counted(item.unread, "new reply")
                     }),
@@ -356,10 +340,6 @@ fn capture_history(workspace: &HeadlessWorkspace) -> Option<Value> {
     let rows: Vec<Value> = scoped
         .iter()
         .map(|(run, project_id)| {
-            let status = status_display_label(project_run_status(
-                &run.status,
-                &run_attention(run),
-            ));
             let (repository, branch) = run
                 .repos
                 .first()
@@ -382,14 +362,13 @@ fn capture_history(workspace: &HeadlessWorkspace) -> Option<Value> {
                 });
             let tokens_used = run.context.used.max(run.usage.tokens);
             let subtitle = format!("{repository} · {branch} · {}", run.model);
-            let meta = format!("{} · {status}", format_tokens(tokens_used));
             json!({
                 "id": run.id.0.as_ref(),
                 "project": display(project_id, 120),
                 "title": display(&run.title, 120),
                 "subtitle": display(&subtitle, 160),
-                "meta": display(&meta, 80),
-                "status": status,
+                "tokens": format_tokens(tokens_used),
+                "status": RunDisplay::of(run).word(),
                 "selected": false,
             })
         })
@@ -453,7 +432,7 @@ fn nav_run_row(
     id: &str,
     label: &str,
     selected: bool,
-    status: &str,
+    display: RunDisplay,
     child: bool,
     collapsed: Option<bool>,
 ) -> Value {
@@ -463,7 +442,7 @@ fn nav_run_row(
         "selected": selected,
         "kind": {
             "kind": "run",
-            "status": status,
+            "status": display.word(),
             "child": child,
             "collapsed": collapsed,
         },
@@ -619,13 +598,11 @@ fn capture_sidebar(
                             collapsed: Option<bool>| {
                 let run_id = run.id.0.as_ref();
                 let id = address_id("nav-run", run_id);
-                let status =
-                    project_run_status(&run.status, &run_attention(run));
                 let row = nav_run_row(
                     &id,
                     &run.title,
                     matches!(&state.route, ShellRoute::Run(active) if active == run_id),
-                    status.label(),
+                    RunDisplay::of(run),
                     child,
                     collapsed,
                 );
@@ -792,36 +769,20 @@ fn capture_phone_navigation(state: &RuneShellState) -> Value {
 }
 
 fn capture_inbox_list(state: &RuneShellState, compact: bool) -> Option<Value> {
-    let (done, item, project, loaded, run_meta) =
+    let (done, item, project, loaded, started) =
         state.with_workspace(|workspace| {
             let Route::Inbox { done, item } = workspace.route() else {
                 return None;
             };
-            let run_meta: BTreeMap<
-                String,
-                (Option<String>, Option<&'static str>),
-            > = workspace
+            let started: BTreeMap<String, String> = workspace
                 .synced
                 .runs
                 .iter()
-                .map(|run| {
+                .filter_map(|run| {
                     let started = run.started.trim();
-                    let timestamp =
-                        (!started.is_empty()).then(|| display(started, 32));
-                    let mark = match run_attention(run) {
-                        Attention::Asks { .. } => Some("ask"),
-                        Attention::ReadyToLand { .. }
-                        | Attention::Queued(_)
-                        | Attention::Landed => Some("landed"),
-                        Attention::WouldConflict { .. }
-                        | Attention::ConflictsOnMain { .. }
-                        | Attention::Failed => Some("failed"),
-                        Attention::Working { .. } => Some("running"),
-                        Attention::Interrupted
-                        | Attention::Dropped
-                        | Attention::Idle => None,
-                    };
-                    (run.id.0.to_string(), (timestamp, mark))
+                    (!started.is_empty()).then(|| {
+                        (run.id.0.to_string(), display(started, 32))
+                    })
                 })
                 .collect();
             Some((
@@ -829,7 +790,7 @@ fn capture_inbox_list(state: &RuneShellState, compact: bool) -> Option<Value> {
                 item.clone(),
                 workspace.active_project_id(),
                 workspace.inbox_history_available(),
-                run_meta,
+                started,
             ))
         })?;
     let project = project.map(|id| id.0).unwrap_or_default();
@@ -868,13 +829,14 @@ fn capture_inbox_list(state: &RuneShellState, compact: bool) -> Option<Value> {
     let controls_revision = digest((&project, done, compact));
     let mut run_ids = Vec::new();
     let mut rows = Vec::new();
+    // A waiting row is a run, and says its state; a resolved one is
+    // drawn done, whatever it was.
     let mut push_inbox_row =
         |item_id: &str,
          run: Option<&String>,
          title: &str,
          caption: &str,
-         mark: &str,
-         timestamp: Option<String>| {
+         status: Option<&str>| {
             let key = digest((&project, done, item_id, run));
             rows.push(json!({
                 "id": key,
@@ -883,8 +845,8 @@ fn capture_inbox_list(state: &RuneShellState, compact: bool) -> Option<Value> {
                 "caption": display(caption, 190),
                 "selected": selected == Some(item_id),
                 "selectable": !compact || run.is_some(),
-                "mark": mark,
-                "timestamp": timestamp,
+                "status": status,
+                "timestamp": run.and_then(|id| started.get(id.as_str())),
             }));
             run_ids.push(key);
         };
@@ -895,32 +857,22 @@ fn capture_inbox_list(state: &RuneShellState, compact: bool) -> Option<Value> {
             } else {
                 &entry.resolution
             };
-            let timestamp = entry
-                .run_id
-                .as_deref()
-                .and_then(|id| run_meta.get(id).and_then(|(t, _)| t.clone()));
             push_inbox_row(
                 &entry.id,
                 entry.run_id.as_ref(),
                 &entry.title,
                 caption,
-                "done",
-                timestamp,
+                None,
             );
         }
     } else {
         for entry in &wait {
-            let meta = run_meta.get(entry.run_id.as_str());
-            let mark = meta
-                .and_then(|(_, m)| *m)
-                .unwrap_or_else(|| run_status_mark(entry.status));
             push_inbox_row(
                 &entry.id,
                 Some(&entry.run_id),
                 &entry.title,
                 &entry.summary,
-                mark,
-                meta.and_then(|(t, _)| t.clone()),
+                Some(entry.display.word()),
             );
         }
     }
@@ -1514,16 +1466,6 @@ pub(in crate::shell::luau_root) fn address_id(
     format!("{namespace}-{}", digest(value))
 }
 
-fn run_status_mark(status: RunStatus) -> &'static str {
-    match status {
-        RunStatus::Running => "running",
-        RunStatus::Waiting => "ask",
-        RunStatus::Failed => "failed",
-        RunStatus::Done => "landed",
-        RunStatus::Stopped => "stopped",
-    }
-}
-
 fn capture_phone_list(
     state: &RuneShellState,
     navigation: &NavigationSnapshot,
@@ -1545,13 +1487,11 @@ fn capture_phone_list(
             {
                 let run_id = run.id.0.as_ref();
                 let id = address_id("nav-run", run_id);
-                let status =
-                    project_run_status(&run.status, &run_attention(run));
                 let row = nav_run_row(
                     &id,
                     &display(&run.title, 120),
                     matches!(&state.route, ShellRoute::Run(active) if active == run_id),
-                    run_status_mark(status),
+                    RunDisplay::of(run),
                     false,
                     None,
                 );
