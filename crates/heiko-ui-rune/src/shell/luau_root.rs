@@ -41,6 +41,7 @@ use super::{
 };
 use crate::RuneShellState;
 
+pub(crate) mod client_surfaces;
 mod native_diff;
 mod native_slots;
 mod oauth_adapter;
@@ -121,31 +122,6 @@ pub(crate) fn display_capped(text: &str, limit: usize) -> String {
         .collect();
     text.truncate(text.floor_char_boundary(limit));
     text
-}
-
-pub(crate) fn display_multiline_capped(text: &str, limit: usize) -> String {
-    let mut out = String::new();
-    for ch in text.chars() {
-        if ch.is_control() && ch != '\n' && ch != '\t' {
-            continue;
-        }
-        if out.len() + ch.len_utf8() > limit {
-            break;
-        }
-        out.push(ch);
-    }
-    out
-}
-
-pub(crate) fn first_line(text: &str) -> &str {
-    text.lines().next().unwrap_or(text)
-}
-
-pub(crate) fn first_line_or(text: &str, cap: usize, fallback: &str) -> String {
-    match text.lines().next().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(line) => display_capped(line, cap),
-        None => fallback.to_owned(),
-    }
 }
 
 pub(crate) fn clipped(text: &str, room: usize) -> String {
@@ -423,19 +399,14 @@ struct SliceMounts {
     agents_notices: native_slots::agents::NoticeAnswerMounts,
     transcript_text: native_slots::transcript_text::SlotMounts,
     transcript_tools: native_slots::transcript_tools::Mounts,
-    tool_output: ui_state::cards::tool_output::Mounts,
-    tool_artifacts: ui_state::cards::tool_artifacts::Mounts,
-    vcs_cards: ui_state::cards::vcs_cards::DiffMounts,
-    vcs_landed: ui_state::cards::vcs_landed::LandedDiffMounts,
+    client_surfaces: client_surfaces::ClientSurfaceMounts,
 }
 
 impl SliceMounts {
     fn clear_ephemeral(&mut self) {
         self.transcript_text.clear();
         self.transcript_tools.clear();
-        self.tool_output.clear();
-        self.tool_artifacts.clear();
-        self.vcs_cards.clear();
+        self.client_surfaces.clear();
     }
 
     fn collect_dynamic_mounts(
@@ -458,15 +429,7 @@ impl SliceMounts {
         self.transcript_tools
             .sync_slots(input.transcript_tools_slot.as_ref());
         mounts.extend(self.transcript_tools.slot_mounts());
-        self.tool_output.sync_slots(input.tool_output_slot.as_ref());
-        mounts.extend(self.tool_output.slot_mounts());
-        self.tool_artifacts
-            .sync_slots(input.tool_artifacts_slot.as_ref());
-        mounts.extend(self.tool_artifacts.slot_mounts());
-        mounts.extend(self.vcs_cards.mounts_for(input.vcs_cards_slot.as_ref()));
-        if let Some(landed) = &input.vcs_landed_slot {
-            mounts.extend(landed.mounts(&mut self.vcs_landed));
-        }
+        mounts.extend(self.client_surfaces.sync_mounts(&input.client_surfaces));
     }
 
     fn draw_dynamic_mount(
@@ -512,30 +475,11 @@ impl SliceMounts {
                 )
             })
             .or_else(|| {
-                input?.tool_output_slot.as_ref()?.draw_mount(
+                self.client_surfaces.draw_mount(
+                    mount,
+                    &input?.client_surfaces,
+                    frame,
                     child_frame,
-                    &self.tool_output,
-                    mount,
-                )
-            })
-            .or_else(|| {
-                input?
-                    .tool_artifacts_slot
-                    .as_ref()?
-                    .draw_mount(mount, &self.tool_artifacts)
-            })
-            .or_else(|| {
-                self.vcs_cards.draw_mount(
-                    mount,
-                    input?.vcs_cards_slot.as_ref()?,
-                    frame.theme,
-                )
-            })
-            .or_else(|| {
-                self.vcs_landed.draw_mount(
-                    mount,
-                    input?.vcs_landed_slot.as_ref()?,
-                    frame.theme,
                 )
             })
     }
@@ -616,10 +560,7 @@ struct Input {
     transcript_text_slot: Option<native_slots::transcript_text::TranscriptText>,
     transcript_tools_slot:
         Option<native_slots::transcript_tools::TranscriptTools>,
-    tool_output_slot: Option<ui_state::cards::tool_output::ToolOutput>,
-    tool_artifacts_slot: Option<ui_state::cards::tool_artifacts::ToolArtifacts>,
-    vcs_cards_slot: Option<ui_state::cards::vcs_cards::VcsCards>,
-    vcs_landed_slot: Option<ui_state::cards::vcs_landed::VcsLanded>,
+    client_surfaces: client_surfaces::CapturedClientSurfaces,
     viewport: (f32, f32),
     fields: Option<Context>,
     ui_state: serde_json::Map<String, serde_json::Value>,
@@ -762,8 +703,6 @@ impl_typed_window_props!(
 const DEDICATED_STATE_KEYS: &[&str] = &[
     "issues_board",
     "phones_management",
-    "outputs_read",
-    "outputs_destination",
     "direnv_settings",
     "agents_overview",
     "agent_settings",
@@ -961,16 +900,12 @@ impl Input {
                 transcript_tools_slot = native_slots::transcript_tools::TranscriptTools,
                 direnv_review = native_slots::agents::DirenvReviewSlot,
                 plugin_details_settings = native_slots::agents::PluginDetailsSettingsSlot,
-                tool_output_slot = ui_state::cards::tool_output::ToolOutput,
-                vcs_cards_slot = ui_state::cards::vcs_cards::VcsCards,
             ],
             compact: [
                 inbox_preview_slot = native_slots::inbox_preview::Preview,
             ],
             ws: [
                 phones_pairing_slot = native_slots::phones_management::PhonesManagement,
-                tool_artifacts_slot = ui_state::cards::tool_artifacts::ToolArtifacts,
-                vcs_landed_slot = ui_state::cards::vcs_landed::VcsLanded,
             ],
             oauth: [
                 openrouter_slot = (ui_state::models::openrouter_account::Index, ctx.openrouter_signin, "openrouter signin tracker"),
@@ -994,10 +929,14 @@ impl Input {
             ctx.inspector_drawer_open,
             selected_inspector_section,
         );
-        let ui_state = ui_state::capture(state, &navigation, viewport);
+        let client_surfaces =
+            client_surfaces::CapturedClientSurfaces::capture(state);
+        let mut ui_state = ui_state::capture(state, &navigation, viewport);
+        client_surfaces.populate_state(&mut ui_state);
         let dedicated_plugin_route = mcp_summary.is_some()
             || state.agent_form_view(selected).is_some()
             || issues_graph.is_some()
+            || client_surfaces.has_dedicated_plugin_route()
             || DEDICATED_STATE_KEYS
                 .iter()
                 .any(|key| ui_state.contains_key(*key))
@@ -1057,10 +996,7 @@ impl Input {
             phones_pairing_slot,
             transcript_text_slot,
             transcript_tools_slot,
-            tool_output_slot,
-            tool_artifacts_slot,
-            vcs_cards_slot,
-            vcs_landed_slot,
+            client_surfaces,
             viewport,
             fields,
             ui_state,

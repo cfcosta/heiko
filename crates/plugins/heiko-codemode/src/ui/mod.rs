@@ -21,6 +21,7 @@
 //! Each is a view tree (ADR 0045): the script, what it printed, and a
 //! trace open and close as the interface keeps them.
 
+mod client_surface;
 mod model;
 
 use heiko_ui_data::theme;
@@ -99,26 +100,29 @@ impl UiPlugin for CodemodeUi {
     }
 
     fn manifest(&self) -> Manifest<Self> {
-        Manifest::new().contribute(points::STATUS, |at: &AtRun, view| {
-            let scripts = view
-                .cards(&at.run.id)
-                .iter()
-                .filter(|card| card.tool == NAME)
-                .count();
-            let keys = view.state.map_or(0, |state: &State| state.store.len());
-            let state = match (scripts, keys) {
-                (0, 0) => "no scripts yet".to_owned(),
-                (n, keys) => format!(
-                    "{} · {keys} stored",
-                    heiko_ui_data::format::counted(n, "script")
-                ),
-            };
-            Some(PluginStatus {
-                name: PLUGIN.into(),
-                state,
-                tone: theme::Tone::Quiet,
+        Manifest::new()
+            .client_surface(client_surface::CodemodeCardSurface)
+            .contribute(points::STATUS, |at: &AtRun, view| {
+                let scripts = view
+                    .cards(&at.run.id)
+                    .iter()
+                    .filter(|card| card.tool == NAME)
+                    .count();
+                let keys =
+                    view.state.map_or(0, |state: &State| state.store.len());
+                let state = match (scripts, keys) {
+                    (0, 0) => "no scripts yet".to_owned(),
+                    (n, keys) => format!(
+                        "{} · {keys} stored",
+                        heiko_ui_data::format::counted(n, "script")
+                    ),
+                };
+                Some(PluginStatus {
+                    name: PLUGIN.into(),
+                    state,
+                    tone: theme::Tone::Quiet,
+                })
             })
-        })
     }
 
     /// What a tree's buttons ask: the script or an output item opened or

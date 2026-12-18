@@ -13,6 +13,8 @@
 pub mod decode;
 pub mod listing;
 pub mod term;
+pub mod tool_artifacts_surface;
+pub mod tool_output_surface;
 
 use std::collections::BTreeMap;
 
@@ -129,6 +131,8 @@ impl UiPlugin for ToolsUi {
 
     fn manifest(&self) -> Manifest<Self> {
         Manifest::new()
+            .client_surface(tool_output_surface::ToolOutputSurface)
+            .client_surface(tool_artifacts_surface::ToolArtifactsSurface)
     }
 
     /// What its trees' buttons ask: the inspector's previews.

@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
-use heiko_ui_data::diff::ChangeKind as DataChangeKind;
 use heiko_ui_kit_rune::theme::{Theme, Type, radius, size, sp, text_style};
 use heiko_ui_plugin::{
     tree::Node,
@@ -83,24 +82,6 @@ pub(super) fn local_ui_remove(
     if let Some(map) = state.local_plugin_ui.get_mut(namespace) {
         map.remove(key);
     }
-}
-
-pub(super) fn local_ui_bool(
-    state: &RuneShellState,
-    namespace: &'static str,
-    key: &str,
-) -> bool {
-    local_ui_get_raw(state, namespace, key)
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-}
-
-pub(super) fn local_ui_str<'a>(
-    state: &'a RuneShellState,
-    namespace: &'static str,
-    key: &str,
-) -> Option<&'a str> {
-    local_ui_get_raw(state, namespace, key).and_then(Value::as_str)
 }
 
 // ---------------------------------------------------------------------------
@@ -380,19 +361,6 @@ pub(super) fn draw_scoped_plugin_node(
 // Workspace surface helpers (`workspace_*.rs`)
 // ---------------------------------------------------------------------------
 
-pub(super) fn map_change_kind<T>(
-    kind: DataChangeKind,
-    added: T,
-    modified: T,
-    removed: T,
-) -> T {
-    match kind {
-        DataChangeKind::Added => added,
-        DataChangeKind::Modified => modified,
-        DataChangeKind::Removed => removed,
-    }
-}
-
 pub(super) fn speed_wire_name(speed: Speed) -> &'static str {
     match speed {
         Speed::Standard => "standard",
@@ -535,12 +503,4 @@ pub(super) fn agent_trigger_label(kind: &TriggerKindData) -> String {
         TriggerKindData::Mcp { server, uri } => format!("{server} {uri}"),
         TriggerKindData::Message => "messages from agents".to_owned(),
     }
-}
-
-// ---------------------------------------------------------------------------
-// VCS formatting helpers (`vcs_cards.rs`, `vcs_landed.rs`)
-// ---------------------------------------------------------------------------
-
-pub(super) fn short_change_id(id: &str) -> String {
-    id.chars().take(8).collect()
 }

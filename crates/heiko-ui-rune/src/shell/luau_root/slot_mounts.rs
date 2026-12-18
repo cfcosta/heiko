@@ -95,29 +95,6 @@ impl<T> SlotTable<T> {
         id
     }
 
-    /// Returns the existing mount for `slot` (updating its payload when it
-    /// differs), or allocates a new mount with `target`.
-    pub(super) fn upsert(
-        &mut self,
-        slot: &str,
-        expect_msg: &str,
-        target: T,
-    ) -> MountId
-    where
-        T: PartialEq,
-    {
-        if let Some(&existing) = self.by_slot.get(slot) {
-            if self.by_mount.get(&existing) != Some(&target) {
-                self.by_mount.insert(existing, target);
-            }
-            return existing;
-        }
-        let id = MountId::allocate().expect(expect_msg);
-        self.by_slot.insert(slot.to_owned(), id);
-        self.by_mount.insert(id, target);
-        id
-    }
-
     /// Retains only slots present in `entries`, allocates IDs for new slots,
     /// updates every retained slot's payload, and returns the active slot map.
     pub(super) fn sync_entries<I>(

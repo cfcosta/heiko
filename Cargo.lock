@@ -3579,6 +3579,7 @@ version = "0.1.0"
 dependencies = [
  "hegeltest",
  "heiko-agent",
+ "heiko-crdt",
  "heiko-decide",
  "heiko-ui-client",
  "heiko-ui-data",

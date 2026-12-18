@@ -1,37 +1,36 @@
-//! Bounded host projection and expansion state for `heiko-codemode` call cards
-//! from streaming and stored data (#379).
+//! Plugin-owned `ClientSurface` (`codemode_card`) for `heiko-codemode`
+//! (ADR 0089).
 
 use heiko_agent::tool::RunId;
 use heiko_ui_plugin::{
     CallData,
     CardMark,
     NestedMark,
-    wire_dto::codemode::StoreWritesMirror,
-};
-use heiko_ui_state::view::{RunView, ToolCard, ToolState};
-use serde::Serialize;
-use serde_json::Value;
-
-use super::{
-    active_run,
-    bool_field,
-    str_field,
-    trim_non_empty,
-    u64_field,
-    unique_tool_cards,
-};
-use crate::{
-    shell::luau_root::{
+    client_surface::{
+        ClientActionHost,
+        ClientSurface,
+        ClientSurfaceHost,
+        ClientSurfaceOutput,
+        SurfaceRoute,
+        SurfaceRun,
+        SurfaceToolCard,
+        SurfaceToolState,
+        bool_field,
         display_capped as display,
         display_multiline_capped,
-        plugin_helpers::local_ui_bool,
+        str_field,
+        trim_non_empty,
+        u64_field,
+        unique_tool_cards,
     },
-    state::RuneShellState,
+    wire_dto::codemode::StoreWritesMirror,
 };
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-const OWNER: &str = "heiko-codemode";
-const TOOL_NAME: &str = "codemode";
-pub(crate) const UI_NAMESPACE: &str = "heiko-codemode-card";
+use crate::{PLUGIN as OWNER, description::NAME as TOOL_NAME};
+
+const UI_NAMESPACE: &str = "heiko-codemode-card";
 
 const MAX_CARDS: usize = 64;
 const MAX_ROWS_PER_CARD: usize = 256;
@@ -43,43 +42,46 @@ const MAX_PRINTED_LINES: usize = 128;
 const MAX_PRINTED_LINE_BYTES: usize = 512;
 const MAX_MARKS_PER_ROW: usize = 8;
 
-heiko_ui_client::define_str_enum! {
-    pub(crate) enum SourceKind {
-        Live => "live",
-        Stored => "stored",
-        Malformed => "malformed",
-    }
+/// Plugin-owned `codemode_card` client surface (ADR 0089).
+pub struct CodemodeCardSurface;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum SourceKind {
+    Live,
+    Stored,
+    Malformed,
 }
 
-heiko_ui_client::define_str_enum! {
-    pub(crate) enum NestedStatus {
-        Running => "running",
-        Ok => "ok",
-        Error => "error",
-        Unknown => "unknown",
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum NestedStatus {
+    Running,
+    Ok,
+    Error,
+    Unknown,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct NestedCallRow {
-    pub(crate) inner_id: String,
-    pub(crate) scoped_key: String,
-    pub(crate) name: String,
-    pub(crate) args_preview: String,
-    pub(crate) status: NestedStatus,
+struct NestedCallRow {
+    inner_id: String,
+    scoped_key: String,
+    name: String,
+    args_preview: String,
+    status: NestedStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) ms: Option<u64>,
+    ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) error: Option<String>,
+    error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) cost_label: Option<String>,
-    pub(crate) usage_uncertain: bool,
+    cost_label: Option<String>,
+    usage_uncertain: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) progress: Option<String>,
-    pub(crate) marks: Vec<String>,
-    pub(crate) expanded: bool,
+    progress: Option<String>,
+    marks: Vec<String>,
+    expanded: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) body_slot: Option<String>,
+    body_slot: Option<String>,
 }
 
 impl NestedCallRow {
@@ -89,57 +91,85 @@ impl NestedCallRow {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct CodemodeCallCard {
-    pub(crate) call_id: String,
-    pub(crate) owner: String,
-    pub(crate) source_kind: SourceKind,
-    pub(crate) subject: String,
-    pub(crate) receipt: Vec<String>,
+struct CodemodeCallCard {
+    call_id: String,
+    owner: String,
+    source_kind: SourceKind,
+    subject: String,
+    receipt: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) failed: Option<String>,
+    failed: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) elapsed_label: Option<String>,
-    pub(crate) rows: Vec<NestedCallRow>,
-    pub(crate) complete: bool,
-    pub(crate) calls_open: bool,
-    pub(crate) code_open: bool,
-    pub(crate) printed_open: bool,
+    elapsed_label: Option<String>,
+    rows: Vec<NestedCallRow>,
+    complete: bool,
+    calls_open: bool,
+    code_open: bool,
+    printed_open: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) script_text: Option<String>,
-    pub(crate) printed_lines: Vec<String>,
+    script_text: Option<String>,
+    printed_lines: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) store_summary: Option<String>,
-    pub(crate) has_script: bool,
-    pub(crate) has_printed: bool,
+    store_summary: Option<String>,
+    has_script: bool,
+    has_printed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct View {
-    pub(crate) run: String,
-    pub(crate) cards: Vec<CodemodeCallCard>,
+struct View {
+    run: String,
+    cards: Vec<CodemodeCallCard>,
 }
 
-pub(crate) fn calls_key(call_id: &str) -> String {
+#[allow(
+    clippy::enum_variant_names,
+    reason = "variant names mirror the snake_case Luau dispatch kind tags"
+)]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum CodemodeDispatchEvent {
+    CodemodeToggleCalls { call_id: String },
+    CodemodeToggleScript { call_id: String },
+    CodemodeTogglePrinted { call_id: String },
+    CodemodeToggleNested { call_id: String, inner_id: String },
+}
+
+fn calls_key(call_id: &str) -> String {
     format!("codemode-calls-{call_id}")
 }
 
-pub(crate) fn code_key(call_id: &str) -> String {
+fn code_key(call_id: &str) -> String {
     format!("codemode-code-{call_id}")
 }
 
-pub(crate) fn printed_key(call_id: &str) -> String {
+fn printed_key(call_id: &str) -> String {
     format!("codemode-printed-{call_id}")
 }
 
-pub(crate) fn nested_key(call_id: &str, inner_id: &str) -> String {
+fn nested_key(call_id: &str, inner_id: &str) -> String {
     format!("codemode-nested-{call_id}/{inner_id}")
 }
 
-fn is_open(state: &RuneShellState, run_id: &str, key: &str) -> bool {
-    local_ui_bool(state, UI_NAMESPACE, &format!("{run_id}\u{1f}{key}"))
+fn scoped_key(run_id: &str, key: &str) -> String {
+    format!("{run_id}\u{1f}{key}")
 }
 
-pub(crate) fn wall(ms: u64) -> String {
+fn is_open(host: &dyn ClientSurfaceHost, run_id: &str, key: &str) -> bool {
+    host.local_ui_raw(UI_NAMESPACE, &scoped_key(run_id, key))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
+fn toggle_codemode(host: &mut dyn ClientActionHost, run_id: &str, key: &str) {
+    let scoped = scoped_key(run_id, key);
+    let next = !host
+        .local_ui_raw(UI_NAMESPACE, &scoped)
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    host.local_ui_set_raw(UI_NAMESPACE, &scoped, Value::Bool(next));
+}
+
+fn wall(ms: u64) -> String {
     if ms < 1000 {
         format!("{ms} ms")
     } else {
@@ -147,7 +177,7 @@ pub(crate) fn wall(ms: u64) -> String {
     }
 }
 
-pub(crate) fn failure(text: &str, failed: bool) -> Option<String> {
+fn failure(text: &str, failed: bool) -> Option<String> {
     if !failed {
         return None;
     }
@@ -259,8 +289,8 @@ fn upsert_keyed_row(
     }
 }
 
-fn live_rows(call_id: &str, card: &ToolCard) -> Vec<NestedCallRow> {
-    let running = matches!(card.state, ToolState::Running);
+fn live_rows(call_id: &str, card: &SurfaceToolCard) -> Vec<NestedCallRow> {
+    let running = matches!(card.state, SurfaceToolState::Running);
     let data = &card.data;
     let mut keyed = Vec::new();
 
@@ -506,9 +536,9 @@ fn extract_store_summary(details: Option<&Value>) -> Option<String> {
 }
 
 fn project_card(
-    state: &RuneShellState,
-    run: &RunView,
-    card: &ToolCard,
+    host: &dyn ClientSurfaceHost,
+    run: &SurfaceRun,
+    card: &SurfaceToolCard,
 ) -> CodemodeCallCard {
     let run_id = run.id.0.as_ref();
     let call_id = card.call_id.as_str();
@@ -536,35 +566,37 @@ fn project_card(
                     "Missing codemode call details".to_owned(),
                 ),
             },
-            (None, ToolState::Running) => {
+            (None, SurfaceToolState::Running) => {
                 (SourceKind::Live, live_rows(call_id, card), true, None)
             }
-            (None, ToolState::Failed(err)) => malformed(
+            (None, SurfaceToolState::Failed(err)) => malformed(
                 live_rows(call_id, card),
                 trim_non_empty(err).map_or_else(
                     || "Codemode call failed without result".to_owned(),
                     |e| display(e, MAX_ERROR_BYTES),
                 ),
             ),
-            (None, ToolState::Blocked { reason, .. }) => malformed(
+            (None, SurfaceToolState::Blocked { reason, .. }) => malformed(
                 live_rows(call_id, card),
                 trim_non_empty(reason).map_or_else(
                     || "Codemode call was blocked".to_owned(),
                     |r| display(r, MAX_ERROR_BYTES),
                 ),
             ),
-            (None, ToolState::Done { .. } | ToolState::Flagged { .. }) => {
-                malformed(
-                    live_rows(call_id, card),
-                    "Missing codemode result".to_owned(),
-                )
-            }
+            (
+                None,
+                SurfaceToolState::Done { .. }
+                | SurfaceToolState::Flagged { .. },
+            ) => malformed(
+                live_rows(call_id, card),
+                "Missing codemode result".to_owned(),
+            ),
         };
 
     let bad_count = attach_marks_and_count_bad(&mut rows, &card.data);
     for row in &mut rows {
         row.expanded =
-            is_open(state, run_id, &nested_key(call_id, &row.inner_id));
+            is_open(host, run_id, &nested_key(call_id, &row.inner_id));
     }
 
     let raw_failed = card
@@ -574,8 +606,8 @@ fn project_card(
         .and_then(|res| failure(&res.text, res.error))
         .or(malformed_reason);
 
-    let ended =
-        card.data.result.is_some() || !matches!(card.state, ToolState::Running);
+    let ended = card.data.result.is_some()
+        || !matches!(card.state, SurfaceToolState::Running);
     let subject = if source_kind == SourceKind::Malformed && rows.is_empty() {
         "malformed details".to_owned()
     } else {
@@ -611,8 +643,8 @@ fn project_card(
         receipt.push("malformed".into());
     }
 
-    let code_open = is_open(state, run_id, &code_key(call_id));
-    let printed_open = is_open(state, run_id, &printed_key(call_id));
+    let code_open = is_open(host, run_id, &code_key(call_id));
+    let printed_open = is_open(host, run_id, &printed_key(call_id));
     let raw_script = str_field(&card.data.args, "code").unwrap_or_default();
     let has_script = !raw_script.is_empty();
     let all_printed = extract_printed_lines(details);
@@ -628,7 +660,7 @@ fn project_card(
         elapsed_label: details.and_then(|d| u64_field(d, "wall_ms")).map(wall),
         rows,
         complete,
-        calls_open: is_open(state, run_id, &calls_key(call_id)),
+        calls_open: is_open(host, run_id, &calls_key(call_id)),
         code_open,
         printed_open,
         script_text: (code_open && has_script)
@@ -644,28 +676,117 @@ fn project_card(
     }
 }
 
-#[derive(PartialEq)]
-pub(crate) struct CodemodeCard {
-    pub(crate) view: View,
-    pub(crate) run_id: RunId,
+fn active_run(host: &dyn ClientSurfaceHost) -> Option<SurfaceRun> {
+    let SurfaceRoute::Run(run_id) = host.route() else {
+        return None;
+    };
+    host.run(&run_id)
 }
 
-impl CodemodeCard {
-    pub(crate) fn capture(state: &RuneShellState) -> Option<Self> {
-        state.with_workspace(|workspace| {
-            let run = active_run(workspace)?;
-            let cards: Vec<CodemodeCallCard> =
-                unique_tool_cards(run, MAX_CARDS, |c| c.tool == TOOL_NAME)
-                    .into_iter()
-                    .map(|card| project_card(state, run, card))
-                    .collect();
-            (!cards.is_empty()).then(|| Self {
-                view: View {
-                    run: run.id.0.to_string(),
-                    cards,
-                },
-                run_id: run.id.clone(),
-            })
-        })
+fn capture_view(host: &dyn ClientSurfaceHost) -> Option<(RunId, View)> {
+    let run = active_run(host)?;
+    let cards: Vec<CodemodeCallCard> =
+        unique_tool_cards(&run, MAX_CARDS, |c| c.tool == TOOL_NAME)
+            .into_iter()
+            .map(|card| project_card(host, &run, card))
+            .collect();
+    (!cards.is_empty()).then(|| {
+        let view = View {
+            run: run.id.0.to_string(),
+            cards,
+        };
+        (run.id, view)
+    })
+}
+
+impl ClientSurface for CodemodeCardSurface {
+    fn key(&self) -> &'static str {
+        "codemode_card"
+    }
+
+    fn capture(
+        &self,
+        host: &dyn ClientSurfaceHost,
+    ) -> Option<ClientSurfaceOutput> {
+        let (_, view) = capture_view(host)?;
+        Some(ClientSurfaceOutput::view_only(
+            serde_json::to_value(view).ok()?,
+        ))
+    }
+
+    fn dispatch(
+        &self,
+        kind: &str,
+        payload: &Value,
+        host: &mut dyn ClientActionHost,
+    ) -> bool {
+        if !matches!(
+            kind,
+            "codemode_toggle_calls"
+                | "codemode_toggle_script"
+                | "codemode_toggle_printed"
+                | "codemode_toggle_nested"
+        ) {
+            return false;
+        }
+        let Ok(event) =
+            serde_json::from_value::<CodemodeDispatchEvent>(payload.clone())
+        else {
+            return false;
+        };
+
+        match event {
+            CodemodeDispatchEvent::CodemodeToggleCalls { ref call_id }
+            | CodemodeDispatchEvent::CodemodeToggleScript { ref call_id }
+            | CodemodeDispatchEvent::CodemodeTogglePrinted { ref call_id } => {
+                if !call_id.is_empty()
+                    && let Some((run_id, view)) = capture_view(host)
+                    && let Some(card) =
+                        view.cards.iter().find(|c| c.call_id == *call_id)
+                {
+                    let (allowed, key) = match &event {
+                        CodemodeDispatchEvent::CodemodeToggleCalls {
+                            ..
+                        } => (true, calls_key(call_id)),
+                        CodemodeDispatchEvent::CodemodeToggleScript {
+                            ..
+                        } => (card.has_script, code_key(call_id)),
+                        CodemodeDispatchEvent::CodemodeTogglePrinted {
+                            ..
+                        } => (card.has_printed, printed_key(call_id)),
+                        CodemodeDispatchEvent::CodemodeToggleNested {
+                            ..
+                        } => {
+                            unreachable!()
+                        }
+                    };
+                    if allowed {
+                        toggle_codemode(host, run_id.0.as_ref(), &key);
+                    }
+                }
+            }
+            CodemodeDispatchEvent::CodemodeToggleNested {
+                call_id,
+                inner_id,
+            } => {
+                if !call_id.is_empty()
+                    && !inner_id.is_empty()
+                    && let Some((run_id, view)) = capture_view(host)
+                    && view.cards.iter().any(|c| {
+                        c.call_id == call_id
+                            && c.calls_open
+                            && c.rows.iter().any(|r| r.inner_id == inner_id)
+                    })
+                {
+                    toggle_codemode(
+                        host,
+                        run_id.0.as_ref(),
+                        &nested_key(&call_id, &inner_id),
+                    );
+                }
+            }
+        }
+
+        true
     }
 }

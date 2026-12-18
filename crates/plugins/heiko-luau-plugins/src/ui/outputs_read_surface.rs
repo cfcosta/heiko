@@ -1,0 +1,507 @@
+//! Plugin-owned `outputs_read` client surface (ADR 0089, issue #306).
+//!
+//! Bounded read-only host projection for handed-over Outputs and local Open
+//! run navigation.
+
+use std::collections::BTreeMap;
+
+use heiko_agent::tool::RunId;
+use heiko_ui_plugin::client_surface::{
+    ClientActionHost,
+    ClientSurface,
+    ClientSurfaceHost,
+    ClientSurfaceOutput,
+    SurfaceRoute,
+    bool_field,
+    display_capped,
+    non_empty_str,
+    paginate,
+    trim_non_empty,
+    u64_field,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub(crate) const PLUGIN: &str = "heiko-outputs";
+const PAGE: &str = "outputs";
+const LUAU_HOST: &str = "heiko-luau-plugins";
+const MAX_OUTPUTS: usize = 128;
+const MAX_PAGE_SIZE: usize = 50;
+const UI_NAMESPACE: &str = "heiko-outputs-read";
+const STATE_KEY: &str = "state";
+
+pub(crate) fn canonical_digest(value: impl Serialize) -> String {
+    heiko_crdt::canonical::hex_encode(
+        &heiko_crdt::canonical::hash_serde(&value)
+            .expect("client snapshot digest"),
+    )
+}
+
+/// Converts a saved destination string into a display-only `~/Downloads/<name>`
+/// label so raw host filesystem paths never cross the client boundary.
+pub(crate) fn safe_saved_label(raw: &str) -> Option<String> {
+    let name = trim_non_empty(raw)?
+        .rsplit(['/', '\\'])
+        .find(|segment| !segment.is_empty())?;
+    if name == "." || name == ".." {
+        return None;
+    }
+    let clean: String =
+        name.chars().filter(|c| !c.is_control()).take(120).collect();
+    (!clean.is_empty()).then(|| format!("~/Downloads/{clean}"))
+}
+
+heiko_ui_client::define_str_enum! {
+    pub(crate) enum Phase {
+        Loading => "loading",
+        Denied => "denied",
+        Ready => "ready",
+        Cached => "cached",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum SavedStatus {
+    Unsaved,
+    Saved { label: String },
+}
+
+heiko_ui_client::define_str_enum! {
+    #[derive(Default)]
+    pub(crate) enum SortOrder {
+        #[default]
+        NewestFirst => "newest_first",
+        OldestFirst => "oldest_first",
+        NameAsc => "name_asc",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct OutputRow {
+    pub(crate) key: String,
+    pub(crate) run: String,
+    pub(crate) path: String,
+    pub(crate) display_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) safe_note: Option<String>,
+    pub(crate) size_bytes: u64,
+    pub(crate) version: u32,
+    pub(crate) handed_at: i64,
+    pub(crate) saved: SavedStatus,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct View {
+    pub(crate) project: String,
+    pub(crate) revision: String,
+    pub(crate) phase: Phase,
+    pub(crate) stale: bool,
+    pub(crate) page: u32,
+    pub(crate) total: usize,
+    pub(crate) has_more: bool,
+    pub(crate) sort: SortOrder,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) selected_key: Option<String>,
+    pub(crate) items: Vec<OutputRow>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct OutputsReadState {
+    #[serde(default)]
+    project: Option<String>,
+    #[serde(default)]
+    selected_key: Option<String>,
+    #[serde(default)]
+    page: u32,
+    #[serde(default)]
+    sort: SortOrder,
+}
+
+pub(crate) struct OutputsRouteContext {
+    pub(crate) project: String,
+    pub(crate) requested_present: bool,
+    pub(crate) project_allowed: bool,
+    pub(crate) plugin_meta: Option<Value>,
+}
+
+pub(crate) fn outputs_route_context(
+    host: &dyn ClientSurfaceHost,
+) -> Option<OutputsRouteContext> {
+    let SurfaceRoute::Plugin {
+        plugin,
+        page,
+        params,
+    } = host.route()
+    else {
+        return None;
+    };
+    let is_outputs = (plugin == PLUGIN && page == PAGE)
+        || (plugin == LUAU_HOST
+            && params.get("entry").map(String::as_str) == Some(PLUGIN)
+            && params.get("page").map(String::as_str) == Some(PAGE));
+    if !is_outputs {
+        return None;
+    }
+
+    let active = host.active_project_id();
+    let active_str = active.as_deref();
+    let route_project = params
+        .get("project")
+        .map(String::as_str)
+        .filter(|p| !p.is_empty());
+    let requested = route_project.or(active_str);
+    let project_row = requested.and_then(|proj| host.project_row(proj));
+    let plugin_meta = project_row
+        .as_ref()
+        .and_then(|row| row.plugins.get(PLUGIN))
+        .cloned();
+
+    Some(OutputsRouteContext {
+        project: requested.unwrap_or_default().to_owned(),
+        requested_present: requested.is_some(),
+        project_allowed: requested.is_some()
+            && active_str == requested
+            && project_row.is_some(),
+        plugin_meta,
+    })
+}
+
+fn parse_output_row(
+    raw: &Value,
+    fallback_run: Option<&str>,
+) -> Option<OutputRow> {
+    let run = non_empty_str(raw, "run").or(fallback_run)?;
+    let path = display_capped(non_empty_str(raw, "path")?, 256);
+    if path.is_empty() {
+        return None;
+    }
+    let display_source = non_empty_str(raw, "title")
+        .or_else(|| non_empty_str(raw, "name"))
+        .unwrap_or_else(|| path.rsplit('/').next().unwrap_or(path.as_str()));
+    let saved = raw["saved"]
+        .as_str()
+        .and_then(safe_saved_label)
+        .map_or(SavedStatus::Unsaved, |label| SavedStatus::Saved { label });
+
+    Some(OutputRow {
+        key: format!("{run}:{path}"),
+        run: run.to_owned(),
+        display_name: display_capped(display_source, 160),
+        safe_note: non_empty_str(raw, "note").map(|s| display_capped(s, 280)),
+        size_bytes: u64_field(raw, "size")
+            .or_else(|| u64_field(raw, "size_bytes"))
+            .unwrap_or(0),
+        version: u64_field(raw, "version")
+            .and_then(|v| u32::try_from(v).ok())
+            .unwrap_or(1)
+            .max(1),
+        handed_at: raw["at"]
+            .as_i64()
+            .or_else(|| raw["handed_at"].as_i64())
+            .unwrap_or(0),
+        path,
+        saved,
+    })
+}
+
+pub(crate) fn sort_rows(rows: &mut [OutputRow], sort: SortOrder) {
+    rows.sort_by(|a, b| {
+        let primary = match sort {
+            SortOrder::NewestFirst => b.handed_at.cmp(&a.handed_at),
+            SortOrder::OldestFirst => a.handed_at.cmp(&b.handed_at),
+            SortOrder::NameAsc => a
+                .display_name
+                .to_lowercase()
+                .cmp(&b.display_name.to_lowercase()),
+        };
+        primary
+            .then_with(|| a.path.cmp(&b.path))
+            .then_with(|| a.run.cmp(&b.run))
+    });
+}
+
+pub(crate) fn collect_active_outputs(
+    host: &dyn ClientSurfaceHost,
+    plugin_meta: Option<&Value>,
+) -> Vec<OutputRow> {
+    let mut deduped: BTreeMap<String, OutputRow> = BTreeMap::new();
+    let mut ingest = |list: &[Value], fallback_run: Option<&str>| {
+        for entry in list {
+            if let Some(row) = parse_output_row(entry, fallback_run)
+                && !matches!(
+                    deduped.get(&row.key),
+                    Some(existing)
+                        if (existing.version, existing.handed_at)
+                            > (row.version, row.handed_at)
+                )
+            {
+                deduped.insert(row.key.clone(), row);
+            }
+        }
+    };
+
+    if let Some(list) = plugin_meta.and_then(|json| json["outputs"].as_array())
+    {
+        ingest(list, None);
+    }
+    for run in host.synced_runs() {
+        if !run.in_active_project {
+            continue;
+        }
+        if let Some(list) = run
+            .plugin_states
+            .get(PLUGIN)
+            .and_then(|st| st["outputs"].as_array())
+        {
+            ingest(list, Some(run.id.0.as_ref()));
+        }
+    }
+
+    deduped.into_values().collect()
+}
+
+fn read_state(host: &dyn ClientSurfaceHost) -> OutputsReadState {
+    host.local_ui_raw(UI_NAMESPACE, STATE_KEY)
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default()
+}
+
+fn write_state(host: &mut dyn ClientActionHost, state: &OutputsReadState) {
+    if let Ok(encoded) = serde_json::to_value(state) {
+        host.local_ui_set_raw(UI_NAMESPACE, STATE_KEY, encoded);
+    }
+}
+
+fn status_view(project: String, phase: Phase, sort: SortOrder) -> View {
+    let revision =
+        canonical_digest((&project, phase, false, 0u32, 0usize, sort));
+    View {
+        project,
+        revision,
+        phase,
+        stale: false,
+        page: 0,
+        total: 0,
+        has_more: false,
+        sort,
+        selected_key: None,
+        items: Vec::new(),
+    }
+}
+
+fn capture_view(host: &dyn ClientSurfaceHost) -> Option<View> {
+    let ctx = outputs_route_context(host)?;
+    let ui_state = read_state(host);
+    let scoped_state = (ui_state.project.as_deref()
+        == Some(ctx.project.as_str()))
+    .then_some(&ui_state);
+    let sort = scoped_state.map_or(SortOrder::NewestFirst, |st| st.sort);
+    let requested_page = scoped_state.map_or(0, |st| st.page);
+    let requested_selected =
+        scoped_state.and_then(|st| st.selected_key.as_deref());
+
+    if !ctx.requested_present {
+        return Some(status_view(ctx.project, Phase::Loading, sort));
+    }
+    if !ctx.project_allowed || host.plugin_scope_denied(PLUGIN) {
+        return Some(status_view(ctx.project, Phase::Denied, sort));
+    }
+
+    let offline = host.connection().offline;
+    if !offline
+        && ctx
+            .plugin_meta
+            .as_ref()
+            .is_some_and(|j| bool_field(j, "loading"))
+    {
+        return Some(status_view(ctx.project, Phase::Loading, sort));
+    }
+
+    let mut all_rows = collect_active_outputs(host, ctx.plugin_meta.as_ref());
+    sort_rows(&mut all_rows, sort);
+    all_rows.truncate(MAX_OUTPUTS);
+
+    let total = all_rows.len();
+    let (items, page_usize, has_more) =
+        paginate(&all_rows, MAX_PAGE_SIZE, requested_page as usize);
+    let page = page_usize as u32;
+    let selected_key = requested_selected
+        .filter(|key| items.iter().any(|row| row.key == *key))
+        .map(str::to_owned);
+
+    let stale = offline
+        || ctx
+            .plugin_meta
+            .as_ref()
+            .is_some_and(|j| bool_field(j, "stale"));
+    let phase = if stale { Phase::Cached } else { Phase::Ready };
+    let revision = canonical_digest((
+        &ctx.project,
+        phase,
+        stale,
+        page,
+        total,
+        sort,
+        &items,
+    ));
+
+    Some(View {
+        project: ctx.project,
+        revision,
+        phase,
+        stale,
+        page,
+        total,
+        has_more,
+        sort,
+        selected_key,
+        items,
+    })
+}
+
+fn capture_ready(host: &dyn ClientSurfaceHost, revision: &str) -> Option<View> {
+    let live = capture_view(host)?;
+    let ready = matches!(live.phase, Phase::Ready | Phase::Cached);
+    (ready && !live.project.is_empty() && live.revision == revision)
+        .then_some(live)
+}
+
+fn can_open_run(view: &View, host: &dyn ClientSurfaceHost, run: &str) -> bool {
+    matches!(view.phase, Phase::Ready | Phase::Cached)
+        && host.active_project_id().as_deref() == Some(view.project.as_str())
+        && host
+            .synced_runs()
+            .iter()
+            .any(|candidate| candidate.id.0.as_ref() == run)
+}
+
+fn save_state(
+    host: &mut dyn ClientActionHost,
+    live: View,
+    selected_key: Option<String>,
+    page: u32,
+) {
+    write_state(
+        host,
+        &OutputsReadState {
+            project: Some(live.project),
+            selected_key,
+            page,
+            sort: live.sort,
+        },
+    );
+}
+
+#[allow(
+    clippy::enum_variant_names,
+    reason = "variant names mirror the snake_case Luau dispatch kind tags"
+)]
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum OutputsReadDispatchEvent {
+    OutputsReadSelect {
+        key: String,
+        revision: String,
+    },
+    OutputsReadOpenRun {
+        key: String,
+        run: String,
+        revision: String,
+    },
+    OutputsReadNextPage {
+        revision: String,
+    },
+    OutputsReadPrevPage {
+        revision: String,
+    },
+}
+
+/// Plugin-owned `outputs_read` client surface.
+pub struct OutputsReadSurface;
+
+impl ClientSurface for OutputsReadSurface {
+    fn key(&self) -> &'static str {
+        "outputs_read"
+    }
+
+    fn dedicated_plugin_route(&self) -> bool {
+        true
+    }
+
+    fn capture(
+        &self,
+        host: &dyn ClientSurfaceHost,
+    ) -> Option<ClientSurfaceOutput> {
+        let view = capture_view(host)?;
+        let json = serde_json::to_value(view).ok()?;
+        Some(ClientSurfaceOutput::view_only(json))
+    }
+
+    fn dispatch(
+        &self,
+        kind: &str,
+        payload: &Value,
+        host: &mut dyn ClientActionHost,
+    ) -> bool {
+        if !matches!(
+            kind,
+            "outputs_read_select"
+                | "outputs_read_open_run"
+                | "outputs_read_next_page"
+                | "outputs_read_prev_page"
+        ) {
+            return false;
+        }
+        let Ok(event) =
+            serde_json::from_value::<OutputsReadDispatchEvent>(payload.clone())
+        else {
+            return false;
+        };
+
+        match event {
+            OutputsReadDispatchEvent::OutputsReadSelect { key, revision } => {
+                if let Some(live) = capture_ready(host, &revision)
+                    && live.items.iter().any(|r| r.key == key)
+                {
+                    let page = live.page;
+                    save_state(host, live, Some(key), page);
+                }
+            }
+            OutputsReadDispatchEvent::OutputsReadOpenRun {
+                key,
+                run,
+                revision,
+            } => {
+                if let Some(live) = capture_view(host)
+                    && can_open_run(&live, host, &run)
+                    && !live.project.is_empty()
+                    && live.revision == revision
+                    && live.items.iter().any(|r| r.key == key && r.run == run)
+                {
+                    let page = live.page;
+                    save_state(host, live, Some(key), page);
+                    host.navigate_run(RunId(run.into()));
+                }
+            }
+            OutputsReadDispatchEvent::OutputsReadNextPage { revision } => {
+                if let Some(live) = capture_ready(host, &revision)
+                    && live.has_more
+                {
+                    let next = live.page.saturating_add(1);
+                    save_state(host, live, None, next);
+                }
+            }
+            OutputsReadDispatchEvent::OutputsReadPrevPage { revision } => {
+                if let Some(live) = capture_ready(host, &revision)
+                    && live.page > 0
+                {
+                    let prev = live.page - 1;
+                    save_state(host, live, None, prev);
+                }
+            }
+        }
+
+        true
+    }
+}

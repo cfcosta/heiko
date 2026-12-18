@@ -1287,7 +1287,7 @@ impl RuneShellState {
                     self, plugin, request, err,
                 );
                 crate::shell::finish_issue_triage(self, plugin, request, err);
-                crate::shell::luau_root::ui_state::cards::outputs_destination::finish_save(
+                crate::shell::luau_root::client_surfaces::notify_plugin_action_finished(
                     self, plugin, request, err,
                 );
                 crate::shell::luau_root::ui_dispatch::agents::finish_mcp_save(

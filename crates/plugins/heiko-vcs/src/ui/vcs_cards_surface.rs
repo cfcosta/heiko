@@ -1,143 +1,203 @@
-//! Native host projection, keyed UI-state dispatch, and native diff slot
-//! mounting for VCS tool cards (#377).
+//! Plugin-owned `ClientSurface` for `vcs_cards` (ADR 0089).
 
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
+};
 
-use heiko_agent::tool::RunId;
-use heiko_ui_client::{binding::MountId, common::ChangeKind};
 use heiko_ui_data::{
-    diff::{FileDiff, parse_files},
+    diff::{ChangeKind as DataChangeKind, FileDiff, parse_files},
     format::{byte_size, counted},
 };
-use heiko_ui_kit_rune::theme::Theme;
 use heiko_ui_plugin::{
+    client_surface::{
+        ClientActionHost,
+        ClientSurface,
+        ClientSurfaceHost,
+        ClientSurfaceOutput,
+        MAX_LABEL_BYTES,
+        MountedNativeSlot,
+        NativeSlot,
+        SurfaceRoute,
+        SurfaceToolCard,
+        bool_field,
+        display_capped as display,
+        first_line,
+        str_field,
+        trim_non_empty,
+        unique_tool_cards,
+    },
     tree::open_key,
     vcs::{ChangeInfo, FileChange, LAND, SPAWN, spawned},
-    wire_dto::vcs::{CommitDetails, DiffDetails, LogDetails, StatusDetails},
+    wire_dto::vcs::{
+        CommitDetails,
+        DiffDetails,
+        FileKind,
+        LogDetails,
+        StatusDetails,
+    },
 };
-use heiko_ui_state::{view::ToolCard, workspace::headless::HeadlessWorkspace};
-use rune::{El, text};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{
-    active_run,
-    bool_field,
-    diff_scroll_box,
-    str_field,
-    trim_non_empty,
-    unique_tool_cards,
-};
-use crate::{
-    shell::luau_root::{
-        MAX_LABEL_BYTES,
-        canonical_digest as digest,
-        display_capped as display,
-        first_line_or,
-        native_diff::file_diff_bounded,
-        plugin_helpers::{map_change_kind, merged_plugin_ui, short_change_id},
-    },
-    state::RuneShellState,
-};
+use super::NAME as OWNER;
 
-pub(crate) const OWNER: &str = "heiko-vcs";
 const MAX_CARDS: usize = 64;
 const FILES_PEEK: usize = 12;
 const MAX_FILES_PER_CARD: usize = 64;
 const MAX_CHANGES_PER_CARD: usize = 64;
 const MAX_DESC_BYTES: usize = 4096;
+const MAX_DIFF_BYTES: usize = 512 * 1024;
+const MAX_DIFF_LINES: usize = 10_000;
 
-pub(crate) fn file_id(run: &str, call_id: &str, path: &str) -> String {
+/// Client surface projecting `window.state.vcs_cards` and its native diff slots.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct VcsCardsSurface;
+
+fn file_id(run: &str, call_id: &str, path: &str) -> String {
     format!("file:{run}:{call_id}:{path}")
 }
 
-heiko_ui_client::define_str_enum! {
-    #[derive(Default)]
-    pub(crate) enum VcsCardKind {
-        Status => "status",
-        Diff => "diff",
-        Show => "show",
-        Log => "log",
-        Commit => "commit",
-        Confirm => "confirm",
-        Spawn => "spawn",
-        #[default]
-        Fallback => "fallback",
+fn short_change_id(id: &str) -> String {
+    id.chars().take(8).collect()
+}
+
+fn first_line_or(raw: &str, max_bytes: usize, fallback: &str) -> String {
+    first_line(raw, max_bytes).unwrap_or_else(|| fallback.to_owned())
+}
+
+fn hash_digest(value: impl Hash) -> String {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+fn map_change_kind(kind: DataChangeKind) -> FileKind {
+    match kind {
+        DataChangeKind::Added => FileKind::Added,
+        DataChangeKind::Modified => FileKind::Modified,
+        DataChangeKind::Removed => FileKind::Removed,
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct TooLargeFile {
-    pub(crate) path: String,
-    pub(crate) size: u64,
-    pub(crate) max_size: u64,
-    pub(crate) summary: String,
+fn file_diff_bounded(diff: &FileDiff) -> bool {
+    if diff.truncated {
+        return false;
+    }
+    let mut lines = 0_usize;
+    let mut bytes = 0_usize;
+    for hunk in &diff.hunks {
+        lines += 1;
+        bytes = bytes.saturating_add(hunk.header.len().saturating_add(1));
+        for line in &hunk.lines {
+            lines += 1;
+            bytes = bytes.saturating_add(line.text.len().saturating_add(2));
+            if lines > MAX_DIFF_LINES || bytes > MAX_DIFF_BYTES {
+                return false;
+            }
+        }
+        if lines > MAX_DIFF_LINES || bytes > MAX_DIFF_BYTES {
+            return false;
+        }
+    }
+    true
+}
+
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+enum VcsCardKind {
+    Status,
+    Diff,
+    Show,
+    Log,
+    Commit,
+    Confirm,
+    Spawn,
+    #[default]
+    Fallback,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct VcsFileRow {
-    pub(crate) file_id: String,
-    pub(crate) path: String,
-    pub(crate) kind: ChangeKind,
-    pub(crate) added: usize,
-    pub(crate) removed: usize,
-    pub(crate) conflicted: bool,
-    pub(crate) binary: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) metadata: Option<String>,
-    pub(crate) expanded: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) diff_slot: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) empty_note: Option<String>,
+struct TooLargeFile {
+    path: String,
+    size: u64,
+    max_size: u64,
+    summary: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct VcsChangeRow {
-    pub(crate) change_id: String,
-    pub(crate) short_id: String,
-    pub(crate) commit_id: String,
-    pub(crate) first_line: String,
-    pub(crate) description: String,
-    pub(crate) working_copy: bool,
-    pub(crate) conflict: bool,
-    pub(crate) divergent: bool,
-    pub(crate) empty: bool,
-    pub(crate) bookmarks: Vec<String>,
-    pub(crate) state: Vec<String>,
-    pub(crate) selected: bool,
+struct VcsFileRow {
+    file_id: String,
+    path: String,
+    kind: FileKind,
+    added: usize,
+    removed: usize,
+    conflicted: bool,
+    binary: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    metadata: Option<String>,
+    expanded: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    diff_slot: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    empty_note: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct VcsChangeRow {
+    change_id: String,
+    short_id: String,
+    commit_id: String,
+    first_line: String,
+    description: String,
+    working_copy: bool,
+    conflict: bool,
+    divergent: bool,
+    empty: bool,
+    bookmarks: Vec<String>,
+    state: Vec<String>,
+    selected: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-pub(crate) struct VcsCard {
-    pub(crate) call_id: String,
-    pub(crate) tool: String,
-    pub(crate) owner: String,
-    pub(crate) kind: VcsCardKind,
-    pub(crate) subject: String,
-    pub(crate) receipt: Vec<String>,
+struct VcsCard {
+    call_id: String,
+    tool: String,
+    owner: String,
+    kind: VcsCardKind,
+    subject: String,
+    receipt: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) warning: Option<String>,
-    pub(crate) files: Vec<VcsFileRow>,
-    pub(crate) more_files: usize,
-    pub(crate) truncated: bool,
-    pub(crate) too_large: Vec<TooLargeFile>,
-    pub(crate) changes: Vec<VcsChangeRow>,
-    pub(crate) more_changes: bool,
+    warning: Option<String>,
+    files: Vec<VcsFileRow>,
+    more_files: usize,
+    truncated: bool,
+    too_large: Vec<TooLargeFile>,
+    changes: Vec<VcsChangeRow>,
+    more_changes: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) author: Option<String>,
-    pub(crate) parents: Vec<String>,
+    author: Option<String>,
+    parents: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) fallback_note: Option<String>,
+    fallback_note: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct View {
-    pub(crate) run: String,
-    pub(crate) cards: Vec<VcsCard>,
+struct View {
+    run: String,
+    cards: Vec<VcsCard>,
 }
 
-pub(crate) fn is_vcs_tool(tool: &str) -> bool {
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum VcsCardsDispatch {
+    VcsCardsToggleFile { call_id: String, file_id: String },
+    VcsCardsPickChange { call_id: String, change_id: String },
+}
+
+fn is_vcs_tool(tool: &str) -> bool {
     matches!(
         tool,
         "vcs_status"
@@ -153,126 +213,6 @@ pub(crate) fn is_vcs_tool(tool: &str) -> bool {
             | LAND
             | SPAWN
     )
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct MountedSlotKey {
-    slot: String,
-    run: String,
-    call_id: String,
-    file_id: String,
-    path: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct MountedDiff {
-    key: MountedSlotKey,
-    content_digest: String,
-    diff: FileDiff,
-}
-
-#[derive(Default)]
-pub(crate) struct DiffMounts {
-    table: crate::shell::luau_root::slot_mounts::SlotTable<MountedSlotKey>,
-}
-
-impl DiffMounts {
-    pub(crate) fn clear(&mut self) {
-        self.table.clear();
-    }
-
-    pub(crate) fn mounts_for(
-        &mut self,
-        vcs: Option<&VcsCards>,
-    ) -> BTreeMap<String, MountId> {
-        let Some(vcs) = vcs else {
-            self.clear();
-            return BTreeMap::new();
-        };
-        self.table.sync_entries(
-            vcs.diffs.iter().map(|(s, d)| (s.clone(), d.key.clone())),
-            "vcs card diff mount",
-        )
-    }
-
-    pub(crate) fn draw_mount(
-        &self,
-        mount: MountId,
-        vcs: &VcsCards,
-        theme: &Theme,
-    ) -> Option<El> {
-        let key = self.table.get(mount)?;
-        let Some(mounted) = (key.run == vcs.view.run)
-            .then(|| vcs.diffs.get(&key.slot))
-            .flatten()
-            .filter(|m| m.key == *key)
-        else {
-            return Some(unavailable_diff("The selected diff is unavailable."));
-        };
-        if !file_diff_bounded(&mounted.diff) {
-            return Some(unavailable_diff(
-                "The selected diff is too large to show here.",
-            ));
-        }
-        let dom_key = format!(
-            "native-vcs-card-diff-{}-{}-{}",
-            mounted.key.call_id,
-            mounted.key.file_id,
-            &mounted.content_digest[..mounted.content_digest.len().min(8)]
-        );
-        Some(diff_scroll_box(
-            dom_key,
-            format!("Diff for {}", mounted.key.path),
-            true,
-            &mounted.diff.unified(),
-            &mounted.key.path,
-            theme,
-        ))
-    }
-}
-
-fn unavailable_diff(message: &str) -> El {
-    text(message)
-        .key("native-vcs-card-diff-unavailable")
-        .wrap_anywhere()
-}
-
-#[derive(PartialEq)]
-pub(crate) struct VcsCards {
-    pub(crate) view: View,
-    pub(crate) run_id: RunId,
-    diffs: BTreeMap<String, MountedDiff>,
-}
-
-impl VcsCards {
-    pub(crate) fn capture(state: &RuneShellState) -> Option<Self> {
-        state.with_workspace(|ws| Self::capture_workspace(state, ws))
-    }
-
-    pub(crate) fn capture_workspace(
-        state: &RuneShellState,
-        ws: &HeadlessWorkspace,
-    ) -> Option<Self> {
-        let run = active_run(ws)?;
-        let run_str = run.id.0.to_string();
-        let ui_state = merged_plugin_ui(state, ws, OWNER);
-        let mut diffs = BTreeMap::new();
-        let cards = unique_tool_cards(run, MAX_CARDS, |c| is_vcs_tool(&c.tool))
-            .into_iter()
-            .filter_map(|card| {
-                project_card(&run_str, card, &ui_state, &mut diffs)
-            })
-            .collect();
-
-        Some(Self {
-            view: View {
-                run: run_str,
-                cards,
-            },
-            run_id: run.id.clone(),
-            diffs,
-        })
-    }
 }
 
 fn to_change_row(info: &ChangeInfo, selected: bool) -> VcsChangeRow {
@@ -350,7 +290,11 @@ fn files_of(
     files
 }
 
-fn base_card(card: &ToolCard, kind: VcsCardKind, subject: String) -> VcsCard {
+fn base_card(
+    card: &SurfaceToolCard,
+    kind: VcsCardKind,
+    subject: String,
+) -> VcsCard {
     VcsCard {
         call_id: card.call_id.clone(),
         tool: card.tool.clone(),
@@ -361,7 +305,7 @@ fn base_card(card: &ToolCard, kind: VcsCardKind, subject: String) -> VcsCard {
     }
 }
 
-fn fallback_card(card: &ToolCard, note: impl Into<String>) -> VcsCard {
+fn fallback_card(card: &SurfaceToolCard, note: impl Into<String>) -> VcsCard {
     VcsCard {
         fallback_note: Some(display(&note.into(), MAX_LABEL_BYTES)),
         ..base_card(
@@ -372,7 +316,7 @@ fn fallback_card(card: &ToolCard, note: impl Into<String>) -> VcsCard {
     }
 }
 
-fn confirm_card(card: &ToolCard, receipt: Vec<String>) -> VcsCard {
+fn confirm_card(card: &SurfaceToolCard, receipt: Vec<String>) -> VcsCard {
     VcsCard {
         receipt,
         ..base_card(
@@ -383,7 +327,7 @@ fn confirm_card(card: &ToolCard, receipt: Vec<String>) -> VcsCard {
     }
 }
 
-fn malformed(card: &ToolCard) -> VcsCard {
+fn malformed(card: &SurfaceToolCard) -> VcsCard {
     fallback_card(card, format!("Malformed {} details.", card.tool))
 }
 
@@ -407,7 +351,7 @@ fn build_file_rows(
     conflicts: &[String],
     interactive: bool,
     ui_state: &BTreeMap<String, Value>,
-    diffs: &mut BTreeMap<String, MountedDiff>,
+    slots: &mut Vec<MountedNativeSlot>,
 ) -> (Vec<VcsFileRow>, usize) {
     let shown = parsed_files
         .iter()
@@ -431,32 +375,42 @@ fn build_file_rows(
                             .clone()
                             .unwrap_or_else(|| "No lines changed.".into()),
                     );
+                } else if !file_diff_bounded(file) {
+                    empty_note = Some(
+                        "The selected diff is too large to show here.".into(),
+                    );
                 } else {
                     let slot =
                         format!("native/vcs-card-diff/{run}/{call_id}/{fid}");
-                    let content_digest = digest((
+                    let unified = file.unified();
+                    let content_digest = hash_digest((
                         run,
                         call_id,
                         &fid,
                         &file.path,
                         file.added,
                         file.removed,
-                        file.unified(),
+                        &unified,
                     ));
-                    diffs.insert(
-                        slot.clone(),
-                        MountedDiff {
-                            key: MountedSlotKey {
-                                slot: slot.clone(),
-                                run: run.to_owned(),
-                                call_id: call_id.to_owned(),
-                                file_id: fid.clone(),
-                                path: file.path.clone(),
-                            },
-                            content_digest,
-                            diff: file.clone(),
-                        },
+                    let dom_key = format!(
+                        "native-vcs-card-diff-{call_id}-{fid}-{}",
+                        &content_digest[..content_digest.len().min(8)]
                     );
+                    let mount_key = format!(
+                        "{run}\u{1f}{call_id}\u{1f}{fid}\u{1f}{}",
+                        file.path
+                    );
+                    slots.push(MountedNativeSlot::new(
+                        slot.clone(),
+                        mount_key,
+                        NativeSlot::Diff {
+                            dom_key,
+                            label: format!("Diff for {}", file.path),
+                            path: file.path.clone(),
+                            unified,
+                            horizontal_scroll: true,
+                        },
+                    ));
                     diff_slot = Some(slot);
                 }
             }
@@ -464,12 +418,7 @@ fn build_file_rows(
             VcsFileRow {
                 file_id: fid,
                 path: file.path.clone(),
-                kind: map_change_kind(
-                    file.kind,
-                    ChangeKind::Added,
-                    ChangeKind::Modified,
-                    ChangeKind::Removed,
-                ),
+                kind: map_change_kind(file.kind),
                 added: file.added,
                 removed: file.removed,
                 conflicted: conflicts.iter().any(|c| c == &file.path),
@@ -492,9 +441,9 @@ fn parse_working_copy(details: &Value) -> Option<ChangeInfo> {
 
 fn project_card(
     run: &str,
-    card: &ToolCard,
+    card: &SurfaceToolCard,
     ui_state: &BTreeMap<String, Value>,
-    diffs: &mut BTreeMap<String, MountedDiff>,
+    slots: &mut Vec<MountedNativeSlot>,
 ) -> Option<VcsCard> {
     if card.tool == SPAWN {
         spawned(&card.data)?;
@@ -536,7 +485,7 @@ fn project_card(
                 &parsed.conflicts,
                 true,
                 ui_state,
-                diffs,
+                slots,
             );
             let warning = if !parsed.conflicts.is_empty() {
                 Some("conflicts".into())
@@ -602,7 +551,7 @@ fn project_card(
                 &[],
                 is_diff,
                 ui_state,
-                diffs,
+                slots,
             );
             let (kind, subject, author, parents) = if is_diff {
                 (
@@ -707,7 +656,7 @@ fn project_card(
                 &[],
                 false,
                 ui_state,
-                diffs,
+                slots,
             );
             let mut changes = vec![
                 to_change_row(&parsed.working_copy, false),
@@ -783,5 +732,110 @@ fn project_card(
             malformed(card)
         }),
         _ => None,
+    }
+}
+
+fn capture_view(
+    host: &dyn ClientSurfaceHost,
+) -> Option<(View, Vec<MountedNativeSlot>)> {
+    let SurfaceRoute::Run(run_id) = host.route() else {
+        return None;
+    };
+    let run = host.run(&run_id)?;
+    let run_str = run.id.0.to_string();
+    let ui_state = host.merged_plugin_ui(OWNER);
+    let mut slots = Vec::new();
+    let cards = unique_tool_cards(&run, MAX_CARDS, |c| is_vcs_tool(&c.tool))
+        .into_iter()
+        .filter_map(|card| project_card(&run_str, card, &ui_state, &mut slots))
+        .collect();
+
+    Some((
+        View {
+            run: run_str,
+            cards,
+        },
+        slots,
+    ))
+}
+
+impl ClientSurface for VcsCardsSurface {
+    fn key(&self) -> &'static str {
+        "vcs_cards"
+    }
+
+    fn capture(
+        &self,
+        host: &dyn ClientSurfaceHost,
+    ) -> Option<ClientSurfaceOutput> {
+        let (view, slots) = capture_view(host)?;
+        let encoded = serde_json::to_value(view).ok()?;
+        Some(ClientSurfaceOutput::with_slots(encoded, slots))
+    }
+
+    fn dispatch(
+        &self,
+        kind: &str,
+        payload: &Value,
+        host: &mut dyn ClientActionHost,
+    ) -> bool {
+        if !matches!(kind, "vcs_cards_toggle_file" | "vcs_cards_pick_change") {
+            return false;
+        }
+        let Ok(event) =
+            serde_json::from_value::<VcsCardsDispatch>(payload.clone())
+        else {
+            return false;
+        };
+
+        match event {
+            VcsCardsDispatch::VcsCardsToggleFile {
+                call_id,
+                file_id: fid,
+            } => {
+                if !call_id.is_empty()
+                    && !fid.is_empty()
+                    && let Some((view, _)) = capture_view(host)
+                    && let Some(card) = view.cards.iter().find(|c| {
+                        c.call_id == call_id
+                            && matches!(
+                                c.kind,
+                                VcsCardKind::Diff | VcsCardKind::Status
+                            )
+                    })
+                    && let Some(row) = card.files.iter().find(|f| {
+                        f.file_id == fid
+                            && f.file_id
+                                == file_id(&view.run, &call_id, &f.path)
+                    })
+                {
+                    host.set_plugin_ui(
+                        OWNER,
+                        &open_key(&row.file_id),
+                        (!row.expanded).then_some(Value::Bool(true)),
+                    );
+                }
+            }
+            VcsCardsDispatch::VcsCardsPickChange { call_id, change_id } => {
+                if !call_id.is_empty()
+                    && !change_id.is_empty()
+                    && let Some((view, _)) = capture_view(host)
+                    && let Some(card) = view.cards.iter().find(|c| {
+                        c.call_id == call_id && c.kind == VcsCardKind::Log
+                    })
+                    && let Some(row) =
+                        card.changes.iter().find(|c| c.change_id == change_id)
+                {
+                    host.set_plugin_ui(
+                        OWNER,
+                        &format!("pick:{}:{call_id}", view.run),
+                        (!row.selected)
+                            .then(|| Value::String(row.change_id.clone())),
+                    );
+                }
+            }
+        }
+
+        true
     }
 }

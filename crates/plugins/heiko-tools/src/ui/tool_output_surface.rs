@@ -1,16 +1,35 @@
-//! Bounded host projection, pagination state, and native mark/receipt slots for
-//! `heiko-tools` output and search rows (#375).
+//! Plugin-owned `tool_output` client surface for `heiko-tools` (ADR 0089).
+//!
+//! Projects bounded output/search cards, pagination state, and native
+//! mark/receipt slot descriptors into `window.state.tool_output`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use heiko_agent::tool::RunId;
-use heiko_ui_client::binding::MountId;
 use heiko_ui_data::theme::ToolKind;
-use heiko_ui_kit_rune::theme::Theme;
 use heiko_ui_plugin::{
     CallData,
     Later,
-    points::{self, AtCard},
+    client_surface::{
+        ClientActionHost,
+        ClientSurface,
+        ClientSurfaceHost,
+        ClientSurfaceOutput,
+        MAX_LABEL_BYTES,
+        MountedNativeSlot,
+        NativeSlot,
+        SurfaceRoute,
+        SurfaceRun,
+        SurfaceToolCard,
+        SurfaceToolState,
+        bool_field,
+        display_capped as capped,
+        first_line_or,
+        paginate,
+        str_field,
+        u64_field,
+        unique_tool_cards,
+    },
     step::{Body, Match as StepMatch, Name as StepName, Receipt, Step},
     tree::Tone as TreeTone,
     wire_dto::tools::{
@@ -24,36 +43,12 @@ use heiko_ui_plugin::{
         output_lines as fallback_output_lines,
     },
 };
-use heiko_ui_state::view::{RunView, ToolCard, ToolState};
-use rune::El;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{
-    active_run,
-    bool_field,
-    define_slot_mounts,
-    paginate,
-    str_field,
-    u64_field,
-    unique_tool_cards,
-};
-use crate::{
-    RuneShellState,
-    plugins::contributions_by,
-    shell::luau_root::{
-        ContentFrame,
-        MAX_LABEL_BYTES,
-        display_capped as capped,
-        first_line,
-        native_slots::transcript_tools::{draw_mark_slot, draw_receipt_slot},
-        plugin_helpers::local_ui_get_raw,
-    },
-};
-
 const OWNER: &str = "heiko-tools";
-pub(crate) const UI_NAMESPACE: &str = "heiko-tool-output";
-pub(crate) const PAGE_PREFIX: &str = "page:";
+const UI_NAMESPACE: &str = "heiko-tool-output";
+const PAGE_PREFIX: &str = "page:";
 
 const MAX_CARDS: usize = 128;
 const PAGE_SIZE: usize = 64;
@@ -72,36 +67,34 @@ const TOOL_NAMES: &[&str] = &[
     "artifact_read",
 ];
 
-heiko_ui_client::define_str_enum! {
-    #[derive(Default)]
-    pub(crate) enum CardFamily {
-        Command => "command",
-        Read => "read",
-        Listing => "listing",
-        Find => "find",
-        Grep => "grep",
-        ArtifactRead => "artifact_read",
-        #[default]
-        Unavailable => "unavailable",
-    }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum CardFamily {
+    Command,
+    Read,
+    Listing,
+    Find,
+    Grep,
+    ArtifactRead,
+    #[default]
+    Unavailable,
 }
 
-heiko_ui_client::define_str_enum! {
-    #[derive(Default)]
-    pub(crate) enum ReceiptTone {
-        #[default]
-        Neutral => "neutral",
-        Good => "good",
-        Warn => "warn",
-        Bad => "bad",
-        Info => "info",
-    }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ReceiptTone {
+    #[default]
+    Neutral,
+    Good,
+    Warn,
+    Bad,
+    Info,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct ReceiptPart {
-    pub(crate) text: String,
-    pub(crate) tone: ReceiptTone,
+struct ReceiptPart {
+    text: String,
+    tone: ReceiptTone,
 }
 
 impl ReceiptPart {
@@ -114,60 +107,60 @@ impl ReceiptPart {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-pub(crate) struct OutputLine {
+struct OutputLine {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) number: Option<u32>,
-    pub(crate) text: String,
-    pub(crate) bad: bool,
-    pub(crate) quiet: bool,
+    number: Option<u32>,
+    text: String,
+    bad: bool,
+    quiet: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct SearchMatch {
-    pub(crate) path: String,
-    pub(crate) number: usize,
-    pub(crate) text: String,
-    pub(crate) matched: bool,
-    pub(crate) spans: Vec<(usize, usize)>,
+struct SearchMatch {
+    path: String,
+    number: usize,
+    text: String,
+    matched: bool,
+    spans: Vec<(usize, usize)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-pub(crate) struct ToolOutputCard {
-    pub(crate) call_id: String,
-    pub(crate) tool: String,
-    pub(crate) subject: String,
-    pub(crate) owner: String,
-    pub(crate) family: CardFamily,
-    pub(crate) mark: String,
-    pub(crate) going: bool,
+struct ToolOutputCard {
+    call_id: String,
+    tool: String,
+    subject: String,
+    owner: String,
+    family: CardFamily,
+    mark: String,
+    going: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) process_id: Option<u64>,
-    pub(crate) receipt: Vec<ReceiptPart>,
+    process_id: Option<u64>,
+    receipt: Vec<ReceiptPart>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) failed: Option<String>,
-    pub(crate) lines: Vec<OutputLine>,
-    pub(crate) matches: Vec<SearchMatch>,
-    pub(crate) names: Vec<String>,
-    pub(crate) foot: Vec<String>,
-    pub(crate) clipped: bool,
-    pub(crate) total_lines: usize,
-    pub(crate) page: usize,
-    pub(crate) expanded: bool,
-    pub(crate) copy_allowed: bool,
+    failed: Option<String>,
+    lines: Vec<OutputLine>,
+    matches: Vec<SearchMatch>,
+    names: Vec<String>,
+    foot: Vec<String>,
+    clipped: bool,
+    total_lines: usize,
+    page: usize,
+    expanded: bool,
+    copy_allowed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) unavailable_reason: Option<String>,
+    unavailable_reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) mark_slot: Option<String>,
+    mark_slot: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) receipt_slot: Option<String>,
+    receipt_slot: Option<String>,
 }
 
 impl ToolOutputCard {
-    pub(crate) fn page_count(&self) -> usize {
+    fn page_count(&self) -> usize {
         self.total_lines.div_ceil(PAGE_SIZE).max(1)
     }
 
-    pub(crate) fn has_body(&self) -> bool {
+    fn has_body(&self) -> bool {
         !self.lines.is_empty()
             || !self.matches.is_empty()
             || !self.names.is_empty()
@@ -199,89 +192,113 @@ impl ToolOutputCard {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct View {
-    pub(crate) run: String,
-    pub(crate) page_size: usize,
-    pub(crate) supported_tools: Vec<String>,
-    pub(crate) cards: Vec<ToolOutputCard>,
+struct View {
+    run: String,
+    page_size: usize,
+    supported_tools: Vec<String>,
+    cards: Vec<ToolOutputCard>,
 }
 
-#[derive(PartialEq)]
-enum OutputSlot {
-    Mark {
-        call_id: String,
-        tool: String,
-        mark_text: String,
-        kind: Option<ToolKind>,
-    },
-    Receipt {
-        call_id: String,
-        text: String,
-        has_body: bool,
-        expanded: bool,
-    },
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum ToolOutputAction {
+    ToolOutputToggleExpand { call_id: String },
+    ToolOutputSetPage { call_id: String, page: usize },
 }
 
-define_slot_mounts!(ToolOutput);
+/// Plugin-owned `tool_output` client surface.
+pub struct ToolOutputSurface;
 
-#[derive(PartialEq)]
-pub(crate) struct ToolOutput {
-    pub(crate) run_id: RunId,
-    pub(crate) view: View,
-    slots: BTreeMap<String, OutputSlot>,
-}
-
-impl ToolOutput {
-    pub(crate) fn capture(state: &RuneShellState) -> Option<Self> {
-        let run = state.with_workspace(|ws| active_run(ws).cloned())?;
-        let mut slots = BTreeMap::new();
-        let cards = unique_tool_cards(&run, MAX_CARDS, |card| {
-            card.dropped.is_none() && TOOL_NAMES.contains(&card.tool.as_str())
-        })
-        .into_iter()
-        .map(|card| project_card(state, &run, card, &mut slots))
-        .collect();
-
-        Some(Self {
-            run_id: run.id.clone(),
-            view: View {
-                run: run.id.0.to_string(),
-                page_size: PAGE_SIZE,
-                supported_tools: TOOL_NAMES
-                    .iter()
-                    .map(|&name| name.to_owned())
-                    .collect(),
-                cards,
-            },
-            slots,
-        })
+impl ClientSurface for ToolOutputSurface {
+    fn key(&self) -> &'static str {
+        "tool_output"
     }
 
-    pub(crate) fn draw_mount(
+    fn capture(
         &self,
-        _frame: &ContentFrame<'_>,
-        mounts: &Mounts,
-        mount: MountId,
-    ) -> Option<El> {
-        let slot = self.slots.get(mounts.slot_for_mount(mount)?)?;
-        let t = Theme::heiko();
-        match slot {
-            OutputSlot::Mark {
-                call_id,
-                tool,
-                mark_text,
-                kind,
-            } => Some(draw_mark_slot(call_id, tool, mark_text, *kind, &t)),
-            OutputSlot::Receipt {
-                call_id,
-                text,
-                has_body,
-                expanded,
-            } => {
-                Some(draw_receipt_slot(call_id, text, *has_body, *expanded, &t))
+        host: &dyn ClientSurfaceHost,
+    ) -> Option<ClientSurfaceOutput> {
+        let (_, view, slots) = capture_view(host)?;
+        let value = serde_json::to_value(view).ok()?;
+        Some(ClientSurfaceOutput::with_slots(value, slots))
+    }
+
+    fn dispatch(
+        &self,
+        kind: &str,
+        payload: &Value,
+        host: &mut dyn ClientActionHost,
+    ) -> bool {
+        match kind {
+            "tool_output_toggle_expand" | "tool_output_set_page" => {}
+            _ => return false,
+        }
+        let Ok(action) =
+            serde_json::from_value::<ToolOutputAction>(payload.clone())
+        else {
+            return false;
+        };
+
+        match action {
+            ToolOutputAction::ToolOutputToggleExpand { call_id } => {
+                if !call_id.is_empty()
+                    && let Some((run_id, view, _)) = capture_view(host)
+                    && view
+                        .cards
+                        .iter()
+                        .any(|c| c.call_id == call_id && c.has_body())
+                {
+                    host.toggle_card(&run_id, &call_id);
+                }
+            }
+            ToolOutputAction::ToolOutputSetPage { call_id, page } => {
+                if !call_id.is_empty()
+                    && let Some((run_id, view, _)) = capture_view(host)
+                    && view.cards.iter().any(|c| {
+                        c.call_id == call_id
+                            && c.expanded
+                            && c.page_count() > 1
+                            && page < c.page_count()
+                    })
+                {
+                    host.local_ui_set_raw(
+                        UI_NAMESPACE,
+                        &format!("{PAGE_PREFIX}{}\u{1f}{call_id}", run_id.0),
+                        Value::from(page as u64),
+                    );
+                }
             }
         }
+
+        true
     }
+}
+
+fn capture_view(
+    host: &dyn ClientSurfaceHost,
+) -> Option<(RunId, View, Vec<MountedNativeSlot>)> {
+    let SurfaceRoute::Run(run_id) = host.route() else {
+        return None;
+    };
+    let run = host.run(&run_id)?;
+    let mut slots = Vec::new();
+    let cards = unique_tool_cards(&run, MAX_CARDS, |card| {
+        card.dropped.is_none() && TOOL_NAMES.contains(&card.tool.as_str())
+    })
+    .into_iter()
+    .map(|card| project_card(host, &run, card, &mut slots))
+    .collect();
+
+    let view = View {
+        run: run.id.0.to_string(),
+        page_size: PAGE_SIZE,
+        supported_tools: TOOL_NAMES
+            .iter()
+            .map(|&name| name.to_owned())
+            .collect(),
+        cards,
+    };
+    Some((run.id, view, slots))
 }
 
 fn family_for_tool(tool: &str) -> CardFamily {
@@ -294,12 +311,6 @@ fn family_for_tool(tool: &str) -> CardFamily {
         "artifact_read" => CardFamily::ArtifactRead,
         _ => CardFamily::Unavailable,
     }
-}
-
-fn tools_step(state: &RuneShellState, at: &AtCard) -> Option<Step> {
-    contributions_by(state, points::CARD, at)
-        .into_iter()
-        .find_map(|(owner, step)| (owner == OWNER).then_some(step))
 }
 
 fn receipt_parts_from_step(receipt: &[Receipt]) -> Vec<ReceiptPart> {
@@ -366,7 +377,7 @@ fn validate_term_object(term: &Value) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn malformed_details_reason(card: &ToolCard) -> Option<&'static str> {
+fn malformed_details_reason(card: &SurfaceToolCard) -> Option<&'static str> {
     let data = &card.data;
     if let Some(later_details) = data.later.as_ref().and_then(Later::ended)
         && matches!(card.tool.as_str(), "exec_command" | "write_stdin")
@@ -455,21 +466,19 @@ fn sanitize_spans(
 }
 
 fn project_card(
-    state: &RuneShellState,
-    run: &RunView,
-    card: &ToolCard,
-    slots: &mut BTreeMap<String, OutputSlot>,
+    host: &dyn ClientSurfaceHost,
+    run: &SurfaceRun,
+    card: &SurfaceToolCard,
+    slots: &mut Vec<MountedNativeSlot>,
 ) -> ToolOutputCard {
-    let expanded = state
-        .expanded_cards
-        .contains(&(run.id.0.to_string(), card.call_id.clone()));
-    let requested_page = local_ui_get_raw(
-        state,
-        UI_NAMESPACE,
-        &format!("{PAGE_PREFIX}{}\u{1f}{}", run.id.0, card.call_id),
-    )
-    .and_then(Value::as_u64)
-    .map_or(0, |n| n as usize);
+    let expanded = host.is_card_expanded(&run.id, &card.call_id);
+    let requested_page = host
+        .local_ui_raw(
+            UI_NAMESPACE,
+            &format!("{PAGE_PREFIX}{}\u{1f}{}", run.id.0, card.call_id),
+        )
+        .and_then(|v| v.as_u64())
+        .map_or(0, |n| n as usize);
     let process_id = process_id_of(&card.data);
     let mark_slot = Some(format!("native/tool-output-mark/{}", card.call_id));
     let receipt_slot_name =
@@ -501,16 +510,8 @@ fn project_card(
         return out;
     }
 
-    let at = AtCard {
-        run: run.info(),
-        call_id: card.call_id.clone(),
-        tool: card.tool.clone(),
-        keys: card.anchors.iter().map(|(_, k)| k.clone()).collect(),
-        data: card.data.clone(),
-        summary: card.summary.clone(),
-        cut: card.cut.as_deref().cloned(),
-    };
-    let (step, step_kind) = match tools_step(state, &at) {
+    let (step, step_kind) = match host.step_contribution(&run.id, &card.call_id)
+    {
         Some(step) => {
             let kind = step.kind;
             (step, kind)
@@ -524,26 +525,32 @@ fn project_card(
     let mut receipt = receipt_parts_from_step(&step.receipt);
     if receipt.is_empty() {
         let (fb, tone) = match &card.state {
-            ToolState::Done { summary } => {
-                (summary.as_deref().unwrap_or_default(), ReceiptTone::Neutral)
+            SurfaceToolState::Done { summary } => (
+                summary
+                    .as_deref()
+                    .map(|s| capped(s, MAX_LABEL_BYTES))
+                    .unwrap_or_default(),
+                ReceiptTone::Neutral,
+            ),
+            SurfaceToolState::Failed(err) => {
+                (first_line_or(err, MAX_LABEL_BYTES), ReceiptTone::Bad)
             }
-            ToolState::Failed(err) => (first_line(err), ReceiptTone::Bad),
-            ToolState::Blocked { reason, .. } => {
-                (first_line(reason), ReceiptTone::Bad)
+            SurfaceToolState::Blocked { reason, .. } => {
+                (first_line_or(reason, MAX_LABEL_BYTES), ReceiptTone::Bad)
             }
-            ToolState::Running | ToolState::Flagged { .. } => {
-                ("", ReceiptTone::Neutral)
+            SurfaceToolState::Running | SurfaceToolState::Flagged { .. } => {
+                (String::new(), ReceiptTone::Neutral)
             }
         };
         if !fb.is_empty() {
-            receipt.push(ReceiptPart::toned(capped(fb, MAX_LABEL_BYTES), tone));
+            receipt.push(ReceiptPart::toned(fb, tone));
         }
     }
 
     let failed = step.failed.clone().or_else(|| match &card.state {
-        ToolState::Failed(e) => Some(capped(first_line(e), MAX_LABEL_BYTES)),
-        ToolState::Blocked { reason, .. } => {
-            Some(capped(first_line(reason), MAX_LABEL_BYTES))
+        SurfaceToolState::Failed(e) => Some(first_line_or(e, MAX_LABEL_BYTES)),
+        SurfaceToolState::Blocked { reason, .. } => {
+            Some(first_line_or(reason, MAX_LABEL_BYTES))
         }
         _ => card.data.result.as_ref().filter(|r| r.error).map(|r| {
             capped(r.text.lines().next().unwrap_or("failed"), MAX_LABEL_BYTES)
@@ -552,7 +559,7 @@ fn project_card(
 
     let mark = if failed.is_some() {
         "failing"
-    } else if step.going || matches!(card.state, ToolState::Running) {
+    } else if step.going || matches!(card.state, SurfaceToolState::Running) {
         "working"
     } else {
         "none"
@@ -659,8 +666,10 @@ fn project_card(
         }
         Some(Body::Tree { node, .. }) => {
             let mut extracted = Vec::new();
-            if let Some((root, _, _)) = node.plan_parts() {
-                collect_plan_lines(root, false, &mut extracted);
+            if let Some((root, _, _)) = node.plan_parts()
+                && let Ok(root_json) = serde_json::to_value(root)
+            {
+                collect_plan_lines_json(&root_json, false, &mut extracted);
             }
             let all: Vec<OutputLine> = extracted
                 .into_iter()
@@ -685,62 +694,79 @@ fn project_card(
 fn register_slots(
     card: &ToolOutputCard,
     kind: Option<ToolKind>,
-    slots: &mut BTreeMap<String, OutputSlot>,
+    slots: &mut Vec<MountedNativeSlot>,
 ) {
     if let Some(slot) = &card.mark_slot {
-        slots.insert(
+        slots.push(MountedNativeSlot::keyed(
             slot.clone(),
-            OutputSlot::Mark {
+            NativeSlot::Mark {
                 call_id: card.call_id.clone(),
                 tool: card.tool.clone(),
                 mark_text: card.mark.clone(),
                 kind,
             },
-        );
+        ));
     }
     if let Some(slot) = &card.receipt_slot {
-        slots.insert(
+        slots.push(MountedNativeSlot::keyed(
             slot.clone(),
-            OutputSlot::Receipt {
+            NativeSlot::Receipt {
                 call_id: card.call_id.clone(),
                 text: card.receipt_text(),
                 has_body: card.has_body(),
                 expanded: card.expanded,
             },
-        );
+        ));
     }
 }
 
-fn collect_plan_lines(
-    node: &heiko_ui_client::plan::Node,
+fn collect_plan_lines_json(
+    node: &Value,
     bad: bool,
     out: &mut Vec<(String, bool)>,
 ) {
-    use heiko_ui_client::plan::{GraphTone, Node as PlanNode};
-    match node {
-        PlanNode::Styled { style, content } => collect_plan_lines(
-            content,
-            bad || matches!(style.tone, Some(GraphTone::Bad)),
-            out,
-        ),
-        PlanNode::Text { text, .. }
-        | PlanNode::Prose { markdown: text, .. } => {
-            out.extend(text.lines().map(|l| (l.to_owned(), bad)));
+    let Some(piece) = str_field(node, "piece") else {
+        return;
+    };
+    match piece {
+        "styled" => {
+            let is_bad = bad
+                || node.get("style").and_then(|s| str_field(s, "tone"))
+                    == Some("bad");
+            if let Some(content) = node.get("content") {
+                collect_plan_lines_json(content, is_bad, out);
+            }
         }
-        PlanNode::Code { text, .. } => {
-            out.extend(text.lines().map(|l| (l.to_owned(), false)));
+        "text" => {
+            if let Some(text) = str_field(node, "text") {
+                out.extend(text.lines().map(|l| (l.to_owned(), bad)));
+            }
         }
-        PlanNode::Stack { children, .. } | PlanNode::Row { children, .. } => {
-            children
-                .iter()
-                .for_each(|c| collect_plan_lines(c, bad, out));
+        "prose" => {
+            if let Some(markdown) = str_field(node, "markdown") {
+                out.extend(markdown.lines().map(|l| (l.to_owned(), bad)));
+            }
+        }
+        "code" => {
+            if let Some(text) = str_field(node, "text") {
+                out.extend(text.lines().map(|l| (l.to_owned(), false)));
+            }
+        }
+        "stack" | "row" => {
+            if let Some(children) =
+                node.get("children").and_then(Value::as_array)
+            {
+                for child in children {
+                    collect_plan_lines_json(child, bad, out);
+                }
+            }
         }
         _ => {}
     }
 }
 
 // ---------------------------------------------------------------------------
-// Provider-compatible fallback parsing (used when `ToolsUi` plugin is absent)
+// Provider-compatible fallback parsing (used when `ToolsUi` step is absent)
 // ---------------------------------------------------------------------------
 
 fn fallback_subject(tool: &str, args: &Value) -> Option<String> {

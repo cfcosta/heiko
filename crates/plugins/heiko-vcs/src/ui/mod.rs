@@ -6,6 +6,8 @@ pub mod change_diff;
 pub mod change_log;
 pub mod change_status;
 pub mod commit;
+pub mod vcs_cards_surface;
+pub mod vcs_landed_surface;
 
 use heiko_agent::tool::RunId;
 use heiko_ui_plugin::{Manifest, UiPlugin, ViewCx};
@@ -68,6 +70,8 @@ impl UiPlugin for VcsUi {
 
     fn manifest(&self) -> Manifest<Self> {
         Manifest::new()
+            .client_surface(vcs_cards_surface::VcsCardsSurface)
+            .client_surface(vcs_landed_surface::VcsLandedSurface)
     }
 
     /// What a card's buttons ask: a log's pick, a diff's file opened.

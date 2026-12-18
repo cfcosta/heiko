@@ -12,16 +12,7 @@ use heiko_ui_state::{
 use rune::Ime;
 use serde_json::json;
 
-use super::{
-    super::ui_state::cards::outputs_destination::{
-        Connection,
-        OutputsDestination,
-        SaveRowStatus,
-        finish_save,
-    },
-    harness::*,
-    *,
-};
+use super::{harness::*, *};
 use crate::shell::root::{Catalog as Roots, Choice};
 
 const DIRENV_PLUGIN: &str = "heiko-direnv";
@@ -213,85 +204,13 @@ fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
 }
 
 #[test]
-fn client_run_ownership_rejects_failed_offline_output_save_and_owns_direnv_pane()
- {
+fn client_run_ownership_owns_direnv_pane() {
     let mut roots = Roots::default();
     let installed = register_default_root(&mut roots);
 
-    // 1. Offline prior Output: Save is disabled offline and a failed save
-    //    completion MUST NEVER mark the output as saved.
-    let mut output_state = seeded_run_state(390.0, 844.0, true);
-    let mut catalog = Catalog::default();
-    let mut work = Project::new("work", "Work", []);
-    work.plugins.insert(
-        "heiko-outputs".into(),
-        PluginValue::from_json(json!({
-            "host_id": "host-desk-408",
-            "host_label": "cfcosta-desk",
-            "offline": true,
-        })),
-    );
-    catalog.projects.push(work);
-    output_state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 1);
-    let mut run =
-        RunView::new(RunId("run-out".into()), "run-out", "coder", "m");
-    run.project = ProjectId::from("work");
-    run.plugin_states.insert(
-        "heiko-outputs".into(),
-        PluginValue::from_json(json!({
-            "outputs": [{
-                "run": "run-out",
-                "path": "reports/summary.md",
-                "name": "summary.md",
-                "title": "Summary report",
-                "blob": { "id": "blob-408", "size_bytes": 1024 },
-                "size": 1024,
-                "at": 200,
-                "version": 2,
-                "state": "handed",
-            }]
-        })),
-    );
-    output_state.apply_host_update(&HostUpdate::Run(Box::new(run)), 2);
-    output_state.select_workspace_project(&ProjectId::from("work"));
-    output_state.navigate_workspace(Route::Plugin {
-        plugin: "heiko-outputs".into(),
-        page: "outputs".into(),
-        params: [("project".into(), "work".into())].into(),
-    });
-    let mut output_runner = RuneScreenRunner::with_root(
-        output_state,
-        (390.0, 844.0),
-        &roots,
-        &Choice::Installed(installed.clone()),
-    )
-    .expect("mount outputs route");
-    output_runner.settle();
-
-    let captured = OutputsDestination::capture(output_runner.state())
-        .expect("capture outputs view");
-    assert_eq!(captured.view.connection, Connection::Offline);
-    assert!(
-        !captured.view.rows[0].can_save,
-        "offline prior output must disable Save"
-    );
-    // Attempting to finish an unknown/failed offline save must not mark Saved.
-    assert!(!finish_save(
-        output_runner.state_mut(),
-        "heiko-outputs",
-        "offline-fake-op",
-        Some("offline: host unreachable"),
-    ));
-    let after_fail = OutputsDestination::capture(output_runner.state())
-        .expect("capture outputs view after failed offline save");
-    assert!(
-        !matches!(after_fail.view.rows[0].status, SaveRowStatus::Saved { .. }),
-        "failed offline save must never mark output as Saved"
-    );
-
-    // 2. #442 direnv Settings pane: owned by Luau root across both project menu
-    //    scope and global Settings scope without mounting legacy
-    //    plugin-settings-child.
+    // #442 direnv Settings pane: owned by Luau root across both project menu
+    // scope and global Settings scope without mounting legacy
+    // plugin-settings-child.
     for route in [
         direnv_settings_route(Some("proj-alpha")),
         direnv_settings_route(None),

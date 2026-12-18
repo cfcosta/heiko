@@ -11,6 +11,7 @@ publish.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 heiko-agent.workspace = true
+heiko-crdt.workspace = true
 # Its UI (ADR 0017).
 heiko-decide = { path = "../heiko-decide", default-features = false }
 heiko-ui-client.workspace = true

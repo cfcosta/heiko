@@ -8,7 +8,6 @@ use serde::Deserialize;
 use crate::RuneShellState;
 
 pub(crate) mod agents;
-mod cards;
 pub(crate) mod issues;
 mod models;
 pub(super) mod nav;
@@ -54,7 +53,7 @@ pub(super) fn apply(
     if nav::try_apply(state, tx.as_deref_mut(), &value) {
         return;
     }
-    if cards::try_apply(state, tx.as_deref_mut(), &value) {
+    if super::client_surfaces::try_dispatch(state, &value) {
         return;
     }
     if run::try_apply(state, tx.as_deref_mut(), &value) {

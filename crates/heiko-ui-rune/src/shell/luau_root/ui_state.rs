@@ -11,7 +11,6 @@ use serde_json::{Map, Value, json};
 use crate::RuneShellState;
 
 pub(super) mod agents;
-pub(crate) mod cards;
 mod issues;
 pub(crate) mod models;
 pub(super) mod nav;
@@ -100,7 +99,6 @@ pub(super) fn capture(
     issues::insert(state, &mut map);
     setup::populate(state, navigation, &mut map);
     nav::populate(&mut map, state, navigation);
-    cards::populate(state, &mut map);
     run::insert(&mut map, state, viewport);
     agents::insert(state, &mut map);
     map
