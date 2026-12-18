@@ -382,6 +382,57 @@ struct Record {
     missing_config: Vec<PathBuf>,
 }
 
+impl Record {
+    /// The record a setup left in the Git store at `git_dir`, cut off by
+    /// a crash, if one did.
+    fn left(git_dir: &Path) -> Result<Option<Self>, VcsError> {
+        let path = git_dir.join(JOURNAL_FILE);
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if gone(&error) => return Ok(None),
+            Err(error) => {
+                return Err(VcsError::LocalState {
+                    path,
+                    reason: error.to_string(),
+                });
+            }
+        };
+        serde_json::from_slice(&bytes).map(Some).map_err(|error| {
+            VcsError::LocalState {
+                path,
+                reason: error.to_string(),
+            }
+        })
+    }
+}
+
+/// The local branches the Git store at `git_dir` had before a setup a
+/// crash cut off, by short name, with their targets in hex; `None` when
+/// no setup was cut off. The next setup takes away the branches the
+/// crashed one's exports made and puts back those it moved, so these are
+/// the person's branches: inspecting the folder reads them, not the
+/// store's.
+pub(super) fn branches_before_a_crash(
+    git_dir: &Path,
+) -> Result<Option<Vec<(String, String)>>, VcsError> {
+    let Some(record) = Record::left(git_dir)? else {
+        return Ok(None);
+    };
+    if record.finished {
+        return Ok(None);
+    }
+    Ok(Some(
+        record
+            .refs_before
+            .into_iter()
+            .filter_map(|(name, target)| {
+                let short = name.strip_prefix("refs/heads/")?;
+                Some((short.to_owned(), target))
+            })
+            .collect(),
+    ))
+}
+
 /// What a directory was before the setup.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize,
@@ -459,27 +510,11 @@ impl<'a> Journal<'a> {
         layout: &'a Layout,
         identity: &'a Identity,
     ) -> Result<Option<Self>, VcsError> {
-        let path = layout.git_dir().join(JOURNAL_FILE);
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(error) if gone(&error) => return Ok(None),
-            Err(error) => {
-                return Err(VcsError::LocalState {
-                    path,
-                    reason: error.to_string(),
-                });
-            }
-        };
-        let record = serde_json::from_slice(&bytes).map_err(|error| {
-            VcsError::LocalState {
-                path: path.clone(),
-                reason: error.to_string(),
-            }
-        })?;
-        Ok(Some(Self {
+        let git_dir = layout.git_dir();
+        Ok(Record::left(&git_dir)?.map(|record| Self {
             layout,
             identity,
-            path,
+            path: git_dir.join(JOURNAL_FILE),
             record,
         }))
     }

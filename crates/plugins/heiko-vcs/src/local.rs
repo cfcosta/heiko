@@ -547,31 +547,49 @@ fn origin_head(repo: &gix::Repository) -> Result<Option<String>, gix::Error> {
 /// nonempty repository: if exactly one local branch points at `head`,
 /// returns it; otherwise if the repository has exactly one local branch
 /// overall, returns it; otherwise `None`.
+///
+/// After a setup a crash cut off, the branches are those the folder had
+/// before it ([`setup::branches_before_a_crash`]): a branch its export
+/// made for a remote's is not the person's, and made a folder with one
+/// branch look like one with two, which no setup could then recover.
 fn unambiguous_local_branch(
     repo: &gix::Repository,
     head: gix::ObjectId,
 ) -> Result<Option<String>, Failed> {
-    let mut at_head = Vec::new();
-    let mut all = Vec::new();
-    let references = repo.references()?;
-    for reference in references.prefixed("refs/heads/")? {
-        let reference = reference?;
-        let Some(short) =
-            reference.name().as_bstr().strip_prefix(b"refs/heads/")
-        else {
-            continue;
-        };
-        let name = short.to_str_lossy().into_owned();
-        if reference.target().try_id().is_some_and(|id| id == head) {
-            at_head.push(name.clone());
+    let branches = match setup::branches_before_a_crash(repo.git_dir())? {
+        Some(before) => before,
+        None => {
+            let mut live = Vec::new();
+            let references = repo.references()?;
+            for reference in references.prefixed("refs/heads/")? {
+                let reference = reference?;
+                let Some(short) =
+                    reference.name().as_bstr().strip_prefix(b"refs/heads/")
+                else {
+                    continue;
+                };
+                let target = match reference.target() {
+                    gix::refs::TargetRef::Object(id) => id.to_string(),
+                    gix::refs::TargetRef::Symbolic(name) => {
+                        name.as_bstr().to_string()
+                    }
+                };
+                live.push((short.to_str_lossy().into_owned(), target));
+            }
+            live
         }
-        all.push(name);
-    }
+    };
+    let head = head.to_string();
+    let mut at_head: Vec<&String> = branches
+        .iter()
+        .filter(|(_, target)| *target == head)
+        .map(|(name, _)| name)
+        .collect();
     if at_head.len() == 1 {
-        return Ok(Some(at_head.remove(0)));
+        return Ok(Some(at_head.remove(0).clone()));
     }
-    if all.len() == 1 {
-        return Ok(Some(all.remove(0)));
+    if let [(only, _)] = branches.as_slice() {
+        return Ok(Some(only.clone()));
     }
     Ok(None)
 }

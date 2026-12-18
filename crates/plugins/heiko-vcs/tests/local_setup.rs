@@ -954,7 +954,7 @@ fn crash_then_recover(
     }
     cut(&layout);
     let again = found(&person, &folder);
-    assert_eq!(again.kind, first.kind);
+    assert_eq!(again, first);
     let stopped = CheckoutRepo::setup_local(
         &again,
         layout.clone(),
@@ -1012,6 +1012,39 @@ fn a_crashed_setup_is_taken_away_by_the_next(tc: TestCase) {
 )]
 fn a_half_made_main_worktree_is_taken_away_by_the_next(tc: TestCase) {
     let world = world(&tc, false, tc.draw(gs::booleans()));
+    crash_then_recover(&world, Step::Record, None, &|layout| {
+        std::fs::remove_dir_all(layout.main_dir.join(".jj")).unwrap();
+    });
+}
+
+/// A detached `HEAD` in a folder with one branch, `main`, and a remote's
+/// `feature` the person's `auto-track-bookmarks` follows: a setup cut
+/// off after its export made the branch `feature` is taken away by the
+/// next. The folder was inspected with the two branches at `HEAD`, as
+/// one with no branch to take as trunk, and refused: no setup could
+/// run again.
+#[test]
+fn a_crash_after_a_tracked_branch_was_made_keeps_the_one_branch_trunk() {
+    let world = World {
+        commits: vec![vec![(0, 0)]],
+        branches: vec![],
+        tags: vec![],
+        head: HeadAt::Detached(0),
+        remotes: vec![
+            Some(Remote {
+                branches: vec![(1, 0)],
+                head: None,
+            }),
+            None,
+        ],
+        edits: vec![],
+        abandon: false,
+        auto_track: true,
+        jj: None,
+    };
+    for crash in [Step::Snapshot, Step::Workspace, Step::Record] {
+        crash_then_recover(&world, crash, None, &|_| {});
+    }
     crash_then_recover(&world, Step::Record, None, &|layout| {
         std::fs::remove_dir_all(layout.main_dir.join(".jj")).unwrap();
     });
