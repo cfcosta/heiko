@@ -1,54 +1,22 @@
 //! Shared Rune screen setup and event pumping for host-backed journeys.
 
-use std::{
-    path::PathBuf,
-    sync::{Arc, OnceLock},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use heiko_agent::event::RunEvent;
-use heiko_luau_plugins::{
-    client_bundle::{pack_from_directory, standalone_contracts},
-    runtime::{Files, PLUGIN},
-};
 use heiko_ui::host::{Host, HostChannels, HostOut};
-use heiko_ui_client::bundle::Verified;
-use heiko_ui_rune::{RuneScreenRunner, RuneShellState, shell::packaged_root};
+use heiko_ui_rune::{RuneScreenRunner, RuneShellState, shell::root};
 use heiko_ui_state::{WorkspaceEvent, route::Route, update::HostUpdate};
 use rune::{Key, KeyEvent, Mods};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 const DESKTOP: (f32, f32) = (1440.0, 900.0);
 
-fn packaged_default_root() -> Verified {
-    static ARCHIVE: OnceLock<Verified> = OnceLock::new();
-    ARCHIVE
-        .get_or_init(|| {
-            if let Ok(verified) = packaged_root::read() {
-                return verified;
-            }
-            let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../client/default");
-            let files = Files::read(&folder, PLUGIN)
-                .expect("read client/default files");
-            let contracts = standalone_contracts(&files)
-                .expect("client/default standalone contracts");
-            let bundle = pack_from_directory(&folder, &files, &contracts, &[])
-                .expect("pack client/default bundle");
-            Verified::verify(&bundle.bytes, &bundle.digest)
-                .expect("verify client/default bundle")
-        })
-        .clone()
-}
-
 pub(crate) fn desktop_screen(
     route: Route,
     updates: impl IntoIterator<Item = HostUpdate>,
 ) -> RuneScreenRunner {
     let mut state = RuneShellState::new_workspace(DESKTOP.0);
-    state
-        .install_default_luau_root(&packaged_default_root())
-        .expect("install default Luau root");
+    root::activate(&mut state).expect("install default Luau root");
     for update in updates {
         state.apply_host_update(&update, 0);
     }

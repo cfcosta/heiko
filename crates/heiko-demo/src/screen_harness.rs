@@ -12,11 +12,6 @@ use std::{
 use heiko_crdt::dot::ReplicaId;
 use heiko_luau_plugins::runtime::{ScreenRunner, ScreenSession};
 use heiko_remote::Address;
-use heiko_ui_client::{
-    ContributionId,
-    bundle::{Pin, Verified},
-    release::{FORMAT, Notice, Release, required_grants},
-};
 use heiko_ui_data::probe::{ProbeRect, ProbedBox, SCROLLER, runs_out_rect};
 use heiko_ui_kit_rune::assets::register_fonts;
 use heiko_ui_rune::{
@@ -148,17 +143,12 @@ pub(crate) fn ensure_plugins_installed() {
     });
 }
 
-/// Selects and verifies the application root for each new test window.
+/// Selects the application root for each new test window.
 #[derive(Clone, Default)]
 pub enum ScreenRoot {
     #[default]
     Automatic,
     Native,
-    Packaged(Verified),
-    Archive {
-        verified: Verified,
-        contribution: ContributionId,
-    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -176,10 +166,7 @@ pub struct ScreenProfile {
 
 impl ScreenProfile {
     fn requires_archive(&self) -> bool {
-        matches!(
-            self.root,
-            ScreenRoot::Packaged(_) | ScreenRoot::Archive { .. }
-        )
+        false
     }
 
     fn viewport(&self) -> (f32, f32) {
@@ -187,28 +174,6 @@ impl ScreenProfile {
             ScreenPlatform::Desktop => (DEFAULT_WIDTH, DEFAULT_HEIGHT),
             ScreenPlatform::Phone => (390.0, 844.0),
         }
-    }
-
-    fn activate_packaged(
-        &self,
-        state: &mut RuneShellState,
-        verified: &Verified,
-    ) -> Result<(), String> {
-        if self.platform == ScreenPlatform::Phone {
-            state.start_phone_client_root(
-                verified.as_bytes(),
-                verified.digest(),
-            );
-        } else {
-            state.install_default_luau_root(verified)?;
-        }
-        if state.root_archive_digest() != Some(verified.digest()) {
-            return Err(format!(
-                "package {} did not install its packaged root",
-                verified.metadata().package.as_str()
-            ));
-        }
-        Ok(())
     }
 
     fn activate(&self, state: &mut RuneShellState) -> Result<(), String> {
@@ -220,73 +185,7 @@ impl ScreenProfile {
         match &self.root {
             ScreenRoot::Native => Ok(()),
             ScreenRoot::Automatic => {
-                heiko_ui_rune::shell::packaged_root::activate(state)?;
-                Ok(())
-            }
-            ScreenRoot::Packaged(verified) => {
-                self.activate_packaged(state, verified)
-            }
-            ScreenRoot::Archive {
-                verified,
-                contribution,
-            } => {
-                let metadata = verified.metadata();
-                let services = verified
-                    .pins()
-                    .iter()
-                    .filter_map(|(alias, pin)| match pin {
-                        Pin::Available(pin) => {
-                            Some((alias.clone(), pin.as_ref().clone()))
-                        }
-                        Pin::OptionalUnavailable(_) => None,
-                    })
-                    .collect();
-                let notice = Notice {
-                    format: FORMAT,
-                    host: "headless-test".into(),
-                    generation: std::num::NonZeroU64::MIN,
-                    package: metadata.package.clone(),
-                    publisher: "headless-test".into(),
-                    release: Release::Published {
-                        digest: verified.digest().into(),
-                        api: metadata.api,
-                        bytes: verified.as_bytes().len() as u64,
-                        grants: required_grants(&services),
-                        services,
-                    },
-                };
-                let staged = state
-                    .stage_release_root(verified, &notice)
-                    .map_err(|error| {
-                        format!(
-                            "package {} could not install {}: {error}",
-                            metadata.package.as_str(),
-                            contribution.as_str()
-                        )
-                    })?;
-                if self.platform == ScreenPlatform::Phone {
-                    state.publish_staged_release(staged);
-                } else {
-                    state.publish_staged_root(staged);
-                }
-                let root::Choice::Installed(actual) = state.selected_root()
-                else {
-                    return Err(format!(
-                        "package {} fell back to the native root",
-                        metadata.package.as_str()
-                    ));
-                };
-                if actual.package != metadata.package
-                    || actual.contribution != *contribution
-                {
-                    return Err(format!(
-                        "package {} was asked for {}, but mounted {}/{}",
-                        metadata.package.as_str(),
-                        contribution.as_str(),
-                        actual.package.as_str(),
-                        actual.contribution.as_str()
-                    ));
-                }
+                heiko_ui_rune::shell::root::activate(state)?;
                 Ok(())
             }
         }
@@ -520,11 +419,8 @@ impl RuneSession {
             root::Choice::Bundled => None,
             root::Choice::Installed(owner) => Some(owner),
         };
-        let (owner, digest) = if mounted {
-            (selected.as_ref(), self.runner.state().root_archive_digest())
-        } else {
-            (None, None)
-        };
+        let (owner, digest): (Option<&heiko_ui_client::ClientContribution>, Option<&str>) =
+            if mounted { (selected.as_ref(), None) } else { (None, None) };
         Ok(json!({
             "kind": if mounted { "luau" } else { "native" },
             "owner": owner,
@@ -764,9 +660,7 @@ impl RuneSession {
         if matches!(self.profile.root, ScreenRoot::Automatic)
             && self.runner.state().selected_root() == root::Choice::Bundled
         {
-            heiko_ui_rune::shell::packaged_root::activate(
-                self.runner.state_mut(),
-            )?;
+            heiko_ui_rune::shell::root::activate(self.runner.state_mut())?;
         }
         Ok(())
     }

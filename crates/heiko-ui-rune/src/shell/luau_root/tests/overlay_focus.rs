@@ -52,8 +52,6 @@ fn fixture(width: f32) -> (RuneScreenRunner, Arc<Mutex<Live>>) {
     let live = prepared.client.as_ref().unwrap().clone();
     state.window_root = ActiveRoot::Installed {
         id,
-        digest: None,
-        release: None,
         installation: 701,
         render: prepared.render,
         client: prepared.client,

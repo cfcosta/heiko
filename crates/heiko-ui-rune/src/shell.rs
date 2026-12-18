@@ -23,7 +23,6 @@ pub(crate) use luau_root::{
         setup_helpers::RepositoryOperations,
     },
 };
-pub mod packaged_root;
 mod phone_client;
 #[cfg(test)]
 mod point_inventory_tests;
@@ -108,7 +107,7 @@ fn recovery_shell(s: &RuneShellState, frame: ContentFrame<'_>) -> El {
         pieces::btn("Reload client", BtnKind::Primary, btn_size, t)
             .key("recovery-retry-client")
             .on_press(|state: &mut RuneShellState| {
-                let _ = packaged_root::activate(state);
+                let _ = root::activate(state);
             }),
     );
 

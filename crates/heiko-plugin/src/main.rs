@@ -293,14 +293,9 @@ fn main() -> ExitCode {
         Err(error) => error.exit(),
     };
     match cli.command {
-        Command::PackClient(args) => {
-            match packaged_root::pack(&args.folder, &args.out) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("heiko-plugin: {error}");
-                    ExitCode::FAILURE
-                }
-            }
+        Command::PackClient(_) => {
+            eprintln!("heiko-plugin: pack-client is removed (the Luau UI is embedded directly)");
+            ExitCode::FAILURE
         }
         Command::CheckRoot => match packaged_root::check()
             .map(|digest| println!("Rendered packaged Luau root {digest}"))
@@ -621,21 +616,12 @@ fn print_summary(summary: &packages::Summary) {
 }
 
 fn screen_profile(asked: &TestArgs) -> Result<ScreenProfile, String> {
-    use heiko_ui_rune::shell::packaged_root;
-
     let root = match asked.screen_root.as_deref() {
-        None => ScreenRoot::Automatic,
+        None | Some("packaged") => ScreenRoot::Automatic,
         Some("native") => ScreenRoot::Native,
-        Some("packaged") => ScreenRoot::Packaged(packaged_root::read()?),
-        Some(path) => ScreenRoot::Archive {
-            verified: packaged_root::read_archive(std::path::Path::new(path))
-                .map_err(|error| {
-                format!("could not verify screen bundle {path:?}: {error}")
-            })?,
-            contribution: heiko_ui_client::ContributionId::new(
-                asked.screen_contribution.as_deref().unwrap_or("window"),
-            ),
-        },
+        Some(other) => {
+            return Err(format!("unsupported screen root {other:?}"));
+        }
     };
     Ok(ScreenProfile {
         root,

@@ -1,7 +1,8 @@
-//! Selection of an already loaded root for one window.
+//! Embedded Luau window root and `~/.config/heiko/ui` user override loader.
 
 use std::{
     collections::BTreeMap,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         Mutex,
@@ -9,18 +10,26 @@ use std::{
     },
 };
 
-use heiko_ui_client::{ApiVersion, ClientContribution, release::Notice};
+use heiko_ui_client::{
+    ApiVersion,
+    ClientContribution,
+    ContributionId,
+    PackageId,
+};
 use heiko_ui_client_luau::{
     Cancellation,
     Program,
     contributions::Collection,
     root::Root,
 };
-use heiko_ui_state::pairing::ClientScope;
 use rune::El;
 
 use super::{ContentFrame, luau_root::Live};
 use crate::state::RuneShellState;
+
+pub const UI_DIR_ENV: &str = "HEIKO_UI_DIR";
+
+include!(concat!(env!("OUT_DIR"), "/embedded_client_ui.rs"));
 
 pub type Render =
     Arc<dyn Fn(&RuneShellState, ContentFrame<'_>) -> El + Send + Sync>;
@@ -34,6 +43,14 @@ type Factory =
     Arc<dyn Fn(&RuneShellState, u64) -> Result<Prepared, String> + Send + Sync>;
 
 static NEXT_INSTALLATION: AtomicU64 = AtomicU64::new(1);
+
+pub fn default_identity() -> ClientContribution {
+    ClientContribution {
+        api: ApiVersion::V1,
+        package: PackageId::new("heiko-default-root"),
+        contribution: ContributionId::new("window"),
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {
@@ -52,12 +69,7 @@ pub enum Error {
 
 #[derive(Default)]
 pub struct Catalog {
-    roots: Vec<Entry>,
-}
-
-struct Entry {
-    id: ClientContribution,
-    factory: Result<Factory, String>,
+    roots: Vec<(ClientContribution, Result<Factory, String>)>,
 }
 
 impl Catalog {
@@ -96,15 +108,7 @@ impl Catalog {
             });
             Ok(factory)
         })();
-        self.add(id, factory)
-    }
-
-    fn add(
-        &mut self,
-        id: ClientContribution,
-        factory: Result<Factory, String>,
-    ) -> Result<(), Error> {
-        if self.roots.iter().any(|entry| entry.id == id) {
+        if self.roots.iter().any(|(existing, _)| existing == &id) {
             return Err(Error::Invalid {
                 root: id,
                 message: "duplicate window root".to_owned(),
@@ -118,490 +122,256 @@ impl Catalog {
         {
             return Err(Error::Invalid {
                 root: id,
-                message: "invalid root identity".to_owned(),
+                message: "window root identity is not valid".to_owned(),
             });
         }
-        self.roots.push(Entry { id, factory });
+        self.roots.push((id, factory));
         Ok(())
     }
 
-    fn resolve(
+    pub fn choices(&self) -> Vec<Choice> {
+        std::iter::once(Choice::Bundled)
+            .chain(self.roots.iter().map(|(id, _)| Choice::Installed(id.clone())))
+            .collect()
+    }
+
+    fn entry(
         &self,
-        choice: &Choice,
-        state: &RuneShellState,
-    ) -> Result<ActiveRoot, Error> {
-        match choice {
-            Choice::Bundled => Ok(ActiveRoot::Bundled),
-            Choice::Installed(id) => {
-                let entry = self
-                    .roots
-                    .iter()
-                    .find(|entry| &entry.id == id)
-                    .ok_or_else(|| Error::Missing(id.clone()))?;
-                let invalid = |message| Error::Invalid {
-                    root: id.clone(),
-                    message,
-                };
-                let factory = entry
-                    .factory
-                    .as_ref()
-                    .map_err(|message| invalid(message.clone()))?;
-                let installation =
-                    NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
-                let Prepared { render, client } =
-                    factory(state, installation).map_err(invalid)?;
-                Ok(ActiveRoot::Installed {
-                    id: id.clone(),
-                    digest: None,
-                    release: None,
-                    render,
-                    client,
-                    installation,
-                })
-            }
-        }
+        id: &ClientContribution,
+    ) -> Option<&Result<Factory, String>> {
+        self.roots
+            .iter()
+            .find(|(existing, _)| existing == id)
+            .map(|(_, factory)| factory)
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) enum ActiveRoot {
+    #[default]
     Bundled,
     Installed {
         id: ClientContribution,
-        digest: Option<String>,
-        release: Option<Arc<ReleaseOwner>>,
+        installation: u64,
         render: Render,
         client: Option<Arc<Mutex<Live>>>,
-        installation: u64,
     },
 }
 
-pub(crate) struct ReleaseOwner {
-    pub(super) peer: Option<ClientScope>,
-}
-
 impl ActiveRoot {
-    pub(super) fn release_owner(&self) -> Option<&ReleaseOwner> {
+    fn choice(&self) -> Choice {
         match self {
-            Self::Installed { release, .. } => release.as_deref(),
-            Self::Bundled => None,
+            Self::Bundled => Choice::Bundled,
+            Self::Installed { id, .. } => Choice::Installed(id.clone()),
         }
     }
-}
-
-/// A root that has rendered its first frame without gaining live callbacks.
-pub struct StagedRelease {
-    root: ActiveRoot,
-}
-
-pub(super) fn load_release_collection(
-    verified: &heiko_ui_client::bundle::Verified,
-    notice: &Notice,
-) -> Result<Collection, String> {
-    use heiko_ui_client::release::Release;
-    let Release::Published {
-        digest, services, ..
-    } = &notice.release
-    else {
-        return Err("the client release was withdrawn".into());
-    };
-    let approval = heiko_ui_client_luau::bundle::Approval {
-        package: &notice.package,
-        digest,
-        pins: services,
-    };
-    heiko_ui_client_luau::bundle::load_contributions(
-        verified,
-        &approval,
-        &Cancellation::default(),
-    )
-    .map_err(|error| error.safe_summary())
 }
 
 impl RuneShellState {
-    pub fn stage_release_root(
-        &self,
-        verified: &heiko_ui_client::bundle::Verified,
-        notice: &Notice,
-    ) -> Result<StagedRelease, String> {
-        let collection = load_release_collection(verified, notice)?;
-        self.stage_release_root_from_collection(verified, collection)
-    }
-
-    fn stage_release_root_from_collection(
-        &self,
-        verified: &heiko_ui_client::bundle::Verified,
-        collection: Collection,
-    ) -> Result<StagedRelease, String> {
-        let installation = NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
-        let (id, Prepared { render, client }) =
-            super::luau_root::prepare_release_from_collection(
-                self,
-                collection,
-                &verified.metadata().package,
-                installation,
-            )?;
-        Ok(StagedRelease {
-            root: ActiveRoot::Installed {
-                id,
-                digest: Some(verified.digest().to_owned()),
-                release: Some(Arc::new(ReleaseOwner {
-                    peer: self.client_scope.clone(),
-                })),
-                render,
-                client,
-                installation,
-            },
-        })
-    }
-
-    pub fn publish_staged_release(&mut self, root: StagedRelease) {
-        self.publish_staged_root(root);
-    }
-
-    pub fn publish_staged_root(&mut self, root: StagedRelease) {
-        self.window_root = root.root;
-        self.packaged_root_recovery = false;
-        self.packaged_root_recovery_reason = None;
-    }
-
-    pub fn root_archive_digest(&self) -> Option<&str> {
-        match &self.window_root {
-            ActiveRoot::Bundled => None,
-            ActiveRoot::Installed { digest, .. } => digest.as_deref(),
-        }
-    }
-
-    /// Returns to the minimal crash-recovery banner and expires installed callbacks.
-    pub fn recover_client_release(&mut self, failed: bool) {
-        self.window_root = ActiveRoot::Bundled;
-        self.packaged_root_recovery = failed;
-        if !failed {
-            self.packaged_root_recovery_reason = None;
-        }
-    }
-
-    /// Returns to the crash-recovery banner and records the failure reason.
-    pub fn recover_client_release_with_reason(
-        &mut self,
-        reason: impl Into<String>,
-    ) {
-        self.recover_client_release(true);
-        self.packaged_root_recovery_reason = Some(reason.into());
-    }
-
-    /// Installs the embedded (plus optional user-overridden) Luau client root
-    /// directly from module sources without `.bundle` / `.sha256` verification.
-    pub fn install_embedded_luau_root(
-        &mut self,
-        modules: BTreeMap<String, String>,
-    ) -> Result<(), String> {
-        let id = super::packaged_root::identity();
-        let program = Program::v1(id.package.clone(), modules);
-        let collection = Collection::load(
-            program,
-            "client".to_owned(),
-            BTreeMap::new(),
-            &Cancellation::default(),
-        )
-        .map_err(|error| error.safe_summary())?;
-        let root =
-            Root::from_collection(collection, Some(id.contribution.as_str()))
-                .map_err(|error| error.safe_summary())?;
-        let installation = NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
-        let Prepared { render, client } =
-            super::luau_root::prepare(self, root, installation)?;
-        self.window_root = ActiveRoot::Installed {
-            id,
-            digest: None,
-            release: None,
-            render,
-            client,
-            installation,
-        };
-        self.packaged_root_recovery = false;
-        self.packaged_root_recovery_reason = None;
-        Ok(())
-    }
-
-    /// Adopts the packaged client only after its first valid local frame.
-    pub fn install_default_luau_root(
-        &mut self,
-        verified: &heiko_ui_client::bundle::Verified,
-    ) -> Result<(), String> {
-        let id = super::packaged_root::identity();
-        let installation = NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
-        let approval = heiko_ui_client_luau::bundle::Approval {
-            package: &id.package,
-            digest: verified.digest(),
-            pins: &std::collections::BTreeMap::new(),
-        };
-        let collection =
-            heiko_ui_client_luau::bundle::load_contributions_trusted(
-                verified,
-                &approval,
-                &Cancellation::default(),
-            )
-            .map_err(|error| error.safe_summary())?;
-        let Prepared { render, client } =
-            super::luau_root::prepare_verified_from_collection(
-                self,
-                collection,
-                &id,
-                installation,
-            )?;
-        self.window_root = ActiveRoot::Installed {
-            id,
-            digest: Some(verified.digest().to_owned()),
-            release: None,
-            render,
-            client,
-            installation,
-        };
-        self.packaged_root_recovery = false;
-        self.packaged_root_recovery_reason = None;
-        Ok(())
-    }
-
-    /// Mounts a validated local Luau contribution in an authoring window.
-    pub fn install_local_root(&mut self, root: Root) -> Result<(), String> {
-        let id = root.identity().clone();
-        let installation = NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
-        let Prepared { render, client } =
-            super::luau_root::prepare(self, root, installation)?;
-        self.window_root = ActiveRoot::Installed {
-            id,
-            digest: None,
-            release: None,
-            render,
-            client,
-            installation,
-        };
-        self.packaged_root_recovery = false;
-        self.packaged_root_recovery_reason = None;
-        Ok(())
-    }
-
     pub fn choose_root(
         &mut self,
         catalog: &Catalog,
         choice: &Choice,
     ) -> Result<(), Error> {
-        let root = catalog.resolve(choice, self)?;
-        if matches!(root, ActiveRoot::Installed { .. }) {
-            self.packaged_root_recovery = false;
-            self.packaged_root_recovery_reason = None;
+        match choice {
+            Choice::Bundled => {
+                self.window_root = ActiveRoot::Bundled;
+                self.packaged_root_recovery = false;
+                self.packaged_root_recovery_reason = None;
+                Ok(())
+            }
+            Choice::Installed(id) => {
+                let factory = catalog
+                    .entry(id)
+                    .ok_or_else(|| Error::Missing(id.clone()))?
+                    .as_ref()
+                    .map_err(|message| Error::Invalid {
+                        root: id.clone(),
+                        message: message.clone(),
+                    })?;
+                let installation =
+                    NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
+                let prepared =
+                    factory(self, installation).map_err(|message| {
+                        Error::Invalid {
+                            root: id.clone(),
+                            message,
+                        }
+                    })?;
+                self.window_root = ActiveRoot::Installed {
+                    id: id.clone(),
+                    installation,
+                    render: prepared.render,
+                    client: prepared.client,
+                };
+                self.packaged_root_recovery = false;
+                self.packaged_root_recovery_reason = None;
+                Ok(())
+            }
         }
-        self.window_root = root;
+    }
+
+    pub fn install_embedded_luau_root(
+        &mut self,
+        modules: BTreeMap<String, String>,
+    ) -> Result<(), String> {
+        let id = default_identity();
+        let program = Program::v1(id.package.clone(), modules);
+        let root = Root::load(program, "main".to_owned())
+            .map_err(|error| error.safe_summary())?;
+        let installation = NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
+        let prepared = super::luau_root::prepare(self, root, installation)?;
+        self.window_root = ActiveRoot::Installed {
+            id,
+            installation,
+            render: prepared.render,
+            client: prepared.client,
+        };
+        self.packaged_root_recovery = false;
+        self.packaged_root_recovery_reason = None;
         Ok(())
     }
 
-    /// The exact root that this window's frame draws.
-    pub(crate) fn root(&self) -> Choice {
+    pub fn install_local_root(&mut self, root: Root) -> Result<(), String> {
+        let id = root.identity().clone();
+        let installation = NEXT_INSTALLATION.fetch_add(1, Ordering::Relaxed);
+        let prepared = super::luau_root::prepare(self, root, installation)?;
+        self.window_root = ActiveRoot::Installed {
+            id,
+            installation,
+            render: prepared.render,
+            client: prepared.client,
+        };
+        self.packaged_root_recovery = false;
+        self.packaged_root_recovery_reason = None;
+        Ok(())
+    }
+
+    pub fn recover_bundled_root(&mut self) -> Choice {
+        self.window_root = ActiveRoot::Bundled;
+        self.packaged_root_recovery = false;
+        self.packaged_root_recovery_reason = None;
         self.selected_root()
     }
 
-    /// The window's selected root.
-    pub fn selected_root(&self) -> Choice {
-        match &self.window_root {
-            ActiveRoot::Bundled => Choice::Bundled,
-            ActiveRoot::Installed { id, .. } => Choice::Installed(id.clone()),
-        }
+    pub fn root(&self) -> Choice {
+        self.window_root.choice()
     }
 
-    /// Whether the window fell back to the crash-recovery banner after a Luau
-    /// root failure.
+    pub fn selected_root(&self) -> Choice {
+        self.window_root.choice()
+    }
+
     pub const fn packaged_root_recovery(&self) -> bool {
         self.packaged_root_recovery
     }
 
-    /// Error message explaining why the Luau client root failed to load.
     pub fn packaged_root_recovery_reason(&self) -> Option<&str> {
         self.packaged_root_recovery_reason.as_deref()
     }
 }
 
+/// Installs the given Luau module map directly into `state`, recording native
+/// recovery state on failure.
+pub fn activate_modules(
+    state: &mut RuneShellState,
+    modules: BTreeMap<String, String>,
+) -> Result<String, String> {
+    let result = state
+        .install_embedded_luau_root(modules)
+        .map(|()| "embedded".to_owned());
+    match &result {
+        Ok(_) => {
+            state.packaged_root_recovery = false;
+            state.packaged_root_recovery_reason = None;
+        }
+        Err(reason) => {
+            state.packaged_root_recovery = true;
+            state.packaged_root_recovery_reason = Some(reason.clone());
+        }
+    }
+    result
+}
+
+/// Loads the embedded `client/default/src/*.luau` modules overlaid with any
+/// `*.luau` files in `override_dir` (or [`default_user_ui_dir`] when `None`).
+pub fn activate_with_override(
+    state: &mut RuneShellState,
+    override_dir: Option<&Path>,
+) -> Result<String, String> {
+    let modules = load_client_modules_with_user_override(
+        embedded_client_modules(),
+        override_dir,
+    );
+    activate_modules(state, modules)
+}
+
+/// Activates the embedded `client/default/src/*.luau` root overlaid with user
+/// overrides from `HEIKO_UI_DIR` or `~/.config/heiko/ui/`.
+pub fn activate(state: &mut RuneShellState) -> Result<String, String> {
+    activate_with_override(state, None)
+}
+
+pub fn default_user_ui_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os(UI_DIR_ENV)
+        && !dir.is_empty()
+    {
+        return Some(PathBuf::from(dir));
+    }
+    heiko_ai::files::default_config_dir().map(|dir| dir.join("ui"))
+}
+
+pub fn load_client_modules_with_user_override(
+    mut defaults: BTreeMap<String, String>,
+    override_dir: Option<&Path>,
+) -> BTreeMap<String, String> {
+    let resolved = override_dir
+        .map(Path::to_path_buf)
+        .or_else(default_user_ui_dir);
+    let Some(dir) = resolved else {
+        return defaults;
+    };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return defaults;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("luau")
+            || !path.is_file()
+        {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        if let Ok(source) = std::fs::read_to_string(&path) {
+            defaults.insert(stem.to_owned(), source);
+        }
+    }
+    defaults
+}
+
 #[cfg(test)]
 mod tests {
-    use heiko_ui_client::{ApiVersion, ContributionId, PackageId};
-
     use super::*;
-    use crate::RuneScreenRunner;
-
-    fn id(name: &str) -> ClientContribution {
-        ClientContribution {
-            api: ApiVersion::V1,
-            package: PackageId::new(name),
-            contribution: ContributionId::new("root"),
-        }
-    }
-
-    fn control(runner: &RuneScreenRunner, label: &str) -> Option<[f32; 4]> {
-        runner
-            .elements()
-            .into_iter()
-            .find(|el| !el.exiting && el.label.as_deref() == Some(label))
-            .map(|el| el.rect)
-    }
 
     #[test]
-    fn client_window_root_isolated_choices_never_silently_fall_back() {
-        let mut catalog = Catalog::default();
-        for (root, prefix) in [("one", "view-one"), ("two", "view-two")] {
-            let source = format!(
-                r#"
-local ui = require("heiko").ui
-return ui.root {{
-    id = "root",
-    render = function(window, nav)
-        local mode = if window.viewport.width < 720 then "phone" else "desktop"
-        return ui.button("{prefix}-" .. mode, nav.back())
-    end,
-}}
-"#
-            );
-            catalog
-                .register_luau(
-                    id(root),
-                    1,
-                    [("client".into(), source)].into(),
-                    "client".into(),
-                )
-                .unwrap();
-        }
-        catalog
-            .register_luau(
-                id("broken"),
-                1,
-                [("client".into(), "error('bad package')".into())].into(),
-                "client".into(),
-            )
-            .unwrap();
-        let one = Choice::Installed(id("one"));
-        let two = Choice::Installed(id("two"));
-        let viewport = (1440.0, 900.0);
-        let mut desktop = RuneScreenRunner::with_root(
-            RuneShellState::sample(),
-            viewport,
-            &catalog,
-            &one,
-        )
-        .unwrap();
-        let mut phone = RuneScreenRunner::with_root(
-            RuneShellState::sample(),
-            viewport,
-            &catalog,
-            &two,
-        )
-        .unwrap();
-        let route = desktop.state().route_debug();
-        assert_eq!(desktop.root(), one);
-        assert_eq!(phone.root(), two);
-        assert!(control(&desktop, "view-one-desktop").is_some());
-        assert!(control(&phone, "view-two-desktop").is_some());
-        phone.resize(390.0, 844.0);
-        assert!(control(&phone, "view-two-phone").is_some());
-        assert!(control(&phone, "view-two-desktop").is_none());
-        desktop.choose_root(&catalog, &two).unwrap();
-        assert_eq!(desktop.root(), two);
-        assert!(control(&desktop, "view-one-desktop").is_none());
-        assert!(control(&desktop, "view-two-desktop").is_some());
-        assert_eq!(phone.root(), two);
-        assert_eq!(desktop.state().route_debug(), route);
-        assert_eq!(phone.state().route_debug(), route);
-        assert!(desktop.state_mut().take_workspace_events().is_empty());
-        assert!(phone.state_mut().take_workspace_events().is_empty());
+    fn boots_embedded_default_and_supports_user_override() {
+        let mut state = RuneShellState::new(1280.0);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let digest = activate_with_override(&mut state, Some(dir.path()))
+            .expect("embedded default root should activate");
+        assert_eq!(digest, "embedded");
+        assert_eq!(state.selected_root(), Choice::Installed(default_identity()));
+        assert!(!state.packaged_root_recovery());
+        assert_eq!(state.packaged_root_recovery_reason(), None);
 
-        assert!(matches!(
-            desktop.choose_root(&catalog, &Choice::Installed(id("missing"))),
-            Err(Error::Missing(_))
-        ));
-        assert!(matches!(
-            RuneScreenRunner::with_root(
-                RuneShellState::sample(),
-                viewport,
-                &catalog,
-                &Choice::Installed(id("broken")),
-            ),
-            Err(Error::Invalid { .. })
-        ));
-        assert_eq!(desktop.root(), two);
-        desktop.choose_root(&catalog, &Choice::Bundled).unwrap();
-        assert_eq!(desktop.root(), Choice::Bundled);
-        assert!(control(&desktop, "view-two-desktop").is_none());
-        assert!(control(&phone, "view-two-phone").is_some());
-    }
-
-    fn key_present(runner: &RuneScreenRunner, key: &str) -> bool {
-        runner
-            .elements()
-            .into_iter()
-            .any(|el| !el.exiting && el.key.as_deref() == Some(key))
-    }
-
-    fn text_of_key(runner: &RuneScreenRunner, key: &str) -> Option<String> {
-        runner
-            .elements()
-            .into_iter()
-            .find(|el| !el.exiting && el.key.as_deref() == Some(key))
-            .and_then(|el| el.text)
-    }
-
-    #[test]
-    fn bundled_root_renders_minimal_crash_recovery_banner_with_error_and_actions()
-     {
-        let mut catalog = Catalog::default();
-        let source = r#"
-local ui = require("heiko").ui
-return ui.root {
-    id = "root",
-    render = function(_, nav)
-        return ui.button("recovered-luau-root", nav.back())
-    end,
-}
-"#;
-        catalog
-            .register_luau(
-                id("ok"),
-                1,
-                [("client".into(), source.into())].into(),
-                "client".into(),
-            )
-            .unwrap();
-
-        let mut state = RuneShellState::sample();
-        state
-            .recover_client_release_with_reason("simulated Luau startup crash");
-        let mut runner = RuneScreenRunner::new(state, (1280.0, 800.0));
-
-        assert_eq!(runner.root(), Choice::Bundled);
-        assert!(runner.state().packaged_root_recovery());
-        assert_eq!(
-            runner.state().packaged_root_recovery_reason(),
-            Some("simulated Luau startup crash")
-        );
-        assert!(key_present(&runner, "recovery-shell"));
-        assert!(key_present(&runner, "packaged-root-recovery"));
-        assert_eq!(
-            text_of_key(&runner, "recovery-error-reason").as_deref(),
-            Some("simulated Luau startup crash")
-        );
-        assert!(key_present(&runner, "recovery-retry-client"));
-
-        // Clicking "Reload client" retries packaged_root::activate without
-        // panicking or emitting workspace side effects.
-        runner.click("recovery-retry-client").unwrap();
-        assert!(runner.state_mut().take_workspace_events().is_empty());
-
-        // Mounting a valid Luau root clears recovery state and replaces the banner.
-        runner
-            .choose_root(&catalog, &Choice::Installed(id("ok")))
-            .unwrap();
-        assert_eq!(runner.root(), Choice::Installed(id("ok")));
-        assert!(!runner.state().packaged_root_recovery());
-        assert_eq!(runner.state().packaged_root_recovery_reason(), None);
-        assert!(!key_present(&runner, "recovery-shell"));
-        assert!(!key_present(&runner, "packaged-root-recovery"));
-        assert!(control(&runner, "recovered-luau-root").is_some());
+        // Broken override enters native recovery with reason.
+        std::fs::write(dir.path().join("main.luau"), "syntax error (((")
+            .expect("write broken override");
+        let mut broken = RuneShellState::new(1280.0);
+        assert!(activate_with_override(&mut broken, Some(dir.path())).is_err());
+        assert!(broken.packaged_root_recovery());
+        assert!(broken.packaged_root_recovery_reason().is_some());
     }
 }

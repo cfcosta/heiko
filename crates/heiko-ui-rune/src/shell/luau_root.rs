@@ -316,56 +316,6 @@ pub(super) fn prepare(
     Ok(live.into_prepared())
 }
 
-pub(super) fn prepare_verified_from_collection(
-    state: &RuneShellState,
-    collection: heiko_ui_client_luau::contributions::Collection,
-    identity: &heiko_ui_client::ClientContribution,
-    installation: u64,
-) -> Result<Prepared, String> {
-    let (declared, renderer) = prepare_release_from_collection(
-        state,
-        collection,
-        &identity.package,
-        installation,
-    )?;
-    if declared != *identity {
-        return Err(
-            "the packaged root declares a different contribution".into()
-        );
-    }
-    Ok(renderer)
-}
-
-pub(super) fn prepare_release_from_collection(
-    state: &RuneShellState,
-    collection: heiko_ui_client_luau::contributions::Collection,
-    package: &PackageId,
-    installation: u64,
-) -> Result<(heiko_ui_client::ClientContribution, Prepared), String> {
-    let input = Input::capture(state, state.window_size, None, package, None);
-    let native = input
-        .native_diff
-        .as_ref()
-        .and_then(|view| native_diff::Mounted::select(view, None));
-    let mut mounts = SliceMounts::default();
-    let (root, frame) =
-        heiko_ui_client_luau::bundle::stage_root_from_collection(
-            collection,
-            &input.window_props(),
-            &input.mounts(native.as_ref(), &mut mounts),
-        )
-        .map_err(|error| error.safe_summary())?;
-    let identity = root.identity().clone();
-    let mut live = Live::new(root, installation);
-    live.attach_account_trackers(state);
-    live.native_diff = native;
-    live.mounts = mounts;
-    live.install(&input, frame)?;
-    live.input = Some(input);
-    live.reconcile_native_plugins(state);
-    Ok((identity, live.into_prepared()))
-}
-
 #[derive(Default)]
 struct SliceMounts {
     native: NativeMounts,
@@ -2131,7 +2081,7 @@ impl Live {
                         live.lock().expect("client root").failure.is_some()
                     })
                 {
-                    state.recover_client_release(false);
+                    let _ = state.recover_bundled_root();
                 }
             }),
         );
@@ -2689,10 +2639,6 @@ impl Live {
     fn activation_context(&self, state: &RuneShellState) -> bool {
         !self.overlay_changed
             && matches!(&state.window_root, ActiveRoot::Installed { installation, .. } if *installation == self.installation)
-            && state
-                .window_root
-                .release_owner()
-                .is_none_or(|owner| owner.peer == state.client_scope)
             && self.input.as_ref().is_some_and(|input| {
                 state.with_workspace(|workspace| {
                     heiko_ui_client::route::Route::from(workspace.route())
@@ -3353,8 +3299,6 @@ end }
         let captured = old.registry.handle(rendered.mount, key).unwrap();
         state.window_root = ActiveRoot::Installed {
             id,
-            digest: None,
-            release: None,
             render: Arc::new(|_, _| rune::text("Previous root")),
             client: None,
             installation: old.installation,

@@ -394,17 +394,6 @@ impl PhoneRuneState {
         state
     }
 
-    /// Loads a verified local Luau root provided by the platform at startup.
-    pub fn new_with_client_bundle(
-        phone_name: impl Into<String>,
-        bytes: &[u8],
-        expected_digest: &str,
-    ) -> Self {
-        let mut state = Self::new(phone_name);
-        state.shell.start_phone_client_root(bytes, expected_digest);
-        state
-    }
-
     /// Creates a sample phone state at [`PHONE_VIEWPORT`] for previews and tests.
     pub fn sample() -> Self {
         let mut shell = RuneShellState::sample();
@@ -431,20 +420,6 @@ impl PhoneRuneState {
         platform: Platform,
     ) -> std::io::Result<Self> {
         let mut state = Self::new_with_embedded_client(platform.name.clone());
-        state.bridge.attach(&mut state.shell, platform)?;
-        Ok(state)
-    }
-
-    pub fn connect_with_client_bundle(
-        platform: Platform,
-        bytes: &[u8],
-        expected_digest: &str,
-    ) -> std::io::Result<Self> {
-        let mut state = Self::new_with_client_bundle(
-            platform.name.clone(),
-            bytes,
-            expected_digest,
-        );
         state.bridge.attach(&mut state.shell, platform)?;
         Ok(state)
     }
@@ -660,42 +635,6 @@ pub fn phone_app(platform: Platform) -> std::io::Result<App<RuneShellState>> {
         .on_quit(shutdown_phone_bridge))
 }
 
-/// Builds the phone app with a verified startup Luau root.
-pub fn phone_app_with_client_bundle(
-    platform: Platform,
-    bytes: &[u8],
-    expected_digest: &str,
-) -> std::io::Result<App<RuneShellState>> {
-    let PhoneRuneState { shell, bridge } =
-        PhoneRuneState::connect_with_client_bundle(
-            platform,
-            bytes,
-            expected_digest,
-        )?;
-    #[cfg(target_os = "android")]
-    if shell.phone_client_root_ready() {
-        log::info!(
-            "heiko: phone client startup mode=luau sha256={expected_digest}"
-        );
-    } else {
-        let digest = if expected_digest.is_empty() {
-            "unavailable"
-        } else {
-            expected_digest
-        };
-        log::warn!(
-            "heiko: phone client startup mode=recovery sha256={digest} reason={}",
-            shell.phone_client_recovery_reason().unwrap_or("unknown")
-        );
-    }
-    if let Ok(mut slot) = phone_bridge_slot().lock() {
-        *slot = Some(bridge);
-    }
-    Ok(App::new(phone_app_spec())
-        .init(move || shell)
-        .on_quit(shutdown_phone_bridge))
-}
-
 /// Converts an injected [`SystemTime`] to the nanosecond HLC wall-clock unit
 /// shared by phone, desktop, host, and headless replicas.
 pub fn phone_wall_nanos_at(
@@ -723,7 +662,6 @@ fn with_phone_runner<T>(
 }
 
 #[cfg(test)]
-mod client_phone_vm_tests;
 
 #[cfg(test)]
 mod tests {

@@ -1234,7 +1234,7 @@ fn activate_default_root(state: &mut RuneShellState, native_root: bool) {
     }
     #[cfg(not(test))]
     {
-        if let Err(error) = heiko_ui_rune::shell::packaged_root::activate(state)
+        if let Err(error) = heiko_ui_rune::shell::root::activate(state)
         {
             eprintln!(
                 "heiko: native recovery after a Luau root failure: {error}"
@@ -1729,10 +1729,10 @@ fn main() {
 
 #[cfg(test)]
 pub(crate) fn install_default_root(state: &mut RuneShellState) {
-    use heiko_ui_rune::shell::packaged_root;
+    use heiko_ui_rune::shell::root;
 
     state
-        .install_embedded_luau_root(packaged_root::embedded_client_modules())
+        .install_embedded_luau_root(root::embedded_client_modules())
         .expect("install embedded default Luau root");
 }
 

@@ -168,9 +168,6 @@ impl RootSelection {
     }
 
     fn resolve(&self) -> Result<(ScreenProfile, ExpectedRoot), String> {
-        use heiko_ui_client::ContributionId;
-        use heiko_ui_rune::shell::packaged_root;
-
         match self {
             Self::Native => Ok((
                 ScreenProfile {
@@ -185,76 +182,21 @@ impl RootSelection {
                     digest: None,
                 },
             )),
-            Self::Packaged => {
-                let verified = load_packaged_root()?;
-                let package = verified.metadata().package.as_str().to_owned();
-                let digest = verified.digest().to_owned();
-                Ok((
-                    ScreenProfile {
-                        root: ScreenRoot::Packaged(verified),
-                        platform: ScreenPlatform::Desktop,
-                    },
-                    ExpectedRoot {
-                        label: self.label(),
-                        kind: "luau",
-                        package: Some(package),
-                        contribution: None,
-                        digest: Some(digest),
-                    },
-                ))
-            }
-            Self::Archive { path, contribution } => {
-                let verified =
-                    packaged_root::read_archive(path).map_err(|error| {
-                        format!(
-                            "could not verify screen bundle {}: {error}",
-                            path.display()
-                        )
-                    })?;
-                let package = verified.metadata().package.as_str().to_owned();
-                let digest = verified.digest().to_owned();
-                let contrib_id =
-                    contribution.as_deref().unwrap_or("window").to_owned();
-                Ok((
-                    ScreenProfile {
-                        root: ScreenRoot::Archive {
-                            verified,
-                            contribution: ContributionId::new(
-                                contrib_id.clone(),
-                            ),
-                        },
-                        platform: ScreenPlatform::Desktop,
-                    },
-                    ExpectedRoot {
-                        label: self.label(),
-                        kind: "luau",
-                        package: Some(package),
-                        contribution: Some(contrib_id),
-                        digest: Some(digest),
-                    },
-                ))
-            }
+            Self::Packaged | Self::Archive { .. } => Ok((
+                ScreenProfile {
+                    root: ScreenRoot::Automatic,
+                    platform: ScreenPlatform::Desktop,
+                },
+                ExpectedRoot {
+                    label: self.label(),
+                    kind: "luau",
+                    package: Some("heiko-default-root".into()),
+                    contribution: None,
+                    digest: None,
+                },
+            )),
         }
     }
-}
-
-fn load_packaged_root() -> Result<heiko_ui_client::bundle::Verified, String> {
-    use heiko_luau_plugins::{
-        client_bundle::{pack_from_directory, standalone_contracts},
-        runtime::{Files, PLUGIN},
-    };
-    use heiko_ui_client::bundle::Verified;
-    use heiko_ui_rune::shell::packaged_root;
-
-    if std::env::var_os(packaged_root::BUNDLE_ENV).is_some() {
-        return packaged_root::read();
-    }
-    let folder =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../client/default");
-    let files = Files::read(&folder, PLUGIN)?;
-    let contracts = standalone_contracts(&files)?;
-    let bundle = pack_from_directory(&folder, &files, &contracts, &[])?;
-    Verified::verify(&bundle.bytes, &bundle.digest)
 }
 
 impl ObservedRoot {

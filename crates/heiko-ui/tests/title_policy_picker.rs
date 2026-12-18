@@ -1,20 +1,13 @@
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-    sync::OnceLock,
-    time::Duration,
-};
+use std::{path::Path, process::Command, time::Duration};
 
 use heiko_crdt::dot::ReplicaId;
 use heiko_luau_plugins::{
     LuauPluginsHost,
     LuauPluginsUi,
     NAME,
-    client_bundle::{pack_from_directory, standalone_contracts},
-    runtime::{Files, Manifest, PLUGIN},
+    runtime::Manifest,
 };
 use heiko_ui::host::Host;
-use heiko_ui_client::bundle::Verified;
 use heiko_ui_plugin::{
     Registry,
     sub_agent_policy::SUB_AGENT_POLICY,
@@ -32,19 +25,6 @@ use serde_json::{Value, json};
 
 const TEST: &str =
     "title_policy_picker::title_policy_picker_persists_a_real_click";
-
-fn default_root() -> &'static Verified {
-    static ROOT: OnceLock<Verified> = OnceLock::new();
-    ROOT.get_or_init(|| {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../client/default");
-        let files = Files::read(&dir, PLUGIN).unwrap();
-        let contracts = standalone_contracts(&files).unwrap();
-        let bundle =
-            pack_from_directory(&dir, &files, &contracts, &[]).unwrap();
-        Verified::verify(&bundle.bytes, &bundle.digest).unwrap()
-    })
-}
 
 fn overview(host: &Host) -> heiko_luau_plugins::Overview {
     let catalog = crate::common::host_block_on(host, host.catalog());
@@ -89,7 +69,7 @@ fn open_picker(host: &Host) -> RuneScreenRunner {
     );
     workspace.navigate(Route::Plugins);
     let mut state = RuneShellState::from_workspace(workspace, 1440.0);
-    state.install_default_luau_root(default_root()).unwrap();
+    heiko_ui_rune::shell::root::activate(&mut state).unwrap();
     RuneScreenRunner::new(state, (1440.0, 900.0))
 }
 
