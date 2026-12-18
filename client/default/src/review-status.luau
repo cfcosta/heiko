@@ -138,6 +138,21 @@ local function render(
 			}),
 			{ spacing = "small" }
 		)
+		-- Title, steps and links do not fit one line beside the sidebar
+		-- in a narrow desktop window: the title takes its own line.
+		elseif available < 900 then ui.style(
+			ui.stack({
+				top_left,
+				ui.style(
+					ui.row({
+						render_steps(view, false),
+						ui.style(ui.row(nav_buttons), { spacing = "small", align = "center" }),
+					}),
+					{ justify = "between", align = "center", spacing = "normal" }
+				),
+			}),
+			{ spacing = "small" }
+		)
 		else ui.style(
 			ui.row({
 				top_left,
@@ -156,20 +171,19 @@ local function render(
 		ui.style(ui.text("Open a pull request"), { text = "title" }),
 	}
 
+	-- The stage shows with or without a repository: before anything is
+	-- written there are no branch pills, only "Ready for review".
+	local stage_items: { heiko.Piece } = {}
 	if selected_repo then
-		table.insert(
-			main_items,
-			ui.style(
-				ui.row({
-					ui.badge(selected_repo.head_branch, false),
-					ui.style(ui.text("into"), { text = "caption" }),
-					ui.badge(selected_repo.base_branch, false),
-					ui.style(ui.text(view.stage), { text = "caption", tone = stage_tone(view.stage_key) }),
-				}),
-				{ spacing = "small", align = "center" }
-			)
-		)
+		table.insert(stage_items, ui.badge(selected_repo.head_branch, false))
+		table.insert(stage_items, ui.style(ui.text("into"), { text = "caption" }))
+		table.insert(stage_items, ui.badge(selected_repo.base_branch, false))
 	end
+	table.insert(
+		stage_items,
+		ui.style(ui.text(view.stage), { text = "caption", tone = stage_tone(view.stage_key) })
+	)
+	table.insert(main_items, ui.style(ui.row(stage_items), { spacing = "small", align = "center" }))
 
 	if type(view.error) == "string" and #view.error > 0 then
 		table.insert(main_items, ui.style(ui.text(view.error), { tone = "bad" }))
@@ -258,11 +272,16 @@ local function render(
 		table.insert(rail_items, ui.style(ui.stack(val_items), { spacing = "small" }))
 	end
 
+	-- On a phone the open and merge actions stay in a footer, so the
+	-- primary action is in reach however long the draft is. On desktop
+	-- they close the right rail.
+	local action_items: { heiko.Piece } = {}
+
 	local review_open_state = if state then state.review_open else nil
 	if review_open_state ~= nil then
 		local open = review_open.render(review_open_state, window, nav)
 		if open then
-			table.insert(rail_items, open)
+			table.insert(action_items, open)
 		end
 	end
 
@@ -270,7 +289,7 @@ local function render(
 	if review_merge_state ~= nil then
 		local merge = review_merge.render(review_merge_state, window, nav)
 		if merge then
-			table.insert(rail_items, merge)
+			table.insert(action_items, merge)
 		end
 	end
 
@@ -278,7 +297,14 @@ local function render(
 		for _, item in rail_items do
 			table.insert(main_items, item)
 		end
-		return ui.with_header(header, ui.style(ui.stack(main_items), { spacing = "normal" }))
+		local body: heiko.Piece = ui.style(ui.stack(main_items), { spacing = "normal" })
+		if #action_items > 0 then
+			body = ui.with_footer(body, ui.style(ui.stack(action_items), { spacing = "small" }))
+		end
+		return ui.with_header(header, body)
+	end
+	for _, item in action_items do
+		table.insert(rail_items, item)
 	end
 
 	local main_col = ui.style(ui.stack(main_items), { spacing = "normal", max_width = 740 })
