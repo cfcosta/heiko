@@ -1,13 +1,21 @@
 //! Draft-owned composer image/attachment storage and paste guards.
 
-use std::{collections::BTreeMap, path::Path};
-
-use rune::{
-    ClipboardContent,
-    clipboard::{ClipboardImage, MAX_IMAGE_BYTES},
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
 };
 
 use crate::{ComposerImage, RuneShellState, shell::luau_root::display_capped};
+
+/// Maximum image payload accepted from clipboard paste (matches Rune's 16 MiB cap).
+pub(crate) const MAX_IMAGE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Toolkit-neutral snapshot of image-bearing clipboard content.
+#[derive(Debug, Clone, Default)]
+pub struct ClipboardPayload {
+    pub files: Vec<PathBuf>,
+    pub png: Option<(Vec<u8>, (u32, u32))>,
+}
 
 const MAX_LABEL_LEN: usize = 96;
 
@@ -168,7 +176,7 @@ impl DraftMediaStore {
         &mut self,
         state: &RuneShellState,
         target: &PasteTarget,
-        content: &ClipboardContent,
+        content: &ClipboardPayload,
     ) -> Result<Vec<String>, PasteRejection> {
         if !self.supported {
             return Err(PasteRejection::UnsupportedDevice);
@@ -302,14 +310,14 @@ impl DraftMediaStore {
 /// Validates and extracts images from clipboard content without exceeding
 /// [`MAX_IMAGE_BYTES`].
 pub(crate) fn extract_clipboard_images(
-    content: &ClipboardContent,
+    content: &ClipboardPayload,
     existing_count: usize,
 ) -> Result<Vec<ComposerImage>, PasteRejection> {
     let mut extracted = Vec::new();
     let mut saw_oversized = false;
     let mut saw_unsupported_file = false;
 
-    for path in content.files() {
+    for path in &content.files {
         let Some(mime) = image_mime_for_path(path) else {
             saw_unsupported_file = true;
             continue;
@@ -325,7 +333,7 @@ pub(crate) fn extract_clipboard_images(
             continue;
         }
         let dimensions = if mime == "image/png" {
-            ClipboardImage::from_png(bytes.as_slice()).map(|img| img.size())
+            png_dimensions(&bytes)
         } else {
             None
         };
@@ -340,9 +348,8 @@ pub(crate) fn extract_clipboard_images(
     }
 
     if extracted.is_empty()
-        && let Some(image) = content.image()
+        && let Some((png, size)) = &content.png
     {
-        let png = image.png();
         if png.is_empty() {
             return Err(PasteRejection::Empty);
         }
@@ -354,7 +361,7 @@ pub(crate) fn extract_clipboard_images(
             label,
             "image/png",
             png,
-            Some(image.size()),
+            Some(*size),
         ));
     }
 
@@ -368,6 +375,16 @@ pub(crate) fn extract_clipboard_images(
         return Err(PasteRejection::UnsupportedFormat);
     }
     Err(PasteRejection::Empty)
+}
+
+fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    const PNG_SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    if bytes.len() < 24 || &bytes[..8] != PNG_SIG || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
+    let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
+    (w > 0 && h > 0).then_some((w, h))
 }
 
 /// Strips directory components and control characters so private filesystem

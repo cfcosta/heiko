@@ -424,3 +424,86 @@ pub(crate) fn first_task_field(
     })
     .on_submit(on_submit)
 }
+
+fn add_local_folder(
+    s: &RuneShellState,
+    project: heiko_ui_plugin::ProjectId,
+    t: &Theme,
+) -> El {
+    use crate::shell::luau_root::ui_state::setup_helpers;
+    pieces::btn_with(
+        None,
+        "Add local folder",
+        None,
+        pieces::BtnKind::Secondary,
+        pieces::BtnSize::Base,
+        setup_helpers::pending(s),
+        t,
+    )
+    .key("add-local-folder")
+    .on_press_tx(move |state: &mut RuneShellState, tx| {
+        if let Some(effect) =
+            setup_helpers::choose_folder(state, project.clone())
+        {
+            crate::effect::apply_rune_effects(vec![effect], tx);
+        }
+    })
+}
+
+pub(crate) fn repository_add_actions(
+    s: &RuneShellState,
+    layout: crate::state::ShellLayout,
+    t: &Theme,
+) -> El {
+    use crate::shell::luau_root::ui_state::setup_helpers::{self, Flow};
+    let add_btn = pieces::btn(
+        "Add a repository",
+        pieces::BtnKind::Secondary,
+        pieces::BtnSize::Base,
+        t,
+    )
+    .key("add-repository")
+    .on_press(|state: &mut RuneShellState| {
+        let steps = crate::plugins::plugin_setup_meta(state);
+        state.update_workspace(|ws| ((), ws.pick_repos(&steps)));
+    });
+    let mut actions = row().w_full().justify_end().gap(sp(2.0));
+    if setup_helpers::supports_folder(s)
+        && !layout.is_phone()
+        && let Some(project) = s.selected_project()
+    {
+        actions = actions.child(add_local_folder(
+            s,
+            heiko_ui_plugin::ProjectId::from(project.as_str()),
+            t,
+        ));
+        let (message, color) = match &s.local_repo_add {
+            Flow::Idle | Flow::Choosing(_) => (
+                "Add an existing Git or Jujutsu checkout in place. A Git folder gets a colocated .jj directory.".to_owned(),
+                t.muted,
+            ),
+            Flow::Adding(_) => ("Adding local repository…".to_owned(), t.muted),
+            Flow::Finished {
+                result: Ok(name), ..
+            } => (format!("Added {name}"), t.green),
+            Flow::Finished {
+                result: Err(error),
+                ..
+            } => (format!("Could not add local folder: {error}"), t.red),
+        };
+        col()
+            .w_full()
+            .min_w(0.0)
+            .gap(sp(2.0))
+            .child(actions.child(add_btn))
+            .child(
+                text(message)
+                    .key("local-repo-status")
+                    .font(text_style(Type::CAPTION))
+                    .color(color)
+                    .wrap(),
+            )
+    } else {
+        actions.child(add_btn)
+    }
+}

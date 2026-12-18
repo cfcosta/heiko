@@ -73,6 +73,12 @@ pub(in crate::shell::luau_root) struct ResolvedToolStep {
     pub(in crate::shell::luau_root) expanded: bool,
 }
 
+impl ResolvedToolStep {
+    pub(in crate::shell::luau_root) fn is_working(&self) -> bool {
+        matches!(self.mark_state, Some(State::Working))
+    }
+}
+
 pub(in crate::shell::luau_root) fn select_tool_items(
     items: &[Item],
     follow_tail: bool,

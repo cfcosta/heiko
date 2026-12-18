@@ -20,7 +20,6 @@ use heiko_ui_client::bridge::state::run::{
     TranscriptToolsState,
 };
 use heiko_ui_data::markdown::{self, Block, Span as MdSpan};
-use heiko_ui_kit_rune::assets::State;
 use heiko_ui_plugin::points::{self, AtAnchor, AtCard, AtMessage, AtRun};
 use heiko_ui_state::{
     route::Route,
@@ -643,18 +642,20 @@ fn project_tool_row(
     card: &ToolCard,
     id: &str,
 ) -> TranscriptToolRow {
+    let resolved = resolve_tool_step(state, run, card);
+    let loading = resolved.is_working();
     let ResolvedToolStep {
         at,
         card_owner,
         step,
-        mark_state,
+        mark_state: _,
         mark,
         receipt,
         fallback,
         always_open,
         has_body,
         expanded,
-    } = resolve_tool_step(state, run, card);
+    } = resolved;
     let subject = capped(
         step.subject.as_deref().unwrap_or(card.summary.as_str()),
         MAX_LABEL_BYTES,
@@ -667,7 +668,7 @@ fn project_tool_row(
         subject,
         receipt: receipt.clone(),
         mark,
-        loading: matches!(mark_state, Some(State::Working)),
+        loading,
         expanded,
         has_body,
         always_open,

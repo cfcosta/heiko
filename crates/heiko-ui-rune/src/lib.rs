@@ -1,6 +1,7 @@
 //! heiko's cross-platform Rune interface.
 
 mod composer;
+pub mod effect;
 mod format;
 pub mod machines;
 pub mod plugins;
@@ -8,6 +9,7 @@ mod sample;
 pub mod screen_runner;
 pub mod shell;
 pub mod state;
+pub mod text_buffer;
 mod workspace_view;
 pub use heiko_ui_kit_rune as kit;
 pub use heiko_ui_state::route::Route;

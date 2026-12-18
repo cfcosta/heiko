@@ -19,14 +19,12 @@ use heiko_ui_state::{
     route::Route,
     workspace::headless::HeadlessWorkspace,
 };
-use rune::El;
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::{
     RuneShellState,
     shell::luau_root::{
-        ContentFrame,
         canonical_digest as digest,
         display_capped,
         plugin_helpers::{
@@ -37,10 +35,7 @@ use crate::{
         },
         secret_slot::{
             SecretEntryState,
-            SecretFieldSpec,
             SecretScope,
-            SecretSlotSpec,
-            draw_secret_entry_slot,
             take_and_wipe_input,
             validate_no_control,
             validate_no_whitespace_or_control,
@@ -55,8 +50,8 @@ pub(crate) const SECTION_KEY: &str = "section";
 pub(crate) const KEYS_SECTION: &str = "keys";
 pub(crate) const SLOT: &str = "native/agent-keys-entry";
 const MAX_SECRETS: usize = 64;
-const MAX_NAME_BYTES: usize = 128;
-const MAX_VALUE_BYTES: usize = 4096;
+pub(crate) const MAX_NAME_BYTES: usize = 128;
+pub(crate) const MAX_VALUE_BYTES: usize = 4096;
 const NAME_INPUT_PREFIX: &str = "__heiko-agent-keys-name-";
 const VALUE_INPUT_PREFIX: &str = "__heiko-agent-keys-value-";
 const INVALID_NAME_ERROR: &str =
@@ -177,7 +172,7 @@ impl KeyEntryMode {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct SessionMode {
+pub(crate) struct SessionMode {
     kind: KeyEntryMode,
     phase: EntryPhase,
 }
@@ -307,15 +302,14 @@ impl Index {
     }
 }
 
-pub(crate) fn draw(
+pub(crate) fn active_entry_spec(
     state: &RuneShellState,
-    frame: &ContentFrame<'_>,
     entry_state: &Arc<Mutex<KeyEntryState>>,
-) -> Option<El> {
+) -> Option<(MountId, KeyEntryMode, String, String, Option<String>)> {
     if can_manage_keys(state).is_err() {
         return None;
     }
-    let (ticket, mode, name_field_key, value_field_key, error) = entry_state
+    entry_state
         .lock()
         .expect("agent keys entry state")
         .inner
@@ -327,69 +321,7 @@ pub(crate) fn draw(
                 s.field_keys[1].clone(),
                 s.error.clone(),
             )
-        })?;
-
-    let confirm_state = Arc::clone(entry_state);
-    match mode {
-        KeyEntryMode::Set { fixed_name } => {
-            let mut fields = Vec::new();
-            let caption = if let Some(name) = fixed_name {
-                Some(format!("Set key {name}"))
-            } else {
-                fields.push(SecretFieldSpec {
-                    field_key: name_field_key,
-                    dom_key: "agent-keys-name-input",
-                    label: "Key name",
-                    placeholder: "github",
-                    max_len: MAX_NAME_BYTES,
-                    secure: false,
-                    submit_on_enter: false,
-                });
-                None
-            };
-            fields.push(SecretFieldSpec {
-                field_key: value_field_key,
-                dom_key: "agent-keys-value-input",
-                label: "Secret value",
-                placeholder: "Secret value, then Enter",
-                max_len: MAX_VALUE_BYTES,
-                secure: true,
-                submit_on_enter: true,
-            });
-            Some(draw_secret_entry_slot(
-                state,
-                frame.theme,
-                entry_state,
-                ticket,
-                SecretSlotSpec {
-                    slot_key: "agent-keys-entry-slot",
-                    caption,
-                    fields,
-                    error,
-                    confirm_label: "Save key",
-                    confirm_key: "agent-keys-save",
-                    cancel_key: "agent-keys-cancel",
-                },
-                move |s| confirm_set(s, &confirm_state, ticket),
-            ))
-        }
-        KeyEntryMode::ConfirmRemove { name } => Some(draw_secret_entry_slot(
-            state,
-            frame.theme,
-            entry_state,
-            ticket,
-            SecretSlotSpec {
-                slot_key: "agent-keys-entry-slot",
-                caption: Some(format!("Remove key {name}?")),
-                fields: Vec::new(),
-                error: None,
-                confirm_label: "Confirm remove",
-                confirm_key: "agent-keys-confirm-remove",
-                cancel_key: "agent-keys-cancel",
-            },
-            move |s| confirm_remove(s, &confirm_state, ticket),
-        )),
-    }
+        })
 }
 
 fn complete_ticket_mutation(
@@ -431,7 +363,7 @@ fn verify_agent_ticket(
         })
 }
 
-fn confirm_set(
+pub(crate) fn confirm_set(
     state: &mut RuneShellState,
     entry_state: &Arc<Mutex<KeyEntryState>>,
     ticket: MountId,
@@ -495,7 +427,7 @@ fn confirm_set(
     );
 }
 
-fn confirm_remove(
+pub(crate) fn confirm_remove(
     state: &mut RuneShellState,
     entry_state: &Arc<Mutex<KeyEntryState>>,
     ticket: MountId,

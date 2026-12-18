@@ -14,7 +14,6 @@ use heiko_ui_state::{
     route::Route,
     view::Item,
 };
-use rune::Tx;
 use serde_json::json;
 
 use super::super::{
@@ -36,6 +35,7 @@ use crate::{
     RuneShellState,
     ShellAction,
     composer::composer_mode,
+    effect::ShellEffect,
     machines::ComposerPopover,
     plugins::{self, contributions_by},
     state::{SLASH_COMMANDS, SteeringDelivery},
@@ -58,7 +58,7 @@ enum LaunchOp {
 /// Applies a Run/Transcript/Inspector/Composer command against live `RuneShellState`.
 pub(super) fn apply(
     state: &mut RuneShellState,
-    tx: Option<&mut Tx>,
+    effects: &mut Vec<ShellEffect>,
     action: RunAction,
 ) {
     match action {
@@ -187,13 +187,11 @@ pub(super) fn apply(
             if let Some(count) = count {
                 state.transcript_follow_tail = true;
                 state.transcript_jump_to_latest = true;
-                if let Some(tx) = tx {
-                    tx.scroll_to_instant(
-                        format!("client-list-{TRANSCRIPT_LIST_KEY}"),
-                        0.0,
-                        count as f32 * 56.0,
-                    );
-                }
+                effects.push(ShellEffect::ScrollToInstant {
+                    key: format!("client-list-{TRANSCRIPT_LIST_KEY}"),
+                    x: 0.0,
+                    y: count as f32 * 56.0,
+                });
             }
         }
         RunAction::TranscriptOpenLink { url } => apply_open_link(state, &url),
@@ -288,13 +286,13 @@ pub(super) fn apply(
                 ws.synced.catalog.models.options.iter().any(|o| o.id == id)
             }) {
                 state.request_default_model(&id, None);
-                restore_composer_focus(state, tx);
+                restore_composer_focus(state, effects);
             }
         }
         RunAction::ComposerModelSelectEffort { effort } => {
             if let Some(parsed) = Effort::parse(&effort) {
                 state.apply(ShellAction::SetEffort(parsed));
-                restore_composer_focus(state, tx);
+                restore_composer_focus(state, effects);
             }
         }
         RunAction::ComposerModelSelectSpeed { speed } => {
@@ -306,12 +304,12 @@ pub(super) fn apply(
             };
             if state.composer_speeds().any(|offered| offered == parsed) {
                 state.apply(ShellAction::SetSpeed(parsed));
-                restore_composer_focus(state, tx);
+                restore_composer_focus(state, effects);
             }
         }
         RunAction::ComposerModelClose => {
             state.composer_popover.close();
-            restore_composer_focus(state, tx);
+            restore_composer_focus(state, effects);
         }
 
         RunAction::ComposerSlashToggle => {
@@ -593,11 +591,15 @@ fn apply_composer_hint(state: &mut RuneShellState) {
     }
 }
 
-fn restore_composer_focus(state: &mut RuneShellState, tx: Option<&mut Tx>) {
+fn restore_composer_focus(
+    state: &mut RuneShellState,
+    effects: &mut Vec<ShellEffect>,
+) {
     state.focus_plugin_composer = true;
-    if let Some(tx) = tx {
-        tx.focus_when_shown(COMPOSER_INPUT_KEY, false);
-    }
+    effects.push(ShellEffect::FocusWhenShown {
+        key: COMPOSER_INPUT_KEY.to_owned(),
+        select_all: false,
+    });
 }
 
 fn clear_slash_menu(state: &mut RuneShellState) {

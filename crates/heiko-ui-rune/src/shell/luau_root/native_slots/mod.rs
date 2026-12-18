@@ -6,6 +6,7 @@ pub(crate) mod composer_slash;
 pub(crate) mod inbox;
 pub(crate) mod inspector;
 pub(crate) mod issues;
+pub(crate) mod models;
 pub(crate) mod pairing;
 pub(crate) mod phones_management;
 pub(crate) mod review_draft;

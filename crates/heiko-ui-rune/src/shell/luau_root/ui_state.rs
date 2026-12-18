@@ -211,7 +211,6 @@ mod tests {
         let mut state = RuneShellState::default();
         super::super::ui_dispatch::apply(
             &mut state,
-            None,
             json!({
                 "kind": "settings_patch",
                 "namespace": "app",

@@ -2,22 +2,17 @@
 
 use std::{collections::BTreeMap, path::PathBuf};
 
-use heiko_ui_kit_rune::{
-    pieces::{self, BtnKind, BtnSize},
-    theme::{Theme, Type, sp, text_style},
-};
 use heiko_ui_plugin::{ProjectId, RepoId};
 use heiko_ui_state::{
     catalog::{Catalog, CheckoutStatus, Repo},
     route::Route,
     workspace::{RepoOperation, WorkspaceEvent},
 };
-use rune::{El, FileDialogOptions, Tx, col, row, text};
 
 use crate::{
     RuneShellState,
+    effect::ShellEffect,
     shell::{luau_root::display_capped as capped, root::ActiveRoot},
-    state::ShellLayout,
 };
 
 pub(crate) const REPO_LIST: &str = "repository-rows";
@@ -69,8 +64,8 @@ impl Flow {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct FolderRequest {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderRequest {
     id: String,
     project: ProjectId,
     installation: Option<u64>,
@@ -96,9 +91,8 @@ pub(crate) fn pending(state: &RuneShellState) -> bool {
 
 pub(crate) fn choose_folder(
     state: &mut RuneShellState,
-    tx: &mut Tx,
     project: ProjectId,
-) {
+) -> Option<ShellEffect> {
     if !supports_folder(state)
         || pending(state)
         || !state.with_workspace(|ws| {
@@ -106,7 +100,7 @@ pub(crate) fn choose_folder(
                 && ws.synced.catalog.is_listed_project(&project)
         })
     {
-        return;
+        return None;
     }
     let request = FolderRequest {
         id: uuid::Uuid::new_v4().to_string(),
@@ -114,22 +108,13 @@ pub(crate) fn choose_folder(
         installation: root_installation(state),
     };
     state.local_repo_add = Flow::Choosing(request.clone());
-    tx.open_folder(
-        FileDialogOptions {
-            title: "Choose a Git or Jujutsu repository".to_owned(),
-            ..Default::default()
-        },
-        move |state: &mut RuneShellState, answer, _| {
-            resolve_folder(
-                state,
-                &request,
-                answer.map_err(|error| error.to_string()),
-            );
-        },
-    );
+    Some(ShellEffect::OpenRepoFolderDialog {
+        title: "Choose a Git or Jujutsu repository".to_owned(),
+        request,
+    })
 }
 
-fn resolve_folder(
+pub(crate) fn resolve_folder(
     state: &mut RuneShellState,
     request: &FolderRequest,
     answer: Result<Option<PathBuf>, String>,
@@ -199,75 +184,6 @@ pub(crate) fn finish(
         },
         result: result.clone(),
     };
-}
-
-fn add_local_folder(s: &RuneShellState, project: ProjectId, t: &Theme) -> El {
-    pieces::btn_with(
-        None,
-        "Add local folder",
-        None,
-        BtnKind::Secondary,
-        BtnSize::Base,
-        pending(s),
-        t,
-    )
-    .key("add-local-folder")
-    .on_press_tx(move |state: &mut RuneShellState, tx| {
-        choose_folder(state, tx, project.clone());
-    })
-}
-
-pub(crate) fn repository_add_actions(
-    s: &RuneShellState,
-    layout: ShellLayout,
-    t: &Theme,
-) -> El {
-    let add_btn =
-        pieces::btn("Add a repository", BtnKind::Secondary, BtnSize::Base, t)
-            .key("add-repository")
-            .on_press(|state: &mut RuneShellState| {
-                let steps = crate::plugins::plugin_setup_meta(state);
-                state.update_workspace(|ws| ((), ws.pick_repos(&steps)));
-            });
-    let mut actions = row().w_full().justify_end().gap(sp(2.0));
-    if supports_folder(s)
-        && !layout.is_phone()
-        && let Some(project) = s.selected_project()
-    {
-        actions = actions.child(add_local_folder(
-            s,
-            ProjectId::from(project.as_str()),
-            t,
-        ));
-        let (message, color) = match &s.local_repo_add {
-            Flow::Idle | Flow::Choosing(_) => (
-                "Add an existing Git or Jujutsu checkout in place. A Git folder gets a colocated .jj directory.".to_owned(),
-                t.muted,
-            ),
-            Flow::Adding(_) => ("Adding local repository…".to_owned(), t.muted),
-            Flow::Finished {
-                result: Ok(name), ..
-            } => (format!("Added {name}"), t.green),
-            Flow::Finished {
-                result: Err(error),
-                ..
-            } => (format!("Could not add local folder: {error}"), t.red),
-        };
-        col()
-            .w_full()
-            .min_w(0.0)
-            .gap(sp(2.0))
-            .child(actions.child(add_btn))
-            .child(
-                text(message)
-                    .key("local-repo-status")
-                    .font(text_style(Type::CAPTION))
-                    .color(color)
-                    .wrap(),
-            )
-    } else {
-        actions.child(add_btn)
-    }
 }
 
 #[derive(Clone, Default)]

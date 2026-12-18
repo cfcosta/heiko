@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use heiko_agent::event::{LimitKind, StopReason};
-use heiko_ui_kit_rune::theme::{size, sp};
+use heiko_ui_data::theme::{UNIT, size};
 use heiko_ui_state::attention::Attention;
 
 use crate::state::{RuneShellState, ShellLayout};
@@ -167,9 +167,9 @@ pub(crate) fn resolve_run_repository_names(
 pub(crate) fn content_width(s: &RuneShellState, layout: ShellLayout) -> f32 {
     let base = s.screen_width();
     if layout.is_phone() {
-        (base - sp(8.0)).max(200.0)
+        (base - 8.0 * UNIT).max(200.0)
     } else {
-        (base - size::SIDEBAR - sp(12.0)).max(320.0)
+        (base - size::SIDEBAR - 12.0 * UNIT).max(320.0)
     }
 }
 

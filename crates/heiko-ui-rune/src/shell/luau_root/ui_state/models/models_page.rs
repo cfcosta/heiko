@@ -381,48 +381,9 @@ impl Accounts {
         }
     }
 
-    pub(crate) fn draw(
+    pub(crate) fn panels(
         &self,
-        state: &RuneShellState,
-        frame: &crate::shell::ContentFrame<'_>,
-        mounts: &BTreeMap<
-            &'static str,
-            crate::shell::luau_root::scoped_plugin::Mounted,
-        >,
-    ) -> rune::El {
-        let wide = frame.viewport.0 >= 1100.0 && !frame.layout.is_phone();
-        let width = if wide {
-            340.0
-        } else {
-            (frame.viewport.0 - 64.0).clamp(180.0, 680.0)
-        };
-        let panels = self.panels.iter().enumerate().filter_map(
-            |(index, (provider, node))| {
-                let mounted = mounts.get(provider)?;
-                Some(crate::plugins::plugin_tree_scoped(
-                    state,
-                    provider,
-                    &format!("{}panel-{index}", mounted.key()),
-                    node,
-                    heiko_ui_state::plugins::Origin::default(),
-                    width,
-                    mounted.tree_scope(),
-                ))
-            },
-        );
-        let mut list = rune::col()
-            .key("model-account-panels")
-            .w_full()
-            .min_w(0.)
-            .min_h(0.)
-            .px(heiko_ui_kit_rune::theme::sp(2.0))
-            .scroll(Default::default())
-            .children(panels);
-        list = if wide {
-            list.h_full()
-        } else {
-            list.max_h(280.0)
-        };
-        list
+    ) -> &[(&'static str, heiko_ui_plugin::tree::Node)] {
+        &self.panels
     }
 }

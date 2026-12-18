@@ -820,7 +820,10 @@ impl RuneShellState {
             ],
         )
         .expect("valid 2x2 PNG");
-        let content = rune::ClipboardContent::new("").with_image(png);
+        let content = crate::shell::luau_root::ui_state::run::media_store::ClipboardPayload {
+            files: Vec::new(),
+            png: Some((png.png().to_vec(), png.size())),
+        };
         let mut store = std::mem::take(&mut self.draft_media);
         let result = store.complete_paste(self, &target, &content);
         if let Ok(ref ids) = result
@@ -3389,6 +3392,19 @@ impl RuneShellState {
     pub fn attach_clipboard_content(
         &mut self,
         content: &rune::ClipboardContent,
+    ) -> bool {
+        let payload = crate::shell::luau_root::ui_state::run::media_store::ClipboardPayload {
+            files: content.files().to_vec(),
+            png: content
+                .image()
+                .map(|image| (image.png().to_vec(), image.size())),
+        };
+        self.attach_clipboard_payload(&payload)
+    }
+
+    pub fn attach_clipboard_payload(
+        &mut self,
+        content: &crate::shell::luau_root::ui_state::run::media_store::ClipboardPayload,
     ) -> bool {
         let Some(target) = self.draft_media.capture_paste_target(self) else {
             return false;

@@ -1659,7 +1659,7 @@ impl Live {
                 Some(super::project_selector(state, "", frame.theme))
             }
             ui_state::setup_helpers::REPO_ADD_SLOT => {
-                Some(ui_state::setup_helpers::repository_add_actions(
+                Some(native_slots::setup::repository_add_actions(
                     state,
                     frame.layout,
                     frame.theme,
@@ -1677,14 +1677,14 @@ impl Live {
                 native_slots::widgets::draw_commit_title(state, frame.theme),
             ),
             ui_state::models::decide_settings::SLOT => {
-                ui_state::models::decide_settings::draw(
+                native_slots::models::draw_decide_key_entry(
                     state,
                     child_frame,
                     &self.decide_key_entry,
                 )
             }
             ui_state::models::agent_keys::SLOT => {
-                ui_state::models::agent_keys::draw(
+                native_slots::models::draw_agent_key_entry(
                     state,
                     child_frame,
                     &self.agent_keys_entry,
@@ -1749,7 +1749,8 @@ impl Live {
                     .draw_plugins(self.installation, frame.theme),
             ),
             ui_state::models::models_page::ACCOUNTS => {
-                Some(input?.model_accounts.as_ref()?.draw(
+                Some(native_slots::models::draw_accounts(
+                    input?.model_accounts.as_ref()?,
                     state,
                     child_frame,
                     &self.model_accounts,
@@ -2594,7 +2595,10 @@ impl Live {
                     {
                         self.history_selected = Some((proj, run_id));
                     }
-                    ui_dispatch::apply(state, tx, value.clone());
+                    let effects = ui_dispatch::apply(state, value.clone());
+                    if let Some(tx) = tx {
+                        crate::effect::apply_rune_effects(effects, tx);
+                    }
                     self.sync_account_trackers(state);
                     if state.transcript_jump_to_latest {
                         let mut scroll = self

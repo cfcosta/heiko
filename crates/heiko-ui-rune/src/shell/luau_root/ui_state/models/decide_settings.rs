@@ -10,14 +10,12 @@ use heiko_ui_state::{
     route::Route,
     workspace::headless::HeadlessWorkspace,
 };
-use rune::El;
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::{
     RuneShellState,
     shell::luau_root::{
-        ContentFrame,
         canonical_digest as digest,
         display_capped,
         plugin_helpers::{
@@ -27,10 +25,7 @@ use crate::{
         },
         secret_slot::{
             SecretEntryState,
-            SecretFieldSpec,
             SecretScope,
-            SecretSlotSpec,
-            draw_secret_entry_slot,
             take_and_wipe_input,
             validate_no_whitespace_or_control,
         },
@@ -68,7 +63,7 @@ pub(crate) struct View {
     pub(crate) has_key_slot: bool,
 }
 
-const MAX_KEY_BYTES: usize = 4096;
+pub(crate) const MAX_KEY_BYTES: usize = 4096;
 const KEY_INPUT_PREFIX: &str = "__heiko-decide-key-entry-";
 const INVALID_KEY_ERROR: &str =
     "Enter a valid TypeSafe key without spaces or control characters.";
@@ -197,49 +192,22 @@ impl Index {
     }
 }
 
-pub(crate) fn draw(
+pub(crate) fn active_entry_spec(
     state: &RuneShellState,
-    frame: &ContentFrame<'_>,
     entry_state: &Arc<Mutex<KeyEntryState>>,
-) -> Option<El> {
+) -> Option<(MountId, String, Option<String>)> {
     if !is_desktop_local(state, true) {
         return None;
     }
-    let (ticket, field_key, error) = entry_state
+    entry_state
         .lock()
         .expect("decide key entry state")
         .active_session(state, |s| {
             (s.ticket, s.field_keys[0].clone(), s.error.clone())
-        })?;
-
-    let save_state = Arc::clone(entry_state);
-    Some(draw_secret_entry_slot(
-        state,
-        frame.theme,
-        entry_state,
-        ticket,
-        SecretSlotSpec {
-            slot_key: "decide-key-entry-slot",
-            caption: None,
-            fields: vec![SecretFieldSpec {
-                field_key,
-                dom_key: "decide-key-input",
-                label: "TypeSafe key",
-                placeholder: "TypeSafe key, then Enter",
-                max_len: MAX_KEY_BYTES,
-                secure: true,
-                submit_on_enter: true,
-            }],
-            error,
-            confirm_label: "Save key",
-            confirm_key: "decide-key-save",
-            cancel_key: "decide-key-cancel",
-        },
-        move |s| confirm_key(s, &save_state, ticket),
-    ))
+        })
 }
 
-fn confirm_key(
+pub(crate) fn confirm_key(
     state: &mut RuneShellState,
     entry_state: &Arc<Mutex<KeyEntryState>>,
     ticket: MountId,

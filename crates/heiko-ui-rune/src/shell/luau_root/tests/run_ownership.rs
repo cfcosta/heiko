@@ -88,12 +88,8 @@ fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
         "draft_key": draft_key,
         "draft_version": draft_version,
     });
-    super::super::ui_dispatch::apply(
-        runner.state_mut(),
-        None,
-        send_payload.clone(),
-    );
-    super::super::ui_dispatch::apply(runner.state_mut(), None, send_payload);
+    super::super::ui_dispatch::apply(runner.state_mut(), send_payload.clone());
+    super::super::ui_dispatch::apply(runner.state_mut(), send_payload);
     let say_events: Vec<_> = runner
         .state_mut()
         .take_workspace_events()
@@ -124,7 +120,6 @@ fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
     let (draft_key, draft_version) = capture_submit(runner.state());
     super::super::ui_dispatch::apply(
         runner.state_mut(),
-        None,
         json!({
             "kind": "composer_submit_send",
             "draft_key": draft_key,

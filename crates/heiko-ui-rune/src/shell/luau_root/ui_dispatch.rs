@@ -5,9 +5,8 @@ use std::collections::BTreeMap;
 
 use heiko_ui_client::bridge::{ShellCommand, UiCommand};
 use heiko_ui_state::{route::Route, workspace::WorkspaceEvent};
-use rune::Tx;
 
-use crate::{RuneShellState, ShellAction};
+use crate::{RuneShellState, ShellAction, effect::ShellEffect};
 
 pub(crate) mod agents;
 pub(crate) mod issues;
@@ -52,17 +51,18 @@ impl DispatchCx<'_> {
     }
 }
 
-/// Applies a direct Luau dispatch payload to native shell state.
+/// Applies a direct Luau dispatch payload to native shell state, returning
+/// any toolkit-neutral [`ShellEffect`]s for the active renderer to execute.
 pub(super) fn apply(
     state: &mut RuneShellState,
-    tx: Option<&mut Tx>,
     value: serde_json::Value,
-) {
+) -> Vec<ShellEffect> {
+    let mut effects = Vec::new();
     if super::client_surfaces::try_dispatch(state, &value) {
-        return;
+        return effects;
     }
     let Some(command) = UiCommand::from_value(value) else {
-        return;
+        return effects;
     };
     let mut cx = DispatchCx { state };
     match command {
@@ -71,14 +71,15 @@ pub(super) fn apply(
         UiCommand::Review(event) => review::apply(cx.state, event),
         UiCommand::Models(event) => models::apply(cx.state, event),
         UiCommand::Issues(event) => issues::apply(cx.state, event),
-        UiCommand::Setup(event) => setup::apply(cx.state, tx, event),
+        UiCommand::Setup(event) => setup::apply(cx.state, &mut effects, event),
         UiCommand::Nav(event) => nav::apply(cx.state, event),
-        UiCommand::Run(event) => run::apply(cx.state, tx, event),
+        UiCommand::Run(event) => run::apply(cx.state, &mut effects, event),
         UiCommand::Agents(event) => agents::apply(&mut cx, event),
         UiCommand::PluginDetails(event) => {
             plugin_details::apply(&mut cx, event)
         }
     }
+    effects
 }
 
 fn apply_shell(state: &mut RuneShellState, event: ShellCommand) {

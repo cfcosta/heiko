@@ -13,12 +13,12 @@ use heiko_ui_state::{
         headless::{HeadlessWorkspace, PluginSetupStep},
     },
 };
-use rune::Tx;
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::{
     RuneShellState,
+    effect::ShellEffect,
     plugins::{plugin_setup_meta, plugin_setup_steps},
     shell::luau_root::{
         canonical_digest as digest,
@@ -41,7 +41,7 @@ use heiko_ui_client::bridge::SetupCommand as SetupDispatchEvent;
 
 pub(super) fn apply(
     state: &mut RuneShellState,
-    tx: Option<&mut Tx>,
+    effects: &mut Vec<ShellEffect>,
     event: SetupDispatchEvent,
 ) {
     match event {
@@ -199,7 +199,7 @@ pub(super) fn apply(
         ),
         SetupDispatchEvent::RepoAddClone => apply_repo_add_clone(state),
         SetupDispatchEvent::RepoAddChooseFolder => {
-            apply_repo_add_choose_folder(state, tx);
+            apply_repo_add_choose_folder(state, effects);
         }
         SetupDispatchEvent::RepoAddRetryClone { row } => {
             apply_repo_add_retry_clone(state, &row);
@@ -608,11 +608,8 @@ fn apply_repo_add_clone(state: &mut RuneShellState) {
 
 fn apply_repo_add_choose_folder(
     state: &mut RuneShellState,
-    tx: Option<&mut Tx>,
+    effects: &mut Vec<ShellEffect>,
 ) {
-    let Some(tx) = tx else {
-        return;
-    };
     if !repository_add::supports_folder(state) || repository_add::pending(state)
     {
         return;
@@ -626,8 +623,10 @@ fn apply_repo_add_choose_folder(
             .filter(|id| ws.synced.catalog.is_listed_project(id))
             .cloned()
     });
-    if let Some(project) = project {
-        repository_add::choose_folder(state, tx, project);
+    if let Some(project) = project
+        && let Some(effect) = repository_add::choose_folder(state, project)
+    {
+        effects.push(effect);
     }
 }
 
