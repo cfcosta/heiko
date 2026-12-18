@@ -1,7 +1,18 @@
+--!strict
 -- Shared test fixtures and mock helpers for `plugins/heiko-memory/tests/`.
 -- Pure Luau with no top-level `heiko.test` access so non-test plugin loaders
 -- can also load `src/` cleanly.
 local memory = require("memory")
+
+export type ModelFixture = {
+	id: string,
+	family: string,
+	efforts: { string },
+}
+
+export type CompressRequest = {
+	task: string,
+}
 
 local M = {}
 
@@ -10,32 +21,38 @@ M.LUNA_MODEL = { id = "gpt-6-luna", family = "luna", efforts = { "low", "medium"
 M.MODELS = { M.SOL_MODEL, M.LUNA_MODEL }
 M.LUNA_MODELS = { M.LUNA_MODEL }
 
-function M.contains(s, part)
+function M.contains(s: unknown, part: string): boolean
 	return type(s) == "string" and string.find(s, part, 1, true) ~= nil
 end
 
-function M.compress_range(req, fallback)
+function M.compress_range(req: CompressRequest, fallback: string?): string
 	return string.match(req.task, "Compress memories (#[%d%-]+)") or fallback or "?"
 end
 
 -- Builds a mock `infer_all` function that summarizes each `Compress memories`
 -- request using `format_or_prefix` (either a string prefix or `function(range)`).
-function M.range_infer_all(format_or_prefix, fallback)
-	return function(reqs)
-		local out = {}
-		for i, req in ipairs(reqs) do
+function M.range_infer_all(
+	format_or_prefix: string | ((range: string) -> string),
+	fallback: string?
+): (reqs: { CompressRequest }) -> { { ok: boolean, value: string } }
+	local formatter: (string) -> string = if type(format_or_prefix) == "function"
+		then format_or_prefix :: (string) -> string
+		else function(range: string): string
+			return `{format_or_prefix}{range}`
+		end
+	return function(reqs: { CompressRequest }): { { ok: boolean, value: string } }
+		local out: { { ok: boolean, value: string } } = {}
+		for i, req in reqs do
 			local range = M.compress_range(req, fallback)
-			local value = type(format_or_prefix) == "function" and format_or_prefix(range)
-				or (format_or_prefix .. range)
-			out[i] = { ok = true, value = value }
+			out[i] = { ok = true, value = formatter(range) }
 		end
 		return out
 	end
 end
 
 -- Runs `fn(scopes.project, scopes.user, scopes)` inside a `t.run(spec)` call.
-function M.with_scope(t, fn, spec, project_id)
-	local pid = project_id or (spec and spec.project) or "test"
+function M.with_scope(t: any, fn: (project: any, user: any, scopes: any) -> any, spec: { [string]: any }?, project_id: string?): any
+	local pid = project_id or (if spec ~= nil then spec.project else nil) or "test"
 	local run = t.run(spec or {})
 	return run:call(function()
 		local scopes = memory.scopes({ project = { id = pid, name = pid, repos = {} } })

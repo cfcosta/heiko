@@ -1,3 +1,4 @@
+--!strict
 -- Suggestions for the next run (ADR 0063): when a run in a project
 -- ends, what it was about is kept in the project's store, and a tick
 -- asks the plan's smallest model what the person may ask next. The
@@ -5,32 +6,73 @@
 -- it. Nothing waits on the model: the run ends as it would have.
 local heiko = require("heiko")
 local suggest = require("suggest")
-local cmd = heiko.cmd
-local ui = heiko.ui
+local cmd: any = heiko.cmd
+local ui: any = heiko.ui
+
+type Settings = {
+	on: boolean?,
+	count: number?,
+}
+
+type SuggestEnv = {
+	settings: Settings,
+	models: { any }?,
+	run: {
+		id: string?,
+		kind: string?,
+	},
+	now: any,
+}
+
+type SuggestRequest = {
+	run: string?,
+	at: number,
+	digest: any,
+}
+
+type SuggestModel = {
+	answered: number?,
+}
+
+type RunEndEvent = {
+	stop: string?,
+}
+
+type StartPlan = {
+	input: unknown,
+}
+
+type SuggestedParams = {
+	project: string?,
+}
+
+type DismissArgs = {
+	id: unknown,
+}
 
 -- The semantic model tier asked, at low effort, as titles are.
 local FAMILY = "fast"
 
 -- How many to keep, from the settings.
-local function count_of(settings)
+local function count_of(settings: Settings): number
 	local count = tonumber(settings.count) or suggest.COUNT
 	return math.clamp(math.floor(count), 1, suggest.MAX_COUNT)
 end
 
 -- How long ago `at` was, at `now`, in a word or two.
-local function ago(at, now)
+local function ago(at: number, now: number): string
 	local seconds = math.max(0, now - at)
 	if seconds < 3600 then
-		return math.max(1, seconds // 60) .. " min ago"
+		return `{math.max(1, seconds // 60)} min ago`
 	elseif seconds < 86400 then
-		return seconds // 3600 .. " h ago"
+		return `{seconds // 3600} h ago`
 	end
-	return seconds // 86400 .. " d ago"
+	return `{seconds // 86400} d ago`
 end
 
 -- Asks for the suggestions of the request `request` kept in `store`,
 -- replacing its pending ones: whether any came.
-local function answer(store, request, env)
+local function answer(store: any, request: SuggestRequest, env: SuggestEnv): boolean
 	store.delete("request")
 	local count = count_of(env.settings)
 	local list = store.get("suggestions") or {}
@@ -41,7 +83,7 @@ local function answer(store, request, env)
 		effort = "low",
 	})
 	if not answered.ok then
-		heiko.log("asking for suggestions: " .. tostring(answered.error))
+		heiko.log(`asking for suggestions: {tostring(answered.error)}`)
 		return false
 	end
 	-- Read again: the person may have taken or dismissed one meanwhile.
@@ -83,7 +125,7 @@ return heiko.plugin({
 
 	-- What the run was about, for the tick to ask from: the model is not
 	-- asked here, so the run ends as soon as it would have.
-	run_end = function(ended, _, env)
+	run_end = function(ended: RunEndEvent, _: any, env: SuggestEnv): nil
 		if not env.settings.on or env.run.kind == "sub_agent" or ended.stop == "Cancelled" then
 			return nil
 		end
@@ -96,7 +138,7 @@ return heiko.plugin({
 	end,
 
 	-- A run that starts with a suggestion's prompt took it.
-	start = function(plan)
+	start = function(plan: StartPlan): nil
 		if type(plan.input) ~= "string" then
 			return nil
 		end
@@ -113,11 +155,11 @@ return heiko.plugin({
 		suggest = {
 			every = 5,
 			label = "Suggesting the next run",
-			run = function(_, model, env)
+			run = function(_: any, model: SuggestModel, env: SuggestEnv): ()
 				if not env.settings.on then
 					return
 				end
-				for _, project in ipairs(heiko.store.projects()) do
+				for _, project in heiko.store.projects() do
 					local store = heiko.store.of(project)
 					local request = store.get("request")
 					if request ~= nil and answer(store, request, env) then
@@ -133,7 +175,7 @@ return heiko.plugin({
 	-- The composer's suggestion, and the entry's count. A suggestion is
 	-- an offer, not something that waits on the person: it is no item in
 	-- the inbox (ADR 0075).
-	project_data = function(_, _, env)
+	project_data = function(_: any, _: any, env: SuggestEnv): { [string]: any }
 		if not env.settings.on then
 			return {}
 		end
@@ -141,7 +183,7 @@ return heiko.plugin({
 		local pending = suggest.pending(list, heiko.now(env))
 		return {
 			composer = suggest.hint(list, heiko.now(env)),
-			nav = #pending > 0 and { detail = tostring(#pending) } or nil,
+			nav = if #pending > 0 then { detail = tostring(#pending) } else nil,
 		}
 	end,
 
@@ -151,33 +193,33 @@ return heiko.plugin({
 		-- What is suggested in the project, newest first: a card each,
 		-- its title, why, the prompt, the model and when, and what can
 		-- be done with it; the page's bar counts them and asks again.
-		suggested = function(params, _, env)
-			local now = heiko.now(env)
+		suggested = function(params: SuggestedParams, _: any, env: SuggestEnv): any
+			local now: number = heiko.now(env)
 			local pending = suggest.pending(heiko.store.get("suggestions") or {}, now)
-			local body = {
+			local body: { any } = {
 				ui.header("Suggestions", {
-					meta = #pending > 0 and { ui.badge(tostring(#pending)) } or nil,
+					meta = if #pending > 0 then { ui.badge(tostring(#pending)) } else nil,
 					actions = { ui.button("Suggest again", "again", {}, "plain") },
 				}),
 			}
 			if #pending == 0 then
-				table.insert(body, ui.empty("None yet: they come a few seconds after a run here ends."))
+				table.insert(body, ui.empty("None yet: they come a few seconds after a run here ends.") :: any)
 			end
-			for _, s in ipairs(pending) do
+			for _, s in pending do
 				table.insert(
 					body,
 					ui.card({
-						ui.rich("**" .. s.title .. "**"),
-						ui.toned(s.why ~= "" and s.why or "No reason given.", "neutral"),
+						ui.rich(`**{s.title}**`),
+						ui.toned(if s.why ~= "" then s.why else "No reason given.", "neutral"),
 						ui.markdown(s.prompt),
 						ui.row({
-							ui.num(s.model .. " · " .. ago(s.at, now)),
+							ui.num(`{s.model} · {ago(s.at, now)}`),
 							ui.spacer(),
 							ui.button("Dismiss", "dismiss", { id = s.id }, "ghost", nil, "small"),
 							ui.button("Start", "heiko.start", { project = params.project, text = s.prompt }, "plain", nil, "small"),
 							ui.button("Put in composer", "heiko.composer", { text = s.prompt }, "primary", nil, "small"),
 						}),
-					})
+					}) :: any
 				)
 			end
 			return ui.stack(body)
@@ -186,17 +228,17 @@ return heiko.plugin({
 
 	actions = {
 		-- The person does not want this one: it is not suggested again.
-		dismiss = function(args)
+		dismiss = function(args: DismissArgs): nil
 			local list, found = suggest.mark(heiko.store.get("suggestions") or {}, tostring(args.id), "dismissed")
 			if not found then
-				error("No suggestion " .. tostring(args.id) .. " is pending here", 0)
+				error(`No suggestion {tostring(args.id)} is pending here`, 0)
 			end
 			heiko.store.put("suggestions", list)
 			return nil
 		end,
 		-- A new set, from the last run kept.
-		again = function(_, _, env)
-			local last = heiko.store.get("last")
+		again = function(_: any, _: any, env: SuggestEnv): nil
+			local last: SuggestRequest? = heiko.store.get("last")
 			if last == nil then
 				error("No run has ended here since suggestions were turned on", 0)
 			end

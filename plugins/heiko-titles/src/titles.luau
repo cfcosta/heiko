@@ -1,5 +1,8 @@
+--!strict
 -- What a title is asked with, and what is kept of the answer.
 local heiko = require("heiko")
+
+type StripEnds = "both" | "start" | "end"
 
 local titles = {}
 
@@ -19,8 +22,8 @@ titles.SCHEMA = {
 	additionalProperties = false,
 }
 
-local function text_of(list, from, to)
-	local out = {}
+local function text_of(list: { number }, from: number, to: number): string
+	local out: { string } = {}
 	for at = from, to do
 		table.insert(out, utf8.char(list[at]))
 	end
@@ -29,8 +32,8 @@ end
 
 -- `text` without the characters `drop` keeps at either end (`ends`
 -- "both", "start" or "end").
-local function strip(text, drop, ends)
-	local list = heiko.text.codes(text)
+local function strip(text: string, drop: { [number]: boolean }, ends: StripEnds): string
+	local list: { number } = heiko.text.codes(text)
 	local from, to = 1, #list
 	if ends ~= "end" then
 		while from <= to and drop[list[from]] do
@@ -45,10 +48,8 @@ local function strip(text, drop, ends)
 	return text_of(list, from, to)
 end
 
-local function instructions()
-	return "Generate a concise, single-line task title of at most "
-		.. titles.MAX_CHARS
-		.. " characters and under five words where possible. "
+local function instructions(): string
+	return `Generate a concise, single-line task title of at most {titles.MAX_CHARS} characters and under five words where possible. `
 		.. "Start with an imperative verb. Capitalize only the first word "
 		.. "unless the user's language, proper nouns, acronyms, or code terms "
 		.. "require otherwise. Preserve ticket references exactly. Write in "
@@ -58,34 +59,34 @@ end
 
 -- The request for the title of a run about `task`, at most
 -- PROMPT_MAX_BYTES: the task is cut short, never inside a character.
-function titles.request(task)
-	local prefix = instructions() .. "\n\nUser prompt:\n"
+function titles.request(task: string): string
+	local prefix = `{instructions()}\n\nUser prompt:\n`
 	local room = math.max(titles.PROMPT_MAX_BYTES - #prefix, 0)
-	local kept = heiko.text.cut_bytes(heiko.text.trim(task), room)
-	return prefix .. kept
+	local kept: string = heiko.text.cut_bytes(heiko.text.trim(task), room)
+	return `{prefix}{kept}`
 end
 
-local QUOTES = {}
-for _, code in ipairs({ 0x22, 0x27, 0x60, 0x201C, 0x201D, 0x2018, 0x2019 }) do
+local QUOTES: { [number]: boolean } = {}
+for _, code in { 0x22, 0x27, 0x60, 0x201C, 0x201D, 0x2018, 0x2019 } do
 	QUOTES[code] = true
 end
-local CLOSERS = { [0x2E] = true, [0x3F] = true, [0x21] = true }
+local CLOSERS: { [number]: boolean } = { [0x2E] = true, [0x3F] = true, [0x21] = true }
 
 -- The title kept of an answer's: without quotes around it, runs of
 -- white space, or a final `.`, `?` or `!`, and at most MAX_CHARS. nil
 -- when it comes out empty.
-function titles.clean(title)
+function titles.clean(title: unknown): string?
 	if type(title) ~= "string" then
 		return nil
 	end
 	local quoted = strip(heiko.text.trim(title), QUOTES, "both")
-	local joined = heiko.text.one_line(quoted)
-	local cut = heiko.text.trim(strip(joined, CLOSERS, "end"))
+	local joined: string = heiko.text.one_line(quoted)
+	local cut: string = heiko.text.trim(strip(joined, CLOSERS, "end"))
 	if cut == "" then
 		return nil
 	end
-	local out = heiko.text.trim((heiko.text.prefix(cut, titles.MAX_CHARS)))
-	return out ~= "" and out or nil
+	local out: string = heiko.text.trim((heiko.text.prefix(cut, titles.MAX_CHARS)))
+	return if out ~= "" then out else nil
 end
 
 return titles

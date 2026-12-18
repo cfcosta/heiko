@@ -1,8 +1,17 @@
+--!strict
 -- Run titles (ADR 0045, 0050): it fills `heiko.title` with one short
 -- request to the plan's newest Luna at low effort, as Codex names its
 -- threads, the answer held to one short `title`.
 local heiko = require("heiko")
 local titles = require("titles")
+
+type TitleRun = {
+	task: string,
+}
+
+type TitleEnv = {
+	settings: { on: boolean? },
+}
 
 return heiko.plugin({
 	fills = { "heiko.title" },
@@ -21,7 +30,7 @@ return heiko.plugin({
 		},
 		default = { on = true },
 	},
-	title = function(run, _, env)
+	title = function(run: TitleRun, _: any, env: TitleEnv): string?
 		if not env.settings.on then
 			return nil
 		end

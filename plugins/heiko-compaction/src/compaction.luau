@@ -1,3 +1,4 @@
+--!strict
 -- What heiko-compaction knows (docs/reference/compaction.md), ported from
 -- pi's coding-agent compaction: when to compact, where to cut, the
 -- conversation as the summary request reads it, the files it touched,
@@ -8,6 +9,67 @@
 -- estimate), an answer's `thinking` and `calls`, each call's `name`,
 -- `args` and `json`. Places are from 1.
 local heiko = require("heiko")
+
+export type ToolCall = {
+	id: string?,
+	name: string?,
+	args: { [string]: any }?,
+	json: string?,
+}
+
+export type Message = {
+	role: string,
+	text: string?,
+	name: string?,
+	call: string?,
+	ok: boolean?,
+	tokens: number?,
+	images: number?,
+	thinking: string?,
+	calls: { ToolCall }?,
+}
+
+export type Range = { number }
+
+export type CompactionPlan = {
+	history: Range,
+	turn_prefix: Range?,
+	kept_from: number,
+}
+
+export type FileSets = {
+	read: { [string]: boolean },
+	written: { [string]: boolean },
+	edited: { [string]: boolean },
+}
+
+export type CompactionRecord = {
+	summary: string,
+	read_files: { string },
+	modified_files: { string },
+	tokens_before: number?,
+	timestamp: number?,
+}
+
+export type InferAnswer = {
+	ok: boolean,
+	value: string?,
+	reason: string?,
+	error: any,
+}
+
+export type ElidedText = {
+	index: number,
+	text: string,
+}
+
+export type ElideResult = {
+	texts: { ElidedText },
+	elided_count: number,
+	deduplicated_count: number,
+	tokens_saved: number,
+	chars_saved: number,
+}
 
 local compaction = {}
 
@@ -41,7 +103,7 @@ compaction.should_compact = heiko.compaction.overfull
 
 -- The turn a failed summary is tried again from: 2, 4, 8… turns after
 -- the `failures`-th failure in a row, at most 32.
-function compaction.retry_at(turn, failures)
+function compaction.retry_at(turn: number, failures: number): number
 	return heiko.compaction.backoff_turn(turn, failures, compaction.MAX_BACKOFF_TURNS)
 end
 
@@ -57,15 +119,15 @@ compaction.find_cut_point = heiko.compaction.cut_tail
 -- first `summarized` (0 or 1) are an earlier summary, never summarized
 -- again: `history` and, for a split turn, `turn_prefix`, each `{ from,
 -- to }`, and `kept_from`. `nil` when the cut keeps everything.
-function compaction.plan(messages, summarized, keep)
+function compaction.plan(messages: { Message }, summarized: number, keep: number): CompactionPlan?
 	local rest = table.move(messages, summarized + 1, #messages, 1, {})
 	local cut = compaction.find_cut_point(rest, keep)
-	local kept_from = summarized + cut.first_kept
+	local kept_from: number = summarized + cut.first_kept
 	if kept_from - 1 <= summarized then
 		return nil
 	end
 	if cut.split then
-		local start = summarized + cut.turn_start
+		local start: number = summarized + cut.turn_start
 		return {
 			history = { summarized + 1, start - 1 },
 			turn_prefix = { start, kept_from - 1 },
@@ -76,7 +138,7 @@ function compaction.plan(messages, summarized, keep)
 end
 
 -- `messages` from `range[1]` to `range[2]`.
-function compaction.slice(messages, range)
+function compaction.slice(messages: { Message }, range: Range): { Message }
 	return table.move(messages, range[1], range[2], 1, {})
 end
 
@@ -88,7 +150,7 @@ compaction.arguments = heiko.compaction.format_call_args
 -- (pi's `serializeConversation`): the person's text, an answer's
 -- thinking, text and calls, and each result cut to its first 2,000
 -- characters, each part on its own, by blank lines.
-function compaction.serialize(messages)
+function compaction.serialize(messages: { Message }): string
 	return heiko.compaction.transcript(messages, {
 		result_chars = compaction.TOOL_RESULT_MAX_CHARS,
 	})
@@ -96,29 +158,31 @@ end
 
 -- The files tool calls touched, carried from one compaction to the next
 -- (pi's `FileOperations`): sets of paths read, written and edited.
-function compaction.files(record)
-	local files = { read = {}, written = {}, edited = {} }
+function compaction.files(record: CompactionRecord?): FileSets
+	local files: FileSets = { read = {}, written = {}, edited = {} }
 	if record ~= nil then
-		for _, path in ipairs(record.read_files) do
+		for _, path in record.read_files do
 			files.read[path] = true
 		end
-		for _, path in ipairs(record.modified_files) do
+		for _, path in record.modified_files do
 			files.written[path] = true
 		end
 	end
 	return files
 end
 
-local TOUCHES = { read = "read", write = "written", edit = "edited" }
-
 -- Adds the `path` of every `read`, `write` and `edit` call in `messages`.
-function compaction.extract(files, messages)
-	for _, message in ipairs(messages) do
-		for _, call in ipairs(message.calls or {}) do
-			local set = TOUCHES[call.name]
-			local path = call.args and call.args.path
-			if set ~= nil and type(path) == "string" then
-				files[set][path] = true
+function compaction.extract(files: FileSets, messages: { Message }): ()
+	for _, message in messages do
+		for _, call in message.calls or {} do
+			local bucket: { [string]: boolean }? = if call.name == "read"
+				then files.read
+				elseif call.name == "write" then files.written
+				elseif call.name == "edit" then files.edited
+				else nil
+			local path = if call.args ~= nil then call.args.path else nil
+			if bucket ~= nil and type(path) == "string" then
+				bucket[path] = true
 			end
 		end
 	end
@@ -126,16 +190,16 @@ end
 
 -- The files only read, and the files written or edited, each sorted
 -- (pi's `computeFileLists`).
-function compaction.file_lists(files)
-	local modified = {}
-	for path in pairs(files.written) do
+function compaction.file_lists(files: FileSets): ({ string }, { string })
+	local modified: { [string]: boolean } = {}
+	for path in files.written do
 		modified[path] = true
 	end
-	for path in pairs(files.edited) do
+	for path in files.edited do
 		modified[path] = true
 	end
-	local read_only = {}
-	for path in pairs(files.read) do
+	local read_only: { [string]: boolean } = {}
+	for path in files.read do
 		if not modified[path] then
 			read_only[path] = true
 		end
@@ -145,18 +209,18 @@ end
 
 -- The file lists in the tags a summary ends with (pi's
 -- `formatFileOperations`); "" when both are empty.
-function compaction.format_files(read_files, modified_files)
-	local sections = {}
+function compaction.format_files(read_files: { string }, modified_files: { string }): string
+	local sections: { string } = {}
 	if #read_files > 0 then
-		table.insert(sections, "<read-files>\n" .. table.concat(read_files, "\n") .. "\n</read-files>")
+		table.insert(sections, `<read-files>\n{table.concat(read_files, "\n")}\n</read-files>`)
 	end
 	if #modified_files > 0 then
-		table.insert(sections, "<modified-files>\n" .. table.concat(modified_files, "\n") .. "\n</modified-files>")
+		table.insert(sections, `<modified-files>\n{table.concat(modified_files, "\n")}\n</modified-files>`)
 	end
 	if #sections == 0 then
 		return ""
 	end
-	return "\n\n" .. table.concat(sections, "\n\n")
+	return `\n\n{table.concat(sections, "\n\n")}`
 end
 
 -- The summary request's instructions (pi's
@@ -301,53 +365,52 @@ compaction.SUMMARY_SUFFIX = "\n</summary>"
 -- The summary request: the messages in `<conversation>` tags, the
 -- earlier summary in `<previous-summary>` tags when there is one, then
 -- the prompt for it, and `focus` after it when given.
-function compaction.summary_request(messages, previous, focus)
-	local prompt = previous and compaction.UPDATE_SUMMARIZATION_PROMPT or compaction.SUMMARIZATION_PROMPT
+function compaction.summary_request(messages: { Message }, previous: string?, focus: string?): string
+	local prompt = if previous then compaction.UPDATE_SUMMARIZATION_PROMPT else compaction.SUMMARIZATION_PROMPT
 	if focus ~= nil then
-		prompt ..= "\n\nAdditional focus: " .. focus
+		prompt ..= `\n\nAdditional focus: {focus}`
 	end
-	local request = "<conversation>\n" .. compaction.serialize(messages) .. "\n</conversation>\n\n"
+	local request = `<conversation>\n{compaction.serialize(messages)}\n</conversation>\n\n`
 	if previous then
-		request ..= "<previous-summary>\n" .. previous .. "\n</previous-summary>\n\n"
+		request ..= `<previous-summary>\n{previous}\n</previous-summary>\n\n`
 	end
-	return request .. prompt
+	return `{request}{prompt}`
 end
 
 -- An idle compaction's request: the preamble, then the prompt, the
 -- update one when the conversation opens with an earlier summary. The
 -- messages it summarizes go before it, as they are.
-function compaction.in_context_request(previous)
+function compaction.in_context_request(previous: boolean): string
 	local prompt = compaction.SUMMARIZATION_PROMPT
 	if previous then
 		local old = "provided in <previous-summary> tags"
 		local at = string.find(compaction.UPDATE_SUMMARIZATION_PROMPT, old, 1, true)
-		prompt = string.sub(compaction.UPDATE_SUMMARIZATION_PROMPT, 1, at - 1)
-			.. "in <summary> tags at the start of the conversation"
-			.. string.sub(compaction.UPDATE_SUMMARIZATION_PROMPT, at + #old)
+		if at ~= nil then
+			prompt = string.sub(compaction.UPDATE_SUMMARIZATION_PROMPT, 1, at - 1)
+				.. "in <summary> tags at the start of the conversation"
+				.. string.sub(compaction.UPDATE_SUMMARIZATION_PROMPT, at + #old)
+		end
 	end
-	return compaction.IN_CONTEXT_PREAMBLE .. "\n\n" .. prompt
+	return `{compaction.IN_CONTEXT_PREAMBLE}\n\n{prompt}`
 end
 
 -- A split turn's start, as its own summary request (pi's
 -- `generateTurnPrefixSummary`).
-function compaction.turn_prefix_request(messages)
-	return "# Conversation\n"
-		.. compaction.serialize(messages)
-		.. "\n\n# Instructions\n"
-		.. compaction.TURN_PREFIX_SUMMARIZATION_PROMPT
+function compaction.turn_prefix_request(messages: { Message }): string
+	return `# Conversation\n{compaction.serialize(messages)}\n\n# Instructions\n{compaction.TURN_PREFIX_SUMMARIZATION_PROMPT}`
 end
 
 -- The history's summary and a split turn's, as one.
-function compaction.merge(history, turn_prefix)
-	return history .. "\n\n---\n\n**Turn Context (split turn):**\n\n" .. turn_prefix
+function compaction.merge(history: string, turn_prefix: string): string
+	return `{history}\n\n---\n\n**Turn Context (split turn):**\n\n{turn_prefix}`
 end
 
 -- The summary in an answer of `infer`, or why it is no summary (pi's
 -- `getSummarizationFailure`): an error, a reply cut off at the model's
 -- limit, or one that called a tool.
-function compaction.summary_of(answer)
+function compaction.summary_of(answer: InferAnswer): (string?, string?)
 	if answer.ok then
-		return answer.value
+		return answer.value, nil
 	end
 	if answer.reason == "length" then
 		return nil, "Summarization failed: generation hit the token cap and the summary is incomplete"
@@ -355,17 +418,17 @@ function compaction.summary_of(answer)
 	if answer.reason == "tool_call" then
 		return nil, "Summarization attempted to call a tool"
 	end
-	return nil, "Summarization failed: " .. tostring(answer.error)
+	return nil, `Summarization failed: {tostring(answer.error)}`
 end
 
 -- The summary as the message that stands for everything it replaced.
-function compaction.message(summary)
-	return compaction.SUMMARY_PREFIX .. summary .. compaction.SUMMARY_SUFFIX
+function compaction.message(summary: string): string
+	return `{compaction.SUMMARY_PREFIX}{summary}{compaction.SUMMARY_SUFFIX}`
 end
 
 -- How many of `messages` are `record`'s summary: 1 when they open with
 -- it, 0 when another rewrite replaced it since.
-function compaction.summarized(messages, record)
+function compaction.summarized(messages: { Message }, record: CompactionRecord?): number
 	local first = messages[1]
 	if record ~= nil and first ~= nil and first.role == "user" and first.text == compaction.message(record.summary) then
 		return 1
@@ -374,7 +437,7 @@ function compaction.summarized(messages, record)
 end
 
 -- Whether `text` is already a Pass 1 elision tombstone or dedup pointer.
-function compaction.is_elided(text)
+function compaction.is_elided(text: unknown): boolean
 	if type(text) ~= "string" then
 		return false
 	end
@@ -382,7 +445,7 @@ function compaction.is_elided(text)
 		or heiko.text.starts_with(text, compaction.SUPERSEDED_PREFIX)
 end
 
-local function line_count(text)
+local function line_count(text: string): number
 	if text == "" then
 		return 0
 	end
@@ -393,7 +456,7 @@ local function line_count(text)
 	return newlines + 1
 end
 
-local function call_path(call)
+local function call_path(call: ToolCall?): string?
 	if call ~= nil and type(call.args) == "table" and type(call.args.path) == "string" and call.args.path ~= "" then
 		return call.args.path
 	end
@@ -402,55 +465,60 @@ end
 
 -- Short pointer replacing an earlier identical tool result when a later
 -- copy appears in the transcript.
-function compaction.superseded_pointer(message, call)
+function compaction.superseded_pointer(message: Message, call: ToolCall?): string
 	local path = call_path(call)
 	if path ~= nil then
-		return "[superseded by later read of " .. path .. "]"
+		return `[superseded by later read of {path}]`
 	end
-	local name = (type(message.name) == "string" and message.name ~= "") and message.name
-		or (call ~= nil and type(call.name) == "string" and call.name ~= "" and call.name)
-		or "tool"
-	return "[superseded by later " .. name .. " output]"
+	local name = if type(message.name) == "string" and message.name ~= ""
+		then message.name
+		elseif call ~= nil and type(call.name) == "string" and call.name ~= "" then call.name
+		else "tool"
+	return `[superseded by later {name} output]`
 end
 
 -- Compact deterministic tombstone replacing a stale large tool result,
 -- preserving tool metadata, original size, and a brief head+tail snippet.
-function compaction.elide_tombstone(message, call, max_chars)
+function compaction.elide_tombstone(message: Message, call: ToolCall?, max_chars: number?): string
 	local text = message.text or ""
-	local meta = {}
-	local name = (type(message.name) == "string" and message.name ~= "") and message.name
-		or (call ~= nil and type(call.name) == "string" and call.name ~= "" and call.name)
-		or nil
+	local meta: { string } = {}
+	local name: string? = if type(message.name) == "string" and message.name ~= ""
+		then message.name
+		elseif call ~= nil and type(call.name) == "string" and call.name ~= "" then call.name
+		else nil
 	if name ~= nil then
-		table.insert(meta, "tool=" .. name)
+		table.insert(meta, `tool={name}`)
 	end
 	if type(message.call) == "string" and message.call ~= "" then
-		table.insert(meta, "call=" .. message.call)
+		table.insert(meta, `call={message.call}`)
 	end
 	local path = call_path(call)
 	if path ~= nil then
-		table.insert(meta, "path=" .. path)
+		table.insert(meta, `path={path}`)
 	end
-	table.insert(meta, #text .. " bytes")
-	table.insert(meta, line_count(text) .. " lines")
-	local header = "[elided tool output: " .. table.concat(meta, ", ") .. "]"
+	table.insert(meta, `{#text} bytes`)
+	table.insert(meta, `{line_count(text)} lines`)
+	local header = `[elided tool output: {table.concat(meta, ", ")}]`
 	local snippet = math.min(compaction.ELIDE_SNIPPET_CHARS, math.floor((max_chars or compaction.ELIDE_TOOL_OUTPUT_CHARS) / 8))
 	if snippet <= 0 then
 		return header
 	end
-	local head = heiko.text.prefix(text, snippet)
-	local tail = heiko.text.tail(text, snippet)
-	return header .. "\n" .. head .. "\n...\n" .. tail
+	local head: string = heiko.text.prefix(text, snippet)
+	local tail: string = heiko.text.tail(text, snippet)
+	return `{header}\n{head}\n...\n{tail}`
 end
 
-local function dedup_key(message, call, text)
-	local name = (type(message.name) == "string" and message.name) or (call and call.name) or ""
+local function dedup_key(message: Message, call: ToolCall?, text: string): string
+	local name = if type(message.name) == "string"
+		then message.name
+		elseif call ~= nil and type(call.name) == "string" then call.name
+		else ""
 	local path = call_path(call)
 	if path ~= nil then
-		return "path\0" .. name .. "\0" .. path .. "\0" .. text
+		return `path\0{name}\0{path}\0{text}`
 	end
-	local args_json = call and type(call.json) == "string" and call.json or ""
-	return "tool\0" .. name .. "\0" .. args_json .. "\0" .. text
+	local args_json = if call ~= nil and type(call.json) == "string" then call.json else ""
+	return `tool\0{name}\0{args_json}\0{text}`
 end
 
 -- Pass 1 (deterministic rule-based elision) over older tool results in
@@ -462,28 +530,34 @@ end
 --      replaced with a compact `[elided tool output: ...]` tombstone.
 -- Returns `{ texts, elided_count, deduplicated_count, tokens_saved,
 -- chars_saved }`.
-function compaction.elide(messages, start_index, kept_from, max_chars)
-	local threshold = (type(max_chars) == "number" and max_chars >= 1) and max_chars
-		or compaction.ELIDE_TOOL_OUTPUT_CHARS
-	local call_by_id = {}
-	for _, message in ipairs(messages) do
-		for _, call in ipairs(message.calls or {}) do
+function compaction.elide(
+	messages: { Message },
+	start_index: number?,
+	kept_from: number?,
+	max_chars: number?
+): ElideResult
+	local threshold = if type(max_chars) == "number" and max_chars >= 1
+		then max_chars
+		else compaction.ELIDE_TOOL_OUTPUT_CHARS
+	local call_by_id: { [string]: ToolCall } = {}
+	for _, message in messages do
+		for _, call in message.calls or {} do
 			if call.id ~= nil then
 				call_by_id[call.id] = call
 			end
 		end
 	end
-	local last_seen = {}
-	for at, message in ipairs(messages) do
+	local last_seen: { [string]: number } = {}
+	for at, message in messages do
 		if message.role == "toolResult" and message.ok ~= false then
 			local text = message.text or ""
 			if text ~= "" and not compaction.is_elided(text) then
-				local call = message.call ~= nil and call_by_id[message.call] or nil
+				local call = if message.call ~= nil then call_by_id[message.call] else nil
 				last_seen[dedup_key(message, call, text)] = at
 			end
 		end
 	end
-	local texts = {}
+	local texts: { ElidedText } = {}
 	local elided_count = 0
 	local deduplicated_count = 0
 	local tokens_saved = 0
@@ -495,9 +569,9 @@ function compaction.elide(messages, start_index, kept_from, max_chars)
 			local text = message.text or ""
 			if text ~= "" and not compaction.is_elided(text) then
 				local old_chars = utf8.len(text) or #text
-				local call = message.call ~= nil and call_by_id[message.call] or nil
-				local replacement = nil
-				local kind = nil
+				local call = if message.call ~= nil then call_by_id[message.call] else nil
+				local replacement: string? = nil
+				local kind: ("dedup" | "elide")? = nil
 				if message.ok ~= false then
 					local key = dedup_key(message, call, text)
 					if last_seen[key] ~= nil and last_seen[key] > at then

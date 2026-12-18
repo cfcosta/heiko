@@ -1,3 +1,4 @@
+--!strict
 -- Two-stage compaction (docs/reference/compaction.md, ADR 0050): when
 -- a run's context nears its window, Pass 1 deterministically elides
 -- stale large tool outputs and deduplicates repeated reads outside the
@@ -10,13 +11,54 @@
 -- waits 2, 4, 8 and up to 32 turns before it is tried again; on an
 -- overflow it fails the run.
 local heiko = require("heiko")
-local ui = heiko.ui
+local ui: any = heiko.ui
 local compaction = require("compaction")
+
+type CompactionSettings = {
+	idle: boolean?,
+	reserve_tokens: number?,
+	keep_recent_tokens: number?,
+	window: number?,
+	elide_enabled: boolean?,
+	elide_tool_output_chars: number?,
+}
+
+type CompactionModel = {
+	effort: string?,
+	compacted: any?,
+	failures: number?,
+	retry_at: number?,
+}
+
+type CompactionEnv = {
+	settings: CompactionSettings,
+	now: any,
+}
+
+type ContextView = {
+	messages: { any },
+	tokens: number,
+	turn: number,
+	trigger: string?,
+	window: number?,
+}
+
+type StartInput = {
+	effort: string?,
+}
+
+type ElidedSummary = {
+	texts: { any },
+	elided_count: number,
+	deduplicated_count: number,
+	tokens_saved: number,
+	chars_saved: number,
+}
 
 -- One summary request of its own, with pi's instructions, on the run's
 -- model at the effort the run started at: the summary, or why it is
 -- none.
-local function summarize(request, model)
+local function summarize(request: string, model: CompactionModel): (string?, string?)
 	local answer = heiko.infer({
 		task = request,
 		instructions = compaction.SYSTEM_PROMPT,
@@ -25,28 +67,28 @@ local function summarize(request, model)
 	return compaction.summary_of(answer)
 end
 
-local function strip_file_tags(text)
+local function strip_file_tags(text: string): string
 	text = string.gsub(text, "\n*<read%-files>\n.-\n</read%-files>", "")
 	text = string.gsub(text, "\n*<modified%-files>\n.-\n</modified%-files>", "")
 	return heiko.text.trim(text)
 end
 
-local function add_file_section(pieces, title, files)
+local function add_file_section(pieces: { any }, title: string, files: { string }): ()
 	if #files == 0 then
 		return
 	end
-	local paths = {}
-	for _, path in ipairs(files) do
-		table.insert(paths, ui.mono(path))
+	local paths: { any } = {}
+	for _, path in files do
+		table.insert(paths, ui.mono(path) :: any)
 	end
-	table.insert(pieces, ui.heading(title))
-	table.insert(pieces, ui.row(paths))
+	table.insert(pieces, ui.heading(title) :: any)
+	table.insert(pieces, ui.row(paths) :: any)
 end
 
 -- Compaction's expandable Spine card body: the summary as markdown,
 -- followed by any modified or read file lists.
-local function card_body(summary, read_files, modified_files)
-	local pieces = { ui.markdown(strip_file_tags(summary)) }
+local function card_body(summary: string, read_files: { string }, modified_files: { string }): any
+	local pieces: { any } = { ui.markdown(strip_file_tags(summary)) }
 	add_file_section(pieces, "Modified", modified_files)
 	add_file_section(pieces, "Read", read_files)
 	return ui.stack(pieces)
@@ -55,7 +97,15 @@ end
 -- The rewrite to `summary` of what `plan` drops: the summary first, its
 -- file lists after it, then the messages kept. It becomes the run's
 -- latest compaction.
-local function rewrite(view, plan, summary, files, model, env, says)
+local function rewrite(
+	view: ContextView,
+	plan: any,
+	summary: string,
+	files: any,
+	model: CompactionModel,
+	env: CompactionEnv,
+	says: string?
+): any
 	local read_files, modified_files = compaction.file_lists(files)
 	local body = card_body(summary, read_files, modified_files)
 	summary ..= compaction.format_files(read_files, modified_files)
@@ -67,7 +117,7 @@ local function rewrite(view, plan, summary, files, model, env, says)
 		timestamp = heiko.now(env) * 1000,
 	}
 	model.compacted = record
-	local keep = {}
+	local keep: { number } = {}
 	for at = plan.kept_from, #view.messages do
 		table.insert(keep, at)
 	end
@@ -84,28 +134,28 @@ end
 -- What the transcript opens with of the latest compaction: how many
 -- messages are its summary, the plan of what to summarize past them, and
 -- the files the summary carries.
-local function planned(view, model, env)
+local function planned(view: ContextView, model: CompactionModel, env: CompactionEnv): (number, any, any)
 	local record = model.compacted
-	local summarized = compaction.summarized(view.messages, record)
+	local summarized: number = compaction.summarized(view.messages, record)
 	local plan = compaction.plan(view.messages, summarized, env.settings.keep_recent_tokens)
-	local files = compaction.files(summarized == 1 and record or nil)
+	local files = compaction.files(if summarized == 1 then record else nil)
 	return summarized, plan, files
 end
 
 -- Replaces the older messages with a summary: the history's, and a split
 -- turn's start's, merged. Nothing when the cut keeps everything; nil and
 -- why when a summary failed.
-local function compact(view, model, env)
+local function compact(view: ContextView, model: CompactionModel, env: CompactionEnv): (any?, string?)
 	local summarized, plan, files = planned(view, model, env)
 	if plan == nil then
-		return nil
+		return nil, nil
 	end
-	local previous = summarized == 1 and model.compacted.summary or nil
+	local previous: string? = if summarized == 1 then model.compacted.summary else nil
 	local history = compaction.slice(view.messages, plan.history)
 	compaction.extract(files, history)
-	local summary = previous or "No prior history."
+	local summary: string? = previous or "No prior history."
 	if #history > 0 then
-		local why
+		local why: string?
 		summary, why = summarize(compaction.summary_request(history, previous), model)
 		if summary == nil then
 			return nil, why
@@ -120,16 +170,16 @@ local function compact(view, model, env)
 		end
 		summary = compaction.merge(summary, text)
 	end
-	return rewrite(view, plan, summary, files, model, env)
+	return rewrite(view, plan, summary :: string, files, model, env), nil
 end
 
 -- `compact`, the summary asked in the run's own conversation: the
 -- messages it drops go as they are, then the prompt. One request covers
 -- what a split turn would ask twice.
-local function compact_in_context(view, model, env)
+local function compact_in_context(view: ContextView, model: CompactionModel, env: CompactionEnv): (any?, string?)
 	local summarized, plan, files = planned(view, model, env)
 	if plan == nil then
-		return nil
+		return nil, nil
 	end
 	compaction.extract(files, compaction.slice(view.messages, { summarized + 1, plan.kept_from - 1 }))
 	local answer = heiko.infer({
@@ -140,43 +190,35 @@ local function compact_in_context(view, model, env)
 	if summary == nil then
 		return nil, why
 	end
-	return rewrite(
-		view,
-		plan,
-		summary,
-		files,
-		model,
-		env,
-		"Compacted while idle"
-	)
+	return rewrite(view, plan, summary, files, model, env, "Compacted while idle"), nil
 end
 
-local function elision_says(elided)
-	local parts = {}
+local function elision_says(elided: ElidedSummary): string
+	local parts: { string } = {}
 	if elided.elided_count > 0 then
-		local noun = elided.elided_count == 1 and "output" or "outputs"
-		table.insert(parts, "Elided " .. elided.elided_count .. " large tool " .. noun)
+		local noun = if elided.elided_count == 1 then "output" else "outputs"
+		table.insert(parts, `Elided {elided.elided_count} large tool {noun}`)
 	end
 	if elided.deduplicated_count > 0 then
-		local noun = elided.deduplicated_count == 1 and "output" or "outputs"
-		local verb = #parts == 0 and "Deduplicated " or "deduplicated "
-		table.insert(parts, verb .. elided.deduplicated_count .. " repeated tool " .. noun)
+		local noun = if elided.deduplicated_count == 1 then "output" else "outputs"
+		local verb = if #parts == 0 then "Deduplicated " else "deduplicated "
+		table.insert(parts, `{verb}{elided.deduplicated_count} repeated tool {noun}`)
 	end
-	return table.concat(parts, " and ") .. " (~" .. elided.tokens_saved .. " tokens saved)"
+	return `{table.concat(parts, " and ")} (~{elided.tokens_saved} tokens saved)`
 end
 
 -- Pass 1: deterministic rule-based elision of stale large tool outputs
 -- and duplicate reads outside the `keep_recent_tokens` tail. Returns a
 -- rewrite when elision alone brings estimated tokens below the soft
 -- threshold; nil otherwise so Pass 2 LLM summarization runs.
-local function try_elide(view, model, env, window)
+local function try_elide(view: ContextView, model: CompactionModel, env: CompactionEnv, window: number): any?
 	local summarized, plan = planned(view, model, env)
 	if plan == nil then
 		return nil
 	end
 	local settings = env.settings
 	local max_chars = settings.elide_tool_output_chars or compaction.ELIDE_TOOL_OUTPUT_CHARS
-	local elided = compaction.elide(view.messages, summarized + 1, plan.kept_from, max_chars)
+	local elided: ElidedSummary = compaction.elide(view.messages, summarized + 1, plan.kept_from, max_chars)
 	if #elided.texts == 0 then
 		return nil
 	end
@@ -184,7 +226,7 @@ local function try_elide(view, model, env, window)
 	if compaction.should_compact(tokens_after, window, settings.reserve_tokens) then
 		return nil
 	end
-	local keep = {}
+	local keep: { number } = {}
 	for at = 1, #view.messages do
 		table.insert(keep, at)
 	end
@@ -238,7 +280,7 @@ return heiko.plugin({
 			elide_enabled = true,
 			elide_tool_output_chars = compaction.ELIDE_TOOL_OUTPUT_CHARS,
 		},
-		view = function(settings, model, env)
+		view = function(_settings: CompactionSettings, _model: CompactionModel, _env: CompactionEnv): any
 			return ui.stack({
 				ui.toggle("idle", "Compact idle chats"),
 				ui.toggle("elide_enabled", "Elide old tool outputs first"),
@@ -246,13 +288,13 @@ return heiko.plugin({
 		end,
 	},
 	-- The effort the run starts at, which its summaries ask at.
-	start = function(input, model, env)
+	start = function(input: StartInput, model: CompactionModel, _env: CompactionEnv): ()
 		model.effort = heiko.values.opt(input.effort)
 	end,
-	rewrite_context = function(view, model, env)
+	rewrite_context = function(view: ContextView, model: CompactionModel, env: CompactionEnv): any?
 		local settings = env.settings
-		local window = heiko.compaction.window_of(view, settings)
-		local function commit(rewritten)
+		local window: number? = heiko.compaction.window_of(view, settings)
+		local function commit(rewritten: any): any
 			model.failures = 0
 			model.retry_at = nil
 			return rewritten
@@ -262,7 +304,8 @@ return heiko.plugin({
 			if view.trigger == "idle" and not settings.idle then
 				return nil
 			end
-			local rewritten, why = (view.trigger == "overflow" and compact or compact_in_context)(view, model, env)
+			local runner = if view.trigger == "overflow" then compact else compact_in_context
+			local rewritten, why = runner(view, model, env)
 			if why ~= nil then
 				error(why, 0)
 			end
@@ -274,7 +317,7 @@ return heiko.plugin({
 		if not due then
 			return nil
 		end
-		if settings.elide_enabled ~= false then
+		if settings.elide_enabled ~= false and window ~= nil then
 			local elided = try_elide(view, model, env, window)
 			if elided ~= nil then
 				return commit(elided)
@@ -284,14 +327,15 @@ return heiko.plugin({
 		-- A failing summary is not paid for every turn, and a run with no
 		-- turn cap is not left uncompacted for good.
 		if why ~= nil then
-			model.failures = (model.failures or 0) + 1
-			model.retry_at = compaction.retry_at(view.turn, model.failures)
+			local failures = (model.failures or 0) + 1
+			model.failures = failures
+			model.retry_at = compaction.retry_at(view.turn, failures)
 			heiko.log(why)
 			return nil
 		end
 		return commit(rewritten)
 	end,
-	view = function(model, env)
+	view = function(_model: CompactionModel, _env: CompactionEnv): { [string]: any }
 		return { status = ui.status_line("watching the window") }
 	end,
 })

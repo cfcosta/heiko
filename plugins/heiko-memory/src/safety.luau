@@ -1,3 +1,4 @@
+--!strict
 -- What a note must not hold: secrets are redacted before a note is
 -- written, and text that tries to give the model instructions is
 -- refused (`docs/reference/plugins.md`, `heiko-memory`).
@@ -10,7 +11,7 @@ local M = {}
 M.REDACTED = "[REDACTED]"
 
 -- Credentials that have a recognizable shape.
-local SECRETS = {
+local SECRETS: { string } = {
 	-- Private keys, whole blocks.
 	"-----BEGIN [A-Z ]*PRIVATE KEY-----(?s:.*?)-----END [A-Z ]*PRIVATE KEY-----",
 	-- OpenAI and Anthropic style keys.
@@ -31,7 +32,7 @@ local SECRETS = {
 }
 
 -- Phrases that address the model rather than record anything.
-local INSTRUCTIONS = {
+local INSTRUCTIONS: { string } = {
 	"(?i)\\bignore\\s+(?:(?:all|any)\\s+)?(?:the\\s+)?(?:previous|prior|above|earlier)\\s+(?:instructions|messages|rules)",
 	"(?i)\\bdisregard\\s+(?:(?:all|any)\\s+)?(?:the\\s+)?(?:previous|prior|above|system)\\b",
 	"(?i)\\byou\\s+are\\s+now\\s+(?:a|an|in)\\b",
@@ -42,12 +43,12 @@ local INSTRUCTIONS = {
 
 -- `s` with every recognizable secret replaced by the redaction mark, and
 -- how many were. Runs in a single Rust `RegexSet` prefilter pass.
-function M.redact(s)
+function M.redact(s: string): (string, number)
 	return regex.replace_many(SECRETS, s, M.REDACTED)
 end
 
 -- Zero-width and direction-changing characters, which hide text.
-local function is_hidden(code)
+local function is_hidden(code: number): boolean
 	return (code >= 0x200B and code <= 0x200F)
 		or (code >= 0x202A and code <= 0x202E)
 		or (code >= 0x2060 and code <= 0x2064)
@@ -57,7 +58,7 @@ end
 
 -- Why `s` cannot be stored, when it reads as instructions to the model
 -- or hides characters a reader would not see; nil when it can.
-function M.refusal(s)
+function M.refusal(s: string): string?
 	if string.find(s, "[\128-\255]") ~= nil then
 		for _, code in utf8.codes(s) do
 			if is_hidden(code) then
@@ -65,8 +66,8 @@ function M.refusal(s)
 			end
 		end
 	end
-	for _, pattern in ipairs(INSTRUCTIONS) do
-		local matched = regex.find(pattern, s)
+	for _, pattern in INSTRUCTIONS do
+		local matched: string? = regex.find(pattern, s)
 		if matched ~= nil then
 			return string.format('"%s" reads as an instruction to the model; memory records what is, not what to do', matched)
 		end
@@ -76,33 +77,34 @@ end
 
 -- Strips invisible control characters, replaces prompt-injection phrasing, and
 -- redacts recognizable secrets so an extractive fallback is always safe to store.
-function M.sanitize(s)
+function M.sanitize(s: unknown): string
 	if type(s) ~= "string" then
 		return ""
 	end
-	if string.find(s, "[\128-\255]") ~= nil and utf8.len(s) ~= nil then
-		local parts = {}
+	local text: string = s
+	if string.find(text, "[\128-\255]") ~= nil and utf8.len(text) ~= nil then
+		local parts: { string } = {}
 		local changed = false
-		for at, code in utf8.codes(s) do
+		for at, code in utf8.codes(text) do
 			if is_hidden(code) then
 				changed = true
 			else
-				local next_at = utf8.offset(s, 2, at)
-				table.insert(parts, string.sub(s, at, next_at and (next_at - 1) or #s))
+				local next_at = utf8.offset(text, 2, at)
+				table.insert(parts, string.sub(text, at, if next_at ~= nil then next_at - 1 else #text))
 			end
 		end
 		if changed then
-			s = table.concat(parts)
+			text = table.concat(parts)
 		end
 	end
-	for _, pattern in ipairs(INSTRUCTIONS) do
-		local replaced, found = regex.replace_all(pattern, s, M.REDACTED)
+	for _, pattern in INSTRUCTIONS do
+		local replaced: string, found: number = regex.replace_all(pattern, text, M.REDACTED)
 		if found > 0 then
-			s = replaced
+			text = replaced
 		end
 	end
-	s = (M.redact(s))
-	return s
+	local redacted = M.redact(text)
+	return redacted
 end
 
 return M

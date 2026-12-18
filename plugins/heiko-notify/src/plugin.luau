@@ -1,7 +1,17 @@
+--!strict
 -- Desktop notices (ADR 0045, 0050): it fills `heiko.notify`, showing each
 -- of heiko's notices with a notice command, whose click opens the
 -- notice's chat; its setting switches them off.
 local heiko = require("heiko")
+
+type Notice = {
+	title: string,
+	body: string?,
+}
+
+type NotifyEnv = {
+	settings: { on: boolean? },
+}
 
 return heiko.plugin({
 	fills = { "heiko.notify" },
@@ -18,7 +28,7 @@ return heiko.plugin({
 		},
 		default = { on = true },
 	},
-	notify = function(notice, _, env)
+	notify = function(notice: Notice, _: any, env: NotifyEnv): nil
 		if not env.settings.on then
 			return nil
 		end

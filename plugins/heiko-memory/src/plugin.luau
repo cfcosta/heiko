@@ -1,3 +1,4 @@
+--!strict
 -- heiko-memory: SQLite-backed hierarchical chronological memory (OptMem).
 --
 -- Architecture:
@@ -23,45 +24,131 @@ local render = require("render")
 local tree = require("tree")
 local ui_notes = require("ui_notes")
 local ui_settings = require("ui_settings")
-local ui = heiko.ui
+local ui: any = heiko.ui
+
+type MemoryEnv = {
+	settings: { [string]: any },
+	run: {
+		id: string?,
+		kind: string?,
+		model: string?,
+		external: boolean?,
+	}?,
+	project: {
+		id: string,
+		name: string?,
+		repos: { any }?,
+	}?,
+	models: { any }?,
+	now: any,
+}
+
+type GivenState = {
+	project_count: number?,
+	user_count: number?,
+	had_omitted: boolean?,
+	head: string?,
+}
+
+type PluginModel = {
+	log: { any }?,
+	effort: string?,
+	own_from: number?,
+	own_head: string?,
+	turn_since: number?,
+	given: GivenState?,
+	notes: number?,
+}
+
+type DistillRequest = {
+	saved: { { tool: string, details: any?, error: string? } },
+	by: string,
+}
+
+type StepInput = {
+	call: { [string]: any },
+	result: { [string]: any }?,
+}
+
+type StartPlan = {
+	effort: string?,
+}
+
+type BeforeRequest = {
+	messages: number?,
+}
+
+type ToolResultEvent = {
+	name: string,
+	args: { path: unknown }?,
+}
+
+type TurnEndEvent = {
+	commit: {
+		paths: { string }?,
+		change: string,
+	}?,
+}
+
+type RewrittenInfo = {
+	drops_conversation: boolean?,
+}
+
+type PageParams = {
+	project: string?,
+	note: string?,
+	drafts: { [string]: string }?,
+}
+
+type RunEndEvent = {
+	stop: string?,
+	turns: number?,
+}
+
+type DeltaWake = {
+	count: number,
+	omitted_before: number,
+	lines: { string },
+}
 
 local MAX_ROUNDS = 4
-local EDITS = { "edit", "write" }
-local USER = memory.USER
+local EDITS: { string } = { "edit", "write" }
+local USER: string = memory.USER
 
-local TOOLS = { "memory_note", "memory_zoom", "memory_recall", "memory_forget" }
-local DISTILL_TOOLS = { "memory_recall", "memory_zoom", "memory_note" }
+local TOOLS: { string } = { "memory_note", "memory_zoom", "memory_recall", "memory_forget" }
+local DISTILL_TOOLS: { string } = { "memory_recall", "memory_zoom", "memory_note" }
 
 local now_ms = heiko.now_ms
 local without_nulls = heiko.values.strip_nulls
 
-local function log(model, entry)
-	model.log = model.log or {}
-	table.insert(model.log, entry)
+local function log(model: PluginModel, entry: { [string]: any }): ()
+	local entries: { any } = model.log or {}
+	model.log = entries
+	table.insert(entries, entry)
 end
 
-local function need_string(args, key)
-	if type(args[key]) ~= "string" then
-		error("missing field `" .. key .. "`", 0)
+local function need_string(args: { [string]: any }, key: string): string
+	local value = args[key]
+	if type(value) ~= "string" then
+		error(`missing field \`{key}\``, 0)
 	end
-	return args[key]
+	return value
 end
 
-local function is_sub_agent(env)
+local function is_sub_agent(env: MemoryEnv?): boolean
 	return env ~= nil and type(env.run) == "table" and env.run.kind == "sub_agent"
 end
 
-local function refuse_if_sub_agent(env, tool_name)
+local function refuse_if_sub_agent(env: MemoryEnv?, tool_name: string): ()
 	if is_sub_agent(env) then
 		error(
-			tool_name
-				.. " is disabled in sub-agents (read-only memory access); report durable findings back to the parent run",
+			`{tool_name} is disabled in sub-agents (read-only memory access); report durable findings back to the parent run`,
 			0
 		)
 	end
 end
 
-local function parse_supersedes(raw, want_user_scope)
+local function parse_supersedes(raw: unknown, want_user_scope: boolean): number?
 	if raw == nil then
 		return nil
 	end
@@ -74,13 +161,13 @@ local function parse_supersedes(raw, want_user_scope)
 	if type(raw) ~= "string" then
 		error("`supersedes` must be a memory id such as `12` or `#12`", 0)
 	end
-	local s = tree.strip_hash(heiko.text.trim(raw))
+	local s: string = tree.strip_hash(heiko.text.trim(raw))
 	if s == "" then
 		return nil
 	end
 	if heiko.text.starts_with(s, USER) then
 		if not want_user_scope then
-			error("cannot supersede `" .. USER .. "` memory from project scope; pass `scope = \"user\"`", 0)
+			error(`cannot supersede \`{USER}\` memory from project scope; pass \`scope = "user"\``, 0)
 		end
 		s = string.sub(s, #USER + 1)
 	end
@@ -93,17 +180,20 @@ end
 
 -- Tracks writes performed inside a plugin-owned `distill` coroutine so
 -- `rewritten` and `run_end` can record transcript `"Saved"` marks.
-local requests = setmetatable({}, { __mode = "k" })
+local requests: { [thread]: DistillRequest } = setmetatable({}, { __mode = "k" }) :: any
 
-local function saving(name, call)
-	return function(args, _model, env)
+local function saving(
+	name: string,
+	call: (args: { [string]: any }, env: MemoryEnv, request: DistillRequest?) -> (string, { [string]: any }?)
+): (args: { [string]: any }?, _model: PluginModel, env: MemoryEnv) -> any
+	return function(args: { [string]: any }?, _model: PluginModel, env: MemoryEnv): any
 		local request = requests[coroutine.running()]
 		local ok, answer, details = pcall(call, without_nulls(args or {}), env, request)
-		if request and name == "memory_note" then
+		if request ~= nil and name == "memory_note" then
 			table.insert(request.saved, {
 				tool = name,
-				details = ok and details or nil,
-				error = not ok and tostring(answer) or nil,
+				details = if ok then details else nil,
+				error = if not ok then tostring(answer) else nil,
 			})
 		end
 		if not ok then
@@ -113,7 +203,7 @@ local function saving(name, call)
 	end
 end
 
-local function note_call(args, env, request)
+local function note_call(args: { [string]: any }, env: MemoryEnv, request: DistillRequest?): (string, { [string]: any })
 	refuse_if_sub_agent(env, "memory_note")
 	local text = need_string(args, "text")
 	local scopes = memory.scopes(env)
@@ -122,9 +212,9 @@ local function note_call(args, env, request)
 		error(scope_err, 0)
 	end
 	local supersedes = parse_supersedes(args.supersedes, scope == scopes.user)
-	local at_ms = now_ms(env)
-	local date_str = memory.date_of(env, at_ms)
-	local by = request and request.by or "agent"
+	local at_ms: number = now_ms(env)
+	local date_str: string = memory.date_of(env, at_ms)
+	local by = if request ~= nil then request.by else "agent"
 	local written, why = scope:note({
 		text = text,
 		detail = args.detail,
@@ -132,8 +222,8 @@ local function note_call(args, env, request)
 		supersedes = supersedes,
 		source = {
 			by = by,
-			run = env.run and env.run.id or nil,
-			model = env.run and env.run.model or nil,
+			run = if env.run ~= nil then env.run.id else nil,
+			model = if env.run ~= nil then env.run.model else nil,
 		},
 	}, at_ms, date_str)
 	if written == nil then
@@ -144,15 +234,15 @@ local function note_call(args, env, request)
 		{
 			id = written.qualified_id,
 			prefix = written.prefix,
-			text = clean and written.text or nil,
-			detail = clean and written.detail or nil,
+			text = if clean then written.text else nil,
+			detail = if clean then written.detail else nil,
 			files = written.files,
 			supersedes = written.supersedes,
 			redacted = written.redacted,
 		}
 end
 
-local function zoom_call(args, env)
+local function zoom_call(args: { [string]: any }, env: MemoryEnv): (string, { [string]: any })
 	local raw_id = need_string(args, "id")
 	local scope, target, err = memory.resolve(memory.scopes(env), raw_id, args.scope)
 	if scope == nil then
@@ -170,7 +260,7 @@ local function zoom_call(args, env)
 		}
 end
 
-local function recall_call(args, env)
+local function recall_call(args: { [string]: any }, env: MemoryEnv): (string, { [string]: any })
 	local query = need_string(args, "query")
 	local limit = math.clamp(math.floor(tonumber(args.limit) or 12), 1, 50)
 	local regex_mode = args.regex == true
@@ -182,10 +272,11 @@ local function recall_call(args, env)
 	if hits == nil then
 		error(err, 0)
 	end
-	local ids, texts = array({}), array({})
-	for _, hit in ipairs(hits) do
-		table.insert(ids, "#" .. hit.id)
-		table.insert(texts, "#" .. hit.id .. " " .. (hit.entry.text or ""))
+	local ids: { string } = array({})
+	local texts: { string } = array({})
+	for _, hit in hits do
+		table.insert(ids, `#{hit.id}`)
+		table.insert(texts, `#{hit.id} {hit.entry.text or ""}`)
 	end
 	return render.render_hits(hits, total, has_more),
 		{
@@ -197,7 +288,7 @@ local function recall_call(args, env)
 		}
 end
 
-local function forget_call(args, env)
+local function forget_call(args: { [string]: any }, env: MemoryEnv): (string, { [string]: any })
 	refuse_if_sub_agent(env, "memory_forget")
 	local raw_id = need_string(args, "id")
 	local scope, target, err = memory.resolve(memory.scopes(env), raw_id, args.scope)
@@ -208,11 +299,11 @@ local function forget_call(args, env)
 	if dropped == nil then
 		error(forget_err, 0)
 	end
-	local names = array({})
-	for _, b in ipairs(dropped) do
-		table.insert(names, "#" .. scope.prefix .. tree.format_id(b[1], b[2]))
+	local names: { string } = array({})
+	for _, b in dropped do
+		table.insert(names, `#{scope.prefix}{tree.format_id(b[1], b[2])}`)
 	end
-	local first = names[1] or ("#" .. scope.prefix .. target)
+	local first = names[1] or `#{scope.prefix}{target}`
 	return string.format(
 		"Dropped %s (%s); raw memories remain intact and will re-compress in the background.",
 		heiko.count.plural(#names, "summary block", "summary blocks"),
@@ -225,63 +316,63 @@ local function forget_call(args, env)
 		}
 end
 
-local function lines_of(text)
+local function lines_of(text: string?): number
 	local _, breaks = string.gsub(text or "", "\n", "")
 	return breaks + 1
 end
 
 local steps = {}
 
-function steps.memory_note(input)
-	local written = input.result or {}
-	local id_stamp = "#" .. tostring(written.id or "?")
+function steps.memory_note(input: StepInput): { [string]: any }
+	local written: { [string]: any } = input.result or {}
+	local id_stamp = `#{tostring(written.id or "?")}`
 	if written.supersedes ~= nil then
-		id_stamp ..= " · supersedes #" .. tostring(written.prefix or "") .. tostring(written.supersedes)
+		id_stamp ..= ` · supersedes #{tostring(written.prefix or "")}{tostring(written.supersedes)}`
 	end
 	if (written.redacted or 0) > 0 then
 		return {
-			subject = "#" .. tostring(written.id or "?"),
-			receipt = { ui.receipt.stamp(id_stamp .. " · redacted", "warn") },
+			subject = `#{tostring(written.id or "?")}`,
+			receipt = { ui.receipt.stamp(`{id_stamp} · redacted`, "warn") },
 		}
 	end
 	return {
-		subject = written.text or ("#" .. tostring(written.id or "?")),
+		subject = written.text or `#{tostring(written.id or "?")}`,
 		receipt = { ui.receipt.stamp(id_stamp) },
-		body = written.detail and ui.form.code("markdown", written.detail) or nil,
+		body = if written.detail then ui.form.code("markdown", written.detail) else nil,
 	}
 end
 
-function steps.memory_zoom(input)
-	local zoomed = input.result or {}
-	local text = zoomed.text or ""
+function steps.memory_zoom(input: StepInput): { [string]: any }
+	local zoomed: { [string]: any } = input.result or {}
+	local text: string = zoomed.text or ""
 	return {
-		subject = "#" .. tostring(zoomed.id or input.call.id or "?"),
+		subject = `#{tostring(zoomed.id or input.call.id or "?")}`,
 		receipt = { ui.receipt.count(lines_of(text), "line") },
 		body = ui.form.code("markdown", text),
 	}
 end
 
-function steps.memory_recall(input)
-	local found = input.result or {}
-	local texts = found.texts or {}
+function steps.memory_recall(input: StepInput): { [string]: any }
+	local found: { [string]: any } = input.result or {}
+	local texts: { string } = found.texts or {}
 	return {
 		subject = input.call.query,
 		receipt = { ui.receipt.count(#texts, "memory") },
-		body = #texts > 0 and ui.form.names(texts, "memory") or nil,
+		body = if #texts > 0 then ui.form.names(texts, "memory") else nil,
 	}
 end
 
-function steps.memory_forget(input)
-	local res = input.result or {}
-	local blocks = res.blocks or {}
+function steps.memory_forget(input: StepInput): { [string]: any }
+	local res: { [string]: any } = input.result or {}
+	local blocks: { string } = res.blocks or {}
 	return {
-		subject = "#" .. tostring(res.id or input.call.id or "?"),
+		subject = `#{tostring(res.id or input.call.id or "?")}`,
 		receipt = { ui.receipt.count(res.dropped or #blocks, "block") },
-		body = #blocks > 0 and ui.form.names(blocks, "block") or nil,
+		body = if #blocks > 0 then ui.form.names(blocks, "block") else nil,
 	}
 end
 
-local function head_of(messages)
+local function head_of(messages: { any }): string
 	local first = messages[1]
 	if first == nil then
 		return ""
@@ -289,11 +380,11 @@ local function head_of(messages)
 	return string.sub(json.encode(first), 1, 300)
 end
 
-local function distill(model, _env, messages, prompt, by)
-	local request = { saved = {}, by = by }
+local function distill(model: PluginModel, _env: MemoryEnv, messages: { any }, prompt: string, by: string): ()
+	local request: DistillRequest = { saved = {}, by = by }
 	requests[coroutine.running()] = request
 	local answer = heiko.infer({
-		task = "<conversation>\n" .. render.serialize(messages) .. "\n</conversation>",
+		task = `<conversation>\n{render.serialize(messages)}\n</conversation>`,
 		context = json.null,
 		instructions = prompt,
 		tools = DISTILL_TOOLS,
@@ -314,19 +405,19 @@ local function distill(model, _env, messages, prompt, by)
 	end
 end
 
-local function mark_stale(model, env, paths, why, written_by)
+local function mark_stale(model: PluginModel, env: MemoryEnv, paths: { string }, why: string, written_by: number): ()
 	local scopes = memory.scopes(env)
-	local marked = {}
-	local now = now_ms(env)
-	for _, scope in ipairs({ scopes.project, scopes.user }) do
-		if scope then
+	local marked: { any } = {}
+	local now: number = now_ms(env)
+	for _, scope in { scopes.project, scopes.user } do
+		if scope ~= nil then
 			local ok, ids = pcall(function()
 				return scope:mark_stale(paths, why, written_by, now)
 			end)
 			if not ok then
 				log(model, { kind = "error", message = tostring(ids) })
 			else
-				for _, id in ipairs(ids or {}) do
+				for _, id in ids or {} do
 					table.insert(marked, id)
 				end
 			end
@@ -340,11 +431,11 @@ end
 -- Renders newly appended lines (`from_id .. count - 1`) for follow-up chat
 -- turns so the Turn-1 wake prefix stays cached while post-run additions still
 -- reach the next user message.
-local function delta_wake(scope, from_id, max_lines)
+local function delta_wake(scope: any, from_id: number, max_lines: number): (DeltaWake?, number)
 	if scope == nil then
 		return nil, 0
 	end
-	local count = scope:count()
+	local count: number = scope:count()
 	if count <= from_id then
 		return nil, count
 	end
@@ -353,13 +444,13 @@ local function delta_wake(scope, from_id, max_lines)
 	if #entries == 0 then
 		return nil, count
 	end
-	local lines = {}
-	for _, entry in ipairs(entries) do
-		table.insert(lines, render.format_entry_line(entry, scope.prefix))
+	local lines: { string } = {}
+	for _, entry in entries do
+		table.insert(lines, render.format_entry_line(entry, scope.prefix) :: any)
 	end
 	return {
 		count = count,
-		omitted_before = lo > from_id and lo or 0,
+		omitted_before = if lo > from_id then lo else 0,
 		lines = lines,
 	}, count
 end
@@ -389,7 +480,7 @@ local plugin = heiko.plugin({
 			after_each_run = true,
 			wake_lines = tree.PROJECT_WAKE_LINES,
 		},
-		view = function(settings, _model, _env)
+		view = function(settings: { [string]: any }, _model: PluginModel, _env: MemoryEnv): any
 			return ui_settings.pane(settings)
 		end,
 	},
@@ -503,27 +594,27 @@ local plugin = heiko.plugin({
 		},
 	},
 
-	start = function(plan, state, env)
+	start = function(plan: StartPlan, state: PluginModel, env: MemoryEnv): any?
 		local scopes = memory.scopes(env)
 		state.effort = plan.effort
 		state.own_from = nil
 		state.turn_since = now_ms(env)
 
-		local p_budget = ui_settings.wake_lines(env.settings)
-		local u_budget = ui_settings.user_wake_lines(env.settings)
+		local p_budget: number = ui_settings.wake_lines(env.settings)
+		local u_budget: number = ui_settings.user_wake_lines(env.settings)
 		local can_write = not is_sub_agent(env)
 
 		local given = state.given
 		if given ~= nil then
 			if given.had_omitted then
-				local p_wake = scopes.project and scopes.project:wake(p_budget) or nil
-				local u_wake = scopes.user and scopes.user:wake(u_budget) or nil
-				local p_count = p_wake and p_wake.count or 0
-				local u_count = u_wake and u_wake.count or 0
-				local still_omitted = ((p_wake and p_wake.omitted_before or 0) > 0)
-					or ((u_wake and u_wake.omitted_before or 0) > 0)
+				local p_wake = if scopes.project ~= nil then scopes.project:wake(p_budget) else nil
+				local u_wake = if scopes.user ~= nil then scopes.user:wake(u_budget) else nil
+				local p_count: number = if p_wake ~= nil then p_wake.count or 0 else 0
+				local u_count: number = if u_wake ~= nil then u_wake.count or 0 else 0
+				local still_omitted = ((if p_wake ~= nil then p_wake.omitted_before or 0 else 0) > 0)
+					or ((if u_wake ~= nil then u_wake.omitted_before or 0 else 0) > 0)
 				if not still_omitted then
-					state.notes = scopes.project and p_count or u_count
+					state.notes = if scopes.project ~= nil then p_count else u_count
 					given.project_count = p_count
 					given.user_count = u_count
 					given.had_omitted = false
@@ -537,7 +628,7 @@ local plugin = heiko.plugin({
 			end
 			local p_delta, p_count = delta_wake(scopes.project, given.project_count or 0, p_budget)
 			local u_delta, u_count = delta_wake(scopes.user, given.user_count or 0, u_budget)
-			state.notes = scopes.project and p_count or u_count
+			state.notes = if scopes.project ~= nil then p_count else u_count
 			given.project_count = p_count
 			given.user_count = u_count
 			state.given = given
@@ -548,13 +639,13 @@ local plugin = heiko.plugin({
 			return heiko.start({ context = { ctx } })
 		end
 
-		local p_wake = scopes.project and scopes.project:wake(p_budget) or nil
-		local u_wake = scopes.user and scopes.user:wake(u_budget) or nil
-		local p_count = p_wake and p_wake.count or 0
-		local u_count = u_wake and u_wake.count or 0
-		local had_omitted = ((p_wake and p_wake.omitted_before or 0) > 0)
-			or ((u_wake and u_wake.omitted_before or 0) > 0)
-		state.notes = scopes.project and p_count or u_count
+		local p_wake = if scopes.project ~= nil then scopes.project:wake(p_budget) else nil
+		local u_wake = if scopes.user ~= nil then scopes.user:wake(u_budget) else nil
+		local p_count: number = if p_wake ~= nil then p_wake.count or 0 else 0
+		local u_count: number = if u_wake ~= nil then u_wake.count or 0 else 0
+		local had_omitted = ((if p_wake ~= nil then p_wake.omitted_before or 0 else 0) > 0)
+			or ((if u_wake ~= nil then u_wake.omitted_before or 0 else 0) > 0)
+		state.notes = if scopes.project ~= nil then p_count else u_count
 
 		local ctx = render.start_context(p_wake, u_wake, can_write, false)
 		if ctx == nil then
@@ -572,7 +663,7 @@ local plugin = heiko.plugin({
 		return heiko.start({ context = { ctx } })
 	end,
 
-	before_request = function(request, model)
+	before_request = function(request: BeforeRequest, model: PluginModel): nil
 		if model.own_from ~= nil then
 			return nil
 		end
@@ -591,35 +682,35 @@ local plugin = heiko.plugin({
 		return nil
 	end,
 
-	after_tool_result = function(result, model, env)
+	after_tool_result = function(result: ToolResultEvent, model: PluginModel, env: MemoryEnv): nil
 		if not table.find(EDITS, result.name) then
 			return nil
 		end
-		local path = result.args and result.args.path
+		local path = if result.args ~= nil then result.args.path else nil
 		if type(path) ~= "string" then
 			return nil
 		end
-		mark_stale(model, env, { path }, path .. " was edited after this memory was recorded", now_ms(env))
+		mark_stale(model, env, { path }, `{path} was edited after this memory was recorded`, now_ms(env))
 		return nil
 	end,
 
-	turn_end = function(turn, state, env)
+	turn_end = function(turn: TurnEndEvent, state: PluginModel, env: MemoryEnv): ()
 		local commit = turn.commit
-		if commit == nil or #(commit.paths or {}) == 0 then
+		if commit == nil or commit.paths == nil or #commit.paths == 0 then
 			return
 		end
-		local written_by = state.turn_since or now_ms(env)
+		local written_by: number = state.turn_since or now_ms(env)
 		state.turn_since = now_ms(env)
 		mark_stale(
 			state,
 			env,
 			commit.paths,
-			"commit " .. string.sub(commit.change, 1, 12) .. " changed it",
+			`commit {string.sub(commit.change, 1, 12)} changed it`,
 			written_by
 		)
 	end,
 
-	rewritten = function(info, model, env)
+	rewritten = function(info: RewrittenInfo, model: PluginModel, env: MemoryEnv): ()
 		model.own_from = 1
 		if not info.drops_conversation then
 			return
@@ -636,11 +727,14 @@ local plugin = heiko.plugin({
 		end
 	end,
 
-	view = function(state, env)
+	view = function(state: PluginModel, env: MemoryEnv): { [string]: any }
 		local status = ui_notes.status(state.notes)
+		local project_id: string? = if env.project ~= nil and env.project ~= json.null
+			then env.project.id
+			else nil
 		return {
-			status = status and ui.status_line(status) or nil,
-			notes = ui_notes.marks(state.log, env.project and env.project ~= json.null and env.project.id or nil),
+			status = if status then ui.status_line(status) else nil,
+			notes = ui_notes.marks(state.log, project_id),
 		}
 	end,
 
@@ -651,18 +745,18 @@ local plugin = heiko.plugin({
 	drafts = { ui_notes.SEARCH },
 	tabs = { ui_notes.TABS },
 
-	app = function(_, _model, _env)
+	app = function(_: any, _model: PluginModel, _env: MemoryEnv): { [string]: any }
 		local user = memory.user_scope()
-		local meta = user and user:meta() or { count = 0 }
+		local meta = if user ~= nil then user:meta() else { count = 0 }
 		return {
 			nav = { detail = heiko.count.plural(meta.count, "memory", "memories") },
 			you = { notes = meta.count, edited = meta.updated },
 		}
 	end,
 
-	project_data = function(_, _model, env)
+	project_data = function(_: any, _model: PluginModel, env: MemoryEnv): { [string]: any }
 		local scopes = memory.scopes(env)
-		local meta = scopes.project and scopes.project:meta() or { count = 0 }
+		local meta = if scopes.project ~= nil then scopes.project:meta() else { count = 0 }
 		return {
 			nav = { detail = heiko.count.plural(meta.count, "memory", "memories") },
 			notes = meta.count,
@@ -671,16 +765,16 @@ local plugin = heiko.plugin({
 	end,
 
 	pages = {
-		notes = function(params, _model, env)
+		notes = function(params: PageParams, _model: PluginModel, env: MemoryEnv): any
 			local scopes = memory.scopes(env)
-			local top = {}
-			local now = now_ms(env)
+			local top: { any } = {}
+			local now: number = now_ms(env)
 			if params.project == nil then
-				table.insert(top, ui_notes.yours())
-				local u_budget = ui_settings.user_wake_lines(env.settings)
+				table.insert(top, ui_notes.yours() :: any)
+				local u_budget: number = ui_settings.user_wake_lines(env.settings)
 				return ui_notes.page(scopes.user, u_budget, now, params, top)
 			end
-			local p_budget = ui_settings.wake_lines(env.settings)
+			local p_budget: number = ui_settings.wake_lines(env.settings)
 			return ui_notes.page(scopes.project, p_budget, now, params, top)
 		end,
 	},
@@ -689,13 +783,13 @@ local plugin = heiko.plugin({
 		memory = {
 			every = 2,
 			label = "Compressing memories",
-			run = function(_, _model, env)
+			run = function(_: any, _model: PluginModel, env: MemoryEnv): ()
 				if #(env.models or {}) == 0 then
 					return
 				end
 				local with = { effort = "low" }
-				local at_ms = now_ms(env)
-				local function nap_if_pending(scope)
+				local at_ms: number = now_ms(env)
+				local function nap_if_pending(scope: any): ()
 					if scope ~= nil then
 						local meta = scope:meta()
 						if tree.pending_count(meta.count, meta.levels) > 0 then
@@ -704,8 +798,8 @@ local plugin = heiko.plugin({
 					end
 				end
 				nap_if_pending(memory.user_scope())
-				for _, entry in ipairs(heiko.store.projects() or {}) do
-					local pid = type(entry) == "table" and entry.id or entry
+				for _, entry in heiko.store.projects() or {} do
+					local pid: unknown = if type(entry) == "table" then entry.id else entry
 					if type(pid) == "string" and pid ~= "" and pid ~= ".app" then
 						nap_if_pending(memory.project_scope(pid))
 					end
@@ -715,7 +809,7 @@ local plugin = heiko.plugin({
 	},
 
 	actions = {
-		forget = function(args, _model, env)
+		forget = function(args: { id: unknown, scope: string? }, _model: PluginModel, env: MemoryEnv): nil
 			if type(args.id) ~= "string" or args.id == "" then
 				return nil
 			end
@@ -728,11 +822,11 @@ local plugin = heiko.plugin({
 		end,
 	},
 
-	run_end = function(run, model, env)
+	run_end = function(run: RunEndEvent?, model: PluginModel, env: MemoryEnv): ()
 		if not env.settings.after_each_run or is_sub_agent(env) then
 			return
 		end
-		if env.run and env.run.external then
+		if env.run ~= nil and env.run.external then
 			return
 		end
 		if type(run) == "table" and run.stop == "Cancelled" then
@@ -745,7 +839,7 @@ local plugin = heiko.plugin({
 				from = 1
 			end
 		end
-		local own = heiko.await(heiko.cmd.transcript({ from = from }))
+		local own: { any } = heiko.await(heiko.cmd.transcript({ from = from }))
 		if #own == 0 then
 			return
 		end
@@ -753,7 +847,7 @@ local plugin = heiko.plugin({
 		local user_messages = 0
 		local user_chars = 0
 		local durable_signal = false
-		for _, message in ipairs(own) do
+		for _, message in own do
 			if message.role == "user" then
 				local raw = string.gsub(message.text or "", "<memory[ >].-</memory>%s*", "")
 				if raw ~= "" then
@@ -772,7 +866,7 @@ local plugin = heiko.plugin({
 					end
 				end
 			elseif message.role == "assistant" then
-				for _, call in ipairs(message.calls or {}) do
+				for _, call in message.calls or {} do
 					if not table.find(TOOLS, call.name) then
 						non_memory_calls += 1
 					end

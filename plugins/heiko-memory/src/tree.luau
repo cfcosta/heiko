@@ -1,3 +1,4 @@
+--!strict
 -- Pure OptMem block math, age-decayed timeline cover, non-blocking fallback
 -- cover, pending-merge scheduler, and SQLite key layout.
 --
@@ -8,6 +9,9 @@
 -- summary drift; larger blocks merge their two half-summaries `[lo, mid)`
 -- and `[mid, hi)`.
 local heiko = require("heiko")
+
+export type Block = { number }
+export type Levels = { [string]: number }
 
 local M = {}
 
@@ -28,30 +32,30 @@ M.NAP_BATCH = 8
 
 -- Zero-padded 10-digit integer key component so lexicographical SQLite B-tree
 -- ordering matches integer ordering up to 10^10 entries.
-function M.pad_id(n)
+function M.pad_id(n: number): string
 	return string.format("%010d", n)
 end
 
-function M.log_key(id)
-	return "log:" .. M.pad_id(id)
+function M.log_key(id: number): string
+	return `log:{M.pad_id(id)}`
 end
 
-function M.tree_key(lo, hi)
+function M.tree_key(lo: number, hi: number): string
 	local size = hi - lo
-	return "tree:" .. M.pad_id(size) .. ":" .. M.pad_id(lo // size)
+	return `tree:{M.pad_id(size)}:{M.pad_id(lo // size)}`
 end
 
-function M.block_key(lo, hi)
-	return (hi - lo == 1) and M.log_key(lo) or M.tree_key(lo, hi)
+function M.block_key(lo: number, hi: number): string
+	return if hi - lo == 1 then M.log_key(lo) else M.tree_key(lo, hi)
 end
 
-function M.strip_hash(s)
-	return string.sub(s, 1, 1) == "#" and string.sub(s, 2) or s
+function M.strip_hash(s: string): string
+	return if string.sub(s, 1, 1) == "#" then string.sub(s, 2) else s
 end
 
 -- Formats `[lo, hi)` as printed in `wake` and accepted by `zoom`: `"42"` for a
 -- single memory, `"16-31"` (inclusive endpoints) for a summary block.
-function M.format_id(lo, hi)
+function M.format_id(lo: number, hi: number): string
 	if hi - lo == 1 then
 		return tostring(lo)
 	end
@@ -59,7 +63,7 @@ function M.format_id(lo, hi)
 end
 
 -- Whether `[lo, hi)` (`hi - lo >= 2`) is a valid aligned power-of-two block.
-function M.is_block(lo, hi)
+function M.is_block(lo: number, hi: number): boolean
 	local n = hi - lo
 	if n < 2 or lo < 0 then
 		return false
@@ -70,7 +74,7 @@ end
 -- Parses `"<id>"`, `"#<id>"`, `"<lo>-<hi>"`, or `"#<lo>-<hi>"` into `(lo, hi)`
 -- half-open `[lo, hi)`, or returns `nil, why`.
 -- When `block_only` is true, single-entry ids (`hi - lo == 1`) are rejected.
-function M.parse_target(raw, block_only)
+function M.parse_target(raw: unknown, block_only: boolean?): (number?, number | string)
 	if type(raw) ~= "string" then
 		return nil, "target id must be a string, such as `42` or `16-31`"
 	end
@@ -107,11 +111,11 @@ end
 
 -- Validates a 1-line memory headline or summary line (`<= ENTRY_BYTES` UTF-8
 -- bytes, non-empty, no line breaks). Returns `trimmed, nil` or `nil, why`.
-function M.check_headline(text)
+function M.check_headline(text: unknown): (string?, string?)
 	if type(text) ~= "string" then
 		return nil, "a memory headline must be a string"
 	end
-	local trimmed = heiko.text.trim(text)
+	local trimmed: string = heiko.text.trim(text)
 	if trimmed == "" then
 		return nil, "empty: a memory headline is one non-empty line of text"
 	end
@@ -133,15 +137,18 @@ end
 
 -- Tiles `[0, T)` with aligned power-of-two blocks keeping a block whole iff
 -- `size <= alpha * (T - lo)` and `hi <= T`.
-local function cover_alpha(T, alpha)
+local function cover_alpha(T: number, alpha: number): { Block }
 	local root = 1
 	while root < T do
 		root *= 2
 	end
-	local out = {}
-	local stack = { { 0, root } }
+	local out: { Block } = {}
+	local stack: { Block } = { { 0, root } }
 	while #stack > 0 do
 		local top = table.remove(stack)
+		if top == nil then
+			break
+		end
 		local lo, hi = top[1], top[2]
 		if lo < T then
 			local size = hi - lo
@@ -154,7 +161,7 @@ local function cover_alpha(T, alpha)
 			end
 		end
 	end
-	table.sort(out, function(a, b)
+	table.sort(out, function(a: Block, b: Block): boolean
 		return a[1] < b[1]
 	end)
 	return out
@@ -162,12 +169,12 @@ end
 
 -- Exact OptMem cover: tiles `[0, T)` with at most `budget` blocks, finest near
 -- the present (`T`). Under budget, every memory is verbatim `(i, i + 1)`.
-function M.cover(T, budget)
+function M.cover(T: number, budget: number): { Block }
 	if T <= 0 or budget <= 0 then
 		return {}
 	end
 	if T <= budget then
-		local out = table.create(T)
+		local out: { Block } = {}
 		for i = 0, T - 1 do
 			out[i + 1] = { i, i + 1 }
 		end
@@ -186,7 +193,7 @@ function M.cover(T, budget)
 	-- Power-of-two block sizes can undershoot `budget`; spend remaining lines
 	-- splitting the newest composite blocks, where detail matters most.
 	while #out < budget do
-		local newest_idx = nil
+		local newest_idx: number? = nil
 		for i = #out, 1, -1 do
 			if out[i][2] - out[i][1] > 1 then
 				newest_idx = i
@@ -206,12 +213,13 @@ end
 
 -- Whether block `[lo, hi)` (`hi - lo >= 2`) is marked settled in `levels`
 -- (`levels[tostring(size)] > lo // size`).
-function M.is_settled(levels, lo, hi)
+function M.is_settled(levels: Levels?, lo: number, hi: number): boolean
 	local size = hi - lo
 	if size <= 1 then
 		return true
 	end
-	local have = tonumber((levels or {})[tostring(size)]) or 0
+	local lvl: Levels = levels or {}
+	local have = tonumber(lvl[tostring(size)]) or 0
 	return have > (lo // size)
 end
 
@@ -220,13 +228,13 @@ end
 -- settled yet into its settled children or raw log lines. Caps pathological
 -- unmerged-import bursts at `max_lines` (default `max(budget * 2, 128)`),
 -- keeping the newest lines plus `omitted_before` count so `start` never fails.
-function M.resolved_cover(T, budget, levels, max_lines)
+function M.resolved_cover(T: number, budget: number, levels: Levels?, max_lines: number?): ({ Block }, number)
 	local ideal = M.cover(T, budget)
 	if #ideal == 0 then
 		return {}, 0
 	end
-	local out = {}
-	local function expand(lo, hi)
+	local out: { Block } = {}
+	local function expand(lo: number, hi: number): ()
 		if lo >= T then
 			return
 		end
@@ -238,14 +246,14 @@ function M.resolved_cover(T, budget, levels, max_lines)
 		expand(lo, mid)
 		expand(mid, hi)
 	end
-	for _, b in ipairs(ideal) do
+	for _, b in ideal do
 		expand(b[1], b[2])
 	end
 	local cap = max_lines or math.max(budget * 2, 128)
 	if #out <= cap then
 		return out, 0
 	end
-	local trimmed = {}
+	local trimmed: { Block } = {}
 	local start_idx = #out - cap + 1
 	local omitted_before = out[start_idx][1]
 	for i = start_idx, #out do
@@ -255,11 +263,11 @@ function M.resolved_cover(T, budget, levels, max_lines)
 end
 
 -- How many blocks can be built for `T` memories that `levels` does not yet hold.
-function M.pending_count(T, levels)
+function M.pending_count(T: number, levels: Levels?): number
 	local n, size = 0, 2
-	levels = levels or {}
+	local lvl: Levels = levels or {}
 	while size <= T do
-		local have = tonumber(levels[tostring(size)]) or 0
+		local have = tonumber(lvl[tostring(size)]) or 0
 		n += math.max(0, (T // size) - have)
 		size *= 2
 	end
@@ -267,14 +275,15 @@ function M.pending_count(T, levels)
 end
 
 -- Lists pending buildable blocks `[lo, hi)`, smallest level first, up to `limit`.
-function M.pending(T, levels, limit)
-	local todo, size = {}, 2
-	levels = levels or {}
+function M.pending(T: number, levels: Levels?, limit: number?): { Block }
+	local todo: { Block } = {}
+	local size = 2
+	local lvl: Levels = levels or {}
 	while size <= T do
-		local have = tonumber(levels[tostring(size)]) or 0
+		local have = tonumber(lvl[tostring(size)]) or 0
 		for k = have, (T // size) - 1 do
 			table.insert(todo, { k * size, (k + 1) * size })
-			if limit and #todo >= limit then
+			if limit ~= nil and #todo >= limit then
 				return todo
 			end
 		end
@@ -288,15 +297,15 @@ end
 -- every smaller level is already complete, all blocks returned have their inputs
 -- (raw log lines for `size <= RAW_MAX`, or two child summaries at `size / 2`)
 -- ready immediately.
-function M.pending_level(T, levels, max_batch)
+function M.pending_level(T: number, levels: Levels?, max_batch: number?): (number?, { Block })
 	local cap = max_batch or M.NAP_BATCH
 	local size = 2
-	levels = levels or {}
+	local lvl: Levels = levels or {}
 	while size <= T do
-		local have = tonumber(levels[tostring(size)]) or 0
+		local have = tonumber(lvl[tostring(size)]) or 0
 		local want = T // size
 		if have < want then
-			local blocks = {}
+			local blocks: { Block } = {}
 			for k = have, math.min(want - 1, have + cap - 1) do
 				table.insert(blocks, { k * size, (k + 1) * size })
 			end

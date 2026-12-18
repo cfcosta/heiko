@@ -1,9 +1,58 @@
+--!strict
 -- What a suggestion is asked from, and what is kept of the answer (ADR
 -- 0063): a run's conversation cut to what the model needs, the request
 -- with its rules, and the project's list, which an answer replaces
 -- the pending part of.
 local heiko = require("heiko")
 local text = heiko.text
+
+export type TranscriptCall = {
+	id: string?,
+	name: string,
+}
+
+export type TranscriptMessage = {
+	role: string,
+	text: string?,
+	calls: { TranscriptCall }?,
+	call: string?,
+}
+
+export type DigestCall = {
+	id: string?,
+	name: string,
+	result: string?,
+}
+
+export type Digest = {
+	asks: { string },
+	answer: string?,
+	calls: { DigestCall },
+}
+
+export type SuggestionStatus = "pending" | "taken" | "dismissed"
+
+export type Suggestion = {
+	id: string,
+	title: string,
+	prompt: string,
+	why: string,
+	run: string?,
+	model: string,
+	at: number,
+	status: SuggestionStatus,
+}
+
+export type RawSuggestion = {
+	title: string?,
+	prompt: string?,
+	why: string?,
+}
+
+export type ComposerHint = {
+	placeholder: string,
+	prompt: string,
+}
 
 local suggest = {}
 
@@ -27,7 +76,7 @@ suggest.CALLS = 24
 suggest.RESULT_CHARS = 160
 
 -- The answer's schema, for `count` suggestions at most.
-function suggest.schema(count)
+function suggest.schema(count: number): { [string]: any }
 	return {
 		type = "object",
 		properties = {
@@ -52,25 +101,37 @@ function suggest.schema(count)
 end
 
 -- `value` trimmed, its last `chars` characters when it is longer.
-local function tail(value, chars)
+local function tail(value: string?, chars: number): string
 	return text.clip(text.trim(value or ""), 0, chars)
 end
 
 -- `value` trimmed, its first `chars` characters when it is longer.
-local function head(value, chars)
-	local kept, more = text.prefix(text.trim(value or ""), chars)
+local function head(value: string?, chars: number): string
+	local kept: string, more: boolean = text.prefix(text.trim(value or ""), chars)
 	if more then
-		return kept .. "…"
+		return `{kept}…`
 	end
 	return kept
 end
 
+local function last<T>(list: { T }, count: number): { T }
+	local out: { T } = {}
+	for at = math.max(1, #list - count + 1), #list do
+		table.insert(out, list[at])
+	end
+	return out
+end
+
 -- What a conversation (`heiko.cmd.transcript()`'s messages) comes to:
 -- `{ asks, answer, calls }`, or nil when the person said nothing in it.
-function suggest.digest(messages)
-	local asks, calls, answer = {}, {}, nil
-	local results_by_id, positional, has_ids = {}, {}, false
-	for _, message in ipairs(messages or {}) do
+function suggest.digest(messages: { TranscriptMessage }?): Digest?
+	local asks: { string } = {}
+	local calls: { DigestCall } = {}
+	local answer: string? = nil
+	local results_by_id: { [string]: string } = {}
+	local positional: { string } = {}
+	local has_ids = false
+	for _, message in messages or {} do
 		if message.role == "user" then
 			local said = tail(message.text, suggest.ASK_CHARS)
 			if said ~= "" then
@@ -80,7 +141,7 @@ function suggest.digest(messages)
 			if message.text ~= nil and text.trim(message.text) ~= "" then
 				answer = message.text
 			end
-			for _, call in ipairs(message.calls or {}) do
+			for _, call in message.calls or {} do
 				table.insert(calls, { id = call.id, name = call.name })
 			end
 		elseif message.role == "toolResult" then
@@ -97,7 +158,7 @@ function suggest.digest(messages)
 	end
 	-- Pair results by call id when transcripts carry them; fall back to
 	-- positional order for transcripts without ids.
-	for at, call in ipairs(calls) do
+	for at, call in calls do
 		if has_ids and call.id ~= nil then
 			call.result = results_by_id[call.id]
 		else
@@ -105,27 +166,18 @@ function suggest.digest(messages)
 		end
 		call.id = nil
 	end
-	local function last(list, count)
-		local out = {}
-		for at = math.max(1, #list - count + 1), #list do
-			table.insert(out, list[at])
-		end
-		return out
-	end
 	return {
 		asks = last(asks, suggest.ASKS),
-		answer = answer and head(answer, suggest.ANSWER_CHARS) or nil,
+		answer = if answer ~= nil then head(answer, suggest.ANSWER_CHARS) else nil,
 		calls = last(calls, suggest.CALLS),
 	}
 end
 
 -- The request for `count` suggestions from `digest`, with the titles the
 -- person already took or dismissed.
-function suggest.request(digest, turned_down, count)
-	local out = {
-		"Suggest at most "
-			.. count
-			.. " next runs for a coding agent in this project, from the conversation of the run that just ended. "
+function suggest.request(digest: Digest, turned_down: { string }, count: number): string
+	local out: { string } = {
+		`Suggest at most {count} next runs for a coding agent in this project, from the conversation of the run that just ended. `
 			.. "Each is something the person would plausibly ask for next. "
 			.. "Base each one only on what the conversation shows, and name that in `why`. "
 			.. "Do not suggest deleting, publishing, pushing, deploying or spending anything, "
@@ -138,29 +190,30 @@ function suggest.request(digest, turned_down, count)
 	}
 	if #turned_down > 0 then
 		table.insert(out, "\n\nThe person already took or dismissed these; do not suggest them again:")
-		for _, title in ipairs(turned_down) do
-			table.insert(out, "\n- " .. title)
+		for _, title in turned_down do
+			table.insert(out, `\n- {title}`)
 		end
 	end
 	table.insert(out, "\n\nWhat the person asked, oldest first:")
-	for _, ask in ipairs(digest.asks) do
-		table.insert(out, "\n<ask>\n" .. ask .. "\n</ask>")
+	for _, ask in digest.asks do
+		table.insert(out, `\n<ask>\n{ask}\n</ask>`)
 	end
 	if #digest.calls > 0 then
 		table.insert(out, "\n\nThe tools the run called, and the start of what each gave:")
-		for _, call in ipairs(digest.calls) do
-			table.insert(out, "\n- " .. call.name .. (call.result and (": " .. call.result) or ""))
+		for _, call in digest.calls do
+			local suffix = if call.result then `: {call.result}` else ""
+			table.insert(out, `\n- {call.name}{suffix}`)
 		end
 	end
 	if digest.answer ~= nil then
-		table.insert(out, "\n\nIts last answer:\n<answer>\n" .. digest.answer .. "\n</answer>")
+		table.insert(out, `\n\nIts last answer:\n<answer>\n{digest.answer}\n</answer>`)
 	end
 	return table.concat(out)
 end
 
 -- The titles the person took or dismissed, newest first.
-function suggest.turned_down(list)
-	local out = {}
+function suggest.turned_down(list: { Suggestion }): { string }
+	local out: { string } = {}
 	for at = #list, 1, -1 do
 		local s = list[at]
 		if s.status == "taken" or s.status == "dismissed" then
@@ -172,16 +225,16 @@ end
 
 -- `title` on one line, without quotes or trailing punctuation, at most
 -- TITLE_CHARS: nil when nothing is left.
-local OPENING = { '"', "'", "`", "“", "‘" }
-local CLOSING = { '"', "'", "`", "”", "’", ".", "!", "?", ":", ";", "," }
+local OPENING: { string } = { '"', "'", "`", "“", "‘" }
+local CLOSING: { string } = { '"', "'", "`", "”", "’", ".", "!", "?", ":", ";", "," }
 
 -- `s` without the strings of `list` it starts with (`at_end` false) or
 -- ends with: whole characters, never a byte of one.
-local function strip(s, list, at_end)
+local function strip(s: string, list: { string }, at_end: boolean): string
 	local cut = true
 	while cut do
 		cut = false
-		for _, mark in ipairs(list) do
+		for _, mark in list do
 			if not at_end and string.sub(s, 1, #mark) == mark then
 				s, cut = string.sub(s, #mark + 1), true
 			elseif at_end and #s >= #mark and string.sub(s, -#mark) == mark then
@@ -192,16 +245,16 @@ local function strip(s, list, at_end)
 	return s
 end
 
-function suggest.clean(title)
-	title = text.one_line(title or "")
+function suggest.clean(title: string?): string?
+	local cleaned: string = text.one_line(title or "")
 	repeat
-		local before = title
-		title = text.trim(strip(strip(title, OPENING, false), CLOSING, true))
-	until title == before
-	if title == "" then
+		local before = cleaned
+		cleaned = text.trim(strip(strip(cleaned, OPENING, false), CLOSING, true))
+	until cleaned == before
+	if cleaned == "" then
 		return nil
 	end
-	local kept = text.prefix(title, suggest.TITLE_CHARS)
+	local kept: string = text.prefix(cleaned, suggest.TITLE_CHARS)
 	return text.trim(kept)
 end
 
@@ -210,8 +263,15 @@ end
 -- most `keep` of them, oldest dropped first.
 suggest.KEEP_TURNED_DOWN = 20
 
-function suggest.merge(list, answered, run, model, at, count)
-	local out = array({})
+function suggest.merge(
+	list: { Suggestion },
+	answered: { RawSuggestion }?,
+	run: string?,
+	model: string,
+	at: number,
+	count: number
+): ({ Suggestion }, number)
+	local out: { Suggestion } = array({})
 	local down = 0
 	for at_ = #list, 1, -1 do
 		local s = list[at_]
@@ -220,26 +280,26 @@ function suggest.merge(list, answered, run, model, at, count)
 			table.insert(out, 1, s)
 		end
 	end
-	local seen = {}
-	for _, s in ipairs(out) do
+	local seen: { [string]: boolean } = {}
+	for _, s in out do
 		seen[string.lower(s.title)] = true
 	end
 	local added = 0
-	for n, given in ipairs(answered or {}) do
+	for n, given in answered or {} do
 		local title = suggest.clean(given.title)
-		local prompt = text.trim(given.prompt or "")
+		local prompt: string = text.trim(given.prompt or "")
 		if title ~= nil and prompt ~= "" and not seen[string.lower(title)] and added < count then
 			seen[string.lower(title)] = true
 			added += 1
 			table.insert(out, {
-				id = tostring(at) .. "-" .. n,
+				id = `{at}-{n}`,
 				title = title,
 				prompt = prompt,
 				why = text.trim(given.why or ""),
 				run = run,
 				model = model,
 				at = at,
-				status = "pending",
+				status = "pending" :: SuggestionStatus,
 			})
 		end
 	end
@@ -247,8 +307,8 @@ function suggest.merge(list, answered, run, model, at, count)
 end
 
 -- The pending suggestions shown at `now`, newest first.
-function suggest.pending(list, now)
-	local out = {}
+function suggest.pending(list: { Suggestion }, now: number): { Suggestion }
+	local out: { Suggestion } = {}
 	for at = #list, 1, -1 do
 		local s = list[at]
 		if s.status == "pending" and now - s.at < suggest.SHOWN_FOR then
@@ -260,7 +320,7 @@ end
 
 -- What the composer of a new run shows at `now`: the newest pending
 -- suggestion, as `{ placeholder, prompt }`, or nil.
-function suggest.hint(list, now)
+function suggest.hint(list: { Suggestion }, now: number): ComposerHint?
 	local s = suggest.pending(list, now)[1]
 	if s == nil then
 		return nil
@@ -271,8 +331,8 @@ end
 -- `list` with the pending suggestion whose prompt `input` is marked
 -- `status`, and whether one was: by its prompt, as Tab wrote it, or by
 -- its id.
-function suggest.mark(list, match, status)
-	for _, s in ipairs(list) do
+function suggest.mark(list: { Suggestion }, match: string, status: SuggestionStatus): ({ Suggestion }, boolean)
+	for _, s in list do
 		if s.status == "pending" and (s.id == match or text.trim(s.prompt) == text.trim(match)) then
 			s.status = status
 			return list, true
@@ -283,9 +343,9 @@ end
 
 -- The newest model of `wanted` (semantic tier like `"fast"` or family like
 -- `"luna"`) the plan offers, from `env.models`, or `wanted` when none match.
-function suggest.model_of(models, wanted)
+function suggest.model_of(models: { any }?, wanted: string): string
 	local found = heiko.find_model(models, wanted)
-	return found and found.id or wanted
+	return if found then found.id else wanted
 end
 
 return suggest
