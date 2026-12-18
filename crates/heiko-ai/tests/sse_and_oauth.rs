@@ -282,6 +282,7 @@ fn sse_events_decode_with_any_line_ends(tc: TestCase) {
         .map(|lines| SseEvent {
             event: None,
             data: lines.join("\n"),
+            id: None,
         })
         .collect();
     let mut bytes = Vec::new();
@@ -329,10 +330,12 @@ fn an_lf_line_then_a_crlf_blank_line_ends_an_event() {
             SseEvent {
                 event: None,
                 data: "one".into(),
+                id: None,
             },
             SseEvent {
                 event: None,
                 data: "two".into(),
+                id: None,
             },
         ]
     );

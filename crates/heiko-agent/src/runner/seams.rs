@@ -591,45 +591,17 @@ impl Runner {
         &mut self,
         message: &AssistantMessage,
     ) -> Option<(Arc<str>, String)> {
-        let mut decision = None;
-        let mut failures = Vec::new();
-        for plugin in &mut self.plugins {
-            match plugin.run.before_stop(message, &plugin.ctx).await {
-                Ok(StopDecision::Stop) => {}
-                Ok(StopDecision::Continue(text)) => {
-                    decision = Some((plugin.ctx.plugin().into(), text));
-                    break;
-                }
-                Err(error) => failures
-                    .push((plugin.ctx.plugin().into(), describe(&error))),
-            }
-        }
-        self.report_failures(&failures).await;
-        decision
+        self.sink().before_stop(message).await
     }
 
     /// Stores the usage plugins charged since the last write, if any.
     pub(super) async fn save_charged(&mut self) -> Result<(), StoreError> {
-        if !self.charged.lock().expect("not poisoned").has_unsaved() {
-            return Ok(());
-        }
-        self.persist_entries(Vec::new(), &Usage::default(), 0).await
+        self.sink().save_charged().await
     }
 
-    /// Hands an event to every plugin, in order, then to the subscriber;
-    /// what plugins charged goes first, then their reports. `RunStart`
-    /// stays first: what plugins charged or reported as the run started
-    /// follows it.
     /// Reports each plugin's failure at a seam as a
     /// `RunEvent::PluginError`, in order.
     pub(super) async fn report_failures(&mut self, failures: &Failures) {
-        for (plugin, message) in failures {
-            self.emit(RunEvent::PluginError {
-                run: self.run.clone(),
-                plugin: plugin.clone(),
-                message: message.clone(),
-            })
-            .await;
-        }
+        self.sink().report_failures(failures).await;
     }
 }

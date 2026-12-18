@@ -37,18 +37,23 @@ use heiko_ai::{
     },
     responses::request::{ReasoningEffort, Settings},
 };
-use heiko_store::{Entry, Status, Store, StoreError, TurnUsage};
+use heiko_store::{Entry, Store, StoreError, TurnUsage};
 use serde_json::{Map, Value};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     agent::Prompt,
-    error::describe,
     event::{RunEvent, StopReason},
-    plugin::{Charged, FinishedRun, Reports, StopDecision},
-    record::{Ending, RunRecord},
-    runner::{ActivePlugin, CANCELLED, Clock, RunResult, turn_usage},
+    plugin::{Charged, Reports},
+    record::RunRecord,
+    runner::{
+        ActivePlugin,
+        CANCELLED,
+        Clock,
+        RunResult,
+        sink::{RunSink, message_entry},
+    },
     tool::{RunId, ToolOutput},
 };
 
@@ -560,28 +565,8 @@ impl ExternalRunSession {
                 error_message: None,
                 timestamp: (self.clock)(),
             });
-        let mut continued: Option<(Arc<str>, String)> = None;
-        let mut failures: Vec<(Arc<str>, String)> = Vec::new();
-        for plugin in &mut self.plugins {
-            match plugin.run.before_stop(&last_assistant, &plugin.ctx).await {
-                Ok(StopDecision::Stop) => {}
-                Ok(StopDecision::Continue(message)) => {
-                    continued = Some((plugin.ctx.plugin().into(), message));
-                    break;
-                }
-                Err(error) => failures
-                    .push((plugin.ctx.plugin().into(), describe(&error))),
-            }
-        }
-        for (plugin, message) in failures {
-            self.emit(RunEvent::PluginError {
-                run: self.run.clone(),
-                plugin,
-                message,
-            })
-            .await;
-        }
-        let Some((by, text)) = continued else {
+        let Some((by, text)) = self.sink().before_stop(&last_assistant).await
+        else {
             return Ok(None);
         };
         let message = Message::User(UserMessage {
@@ -624,59 +609,37 @@ impl ExternalRunSession {
             };
             self.end_turn(Usage::default(), msg_stop, msg_err).await?;
         }
-        let total = self.total();
-        let text = crate::runner::last_text(&self.transcript);
-        let (status, error) = match &stop {
-            StopReason::Stop => (Status::Done, None),
-            StopReason::Limit(_) => (Status::Limit, None),
-            StopReason::Cancelled => (Status::Cancelled, None),
-            StopReason::Error(message) => {
-                (Status::Failed, Some(message.as_str()))
-            }
+        let record = self.record;
+        let transcript = self.transcript;
+        let own = self.own;
+        let request = self.settings;
+        let mut sink = RunSink {
+            run: &self.run,
+            parent: self.parent.as_ref(),
+            plugins: &mut self.plugins,
+            store: &self.store,
+            events: &mut self.events,
+            last_seq: &self.last_seq,
+            reports: &self.reports,
+            charged: &self.charged,
+            idle: false,
         };
-        self.save_charged().await?;
-        self.record
-            .end(Ending {
-                status,
-                result: Some(text.clone()),
-                error: error.map(str::to_owned),
-            })
-            .await?;
-        self.emit(RunEvent::RunEnd {
-            run: self.run.clone(),
-            parent: self.parent.clone(),
-            stop: stop.clone(),
-            cost: total.cost.total,
-        })
-        .await;
-        let finished = FinishedRun {
-            transcript: &self.transcript,
-            stop: &stop,
-            usage: &total,
-            text: &text,
-        };
-        for plugin in &mut self.plugins {
-            plugin.run.finish(&finished, &plugin.ctx).await;
-        }
-        let _ = self.save_charged().await;
-        let finish_reports =
-            std::mem::take(&mut *self.reports.lock().expect("not poisoned"));
-        let usage = self.total();
-        Ok(RunResult {
-            transcript: self.transcript,
-            stop,
-            usage,
-            text,
-            last_seq: self.last_seq.load(Ordering::SeqCst),
-            request: self.settings,
-            finish_reports,
-        })
+        sink.finish_run(record, transcript, stop, &own, None, request)
+            .await
     }
 
-    fn total(&self) -> Usage {
-        let mut total = self.own.clone();
-        total += &self.charged.lock().expect("not poisoned").total;
-        total
+    fn sink(&mut self) -> RunSink<'_> {
+        RunSink {
+            run: &self.run,
+            parent: self.parent.as_ref(),
+            plugins: &mut self.plugins,
+            store: &self.store,
+            events: &mut self.events,
+            last_seq: &self.last_seq,
+            reports: &self.reports,
+            charged: &self.charged,
+            idle: false,
+        }
     }
 
     async fn persist_entries(
@@ -685,88 +648,18 @@ impl ExternalRunSession {
         usage: &Usage,
         turns: u32,
     ) -> Result<(), StoreError> {
-        let mut combined = usage.clone();
-        let (unsaved, by) =
-            self.charged.lock().expect("not poisoned").take_unsaved();
-        combined += &unsaved;
-        let plugins: Vec<(Arc<str>, TurnUsage)> = by
-            .iter()
-            .map(|(plugin, u)| (plugin.clone(), turn_usage(u, 0)))
-            .collect();
-        let plugin_refs: Vec<(&str, TurnUsage)> =
-            plugins.iter().map(|(p, u)| (&**p, *u)).collect();
-        let tu = turn_usage(&combined, turns);
         if entries.is_empty()
             && turns == 0
-            && combined == Usage::default()
-            && plugin_refs.is_empty()
+            && *usage == Usage::default()
+            && !self.charged.lock().expect("not poisoned").has_unsaved()
         {
             return Ok(());
         }
-        match self
-            .store
-            .append_charged(&self.run.0, &entries, tu, &plugin_refs)
-            .await
-        {
-            Ok(last) => {
-                self.last_seq.fetch_max(last, Ordering::SeqCst);
-                Ok(())
-            }
-            Err(error) => {
-                self.charged
-                    .lock()
-                    .expect("not poisoned")
-                    .untake(&unsaved, by);
-                Err(error)
-            }
-        }
-    }
-
-    async fn save_charged(&mut self) -> Result<(), StoreError> {
-        if !self.charged.lock().expect("not poisoned").has_unsaved() {
-            return Ok(());
-        }
-        self.persist_entries(Vec::new(), &Usage::default(), 0).await
-    }
-
-    async fn flush_reports(&mut self) {
-        let reports =
-            std::mem::take(&mut *self.reports.lock().expect("not poisoned"));
-        for (plugin, body) in reports {
-            self.send_event(RunEvent::PluginReport {
-                run: self.run.clone(),
-                plugin,
-                body,
-            })
-            .await;
-        }
-    }
-
-    async fn send_event(&mut self, event: RunEvent) {
-        if let Some(tx) = &self.events {
-            let _ = tx.send(event).await;
-        }
+        self.sink().persist_entries(entries, usage, turns).await
     }
 
     async fn emit(&mut self, event: RunEvent) {
-        self.flush_reports().await;
-        for plugin in &mut self.plugins {
-            plugin.run.on_event(&event, &plugin.ctx).await;
-        }
-        self.flush_reports().await;
-        self.send_event(event).await;
-    }
-}
-
-fn message_entry(message: &Message) -> Entry {
-    let role = match message {
-        Message::User(_) => "user",
-        Message::Assistant(_) => "assistant",
-        Message::ToolResult(_) => "toolResult",
-    };
-    Entry::Message {
-        role: role.to_owned(),
-        body: serde_json::to_string(message).expect("message serializes"),
+        self.sink().emit(event).await;
     }
 }
 

@@ -5,6 +5,7 @@
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use futures_util::{
@@ -36,13 +37,33 @@ use crate::{
 pub struct SseEvent {
     pub event: Option<String>,
     pub data: String,
+    pub id: Option<String>,
 }
 
-/// Incremental, allocation-light SSE block decoder invariant to arbitrary byte
-/// chunking.
+/// Output of a frame-bounded [`SseDecoder`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SseFrame {
+    Event(SseEvent),
+    /// A line or event exceeded the configured `max_frame` byte limit and was
+    /// dropped.
+    TooLarge,
+}
+
+/// Incremental, allocation-light WHATWG SSE decoder invariant to arbitrary
+/// byte chunking. Handles `\n`, `\r\n`, and bare `\r` line endings, `event:`,
+/// `data:`, `id:` (`Last-Event-ID`), `retry:` (milliseconds), comments, and an
+/// optional maximum frame byte size.
 #[derive(Debug, Default)]
 pub struct SseDecoder {
-    buf: Vec<u8>,
+    last_id: Option<String>,
+    retry: Option<Duration>,
+    max_frame: Option<usize>,
+    after_cr: bool,
+    line: Vec<u8>,
+    skipping: bool,
+    data: String,
+    event: String,
+    too_large: bool,
 }
 
 impl SseDecoder {
@@ -50,80 +71,146 @@ impl SseDecoder {
         Self::default()
     }
 
-    /// Feeds raw bytes and returns every complete [`SseEvent`] delimited by
-    /// `\r\n\r\n` or `\n\n`.
+    /// Creates a decoder pre-seeded with `last_id` and a per-frame byte limit
+    /// `max_frame`.
+    pub fn with_limit(last_id: Option<String>, max_frame: usize) -> Self {
+        Self {
+            last_id,
+            max_frame: Some(max_frame),
+            ..Self::default()
+        }
+    }
+
+    /// Last `id:` field seen (or the initial `last_id`).
+    pub fn last_id(&self) -> Option<&str> {
+        self.last_id.as_deref()
+    }
+
+    /// Last valid `retry:` duration sent by the server, if any.
+    pub fn retry(&self) -> Option<Duration> {
+        self.retry
+    }
+
+    /// Feeds raw bytes and returns every complete [`SseEvent`] (dropping
+    /// oversized frames when a limit is configured).
     pub fn push(&mut self, bytes: &[u8]) -> Vec<SseEvent> {
-        self.buf.extend_from_slice(bytes);
+        self.push_frames(bytes)
+            .into_iter()
+            .filter_map(|frame| match frame {
+                SseFrame::Event(ev) => Some(ev),
+                SseFrame::TooLarge => None,
+            })
+            .collect()
+    }
+
+    /// Feeds raw bytes and returns every [`SseFrame`] (both decoded events and
+    /// [`SseFrame::TooLarge`] markers when `max_frame` is exceeded).
+    pub fn push_frames(&mut self, bytes: &[u8]) -> Vec<SseFrame> {
         let mut out = Vec::new();
-        while let Some((end, delim_len)) = find_sse_delimiter(&self.buf) {
-            if let Some(ev) = parse_block(&self.buf[..end]) {
-                out.push(ev);
+        for &byte in bytes {
+            let after_cr = std::mem::take(&mut self.after_cr);
+            if byte == b'\n' && after_cr {
+                continue;
             }
-            self.buf.drain(..end + delim_len);
+            if byte == b'\n' || byte == b'\r' {
+                self.after_cr = byte == b'\r';
+                let line = std::mem::take(&mut self.line);
+                if std::mem::take(&mut self.skipping) {
+                    self.too_large = true;
+                } else {
+                    self.process_line(
+                        &String::from_utf8_lossy(&line),
+                        &mut out,
+                    );
+                }
+            } else if !self.skipping {
+                self.line.push(byte);
+                if self.max_frame.is_some_and(|max| self.line.len() > max) {
+                    self.line.clear();
+                    self.skipping = true;
+                }
+            }
         }
         out
     }
 
     /// Flushes any trailing unterminated block at EOF.
     pub fn finish(&mut self) -> Option<SseEvent> {
-        if self.buf.is_empty() {
-            return None;
+        let mut out = Vec::new();
+        if !self.line.is_empty() {
+            let line = std::mem::take(&mut self.line);
+            if std::mem::take(&mut self.skipping) {
+                self.too_large = true;
+            } else {
+                self.process_line(&String::from_utf8_lossy(&line), &mut out);
+            }
         }
-        let tail = std::mem::take(&mut self.buf);
-        parse_block(&tail)
+        self.dispatch(&mut out);
+        out.into_iter().find_map(|frame| match frame {
+            SseFrame::Event(ev) => Some(ev),
+            SseFrame::TooLarge => None,
+        })
     }
-}
 
-/// Where the first event ends: at the first blank line, whatever ends
-/// the line before it and the blank line itself (LF or CRLF, mixed as
-/// the spec allows). Returns the end of the event's block and the length
-/// of the line ends that close it.
-fn find_sse_delimiter(buf: &[u8]) -> Option<(usize, usize)> {
-    let mut at = 0;
-    while let Some(lf) = buf[at..].iter().position(|&b| b == b'\n') {
-        let end = at + lf;
-        // The line end the block's last line has: `\r\n` or `\n`.
-        let start = if end > 0 && buf[end - 1] == b'\r' {
-            end - 1
-        } else {
-            end
+    fn process_line(&mut self, line: &str, out: &mut Vec<SseFrame>) {
+        if line.is_empty() {
+            self.dispatch(out);
+            return;
+        }
+        if line.starts_with(':') {
+            return;
+        }
+        let (field, value) = match line.split_once(':') {
+            Some((field, value)) => {
+                (field, value.strip_prefix(' ').unwrap_or(value))
+            }
+            None => (line, ""),
         };
-        // A blank line right after it.
-        match &buf[end + 1..] {
-            [b'\n', ..] => return Some((start, end + 2 - start)),
-            [b'\r', b'\n', ..] => return Some((start, end + 3 - start)),
+        match field {
+            "event" => value.clone_into(&mut self.event),
+            "data" => {
+                if self
+                    .max_frame
+                    .is_some_and(|max| self.data.len() + value.len() + 1 > max)
+                {
+                    self.too_large = true;
+                } else {
+                    self.data.push_str(value);
+                    self.data.push('\n');
+                }
+            }
+            "id" if !value.contains('\0') => {
+                self.last_id = Some(value.to_owned());
+            }
+            "retry"
+                if !value.is_empty()
+                    && value.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                if let Ok(millis) = value.parse::<u64>() {
+                    self.retry = Some(Duration::from_millis(millis));
+                }
+            }
             _ => {}
         }
-        at = end + 1;
     }
-    None
-}
 
-fn parse_block(block: &[u8]) -> Option<SseEvent> {
-    let text = String::from_utf8_lossy(block);
-    let mut event = None;
-    let mut data_lines = Vec::new();
-    for line in text.lines() {
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        if line.starts_with(':') {
-            continue;
+    fn dispatch(&mut self, out: &mut Vec<SseFrame>) {
+        let mut data = std::mem::take(&mut self.data);
+        let event = std::mem::take(&mut self.event);
+        if std::mem::take(&mut self.too_large) {
+            out.push(SseFrame::TooLarge);
+            return;
         }
-        if let Some(rest) = line.strip_prefix("event:") {
-            let trimmed = rest.trim();
-            if !trimmed.is_empty() {
-                event = Some(trimmed.to_owned());
-            }
-        } else if let Some(rest) = line.strip_prefix("data:") {
-            data_lines.push(rest.strip_prefix(' ').unwrap_or(rest));
+        if data.is_empty() {
+            return;
         }
+        data.pop();
+        out.push(SseFrame::Event(SseEvent {
+            event: (!event.is_empty()).then_some(event),
+            data,
+            id: self.last_id.clone(),
+        }));
     }
-    if data_lines.is_empty() {
-        return None;
-    }
-    Some(SseEvent {
-        event,
-        data: data_lines.join("\n"),
-    })
 }
 
 /// Provider-specific SSE byte-to-[`AssistantEvent`] parser plugged into

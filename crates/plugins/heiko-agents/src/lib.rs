@@ -94,19 +94,14 @@ pub fn package(name: &str, source: &str) -> Vec<(String, String)> {
     ]
 }
 
-/// Writes `text` to `path` whole or not at all: to a file beside it,
-/// then over it, through tokio's files.
+/// Writes `text` to `path` whole or not at all: to an owner-only temp file
+/// beside it, then renamed into place via [`heiko_ai::files::write_private_async`].
 #[cfg(feature = "host")]
 pub(crate) async fn write_atomic(
     path: &std::path::Path,
     text: &str,
 ) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        tokio::fs::create_dir_all(dir).await?;
-    }
-    let partial = path.with_extension("partial");
-    tokio::fs::write(&partial, text).await?;
-    tokio::fs::rename(partial, path).await
+    heiko_ai::files::write_private_async(path, text.as_bytes()).await
 }
 
 /// The host plugin's name, for both its halves.

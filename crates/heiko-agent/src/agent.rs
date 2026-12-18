@@ -698,6 +698,68 @@ impl Agent {
         }
     }
 
+    /// Starts a child sub-agent run on `input` that outlives the calling tool:
+    /// it records the calling run as its parent and joins its workflow, with
+    /// its own events, cancel token, and usage. When `fork_from_tool` is
+    /// `Some(tool_name)`, the child forks the calling run's transcript and
+    /// pending turn prelude.
+    pub fn spawn_child(
+        &self,
+        input: impl Into<String>,
+        ctx: &ToolCtx,
+        fork_from_tool: Option<&str>,
+    ) -> Result<Run, SubAgentError> {
+        let Some(scope) = &ctx.scope else {
+            return Err(SubAgentError::NotInRun);
+        };
+        let (fork_seq, prelude) = match fork_from_tool {
+            Some(tool_name) => {
+                let prelude = fork_prelude(&scope.turn, &scope.call, tool_name);
+                (Some(scope.stored), prelude)
+            }
+            None => (None, Vec::new()),
+        };
+        let launch = Launch {
+            start: Start::New(NewStart {
+                prelude,
+                ..NewStart::of(RunKind::Subagent {
+                    parent: ctx.run.0.to_string(),
+                    fork_seq,
+                })
+            }),
+            parent: Some(ctx.run.clone()),
+            workflow: scope.workflow.clone(),
+            cancel: CancellationToken::new(),
+            text_format: None,
+            events: Events::Own,
+            call: Some(scope.call.clone()),
+        };
+        Ok(self.launch(launch, Prompt::new(input), &scope.store))
+    }
+
+    /// Resumes an existing finished sub-agent `run` on `input`, outliving
+    /// the calling tool just like [`Self::spawn_child`].
+    pub fn resume_child(
+        &self,
+        run: &RunId,
+        input: impl Into<String>,
+        ctx: &ToolCtx,
+    ) -> Result<Run, SubAgentError> {
+        let Some(scope) = &ctx.scope else {
+            return Err(SubAgentError::NotInRun);
+        };
+        let launch = Launch {
+            start: Start::Resume(run.clone()),
+            parent: Some(ctx.run.clone()),
+            workflow: scope.workflow.clone(),
+            cancel: CancellationToken::new(),
+            text_format: None,
+            events: Events::Own,
+            call: Some(scope.call.clone()),
+        };
+        Ok(self.launch(launch, Prompt::new(input), &scope.store))
+    }
+
     /// Starts a run as `launch` describes it.
     fn launch(&self, launch: Launch, input: Prompt, store: &Store) -> Run {
         let id = match &launch.start {
@@ -1018,49 +1080,6 @@ impl SubAgent {
             events,
             call: Some(scope.call.clone()),
         }
-    }
-
-    /// Starts a sub-agent on `input` that outlives the call: it records
-    /// the calling run as its parent and joins its workflow, as
-    /// [`Agent::as_tool`]'s do, but it has its own events, its own cancel
-    /// token and its own usage. The caller goes on at once and follows
-    /// the returned [`Run`] itself.
-    pub fn spawn(
-        &self,
-        input: impl Into<String>,
-        ctx: &ToolCtx,
-    ) -> Result<Run, SubAgentError> {
-        let Some(scope) = &ctx.scope else {
-            return Err(SubAgentError::NotInRun);
-        };
-        let launch =
-            self.launch_for(ctx, scope, CancellationToken::new(), Events::Own);
-        Ok(self.agent.launch(launch, Prompt::new(input), &scope.store))
-    }
-
-    /// Resumes an existing finished sub-agent `run` on `input`, outliving
-    /// the call just like [`Self::spawn`]: it reopens `run` in the calling
-    /// run's store on its existing transcript, keeps its own events and
-    /// cancel token, and tags emitted events with the calling run as parent.
-    pub fn resume(
-        &self,
-        run: &RunId,
-        input: impl Into<String>,
-        ctx: &ToolCtx,
-    ) -> Result<Run, SubAgentError> {
-        let Some(scope) = &ctx.scope else {
-            return Err(SubAgentError::NotInRun);
-        };
-        let launch = Launch {
-            start: Start::Resume(run.clone()),
-            parent: Some(ctx.run.clone()),
-            workflow: scope.workflow.clone(),
-            cancel: CancellationToken::new(),
-            text_format: None,
-            events: Events::Own,
-            call: Some(scope.call.clone()),
-        };
-        Ok(self.agent.launch(launch, Prompt::new(input), &scope.store))
     }
 
     /// Runs the child to its end, and answers with its last text.

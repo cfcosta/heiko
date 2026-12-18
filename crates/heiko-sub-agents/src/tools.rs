@@ -433,10 +433,8 @@ impl Action for SpawnAction {
             .into());
         };
         let agent = (self.child)(child.workspace.clone(), &asked).await?;
-        let tool = agent.as_tool(SPAWN, "");
-        let tool = if fresh { tool } else { tool.forking() };
-        let run = tool
-            .spawn(task.clone(), &ctx)
+        let run = agent
+            .spawn_child(task.clone(), &ctx, (!fresh).then_some(SPAWN))
             .map_err(|error| ToolError::from(error.to_string()))?;
         let id = run.id();
         self.agents.follow(
@@ -929,8 +927,7 @@ impl Action for ResumeAction {
             (self.child)(resume_ctx.workspace.clone(), &resume_ctx.model)
                 .await?;
         let run = agent
-            .as_tool(RESUME_SUBAGENT, "")
-            .resume(&id, message.to_owned(), &ctx)
+            .resume_child(&id, message.to_owned(), &ctx)
             .map_err(|error| ToolError::from(error.to_string()))?;
         let land = resume_ctx.land;
         self.agents
@@ -1044,10 +1041,7 @@ impl RefusingTool {
 
     /// `await_subagents` on a sub-agent.
     pub fn await_subagents(policy: &SubAgentConfig) -> Self {
-        Self::refusing(
-            Declaration::await_subagents(),
-            &policy.only_main_spawns,
-        )
+        Self::refusing(Declaration::await_subagents(), &policy.only_main_spawns)
     }
 
     /// `poll_subagents` on a sub-agent.
@@ -1102,8 +1096,7 @@ mod tests {
         use heiko_agent::tool::{AgentTool as _, Exposure};
         let agents = SubAgents::default();
         let await_tool = AwaitSubAgents::new(agents);
-        let refused =
-            RefusingTool::await_subagents(&SubAgentConfig::default());
+        let refused = RefusingTool::await_subagents(&SubAgentConfig::default());
         assert_eq!(await_tool.name(), refused.name());
         assert_eq!(await_tool.description(), refused.description());
         assert_eq!(await_tool.parameters(), refused.parameters());
@@ -1215,8 +1208,7 @@ mod tests {
             .clone();
         assert_eq!(results[0]["status"], "timeout");
 
-        let refused =
-            RefusingTool::await_subagents(&SubAgentConfig::default());
+        let refused = RefusingTool::await_subagents(&SubAgentConfig::default());
         let err = refused
             .call(json!({ "run_ids": ["sub-slow"] }), ToolCtx::detached())
             .await
@@ -1253,10 +1245,7 @@ mod tests {
         let policy = SubAgentConfig::default();
 
         for (live, refused) in [
-            (
-                &poll as &dyn AgentTool,
-                RefusingTool::poll(&policy),
-            ),
+            (&poll as &dyn AgentTool, RefusingTool::poll(&policy)),
             (&steer, RefusingTool::steer(&policy)),
             (&stop, RefusingTool::stop(&policy)),
         ] {

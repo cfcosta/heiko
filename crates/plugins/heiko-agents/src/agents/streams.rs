@@ -90,10 +90,7 @@ impl Agents {
             self.0.env.refresh();
             // The server's `retry:` is the least it waits, within the
             // longest wait.
-            let wait =
-                stream::wait(failures.max(1), first, longest, stream::jitter())
-                    .max(retry.unwrap_or_default())
-                    .min(longest);
+            let wait = stream::backoff(failures, first, longest, retry);
             tokio::select! {
                 biased;
                 () = cancel.cancelled() => break,

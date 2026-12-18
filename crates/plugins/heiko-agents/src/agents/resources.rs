@@ -106,7 +106,7 @@ impl Agents {
             }
             self.0.env.refresh();
             let wait = wait.unwrap_or_else(|| {
-                stream::wait(failures.max(1), first, longest, stream::jitter())
+                stream::backoff(failures, first, longest, None)
             });
             let checkout = self.0.root.join(agent);
             let changed = async {

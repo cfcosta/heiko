@@ -18,7 +18,11 @@ use std::{
 
 use base64::Engine;
 use futures_util::StreamExt;
-use heiko_ai::http::Dialer;
+use heiko_ai::{
+    http::Dialer,
+    retry::{RetryPolicy, jitter},
+    sse::{SseDecoder, SseFrame},
+};
 use heiko_net::http;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -103,28 +107,20 @@ impl Streamed {
 }
 
 /// How long a stream that failed `failures` times in a row waits before
-/// it opens again: `first`, doubling with each failure, at most
-/// `longest`, give or take a fifth by `jitter` (from 0 to 1).
-pub fn wait(
+/// it opens again, using [`heiko_ai::retry::RetryPolicy`] with full jitter
+/// and an optional server `retry:` floor.
+pub fn backoff(
     failures: u32,
     first: Duration,
     longest: Duration,
-    jitter: f64,
+    hint: Option<Duration>,
 ) -> Duration {
-    let doublings = failures.saturating_sub(1).min(30);
-    let base = (first.as_secs_f64() * f64::from(1u32 << doublings))
-        .min(longest.as_secs_f64());
-    Duration::from_secs_f64(base * (0.8 + 0.4 * jitter.clamp(0.0, 1.0)))
-        .min(longest)
-}
-
-/// A number from 0 to 1 that differs from one call to the next: enough
-/// to keep streams that fail together from opening again together.
-pub fn jitter() -> f64 {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.subsec_nanos());
-    f64::from(nanos % 1000) / 1000.0
+    RetryPolicy {
+        max_attempts: u32::MAX,
+        base: first,
+        max_delay: longest,
+    }
+    .delay_with_hint(failures.max(1), jitter(), hint)
 }
 
 /// One frame of a stream, as `parse` reads it.
@@ -146,136 +142,40 @@ pub enum Read {
     TooLarge,
 }
 
-/// Reads `text/event-stream` as it comes, chunk by chunk, into frames:
-/// the event's name (`message` when the server named none), its data
-/// (its `data:` lines, joined) and the last id. Comments, a keep-alive
-/// among them, and events with no data are no frame. Lines end in `\n`,
-/// `\r\n` or `\r`. A `retry:` field sets how long to wait before
-/// opening again ([`Self::retry`]).
-#[derive(Debug, Default)]
-pub struct Sse {
-    last_id: Option<String>,
-    /// How long the server asked to wait before opening again.
-    retry: Option<Duration>,
-    /// The last byte ended a line with `\r`: a `\n` right after it ends
-    /// no other.
-    after_cr: bool,
-    line: Vec<u8>,
-    /// The line going is longer than a frame may be: it is dropped up
-    /// to its end.
-    skipping: bool,
-    data: String,
-    event: String,
-    /// The event going is longer than a frame may be.
-    too_large: bool,
-}
+/// Thin adapter over [`heiko_ai::sse::SseDecoder`] producing [`Read`] frames
+/// for agent triggers.
+#[derive(Debug)]
+pub struct Sse(SseDecoder);
 
 impl Sse {
-    /// A reader whose last id, before the server gives one, is
-    /// `last_id`.
     pub fn new(last_id: Option<String>) -> Self {
-        Self {
-            last_id,
-            ..Self::default()
-        }
+        Self(SseDecoder::with_limit(last_id, MAX_FRAME))
     }
 
-    /// How long the server last asked to wait before the stream opens
-    /// again, in a `retry:` field.
     pub fn retry(&self) -> Option<Duration> {
-        self.retry
+        self.0.retry()
     }
 
-    /// The frames `bytes` finish.
+    pub fn last_id(&self) -> Option<&str> {
+        self.0.last_id()
+    }
+
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<Read> {
-        let mut out = Vec::new();
-        for &byte in bytes {
-            let after_cr = std::mem::take(&mut self.after_cr);
-            if byte == b'\n' && after_cr {
-                continue;
-            }
-            if byte == b'\n' || byte == b'\r' {
-                self.after_cr = byte == b'\r';
-                let line = std::mem::take(&mut self.line);
-                if std::mem::take(&mut self.skipping) {
-                    self.too_large = true;
-                } else {
-                    self.line(&String::from_utf8_lossy(&line), &mut out);
+        self.0
+            .push_frames(bytes)
+            .into_iter()
+            .map(|frame| match frame {
+                SseFrame::TooLarge => Read::TooLarge,
+                SseFrame::Event(ev) => {
+                    let name = ev.event.as_deref().unwrap_or("message");
+                    let mut value = json!({ "event": name, "data": ev.data });
+                    if let Some(id) = &ev.id {
+                        value["id"] = json!(id);
+                    }
+                    Read::Frame(Frame { value, id: ev.id })
                 }
-            } else if !self.skipping {
-                self.line.push(byte);
-                if self.line.len() > MAX_FRAME {
-                    self.line.clear();
-                    self.skipping = true;
-                }
-            }
-        }
-        out
-    }
-
-    fn line(&mut self, line: &str, out: &mut Vec<Read>) {
-        if line.is_empty() {
-            self.dispatch(out);
-            return;
-        }
-        if line.starts_with(':') {
-            return;
-        }
-        let (field, value) = match line.split_once(':') {
-            Some((field, value)) => {
-                (field, value.strip_prefix(' ').unwrap_or(value))
-            }
-            None => (line, ""),
-        };
-        match field {
-            "event" => value.clone_into(&mut self.event),
-            "data" => {
-                if self.data.len() + value.len() + 1 > MAX_FRAME {
-                    self.too_large = true;
-                } else {
-                    self.data.push_str(value);
-                    self.data.push('\n');
-                }
-            }
-            "id" if !value.contains('\0') => {
-                self.last_id = Some(value.to_owned());
-            }
-            "retry"
-                if !value.is_empty()
-                    && value.bytes().all(|b| b.is_ascii_digit()) =>
-            {
-                if let Ok(millis) = value.parse::<u64>() {
-                    self.retry = Some(Duration::from_millis(millis));
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn dispatch(&mut self, out: &mut Vec<Read>) {
-        let mut data = std::mem::take(&mut self.data);
-        let event = std::mem::take(&mut self.event);
-        if std::mem::take(&mut self.too_large) {
-            out.push(Read::TooLarge);
-            return;
-        }
-        if data.is_empty() {
-            return;
-        }
-        data.pop();
-        let name = if event.is_empty() {
-            "message".to_owned()
-        } else {
-            event
-        };
-        let mut value = json!({ "event": name, "data": data });
-        if let Some(id) = &self.last_id {
-            value["id"] = json!(id);
-        }
-        out.push(Read::Frame(Frame {
-            value,
-            id: self.last_id.clone(),
-        }));
+            })
+            .collect()
     }
 }
 
@@ -629,7 +529,7 @@ mod tests {
             got.extend(frames(sse.feed(&bytes[pair[0]..pair[1]])));
         }
         assert_eq!(got, expected, "{:?}", String::from_utf8_lossy(&bytes));
-        assert_eq!(sse.last_id, last_id);
+        assert_eq!(sse.last_id(), last_id.as_deref());
         assert_eq!(sse.retry(), retry);
     }
 

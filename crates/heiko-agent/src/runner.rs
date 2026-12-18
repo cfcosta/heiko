@@ -54,7 +54,7 @@ use heiko_ai::{
     responses::request::Settings,
     retry::{Class, RetryPolicy},
 };
-use heiko_store::{Entry, RewriteStats, Status, Store, StoreError, TurnUsage};
+use heiko_store::{Entry, RewriteStats, Store, StoreError, TurnUsage};
 use serde_json::Value;
 use tokio::{
     sync::{mpsc, oneshot},
@@ -80,17 +80,15 @@ use crate::{
         ContextView,
         Conversation,
         Decision,
-        FinishedRun,
         PluginCtx,
         PluginRun,
         RequestView,
         Rewrite,
-        StopDecision,
         ToolCall,
         ToolResultView,
         Trigger,
     },
-    record::{Ending, RunRecord},
+    record::RunRecord,
     tool::{
         AgentTool,
         Catalog,
@@ -118,8 +116,10 @@ pub(crate) mod respond;
 
 use respond::Ended;
 mod seams;
+pub(crate) mod sink;
 mod toolbox;
 
+use self::sink::{RunSink, message_entry as entry};
 pub(crate) use self::toolbox::{LoopTool, Toolbox};
 
 /// The text of a tool call's result when the response was cut off by the
@@ -594,57 +594,29 @@ impl Runner {
             own, transcript, ..
         } = turns;
         self.mirror_context(&transcript).await;
-        let total = self.total(&own);
-        let text = last_text(&transcript);
-        let (status, error) = match &stop {
-            StopReason::Stop => (Status::Done, None),
-            StopReason::Limit(_) => (Status::Limit, None),
-            StopReason::Cancelled => (Status::Cancelled, None),
-            StopReason::Error(message) => {
-                (Status::Failed, Some(message.as_str()))
-            }
+        let request = self.session.settings().clone();
+        let record = self.record;
+        let children = self.children;
+        let mut sink = RunSink {
+            run: &self.run,
+            parent: self.parent.as_ref(),
+            plugins: &mut self.plugins,
+            store: &self.store,
+            events: &mut self.events,
+            last_seq: &self.last_seq,
+            reports: &self.reports,
+            charged: &self.charged,
+            idle: self.idle,
         };
-        self.save_charged().await?;
-        self.record
-            .end(Ending {
-                status,
-                result: Some(text.clone()),
-                error: error.map(str::to_owned),
-            })
-            .await?;
-        self.emit(RunEvent::RunEnd {
-            run: self.run.clone(),
-            parent: self.parent.clone(),
-            stop: stop.clone(),
-            cost: total.cost.total,
-        })
-        .await;
-        let finished = FinishedRun {
-            transcript: &transcript,
-            stop: &stop,
-            usage: &total,
-            text: &text,
-        };
-        for plugin in &mut self.plugins {
-            plugin.run.finish(&finished, &plugin.ctx).await;
-        }
-        // What plugins charged while finishing still counts. The run is
-        // stored as ended, so a failure here loses only those charges,
-        // as a plugin's failing `finish` loses its work, and the run
-        // keeps its result.
-        let _ = self.save_charged().await;
-        let finish_reports =
-            std::mem::take(&mut *self.reports.lock().expect("not poisoned"));
-        let usage = self.total(&own);
-        Ok(RunResult {
+        sink.finish_run(
+            record,
             transcript,
             stop,
-            usage,
-            text,
-            last_seq: self.last_seq.load(Ordering::SeqCst),
-            request: self.session.settings().clone(),
-            finish_reports,
-        })
+            &own,
+            Some(&children),
+            request,
+        )
+        .await
     }
 
     /// Offers the transcript for a rewrite while the run is idle, and
@@ -725,53 +697,26 @@ impl Runner {
         .await;
     }
 
+    fn sink(&mut self) -> RunSink<'_> {
+        RunSink {
+            run: &self.run,
+            parent: self.parent.as_ref(),
+            plugins: &mut self.plugins,
+            store: &self.store,
+            events: &mut self.events,
+            last_seq: &self.last_seq,
+            reports: &self.reports,
+            charged: &self.charged,
+            idle: self.idle,
+        }
+    }
+
     async fn emit(&mut self, event: RunEvent) {
-        let starts = matches!(event, RunEvent::RunStart { .. });
-        if starts {
-            self.deliver(event.clone()).await;
-        }
-        self.flush().await;
-        if !starts {
-            self.deliver(event).await;
-        }
+        self.sink().emit(event).await;
     }
 
-    /// Emits what plugins charged, then what they reported, since the
-    /// last event.
     async fn flush(&mut self) {
-        let charges = std::mem::take(
-            &mut self.charged.lock().expect("not poisoned").unreported,
-        );
-        for (plugin, usage) in charges {
-            self.deliver(RunEvent::PluginCharged {
-                run: self.run.clone(),
-                plugin,
-                usage,
-            })
-            .await;
-        }
-        let reports =
-            std::mem::take(&mut *self.reports.lock().expect("not poisoned"));
-        for (plugin, body) in reports {
-            self.deliver(RunEvent::PluginReport {
-                run: self.run.clone(),
-                plugin,
-                body,
-            })
-            .await;
-        }
-    }
-
-    async fn deliver(&mut self, event: RunEvent) {
-        for plugin in &mut self.plugins {
-            plugin.run.on_event(&event, &plugin.ctx).await;
-        }
-        if let Some(events) = &self.events
-            && events.send(event).await.is_err()
-        {
-            // The subscriber is gone; the run goes on without one.
-            self.events = None;
-        }
+        self.sink().flush().await;
     }
 
     fn user(&self, text: String) -> Message {
@@ -881,45 +826,7 @@ impl Runner {
         usage: &Usage,
         turns: u32,
     ) -> Result<(), StoreError> {
-        let mut usage = usage.clone();
-        let (unsaved, by) =
-            self.charged.lock().expect("not poisoned").take_unsaved();
-        usage += &unsaved;
-        let plugins = plugin_usage(&by);
-        let plugins: Vec<(&str, TurnUsage)> = plugins
-            .iter()
-            .map(|(plugin, usage)| (&**plugin, *usage))
-            .collect();
-        let usage = turn_usage(&usage, turns);
-        let appended = if self.idle {
-            self.store
-                .append_idle(&self.run.0, &entries, usage, &plugins)
-                .await
-        } else {
-            self.store
-                .append_charged(&self.run.0, &entries, usage, &plugins)
-                .await
-        };
-        let last = match appended {
-            Ok(last) => last,
-            Err(error) => {
-                // Not stored: charge it again with the next write.
-                self.charged
-                    .lock()
-                    .expect("not poisoned")
-                    .untake(&unsaved, by);
-                return Err(error);
-            }
-        };
-        self.last_seq.fetch_max(last, Ordering::SeqCst);
-        Ok(())
-    }
-}
-
-fn entry(message: &Message) -> Entry {
-    Entry::Message {
-        role: message.role().to_owned(),
-        body: serde_json::to_string(message).expect("messages serialize"),
+        self.sink().persist_entries(entries, usage, turns).await
     }
 }
 
@@ -931,13 +838,6 @@ fn symbolic_handle_entry(
         body: serde_json::to_string(handle)
             .expect("symbolic handle serializes"),
     }
-}
-
-/// What each plugin charged, as the store takes it.
-fn plugin_usage(by: &[(Arc<str>, Usage)]) -> Vec<(Arc<str>, TurnUsage)> {
-    by.iter()
-        .map(|(plugin, usage)| (plugin.clone(), turn_usage(usage, 0)))
-        .collect()
 }
 
 /// `usage` as the store takes it, ending `turns` model turns.
