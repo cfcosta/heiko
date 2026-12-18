@@ -1,5 +1,5 @@
-# Nightly tier: heavy E2E suites, state-machine models, jj/git CLI parity,
-# and extended ignored properties that ci.yml leaves out for fast feedback.
+# Nightly tier: full workspace test suite (fast tests, heavy E2E suites,
+# state-machine models, jj/git CLI parity, and extended ignored properties).
 name: Nightly
 
 on:
@@ -13,8 +13,8 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
-  extended:
-    name: Models & extended properties
+  tests:
+    name: Full test suite
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -33,16 +33,15 @@ jobs:
       - name: Allow user namespaces
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      # In release-tests so property/model loops execute at full speed.
+      # Run in release-tests so property/model loops execute at full speed.
       # Live decider tests (`the_real_decide_*`) need TYPESAFE_API_KEY and
       # run by hand.
-      - name: Model and heavy E2E tests
+      - name: Workspace tests
         run: >-
           nix develop -c cargo nextest run
           --cargo-profile release-tests
           --workspace
           --no-fail-fast
-          --profile models
 
       - name: Extended properties
         if: ${{ !cancelled() }}

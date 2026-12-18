@@ -1,7 +1,5 @@
-# Fast Check tier: every push and pull request. Lint, fast tests, and
-# dependency checks run in parallel so each job caches only one Cargo
-# profile and finishes in a few minutes. Heavy E2E, property, and model
-# suites run in nightly.yml.
+# Push and pull request checks: formatting, flake evaluation, and Nix build.
+# Full test suites run in nightly.yml.
 name: CI
 
 on:
@@ -15,16 +13,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  CARGO_TERM_COLOR: always
-  CARGO_INCREMENTAL: 0
-  CARGO_PROFILE_DEV_DEBUG: 0
-
 jobs:
-  lint:
-    name: Lint (fmt, clippy, sqlx)
+  check:
+    name: Nix fmt, flake check & build
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     permissions:
       id-token: write
       contents: read
@@ -33,111 +26,12 @@ jobs:
       - uses: ./.github/actions/free-disk
       - uses: DeterminateSystems/determinate-nix-action@main
       - uses: DeterminateSystems/flakehub-cache-action@main
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: lint
-          cmd-format: nix develop -c {0}
 
-      - name: Format
-        run: nix develop -c cargo fmt --all -- --check
+      - name: Check formatting
+        run: nix fmt -- --ci
 
-      - name: Clippy (workspace + no-default-features phone checks)
-        run: |
-          nix develop -c bash -euo pipefail -c '
-            cargo clippy --workspace --all-targets -- -D warnings
-            cargo clippy -p heiko-ui-rune -p heiko-ui-state --all-targets -- -D warnings
-            for plugin in heiko-agents heiko-chatgpt heiko-decide heiko-direnv heiko-mcp heiko-phones heiko-vcs; do
-              cargo clippy -p "$plugin" --no-default-features --lib -- -D warnings
-            done
-            cargo check --locked -p heiko-ui-state
-          '
+      - name: Check flake
+        run: nix flake check
 
-      - name: sqlx offline metadata is current
-        working-directory: crates/heiko-store-sqlite
-        run: |
-          export DATABASE_URL="sqlite://$RUNNER_TEMP/heiko-store-ci.db"
-          nix develop -c bash -euo pipefail -c '
-            sqlx database setup
-            cargo sqlx prepare --check -- -p heiko-store-sqlite
-          '
-
-  test:
-    name: Fast tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    permissions:
-      id-token: write
-      contents: read
-    steps:
-      - uses: actions/checkout@v6
-      - uses: ./.github/actions/free-disk
-      - uses: DeterminateSystems/determinate-nix-action@main
-      - uses: DeterminateSystems/flakehub-cache-action@main
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ci-tests
-          cmd-format: nix develop -c {0}
-
-      # Ubuntu's AppArmor keeps unprivileged processes out of user
-      # namespaces, which bwrap makes an agent's sandbox in
-      # (heiko-agents' sandbox test runs a real one).
-      - name: Allow user namespaces
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-
-      # Uses the fast ci-tests profile (debug = 0, opt-level = 0 for
-      # workspace crates, opt-level = 2 for hot C/VM/crypto deps) so
-      # binaries stay small without paying 11+ min of release codegen.
-      - name: Tests
-        env:
-          HEIKO_TEST_CASES: "20"
-        run: >-
-          nix develop -c cargo nextest run
-          --cargo-profile ci-tests
-          --workspace
-          --no-fail-fast
-          --profile ci
-
-  dependencies:
-    name: Dependencies (advisories, bans, licenses, sources)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      id-token: write
-      contents: read
-    steps:
-      - uses: actions/checkout@v6
-      - uses: DeterminateSystems/determinate-nix-action@main
-      - uses: DeterminateSystems/flakehub-cache-action@main
-      - run: nix develop -c cargo deny check
-
-  local-signoff:
-    name: Local sign-off
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      statuses: read
-    steps:
-      - name: Check local-signoff commit status
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TARGET_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          status_line=$(gh api "repos/${{ github.repository }}/commits/${TARGET_SHA}/status" \
-            --jq '[.statuses[] | select(.context == "local-signoff")][0] | if . == null then "" else "\(.state)\t\(.description)\t\(.updated_at)" end')
-          if [ -n "$status_line" ]; then
-            IFS=$'\t' read -r state description updated_at <<<"$status_line"
-            echo "Local sign-off (${TARGET_SHA:0:12}): ${state} — ${description} (${updated_at})"
-            {
-              echo "### Local sign-off"
-              echo "- Commit \`${TARGET_SHA:0:12}\`: **${state}** — ${description} (\`${updated_at}\`)"
-              echo "- Authoritative CI jobs (\`lint\`, \`test\`, \`dependencies\`) still run in full."
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "No local-signoff status recorded for ${TARGET_SHA:0:12} (informational only)."
-            {
-              echo "### Local sign-off"
-              echo "- No local sign-off recorded for \`${TARGET_SHA:0:12}\`."
-              echo "- Run \`./scripts/signoff.sh\` locally to verify and stamp this commit."
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
+      - name: Build app
+        run: nix build --no-link

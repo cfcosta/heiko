@@ -16,9 +16,21 @@ heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["io-util", "process", "rt", "sync", "time"], optional = true }
+tokio = { workspace = true, features = [
+  "io-util",
+  "process",
+  "rt",
+  "sync",
+  "time",
+], optional = true }
 tokio-util = { workspace = true, optional = true }
 which = { workspace = true, optional = true }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "io-util", "process", "time"] }
+tokio = { workspace = true, features = [
+  "macros",
+  "rt-multi-thread",
+  "io-util",
+  "process",
+  "time",
+] }
