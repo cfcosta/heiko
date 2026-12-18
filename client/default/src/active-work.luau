@@ -18,38 +18,82 @@ local function render_row(
 			}),
 			"active-run-" .. row.run
 		),
-		{ tone = kit.run_tone(row.status) }
+		{
+			variant = "ghost",
+			mark = kit.run_group(row.status),
+			grow = true,
+		}
 	)
+	-- The button grows along a row of its own: straight in the stack
+	-- below it would have no width, and without grow its label would
+	-- centre over the metadata line beneath it.
+	local open_line = ui.style(ui.row({ open_btn }), { spacing = "none" })
 	local context_text = kit.caption(row.context)
+	local unread = kit.non_empty(row.unread_label)
 
 	local control: heiko.Piece
 	if row.live and row.cancelling then
 		control = kit.caption("Cancelling…")
 	elseif row.live then
-		control = ui.button(
-			"Stop",
-			kit.dispatch({ kind = "active_work_stop", run = row.run }),
-			"active-stop-" .. row.run
+		control = ui.style(
+			ui.button(
+				"Stop",
+				kit.dispatch({ kind = "active_work_stop", run = row.run }),
+				"active-stop-" .. row.run
+			),
+			{ variant = "ghost" }
 		)
 	else
-		control = ui.button(
-			"Close",
-			kit.dispatch({ kind = "active_work_close", run = row.run }),
-			"active-close-" .. row.run
+		control = ui.style(
+			ui.button(
+				"Close",
+				kit.dispatch({ kind = "active_work_close", run = row.run }),
+				"active-close-" .. row.run
+			),
+			{ variant = "ghost" }
 		)
 	end
 
 	if compact then
-		return kit.stack({ open_btn, context_text, control }, "none")
+		local top_row = ui.style(
+			ui.row({ open_btn, control }),
+			{ justify = "between", align = "center", spacing = "small" }
+		)
+		local meta: heiko.Piece = if unread
+			then ui.style(
+				ui.row({ context_text, kit.caption(unread, "warn") }),
+				{ justify = "between", align = "center", spacing = "small" }
+			)
+			else context_text
+		return ui.style(
+			ui.stack({ top_row, meta }),
+			{ surface = "inset", spacing = "none" }
+		)
 	end
 
-	local line: { heiko.Piece } = { kit.stack({ open_btn, context_text }, "none") }
-	local unread = kit.non_empty(row.unread_label)
-	if unread then
-		table.insert(line, kit.caption(unread))
-	end
-	table.insert(line, control)
-	return kit.row(line, "small")
+	local left_col = ui.style(
+		ui.stack({ open_line, context_text }),
+		{ spacing = "none", grow = true }
+	)
+	local trailing: heiko.Piece = if unread
+		then ui.style(
+			ui.row({ kit.caption(unread, "warn"), control }),
+			{ spacing = "small", align = "center" }
+		)
+		else control
+	return ui.style(
+		ui.row({ left_col, trailing }),
+		{ surface = "inset", justify = "between", align = "center", spacing = "normal" }
+	)
+end
+
+local function render_lane_header(lane: heiko.ActiveWorkLane): heiko.Piece
+	local label = string.format("%s (%d)", lane.title, lane.count)
+	local tone: kit.Tone = if lane.accent then "warn" else "neutral"
+	return ui.style(
+		ui.row({ kit.caption(label, tone) }),
+		{ surface = "table_head", spacing = "normal", align = "center" }
+	)
 end
 
 local function render(
@@ -68,16 +112,23 @@ local function render(
 
 	local body_items: { heiko.Piece } = {}
 	for _, lane in active.lanes do
-		local section_items: { heiko.Piece } = {
-			kit.caption(string.format("%s (%d)", lane.title, lane.count), if lane.accent then "warn" else "neutral"),
-		}
+		local row_items: { heiko.Piece } = {}
 		for _, row in lane.rows do
-			table.insert(section_items, render_row(row, compact))
+			table.insert(row_items, render_row(row, compact))
 		end
-		table.insert(body_items, kit.stack(section_items, "small"))
+		table.insert(
+			body_items,
+			ui.style(
+				ui.stack({
+					render_lane_header(lane),
+					ui.style(ui.stack(row_items), { spacing = "none" }),
+				}),
+				{ spacing = "none" }
+			)
+		)
 	end
 
-	return ui.with_header(header, kit.stack(body_items, "normal"))
+	return ui.with_header(header, kit.stack(body_items, "large"))
 end
 
 return table.freeze({ render = render })
