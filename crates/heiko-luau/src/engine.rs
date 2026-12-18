@@ -24,7 +24,7 @@ use std::{
         Arc,
         Mutex,
         OnceLock,
-        atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -43,7 +43,6 @@ use mlua::{
     Thread,
     UserData,
     Value as LuaValue,
-    VmState,
     chunk::ChunkMode,
     thread::ThreadStatus,
 };
@@ -95,11 +94,6 @@ pub const MAX_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
 
 /// The chunk name errors carry: `codemode:3: ...`.
 const CHUNK: &str = "codemode";
-
-const RUNNING: u8 = 0;
-const TIMED_OUT: u8 = 1;
-const CANCELLED: u8 = 2;
-const EXITED: u8 = 3;
 
 /// Unforgeable userdata sentinel used by the Luau prelude to mark host-op yields.
 struct YieldTag;
@@ -787,7 +781,7 @@ impl Scheduler {
     fn drain_ready(&mut self) -> Turn {
         let mut pending_ops = Vec::new();
         while let Some((tid, args)) = self.ready.pop_front() {
-            if self.state.stop.load(Ordering::SeqCst) != RUNNING {
+            if self.state.budget.is_stopped() {
                 break;
             }
             let Some(thread) =
@@ -1244,7 +1238,7 @@ async fn drive(
                 .set(name.as_str(), crate::value::to_lua(&lua, value)?)?;
         }
         lua.set_memory_limit(MEMORY_LIMIT)?;
-        set_interrupt(&lua, state);
+        state.budget.install(&lua);
         let function = lua
             .load(code)
             .set_name(format!("={CHUNK}"))
@@ -1292,21 +1286,16 @@ async fn drive(
                 Err(join_err) => break Ended::Finished(Err(Failure::Sandbox(join_err.to_string()))),
             },
             () = state.exit.notified() => {
-                state
-                    .stop
-                    .compare_exchange(RUNNING, EXITED, Ordering::SeqCst, Ordering::SeqCst)
-                    .ok();
+                state.budget.exit();
                 let _ = step_task.await;
                 break Ended::Exited;
             }
             () = state.cancel.cancelled() => {
-                state.stop.store(CANCELLED, Ordering::SeqCst);
                 state.budget.trip(TripReason::Cancelled);
                 let _ = step_task.await;
                 break Ended::Cancelled;
             }
             () = &mut timer => {
-                state.stop.store(TIMED_OUT, Ordering::SeqCst);
                 state.budget.trip(TripReason::Timeout);
                 let _ = step_task.await;
                 break Ended::TimedOut;
@@ -1343,15 +1332,14 @@ async fn drive(
     };
 
     if matches!(ended, Ended::Cancelled) {
-        state.stop.store(CANCELLED, Ordering::SeqCst);
         state.budget.trip(TripReason::Cancelled);
     }
     if matches!(ended, Ended::TimedOut) {
-        state.stop.store(TIMED_OUT, Ordering::SeqCst);
         state.budget.trip(TripReason::Timeout);
     }
     drop(in_flight);
-    state.budget.disarm();
+    let exited = state.budget.is_exited();
+    let tripped = state.budget.disarm();
     state
         .modules
         .lock()
@@ -1359,12 +1347,14 @@ async fn drive(
         .clear();
     drop(sched);
 
-    match (state.stop.load(Ordering::SeqCst), ended) {
-        (TIMED_OUT, _) => Err(Failure::TimedOut { timeout_ms: 0 }),
-        (CANCELLED, _) => Err(Failure::Cancelled),
-        (EXITED, _) | (_, Ended::Exited) => Ok(Vec::new()),
-        (_, Ended::Finished(result)) => result,
-        (_, Ended::Cancelled | Ended::TimedOut) => unreachable!("stop is set"),
+    match (tripped, exited, ended) {
+        (Some(TripReason::Timeout | TripReason::Instructions), _, _)
+        | (_, _, Ended::TimedOut) => Err(Failure::TimedOut { timeout_ms: 0 }),
+        (Some(TripReason::Cancelled), _, _) | (_, _, Ended::Cancelled) => {
+            Err(Failure::Cancelled)
+        }
+        (_, true, _) | (_, _, Ended::Exited) => Ok(Vec::new()),
+        (None, false, Ended::Finished(result)) => result,
     }
 }
 
@@ -1484,7 +1474,6 @@ struct State {
     store: Mutex<Store>,
     final_artifact: Mutex<Option<FinalArtifact>>,
     usage: Mutex<Usage>,
-    stop: AtomicU8,
     exit: Notify,
     cancel: CancellationToken,
     deadline: Option<Instant>,
@@ -1549,7 +1538,6 @@ impl State {
             store: Mutex::new(Store::new(store)),
             final_artifact: Mutex::default(),
             usage: Mutex::default(),
-            stop: AtomicU8::new(RUNNING),
             exit: Notify::new(),
             cancel,
             deadline,
@@ -1775,31 +1763,6 @@ impl Drop for CallGuard<'_> {
     }
 }
 
-fn set_interrupt(lua: &Lua, state: &Arc<State>) {
-    let state = Arc::clone(state);
-    lua.set_interrupt(move |_| {
-        match state.stop.load(Ordering::Relaxed) {
-            RUNNING => {}
-            TIMED_OUT => return Err(mlua::Error::runtime("Script timed out")),
-            CANCELLED => return Err(mlua::Error::runtime("Script cancelled")),
-            _ => return Err(mlua::Error::runtime("exit")),
-        }
-        if state.budget.check().is_err() {
-            return match state.budget.tripped() {
-                Some(TripReason::Cancelled) => {
-                    state.stop.store(CANCELLED, Ordering::SeqCst);
-                    Err(mlua::Error::runtime("Script cancelled"))
-                }
-                _ => {
-                    state.stop.store(TIMED_OUT, Ordering::SeqCst);
-                    Err(mlua::Error::runtime("Script timed out"))
-                }
-            };
-        }
-        Ok(VmState::Continue)
-    });
-}
-
 /// `(true, values...)`.
 fn ok(values: impl IntoIterator<Item = LuaValue>) -> MultiValue {
     let mut out = MultiValue::new();
@@ -1899,7 +1862,7 @@ fn install(
         )?,
     )?;
 
-    install_pure(lua, &lifted)?;
+    crate::pure::install_pure_globals(lua)?;
 
     // Output.
     let s = Arc::clone(state);
@@ -1963,14 +1926,7 @@ fn install(
         "exit",
         lifted(
             lua.create_function(move |lua, ()| {
-                s.stop
-                    .compare_exchange(
-                        RUNNING,
-                        EXITED,
-                        Ordering::SeqCst,
-                        Ordering::SeqCst,
-                    )
-                    .ok();
+                s.budget.exit();
                 s.exit.notify_one();
                 fail(lua, "exit")
             })?,
@@ -2511,540 +2467,6 @@ fn install(
     Ok(())
 }
 
-fn set_lifted<A, F>(
-    lua: &Lua,
-    table: &Table,
-    lifted: &dyn Fn(Function, u32) -> mlua::Result<Function>,
-    name: &str,
-    func: F,
-) -> mlua::Result<()>
-where
-    A: mlua::FromLuaMulti,
-    F: Fn(&Lua, A) -> mlua::Result<MultiValue> + Send + 'static,
-{
-    table.set(name, lifted(lua.create_function(func)?, AT_CALLER)?)
-}
-
-fn ok_string<B: AsRef<[u8]>>(
-    lua: &Lua,
-    result: Result<B, String>,
-    label: &str,
-) -> mlua::Result<MultiValue> {
-    match result {
-        Ok(bytes) => Ok(ok([LuaValue::String(lua.create_string(bytes)?)])),
-        Err(error) => fail(lua, format!("{label}(): {error}")),
-    }
-}
-
-fn set_encode_fn(
-    lua: &Lua,
-    table: &Table,
-    lifted: &dyn Fn(Function, u32) -> mlua::Result<Function>,
-    label: &'static str,
-    encode: fn(&Lua, &LuaValue) -> Result<String, String>,
-) -> mlua::Result<()> {
-    set_lifted(lua, table, lifted, "encode", move |lua, value: LuaValue| {
-        ok_string(lua, encode(lua, &value), label)
-    })
-}
-
-type DecodeLuaFn = fn(&Lua, &[u8]) -> mlua::Result<Result<LuaValue, String>>;
-
-fn set_decode_lua_fn(
-    lua: &Lua,
-    table: &Table,
-    lifted: &dyn Fn(Function, u32) -> mlua::Result<Function>,
-    label: &'static str,
-    decode: DecodeLuaFn,
-) -> mlua::Result<()> {
-    set_lifted(lua, table, lifted, "decode", move |lua, text: LuaValue| {
-        let LuaValue::String(text) = text else {
-            return fail(lua, format!("{label}(): the text must be a string"));
-        };
-        match decode(lua, &text.as_bytes())? {
-            Ok(value) => Ok(ok([value])),
-            Err(error) => fail(lua, format!("{label}(): {error}")),
-        }
-    })
-}
-
-/// The globals that reach nothing: `json`, `toml`, `yaml`, `regex`,
-/// `base64`, `unicode`, `rfc3339`, and `array`. A plugin's actor
-/// (ADR 0056), whose VM reaches nothing but through commands, has these
-/// alone.
-pub fn install_pure(
-    lua: &Lua,
-    lifted: &dyn Fn(Function, u32) -> mlua::Result<Function>,
-) -> mlua::Result<()> {
-    let globals = lua.globals();
-    let array_meta = lua.array_metatable();
-    array_meta.set_readonly(true);
-    let json = lua.create_table()?;
-    json.set("null", lua.null())?;
-    set_encode_fn(lua, &json, lifted, "json.encode", crate::json::encode)?;
-    set_lifted(lua, &json, lifted, "decode", |lua, text: LuaValue| {
-        let LuaValue::String(text) = text else {
-            return fail(lua, "json.decode(): the text must be a string");
-        };
-        match crate::json::decode(&text.as_bytes()) {
-            Ok(value) => Ok(ok([to_lua(lua, &value)?])),
-            Err(error) => fail(lua, format!("json.decode(): {error}")),
-        }
-    })?;
-    globals.set("json", json)?;
-    let toml = lua.create_table()?;
-    set_encode_fn(lua, &toml, lifted, "toml.encode", crate::toml::encode)?;
-    set_decode_lua_fn(lua, &toml, lifted, "toml.decode", crate::toml::decode)?;
-    globals.set("toml", toml)?;
-    install_extra_pure_globals(lua, &globals, lifted)?;
-    set_lifted(lua, &globals, lifted, "array", |lua, value: LuaValue| {
-        let table = match value {
-            LuaValue::Nil => lua.create_table()?,
-            LuaValue::Table(table) => table,
-            _ => return fail(lua, "array() takes a table"),
-        };
-        table.set_metatable(Some(lua.array_metatable()))?;
-        Ok(ok([LuaValue::Table(table)]))
-    })?;
-
-    Ok(())
-}
-
-/// [`install_pure`] on a VM of its own, with the engine's error lifting.
-pub fn install_pure_globals(lua: &Lua) -> mlua::Result<()> {
-    let tag = lua.create_userdata(YieldTag)?;
-    let lift = load_lifter(lua, &tag)?;
-    let lifted = |f: Function, level: u32| -> mlua::Result<Function> {
-        lift.call((f, level))
-    };
-    install_pure(lua, &lifted)
-}
-
-fn lua_utf8_arg(
-    lua: &Lua,
-    value: LuaValue,
-    label: &str,
-) -> mlua::Result<Result<String, MultiValue>> {
-    let LuaValue::String(text) = value else {
-        return Ok(Err(fail(
-            lua,
-            format!("{label}(): input must be a string"),
-        )?));
-    };
-    match text.to_str() {
-        Ok(text) => Ok(Ok(text.to_owned())),
-        Err(_) => {
-            Ok(Err(fail(lua, format!("{label}(): input must be UTF-8"))?))
-        }
-    }
-}
-
-fn lua_utf8_pair(
-    lua: &Lua,
-    pattern: LuaValue,
-    text: LuaValue,
-    label: &str,
-) -> mlua::Result<Result<(String, String), MultiValue>> {
-    let (LuaValue::String(pattern), LuaValue::String(text)) = (pattern, text)
-    else {
-        return Ok(Err(fail(
-            lua,
-            format!("{label}(): pattern and text must be strings"),
-        )?));
-    };
-    match (pattern.to_str(), text.to_str()) {
-        (Ok(pattern), Ok(text)) => {
-            Ok(Ok((pattern.to_owned(), text.to_owned())))
-        }
-        _ => Ok(Err(fail(
-            lua,
-            format!("{label}(): pattern and text must be UTF-8"),
-        )?)),
-    }
-}
-
-fn lua_non_neg_u32(value: &LuaValue) -> Option<Option<u32>> {
-    match value {
-        LuaValue::Integer(n) if *n >= 0 => Some(u32::try_from(*n).ok()),
-        LuaValue::Number(n)
-            if n.is_finite() && *n >= 0.0 && n.fract() == 0.0 =>
-        {
-            Some(u32::try_from(*n as u64).ok())
-        }
-        _ => None,
-    }
-}
-
-fn rfc3339_opt(secs: Option<i64>) -> MultiValue {
-    ok([secs.map_or(LuaValue::Nil, |secs| LuaValue::Number(secs as f64))])
-}
-
-fn install_extra_pure_globals(
-    lua: &Lua,
-    globals: &Table,
-    lifted: &dyn Fn(Function, u32) -> mlua::Result<Function>,
-) -> mlua::Result<()> {
-    let yaml = lua.create_table()?;
-    set_decode_lua_fn(
-        lua,
-        &yaml,
-        lifted,
-        "yaml.decode",
-        crate::pure::yaml_decode,
-    )?;
-    globals.set("yaml", yaml)?;
-
-    let regex = lua.create_table()?;
-    set_lifted(
-        lua,
-        &regex,
-        lifted,
-        "is_match",
-        |lua, (pattern, text): (LuaValue, LuaValue)| {
-            let (pattern, text) =
-                match lua_utf8_pair(lua, pattern, text, "regex.is_match")? {
-                    Ok(pair) => pair,
-                    Err(err) => return Ok(err),
-                };
-            match crate::pure::regex_is_match(&pattern, &text) {
-                Ok(matched) => Ok(ok([LuaValue::Boolean(matched)])),
-                Err(error) => fail(lua, format!("regex.is_match(): {error}")),
-            }
-        },
-    )?;
-    set_lifted(
-        lua,
-        &regex,
-        lifted,
-        "find",
-        |lua, (pattern, text, start): (LuaValue, LuaValue, LuaValue)| {
-            let (pattern, text) =
-                match lua_utf8_pair(lua, pattern, text, "regex.find")? {
-                    Ok(pair) => pair,
-                    Err(err) => return Ok(err),
-                };
-            let start = match start {
-                LuaValue::Nil => None,
-                LuaValue::Integer(n) if n >= 1 => Some(n as usize),
-                LuaValue::Number(n)
-                    if n.is_finite() && n >= 1.0 && n.fract() == 0.0 =>
-                {
-                    Some(n as usize)
-                }
-                _ => {
-                    return fail(
-                        lua,
-                        "regex.find(): start must be a positive integer",
-                    );
-                }
-            };
-            match crate::pure::regex_find(&pattern, &text, start) {
-                Ok(Some((matched, s, e))) => Ok(ok([
-                    LuaValue::String(lua.create_string(matched)?),
-                    LuaValue::Number(s as f64),
-                    LuaValue::Number(e as f64),
-                ])),
-                Ok(None) => Ok(ok([LuaValue::Nil])),
-                Err(error) => fail(lua, format!("regex.find(): {error}")),
-            }
-        },
-    )?;
-    set_lifted(
-        lua,
-        &regex,
-        lifted,
-        "replace_all",
-        |lua, (pattern, text, replacement): (LuaValue, LuaValue, LuaValue)| {
-            let (
-                LuaValue::String(pattern),
-                LuaValue::String(text),
-                LuaValue::String(replacement),
-            ) = (pattern, text, replacement)
-            else {
-                return fail(
-                    lua,
-                    "regex.replace_all(): pattern, text, and replacement must be strings",
-                );
-            };
-            let (Ok(pattern), Ok(text), Ok(replacement)) =
-                (pattern.to_str(), text.to_str(), replacement.to_str())
-            else {
-                return fail(
-                    lua,
-                    "regex.replace_all(): arguments must be UTF-8",
-                );
-            };
-            match crate::pure::regex_replace_all(&pattern, &text, &replacement)
-            {
-                Ok((out, count)) => Ok(ok([
-                    LuaValue::String(lua.create_string(out)?),
-                    LuaValue::Number(count as f64),
-                ])),
-                Err(error) => {
-                    fail(lua, format!("regex.replace_all(): {error}"))
-                }
-            }
-        },
-    )?;
-    set_lifted(
-        lua,
-        &regex,
-        lifted,
-        "replace_many",
-        |lua, (patterns, text, replacement): (LuaValue, LuaValue, LuaValue)| {
-            let (
-                LuaValue::Table(patterns),
-                LuaValue::String(text),
-                LuaValue::String(replacement),
-            ) = (patterns, text, replacement)
-            else {
-                return fail(
-                    lua,
-                    "regex.replace_many(): patterns must be a table of strings, and text/replacement must be strings",
-                );
-            };
-            let (Ok(text), Ok(replacement)) =
-                (text.to_str(), replacement.to_str())
-            else {
-                return fail(
-                    lua,
-                    "regex.replace_many(): arguments must be UTF-8",
-                );
-            };
-            let mut list = Vec::new();
-            for item in patterns.sequence_values::<LuaValue>() {
-                let Ok(LuaValue::String(s)) = item else {
-                    return fail(
-                        lua,
-                        "regex.replace_many(): every pattern must be a string",
-                    );
-                };
-                let Ok(s) = s.to_str() else {
-                    return fail(
-                        lua,
-                        "regex.replace_many(): every pattern must be UTF-8",
-                    );
-                };
-                list.push(s.to_owned());
-            }
-            match crate::pure::regex_replace_many(&list, &text, &replacement) {
-                Ok((out, count)) => Ok(ok([
-                    LuaValue::String(lua.create_string(out)?),
-                    LuaValue::Number(count as f64),
-                ])),
-                Err(error) => {
-                    fail(lua, format!("regex.replace_many(): {error}"))
-                }
-            }
-        },
-    )?;
-    globals.set("regex", regex)?;
-
-    let b64 = lua.create_table()?;
-    set_lifted(lua, &b64, lifted, "encode", |lua, value: LuaValue| {
-        let LuaValue::String(bytes) = value else {
-            return fail(lua, "base64.encode(): input must be a string");
-        };
-        ok_string(
-            lua,
-            crate::pure::base64_encode(&bytes.as_bytes()),
-            "base64.encode",
-        )
-    })?;
-    set_lifted(lua, &b64, lifted, "decode", |lua, value: LuaValue| {
-        let LuaValue::String(text) = value else {
-            return fail(lua, "base64.decode(): input must be a string");
-        };
-        ok_string(
-            lua,
-            crate::pure::base64_decode(&text.as_bytes()),
-            "base64.decode",
-        )
-    })?;
-    globals.set("base64", b64)?;
-
-    let unicode = lua.create_table()?;
-    for (name, label, func) in [
-        (
-            "lowercase",
-            "unicode.lowercase",
-            crate::pure::unicode_lowercase
-                as fn(&str) -> Result<String, String>,
-        ),
-        (
-            "debug_quote",
-            "unicode.debug_quote",
-            crate::pure::unicode_debug_quote
-                as fn(&str) -> Result<String, String>,
-        ),
-        (
-            "trim",
-            "unicode.trim",
-            crate::pure::unicode_trim as fn(&str) -> Result<String, String>,
-        ),
-        (
-            "one_line",
-            "unicode.one_line",
-            crate::pure::unicode_one_line as fn(&str) -> Result<String, String>,
-        ),
-    ] {
-        set_lifted(
-            lua,
-            &unicode,
-            lifted,
-            name,
-            move |lua, value: LuaValue| {
-                let text = match lua_utf8_arg(lua, value, label)? {
-                    Ok(text) => text,
-                    Err(err) => return Ok(err),
-                };
-                ok_string(lua, func(&text), label)
-            },
-        )?;
-    }
-    set_lifted(lua, &unicode, lifted, "words", |lua, value: LuaValue| {
-        let text = match lua_utf8_arg(lua, value, "unicode.words")? {
-            Ok(text) => text,
-            Err(err) => return Ok(err),
-        };
-        match crate::pure::unicode_words(&text) {
-            Ok(words) => {
-                let table = lua.create_table_with_capacity(words.len(), 0)?;
-                for (index, word) in words.into_iter().enumerate() {
-                    table.raw_set(index + 1, word)?;
-                }
-                table.set_metatable(Some(lua.array_metatable()))?;
-                Ok(ok([LuaValue::Table(table)]))
-            }
-            Err(error) => fail(lua, format!("unicode.words(): {error}")),
-        }
-    })?;
-    for (name, label, pred) in [
-        (
-            "is_alnum",
-            "unicode.is_alnum",
-            char::is_alphanumeric as fn(char) -> bool,
-        ),
-        (
-            "is_space",
-            "unicode.is_space",
-            char::is_whitespace as fn(char) -> bool,
-        ),
-    ] {
-        set_lifted(
-            lua,
-            &unicode,
-            lifted,
-            name,
-            move |lua, value: LuaValue| {
-                let Some(code) = lua_non_neg_u32(&value) else {
-                    return fail(
-                        lua,
-                        format!(
-                            "{label}(): code must be a non-negative integer"
-                        ),
-                    );
-                };
-                Ok(ok([LuaValue::Boolean(
-                    code.and_then(char::from_u32).is_some_and(pred),
-                )]))
-            },
-        )?;
-    }
-    globals.set("unicode", unicode)?;
-
-    let rfc3339 = lua.create_table()?;
-    set_lifted(lua, &rfc3339, lifted, "format", |lua, value: LuaValue| {
-        let Some(secs) = lua_i64(&value) else {
-            return fail(
-                lua,
-                "rfc3339.format(): unix seconds must be a finite number",
-            );
-        };
-        ok_string(lua, crate::pure::rfc3339_format(secs), "rfc3339.format")
-    })?;
-    set_lifted(lua, &rfc3339, lifted, "parse", |_lua, value: LuaValue| {
-        let LuaValue::String(text) = value else {
-            return Ok(ok([LuaValue::Nil]));
-        };
-        let Ok(text) = text.to_str() else {
-            return Ok(ok([LuaValue::Nil]));
-        };
-        Ok(rfc3339_opt(crate::pure::rfc3339_parse(&text)))
-    })?;
-    set_lifted(
-        lua,
-        &rfc3339,
-        lifted,
-        "parse_duration",
-        |_lua, value: LuaValue| {
-            let LuaValue::String(text) = value else {
-                return Ok(ok([LuaValue::Nil]));
-            };
-            let Ok(text) = text.to_str() else {
-                return Ok(ok([LuaValue::Nil]));
-            };
-            Ok(rfc3339_opt(crate::pure::parse_duration(&text)))
-        },
-    )?;
-    set_lifted(
-        lua,
-        &rfc3339,
-        lifted,
-        "format_local",
-        |lua, (unix, offset): (LuaValue, LuaValue)| {
-            let (Some(secs), Some(offset)) = (
-                lua_i64(&unix),
-                lua_i64(&offset).and_then(|v| i32::try_from(v).ok()),
-            ) else {
-                return fail(
-                    lua,
-                    "rfc3339.format_local(): unix and offset must be numbers",
-                );
-            };
-            ok_string(
-                lua,
-                crate::pure::rfc3339_format_local(secs, offset),
-                "rfc3339.format_local",
-            )
-        },
-    )?;
-    set_lifted(
-        lua,
-        &rfc3339,
-        lifted,
-        "parse_local",
-        |lua, (text, offset): (LuaValue, LuaValue)| {
-            let LuaValue::String(text) = text else {
-                return Ok(ok([LuaValue::Nil]));
-            };
-            let Ok(text) = text.to_str() else {
-                return Ok(ok([LuaValue::Nil]));
-            };
-            let Some(offset) =
-                lua_i64(&offset).and_then(|v| i32::try_from(v).ok())
-            else {
-                return fail(
-                    lua,
-                    "rfc3339.parse_local(): offset must be a number",
-                );
-            };
-            Ok(rfc3339_opt(crate::pure::rfc3339_parse_local(&text, offset)))
-        },
-    )?;
-    globals.set("rfc3339", rfc3339)?;
-
-    Ok(())
-}
-
-fn lua_i64(value: &LuaValue) -> Option<i64> {
-    match value {
-        LuaValue::Integer(n) => Some(*n),
-        LuaValue::Number(n) if n.is_finite() => Some(n.floor() as i64),
-        _ => None,
-    }
-}
-
 fn entry_table(lua: &Lua, tool: &ToolEntry) -> mlua::Result<Table> {
     let entry = lua.create_table()?;
     entry.set("name", tool.name.as_str())?;
@@ -3140,11 +2562,14 @@ fn tool_function(
 
 /// Why no new call may start, if the script is ending.
 fn stopped(state: &State) -> Option<&'static str> {
-    match state.stop.load(Ordering::SeqCst) {
-        RUNNING => None,
-        TIMED_OUT => Some("Script timed out"),
-        CANCELLED => Some("Script cancelled"),
-        _ => Some("exit"),
+    if state.budget.is_exited() {
+        return Some("exit");
+    }
+    match state.budget.tripped()? {
+        TripReason::Timeout | TripReason::Instructions => {
+            Some("Script timed out")
+        }
+        TripReason::Cancelled => Some("Script cancelled"),
     }
 }
 

@@ -470,6 +470,7 @@ const TRIP_NONE: u8 = 0;
 const TRIP_TIMEOUT: u8 = 1;
 const TRIP_INSTRUCTIONS: u8 = 2;
 const TRIP_CANCELLED: u8 = 3;
+const TRIP_EXITED: u8 = 4;
 
 fn trip_to_u8(reason: TripReason) -> u8 {
     match reason {
@@ -591,6 +592,26 @@ impl BudgetGuard {
         );
     }
 
+    /// Marks the guard as stopped by an explicit `exit()` (first stop wins).
+    pub fn exit(&self) {
+        let _ = self.tripped.compare_exchange(
+            TRIP_NONE,
+            TRIP_EXITED,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+    }
+
+    /// Whether the guard stopped via [`Self::exit`].
+    pub fn is_exited(&self) -> bool {
+        self.tripped.load(Ordering::Acquire) == TRIP_EXITED
+    }
+
+    /// Whether the guard has tripped or exited.
+    pub fn is_stopped(&self) -> bool {
+        self.tripped.load(Ordering::Acquire) != TRIP_NONE
+    }
+
     /// Returns the current sticky trip reason, if tripped.
     pub fn tripped(&self) -> Option<TripReason> {
         trip_from_u8(self.tripped.load(Ordering::Acquire))
@@ -627,9 +648,13 @@ impl BudgetGuard {
         if !self.active.load(Ordering::Acquire) {
             return Ok(VmState::Continue);
         }
-        // Once tripped, keep failing on every interrupt tick so `pcall` inside
-        // Luau can never clear or escape the budget/cancel limit.
-        if let Some(reason) = self.tripped() {
+        // Once tripped or exited, keep failing on every interrupt tick so
+        // `pcall` inside Luau can never clear or escape the stop signal.
+        let code = self.tripped.load(Ordering::Acquire);
+        if code == TRIP_EXITED {
+            return Err(mlua::Error::runtime("exit"));
+        }
+        if let Some(reason) = trip_from_u8(code) {
             return Err(self.error_for(reason));
         }
         let tick = self.ticks.fetch_add(1, Ordering::Relaxed);

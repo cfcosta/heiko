@@ -1312,15 +1312,14 @@ impl std::fmt::Debug for OutsideTools {
     }
 }
 
-/// The host's services before entering a plugin: only the host holds one,
-/// and scopes it to one plugin at a time via [`Self::scoped`].
+/// Shared host state carried by both [`UnscopedHostCx`] and [`ScopedHostCx`].
 #[derive(Clone)]
-pub struct UnscopedHostCx {
+pub struct HostCore {
     pub store: Store,
     /// The host's runtime, to spawn background work on. Nothing blocks
     /// on it (ADR 0028).
     pub runtime: tokio::runtime::Handle,
-    /// Host-wide services, by type.
+    /// Host-wide services, by type (scoped when held inside [`ScopedHostCx`]).
     pub services: Services,
     /// heiko's directory for data shared by every repository.
     pub dir: PathBuf,
@@ -1331,33 +1330,11 @@ pub struct UnscopedHostCx {
     push: Arc<dyn Fn(Push) + Send + Sync>,
 }
 
-impl UnscopedHostCx {
+impl HostCore {
     /// Where the plugin `plugin` keeps its own files, such as its
     /// database: a directory of its own under heiko's.
     pub fn plugin_dir(&self, plugin: &str) -> PathBuf {
         self.dir.join("plugins").join(plugin)
-    }
-
-    pub fn new(
-        store: Store,
-        runtime: tokio::runtime::Handle,
-        services: Services,
-        dir: PathBuf,
-        projects: Vec<ProjectCtx>,
-        push: Arc<dyn Fn(Push) + Send + Sync>,
-    ) -> Self {
-        Self {
-            store,
-            runtime,
-            services,
-            dir,
-            repos: projects
-                .iter()
-                .flat_map(|project| project.repos.iter().cloned())
-                .collect(),
-            projects,
-            push,
-        }
     }
 
     /// The project with the id `id`.
@@ -1375,6 +1352,43 @@ impl UnscopedHostCx {
     pub fn conversations(&self) -> Option<Arc<dyn Conversations>> {
         self.services.get::<Arc<dyn Conversations>>().cloned()
     }
+}
+
+/// The host's services before entering a plugin: only the host holds one,
+/// and scopes it to one plugin at a time via [`Self::scoped`].
+#[derive(Clone)]
+pub struct UnscopedHostCx(HostCore);
+
+impl std::ops::Deref for UnscopedHostCx {
+    type Target = HostCore;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl UnscopedHostCx {
+    pub fn new(
+        store: Store,
+        runtime: tokio::runtime::Handle,
+        services: Services,
+        dir: PathBuf,
+        projects: Vec<ProjectCtx>,
+        push: Arc<dyn Fn(Push) + Send + Sync>,
+    ) -> Self {
+        Self(HostCore {
+            store,
+            runtime,
+            services,
+            dir,
+            repos: projects
+                .iter()
+                .flat_map(|project| project.repos.iter().cloned())
+                .collect(),
+            projects,
+            push,
+        })
+    }
 
     /// Scopes this host context to `plugin`, exposing only the services
     /// `names` it declared ([`Services::scoped`]).
@@ -1383,16 +1397,9 @@ impl UnscopedHostCx {
         plugin: &'static str,
         names: &[String],
     ) -> ScopedHostCx {
-        ScopedHostCx {
-            plugin,
-            store: self.store.clone(),
-            runtime: self.runtime.clone(),
-            services: self.services.scoped(plugin, names),
-            dir: self.dir.clone(),
-            repos: self.repos.clone(),
-            projects: self.projects.clone(),
-            push: Arc::clone(&self.push),
-        }
+        let mut core = self.0.clone();
+        core.services = self.0.services.scoped(plugin, names);
+        ScopedHostCx { plugin, core }
     }
 }
 
@@ -1406,41 +1413,21 @@ impl UnscopedHostCx {
 #[derive(Clone)]
 pub struct ScopedHostCx {
     plugin: &'static str,
-    pub store: Store,
-    /// The host's runtime, to spawn background work on. Nothing blocks
-    /// on it (ADR 0028).
-    pub runtime: tokio::runtime::Handle,
-    /// Host-wide services, scoped to this plugin's declared names.
-    pub services: Services,
-    /// heiko's directory for data shared by every repository.
-    pub dir: PathBuf,
-    /// The repositories the host lists, of every project.
-    pub repos: Vec<RepoCtx>,
-    /// The projects the host lists, each with its repositories.
-    pub projects: Vec<ProjectCtx>,
-    push: Arc<dyn Fn(Push) + Send + Sync>,
+    core: HostCore,
+}
+
+impl std::ops::Deref for ScopedHostCx {
+    type Target = HostCore;
+
+    fn deref(&self) -> &Self::Target {
+        &self.core
+    }
 }
 
 impl ScopedHostCx {
     /// The plugin this context is scoped to.
     pub fn plugin(&self) -> &'static str {
         self.plugin
-    }
-
-    /// Where the plugin `plugin` keeps its own files, such as its
-    /// database: a directory of its own under heiko's.
-    pub fn plugin_dir(&self, plugin: &str) -> PathBuf {
-        self.dir.join("plugins").join(plugin)
-    }
-
-    /// The project with the id `id`.
-    pub fn project(&self, id: &str) -> Option<&ProjectCtx> {
-        self.projects.iter().find(|project| project.id.0 == id)
-    }
-
-    /// The repository listed as `name`.
-    pub fn repo(&self, name: &str) -> Option<&RepoCtx> {
-        self.repos.iter().find(|repo| repo.name == name)
     }
 
     /// `plugin`'s records along `run`'s fork chain, oldest first.
@@ -1607,12 +1594,6 @@ impl ScopedHostCx {
             .await?;
         self.refresh();
         Ok(())
-    }
-
-    /// The host's conversations, when it lets a host half drive them
-    /// (ADR 0037).
-    pub fn conversations(&self) -> Option<Arc<dyn Conversations>> {
-        self.services.get::<Arc<dyn Conversations>>().cloned()
     }
 
     /// The computer's window, as phones mirror it, when the host has

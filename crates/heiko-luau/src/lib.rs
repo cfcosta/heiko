@@ -29,14 +29,7 @@ pub mod vm;
 pub const PLUGIN: &str = "heiko-codemode";
 
 pub use bytecode::{BytecodeCache, compile, compile_module};
-pub use engine::{
-    MAX_OUTPUT_BYTES,
-    MEMORY_LIMIT,
-    Request,
-    error_text,
-    install_pure_globals,
-    run,
-};
+pub use engine::{MAX_OUTPUT_BYTES, MEMORY_LIMIT, Request, error_text, run};
 pub use host::{
     ArtifactHandle,
     Host,
@@ -47,6 +40,7 @@ pub use host::{
 };
 pub use module::Definition;
 pub use options::{Options, Source, SourceError};
+pub use pure::install_pure_globals;
 pub use result::{
     CallRow,
     CallStatus,
