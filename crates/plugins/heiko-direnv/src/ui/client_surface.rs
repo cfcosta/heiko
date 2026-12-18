@@ -75,10 +75,10 @@ fn envrc_content_digest(project_id: &str, repo: &str, envrc: &str) -> String {
 }
 
 fn read_direnv_run_record(
-    plugin_states: &BTreeMap<String, Value>,
+    plugin_states: &BTreeMap<String, heiko_ui_plugin::PluginValue>,
 ) -> Option<DirenvRecord> {
     let raw = plugin_states.get(DIRENV_PLUGIN)?;
-    serde_json::from_value::<DirenvRunState>(raw.clone())
+    serde_json::from_value::<DirenvRunState>(raw.json().clone())
         .ok()?
         .now
 }
@@ -89,7 +89,7 @@ fn read_direnv_project_data(
 ) -> Option<DirenvProjectWire> {
     let row = host.project_row(project_id)?;
     let raw = row.plugins.get(DIRENV_PLUGIN)?;
-    serde_json::from_value(raw.clone()).ok()
+    serde_json::from_value(raw.json().clone()).ok()
 }
 
 fn read_settings(
@@ -97,8 +97,11 @@ fn read_settings(
     scope_project: Option<&str>,
 ) -> Settings {
     match host.catalog_plugin_settings(DIRENV_PLUGIN, scope_project) {
-        None | Some(Value::Null) => Settings::default(),
-        Some(value) => serde_json::from_value(value).unwrap_or_default(),
+        None => Settings::default(),
+        Some(value) if value.is_null() => Settings::default(),
+        Some(value) => {
+            serde_json::from_value(value.json().clone()).unwrap_or_default()
+        }
     }
 }
 
@@ -208,9 +211,9 @@ fn direnv_settings_rows(
         let Some(plugin_value) = project.plugins.get(DIRENV_PLUGIN) else {
             continue;
         };
-        let Ok(data) =
-            serde_json::from_value::<DirenvProjectWire>(plugin_value.clone())
-        else {
+        let Ok(data) = serde_json::from_value::<DirenvProjectWire>(
+            plugin_value.json().clone(),
+        ) else {
             available = false;
             continue;
         };
@@ -746,20 +749,24 @@ impl ClientSurface for DirenvContributionsSurface {
 #[cfg(test)]
 mod tests {
     use heiko_agent::tool::RunId;
-    use heiko_ui_plugin::client_surface::{
-        FetchedTreeState,
-        SurfaceConnection,
-        SurfaceProjectRow,
-        SurfaceRun,
-        SurfaceRunSummary,
+    use heiko_ui_plugin::{
+        PluginValue,
+        Project,
+        ProjectId,
+        client_surface::{
+            FetchedTreeState,
+            SurfaceConnection,
+            SurfaceRun,
+            SurfaceRunSummary,
+        },
     };
 
     use super::*;
 
     struct FakeHost {
         route: SurfaceRoute,
-        projects: Vec<SurfaceProjectRow>,
-        settings: Option<Value>,
+        projects: Vec<Project>,
+        settings: Option<PluginValue>,
         active_project: Option<String>,
         runs: Vec<SurfaceRunSummary>,
         local_ui: BTreeMap<(String, String), Value>,
@@ -807,8 +814,11 @@ mod tests {
         fn active_project_id(&self) -> Option<String> {
             self.active_project.clone()
         }
-        fn project_row(&self, project_id: &str) -> Option<SurfaceProjectRow> {
-            self.projects.iter().find(|p| p.id == project_id).cloned()
+        fn project_row(&self, project_id: &str) -> Option<Project> {
+            self.projects
+                .iter()
+                .find(|p| p.id.as_str() == project_id)
+                .cloned()
         }
         fn synced_runs(&self) -> Vec<SurfaceRunSummary> {
             self.runs.clone()
@@ -820,10 +830,10 @@ mod tests {
             &self,
             _plugin: &str,
             _project: Option<&str>,
-        ) -> Option<Value> {
+        ) -> Option<PluginValue> {
             self.settings.clone()
         }
-        fn catalog_projects(&self) -> Vec<SurfaceProjectRow> {
+        fn catalog_projects(&self) -> Vec<Project> {
             self.projects.clone()
         }
     }
@@ -885,19 +895,22 @@ mod tests {
                     "proj-alpha".to_owned(),
                 )]),
             },
-            projects: vec![SurfaceProjectRow {
-                id: "proj-alpha".to_owned(),
+            projects: vec![Project {
+                id: ProjectId("proj-alpha".into()),
                 plugins: BTreeMap::from([(
                     DIRENV_PLUGIN.to_owned(),
-                    json!({
+                    PluginValue::from_json(json!({
                         "envrc": ["repo-a"],
                         "direnv": true,
                         "digests": { "repo-a": "digest-a1" },
                         "labels": { "repo-a": "service" },
-                    }),
+                    })),
                 )]),
+                ..Project::default()
             }],
-            settings: Some(json!({ "repos": { "repo-a": false } })),
+            settings: Some(PluginValue::from_json(
+                json!({ "repos": { "repo-a": false } }),
+            )),
             active_project: Some("proj-alpha".to_owned()),
             runs: Vec::new(),
             local_ui: BTreeMap::new(),

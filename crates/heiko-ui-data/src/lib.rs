@@ -12,3 +12,4 @@ pub mod probe;
 pub mod syntax;
 pub mod theme;
 pub mod ticker;
+pub mod view;

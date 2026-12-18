@@ -161,7 +161,7 @@ pub(crate) fn outputs_route_context(
     let plugin_meta = project_row
         .as_ref()
         .and_then(|row| row.plugins.get(PLUGIN))
-        .cloned();
+        .map(|pv| pv.json().clone());
 
     Some(OutputsRouteContext {
         project: requested.unwrap_or_default().to_owned(),
@@ -257,7 +257,7 @@ pub(crate) fn collect_active_outputs(
         if let Some(list) = run
             .plugin_states
             .get(PLUGIN)
-            .and_then(|st| array_field(st, "outputs"))
+            .and_then(|st| array_field(st.json(), "outputs"))
         {
             ingest(list, Some(run.id.0.as_ref()));
         }

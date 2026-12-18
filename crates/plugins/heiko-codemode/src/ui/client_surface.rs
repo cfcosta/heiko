@@ -14,8 +14,8 @@ use heiko_ui_plugin::{
         MAX_LABEL_BYTES,
         MAX_LINE_BYTES,
         SurfaceRun,
-        SurfaceToolCard,
-        SurfaceToolState,
+        ToolCard,
+        ToolState,
         array_field,
         bool_field,
         display_capped as display,
@@ -260,8 +260,8 @@ fn upsert_keyed_row(
     }
 }
 
-fn live_rows(call_id: &str, card: &SurfaceToolCard) -> Vec<NestedCallRow> {
-    let running = matches!(card.state, SurfaceToolState::Running);
+fn live_rows(call_id: &str, card: &ToolCard) -> Vec<NestedCallRow> {
+    let running = matches!(card.state, ToolState::Running);
     let data = &card.data;
     let mut keyed = Vec::new();
 
@@ -494,7 +494,7 @@ fn extract_store_summary(details: Option<&Value>) -> Option<String> {
 fn project_card(
     host: &dyn ClientSurfaceHost,
     run: &SurfaceRun,
-    card: &SurfaceToolCard,
+    card: &ToolCard,
 ) -> CodemodeCallCard {
     let run_id = run.id.0.as_ref();
     let call_id = card.call_id.as_str();
@@ -522,31 +522,29 @@ fn project_card(
                     "Missing codemode call details".to_owned(),
                 ),
             },
-            (None, SurfaceToolState::Running) => {
+            (None, ToolState::Running) => {
                 (SourceKind::Live, live_rows(call_id, card), true, None)
             }
-            (None, SurfaceToolState::Failed(err)) => malformed(
+            (None, ToolState::Failed(err)) => malformed(
                 live_rows(call_id, card),
                 trim_non_empty(err).map_or_else(
                     || "Codemode call failed without result".to_owned(),
                     |e| display(e, MAX_ERROR_BYTES),
                 ),
             ),
-            (None, SurfaceToolState::Blocked { reason, .. }) => malformed(
+            (None, ToolState::Blocked { reason, .. }) => malformed(
                 live_rows(call_id, card),
                 trim_non_empty(reason).map_or_else(
                     || "Codemode call was blocked".to_owned(),
                     |r| display(r, MAX_ERROR_BYTES),
                 ),
             ),
-            (
-                None,
-                SurfaceToolState::Done { .. }
-                | SurfaceToolState::Flagged { .. },
-            ) => malformed(
-                live_rows(call_id, card),
-                "Missing codemode result".to_owned(),
-            ),
+            (None, ToolState::Done { .. } | ToolState::Flagged { .. }) => {
+                malformed(
+                    live_rows(call_id, card),
+                    "Missing codemode result".to_owned(),
+                )
+            }
         };
 
     let bad_count = attach_marks_and_count_bad(&mut rows, &card.data);
@@ -562,8 +560,8 @@ fn project_card(
         .and_then(|res| failure(&res.text, res.error))
         .or(malformed_reason);
 
-    let ended = card.data.result.is_some()
-        || !matches!(card.state, SurfaceToolState::Running);
+    let ended =
+        card.data.result.is_some() || !matches!(card.state, ToolState::Running);
     let subject = if source_kind == SourceKind::Malformed && rows.is_empty() {
         "malformed details".to_owned()
     } else {

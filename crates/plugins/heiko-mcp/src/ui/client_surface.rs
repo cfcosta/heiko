@@ -10,7 +10,7 @@ use heiko_ui_plugin::client_surface::{
     ClientSurfaceOutput,
     PluginActionFinished,
     SurfaceRoute,
-    SurfaceToolCard,
+    ToolCard,
     array_slice as array_field,
     bool_field,
     canonical_digest as digest,
@@ -218,12 +218,17 @@ fn mcp_scoped_plugin_data(
         return None;
     }
     match project {
-        None => host.catalog_plugin_data(MCP_PLUGIN),
+        None => host
+            .catalog_plugin_data(MCP_PLUGIN)
+            .map(|pv| pv.json().clone()),
         Some(project) => {
             if host.active_project_id().as_deref() != Some(project) {
                 return None;
             }
-            host.project_row(project)?.plugins.get(MCP_PLUGIN).cloned()
+            host.project_row(project)?
+                .plugins
+                .get(MCP_PLUGIN)
+                .map(|pv| pv.json().clone())
         }
     }
 }
@@ -1282,7 +1287,7 @@ struct ListedToolMeta {
 }
 
 fn project_mcp_tool_card(
-    card: &SurfaceToolCard,
+    card: &ToolCard,
     live_server_ids: &BTreeMap<String, String>,
     listed_tools: &BTreeMap<String, ListedToolMeta>,
 ) -> Value {
@@ -1433,12 +1438,15 @@ impl ClientSurface for McpContributionsSurface {
             .filter(|pid| host.project_row(pid).is_some())
             .map(str::to_owned);
         let project_raw = project.as_deref().and_then(|pid| {
-            host.project_row(pid)?.plugins.get(MCP_PLUGIN).cloned()
+            host.project_row(pid)?
+                .plugins
+                .get(MCP_PLUGIN)
+                .map(|pv| pv.json().clone())
         });
-        let effective_raw = project_raw
-            .as_ref()
-            .cloned()
-            .or_else(|| host.catalog_plugin_data(MCP_PLUGIN));
+        let effective_raw = project_raw.as_ref().cloned().or_else(|| {
+            host.catalog_plugin_data(MCP_PLUGIN)
+                .map(|pv| pv.json().clone())
+        });
 
         let sidebar = project.as_ref().map(|pid| {
             json!({
@@ -1556,7 +1564,7 @@ impl ClientSurface for McpContributionsSurface {
                     && !hash.is_empty()
                     && let Some(row) = host.project_row(project)
                     && let Some(raw) = row.plugins.get(MCP_PLUGIN)
-                    && array_field(raw, "pending").iter().any(|item| {
+                    && array_field(raw.json(), "pending").iter().any(|item| {
                         !bool_field(item, "later")
                             && str_field(item, "name") == Some(server)
                             && str_field(item, "hash") == Some(hash)
@@ -1586,10 +1594,14 @@ impl ClientSurface for McpContributionsSurface {
                     && valid_server_name(server)
                 {
                     let raw = match project {
-                        Some(pid) => host
-                            .project_row(pid)
-                            .and_then(|r| r.plugins.get(MCP_PLUGIN).cloned()),
-                        None => host.catalog_plugin_data(MCP_PLUGIN),
+                        Some(pid) => host.project_row(pid).and_then(|r| {
+                            r.plugins
+                                .get(MCP_PLUGIN)
+                                .map(|pv| pv.json().clone())
+                        }),
+                        None => host
+                            .catalog_plugin_data(MCP_PLUGIN)
+                            .map(|pv| pv.json().clone()),
                     };
                     if let Some(raw) = raw
                         && array_field(&raw, "servers").iter().any(|row| {

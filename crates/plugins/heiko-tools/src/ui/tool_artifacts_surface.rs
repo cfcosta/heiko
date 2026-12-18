@@ -15,8 +15,8 @@ use heiko_ui_plugin::client_surface::{
     MAX_ERROR_BYTES,
     MountedNativeSlot,
     NativeSlot,
-    SurfaceToolCard,
-    SurfaceToolState,
+    ToolCard,
+    ToolState,
     bool_field,
     bounded_unified_within,
     display_capped as display,
@@ -331,7 +331,7 @@ fn sanitize_root_label(raw: Option<&str>, fallback: &str) -> String {
 }
 
 fn project_edit_card(
-    card: &SurfaceToolCard,
+    card: &ToolCard,
     default_root: &str,
     slots: &mut Vec<MountedNativeSlot>,
 ) -> Option<EditCard> {
@@ -342,7 +342,7 @@ fn project_edit_card(
     };
     if matches!(
         card.state,
-        SurfaceToolState::Blocked { .. } | SurfaceToolState::Flagged { .. }
+        ToolState::Blocked { .. } | ToolState::Flagged { .. }
     ) {
         return None;
     }
@@ -470,7 +470,7 @@ fn capture_view(
     let tools_state: State = run
         .plugin_states
         .get(OWNER)
-        .and_then(|raw| serde_json::from_value(raw.clone()).ok())
+        .map(|pv| pv.get::<State>().clone())
         .unwrap_or_default();
     let previews: BTreeMap<String, Value> = host
         .merged_plugin_ui(OWNER)
@@ -605,29 +605,28 @@ mod tests {
 
     use super::*;
 
-    fn edit_card(
-        state: SurfaceToolState,
-        result: Option<CallResult>,
-    ) -> SurfaceToolCard {
-        SurfaceToolCard {
+    fn edit_card(state: ToolState, result: Option<CallResult>) -> ToolCard {
+        ToolCard {
             call_id: "c4".into(),
             tool: "edit".into(),
             summary: "crates/heiko-ai/src/retry.rs".into(),
             state,
             dropped: None,
             cut: None,
-            data: CallData {
+            size: 0,
+            anchors: Vec::new(),
+            data: std::sync::Arc::new(CallData {
                 args: json!({ "path": "crates/heiko-ai/src/retry.rs" }),
                 result,
                 ..CallData::default()
-            },
+            }),
         }
     }
 
     #[test]
     fn blocked_and_flagged_edits_skip_edit_card_projection() {
         let blocked = edit_card(
-            SurfaceToolState::Blocked {
+            ToolState::Blocked {
                 plugin: "heiko-constitution".into(),
                 reason: "Rule R2".into(),
             },
@@ -638,7 +637,7 @@ mod tests {
             }),
         );
         let flagged = edit_card(
-            SurfaceToolState::Flagged {
+            ToolState::Flagged {
                 plugin: "heiko-constitution".into(),
             },
             None,
@@ -656,7 +655,7 @@ mod tests {
     #[test]
     fn edit_without_diff_but_non_empty_text_skips_edit_card() {
         let card = edit_card(
-            SurfaceToolState::Done { summary: None },
+            ToolState::Done { summary: None },
             Some(CallResult {
                 text: "Blocked: library code returns errors; no unwrap or expect outside tests."
                     .into(),
@@ -672,7 +671,7 @@ mod tests {
     #[test]
     fn edit_without_diff_and_empty_text_keeps_diff_unavailable() {
         let card = edit_card(
-            SurfaceToolState::Done { summary: None },
+            ToolState::Done { summary: None },
             Some(CallResult {
                 text: String::new(),
                 details: None,

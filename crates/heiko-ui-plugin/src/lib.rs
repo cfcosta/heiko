@@ -64,6 +64,7 @@ pub mod ui_state;
 pub mod value;
 pub mod vcs;
 pub mod view;
+pub mod view_types;
 pub mod waiting;
 pub mod wire;
 pub mod wire_dto;
@@ -177,6 +178,15 @@ pub use view::{
     WaitGroup,
     WaitItem,
     Waiting,
+};
+pub use view_types::{
+    Forecast,
+    LandedCard,
+    Project,
+    RepoLanding,
+    ToolCard,
+    ToolState,
+    letters_of,
 };
 
 /// A published body's key saying where history shows it. A run's history

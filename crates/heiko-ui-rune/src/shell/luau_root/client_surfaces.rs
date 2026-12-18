@@ -23,6 +23,8 @@ use heiko_ui_kit_rune::{
     },
 };
 use heiko_ui_plugin::{
+    PluginValue,
+    Project,
     client_surface::{
         ClientActionHost,
         ClientSurfaceHost,
@@ -31,14 +33,9 @@ use heiko_ui_plugin::{
         NativeSlot,
         PluginActionFinished,
         SurfaceConnection,
-        SurfaceLandedCard,
-        SurfaceProjectRow,
-        SurfaceRepoLanding,
         SurfaceRoute,
         SurfaceRun,
         SurfaceRunSummary,
-        SurfaceToolCard,
-        SurfaceToolState,
     },
     points::{self, AtCard},
     step::Step,
@@ -47,7 +44,7 @@ use heiko_ui_state::{
     WorkspaceEvent,
     plugins::registry,
     route::Route,
-    view::{Item, ToolState},
+    view::Item,
     workspace::headless::HeadlessWorkspace,
 };
 use rune::{El, Pixels, SurfaceFit, col, el, row, text};
@@ -62,7 +59,6 @@ use crate::{
         ContentFrame,
         native_slots::transcript_tools::{draw_mark_slot, draw_receipt_slot},
         plugin_helpers::{
-            catalog_plugin_data_raw,
             emit_plugin_act,
             emit_plugin_act_with_request,
             merged_plugin_ui,
@@ -97,23 +93,6 @@ fn convert_route(route: &Route) -> SurfaceRoute {
     }
 }
 
-fn convert_tool_state(state: &ToolState) -> SurfaceToolState {
-    match state {
-        ToolState::Running => SurfaceToolState::Running,
-        ToolState::Done { summary } => SurfaceToolState::Done {
-            summary: summary.clone(),
-        },
-        ToolState::Failed(msg) => SurfaceToolState::Failed(msg.clone()),
-        ToolState::Blocked { plugin, reason } => SurfaceToolState::Blocked {
-            plugin: plugin.clone(),
-            reason: reason.clone(),
-        },
-        ToolState::Flagged { plugin } => SurfaceToolState::Flagged {
-            plugin: plugin.clone(),
-        },
-    }
-}
-
 fn build_surface_run(
     workspace: &HeadlessWorkspace,
     run_id: &RunId,
@@ -131,46 +110,11 @@ fn build_surface_run(
     let mut landed_cards = Vec::new();
     for item in &run.items {
         match item {
-            Item::Tool(card) => {
-                tool_cards.push(SurfaceToolCard {
-                    call_id: card.call_id.clone(),
-                    tool: card.tool.clone(),
-                    summary: card.summary.clone(),
-                    state: convert_tool_state(&card.state),
-                    dropped: card.dropped,
-                    cut: card.cut.as_deref().cloned(),
-                    data: card.data.as_ref().clone(),
-                });
-            }
-            Item::Landed(card) => {
-                landed_cards.push(SurfaceLandedCard {
-                    from: card.from.clone(),
-                    title: card.title.clone(),
-                    changes: card.changes.clone(),
-                    conflicts: card.conflicts.clone(),
-                    recovered: card.recovered,
-                    kept: card.kept,
-                });
-            }
+            Item::Tool(card) => tool_cards.push((**card).clone()),
+            Item::Landed(card) => landed_cards.push(card.clone()),
             _ => {}
         }
     }
-    let repo_landings = run
-        .landings
-        .iter()
-        .map(|entry| SurfaceRepoLanding {
-            repo: entry.repo.clone(),
-            added: entry.added,
-            removed: entry.removed,
-            landed: entry.landed,
-            failed: entry.failed.clone(),
-        })
-        .collect();
-    let plugin_states = run
-        .plugin_states
-        .iter()
-        .map(|(k, v)| (k.clone(), v.json().clone()))
-        .collect();
 
     Some(SurfaceRun {
         id: run.id.clone(),
@@ -182,8 +126,8 @@ fn build_surface_run(
         heads: run.heads.clone(),
         tool_cards,
         landed_cards,
-        repo_landings,
-        plugin_states,
+        repo_landings: run.landings.clone(),
+        plugin_states: run.plugin_states.clone(),
     })
 }
 
@@ -301,21 +245,13 @@ impl ClientSurfaceHost for RuneSurfaceHost<'_> {
         })
     }
 
-    fn project_row(&self, project_id: &str) -> Option<SurfaceProjectRow> {
+    fn project_row(&self, project_id: &str) -> Option<Project> {
         self.state.with_workspace(|ws| {
-            let row = ws
-                .synced
+            ws.synced
                 .catalog
                 .listed_projects()
-                .find(|row| row.id.as_str() == project_id)?;
-            Some(SurfaceProjectRow {
-                id: row.id.as_str().to_owned(),
-                plugins: row
-                    .plugins
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.json().clone()))
-                    .collect(),
-            })
+                .find(|row| row.id.as_str() == project_id)
+                .cloned()
         })
     }
 
@@ -333,11 +269,7 @@ impl ClientSurfaceHost for RuneSurfaceHost<'_> {
                     in_active_project: active
                         .as_ref()
                         .is_some_and(|p| *p == run.project),
-                    plugin_states: run
-                        .plugin_states
-                        .iter()
-                        .map(|(k, v)| (k.clone(), v.json().clone()))
-                        .collect(),
+                    plugin_states: run.plugin_states.clone(),
                 })
                 .collect()
         })
@@ -357,40 +289,25 @@ impl ClientSurfaceHost for RuneSurfaceHost<'_> {
             .with_workspace(|ws| is_plugin_disabled(&ws.synced.catalog, plugin))
     }
 
-    fn catalog_plugin_data(&self, plugin: &str) -> Option<Value> {
-        self.state
-            .with_workspace(|ws| catalog_plugin_data_raw(ws, plugin).cloned())
+    fn catalog_plugin_data(&self, plugin: &str) -> Option<PluginValue> {
+        self.state.with_workspace(|ws| {
+            ws.synced.catalog.plugin_data.get(plugin).cloned()
+        })
     }
 
     fn catalog_plugin_settings(
         &self,
         plugin: &str,
         project: Option<&str>,
-    ) -> Option<Value> {
+    ) -> Option<PluginValue> {
         self.state.with_workspace(|ws| {
-            ws.synced
-                .catalog
-                .settings_in(plugin, project)
-                .map(|value| value.json().clone())
+            ws.synced.catalog.settings_in(plugin, project).cloned()
         })
     }
 
-    fn catalog_projects(&self) -> Vec<SurfaceProjectRow> {
-        self.state.with_workspace(|ws| {
-            ws.synced
-                .catalog
-                .projects
-                .iter()
-                .map(|row| SurfaceProjectRow {
-                    id: row.id.as_str().to_owned(),
-                    plugins: row
-                        .plugins
-                        .iter()
-                        .map(|(k, v)| (k.clone(), v.json().clone()))
-                        .collect(),
-                })
-                .collect()
-        })
+    fn catalog_projects(&self) -> Vec<Project> {
+        self.state
+            .with_workspace(|ws| ws.synced.catalog.projects.clone())
     }
 
     fn resolve_project_repo_name(
@@ -486,7 +403,7 @@ impl ClientSurfaceHost for RuneActionHost<'_> {
         RuneSurfaceHost { state: self.state }.active_project_id()
     }
 
-    fn project_row(&self, project_id: &str) -> Option<SurfaceProjectRow> {
+    fn project_row(&self, project_id: &str) -> Option<Project> {
         RuneSurfaceHost { state: self.state }.project_row(project_id)
     }
 
@@ -506,7 +423,7 @@ impl ClientSurfaceHost for RuneActionHost<'_> {
         RuneSurfaceHost { state: self.state }.is_plugin_disabled(plugin)
     }
 
-    fn catalog_plugin_data(&self, plugin: &str) -> Option<Value> {
+    fn catalog_plugin_data(&self, plugin: &str) -> Option<PluginValue> {
         RuneSurfaceHost { state: self.state }.catalog_plugin_data(plugin)
     }
 
@@ -514,12 +431,12 @@ impl ClientSurfaceHost for RuneActionHost<'_> {
         &self,
         plugin: &str,
         project: Option<&str>,
-    ) -> Option<Value> {
+    ) -> Option<PluginValue> {
         RuneSurfaceHost { state: self.state }
             .catalog_plugin_settings(plugin, project)
     }
 
-    fn catalog_projects(&self) -> Vec<SurfaceProjectRow> {
+    fn catalog_projects(&self) -> Vec<Project> {
         RuneSurfaceHost { state: self.state }.catalog_projects()
     }
 

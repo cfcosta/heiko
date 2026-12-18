@@ -20,8 +20,8 @@ use heiko_ui_plugin::{
         MountedNativeSlot,
         NativeSlot,
         SurfaceRun,
-        SurfaceToolCard,
-        SurfaceToolState,
+        ToolCard,
+        ToolState,
         array_field,
         bool_field,
         display_capped as capped,
@@ -377,7 +377,7 @@ fn validate_term_object(term: &Value) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn malformed_details_reason(card: &SurfaceToolCard) -> Option<&'static str> {
+fn malformed_details_reason(card: &ToolCard) -> Option<&'static str> {
     let data = &card.data;
     if let Some(later_details) = data.later.as_ref().and_then(Later::ended)
         && matches!(card.tool.as_str(), "exec_command" | "write_stdin")
@@ -468,7 +468,7 @@ fn sanitize_spans(
 fn project_card(
     host: &dyn ClientSurfaceHost,
     run: &SurfaceRun,
-    card: &SurfaceToolCard,
+    card: &ToolCard,
     slots: &mut Vec<MountedNativeSlot>,
 ) -> ToolOutputCard {
     let expanded = host.is_card_expanded(&run.id, &card.call_id);
@@ -524,20 +524,20 @@ fn project_card(
     let mut receipt = receipt_parts_from_step(&step.receipt);
     if receipt.is_empty() {
         let (fb, tone) = match &card.state {
-            SurfaceToolState::Done { summary } => (
+            ToolState::Done { summary } => (
                 summary
                     .as_deref()
                     .map(|s| capped(s, MAX_LABEL_BYTES))
                     .unwrap_or_default(),
                 ReceiptTone::Neutral,
             ),
-            SurfaceToolState::Failed(err) => {
+            ToolState::Failed(err) => {
                 (first_line_or(err, MAX_LABEL_BYTES), ReceiptTone::Bad)
             }
-            SurfaceToolState::Blocked { reason, .. } => {
+            ToolState::Blocked { reason, .. } => {
                 (first_line_or(reason, MAX_LABEL_BYTES), ReceiptTone::Bad)
             }
-            SurfaceToolState::Running | SurfaceToolState::Flagged { .. } => {
+            ToolState::Running | ToolState::Flagged { .. } => {
                 (String::new(), ReceiptTone::Neutral)
             }
         };
@@ -547,8 +547,8 @@ fn project_card(
     }
 
     let failed = step.failed.clone().or_else(|| match &card.state {
-        SurfaceToolState::Failed(e) => Some(first_line_or(e, MAX_LABEL_BYTES)),
-        SurfaceToolState::Blocked { reason, .. } => {
+        ToolState::Failed(e) => Some(first_line_or(e, MAX_LABEL_BYTES)),
+        ToolState::Blocked { reason, .. } => {
             Some(first_line_or(reason, MAX_LABEL_BYTES))
         }
         _ => card.data.result.as_ref().filter(|r| r.error).map(|r| {
@@ -558,7 +558,7 @@ fn project_card(
 
     let mark = if failed.is_some() {
         "failing"
-    } else if step.going || matches!(card.state, SurfaceToolState::Running) {
+    } else if step.going || matches!(card.state, ToolState::Running) {
         "working"
     } else {
         "none"

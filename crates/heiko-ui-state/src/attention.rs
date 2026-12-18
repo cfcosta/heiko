@@ -12,40 +12,9 @@
 //! ([`crate::view::RunView::main_conflicts`]). All of them travel in a
 //! snapshot, so a phone shows the same states.
 
-use serde::{Deserialize, Serialize};
+pub use heiko_ui_data::view::Forecast;
 
 use crate::view::{Ending, RunStatus};
-
-/// What landing a finished fork on its parent would do, as the host
-/// last worked it out, in the background.
-#[derive(
-    Debug,
-    Clone,
-    Default,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct Forecast {
-    /// The changes it would land.
-    #[n(0)]
-    pub changes: usize,
-    /// The files that would conflict.
-    #[n(1)]
-    pub conflicts: Vec<String>,
-}
-
-impl From<&heiko_ui_plugin::vcs::Landing> for Forecast {
-    fn from(landing: &heiko_ui_plugin::vcs::Landing) -> Self {
-        Self {
-            changes: landing.changes.len(),
-            conflicts: landing.conflicts.clone(),
-        }
-    }
-}
 
 /// Where a run is, as far as attention goes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

@@ -356,74 +356,7 @@ impl Catalog {
     }
 }
 
-/// A project (ADR 0075): what the switcher selects, the scope of every
-/// plugin's data and pages, and what a run belongs to.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Default,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct Project {
-    /// Its own id, which a new name keeps: what a page, a store and the
-    /// phone key on.
-    #[n(0)]
-    pub id: ProjectId,
-    /// What the switcher calls it.
-    #[n(1)]
-    pub name: String,
-    /// Its repositories, the home first. Each repository is in exactly
-    /// one project.
-    #[n(2)]
-    pub repos: Vec<RepoId>,
-    /// Each plugin's data for the project, by plugin
-    /// (`UiPlugin::project_data`).
-    #[n(3)]
-    #[serde(default)]
-    pub plugins: std::collections::BTreeMap<String, PluginValue>,
-    /// Removed from the switcher: its runs leave the sidebar and search,
-    /// and History still lists them.
-    #[n(4)]
-    #[serde(default)]
-    pub hidden: bool,
-}
-
-impl Project {
-    pub fn new(
-        id: impl Into<ProjectId>,
-        name: impl Into<String>,
-        repos: impl IntoIterator<Item = RepoId>,
-    ) -> Self {
-        Self {
-            id: id.into(),
-            name: name.into(),
-            repos: repos.into_iter().collect(),
-            ..Self::default()
-        }
-    }
-
-    /// The letters on the project's square.
-    pub fn letters(&self) -> String {
-        letters_of(&self.name)
-    }
-}
-
-/// The two letters a name's square shows.
-pub fn letters_of(name: &str) -> String {
-    let mut letters: String = name
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .take(2)
-        .collect();
-    if let Some(first) = letters.get_mut(..1) {
-        first.make_ascii_uppercase();
-    }
-    letters
-}
+pub use heiko_ui_plugin::{Project, letters_of};
 
 /// A slot, and the plugins that can fill it, in its order.
 #[derive(

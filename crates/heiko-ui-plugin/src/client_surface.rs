@@ -17,15 +17,14 @@ use heiko_ui_data::theme::ToolKind;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use crate::{
-    CallData,
-    Dropped,
-    OutputCut,
-    RepoId,
-    step::Step,
-    tree::Node,
-    vcs::ChangeInfo,
+pub use crate::view_types::{
+    LandedCard,
+    Project,
+    RepoLanding,
+    ToolCard,
+    ToolState,
 };
+use crate::{PluginValue, RepoId, step::Step, tree::Node};
 
 /// Single shared label byte limit for client surface projections.
 pub const MAX_LABEL_BYTES: usize = 256;
@@ -152,49 +151,6 @@ pub enum SurfaceRoute {
     Other,
 }
 
-/// Toolkit-free projection of a tool card's lifecycle state.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SurfaceToolState {
-    Running,
-    Done { summary: Option<String> },
-    Failed(String),
-    Blocked { plugin: String, reason: String },
-    Flagged { plugin: String },
-}
-
-/// Toolkit-free projection of a tool call card in a run transcript.
-#[derive(Clone, Debug)]
-pub struct SurfaceToolCard {
-    pub call_id: String,
-    pub tool: String,
-    pub summary: String,
-    pub state: SurfaceToolState,
-    pub dropped: Option<Dropped>,
-    pub cut: Option<OutputCut>,
-    pub data: CallData,
-}
-
-/// Toolkit-free projection of a per-repository landing summary on a run.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SurfaceRepoLanding {
-    pub repo: RepoId,
-    pub added: usize,
-    pub removed: usize,
-    pub landed: Option<usize>,
-    pub failed: Option<String>,
-}
-
-/// Toolkit-free projection of a child-run landing item in a run transcript.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SurfaceLandedCard {
-    pub from: RunId,
-    pub title: String,
-    pub changes: Vec<ChangeInfo>,
-    pub conflicts: Vec<String>,
-    pub recovered: bool,
-    pub kept: bool,
-}
-
 /// Toolkit-free snapshot of a run's card/landing data for surface projection.
 #[derive(Clone, Debug)]
 pub struct SurfaceRun {
@@ -205,17 +161,10 @@ pub struct SurfaceRun {
     pub repo_ids: Vec<RepoId>,
     pub repo_names: BTreeMap<String, String>,
     pub heads: BTreeMap<String, String>,
-    pub tool_cards: Vec<SurfaceToolCard>,
-    pub landed_cards: Vec<SurfaceLandedCard>,
-    pub repo_landings: Vec<SurfaceRepoLanding>,
-    pub plugin_states: BTreeMap<String, Value>,
-}
-
-/// Minimal project row summary for project-scoped surfaces.
-#[derive(Clone, Debug)]
-pub struct SurfaceProjectRow {
-    pub id: String,
-    pub plugins: BTreeMap<String, Value>,
+    pub tool_cards: Vec<ToolCard>,
+    pub landed_cards: Vec<LandedCard>,
+    pub repo_landings: Vec<RepoLanding>,
+    pub plugin_states: BTreeMap<String, PluginValue>,
 }
 
 /// Minimal synced run summary for project-scoped surfaces.
@@ -226,7 +175,7 @@ pub struct SurfaceRunSummary {
     pub is_live: bool,
     pub title: String,
     pub in_active_project: bool,
-    pub plugin_states: BTreeMap<String, Value>,
+    pub plugin_states: BTreeMap<String, PluginValue>,
 }
 
 /// Host connection and identity metadata for remote/phone-aware surfaces.
@@ -268,7 +217,7 @@ pub trait ClientSurfaceHost {
     fn step_contribution(&self, run_id: &RunId, call_id: &str) -> Option<Step>;
     fn resolve_repo_name(&self, repo_id: &str) -> String;
     fn active_project_id(&self) -> Option<String>;
-    fn project_row(&self, project_id: &str) -> Option<SurfaceProjectRow>;
+    fn project_row(&self, project_id: &str) -> Option<Project>;
     fn synced_runs(&self) -> Vec<SurfaceRunSummary>;
     fn connection(&self) -> SurfaceConnection;
     fn plugin_scope_denied(&self, plugin: &str) -> bool {
@@ -302,7 +251,7 @@ pub trait ClientSurfaceHost {
         let _ = plugin;
         false
     }
-    fn catalog_plugin_data(&self, plugin: &str) -> Option<Value> {
+    fn catalog_plugin_data(&self, plugin: &str) -> Option<PluginValue> {
         let _ = plugin;
         None
     }
@@ -310,11 +259,11 @@ pub trait ClientSurfaceHost {
         &self,
         plugin: &str,
         project: Option<&str>,
-    ) -> Option<Value> {
+    ) -> Option<PluginValue> {
         let _ = (plugin, project);
         None
     }
-    fn catalog_projects(&self) -> Vec<SurfaceProjectRow> {
+    fn catalog_projects(&self) -> Vec<Project> {
         Vec::new()
     }
     fn resolve_project_repo_name(
@@ -651,8 +600,8 @@ pub fn paginate<T: Clone>(
 pub fn unique_tool_cards(
     run: &SurfaceRun,
     limit: usize,
-    predicate: impl Fn(&SurfaceToolCard) -> bool,
-) -> Vec<&SurfaceToolCard> {
+    predicate: impl Fn(&ToolCard) -> bool,
+) -> Vec<&ToolCard> {
     let mut cards = Vec::new();
     let mut seen = BTreeSet::new();
     for card in run.tool_cards.iter().rev() {
@@ -671,16 +620,19 @@ pub fn unique_tool_cards(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::CallData;
 
-    fn card(call_id: String, tool: &str) -> SurfaceToolCard {
-        SurfaceToolCard {
+    fn card(call_id: String, tool: &str) -> ToolCard {
+        ToolCard {
             call_id,
             tool: tool.to_owned(),
             summary: String::new(),
-            state: SurfaceToolState::Done { summary: None },
+            state: ToolState::Done { summary: None },
             dropped: None,
             cut: None,
-            data: CallData::default(),
+            data: Arc::new(CallData::default()),
+            size: 0,
+            anchors: Vec::new(),
         }
     }
 

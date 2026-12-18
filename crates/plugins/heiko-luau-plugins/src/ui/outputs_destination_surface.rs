@@ -618,9 +618,10 @@ impl ClientSurface for OutputsDestinationSurface {
         };
         let c = &in_flight.confirm;
 
-        let plugin_meta = host
-            .project_row(&in_flight.project)
-            .and_then(|row| row.plugins.get(PLUGIN).cloned());
+        let plugin_meta =
+            host.project_row(&in_flight.project).and_then(|row| {
+                row.plugins.get(PLUGIN).map(|pv| pv.json().clone())
+            });
         let (live_host_id, _) =
             resolve_host_identity(host, plugin_meta.as_ref());
         let version_still_current = live_host_id == c.host_id

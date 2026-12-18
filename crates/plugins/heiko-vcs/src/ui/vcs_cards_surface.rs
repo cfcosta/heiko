@@ -17,7 +17,7 @@ use heiko_ui_plugin::{
         MAX_LABEL_BYTES,
         MountedNativeSlot,
         NativeSlot,
-        SurfaceToolCard,
+        ToolCard,
         array_field,
         bool_field,
         display_capped as display,
@@ -223,11 +223,7 @@ fn to_change_row(change: &Change, selected: bool) -> VcsChangeRow {
     }
 }
 
-fn base_card(
-    card: &SurfaceToolCard,
-    kind: VcsCardKind,
-    subject: String,
-) -> VcsCard {
+fn base_card(card: &ToolCard, kind: VcsCardKind, subject: String) -> VcsCard {
     VcsCard {
         call_id: card.call_id.clone(),
         tool: card.tool.clone(),
@@ -238,7 +234,7 @@ fn base_card(
     }
 }
 
-fn fallback_card(card: &SurfaceToolCard, note: impl Into<String>) -> VcsCard {
+fn fallback_card(card: &ToolCard, note: impl Into<String>) -> VcsCard {
     VcsCard {
         fallback_note: Some(display(&note.into(), MAX_LABEL_BYTES)),
         ..base_card(
@@ -249,7 +245,7 @@ fn fallback_card(card: &SurfaceToolCard, note: impl Into<String>) -> VcsCard {
     }
 }
 
-fn confirm_card(card: &SurfaceToolCard, receipt: Vec<String>) -> VcsCard {
+fn confirm_card(card: &ToolCard, receipt: Vec<String>) -> VcsCard {
     VcsCard {
         receipt,
         ..base_card(
@@ -260,7 +256,7 @@ fn confirm_card(card: &SurfaceToolCard, receipt: Vec<String>) -> VcsCard {
     }
 }
 
-fn malformed(card: &SurfaceToolCard) -> VcsCard {
+fn malformed(card: &ToolCard) -> VcsCard {
     fallback_card(card, format!("Malformed {} details.", card.tool))
 }
 
@@ -374,7 +370,7 @@ fn parse_working_copy(details: &Value) -> Option<ChangeInfo> {
 
 fn project_card(
     run: &str,
-    card: &SurfaceToolCard,
+    card: &ToolCard,
     ui_state: &BTreeMap<String, Value>,
     slots: &mut Vec<MountedNativeSlot>,
 ) -> Option<VcsCard> {

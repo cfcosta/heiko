@@ -46,7 +46,9 @@ fn read_stored_settings(
     host: &dyn ClientSurfaceHost,
     scope_project: Option<&str>,
 ) -> (Settings, Option<Value>, Option<String>) {
-    let raw = host.catalog_plugin_settings(AGENTS_PLUGIN, scope_project);
+    let raw = host
+        .catalog_plugin_settings(AGENTS_PLUGIN, scope_project)
+        .map(|pv| pv.json().clone());
     match &raw {
         None | Some(Value::Null) => (Settings::default(), raw, None),
         Some(value) => {
@@ -135,7 +137,8 @@ impl ClientSurface for AgentSettingsSurface {
         let (stored, _, error) =
             read_stored_settings(host, scope_project.as_deref());
         let data = host.catalog_plugin_data(AGENTS_PLUGIN);
-        let (models, default_model) = agent_settings_models(data.as_ref());
+        let (models, default_model) =
+            agent_settings_models(data.as_ref().map(|pv| pv.json()));
         let picked_model = stored.model.clone().unwrap_or(default_model);
         let picked_effort = stored.effort.as_deref().unwrap_or("low");
 
@@ -210,7 +213,8 @@ impl ClientSurface for AgentSettingsSurface {
         let (stored, raw_settings, error) =
             read_stored_settings(host, scope_project.as_deref());
         let data = host.catalog_plugin_data(AGENTS_PLUGIN);
-        let (models, _) = agent_settings_models(data.as_ref());
+        let (models, _) =
+            agent_settings_models(data.as_ref().map(|pv| pv.json()));
 
         let encoded = match field {
             "model" => models

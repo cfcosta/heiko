@@ -10,11 +10,11 @@ use heiko_ui_plugin::{
         ClientSurfaceHost,
         ClientSurfaceOutput,
         FetchedTreeState,
+        LandedCard,
         MAX_ERROR_BYTES,
         MountedNativeSlot,
         NativeSlot,
-        SurfaceLandedCard,
-        SurfaceRepoLanding,
+        RepoLanding,
         SurfaceRoute,
         SurfaceRun,
         array_field,
@@ -330,7 +330,7 @@ fn collect_from_plugin_state(
     run: &SurfaceRun,
 ) -> Vec<CollectedLanding> {
     let Some(parsed) = run.plugin_states.get(OWNER).and_then(|raw| {
-        serde_json::from_value::<VcsPluginState>(raw.clone()).ok()
+        serde_json::from_value::<VcsPluginState>(raw.json().clone()).ok()
     }) else {
         return Vec::new();
     };
@@ -454,7 +454,7 @@ fn collect_from_plugin_state(
 fn collect_from_landed_card(
     host: &dyn ClientSurfaceHost,
     run: &SurfaceRun,
-    card: &SurfaceLandedCard,
+    card: &LandedCard,
     card_index: usize,
 ) -> CollectedLanding {
     let repo_id = run
@@ -538,7 +538,7 @@ fn collect_from_landed_card(
 fn collect_from_repo_landing(
     host: &dyn ClientSurfaceHost,
     run: &SurfaceRun,
-    entry: &SurfaceRepoLanding,
+    entry: &RepoLanding,
 ) -> Option<CollectedLanding> {
     let (landing_state, unavailable_reason, change_count) =
         if let Some(err) = entry.failed.as_deref().filter(|e| !e.is_empty()) {
