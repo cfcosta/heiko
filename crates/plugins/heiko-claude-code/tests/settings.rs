@@ -286,6 +286,65 @@ async fn a_missing_configured_binary_is_reported_and_not_ready() {
     );
 }
 
+// A provider that is set up and cannot run says why, in the words its
+// panel uses, with its models: the Models screen lists them off, on the
+// computer and on a phone. One whose CLI is not installed says nothing.
+#[tokio::test]
+async fn a_provider_that_cannot_run_says_why_with_its_models() {
+    let dir = tempfile::tempdir().unwrap();
+    cli(&dir.path().join(CLI_BINARY), "by name");
+    let (cx, _pushes) = context(only(dir.path())).await;
+    let host = host(&cx).await;
+    let provider = host.provider();
+    let offered = provider.models();
+    assert_eq!(provider.not_ready(), None);
+
+    let why = |provider: &dyn heiko_ui_plugin::provider::Provider| {
+        let not_ready = provider.not_ready().expect("not ready");
+        assert_eq!(not_ready.label, "Claude Code");
+        assert_eq!(not_ready.models, offered);
+        assert!(provider.models().is_empty());
+        assert!(provider.external_agent().is_none());
+        not_ready.reason
+    };
+
+    cx.save_settings(&json!({ "enabled": false })).await.unwrap();
+    catalog(&host, &cx).await;
+    assert_eq!(why(provider.as_ref()), "Disabled");
+
+    let missing = dir.path().join("gone");
+    cx.save_settings(&json!({ "binary": missing })).await.unwrap();
+    catalog(&host, &cx).await;
+    assert_eq!(
+        why(provider.as_ref()),
+        format!("Configured binary `{}` was not found", missing.display())
+    );
+
+    let plain = dir.path().join("plain");
+    std::fs::write(&plain, "#!/bin/sh\necho 1.2.3\n").unwrap();
+    cx.save_settings(&json!({ "binary": plain })).await.unwrap();
+    catalog(&host, &cx).await;
+    assert_eq!(
+        why(provider.as_ref()),
+        format!("Configured binary `{}` is not executable", plain.display())
+    );
+
+    cx.save_settings(&CliSettings::default()).await.unwrap();
+    catalog(&host, &cx).await;
+    assert_eq!(provider.not_ready(), None);
+    assert_eq!(provider.models(), offered);
+}
+
+#[tokio::test]
+async fn a_cli_that_is_not_installed_lists_no_model() {
+    let (cx, _pushes) = context(CliSearchPath::nowhere()).await;
+    let host = host(&cx).await;
+    assert_eq!(host.provider().not_ready(), None);
+    cx.save_settings(&json!({ "enabled": false })).await.unwrap();
+    catalog(&host, &cx).await;
+    assert_eq!(host.provider().not_ready(), None);
+}
+
 // The stored names and form of the settings: what is on people's disks.
 #[test]
 fn the_settings_are_stored_as_enabled_and_binary() {

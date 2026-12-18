@@ -604,6 +604,36 @@ pub struct AccessInfo {
     pub providers: Vec<ProviderAccess>,
 }
 
+/// A provider the person set up that cannot run now
+/// ([`heiko_ui_plugin::provider::NotReady`]), as every interface is told
+/// it, a phone too: the Models screen lists its models, off, with the
+/// reason. They are not among [`Models::options`], so nothing fits a run
+/// to one or takes one as a default.
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+pub struct UnreadyProvider {
+    /// Plugin id of the provider.
+    #[n(0)]
+    pub id: String,
+    /// The provider as people read it.
+    #[n(1)]
+    pub label: String,
+    /// Why it cannot run, in the provider's words.
+    #[n(2)]
+    pub reason: String,
+    /// The models it offers once it can.
+    #[n(3)]
+    pub models: Vec<ModelOption>,
+}
+
 /// Everything about models the interface shows.
 #[derive(
     Debug,
@@ -630,6 +660,11 @@ pub struct Models {
     #[n(4)]
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub infer_plugins: Vec<InferPlugin>,
+    /// The providers that are set up and cannot run now, with why.
+    #[n(5)]
+    #[cbor(default)]
+    #[serde(default)]
+    pub unready: Vec<UnreadyProvider>,
 }
 
 /// Safe alert titles shared by the host and clients implementing the Models page.
@@ -951,6 +986,44 @@ mod tests {
             ModelChoice::new("gpt-6.1-sol", Effort::Auto).label(),
             "gpt-6.1-sol · auto"
         );
+    }
+
+    // The models of a provider that is set up and cannot run are listed
+    // apart from the options: nothing picks one, fits a run to one or
+    // keeps one as a default, and a phone is sent them whole.
+    #[test]
+    fn a_model_of_a_provider_that_cannot_run_is_no_choice() {
+        let mut models = Models {
+            options: vec![option("pro")],
+            unready: vec![UnreadyProvider {
+                id: "cli".to_owned(),
+                label: "CLI".to_owned(),
+                reason: "Configured binary `/bin/gone` was not found"
+                    .to_owned(),
+                models: vec![ModelOption {
+                    provider: "cli".to_owned(),
+                    ..option("cli/one")
+                }],
+            }],
+            ..Models::default()
+        };
+        models
+            .settings
+            .set_default("coder", ModelChoice::new("cli/one", Effort::Low));
+        assert!(!models.admits_default("cli", "cli/one"));
+        assert_eq!(models.find("cli/one"), None);
+        assert_eq!(models.default_for("coder").model, "pro");
+        assert_eq!(models.fit(ModelChoice::default()).model, "pro");
+        assert!(models.shown("cli").is_empty());
+
+        let wire = minicbor::to_vec(&models).unwrap();
+        let read: Models = minicbor::decode(&wire).unwrap();
+        assert_eq!(read, models);
+        let catalog = crate::catalog::Catalog {
+            models: models.clone(),
+            ..Default::default()
+        };
+        assert_eq!(catalog.for_phones().models, models);
     }
 
     #[test]

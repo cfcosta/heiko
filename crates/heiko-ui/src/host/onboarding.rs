@@ -114,6 +114,7 @@ impl Host {
         let all = self.providers();
         let mut options = Vec::new();
         let mut providers = Vec::new();
+        let mut unready = Vec::new();
         let mut signed_in_labels = Vec::new();
         let mut any_signed_in = false;
         for (id, provider) in all {
@@ -123,6 +124,14 @@ impl Host {
             if signed_in {
                 any_signed_in = true;
                 signed_in_labels.push(label.clone());
+            }
+            if !signed_in && let Some(not_ready) = provider.not_ready() {
+                unready.push(heiko_ui_state::models::UnreadyProvider {
+                    id: id.clone(),
+                    label: not_ready.label,
+                    reason: not_ready.reason,
+                    models: not_ready.models,
+                });
             }
             for mut option in provider.models() {
                 if option.provider.is_empty() {
@@ -152,6 +161,7 @@ impl Host {
             .map_or_else(Vec::new, heiko_ui_plugin::model::InferPlugins::list);
         Models {
             options,
+            unready,
             settings: self.settings.lock().expect("not poisoned").clone(),
             access: AccessInfo {
                 label,

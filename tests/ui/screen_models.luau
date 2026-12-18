@@ -177,3 +177,50 @@ t.screen("client_models_page desktop keeps the accounts and the CLI panels besid
 	app:assert_hittable("Shared label · model-first")
 	app:assert_layout_clean()
 end)
+
+-- A provider that is set up on the computer and cannot run there (turned
+-- off, or its configured binary missing or not executable) keeps its models
+-- on the list, off, with why in its own words: on the computer and on a
+-- phone, which is sent the same list. Pressing one picks nothing.
+local reasons = {
+	"Disabled",
+	"Configured binary `/opt/claude` was not found",
+	"Configured binary `/opt/claude` is not executable",
+}
+
+for _, layout in ipairs({ "desktop", "phone" }) do
+	for _, reason in ipairs(reasons) do
+		t.screen("client_models_page " .. layout .. " lists a provider that cannot run with its reason: " .. reason, function(app)
+			app[layout](app)
+			app:open("client-models")
+			app:seed_catalog({
+				models = { first },
+				default_model = first.id,
+				providers = {
+					{ id = "Alpha", label = "Alpha", signed_in = true },
+					{ id = "cli", label = "signed out", signed_in = false },
+				},
+				unready = {
+					{
+						id = "cli",
+						label = "Some CLI",
+						reason = reason,
+						models = { { id = "cli/sonnet", name = "Sonnet", context = 200000, reasoning = false } },
+					},
+				},
+			})
+			app:assert_text("Alpha · 200k context · Active model")
+			app:assert_text("Sonnet · cli/sonnet")
+			app:assert_text("Some CLI · " .. reason)
+			ui.assert_not_text(app, "Some CLI · 200k context")
+
+			app:take_events()
+			ui.assert_not_hittable(app, "Sonnet · cli/sonnet")
+			pcall(function() app:click("Sonnet · cli/sonnet") end)
+			t.equal(app:take_events(), {})
+			app:assert_text("Alpha · 200k context · Active model")
+			app:assert_hittable("Shared label · model-first")
+			app:assert_layout_clean()
+		end)
+	end
+end

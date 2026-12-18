@@ -254,6 +254,10 @@ pub(crate) struct Row {
     pub(crate) provider: String,
     pub(crate) context: String,
     pub(crate) active: bool,
+    /// Why the model cannot be picked, in its provider's words, when
+    /// the provider is set up and cannot run now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) unready: Option<String>,
 }
 
 pub(crate) const ACCOUNTS: &str = "native/model-accounts";
@@ -337,9 +341,49 @@ impl Index {
                     model,
                     provider,
                     context: format_tokens(option.context),
+                    unready: None,
                 })
             })
             .collect::<Vec<_>>();
+        // After them, the models of the providers that are set up and
+        // cannot run now, each with why. They are in no `choices`:
+        // pressing one picks nothing.
+        let listed = rows
+            .iter()
+            .map(|row| row.model.clone())
+            .collect::<BTreeSet<_>>();
+        let mut rows = rows;
+        for provider in &models.unready {
+            let label = capped(
+                if provider.label.is_empty() {
+                    &provider.id
+                } else {
+                    &provider.label
+                },
+                80,
+            );
+            let reason = capped(&provider.reason, 240);
+            for option in &provider.models {
+                let model = capped(&option.id, 128);
+                if model.trim().is_empty() || listed.contains(&model) {
+                    continue;
+                }
+                let name = capped(option.label(), 144);
+                rows.push(Row {
+                    id: digest(("unready", &provider.id, &option.id)),
+                    active: false,
+                    label: if name.trim().is_empty() {
+                        model.clone()
+                    } else {
+                        name
+                    },
+                    model,
+                    provider: label.clone(),
+                    context: format_tokens(option.context),
+                    unready: Some(reason.clone()),
+                });
+            }
+        }
         let (app_model, plugin_models) =
             capture_selectors(models, open_selector);
         let revision = digest((

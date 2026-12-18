@@ -1367,6 +1367,11 @@ fn build_seeded_catalog(
             serde_json::from_value(Value::Array(providers.clone()))
                 .map_err(|e| format!("invalid provider fixture: {e}"))?;
     }
+    if let Some(unready) = spec["unready"].as_array() {
+        catalog.models.unready =
+            serde_json::from_value(Value::Array(unready.clone()))
+                .map_err(|e| format!("invalid unready fixture: {e}"))?;
+    }
     if spec["chatgpt_connected"].as_bool().unwrap_or(false) {
         catalog.plugin_data.insert(
             heiko_chatgpt::NAME.into(),

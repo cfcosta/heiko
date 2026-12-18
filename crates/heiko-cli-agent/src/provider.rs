@@ -5,7 +5,7 @@ use std::{path::PathBuf, sync::RwLock};
 use heiko_ui_plugin::provider::ModelOption;
 
 use crate::{
-    config::{CliData, CliSettings},
+    config::{CliData, CliSettings, DISABLED},
     process::BinaryProbe,
 };
 
@@ -28,6 +28,10 @@ impl CliProviderState {
             && self.probe.error.is_none()
     }
 }
+
+/// Why a provider cannot run between a save that names another binary
+/// and the probe of that binary.
+pub const NOT_PROBED: &str = "Checking the configured binary";
 
 /// Shared state backing a CLI provider's `HostHalf` and `Provider` impl:
 /// what the last probe found. Whether the provider is on, and which
@@ -111,6 +115,41 @@ impl CliProviderCore {
         }
     }
 
+    /// Why a provider the person set up cannot run, with the models it
+    /// would offer (`fallback` while its CLI listed none): none while it
+    /// runs, and none for a CLI that was only looked for by its name and
+    /// not found, which the person never set up.
+    ///
+    /// The person set it up when its CLI was found, or when they named
+    /// its binary. Turned off, it says so; otherwise it says what the
+    /// probe did: the configured binary that is missing or cannot be
+    /// run, or the CLI that failed to answer.
+    pub fn not_ready(
+        &self,
+        settings: &CliSettings,
+        fallback: fn() -> Vec<ModelOption>,
+    ) -> Option<(String, Vec<ModelOption>)> {
+        let guard = self.state.read().expect("not poisoned");
+        let probed = guard.probed_binary == settings.binary;
+        let found = probed && guard.probe.path.is_some();
+        if settings.binary.is_none() && !found {
+            return None;
+        }
+        let reason = if !settings.enabled {
+            DISABLED.to_owned()
+        } else if !probed {
+            NOT_PROBED.to_owned()
+        } else {
+            guard.probe.error.clone()?
+        };
+        let models = if guard.discovered_models.is_empty() {
+            fallback()
+        } else {
+            guard.discovered_models.clone()
+        };
+        Some((reason, models))
+    }
+
     /// Snapshot of UI data for the Models and Setup screens.
     pub fn data(
         &self,
@@ -144,6 +183,7 @@ impl CliProviderCore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::DISABLED;
 
     const FALLBACK: usize = 2;
 
@@ -279,6 +319,77 @@ mod tests {
         assert_eq!(core.models(&good, fallback), fallback());
     }
 
+    // A provider the person set up and that cannot run says why, with
+    // the models it would offer, for the Models screen to list them
+    // off. Each reason, and the provider that says nothing.
+    #[test]
+    fn a_provider_turned_off_says_disabled_with_its_models() {
+        let core = CliProviderCore::new(probe(None, true), None);
+        assert_eq!(core.not_ready(&settings(true, None), fallback), None);
+        assert_eq!(
+            core.not_ready(&settings(false, None), fallback),
+            Some(("Disabled".to_owned(), fallback()))
+        );
+    }
+
+    #[test]
+    fn a_configured_binary_that_is_missing_says_so_with_its_models() {
+        let gone = settings(true, Some("/bin/gone"));
+        let core = CliProviderCore::new(
+            probe(gone.binary.as_deref(), true),
+            gone.binary.clone(),
+        );
+        assert_eq!(
+            core.not_ready(&gone, fallback),
+            Some((
+                "Configured binary `/bin/gone` was not found".to_owned(),
+                fallback()
+            ))
+        );
+        // Turned off as well, that is what it says.
+        let off = settings(false, Some("/bin/gone"));
+        assert_eq!(
+            core.not_ready(&off, fallback).map(|(reason, _)| reason),
+            Some("Disabled".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_configured_binary_that_cannot_be_run_says_so() {
+        let plain = settings(true, Some("/bin/plain"));
+        let found = BinaryProbe {
+            path: None,
+            version: None,
+            error: Some(
+                "Configured binary `/bin/plain` is not executable".to_owned(),
+            ),
+        };
+        let core = CliProviderCore::new(found, plain.binary.clone());
+        assert_eq!(
+            core.not_ready(&plain, fallback).map(|(reason, _)| reason),
+            Some("Configured binary `/bin/plain` is not executable".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_binary_not_probed_yet_says_it_is_being_checked() {
+        let core = CliProviderCore::new(probe(None, true), None);
+        let good = settings(true, Some("/bin/good"));
+        assert_eq!(
+            core.not_ready(&good, fallback).map(|(reason, _)| reason),
+            Some(NOT_PROBED.to_owned())
+        );
+    }
+
+    // A CLI that was only looked for by its name and is not there was
+    // never set up: it lists no model, on or off.
+    #[test]
+    fn a_cli_that_is_not_installed_lists_nothing() {
+        let core = CliProviderCore::new(probe(None, false), None);
+        assert_eq!(core.not_ready(&settings(true, None), fallback), None);
+        assert_eq!(core.not_ready(&settings(false, None), fallback), None);
+    }
+
     #[derive(Debug, Clone, hegel::PrettyPrintable)]
     enum Op {
         Enable(bool),
@@ -334,6 +445,27 @@ mod tests {
             assert_eq!(data.enabled, saved.enabled);
             assert_eq!(data.model_count, models.len());
             assert_eq!(core.probed_for(&saved), probed == saved.binary);
+            // It says why it cannot run exactly when it is set up (its
+            // binary named, or its CLI found by name) and not ready, and
+            // then it lists the models it would offer.
+            let found = probed == saved.binary
+                && probe(saved.binary.as_deref(), named).path.is_some();
+            let set_up = saved.binary.is_some() || found;
+            let not_ready = core.not_ready(&saved, fallback);
+            assert_eq!(not_ready.is_some(), set_up && !ready);
+            if let Some((reason, listed)) = not_ready {
+                assert_eq!(listed, fallback());
+                let expected = if !saved.enabled {
+                    DISABLED.to_owned()
+                } else if probed != saved.binary {
+                    NOT_PROBED.to_owned()
+                } else {
+                    probe(saved.binary.as_deref(), named)
+                        .error
+                        .expect("a probe that found nothing says why")
+                };
+                assert_eq!(reason, expected);
+            }
         }
     }
 }

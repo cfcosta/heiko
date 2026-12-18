@@ -1096,6 +1096,7 @@ pub fn models() -> heiko_ui_state::models::Models {
             title: title.into(),
         })
         .collect(),
+        unready: Vec::new(),
     }
 }
 

@@ -85,11 +85,18 @@ local function model_row(model: ModelsPageRow): heiko.Piece
 	if model.model ~= model.label then
 		name ..= " · " .. model.model
 	end
+	-- A model whose provider is set up and cannot run now is listed, off,
+	-- with why in the provider's words.
+	local unready: string? = (model :: any).unready
 	local choose = ui.style(
 		ui.button(name, kit.dispatch({ kind = "models_select", row = model.id }), "select"),
-		{ selected = model.active }
+		if unready ~= nil then { disabled = true } else { selected = model.active }
 	)
 	local detail = model.provider
+	if unready ~= nil then
+		detail = if detail == "" then unready else detail .. " · " .. unready
+		return kit.stack({ choose, kit.caption(detail) }, "none")
+	end
 	local context = kit.non_empty(model.context)
 	if context ~= nil then
 		detail = if detail == "" then context .. " context" else detail .. " · " .. context .. " context"

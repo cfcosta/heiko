@@ -22,6 +22,7 @@ use heiko_ui_plugin::{
     provider::{
         Lapse,
         ModelOption,
+        NotReady,
         PROVIDER,
         Provider,
         Stopped,
@@ -194,6 +195,16 @@ impl<P: CliBackend> Provider for CliProvider<P> {
 
     fn models(&self) -> Vec<ModelOption> {
         self.core.models(&self.settings(), P::plan_models)
+    }
+
+    fn not_ready(&self) -> Option<NotReady> {
+        let (reason, models) =
+            self.core.not_ready(&self.settings(), P::plan_models)?;
+        Some(NotReady {
+            label: P::LABEL.to_owned(),
+            reason,
+            models,
+        })
     }
 
     fn owns_model(&self, model: &str) -> bool {

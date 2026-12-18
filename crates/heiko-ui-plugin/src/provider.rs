@@ -981,6 +981,18 @@ pub use crate::model_cache::{
     ModelCatalogCache,
 };
 
+/// A provider the person set up that cannot run now: why, in its own
+/// words, and the models it offers once it can. The Models screen lists
+/// them, off, with the reason; no run is fitted to one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NotReady {
+    /// The provider as people read it: `Claude Code`.
+    pub label: String,
+    /// Why it cannot run: `Disabled`, or what was wrong with its CLI.
+    pub reason: String,
+    pub models: Vec<ModelOption>,
+}
+
 /// What runs reach models through.
 pub trait Provider: Send + Sync {
     /// What runs use, as the picker's footer says it: `ChatGPT plan`.
@@ -1011,6 +1023,14 @@ pub trait Provider: Send + Sync {
 
     /// The models the picker offers now: none while signed out.
     fn models(&self) -> Vec<ModelOption>;
+
+    /// Why a provider the person set up cannot run now, with the models
+    /// it would offer: one turned off, or whose CLI cannot be run. None
+    /// while it is ready, and for one that was never set up, such as
+    /// signed out: that one offers nothing.
+    fn not_ready(&self) -> Option<NotReady> {
+        None
+    }
 
     /// Whether this provider owns `model` (for multi-provider routing in
     /// [`ProviderLlm`]). Defaults to checking [`Self::models`].

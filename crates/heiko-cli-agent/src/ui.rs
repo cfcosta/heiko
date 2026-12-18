@@ -18,7 +18,7 @@ use heiko_ui_plugin::{
 };
 use serde_json::{Value, json};
 
-use crate::config::{CliAct, CliData, CliSettings};
+use crate::config::{CliAct, CliData, CliSettings, DISABLED};
 
 /// What one CLI provider plugin differs in on screen. The plugin gives it
 /// on a marker type, and [`CliUi`] of that type is its UI half.
@@ -96,7 +96,7 @@ fn models_panel(label: &str, data: &CliData) -> Node {
     // the name that was not found, or the configured binary that was
     // not, or cannot be run.
     let status = if !data.enabled {
-        "Disabled".to_owned()
+        DISABLED.to_owned()
     } else if data.available {
         match &data.version {
             Some(ver) => format!("Ready · {ver}"),

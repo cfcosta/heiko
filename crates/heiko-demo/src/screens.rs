@@ -111,6 +111,20 @@ pub static SCREENS: &[(&str, Screen)] = &[
         luau_entry(ws, luau_names::COMPACTION)
     }),
     ("models", |ws, _| nav(ws, Route::Models)),
+    // The Models screen with a provider that is set up and cannot run:
+    // its models are listed off, with why.
+    ("models-not-ready", |ws, _| {
+        ws.synced.catalog.models.unready =
+            vec![heiko_ui_state::models::UnreadyProvider {
+                id: heiko_claude_code::NAME.to_owned(),
+                label: heiko_claude_code::LABEL.to_owned(),
+                reason: "Configured binary `/opt/claude/bin/claude` was not \
+                         found"
+                    .to_owned(),
+                models: heiko_claude_code::plan_models(),
+            }];
+        nav(ws, Route::Models);
+    }),
     // The accounts' own page, which a phone opens from its Models
     // screen; a wider window draws the Models screen for it.
     ("accounts", |ws, _| {

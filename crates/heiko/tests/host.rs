@@ -2284,9 +2284,29 @@ fn a_cli_provider_runs_the_binary_its_settings_name() {
             .starts_with("claude-code/")
     );
 
-    let catalog = save(&clis.path().join("gone"));
+    let gone = clis.path().join("gone");
+    let catalog = save(&gone);
     assert_eq!(ready_providers(&host), [] as [&str; 0]);
     assert!(catalog.models.options.is_empty());
+
+    // Its models are listed apart, with why they cannot be picked, in
+    // the catalog every interface is sent, a phone too; no run is
+    // fitted to one, and one is not taken as a default.
+    let [unready] = catalog.models.unready.as_slice() else {
+        panic!("{:?}", catalog.models.unready);
+    };
+    assert_eq!(unready.id, heiko_claude_code::NAME);
+    assert_eq!(unready.label, heiko_claude_code::LABEL);
+    assert_eq!(
+        unready.reason,
+        format!("Configured binary `{}` was not found", gone.display())
+    );
+    let model = unready.models[0].id.clone();
+    assert!(model.starts_with("claude-code/"), "{model}");
+    assert_eq!(catalog.clone().for_phones().models, catalog.models);
+    assert!(!catalog.models.admits_default(&unready.id, &model));
+    let fitted = catalog.models.default_for("coder").model;
+    assert!(!fitted.starts_with("claude-code/"), "{fitted}");
 }
 
 /// The instructions a request was sent with.

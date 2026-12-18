@@ -29,6 +29,10 @@ pub fn saved_record_str(records: &[Value], key: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// What a provider the person turned off says of itself: its panel's
+/// badge, and why its models cannot be picked.
+pub const DISABLED: &str = "Disabled";
+
 /// What a CLI provider host half reports to its UI half.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct CliData {
