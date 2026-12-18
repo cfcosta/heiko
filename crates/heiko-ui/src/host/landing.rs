@@ -1,10 +1,15 @@
 //! Landing a run's work on its parent, and the branches a run keeps.
 
-use super::{queue::Preview, *};
+use super::{durable_op::StoreJournal, queue::Preview, *};
 
 /// The plugin name of the intent a landing stores in its parent before
 /// it changes anything ([`Host::land`]).
 pub const LANDING_INTENT: &str = "landing-intent";
+
+const LANDING_INTENT_JOURNAL: StoreJournal<Intent> =
+    StoreJournal::new(LANDING_INTENT);
+const LANDING_RECORD_JOURNAL: StoreJournal<LandingRecord> =
+    StoreJournal::new(LANDING_RECORD);
 
 /// What a landing is about to do, stored first, so the next start can
 /// finish a landing cut off by heiko closing.
@@ -405,49 +410,22 @@ impl Host {
                 .link(parent, None)
                 .await?
                 .map_or(0, |(_, link)| link.turn);
-            let mut entries = landing
-                .changes
-                .iter()
-                .rev()
-                .map(|change| {
-                    let link = Link {
-                        turn,
-                        workspace: intent.parent_workspace.clone(),
-                        commit_id: change.commit_id.clone(),
-                        change_id: change.change_id.clone(),
-                        changed: true,
-                        // A sub-agent ends by the links it left.
-                        from: (!intent.keep).then(|| intent.from.clone()),
-                        snapshot: false,
-                        repo: None,
-                    };
-                    Ok(Entry::Plugin {
-                        plugin: WORKSPACE_PLUGIN.to_owned(),
-                        body: serde_json::to_string(&link)?,
-                    })
-                })
-                .collect::<anyhow::Result<Vec<_>>>()?;
-            // And a record to draw the landing's card from, in history,
-            // in the same write.
-            entries.push(Entry::Plugin {
-                plugin: LANDING_RECORD.to_owned(),
-                body: serde_json::to_string(&record)?,
-            });
-            self.store
-                .append_turn(&parent.0, &entries, TurnUsage::default())
-                .await?;
+            durable_op::append_landing_links_and_record(
+                &self.store,
+                parent,
+                turn,
+                &intent.parent_workspace,
+                // A sub-agent ends by the links it left.
+                (!intent.keep).then_some(intent.from.as_str()),
+                None,
+                &record,
+            )
+            .await?;
             // The child that goes on keeps the card too, where it shows
             // what it landed.
             if intent.keep {
-                self.store
-                    .append_turn(
-                        &child.0,
-                        &[Entry::Plugin {
-                            plugin: LANDING_RECORD.to_owned(),
-                            body: serde_json::to_string(&record)?,
-                        }],
-                        TurnUsage::default(),
-                    )
+                LANDING_RECORD_JOURNAL
+                    .append(&self.store, &child, &record)
                     .await?;
             }
         }
@@ -488,14 +466,10 @@ impl Host {
         child: &RunId,
         on: &RunId,
     ) -> anyhow::Result<bool> {
-        Ok(self
-            .store
-            .plugin_entries(&on.0, LANDING_RECORD)
+        Ok(LANDING_RECORD_JOURNAL
+            .all_for(&self.store, on)
             .await?
-            .iter()
-            .filter_map(|(_, body)| {
-                serde_json::from_str::<LandingRecord>(body).ok()
-            })
+            .into_iter()
             .any(|record| *record.from == *child.0 && !record.kept))
     }
 
@@ -650,27 +624,6 @@ impl Host {
                 .await?;
             {
                 let is_home = home_id.as_ref() == Some(&item.repo_id);
-                let mut entries: Vec<Entry> = landing
-                    .changes
-                    .iter()
-                    .rev()
-                    .filter_map(|change| {
-                        let link = Link {
-                            turn: parent_turn,
-                            workspace: item.parent_workspace.clone(),
-                            commit_id: change.commit_id.clone(),
-                            change_id: change.change_id.clone(),
-                            changed: true,
-                            from: is_home.then(|| child.0.to_string()),
-                            snapshot: false,
-                            repo: (!is_home).then(|| item.repo_id.0.clone()),
-                        };
-                        Some(Entry::Plugin {
-                            plugin: WORKSPACE_PLUGIN.to_owned(),
-                            body: serde_json::to_string(&link).ok()?,
-                        })
-                    })
-                    .collect();
                 let record = LandingRecord {
                     from: child.0.to_string(),
                     title: child_title.clone(),
@@ -679,13 +632,16 @@ impl Host {
                     kept: false,
                     repo: (!is_home).then(|| item.repo_id.0.clone()),
                 };
-                entries.push(Entry::Plugin {
-                    plugin: LANDING_RECORD.to_owned(),
-                    body: serde_json::to_string(&record)?,
-                });
-                self.store
-                    .append_turn(&parent.0, &entries, TurnUsage::default())
-                    .await?;
+                durable_op::append_landing_links_and_record(
+                    &self.store,
+                    &parent,
+                    parent_turn,
+                    &item.parent_workspace,
+                    is_home.then_some(child.0.as_ref()),
+                    (!is_home).then_some(item.repo_id.0.as_str()),
+                    &record,
+                )
+                .await?;
             }
             let _ = item.repository.clear_landing_receipt(&child_head).await;
             let _ = item
@@ -726,15 +682,8 @@ impl Host {
                     kept: false,
                     repo: (!is_home).then(|| repo_id.0.clone()),
                 };
-                self.store
-                    .append_turn(
-                        &parent.0,
-                        &[Entry::Plugin {
-                            plugin: LANDING_RECORD.to_owned(),
-                            body: serde_json::to_string(&record)?,
-                        }],
-                        TurnUsage::default(),
-                    )
+                LANDING_RECORD_JOURNAL
+                    .append(&self.store, &parent, &record)
                     .await?;
             }
         }
@@ -824,14 +773,10 @@ impl Host {
         child: &RunId,
         landing: &Landing,
     ) -> anyhow::Result<Option<LandingRecord>> {
-        Ok(self
-            .store
-            .plugin_entries(&parent.0, LANDING_RECORD)
+        Ok(LANDING_RECORD_JOURNAL
+            .all_for(&self.store, parent)
             .await?
-            .iter()
-            .filter_map(|(_, body)| {
-                serde_json::from_str::<LandingRecord>(body).ok()
-            })
+            .into_iter()
             .find(|record| {
                 *record.from == *child.0 && record.landing.head == landing.head
             }))
@@ -843,17 +788,9 @@ impl Host {
         intent: &Intent,
         _permit: &repos::RepoPermit<'_>,
     ) -> anyhow::Result<()> {
-        self.store
-            .append_turn(
-                &parent.0,
-                &[Entry::Plugin {
-                    plugin: LANDING_INTENT.to_owned(),
-                    body: serde_json::to_string(intent)?,
-                }],
-                TurnUsage::default(),
-            )
-            .await?;
-        Ok(())
+        LANDING_INTENT_JOURNAL
+            .append(&self.store, parent, intent)
+            .await
     }
 
     /// Stops a landing after `step`, as heiko closing there would, when a
@@ -885,17 +822,10 @@ impl Host {
     /// landing whose record was stored is done but for its workspace
     /// and head, which the sweep after takes.
     pub async fn finish_landings(&self) -> anyhow::Result<Vec<LandingRecord>> {
-        let intents =
-            self.store.plugin_entries_everywhere(LANDING_INTENT).await?;
         // The latest intent of each child, with the parent it is on.
-        let mut latest: Vec<(RunId, Intent)> = Vec::new();
-        for (parent, body) in intents {
-            let Ok(intent) = serde_json::from_str::<Intent>(&body) else {
-                continue;
-            };
-            latest.retain(|(_, known)| known.from != intent.from);
-            latest.push((RunId(parent.into()), intent));
-        }
+        let latest = LANDING_INTENT_JOURNAL
+            .latest_everywhere_by(&self.store, |_, intent| intent.from.clone())
+            .await?;
         let mut finished = Vec::new();
         for (parent, intent) in latest {
             let child = RunId(intent.from.as_str().into());

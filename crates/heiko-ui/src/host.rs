@@ -390,6 +390,7 @@ mod config;
 mod conversations;
 mod crdt;
 mod driver;
+mod durable_op;
 mod entering;
 mod forecast;
 mod going;

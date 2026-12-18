@@ -43,7 +43,6 @@ use heiko_ui_plugin::{
         PinnedPatch,
         Repository,
         RunWorkspace,
-        WORKSPACE_PLUGIN,
     },
 };
 use heiko_ui_state::{
@@ -1076,7 +1075,7 @@ impl Host {
     async fn lock_listed_repos(
         &self,
         repos: &[ListedProjectRepo],
-    ) -> Vec<tokio::sync::OwnedMutexGuard<()>> {
+    ) -> durable_op::MultiRepoPermit {
         let repo_ids: Vec<RepoId> =
             repos.iter().map(|r| r.id.clone()).collect();
         self.lock_repos_sorted(&repo_ids).await
@@ -1087,14 +1086,7 @@ impl Host {
         run: &RunId,
         link: &Link,
     ) -> anyhow::Result<()> {
-        let link_entry = Entry::Plugin {
-            plugin: WORKSPACE_PLUGIN.to_owned(),
-            body: serde_json::to_string(link)?,
-        };
-        self.store
-            .append_turn(&run.0, &[link_entry], TurnUsage::default())
-            .await?;
-        Ok(())
+        durable_op::append_workspace_link(&self.store, run, link).await
     }
 
     async fn refresh_or_snapshot(
@@ -1670,10 +1662,9 @@ impl Host {
         }
 
         let _permits = if already_locked {
-            Vec::new()
+            durable_op::MultiRepoPermit::empty()
         } else {
-            let ids: Vec<RepoId> = repos.iter().map(|r| r.id.clone()).collect();
-            self.lock_repos_sorted(&ids).await
+            self.lock_listed_repos(&repos).await
         };
 
         let (_, included_runs) =
@@ -2048,24 +2039,58 @@ impl Host {
         fallback_commit_title(raw_title, paths)
     }
 
-    fn pending_workspace_op_path(&self, project: &ProjectId) -> PathBuf {
-        self.config
-            .project_dir(project)
-            .join(PENDING_WORKSPACE_OP_FILE)
-    }
-
-    async fn save_pending_workspace_op(
+    fn pending_workspace_op_journal(
         &self,
-        op: &PendingWorkspaceOp,
-    ) -> anyhow::Result<()> {
-        let path = self.pending_workspace_op_path(&op.project);
-        let bytes = serde_json::to_vec_pretty(op)?;
-        write_atomic(&path, &bytes).await
+        project: &ProjectId,
+    ) -> durable_op::FileJournal<PendingWorkspaceOp> {
+        durable_op::FileJournal::new(
+            self.config
+                .project_dir(project)
+                .join(PENDING_WORKSPACE_OP_FILE),
+        )
     }
 
-    async fn remove_pending_workspace_op(&self, project: &ProjectId) {
-        let path = self.pending_workspace_op_path(project);
-        let _ = tokio::fs::remove_file(&path).await;
+    /// Writes the target run's workspace [`Link`] if not yet recorded, marks
+    /// `op.repos[idx]` done with the committed revision metadata, and durably
+    /// checkpoints `op` to `journal`.
+    #[allow(clippy::too_many_arguments)]
+    async fn finish_op_step_with_commit(
+        &self,
+        journal: &durable_op::FileJournal<PendingWorkspaceOp>,
+        op: &mut PendingWorkspaceOp,
+        idx: usize,
+        turn: u32,
+        workspace: String,
+        repo: Option<String>,
+        commit_id: String,
+        change_id: String,
+        paths: Vec<String>,
+    ) -> anyhow::Result<()> {
+        if !op.repos[idx].link_written {
+            let link = Link {
+                turn,
+                workspace,
+                commit_id: commit_id.clone(),
+                change_id: change_id.clone(),
+                changed: true,
+                from: None,
+                snapshot: false,
+                repo,
+            };
+            self.append_workspace_link(&op.target_run, &link).await?;
+            op.repos[idx].link_written = true;
+        }
+        op.repos[idx].mark_done_with_commit(commit_id, Some(change_id), paths);
+        journal.save(op).await
+    }
+
+    async fn finish_op_step_empty(
+        journal: &durable_op::FileJournal<PendingWorkspaceOp>,
+        op: &mut PendingWorkspaceOp,
+        idx: usize,
+    ) -> anyhow::Result<()> {
+        op.repos[idx].mark_done_empty();
+        journal.save(op).await
     }
 
     fn format_omitted_large_files_notice(
@@ -2108,6 +2133,7 @@ impl Host {
         included_runs: &[RunId],
         state: &ProjectState,
     ) -> anyhow::Result<Option<String>> {
+        let journal = self.pending_workspace_op_journal(&op.project);
         let multi_repo = repos.len() > 1;
         let mut routed_files: Vec<String> = Vec::new();
         let with_new = op.effective_included_runs(included_runs);
@@ -2178,8 +2204,8 @@ impl Host {
                                 ..
                             } => (commit_id, change_id, paths),
                             MoveToRunOutcome::Empty { .. } => {
-                                op.repos[idx].done = true;
-                                self.save_pending_workspace_op(op).await?;
+                                Self::finish_op_step_empty(&journal, op, idx)
+                                    .await?;
                                 continue;
                             }
                             MoveToRunOutcome::Conflicted {
@@ -2195,32 +2221,12 @@ impl Host {
                                     )],
                                 );
                                 state.clear_queued_route();
-                                self.remove_pending_workspace_op(&op.project)
-                                    .await;
+                                journal.clear().await;
                                 return Ok(Some(notice));
                             }
                         }
                     };
 
-                    if !op.repos[idx].link_written {
-                        let is_home = home_repo_id.as_ref() == Some(&entry.id);
-                        let ws_for_link = target_ws_name
-                            .clone()
-                            .unwrap_or_else(|| entry.name.clone());
-                        let link = Link {
-                            turn: *latest_turn,
-                            workspace: ws_for_link,
-                            commit_id: commit_id.clone(),
-                            change_id: change_id.clone(),
-                            changed: true,
-                            from: None,
-                            snapshot: false,
-                            repo: (!is_home).then(|| entry.id.0.clone()),
-                        };
-                        self.append_workspace_link(&op.target_run, &link)
-                            .await?;
-                        op.repos[idx].link_written = true;
-                    }
                     for p in &paths {
                         routed_files.push(qualify_repo_path(
                             multi_repo,
@@ -2228,63 +2234,68 @@ impl Host {
                             p.clone(),
                         ));
                     }
-                    op.repos[idx].commit_id = Some(commit_id);
-                    op.repos[idx].change_id = Some(change_id);
-                    op.repos[idx].paths = paths;
-                    op.repos[idx].done = true;
-                    self.save_pending_workspace_op(op).await?;
+                    let is_home = home_repo_id.as_ref() == Some(&entry.id);
+                    let ws_for_link = target_ws_name
+                        .clone()
+                        .unwrap_or_else(|| entry.name.clone());
+                    let latest_turn = *latest_turn;
+                    self.finish_op_step_with_commit(
+                        &journal,
+                        op,
+                        idx,
+                        latest_turn,
+                        ws_for_link,
+                        (!is_home).then(|| entry.id.0.clone()),
+                        commit_id,
+                        change_id,
+                        paths,
+                    )
+                    .await?;
                 }
                 PendingWorkspaceOpKind::Extract {
                     ws_name,
                     run_root_dir,
                     ..
                 } => {
-                    let repo_ws_dir = repository.workspace_dir(ws_name);
+                    let ws_name = ws_name.clone();
+                    let run_root_dir = run_root_dir.clone();
+                    let repo_ws_dir = repository.workspace_dir(&ws_name);
                     let existing_head =
                         repository.run_head(&op.target_run).await?;
                     if let Some(cid) = existing_head {
                         entering::mount_repo(
-                            run_root_dir,
+                            &run_root_dir,
                             &entry.name,
                             &repo_ws_dir,
                         )?;
-                        if !op.repos[idx].link_written {
-                            let change_id = match op.repos[idx]
-                                .change_id
-                                .clone()
-                            {
-                                Some(id) => id,
-                                None => repository.change_id_of(&cid).await?,
-                            };
-                            let link = Link {
-                                turn: 1,
-                                workspace: ws_name.clone(),
-                                commit_id: cid.clone(),
-                                change_id,
-                                changed: true,
-                                from: None,
-                                snapshot: false,
-                                repo: (idx > 0).then(|| entry.id.0.clone()),
-                            };
-                            self.append_workspace_link(&op.target_run, &link)
-                                .await?;
-                            op.repos[idx].link_written = true;
-                        }
-                        op.repos[idx].commit_id = Some(cid);
-                        op.repos[idx].done = true;
-                        self.save_pending_workspace_op(op).await?;
+                        let change_id = match op.repos[idx].change_id.clone() {
+                            Some(id) => id,
+                            None => repository.change_id_of(&cid).await?,
+                        };
+                        let paths = op.repos[idx].paths.clone();
+                        self.finish_op_step_with_commit(
+                            &journal,
+                            op,
+                            idx,
+                            1,
+                            ws_name,
+                            (idx > 0).then(|| entry.id.0.clone()),
+                            cid,
+                            change_id,
+                            paths,
+                        )
+                        .await?;
                         continue;
                     }
 
                     if step.pinned.is_none() {
-                        repository.ready_workspace(ws_name).await?;
+                        repository.ready_workspace(&ws_name).await?;
                         entering::mount_repo(
-                            run_root_dir,
+                            &run_root_dir,
                             &entry.name,
                             &repo_ws_dir,
                         )?;
-                        op.repos[idx].done = true;
-                        self.save_pending_workspace_op(op).await?;
+                        Self::finish_op_step_empty(&journal, op, idx).await?;
                         continue;
                     }
 
@@ -2308,43 +2319,32 @@ impl Host {
                             ..
                         } => {
                             entering::mount_repo(
-                                run_root_dir,
+                                &run_root_dir,
                                 &entry.name,
                                 &repo_ws_dir,
                             )?;
-                            if !op.repos[idx].link_written {
-                                let link = Link {
-                                    turn: 1,
-                                    workspace: ws_name.clone(),
-                                    commit_id: commit_id.clone(),
-                                    change_id: change_id.clone(),
-                                    changed: true,
-                                    from: None,
-                                    snapshot: false,
-                                    repo: (idx > 0).then(|| entry.id.0.clone()),
-                                };
-                                self.append_workspace_link(
-                                    &op.target_run,
-                                    &link,
-                                )
-                                .await?;
-                                op.repos[idx].link_written = true;
-                            }
-                            op.repos[idx].commit_id = Some(commit_id);
-                            op.repos[idx].change_id = Some(change_id);
-                            op.repos[idx].paths = paths;
-                            op.repos[idx].done = true;
-                            self.save_pending_workspace_op(op).await?;
+                            self.finish_op_step_with_commit(
+                                &journal,
+                                op,
+                                idx,
+                                1,
+                                ws_name,
+                                (idx > 0).then(|| entry.id.0.clone()),
+                                commit_id,
+                                change_id,
+                                paths,
+                            )
+                            .await?;
                         }
                         ExtractToRunOutcome::Empty { .. } => {
-                            repository.ready_workspace(ws_name).await?;
+                            repository.ready_workspace(&ws_name).await?;
                             entering::mount_repo(
-                                run_root_dir,
+                                &run_root_dir,
                                 &entry.name,
                                 &repo_ws_dir,
                             )?;
-                            op.repos[idx].done = true;
-                            self.save_pending_workspace_op(op).await?;
+                            Self::finish_op_step_empty(&journal, op, idx)
+                                .await?;
                         }
                         ExtractToRunOutcome::DependsOnRuns { paths, runs } => {
                             anyhow::bail!(
@@ -2362,12 +2362,16 @@ impl Host {
                     fork_turn,
                     ..
                 } => {
-                    let repo_ws_dir = repository.workspace_dir(ws_name);
+                    let parent_run = parent_run.clone();
+                    let ws_name = ws_name.clone();
+                    let run_root_dir = run_root_dir.clone();
+                    let fork_turn = *fork_turn;
+                    let repo_ws_dir = repository.workspace_dir(&ws_name);
                     repository
-                        .ready_fork_workspace(ws_name, parent_run)
+                        .ready_fork_workspace(&ws_name, &parent_run)
                         .await?;
                     entering::mount_repo(
-                        run_root_dir,
+                        &run_root_dir,
                         &entry.name,
                         &repo_ws_dir,
                     )?;
@@ -2415,27 +2419,21 @@ impl Host {
                     };
 
                     if let Some((commit_id, change_id, paths)) = moved {
-                        if !op.repos[idx].link_written {
-                            let link = Link {
-                                turn: *fork_turn + 1,
-                                workspace: ws_name.clone(),
-                                commit_id: commit_id.clone(),
-                                change_id: change_id.clone(),
-                                changed: true,
-                                from: None,
-                                snapshot: false,
-                                repo: (idx > 0).then(|| entry.id.0.clone()),
-                            };
-                            self.append_workspace_link(&op.target_run, &link)
-                                .await?;
-                            op.repos[idx].link_written = true;
-                        }
-                        op.repos[idx].commit_id = Some(commit_id);
-                        op.repos[idx].change_id = Some(change_id);
-                        op.repos[idx].paths = paths;
+                        self.finish_op_step_with_commit(
+                            &journal,
+                            op,
+                            idx,
+                            fork_turn + 1,
+                            ws_name,
+                            (idx > 0).then(|| entry.id.0.clone()),
+                            commit_id,
+                            change_id,
+                            paths,
+                        )
+                        .await?;
+                    } else {
+                        Self::finish_op_step_empty(&journal, op, idx).await?;
                     }
-                    op.repos[idx].done = true;
-                    self.save_pending_workspace_op(op).await?;
                 }
             }
         }
@@ -2502,7 +2500,7 @@ impl Host {
             }
         }
 
-        self.remove_pending_workspace_op(&op.project).await;
+        journal.clear().await;
         Ok(None)
     }
 
@@ -2519,15 +2517,14 @@ impl Host {
             .map(|p| p.id.clone())
             .collect();
         for project in projects {
-            let path = self.pending_workspace_op_path(&project);
-            if !path.exists() {
+            let journal = self.pending_workspace_op_journal(&project);
+            let Some(mut op) = journal.load().await? else {
                 continue;
-            }
-            let raw = tokio::fs::read(&path).await?;
-            let mut op: PendingWorkspaceOp = serde_json::from_slice(&raw)?;
+            };
             let state = self.project_state(&project);
             let _op_guard = state.op_lock.lock().await;
             let repos = self.listed_project_repos(&project);
+            let _permits = self.lock_listed_repos(&repos).await;
             let (metas, included_runs) =
                 self.open_project_root_runs_meta(&project).await?;
             let _ = self
@@ -2784,7 +2781,9 @@ impl Host {
             commit_title: commit_message.to_owned(),
             repos: steps,
         };
-        self.save_pending_workspace_op(&op).await?;
+        self.pending_workspace_op_journal(&op.project)
+            .save(&op)
+            .await?;
 
         if let Some(conflict_notice) = self
             .execute_pending_workspace_op_locked(
@@ -3183,7 +3182,9 @@ impl Host {
             commit_title: commit_message.clone(),
             repos: steps,
         };
-        self.save_pending_workspace_op(&op).await?;
+        self.pending_workspace_op_journal(&op.project)
+            .save(&op)
+            .await?;
 
         let _ = self
             .execute_pending_workspace_op_locked(
@@ -3319,7 +3320,9 @@ impl Host {
             commit_title: commit_message.clone(),
             repos: steps,
         };
-        self.save_pending_workspace_op(&op).await?;
+        self.pending_workspace_op_journal(&op.project)
+            .save(&op)
+            .await?;
 
         let _ = self
             .execute_pending_workspace_op_locked(

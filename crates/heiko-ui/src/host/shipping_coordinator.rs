@@ -696,6 +696,29 @@ impl<'a> ShippingCoordinator<'a> {
         Self { port }
     }
 
+    async fn checkpoint_ship_progress(
+        &self,
+        run: &RunId,
+        draft: &PullRequest,
+        saved_snapshot: &DraftSnapshot,
+        progress: &[RepoShipProgress],
+        local_bookmarks: &[LocalBookmark],
+    ) -> anyhow::Result<()> {
+        let partial = ShippedRecord::from_progress(progress, local_bookmarks);
+        let draft_view =
+            partial.to_pull_request().unwrap_or_else(|| draft.clone());
+        self.port
+            .persist_ship_progress(
+                run,
+                &partial,
+                draft_view,
+                saved_snapshot.clone(),
+                progress.to_vec(),
+                local_bookmarks.to_vec(),
+            )
+            .await
+    }
+
     async fn explain_push(
         &self,
         error: anyhow::Error,
@@ -1000,21 +1023,14 @@ impl<'a> ShippingCoordinator<'a> {
                     change: ready.change,
                     published_commits: ready.published_commits,
                 };
-                let partial =
-                    ShippedRecord::from_progress(&progress, &local_bookmarks);
-                let draft_view = partial
-                    .to_pull_request()
-                    .unwrap_or_else(|| req.draft.clone());
-                self.port
-                    .persist_ship_progress(
-                        run,
-                        &partial,
-                        draft_view,
-                        saved_snapshot.clone(),
-                        progress.clone(),
-                        local_bookmarks.clone(),
-                    )
-                    .await?;
+                self.checkpoint_ship_progress(
+                    run,
+                    req.draft,
+                    &saved_snapshot,
+                    &progress,
+                    &local_bookmarks,
+                )
+                .await?;
             }
 
             // Step 3b: open pull request if Pushed.
@@ -1069,21 +1085,14 @@ impl<'a> ShippingCoordinator<'a> {
                     },
                 };
                 progress[idx].state = RepoShipState::Opened(Box::new(open_pr));
-                let partial =
-                    ShippedRecord::from_progress(&progress, &local_bookmarks);
-                let draft_view = partial
-                    .to_pull_request()
-                    .unwrap_or_else(|| req.draft.clone());
-                self.port
-                    .persist_ship_progress(
-                        run,
-                        &partial,
-                        draft_view,
-                        saved_snapshot.clone(),
-                        progress.clone(),
-                        local_bookmarks.clone(),
-                    )
-                    .await?;
+                self.checkpoint_ship_progress(
+                    run,
+                    req.draft,
+                    &saved_snapshot,
+                    &progress,
+                    &local_bookmarks,
+                )
+                .await?;
             }
         }
 

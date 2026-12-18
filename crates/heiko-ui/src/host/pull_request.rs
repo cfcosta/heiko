@@ -64,6 +64,9 @@ fn draft_revisions(snapshot: &DraftSnapshot, repo: &str) -> Revisions {
 /// bookmarks are persisted across restarts (ADR 0077).
 pub const SHIPPED_RECORD: &str = "heiko-shipped";
 
+const SHIPPED_JOURNAL: super::durable_op::StoreJournal<ShippedRecord> =
+    super::durable_op::StoreJournal::new(SHIPPED_RECORD);
+
 /// Dirty runs/workspaces awaiting a coalesced keep-pushing pass (issue #33).
 #[derive(Default)]
 pub(super) struct KeepPushDirty {
@@ -1123,32 +1126,14 @@ impl Host {
         run: &RunId,
         record: &ShippedRecord,
     ) -> anyhow::Result<()> {
-        self.store
-            .append_turn(
-                &run.0,
-                &[Entry::Plugin {
-                    plugin: SHIPPED_RECORD.to_owned(),
-                    body: serde_json::to_string(record)?,
-                }],
-                TurnUsage::default(),
-            )
-            .await?;
-        Ok(())
+        SHIPPED_JOURNAL.append(&self.store, run, record).await
     }
 
     pub(super) async fn latest_shipped(
         &self,
         run: &RunId,
     ) -> Option<ShippedRecord> {
-        let entries = self
-            .store
-            .plugin_entries(&run.0, SHIPPED_RECORD)
-            .await
-            .ok()?;
-        entries
-            .into_iter()
-            .rev()
-            .find_map(|(_, body)| serde_json::from_str(&body).ok())
+        SHIPPED_JOURNAL.latest_for(&self.store, run).await
     }
 
     /// Restores open and in-flight [`ShippedRecord`]s from SQLite into
@@ -1156,22 +1141,16 @@ impl Host {
     pub async fn restore_shipped_pull_requests(
         &self,
     ) -> Vec<(RunId, PullRequest)> {
-        let Ok(entries) =
-            self.store.plugin_entries_everywhere(SHIPPED_RECORD).await
+        let Ok(latest) = SHIPPED_JOURNAL
+            .latest_everywhere_by(&self.store, |run, _| run.clone())
+            .await
         else {
             return Vec::new();
         };
-        let mut latest: HashMap<String, ShippedRecord> = HashMap::new();
-        for (run, body) in entries {
-            if let Ok(record) = serde_json::from_str::<ShippedRecord>(&body) {
-                latest.insert(run, record);
-            }
-        }
         let mut out = Vec::new();
         {
             let mut rt = self.run_table();
-            for (run, record) in latest {
-                let run_id = RunId(run.into());
+            for (run_id, record) in latest {
                 let view = record.to_pull_request();
                 match restore_from_record(&record) {
                     RestoredShipping::InProgress {

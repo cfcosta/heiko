@@ -646,13 +646,13 @@ impl Host {
     pub(super) async fn lock_repos_sorted(
         &self,
         repo_ids: &[RepoId],
-    ) -> Vec<tokio::sync::OwnedMutexGuard<()>> {
+    ) -> durable_op::MultiRepoPermit {
         let ordered = sorted_unique_repo_ids(repo_ids);
         let mut guards = Vec::with_capacity(ordered.len());
         for id in &ordered {
             guards.push(self.repo_state(id).lock_lifecycle_owned().await);
         }
-        guards
+        durable_op::MultiRepoPermit::new(guards)
     }
 
     pub(super) fn slot(&self, name: &str) -> Option<RepoSlot> {
