@@ -421,7 +421,12 @@ local function render(
 				)
 			)
 		end
-		table.insert(header_items, ui.style(ui.row(col_buttons), { spacing = "none", align = "center" }))
+		-- As many column tabs on a line as the width holds: one row of
+		-- them all runs past a phone's edge.
+		local cols_per_line = math.clamp(math.floor(available / 130), 2, 6)
+		for _, line in chunk_rows(col_buttons, cols_per_line, "none") do
+			table.insert(header_items, line)
+		end
 	end
 
 	local moves = if board.has_moves then children["native/issues-proposed-moves"] else nil

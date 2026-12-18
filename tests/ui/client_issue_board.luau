@@ -42,8 +42,27 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			end
 
 			-- Pick column "In progress" and toggle filter "All done".
-			local col_label = mode == "phone" and "In progress (3)" or "In progress"
-			click_button(app, col_label, min_x)
+			if mode == "phone" then
+				-- The phone's column tab says how many issues it has, in a
+				-- badge inside the tab.
+				local tab = find_button(app, "In progress", nil)
+				assert(tab ~= nil, "In progress column tab")
+				local counted = false
+				for _, el in ipairs(app:elements()) do
+					if
+						el.kind == "text"
+						and el.text == "3"
+						and el.x >= tab.x
+						and el.x + el.w <= tab.x + tab.w
+						and el.y >= tab.y
+						and el.y + el.h <= tab.y + tab.h
+					then
+						counted = true
+					end
+				end
+				assert(counted, "In progress tab shows its count of 3")
+			end
+			click_button(app, "In progress", min_x)
 			app:assert_route('Issues { view: Board, column: Some("in_progress"), filters: {} }')
 			t.equal(#app:take_events(), 0, "column selection emits no stray workspace or move events")
 
