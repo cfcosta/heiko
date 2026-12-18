@@ -463,21 +463,11 @@ impl InferEngine {
                         .into(),
                 );
             }
-            match answer.stop_reason {
-                StopReason::Stop => request.decode_answer(&answer.text()),
-                StopReason::Length => {
-                    Err("inference output was truncated".into())
-                }
-                StopReason::ToolUse => {
-                    Err("inference requested a tool that cannot be executed"
-                        .into())
-                }
-                StopReason::Error | StopReason::Aborted => {
-                    Err(answer.error_message.unwrap_or_else(|| {
-                        format!("inference stopped: {:?}", answer.stop_reason)
-                    }))
-                }
-            }
+            heiko_luau::inference::decode_assistant_answer(
+                &request,
+                &answer,
+                "inference requested a tool that cannot be executed",
+            )
         });
 
         let (mut value, mut error) = match result {
@@ -733,21 +723,11 @@ impl InferEngine {
             let text = answer.text();
             let stop_reason = answer.stop_reason;
             final_raw_output = Some(text.clone());
-            let decoded = match stop_reason {
-                StopReason::Stop => request.decode_answer(&text),
-                StopReason::Length => {
-                    Err("inference output was truncated".into())
-                }
-                StopReason::ToolUse => {
-                    Err("inference stopped for tool use without tool calls"
-                        .into())
-                }
-                StopReason::Error | StopReason::Aborted => {
-                    Err(answer.error_message.clone().unwrap_or_else(|| {
-                        format!("inference stopped: {stop_reason:?}")
-                    }))
-                }
-            };
+            let decoded = heiko_luau::inference::decode_assistant_answer(
+                &request,
+                &answer,
+                "inference stopped for tool use without tool calls",
+            );
             transcript.push(Message::Assistant(answer));
 
             match decoded {

@@ -1410,92 +1410,12 @@ const MAX_VALUE_DEPTH: usize = 40;
 const MAX_VALUE_ITEMS: usize = 8192;
 const MAX_VALUE_BYTES: usize = 128 * 1024;
 
-#[derive(Default)]
-struct Budget {
-    items: usize,
-    bytes: usize,
-}
-
-impl Budget {
-    fn entry(&mut self, depth: usize) -> mlua::Result<()> {
-        if depth > MAX_VALUE_DEPTH || self.items == MAX_VALUE_ITEMS {
-            return Err(Error::runtime(
-                "client data exceeds its depth or item limit",
-            ));
-        }
-        self.items += 1;
-        Ok(())
-    }
-
-    fn text(&mut self, length: usize) -> mlua::Result<()> {
-        if length > MAX_VALUE_BYTES - self.bytes {
-            return Err(Error::runtime("client data exceeds its byte limit"));
-        }
-        self.bytes += length;
-        Ok(())
-    }
-
-    fn lua_value(&mut self, value: &Value, depth: usize) -> mlua::Result<()> {
-        self.entry(depth)?;
-        match value {
-            Value::Nil
-            | Value::Boolean(_)
-            | Value::Integer(_)
-            | Value::LightUserData(_) => Ok(()),
-            Value::Number(number) if number.is_finite() => Ok(()),
-            Value::String(text) => self.text(text.as_bytes().len()),
-            Value::Table(table) => {
-                let sequence = table.raw_len();
-                let mut items = 0;
-                for pair in table.pairs::<Value, Value>() {
-                    let (key, child) = pair?;
-                    items += 1;
-                    match key {
-                        Value::Integer(index)
-                            if index > 0 && (index as usize) <= sequence => {}
-                        Value::String(text) if sequence == 0 => {
-                            self.text(text.as_bytes().len())?
-                        }
-                        _ => {
-                            return Err(Error::runtime(
-                                "client data requires string map keys or a dense array",
-                            ));
-                        }
-                    }
-                    self.lua_value(&child, depth + 1)?;
-                }
-                if sequence != 0 && sequence != items {
-                    return Err(Error::runtime(
-                        "client data requires a dense array",
-                    ));
-                }
-                Ok(())
-            }
-            _ => Err(Error::runtime(
-                "client data must contain only plain values",
-            )),
-        }
-    }
-
-    fn json_value(&mut self, value: &Data, depth: usize) -> mlua::Result<()> {
-        self.entry(depth)?;
-        match value {
-            Data::Array(items) => {
-                for item in items {
-                    self.json_value(item, depth + 1)?;
-                }
-            }
-            Data::Object(items) => {
-                for (key, item) in items {
-                    self.text(key.len())?;
-                    self.json_value(item, depth + 1)?;
-                }
-            }
-            Data::String(text) => self.text(text.len())?,
-            _ => {}
-        }
-        Ok(())
-    }
+fn client_budget() -> heiko_luau::value::Budget {
+    heiko_luau::value::Budget::with_limits(
+        MAX_VALUE_DEPTH,
+        MAX_VALUE_ITEMS,
+        MAX_VALUE_BYTES,
+    )
 }
 
 pub(crate) fn list<T: serde::de::DeserializeOwned>(
@@ -1522,7 +1442,7 @@ pub(crate) fn list<T: serde::de::DeserializeOwned>(
 }
 
 fn output(lua: &Lua, value: Value) -> mlua::Result<Data> {
-    Budget::default().lua_value(&value, 1)?;
+    client_budget().check_lua_plain(&value)?;
     heiko_luau::value::from_lua(lua, &value).map_err(Error::runtime)
 }
 
@@ -1530,7 +1450,7 @@ fn decode_output<T: serde::de::DeserializeOwned>(
     lua: &Lua,
     value: Value,
 ) -> mlua::Result<T> {
-    Budget::default().lua_value(&value, 1)?;
+    client_budget().check_lua_plain(&value)?;
     lua.from_value(value)
 }
 
@@ -1544,7 +1464,7 @@ fn snapshot(lua: &Lua, value: &Data) -> mlua::Result<Value> {
         }
         Ok(())
     }
-    Budget::default().json_value(value, 1)?;
+    client_budget().check_json(value)?;
     let value = heiko_luau::value::to_lua(lua, value)?;
     freeze(&value)?;
     Ok(value)

@@ -89,46 +89,17 @@ impl Tokenizer for CodeTokenizer {
     type TokenStream<'a> = CodeTokenStream;
 
     fn token_stream<'a>(&'a mut self, text: &'a str) -> Self::TokenStream<'a> {
-        let mut tokens = Vec::new();
-        let mut position = 0usize;
-        let chars: Vec<(usize, char)> = text.char_indices().collect();
-        let len = chars.len();
-        let mut i = 0usize;
-        while i < len {
-            while i < len && !chars[i].1.is_alphanumeric() {
-                i += 1;
-            }
-            if i >= len {
-                break;
-            }
-            let start_idx = i;
-            let start_byte = chars[start_idx].0;
-            i += 1;
-            while i < len && chars[i].1.is_alphanumeric() {
-                let prev = chars[i - 1].1;
-                let curr = chars[i].1;
-                let next = chars.get(i + 1).map(|(_, c)| *c);
-                // Split `camel|Case` (`lower -> Upper`) and `HTTP|Server`
-                // (`Upper -> Upper + lower`).
-                let camel_split = prev.is_lowercase() && curr.is_uppercase();
-                let acronym_split = prev.is_uppercase()
-                    && curr.is_uppercase()
-                    && next.is_some_and(char::is_lowercase);
-                if camel_split || acronym_split {
-                    break;
-                }
-                i += 1;
-            }
-            let end_byte = if i < len { chars[i].0 } else { text.len() };
-            tokens.push(Token {
+        let tokens = heiko_luau::search::split_code_tokens(text)
+            .into_iter()
+            .enumerate()
+            .map(|(position, (start_byte, end_byte))| Token {
                 offset_from: start_byte,
                 offset_to: end_byte,
                 position,
                 text: text[start_byte..end_byte].to_owned(),
                 position_length: 1,
-            });
-            position += 1;
-        }
+            })
+            .collect();
         CodeTokenStream { tokens, index: 0 }
     }
 }

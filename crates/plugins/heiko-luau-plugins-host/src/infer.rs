@@ -18,84 +18,19 @@ use heiko_ai::{
     },
     responses::request::{ReasoningEffort, Settings, ToolDefinition},
 };
+pub use heiko_luau::inference::{Refused, answer_text};
 use heiko_luau::{
     ToolReply,
-    inference::{INSTRUCTIONS, InferRequest, parse_effort, parse_model_choice},
+    inference::{
+        INSTRUCTIONS,
+        InferRequest,
+        check_stop_reason,
+        check_trailing_error,
+        parse_effort,
+        parse_model_choice,
+    },
 };
 use serde_json::{Map, Value, json};
-
-/// Why `infer` gave no answer, and, for an answer it refused, the
-/// `reason`: `"error"`, `"length"` or `"tool_call"`.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Refused {
-    pub error: String,
-    pub reason: Option<&'static str>,
-}
-
-impl Refused {
-    fn with_reason(error: impl Into<String>, reason: &'static str) -> Self {
-        Self {
-            error: error.into(),
-            reason: Some(reason),
-        }
-    }
-}
-
-impl From<String> for Refused {
-    fn from(error: String) -> Self {
-        Self {
-            error,
-            reason: None,
-        }
-    }
-}
-
-impl From<&str> for Refused {
-    fn from(error: &str) -> Self {
-        error.to_owned().into()
-    }
-}
-
-fn check_stop_reason(answer: &AssistantMessage) -> Result<(), Refused> {
-    let error = answer.error_message.as_deref();
-    match answer.stop_reason {
-        StopReason::Error => Err(Refused::with_reason(
-            error.unwrap_or("Unknown error"),
-            "error",
-        )),
-        StopReason::Length => Err(Refused::with_reason(
-            "the answer hit the model's output limit and is incomplete",
-            "length",
-        )),
-        _ => Ok(()),
-    }
-}
-
-fn check_trailing_error(answer: &AssistantMessage) -> Result<(), Refused> {
-    if let Some(error) = answer.error_message.as_deref() {
-        return Err(Refused::with_reason(error, "error"));
-    }
-    if answer.stop_reason == StopReason::Aborted {
-        return Err(Refused::with_reason("Aborted", "error"));
-    }
-    Ok(())
-}
-
-/// The text of `answer`, unless it stopped with an error, was cut off
-/// at the model's output limit, or called a tool, in that order: an
-/// answer a plugin must not take as whole. One that says an error or
-/// stopped aborted, however it stopped, is refused too.
-pub fn answer_text(answer: &AssistantMessage) -> Result<String, Refused> {
-    check_stop_reason(answer)?;
-    if answer.tool_calls().next().is_some() {
-        return Err(Refused::with_reason(
-            "the model called a tool",
-            "tool_call",
-        ));
-    }
-    check_trailing_error(answer)?;
-    Ok(answer.text())
-}
 
 /// How many of the run's messages `infer{ conversation }` sends first:
 /// all of them for `true`; `None` when it names none.

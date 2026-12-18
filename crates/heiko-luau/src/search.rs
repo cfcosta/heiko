@@ -30,40 +30,53 @@ const STOP_WORDS: &[&str] = &[
 /// How deep a schema is read for property names.
 const MAX_SCHEMA_DEPTH: usize = 8;
 
-/// `text` as search tokens.
-pub fn tokenize(text: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    let mut word = String::new();
-    let chars: Vec<char> = text.chars().collect();
-    for (i, &c) in chars.iter().enumerate() {
-        if !c.is_alphanumeric() {
-            flush(&mut word, &mut words);
-            continue;
+/// Splits `text` into byte-offset ranges at non-alphanumeric boundaries as well
+/// as `camelCase` (`lower -> Upper`), `v2Api` (`digit -> Upper`), and
+/// `HTTPServer` (`Upper -> Upper + lower`) identifier boundaries.
+pub fn split_code_tokens(text: &str) -> Vec<(usize, usize)> {
+    let mut ranges = Vec::new();
+    let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let len = chars.len();
+    let mut i = 0usize;
+    while i < len {
+        while i < len && !chars[i].1.is_alphanumeric() {
+            i += 1;
         }
-        if let Some(&prev) = i.checked_sub(1).and_then(|p| chars.get(p)) {
-            let next_lower = chars.get(i + 1).is_some_and(|n| n.is_lowercase());
-            let boundary = c.is_uppercase()
+        if i >= len {
+            break;
+        }
+        let start_byte = chars[i].0;
+        i += 1;
+        while i < len && chars[i].1.is_alphanumeric() {
+            let prev = chars[i - 1].1;
+            let curr = chars[i].1;
+            let next_lower =
+                chars.get(i + 1).is_some_and(|(_, c)| c.is_lowercase());
+            let boundary = curr.is_uppercase()
                 && (prev.is_lowercase()
                     || prev.is_ascii_digit()
                     || (prev.is_uppercase() && next_lower));
             if boundary {
-                flush(&mut word, &mut words);
+                break;
             }
+            i += 1;
         }
-        word.extend(c.to_lowercase());
+        let end_byte = if i < len { chars[i].0 } else { text.len() };
+        ranges.push((start_byte, end_byte));
     }
-    flush(&mut word, &mut words);
-    words
+    ranges
 }
 
-fn flush(word: &mut String, words: &mut Vec<String>) {
-    if word.is_empty() {
-        return;
+/// `text` as search tokens.
+pub fn tokenize(text: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    for (start, end) in split_code_tokens(text) {
+        let lower: String = text[start..end].to_lowercase();
+        if !STOP_WORDS.contains(&lower.as_str()) {
+            words.push(stem(&lower));
+        }
     }
-    let taken = std::mem::take(word);
-    if !STOP_WORDS.contains(&taken.as_str()) {
-        words.push(stem(&taken));
-    }
+    words
 }
 
 /// A naive singular: `queries` → `query`, `boxes` → `box`, `files` →

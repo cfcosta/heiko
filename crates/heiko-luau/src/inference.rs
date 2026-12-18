@@ -1,7 +1,104 @@
 //! A bounded, independently validated request for a future nested `infer` tool.
 
 use heiko_agent::schema::{inline_refs, strip_nulls_for_optional, to_strict};
+use heiko_ai::message::{AssistantMessage, StopReason};
 use serde_json::{Value, json};
+
+/// Why an `infer` call gave no answer, and, for a refused model reply, its
+/// `reason` tag (`"error"`, `"length"`, or `"tool_call"`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    pub error: String,
+    pub reason: Option<&'static str>,
+}
+
+impl Refused {
+    pub fn with_reason(error: impl Into<String>, reason: &'static str) -> Self {
+        Self {
+            error: error.into(),
+            reason: Some(reason),
+        }
+    }
+}
+
+impl From<String> for Refused {
+    fn from(error: String) -> Self {
+        Self {
+            error,
+            reason: None,
+        }
+    }
+}
+
+impl From<&str> for Refused {
+    fn from(error: &str) -> Self {
+        error.to_owned().into()
+    }
+}
+
+/// Checks whether `answer`'s stop reason indicates an error or output-limit
+/// truncation.
+pub fn check_stop_reason(answer: &AssistantMessage) -> Result<(), Refused> {
+    let error = answer.error_message.as_deref();
+    match answer.stop_reason {
+        StopReason::Error => Err(Refused::with_reason(
+            error.unwrap_or("Unknown error"),
+            "error",
+        )),
+        StopReason::Length => Err(Refused::with_reason(
+            "the answer hit the model's output limit and is incomplete",
+            "length",
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Checks whether `answer` carries a trailing error message or `Aborted` stop
+/// reason.
+pub fn check_trailing_error(answer: &AssistantMessage) -> Result<(), Refused> {
+    if let Some(error) = answer.error_message.as_deref() {
+        return Err(Refused::with_reason(error, "error"));
+    }
+    if answer.stop_reason == StopReason::Aborted {
+        return Err(Refused::with_reason("Aborted", "error"));
+    }
+    Ok(())
+}
+
+/// Returns the text of `answer`, unless it stopped with an error, hit the
+/// model's output limit, or emitted a tool call, in that order. Any trailing
+/// error message or `Aborted` stop reason is refused as well.
+pub fn answer_text(answer: &AssistantMessage) -> Result<String, Refused> {
+    check_stop_reason(answer)?;
+    if answer.tool_calls().next().is_some() {
+        return Err(Refused::with_reason(
+            "the model called a tool",
+            "tool_call",
+        ));
+    }
+    check_trailing_error(answer)?;
+    Ok(answer.text())
+}
+
+/// Validates a leaf or final-turn `AssistantMessage` and decodes its answer
+/// against `request`'s schema, rejecting length truncation, unexpected tool
+/// calls, errors, and aborts.
+pub fn decode_assistant_answer(
+    request: &InferRequest,
+    answer: &AssistantMessage,
+    tool_use_msg: &str,
+) -> Result<Value, String> {
+    match answer.stop_reason {
+        StopReason::Stop => request.decode_answer(&answer.text()),
+        StopReason::Length => Err("inference output was truncated".into()),
+        StopReason::ToolUse => Err(tool_use_msg.into()),
+        StopReason::Error | StopReason::Aborted => {
+            Err(answer.error_message.clone().unwrap_or_else(|| {
+                format!("inference stopped: {:?}", answer.stop_reason)
+            }))
+        }
+    }
+}
 
 mod format;
 

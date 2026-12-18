@@ -827,7 +827,8 @@ pub enum EntryState {
 }
 
 /// A plugin of the plugins repository, as the Plugins screen shows it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(from = "WireEntry", into = "WireEntry")]
 pub struct Entry {
     /// Its folder.
     pub name: String,
@@ -926,19 +927,10 @@ impl Entry {
 
 #[derive(Serialize, Deserialize)]
 struct WireAppView {
-    value: Value,
-    #[serde(default)]
-    commands: Vec<CommandSpec>,
-    #[serde(default)]
-    page: Option<Value>,
+    #[serde(flatten)]
+    view: AppView,
     #[serde(default)]
     setup: Option<Value>,
-    #[serde(default)]
-    models: Option<Value>,
-    #[serde(default)]
-    roots: Vec<String>,
-    #[serde(default)]
-    error: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -959,138 +951,65 @@ struct WireEntry {
     app: Option<WireAppView>,
 }
 
-impl Serialize for Entry {
-    fn serialize<S: serde::Serializer>(
-        &self,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        let (
-            standing,
-            declaration,
-            keeps_earlier,
-            built_in,
-            overrides_built_in,
-            app,
-        ) = match &self.state {
+impl From<Entry> for WireEntry {
+    fn from(entry: Entry) -> Self {
+        let standing = entry.standing();
+        let keeps_earlier = entry.keeps_earlier();
+        let built_in = entry.is_built_in();
+        let overrides_built_in = entry.overrides_built_in();
+        let (declaration, app) = match entry.state {
             EntryState::Active {
                 declaration,
                 app,
                 origin,
             } => {
-                let (built_in, overrides_built_in, setup) = match origin {
-                    PluginOrigin::BuiltIn { setup, overridden } => {
-                        (true, *overridden, setup.clone())
-                    }
-                    PluginOrigin::User => (false, false, None),
+                let setup = match origin {
+                    PluginOrigin::BuiltIn { setup, .. } => setup,
+                    PluginOrigin::User => None,
                 };
                 let wire_app = match (app, setup) {
-                    (Some(app), setup) => Some(WireAppView {
-                        value: app.value.clone(),
-                        commands: app.commands.clone(),
-                        page: app.page.clone(),
-                        setup,
-                        models: app.models.clone(),
-                        roots: app.roots.clone(),
-                        error: app.error.clone(),
-                    }),
+                    (Some(view), setup) => {
+                        Some(WireAppView { view: *view, setup })
+                    }
                     (None, Some(setup)) => Some(WireAppView {
-                        value: Value::Null,
-                        commands: Vec::new(),
-                        page: None,
+                        view: AppView::default(),
                         setup: Some(setup),
-                        models: None,
-                        roots: Vec::new(),
-                        error: None,
                     }),
                     (None, None) => None,
                 };
-                (
-                    Standing::Active,
-                    Some((**declaration).clone()),
-                    false,
-                    built_in,
-                    overrides_built_in,
-                    wire_app,
-                )
+                (Some(*declaration), wire_app)
             }
-            EntryState::Disabled {
-                built_in,
-                overrides_built_in,
-            } => (
-                Standing::Disabled,
-                None,
-                false,
-                *built_in,
-                *overrides_built_in,
-                None,
-            ),
-            EntryState::Failing {
-                declaration,
-                keeps_earlier,
-                built_in,
-                overrides_built_in,
-            } => (
-                Standing::Failing,
-                Some((**declaration).clone()),
-                *keeps_earlier,
-                *built_in,
-                *overrides_built_in,
-                None,
-            ),
-            EntryState::Broken {
-                error,
-                keeps_earlier,
-                built_in,
-                overrides_built_in,
-            } => (
-                Standing::Broken {
-                    error: error.clone(),
-                },
-                None,
-                *keeps_earlier,
-                *built_in,
-                *overrides_built_in,
-                None,
-            ),
+            EntryState::Failing { declaration, .. } => {
+                (Some(*declaration), None)
+            }
+            EntryState::Disabled { .. } | EntryState::Broken { .. } => {
+                (None, None)
+            }
         };
-        WireEntry {
-            name: self.name.clone(),
-            description: self.description.clone(),
-            version: self.version.clone(),
+        Self {
+            name: entry.name,
+            description: entry.description,
+            version: entry.version,
             standing,
             declaration,
-            tests: self.tests.clone(),
+            tests: entry.tests,
             keeps_earlier,
             built_in,
             overrides_built_in,
             app,
         }
-        .serialize(serializer)
     }
 }
 
-impl<'de> Deserialize<'de> for Entry {
-    fn deserialize<D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<Self, D::Error> {
-        let wire = WireEntry::deserialize(deserializer)?;
+impl From<WireEntry> for Entry {
+    fn from(wire: WireEntry) -> Self {
         let state = match wire.standing {
             Standing::Active => {
                 let declaration = wire
                     .declaration
                     .unwrap_or_else(|| Declaration::named(&wire.name));
                 let (app, setup) = match wire.app {
-                    Some(app) => (
-                        Some(AppView {
-                            value: app.value,
-                            commands: app.commands,
-                            page: app.page,
-                            models: app.models,
-                            roots: app.roots,
-                            error: app.error,
-                        }),
-                        app.setup,
-                    ),
+                    Some(app) => (Some(Box::new(app.view)), app.setup),
                     None => (None, None),
                 };
                 let origin = if wire.built_in {
@@ -1103,7 +1022,7 @@ impl<'de> Deserialize<'de> for Entry {
                 };
                 EntryState::Active {
                     declaration: Box::new(declaration),
-                    app: app.map(Box::new),
+                    app,
                     origin,
                 }
             }
@@ -1127,13 +1046,13 @@ impl<'de> Deserialize<'de> for Entry {
                 overrides_built_in: wire.overrides_built_in,
             },
         };
-        Ok(Self {
+        Self {
             name: wire.name,
             description: wire.description,
             version: wire.version,
             state,
             tests: wire.tests,
-        })
+        }
     }
 }
 

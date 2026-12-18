@@ -1042,16 +1042,46 @@ pub trait ToolSource: Send + Sync {
     ) -> Option<crate::registry::HostFuture<'a, Result<Value, String>>>;
 }
 
+/// Shared thread-safe registry of host-side plugin sources (`OutsideTools`,
+/// `Unattended`, `OutsideResources`).
+struct SourceRegistry<S: ?Sized>(Arc<std::sync::Mutex<Vec<Arc<S>>>>);
+
+impl<S: ?Sized> Clone for SourceRegistry<S> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<S: ?Sized> Default for SourceRegistry<S> {
+    fn default() -> Self {
+        Self(Arc::new(std::sync::Mutex::new(Vec::new())))
+    }
+}
+
+impl<S: ?Sized> SourceRegistry<S> {
+    fn offer(&self, source: Arc<S>) {
+        self.0.lock().expect("not poisoned").push(source);
+    }
+
+    fn snapshot(&self) -> Vec<Arc<S>> {
+        self.0.lock().expect("not poisoned").clone()
+    }
+
+    fn len(&self) -> usize {
+        self.0.lock().map_or(0, |sources| sources.len())
+    }
+}
+
 /// The tools a host half may call outside any run, from the plugins
 /// that offer them. The host puts one in [`ScopedHostCx::services`]; clones
 /// share it.
 #[derive(Clone, Default)]
-pub struct OutsideTools(Arc<std::sync::Mutex<Vec<Arc<dyn ToolSource>>>>);
+pub struct OutsideTools(SourceRegistry<dyn ToolSource>);
 
 impl OutsideTools {
     /// Adds `source`'s tools.
     pub fn offer(&self, source: Arc<dyn ToolSource>) {
-        self.0.lock().expect("not poisoned").push(source);
+        self.0.offer(source);
     }
 
     /// Calls `name` with `args` for the repository at `checkout`,
@@ -1062,8 +1092,7 @@ impl OutsideTools {
         name: &str,
         args: Value,
     ) -> Result<Value, String> {
-        let sources = self.0.lock().expect("not poisoned").clone();
-        for source in &sources {
+        for source in &self.0.snapshot() {
             if let Some(call) = source.call(checkout, name, args.clone()) {
                 return call.await;
             }
@@ -1093,18 +1122,18 @@ pub trait UnattendedSource: Send + Sync {
 /// The repositories no person attends, from the plugins that keep them.
 /// The host puts one in [`ScopedHostCx::services`]; clones share it.
 #[derive(Clone, Default)]
-pub struct Unattended(Arc<std::sync::Mutex<Vec<Arc<dyn UnattendedSource>>>>);
+pub struct Unattended(SourceRegistry<dyn UnattendedSource>);
 
 impl Unattended {
     /// Adds `source`'s repositories.
     pub fn offer(&self, source: Arc<dyn UnattendedSource>) {
-        self.0.lock().expect("not poisoned").push(source);
+        self.0.offer(source);
     }
 
     /// The repository checked out at `checkout`, when a source keeps it.
     pub fn of(&self, checkout: &Path) -> Option<UnattendedRepo> {
-        let sources = self.0.lock().expect("not poisoned").clone();
-        sources
+        self.0
+            .snapshot()
             .iter()
             .find_map(|source| source.unattended(checkout))
     }
@@ -1112,8 +1141,7 @@ impl Unattended {
 
 impl std::fmt::Debug for Unattended {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let sources = self.0.lock().expect("not poisoned").len();
-        write!(f, "Unattended({sources} sources)")
+        write!(f, "Unattended({} sources)", self.0.len())
     }
 }
 
@@ -1211,18 +1239,16 @@ pub trait ResourceSource: Send + Sync {
 /// from the plugins that offer them. The host puts one in
 /// [`ScopedHostCx::services`]; clones share it.
 #[derive(Clone, Default)]
-pub struct OutsideResources(
-    Arc<std::sync::Mutex<Vec<Arc<dyn ResourceSource>>>>,
-);
+pub struct OutsideResources(SourceRegistry<dyn ResourceSource>);
 
 impl OutsideResources {
     /// Adds `source`'s resources.
     pub fn offer(&self, source: Arc<dyn ResourceSource>) {
-        self.0.lock().expect("not poisoned").push(source);
+        self.0.offer(source);
     }
 
     fn sources(&self) -> Vec<Arc<dyn ResourceSource>> {
-        self.0.lock().expect("not poisoned").clone()
+        self.0.snapshot()
     }
 
     /// Reads `uri` of `server` for the repository at `checkout`, through
@@ -1276,15 +1302,13 @@ fn no_server(server: &str) -> String {
 
 impl std::fmt::Debug for OutsideResources {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let sources = self.0.lock().map_or(0, |sources| sources.len());
-        write!(f, "OutsideResources({sources} sources)")
+        write!(f, "OutsideResources({} sources)", self.0.len())
     }
 }
 
 impl std::fmt::Debug for OutsideTools {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let sources = self.0.lock().map_or(0, |sources| sources.len());
-        write!(f, "OutsideTools({sources} sources)")
+        write!(f, "OutsideTools({} sources)", self.0.len())
     }
 }
 

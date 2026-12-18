@@ -1,9 +1,25 @@
 //! Static `require(...)` extraction for Luau sources backed by
 //! `tree-sitter-luau`.
 
-use std::{cell::RefCell, collections::BTreeSet};
+use std::{cell::RefCell, collections::BTreeSet, ops::Range};
 
 use tree_sitter::{Node, Parser};
+
+/// A static literal `require("...")` call site with its argument byte span.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportSite {
+    pub name: String,
+    pub source: Range<usize>,
+}
+
+/// Constructs a fresh `tree-sitter` parser configured for Luau.
+pub fn new_parser() -> Result<Parser, String> {
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_luau::LANGUAGE.into())
+        .map_err(|error| error.to_string())?;
+    Ok(parser)
+}
 
 thread_local! {
     static LUAU_PARSER: RefCell<Parser> = RefCell::new({
@@ -87,6 +103,111 @@ pub fn requires(source: &str) -> BTreeSet<String> {
         }
     }
     names
+}
+
+fn named_children(node: Node<'_>) -> Vec<Node<'_>> {
+    node.named_children(&mut node.walk())
+        .filter(|child| !child.is_extra())
+        .collect()
+}
+
+/// Collects every static `require("<module>")` call site in `source`, rejecting
+/// syntax errors, non-literal/invalid module names, and any aliasing or
+/// shadowing of `require`.
+pub fn import_sites(source: &str) -> Result<Vec<ImportSite>, String> {
+    LUAU_PARSER.with(|parser| {
+        imports_with_parser(&mut parser.borrow_mut(), source, true)
+    })
+}
+
+/// Same as [`import_sites`], reusing a caller-provided [`Parser`].
+pub fn import_sites_with_parser(
+    parser: &mut Parser,
+    source: &str,
+) -> Result<Vec<ImportSite>, String> {
+    imports_with_parser(parser, source, true)
+}
+
+/// Finds valid literal imports while an editor buffer is still incomplete.
+pub fn editor_import_sites(source: &str) -> Result<Vec<ImportSite>, String> {
+    LUAU_PARSER.with(|parser| {
+        imports_with_parser(&mut parser.borrow_mut(), source, false)
+    })
+}
+
+fn imports_with_parser(
+    parser: &mut Parser,
+    source: &str,
+    strict: bool,
+) -> Result<Vec<ImportSite>, String> {
+    let tree = parser.parse(source, None).ok_or("cannot parse source")?;
+    let root = tree.root_node();
+    if strict && root.has_error() {
+        return Err("invalid Luau syntax".to_owned());
+    }
+    let mut nodes = vec![root];
+    let mut calls = BTreeSet::new();
+    let mut references = BTreeSet::new();
+    let mut modules = Vec::new();
+    while let Some(node) = nodes.pop() {
+        let text = |node: Node<'_>| &source[node.byte_range()];
+        if node.kind() == "identifier" && text(node) == "require" {
+            references.insert(node.start_byte());
+        }
+        if node.kind() == "function_call"
+            && let Some(callee) = node.child_by_field_name("name")
+            && text(callee) == "require"
+        {
+            let line = node.start_position().row + 1;
+            let args = node
+                .child_by_field_name("arguments")
+                .map(named_children)
+                .unwrap_or_default();
+            let [argument] = args.as_slice() else {
+                if !strict {
+                    continue;
+                }
+                return Err(format!(
+                    "line {line}: require takes one literal module name"
+                ));
+            };
+            let name = unquote_string_literal(text(*argument))
+                .filter(|name| {
+                    !name.is_empty()
+                        && name.bytes().all(|ch| {
+                            ch.is_ascii_alphanumeric()
+                                || matches!(ch, b'_' | b'-')
+                        })
+                })
+                .map(str::to_owned);
+            let Some(name) = name else {
+                if !strict {
+                    continue;
+                }
+                return Err(format!(
+                    "line {line}: require needs a literal module name"
+                ));
+            };
+            modules.push(ImportSite {
+                name,
+                source: argument.byte_range(),
+            });
+            calls.insert(callee.start_byte());
+        }
+        nodes.extend(named_children(node));
+    }
+    if strict && let Some(offset) = references.difference(&calls).next() {
+        let line = source.as_bytes()[..*offset]
+            .iter()
+            .filter(|&&byte| byte == b'\n')
+            .count()
+            + 1;
+        return Err(format!(
+            "line {line}: aliasing or shadowing require is not supported"
+        ));
+    }
+    modules.sort_unstable_by_key(|site| site.source.start);
+    Ok(modules)
 }
 
 #[cfg(test)]

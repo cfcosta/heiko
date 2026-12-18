@@ -35,24 +35,50 @@ const MAX_HOLES: usize = 1024;
 /// The largest integer a double holds exactly.
 const SAFE_INTEGER: f64 = 9_007_199_254_740_992.0;
 
-struct Budget {
+/// Traversal budget capping nesting depth, visited node count, and total
+/// string/key bytes when marshalling values across the Rust ↔ Luau boundary.
+#[derive(Debug, Clone)]
+pub struct Budget {
+    max_depth: usize,
+    max_nodes: usize,
+    max_bytes: usize,
     nodes: usize,
     bytes: usize,
 }
 
+impl Default for Budget {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Budget {
-    fn new() -> Self {
+    /// Default runtime budget ([`MAX_DEPTH`], [`MAX_NODES`], [`MAX_BYTES`]).
+    pub fn new() -> Self {
+        Self::with_limits(MAX_DEPTH, MAX_NODES, MAX_BYTES)
+    }
+
+    /// Custom budget with caller-chosen depth, node, and byte limits.
+    pub fn with_limits(
+        max_depth: usize,
+        max_nodes: usize,
+        max_bytes: usize,
+    ) -> Self {
         Self {
-            nodes: MAX_NODES,
-            bytes: MAX_BYTES,
+            max_depth,
+            max_nodes,
+            max_bytes,
+            nodes: max_nodes,
+            bytes: max_bytes,
         }
     }
 
     fn take_nodes(&mut self, count: usize) -> Result<(), String> {
         self.nodes = self.nodes.checked_sub(count).ok_or_else(|| {
             format!(
-                "a value expands to more than {MAX_NODES} JSON nodes \
-                 (is a table shared exponentially?)"
+                "a value expands to more than {} JSON nodes \
+                 (is a table shared exponentially?)",
+                self.max_nodes
             )
         })?;
         Ok(())
@@ -61,9 +87,111 @@ impl Budget {
     fn take_bytes(&mut self, count: usize) -> Result<(), String> {
         self.bytes = self.bytes.checked_sub(count).ok_or_else(|| {
             format!(
-                "a value expands to more than {MAX_BYTES} bytes of JSON text"
+                "a value expands to more than {} bytes of JSON text",
+                self.max_bytes
             )
         })?;
+        Ok(())
+    }
+
+    fn check_client_entry(&mut self, depth: usize) -> mlua::Result<()> {
+        if depth > self.max_depth || self.nodes == 0 {
+            return Err(mlua::Error::runtime(
+                "client data exceeds its depth or item limit",
+            ));
+        }
+        self.nodes -= 1;
+        Ok(())
+    }
+
+    fn check_client_bytes(&mut self, length: usize) -> mlua::Result<()> {
+        self.bytes = self.bytes.checked_sub(length).ok_or_else(|| {
+            mlua::Error::runtime("client data exceeds its byte limit")
+        })?;
+        Ok(())
+    }
+
+    /// Validates that a Luau value consists only of plain JSON-compatible
+    /// values (dense arrays or string-keyed maps, finite numbers) within this
+    /// budget.
+    pub fn check_lua_plain(&mut self, value: &LuaValue) -> mlua::Result<()> {
+        self.check_lua_plain_at(value, 1)
+    }
+
+    fn check_lua_plain_at(
+        &mut self,
+        value: &LuaValue,
+        depth: usize,
+    ) -> mlua::Result<()> {
+        self.check_client_entry(depth)?;
+        match value {
+            LuaValue::Nil
+            | LuaValue::Boolean(_)
+            | LuaValue::Integer(_)
+            | LuaValue::LightUserData(_) => Ok(()),
+            LuaValue::Number(number) if number.is_finite() => Ok(()),
+            LuaValue::String(text) => {
+                self.check_client_bytes(text.as_bytes().len())
+            }
+            LuaValue::Table(table) => {
+                let sequence = table.raw_len();
+                let mut items = 0;
+                for pair in table.pairs::<LuaValue, LuaValue>() {
+                    let (key, child) = pair?;
+                    items += 1;
+                    match key {
+                        LuaValue::Integer(index)
+                            if index > 0 && (index as usize) <= sequence => {}
+                        LuaValue::String(text) if sequence == 0 => {
+                            self.check_client_bytes(text.as_bytes().len())?;
+                        }
+                        _ => {
+                            return Err(mlua::Error::runtime(
+                                "client data requires string map keys or a dense array",
+                            ));
+                        }
+                    }
+                    self.check_lua_plain_at(&child, depth + 1)?;
+                }
+                if sequence != 0 && sequence != items {
+                    return Err(mlua::Error::runtime(
+                        "client data requires a dense array",
+                    ));
+                }
+                Ok(())
+            }
+            _ => Err(mlua::Error::runtime(
+                "client data must contain only plain values",
+            )),
+        }
+    }
+
+    /// Validates that a JSON value fits within this budget.
+    pub fn check_json(&mut self, value: &Value) -> mlua::Result<()> {
+        self.check_json_at(value, 1)
+    }
+
+    fn check_json_at(
+        &mut self,
+        value: &Value,
+        depth: usize,
+    ) -> mlua::Result<()> {
+        self.check_client_entry(depth)?;
+        match value {
+            Value::Array(items) => {
+                for item in items {
+                    self.check_json_at(item, depth + 1)?;
+                }
+            }
+            Value::Object(items) => {
+                for (key, item) in items {
+                    self.check_client_bytes(key.len())?;
+                    self.check_json_at(item, depth + 1)?;
+                }
+            }
+            Value::String(text) => self.check_client_bytes(text.len())?,
+            _ => {}
+        }
         Ok(())
     }
 }
