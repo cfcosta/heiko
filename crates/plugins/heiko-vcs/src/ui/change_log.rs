@@ -161,7 +161,9 @@ impl Change {
     /// The first eight letters of the change id, enough to pass back.
     pub fn short_id(&self) -> &str {
         let id = &self.info.change_id;
-        &id[..id.len().min(8)]
+        id.char_indices()
+            .nth(8)
+            .map_or(id.as_str(), |(idx, _)| &id[..idx])
     }
 }
 

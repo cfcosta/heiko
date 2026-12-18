@@ -24,12 +24,12 @@ use heiko_ui_plugin::{
     },
     tree::Node,
     vcs::ChangeInfo,
-    wire_dto::vcs::{FileKind, LandingState, VcsPluginState},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::NAME as OWNER;
+use crate::ChangeKind;
 
 const UI_NAMESPACE: &str = "heiko-vcs-landed";
 const DIFF_SLOT_PREFIX: &str = "native/vcs-landed-diff/";
@@ -96,6 +96,92 @@ fn local_ui_str(
         .and_then(|v| v.as_str().map(str::to_owned))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum LandingState {
+    Ready,
+    Empty,
+    Unavailable,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct VcsPluginState {
+    #[serde(default)]
+    landed: Vec<RawLanding>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawLanding {
+    repo_id: String,
+    #[serde(default)]
+    repo_name: Option<String>,
+    #[serde(default)]
+    run_id: Option<String>,
+    landing_id: String,
+    #[serde(default)]
+    landing_revision: String,
+    #[serde(default = "default_landing_state")]
+    state: LandingState,
+    #[serde(default)]
+    unavailable_reason: Option<String>,
+    #[serde(default)]
+    change_count: Option<usize>,
+    #[serde(default)]
+    file_count: Option<usize>,
+    #[serde(default)]
+    changes: Vec<RawChange>,
+    #[serde(default)]
+    files: Vec<RawFile>,
+    #[serde(default)]
+    truncated: bool,
+}
+
+fn default_landing_state() -> LandingState {
+    LandingState::Ready
+}
+
+#[derive(Debug, Deserialize)]
+struct RawChange {
+    change_id: String,
+    #[serde(default)]
+    short_id: Option<String>,
+    #[serde(default)]
+    first_line: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    is_tip: Option<bool>,
+    #[serde(default)]
+    conflict: bool,
+    #[serde(default)]
+    divergent: bool,
+    #[serde(default)]
+    empty: bool,
+    #[serde(default)]
+    bookmarks: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawFile {
+    path: String,
+    #[serde(default = "default_file_kind")]
+    kind: ChangeKind,
+    #[serde(default)]
+    added: usize,
+    #[serde(default)]
+    removed: usize,
+    #[serde(default)]
+    conflicted: bool,
+    #[serde(default)]
+    binary: bool,
+    #[serde(default)]
+    unified: Option<String>,
+}
+
+fn default_file_kind() -> ChangeKind {
+    ChangeKind::Modified
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 struct LandedChange {
     change_id: String,
@@ -112,7 +198,7 @@ struct LandedChange {
 struct LandedFile {
     file_key: String,
     path: String,
-    kind: FileKind,
+    kind: ChangeKind,
     added: usize,
     removed: usize,
     conflicted: bool,
@@ -443,7 +529,7 @@ fn collect_from_landed_card(
                 LandedFile {
                     file_key,
                     path: path.clone(),
-                    kind: FileKind::Modified,
+                    kind: ChangeKind::Modified,
                     added: 0,
                     removed: 0,
                     conflicted: true,

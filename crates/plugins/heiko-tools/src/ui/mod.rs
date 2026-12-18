@@ -49,6 +49,7 @@ pub(crate) const PREVIEW: &str = "preview/";
 
 /// Serializable grant fold shared by live and reloaded runs, including phones.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct State {
     pub grants: BTreeMap<String, ArtifactGrant>,
     pub error: Option<String>,

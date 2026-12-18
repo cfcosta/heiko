@@ -23,12 +23,19 @@ use heiko_ui_plugin::{
         u64_field,
         unique_tool_cards,
     },
-    wire_dto::codemode::StoreWritesMirror,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{PLUGIN as OWNER, description::NAME as TOOL_NAME};
+use super::model::{calls_key, code_key, printed_key, script, wall};
+use crate::{
+    CallStatus,
+    PLUGIN as OWNER,
+    description::NAME as TOOL_NAME,
+    live::{DecideUpdate, InferUpdate},
+    printed::size as human_size,
+    store::Writes,
+};
 
 const UI_NAMESPACE: &str = "heiko-codemode-card";
 
@@ -134,18 +141,6 @@ enum CodemodeDispatchEvent {
     CodemodeToggleNested { call_id: String, inner_id: String },
 }
 
-fn calls_key(call_id: &str) -> String {
-    format!("codemode-calls-{call_id}")
-}
-
-fn code_key(call_id: &str) -> String {
-    format!("codemode-code-{call_id}")
-}
-
-fn printed_key(call_id: &str) -> String {
-    format!("codemode-printed-{call_id}")
-}
-
 fn nested_key(call_id: &str, inner_id: &str) -> String {
     format!("codemode-nested-{call_id}/{inner_id}")
 }
@@ -169,24 +164,8 @@ fn toggle_codemode(host: &mut dyn ClientActionHost, run_id: &str, key: &str) {
     host.local_ui_set_raw(UI_NAMESPACE, &scoped, Value::Bool(next));
 }
 
-fn wall(ms: u64) -> String {
-    if ms < 1000 {
-        format!("{ms} ms")
-    } else {
-        format!("{:.1} s", ms as f64 / 1000.0)
-    }
-}
-
 fn failure(text: &str, failed: bool) -> Option<String> {
-    if !failed {
-        return None;
-    }
-    let Some((_, rest)) = text.split_once("\nOutput:\n") else {
-        return trim_non_empty(text).map(str::to_owned);
-    };
-    let (_, error) = rest.rsplit_once("Script error:\n")?;
-    trim_non_empty(error.split("\n\n").next().unwrap_or(error))
-        .map(str::to_owned)
+    super::model::failure(text, failed).filter(|err| !err.is_empty())
 }
 
 fn strip_inner_id<'a>(call_id: &str, raw_id: &'a str) -> Option<&'a str> {
@@ -225,12 +204,14 @@ fn parse_json_row(call_id: &str, row: &Value, card_running: bool) -> RowParse {
     ) else {
         return RowParse::Malformed;
     };
-    let status = match status_str {
-        "running" if card_running => NestedStatus::Running,
-        "running" | "cancelled" => NestedStatus::Unknown,
-        "ok" => NestedStatus::Ok,
-        "error" => NestedStatus::Error,
-        _ => return RowParse::Malformed,
+    let status = match CallStatus::parse(status_str) {
+        Some(CallStatus::Running) if card_running => NestedStatus::Running,
+        Some(CallStatus::Running | CallStatus::Cancelled) => {
+            NestedStatus::Unknown
+        }
+        Some(CallStatus::Ok) => NestedStatus::Ok,
+        Some(CallStatus::Error) => NestedStatus::Error,
+        None => return RowParse::Malformed,
     };
     let Some(inner_id) = strip_inner_id(call_id, raw_id) else {
         return RowParse::Skip;
@@ -333,27 +314,23 @@ fn live_rows(call_id: &str, card: &SurfaceToolCard) -> Vec<NestedCallRow> {
     }
 
     let mut decide = Vec::new();
-    for details in &data.updates {
-        if let Some(row_val) = details.get("decide")
-            && let Some(after) = u64_field(details, "after")
-                .and_then(|v| usize::try_from(v).ok())
-            && let RowParse::Row(row) =
-                parse_json_row(call_id, row_val, running)
+    for update in data.updates.iter().filter_map(DecideUpdate::from_details) {
+        if let RowParse::Row(row) =
+            parse_json_row(call_id, &update.row, running)
         {
             let n = row
                 .inner_id
                 .strip_prefix("decide/")
                 .and_then(|num| num.parse::<usize>().ok())
                 .unwrap_or(usize::MAX);
-            upsert_keyed_row(&mut decide, (after, 1, n), *row, true);
+            upsert_keyed_row(&mut decide, (update.after, 1, n), *row, true);
         }
     }
     keyed.extend(decide);
 
-    for details in &data.updates {
-        if let Some(row_val) = details.get("infer")
-            && let RowParse::Row(mut latest) =
-                parse_json_row(call_id, row_val, running)
+    for update in data.updates.iter().filter_map(InferUpdate::from_details) {
+        if let RowParse::Row(mut latest) =
+            parse_json_row(call_id, &update.row, running)
             && let Some((_, row)) = keyed
                 .iter_mut()
                 .find(|(_, r)| r.inner_id == latest.inner_id)
@@ -460,14 +437,6 @@ fn subject_for_rows(rows: &[NestedCallRow], ended: bool) -> String {
     parts.join(", ")
 }
 
-fn human_size(bytes: usize) -> String {
-    match bytes {
-        0..1024 => format!("{bytes} B"),
-        1024..1_048_576 => format!("{:.1} KB", bytes as f64 / 1024.0),
-        _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
-    }
-}
-
 fn push_capped_lines(lines: &mut Vec<String>, text: &str) {
     for line in text.lines() {
         if lines.len() >= MAX_PRINTED_LINES {
@@ -522,7 +491,7 @@ fn extract_printed_lines(details: Option<&Value>) -> Vec<String> {
 }
 
 fn extract_store_summary(details: Option<&Value>) -> Option<String> {
-    let writes: StoreWritesMirror =
+    let writes: Writes =
         serde_json::from_value(details?.get("store")?.clone()).ok()?;
     let mut parts = Vec::new();
     if !writes.set.is_empty() {
@@ -645,7 +614,7 @@ fn project_card(
 
     let code_open = is_open(host, run_id, &code_key(call_id));
     let printed_open = is_open(host, run_id, &printed_key(call_id));
-    let raw_script = str_field(&card.data.args, "code").unwrap_or_default();
+    let raw_script = script(&card.data);
     let has_script = !raw_script.is_empty();
     let all_printed = extract_printed_lines(details);
     let has_printed = !all_printed.is_empty();

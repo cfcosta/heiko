@@ -40,6 +40,7 @@ pub struct ChangeDiff {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, Deserialize)]
 pub struct Author {
     pub name: String,
+    #[serde(default)]
     pub email: String,
 }
 

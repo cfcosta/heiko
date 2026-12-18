@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use heiko_agent::tool::RunId;
-use heiko_ui_data::theme::ToolKind;
+use heiko_ui_data::{format::size as format_bytes, theme::ToolKind};
 use heiko_ui_plugin::{
     CallData,
     Later,
@@ -32,21 +32,23 @@ use heiko_ui_plugin::{
     },
     step::{Body, Match as StepMatch, Name as StepName, Receipt, Step},
     tree::Tone as TreeTone,
-    wire_dto::tools::{
-        DirListingFallback,
-        Needles,
-        ReadView,
-        artifact_range,
-        format_bytes,
-        found,
-        grep_lines,
-        output_lines as fallback_output_lines,
-    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-const OWNER: &str = "heiko-tools";
+use super::{
+    NAME as OWNER,
+    decode::{
+        Needles,
+        ReadView,
+        artifact_range,
+        found,
+        grep_lines,
+        output_lines as fallback_output_lines,
+    },
+    listing::DirListing,
+};
+
 const UI_NAMESPACE: &str = "heiko-tool-output";
 const PAGE_PREFIX: &str = "page:";
 
@@ -409,7 +411,7 @@ fn malformed_details_reason(card: &SurfaceToolCard) -> Option<&'static str> {
         }
         "ls" => match result.details.as_ref() {
             None => Some("Directory listing details are missing"),
-            Some(d) if DirListingFallback::parse(d).is_none() => {
+            Some(d) if DirListing::parse(d).is_none() => {
                 Some("Directory listing details are malformed")
             }
             Some(_) => None,
@@ -931,7 +933,7 @@ fn fallback_step(tool: &str, data: &CallData, cut: bool) -> Step {
                 .as_ref()
                 .filter(|r| !r.error)
                 .and_then(|r| r.details.as_ref())
-                .and_then(DirListingFallback::parse)
+                .and_then(DirListing::parse)
             else {
                 return base;
             };
@@ -939,10 +941,10 @@ fn fallback_step(tool: &str, data: &CallData, cut: bool) -> Step {
                 .entries
                 .iter()
                 .map(|e| {
-                    StepName::plain(if e.kind == "dir" {
-                        format!("{}/", e.name)
+                    StepName::plain(if e.is_dir() {
+                        format!("{}/", e.entry.name)
                     } else {
-                        e.name.clone()
+                        e.entry.name.clone()
                     })
                 })
                 .collect();

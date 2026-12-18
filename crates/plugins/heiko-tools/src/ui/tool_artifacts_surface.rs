@@ -7,34 +7,38 @@ use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
 use heiko_ui_data::diff;
-use heiko_ui_plugin::{
-    client_surface::{
-        ClientActionHost,
-        ClientSurface,
-        ClientSurfaceHost,
-        ClientSurfaceOutput,
-        MountedNativeSlot,
-        NativeSlot,
-        SurfaceRoute,
-        SurfaceToolCard,
-        bool_field,
-        display_capped as display,
-        non_empty_str,
-        str_field,
-        trim_non_empty,
-        u64_field,
-        unique_tool_cards,
-    },
-    wire_dto::tools::{
-        ToolsArtifactGrant,
-        ToolsPluginState,
-        parse_source_path,
-    },
+use heiko_ui_plugin::client_surface::{
+    ClientActionHost,
+    ClientSurface,
+    ClientSurfaceHost,
+    ClientSurfaceOutput,
+    MountedNativeSlot,
+    NativeSlot,
+    SurfaceRoute,
+    SurfaceToolCard,
+    bool_field,
+    display_capped as display,
+    non_empty_str,
+    str_field,
+    trim_non_empty,
+    u64_field,
+    unique_tool_cards,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-const OWNER: &str = "heiko-tools";
+use super::{
+    NAME as OWNER,
+    PREVIEW as PREVIEW_PREFIX,
+    State,
+    decode::{
+        artifact_summary as decode_artifact_summary,
+        parse_source_path,
+        short_prefix,
+    },
+};
+use crate::artifact_grant::ArtifactGrant;
+
 const UI_NAMESPACE: &str = "heiko-tool-artifacts";
 const SELECTED_PREFIX: &str = "selected:";
 
@@ -43,7 +47,6 @@ const MAX_ARTIFACTS: usize = 64;
 const MAX_PREVIEW_BYTES: usize = 4096;
 const MAX_DIFF_BYTES: usize = 256 * 1024;
 const MAX_DIFF_LINES: usize = 4_000;
-const PREVIEW_PREFIX: &str = "preview/";
 const MAX_ROOT_BYTES: usize = 64;
 const MAX_PATH_BYTES: usize = 160;
 const MAX_ERROR_BYTES: usize = 240;
@@ -273,19 +276,9 @@ impl ClientSurface for ToolArtifactsSurface {
     }
 }
 
-fn artifact_summary(grant: &ToolsArtifactGrant) -> (String, String, String) {
-    let summary = heiko_ui_plugin::wire_dto::tools::artifact_summary(
-        &grant.artifact.id,
-        &grant.artifact.digest,
-        grant.artifact.size_bytes,
-        &grant.source,
-        grant.source_complete,
-    );
-    let short_digest = heiko_ui_plugin::wire_dto::tools::short_prefix(
-        &grant.artifact.digest,
-        8,
-    )
-    .to_owned();
+fn artifact_summary(grant: &ArtifactGrant) -> (String, String, String) {
+    let summary = decode_artifact_summary(grant);
+    let short_digest = short_prefix(&grant.artifact.digest, 8).to_owned();
     (
         display(&summary.title, MAX_PATH_BYTES),
         display(&summary.meta, MAX_PATH_BYTES),
@@ -464,7 +457,7 @@ fn capture_view(
     .filter_map(|card| project_edit_card(card, &default_root, &mut slots))
     .collect();
 
-    let tools_state: ToolsPluginState = run
+    let tools_state: State = run
         .plugin_states
         .get(OWNER)
         .and_then(|raw| serde_json::from_value(raw.clone()).ok())

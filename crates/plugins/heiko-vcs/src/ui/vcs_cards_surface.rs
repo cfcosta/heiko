@@ -6,7 +6,7 @@ use std::{
 };
 
 use heiko_ui_data::{
-    diff::{ChangeKind as DataChangeKind, FileDiff, parse_files},
+    diff::FileDiff,
     format::{byte_size, counted},
 };
 use heiko_ui_plugin::{
@@ -28,19 +28,19 @@ use heiko_ui_plugin::{
         unique_tool_cards,
     },
     tree::open_key,
-    vcs::{ChangeInfo, FileChange, LAND, SPAWN, spawned},
-    wire_dto::vcs::{
-        CommitDetails,
-        DiffDetails,
-        FileKind,
-        LogDetails,
-        StatusDetails,
-    },
+    vcs::{ChangeInfo, LAND, SPAWN, spawned},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::NAME as OWNER;
+use super::{
+    NAME as OWNER,
+    change_diff::ChangeDiff,
+    change_log::{Change, ChangeLog},
+    change_status::ChangeStatus,
+    commit::Commit,
+};
+use crate::ChangeKind;
 
 const MAX_CARDS: usize = 64;
 const FILES_PEEK: usize = 12;
@@ -70,14 +70,6 @@ fn hash_digest(value: impl Hash) -> String {
     let mut hasher = DefaultHasher::new();
     value.hash(&mut hasher);
     format!("{:016x}", hasher.finish())
-}
-
-fn map_change_kind(kind: DataChangeKind) -> FileKind {
-    match kind {
-        DataChangeKind::Added => FileKind::Added,
-        DataChangeKind::Modified => FileKind::Modified,
-        DataChangeKind::Removed => FileKind::Removed,
-    }
 }
 
 fn file_diff_bounded(diff: &FileDiff) -> bool {
@@ -131,7 +123,7 @@ struct TooLargeFile {
 struct VcsFileRow {
     file_id: String,
     path: String,
-    kind: FileKind,
+    kind: ChangeKind,
     added: usize,
     removed: usize,
     conflicted: bool,
@@ -215,30 +207,14 @@ fn is_vcs_tool(tool: &str) -> bool {
     )
 }
 
-fn to_change_row(info: &ChangeInfo, selected: bool) -> VcsChangeRow {
+fn to_change_row(change: &Change, selected: bool) -> VcsChangeRow {
+    let info = &change.info;
     let description = display(info.description.trim(), MAX_DESC_BYTES);
-    let mut state: Vec<String> = [
-        (info.working_copy, "working copy"),
-        (info.empty, "empty"),
-        (info.conflict, "conflict"),
-        (info.divergent, "divergent"),
-    ]
-    .into_iter()
-    .filter(|(f, _)| *f)
-    .map(|(_, w)| w.into())
-    .collect();
-    state.push(
-        if info.immutable {
-            "immutable"
-        } else {
-            "mutable"
-        }
-        .into(),
-    );
+    let state = change.state().into_iter().map(str::to_owned).collect();
 
     VcsChangeRow {
         change_id: info.change_id.clone(),
-        short_id: short_change_id(&info.change_id),
+        short_id: change.short_id().to_owned(),
         commit_id: info.commit_id.clone(),
         first_line: first_line_or(
             &info.description,
@@ -262,32 +238,6 @@ fn to_change_row(info: &ChangeInfo, selected: bool) -> VcsChangeRow {
         state,
         selected,
     }
-}
-
-fn files_of(
-    diff: &str,
-    changes: &[FileChange],
-    truncated: bool,
-) -> Vec<FileDiff> {
-    let mut files = parse_files(diff);
-    for change in changes {
-        match files.iter_mut().find(|f| f.path == change.path) {
-            Some(file) => file.kind = change.kind,
-            None if !truncated => files.push(FileDiff {
-                path: change.path.clone(),
-                kind: change.kind,
-                hunks: Vec::new(),
-                added: 0,
-                removed: 0,
-                binary: false,
-                old_mode: None,
-                new_mode: None,
-                truncated: false,
-            }),
-            None => {}
-        }
-    }
-    files
 }
 
 fn base_card(
@@ -418,7 +368,7 @@ fn build_file_rows(
             VcsFileRow {
                 file_id: fid,
                 path: file.path.clone(),
-                kind: map_change_kind(file.kind),
+                kind: file.kind,
                 added: file.added,
                 removed: file.removed,
                 conflicted: conflicts.iter().any(|c| c == &file.path),
@@ -471,16 +421,13 @@ fn project_card(
 
     match card.tool.as_str() {
         "vcs_status" => {
-            let Ok(parsed) = StatusDetails::deserialize(details) else {
+            let Some(parsed) = ChangeStatus::parse(details) else {
                 return Some(malformed(card));
             };
-            let parsed_files =
-                files_of(&parsed.diff, &parsed.changes, parsed.truncated);
-            let total = parsed_files.len();
             let (files, more_files) = build_file_rows(
                 run,
                 &card.call_id,
-                &parsed_files,
+                &parsed.files,
                 FILES_PEEK,
                 &parsed.conflicts,
                 true,
@@ -509,40 +456,35 @@ fn project_card(
                     ),
                 })
                 .collect();
-            let receipt = vec![if total == 0 {
-                "clean".into()
-            } else {
-                format!("{} changed", counted(total, "file"))
-            }];
             Some(VcsCard {
-                receipt,
+                receipt: vec![parsed.summary()],
                 warning,
                 files,
                 more_files,
                 truncated: parsed.truncated,
                 too_large,
                 changes: vec![to_change_row(&parsed.working_copy, false)],
-                parents: parsed.parents.iter().map(parent_line).collect(),
+                parents: parsed
+                    .parents
+                    .iter()
+                    .map(|p| parent_line(&p.info))
+                    .collect(),
                 ..base_card(
                     card,
                     VcsCardKind::Status,
-                    short_change_id(&parsed.working_copy.change_id),
+                    parsed.working_copy.short_id().to_owned(),
                 )
             })
         }
         "vcs_diff" | "vcs_show" => {
-            let Ok(parsed) = DiffDetails::deserialize(details) else {
+            let Some(parsed) = ChangeDiff::parse(details) else {
                 return Some(malformed(card));
             };
             let is_diff = card.tool == "vcs_diff";
-            let parsed_files =
-                files_of(&parsed.diff, &parsed.files, parsed.truncated);
-            let added: usize = parsed_files.iter().map(|f| f.added).sum();
-            let removed: usize = parsed_files.iter().map(|f| f.removed).sum();
             let (files, more_files) = build_file_rows(
                 run,
                 &card.call_id,
-                &parsed_files,
+                &parsed.files,
                 if is_diff {
                     MAX_FILES_PER_CARD
                 } else {
@@ -553,13 +495,14 @@ fn project_card(
                 ui_state,
                 slots,
             );
+            let receipt = vec![parsed.stat()];
             let (kind, subject, author, parents) = if is_diff {
                 (
                     VcsCardKind::Diff,
                     format!(
                         "{} · {}",
-                        short_change_id(&parsed.change.change_id),
-                        counted(parsed_files.len(), "file")
+                        parsed.change.short_id(),
+                        parsed.file_count()
                     ),
                     None,
                     Vec::new(),
@@ -569,19 +512,23 @@ fn project_card(
                     VcsCardKind::Show,
                     format!(
                         "{} {}",
-                        short_change_id(&parsed.change.change_id),
+                        parsed.change.short_id(),
                         first_line_or(
-                            &parsed.change.description,
+                            &parsed.change.info.description,
                             MAX_LABEL_BYTES,
                             "(no description set)",
                         )
                     ),
                     parsed.author.map(|a| display(&a.name, MAX_LABEL_BYTES)),
-                    parsed.parents.iter().map(parent_line).collect(),
+                    parsed
+                        .parents
+                        .iter()
+                        .map(|p| parent_line(&p.info))
+                        .collect(),
                 )
             };
             Some(VcsCard {
-                receipt: vec![format!("+{added} −{removed}")],
+                receipt,
                 files,
                 more_files,
                 truncated: parsed.truncated,
@@ -592,66 +539,37 @@ fn project_card(
             })
         }
         "vcs_log" => {
-            let Ok(parsed) = LogDetails::deserialize(details) else {
+            let Some(parsed) = ChangeLog::parse(details) else {
                 return Some(malformed(card));
             };
             let picked = ui_state
                 .get(&format!("pick:{run}:{}", card.call_id))
                 .and_then(Value::as_str);
-            let stack = parsed
-                .changes
-                .iter()
-                .filter(|c| c.working_copy || !c.immutable)
-                .count();
-            let trunk = parsed.changes.len() - stack;
-            let summary = match (stack, trunk) {
-                (0, 0) => "No changes yet".into(),
-                (s, 0) => format!("{s} on the stack"),
-                (0, t) => format!("{t} on trunk"),
-                (s, t) => format!("{s} on the stack · {t} on trunk"),
-            };
+            let total = parsed.stack_len() + parsed.trunk_len();
             Some(VcsCard {
-                receipt: vec![summary],
+                receipt: vec![parsed.summary()],
                 changes: parsed
-                    .changes
-                    .iter()
+                    .changes()
                     .take(MAX_CHANGES_PER_CARD)
                     .map(|c| {
                         to_change_row(
                             c,
-                            picked.is_some_and(|id| id == c.change_id),
+                            picked.is_some_and(|id| id == c.info.change_id),
                         )
                     })
                     .collect(),
-                more_changes: parsed.more
-                    || parsed.changes.len() > MAX_CHANGES_PER_CARD,
+                more_changes: parsed.more || total > MAX_CHANGES_PER_CARD,
                 ..base_card(card, VcsCardKind::Log, String::new())
             })
         }
         "vcs_commit" => {
-            let Ok(parsed) = CommitDetails::deserialize(details) else {
+            let Some(parsed) = Commit::parse(details) else {
                 return Some(malformed(card));
-            };
-            let committed =
-                files_of(&parsed.diff, &parsed.files, parsed.truncated);
-            let left = files_of(
-                &parsed.left_diff,
-                &parsed.left_files,
-                parsed.left_truncated,
-            );
-            let receipt_label = if left.is_empty() {
-                counted(committed.len(), "file")
-            } else {
-                format!(
-                    "{} of {} committed",
-                    committed.len(),
-                    counted(committed.len() + left.len(), "file")
-                )
             };
             let (files, more_files) = build_file_rows(
                 run,
                 &card.call_id,
-                &committed,
+                &parsed.files,
                 FILES_PEEK,
                 &[],
                 false,
@@ -660,15 +578,15 @@ fn project_card(
             );
             let mut changes = vec![
                 to_change_row(&parsed.working_copy, false),
-                to_change_row(&parsed.committed, false),
+                to_change_row(&parsed.change, false),
             ];
             let mut parents = Vec::new();
             if let Some(parent) = &parsed.parent {
-                parents.push(parent_line(parent));
+                parents.push(parent_line(&parent.info));
                 changes.push(to_change_row(parent, false));
             }
             Some(VcsCard {
-                receipt: vec![receipt_label],
+                receipt: vec![parsed.label()],
                 files,
                 more_files,
                 truncated: parsed.truncated,
@@ -678,7 +596,7 @@ fn project_card(
                     card,
                     VcsCardKind::Commit,
                     first_line_or(
-                        &parsed.committed.description,
+                        &parsed.change.info.description,
                         MAX_LABEL_BYTES,
                         "(no description set)",
                     ),

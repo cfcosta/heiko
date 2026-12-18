@@ -33,9 +33,12 @@ pub struct ChangeStatus {
 #[derive(Deserialize)]
 struct Details {
     working_copy: ChangeInfo,
+    #[serde(default)]
     parents: Vec<ChangeInfo>,
     changes: Vec<FileChange>,
+    #[serde(default)]
     conflicts: Vec<String>,
+    #[serde(default)]
     too_large: Vec<TooLarge>,
     diff: String,
     truncated: bool,
