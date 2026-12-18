@@ -843,8 +843,12 @@ impl Host {
     /// (e.g. Claude Code, Antigravity CLI) rather than heiko's in-process
     /// LLM + tool loop.
     pub(crate) fn is_external_model(&self, model: &str) -> bool {
-        self.provider_for(model)
-            .is_some_and(|provider| provider.external_agent().is_some())
+        !model.is_empty()
+            && self.providers().iter().any(|(_, provider)| {
+                provider.is_ready()
+                    && provider.owns_model(model)
+                    && provider.external_agent().is_some()
+            })
     }
 
     /// The model runs use when nothing else is chosen: the one the
