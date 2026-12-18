@@ -482,8 +482,8 @@ type HeikoUi = {
 	rich: (text: string) -> UiPiece,
 	mono: (text: string) -> UiPiece,
 	badge: (text: string, hot: boolean?) -> UiPiece,
-	num: (text: string) -> UiPiece,
-	rows: (rows: { { string } } | { [string]: any }) -> UiPiece,
+	num: (text: string | number) -> UiPiece,
+	rows: (rows: { { any } } | { [string]: any }) -> UiPiece,
 	list: (items: { UiChild }) -> UiPiece,
 	code: (lang: string?, text: string, opts: { first_line: number? }?) -> UiPiece,
 	toned: (text: string, of: Tone?, mono: boolean?) -> UiPiece,
@@ -610,8 +610,8 @@ type HeikoMachineSpec = {
 }
 
 type Gen<T> = {
-	map: <U>(self: Gen<T>, f: (T) -> U) -> Gen<U>,
-	flatmap: <U>(self: Gen<T>, f: (T) -> Gen<U>) -> Gen<U>,
+	map: <U>(self: Gen<T>, f: (T) -> U) -> any,
+	flatmap: <U>(self: Gen<T>, f: (T) -> any) -> any,
 	filter: (self: Gen<T>, keep: (T) -> boolean) -> Gen<T>,
 }
 
@@ -742,7 +742,7 @@ type Heiko = {
 	rewrite_args: (args: { [string]: any }) -> { decision: "rewrite", args: { [string]: any } },
 	start: (plan: { context: { string }?, instructions: string?, effort: string?, input: string? }) -> { [string]: any },
 	fail: (why: string) -> { fail: string },
-	rewrite: (rewrite: { keep: { number }?, insert: { { before: number, text: string } }?, drops_conversation: boolean?, details: any?, drop_calls: { string }?, texts: { { index: number, text: string } }?, says: string? }) -> { rewrite: { [string]: any } },
+	rewrite: (rewrite: { keep: { number }?, insert: { { before: number, text: string } }?, drops_conversation: boolean?, details: any?, drop_calls: { string }?, texts: { { index: number, text: string } }?, says: string?, body: UiPiece? }) -> { rewrite: { [string]: any } },
 	result: (text: string, options: { flag: boolean?, details: any? }?) -> { text: string, flag: boolean, details: any? },
 	effort: (level: string) -> { effort: string },
 	continue: (message: string) -> { decision: "continue", message: string },
@@ -765,7 +765,7 @@ type Heiko = {
 		list: () -> never,
 		page: () -> never,
 		record: () -> never,
-		transaction: (string) -> { read __heiko_transaction_module: string },
+		transaction: (module: string) -> { __heiko_transaction_module: string },
 	},
 	files: HeikoFiles,
 	http: HeikoHttp,

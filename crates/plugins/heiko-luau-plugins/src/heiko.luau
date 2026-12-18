@@ -1,30 +1,146 @@
+--!strict
 -- The `heiko` module every Luau plugin and agent requires (ADR 0027,
 -- ADR 0037): a plugin's or an agent's declaration, the answers a
 -- plugin's hooks give, the view pieces, and what the host uses to read
 -- them and call their hooks.
 
-local heiko = {}
-local ui = {}
+export type Tone = "neutral" | "good" | "warn" | "bad" | "info"
+export type Accent = "orange" | "teal" | "yellow" | "cyan" | "blue" | "sky" | "purple" | "green"
+export type ToolKind = "look" | "search" | "change" | "run" | "reach" | "people"
+export type ButtonKind = "primary" | "plain" | "ghost"
+export type ButtonSize = "small" | "medium" | "large"
+export type GapSize = "small" | "medium" | "large"
+export type State = "working" | "done" | "met" | "stopped" | "ask" | "ready" | "flagged" | "held" | "goal" | "idle"
+export type BarsLook = "calm" | "hot"
+export type StepState = "done" | "running" | "failed" | "waits" | "stopped"
+
+export type SecretRef = {
+	["$secret"]: string,
+	prefix: string?,
+}
+
+export type UiPiece = {
+	piece: string,
+	[string]: any,
+}
+
+export type UiChild = UiPiece | string
+
+export type ReceiptPart = {
+	part: string,
+	[string]: any,
+}
+
+export type StepForm = {
+	form: string,
+	[string]: any,
+}
+
+export type Target = {
+	plugin: any,
+	page: string,
+	params: { [string]: string },
+}
+
+export type BarLabel = {
+	at: number,
+	text: string,
+}
+
+type CodeOpts = { first_line: number? }
+type HeaderOpts = { meta: any, actions: any }
+type BarsOpts = { total: number?, look: BarsLook?, marks: { number }?, labels: { BarLabel }? }
+type SearchOpts = { placeholder: string?, submit: string?, focus: number? }
+type InputOpts = { placeholder: string?, multiline: boolean?, submit: string?, keep: boolean?, focus: number? }
+type SecretOpts = { placeholder: string? }
+type KeysOpts = { through: { any }?, focus: number? }
+type LinkOpts = { plugin: string?, params: { [any]: any }? }
+type FieldOpts = { kind: ("text" | "number")?, placeholder: string? }
+type TreeOpts = { folds: boolean? }
+
+type CommandEntry = {
+	name: string,
+	description: string,
+	args: string,
+	icon: string,
+	popover: any,
+}
+
+type JobEntry = {
+	name: string,
+	every: number,
+	label: string,
+}
+
+type ToolEntry = {
+	name: string,
+	description: string,
+	parameters: any,
+	step: boolean,
+	subject: string?,
+	kind: ToolKind?,
+	when: string?,
+	model_only: boolean,
+	nested: boolean,
+}
+
+type GraphNodeEntry = {
+	id: string,
+	label: any,
+	x: number,
+	y: number,
+	tone: Tone,
+	focus: boolean,
+	to: any,
+}
+
+type TabEntry = {
+	label: string,
+	badge: string?,
+	hot: boolean?,
+	children: { UiPiece },
+}
+
+type MatchLineEntry = {
+	path: string,
+	number: number,
+	text: string,
+	matched: boolean,
+	spans: { { number } },
+}
+
+-- Host-injected sandbox globals and virtual module loader.
+local host: { [string]: any } = _G
+local array: (list: { any }?) -> any = host.array
+local json: {
+	null: any,
+	encode: (value: any) -> string,
+	decode: (text: string) -> any,
+} = host.json
+local load_module: (name: string) -> any = require :: any
+
+local heiko: { [string]: any } = {}
+local ui: { [string]: any } = {}
 heiko.ui = ui
 
 -- The host registers this marker as a bounded, read-only records query.
 heiko.records = table.freeze({
-	list = function()
+	list = function(): never
 		error("records.list is available through the client service port", 2)
 	end,
-	page = function()
+	page = function(): never
 		error("records.page is available through the client service port", 2)
 	end,
-	record = function()
+	record = function(): never
 		error("records.record is available through the client service port", 2)
 	end,
-	transaction = function(module)
-		return table.freeze({ __heiko_transaction_module = module })
+	transaction = function(module: string): { __heiko_transaction_module: string }
+		return (table.freeze({ __heiko_transaction_module = module }) :: any) :: { __heiko_transaction_module: string }
 	end,
 })
 
 -- A plugin: its table, checked.
-function heiko.plugin(spec)
+function heiko.plugin(spec: { [string]: any }): { [string]: any }
 	if type(spec) ~= "table" then
 		error("heiko.plugin takes a table", 2)
 	end
@@ -35,22 +151,24 @@ function heiko.plugin(spec)
 	-- `list(app)` gives them by name, and `run(name, text, ctx)` carries
 	-- one out, as the action `/name`.
 	if type(spec.commands) == "table" and type(spec.commands.list) == "function" then
-		local listed = spec.commands
+		local listed: { [string]: any } = spec.commands
 		if type(listed.run) ~= "function" then
 			error("listed commands need a `run`", 2)
 		end
+		local listed_run: (name: string, text: string, model: any, env: { [string]: any }) -> any = listed.run
 		spec.listed = listed
 		-- What the host lists of them, as `heiko._commands` reads a table.
-		listed._list = function(input)
+		listed._list = function(input: any): { CommandEntry }
 			return heiko._commands(listed.list(input))
 		end
 		spec.commands = nil
-		spec.actions = setmetatable(spec.actions or {}, {
-			__index = function(_, key)
+		local actions: { [string]: any } = spec.actions or {}
+		spec.actions = setmetatable(actions, {
+			__index = function(_: any, key: any): any
 				if type(key) == "string" and string.sub(key, 1, 1) == "/" then
-					return function(args, model, env)
+					return function(args: { [string]: any }, model: any, env: { [string]: any }): any
 						env.drafts = args.drafts or {}
-						return listed.run(string.sub(key, 2), args.text or "", model, env)
+						return listed_run(string.sub(key, 2), args.text or "", model, env)
 					end
 				end
 				return nil
@@ -58,15 +176,16 @@ function heiko.plugin(spec)
 		})
 	end
 	-- Each command runs as the action `/name`, given the text after it.
-	for name, command in pairs(spec.commands or {}) do
+	for name, command in (spec.commands or {}) :: { [any]: any } do
 		if type(command) ~= "table" or type(command.run) ~= "function" then
-			error("command `" .. tostring(name) .. "` needs a `run`", 2)
+			error(`command \`{tostring(name)}\` needs a \`run\``, 2)
 		end
+		local run_command: (text: string, model: any, env: { [string]: any }) -> any = command.run
 		spec.actions = spec.actions or {}
-		spec.actions["/" .. name] = function(args, model, env)
+		spec.actions["/" .. tostring(name)] = function(args: { [string]: any }, model: any, env: { [string]: any }): any
 			-- What the popover's inputs say, by id.
 			env.drafts = args.drafts or {}
-			return command.run(args.text or "", model, env)
+			return run_command(args.text or "", model, env)
 		end
 	end
 	-- What `infer{ tools }` calls the plugin's own tools from.
@@ -76,7 +195,7 @@ end
 
 -- An agent (ADR 0037): its table, checked. What wakes it is its
 -- `triggers`, each by the name its events carry.
-function heiko.agent(spec)
+function heiko.agent(spec: { [string]: any }): { [string]: any }
 	if type(spec) ~= "table" then
 		error("heiko.agent takes a table", 2)
 	end
@@ -94,42 +213,45 @@ end
 -- leaves; Luau never sees it. `"Bearer " .. heiko.secret("github")` is the
 -- secret with that text before its value, as is
 -- `heiko.secret("github", "Bearer ")`.
-local Secret = {}
+local Secret: { [string]: any } = {}
 
-function heiko.secret(name, prefix)
+function heiko.secret(name: string, prefix: string?): SecretRef
 	if type(name) ~= "string" or name == "" then
 		error("heiko.secret takes a secret's name", 2)
 	end
 	if prefix ~= nil and type(prefix) ~= "string" then
 		error("heiko.secret's prefix is text", 2)
 	end
-	return setmetatable({ ["$secret"] = name, prefix = prefix }, Secret)
+	return (setmetatable({ ["$secret"] = name, prefix = prefix }, Secret) :: any) :: SecretRef
 end
 
-Secret.__concat = function(left, right)
+Secret.__concat = function(left: any, right: any): SecretRef
 	if type(left) == "string" and getmetatable(right) == Secret then
 		return heiko.secret(right["$secret"], left .. (right.prefix or ""))
 	end
 	error('a secret can only follow text, as in "Bearer " .. heiko.secret("github")', 2)
 end
+table.freeze(Secret)
 
 -- A plugin's commands as the host reads them: each by name, with what it
 -- does and what follows it, in name order.
-function heiko._commands(commands)
-	local list = array({})
-	for name, command in pairs(commands or {}) do
+function heiko._commands(commands: { [string]: any }?): { CommandEntry }
+	local list: { CommandEntry } = array({})
+	for name, command in (commands or {}) :: { [string]: any } do
 		table.insert(list, {
 			name = name,
 			description = command.description or "",
 			args = command.args or "",
 			icon = command.icon or "",
-			popover = command.popover and {
-				decide = command.popover.decide,
-				no_decide = command.popover.no_decide or command.popover.decide,
-			} or json.null,
+			popover = if command.popover
+				then {
+					decide = command.popover.decide,
+					no_decide = command.popover.no_decide or command.popover.decide,
+				}
+				else json.null,
 		})
 	end
-	table.sort(list, function(a, b)
+	table.sort(list, function(a: CommandEntry, b: CommandEntry): boolean
 		return a.name < b.name
 	end)
 	return list
@@ -137,7 +259,7 @@ end
 
 -- How many times a plugin's `before_stop` may keep a run going, as it
 -- declares: a whole number from 1 to 20, or `json.null` for heiko's own.
-function heiko._continues(continues)
+function heiko._continues(continues: any): any
 	if continues == nil then
 		return json.null
 	end
@@ -148,9 +270,9 @@ function heiko._continues(continues)
 end
 
 -- The names of a table's functions, in order.
-function heiko._names(functions)
-	local names = array({})
-	for name in pairs(functions or {}) do
+function heiko._names(functions: { [string]: any }?): { string }
+	local names: { string } = array({})
+	for name in (functions or {}) :: { [string]: any } do
 		table.insert(names, name)
 	end
 	table.sort(names)
@@ -159,11 +281,11 @@ end
 
 -- A plugin's jobs as the host reads them: each by name, with how often
 -- it runs and what it does, in name order.
-function heiko._jobs(jobs)
-	local list = array({})
-	for name, job in pairs(jobs or {}) do
+function heiko._jobs(jobs: { [string]: any }?): { JobEntry }
+	local list: { JobEntry } = array({})
+	for name, job in (jobs or {}) :: { [string]: any } do
 		if type(job) ~= "table" or type(job.run) ~= "function" then
-			error("job `" .. tostring(name) .. "` needs a `run`", 2)
+			error(`job \`{tostring(name)}\` needs a \`run\``, 2)
 		end
 		table.insert(list, {
 			name = name,
@@ -171,28 +293,30 @@ function heiko._jobs(jobs)
 			label = job.label or name,
 		})
 	end
-	table.sort(list, function(a, b)
+	table.sort(list, function(a: JobEntry, b: JobEntry): boolean
 		return a.name < b.name
 	end)
 	return list
 end
 
+local FORGE_HOOKS: { string } = table.freeze({
+	"account",
+	"repos",
+	"can_push",
+	"open_pull",
+	"checks",
+	"refused",
+	"pull_status",
+	"merge_pull",
+	"update_pull",
+	"fetch_issue",
+})
+
 -- A `forge` table as the host reads it: what it names, and which of its
 -- hooks it has.
-function heiko._forge(forge)
-	local hooks = array({})
-	for _, name in ipairs({
-		"account",
-		"repos",
-		"can_push",
-		"open_pull",
-		"checks",
-		"refused",
-		"pull_status",
-		"merge_pull",
-		"update_pull",
-		"fetch_issue",
-	}) do
+function heiko._forge(forge: { [string]: any }): { [string]: any }
+	local hooks: { string } = array({})
+	for _, name in FORGE_HOOKS do
 		if type(forge[name]) == "function" then
 			table.insert(hooks, name)
 		end
@@ -207,13 +331,13 @@ function heiko._forge(forge)
 end
 
 -- What `before_tool` answers.
-function heiko.block(reason)
+function heiko.block(reason: any): { decision: string, reason: string }
 	return { decision = "block", reason = tostring(reason) }
 end
 
 -- What `before_tool` answers to rewrite the call's arguments before the
 -- tool runs (re-validated against the tool's input schema).
-function heiko.rewrite_args(args)
+function heiko.rewrite_args(args: { [string]: any }): { decision: string, args: { [string]: any } }
 	if type(args) ~= "table" then
 		error("rewrite_args expects a table of arguments", 0)
 	end
@@ -223,7 +347,7 @@ end
 -- What `start` answers: `context`, texts the run's first message
 -- starts with, `instructions`, added to the run's own, and `effort`, the
 -- reasoning effort the run starts at when it is on auto.
-function heiko.start(plan)
+function heiko.start(plan: { [string]: any }): { [string]: any }
 	return {
 		context = plan.context or array({}),
 		instructions = plan.instructions or json.null,
@@ -235,14 +359,14 @@ end
 -- What `start` answers to end the run at once, with `why` as its error:
 -- what the plugin needs to check the run is broken, and it says so
 -- rather than let the run go on unchecked.
-function heiko.fail(why)
+function heiko.fail(why: any): { fail: string }
 	return { fail = tostring(why) }
 end
 
 -- What `rewrite_context` answers to rewrite the context: `keep`, the
 -- messages to keep by their `index`; `insert`, texts to put `before` a
 -- message; `drops_conversation`, whether it drops what was said.
-function heiko.rewrite(rewrite)
+function heiko.rewrite(rewrite: { [string]: any }): { rewrite: { [string]: any } }
 	return {
 		rewrite = {
 			keep = rewrite.keep or array({}),
@@ -266,9 +390,12 @@ end
 -- With `{ flag = false }` the call is not marked for the person's
 -- review; with `{ details = value }` the tool result's structured
 -- details are replaced with `value`.
-function heiko.result(text, options)
-	local out = { text = tostring(text), flag = not (options and options.flag == false) }
-	if options and options.details ~= nil then
+function heiko.result(text: any, options: { flag: boolean?, details: any? }?): { text: string, flag: boolean, details: any? }
+	local out: { text: string, flag: boolean, details: any? } = {
+		text = tostring(text),
+		flag = not (options ~= nil and options.flag == false),
+	}
+	if options ~= nil and options.details ~= nil then
 		out.details = options.details
 	end
 	return out
@@ -276,91 +403,101 @@ end
 
 -- What `before_request` answers to set the turn's reasoning effort:
 -- "low", "medium", "high" and so on.
-function heiko.effort(level)
+function heiko.effort(level: any): { effort: string }
 	return { effort = tostring(level) }
 end
 
 -- What `before_stop` answers to go on.
-function heiko.continue(message)
+function heiko.continue(message: any): { decision: string, message: string }
 	return { decision = "continue", message = tostring(message) }
 end
 
-local pieces, flag = require("heiko_pure")(heiko, array, function(value)
-	return heiko.values.copy(value)
-end)
+local pieces: (items: any) -> { UiPiece }, flag: (value: any, what: string) -> boolean = load_module("heiko_pure")(
+	heiko,
+	array,
+	function(value: any): any
+		return heiko.values.copy(value)
+	end
+)
 
 -- The view pieces: plain tables a Rust renderer draws.
-local TONES = { neutral = true, good = true, warn = true, bad = true, info = true }
+local TONES: { [string]: boolean } = table.freeze({
+	neutral = true,
+	good = true,
+	warn = true,
+	bad = true,
+	info = true,
+} :: { [string]: boolean })
 
-local function tone(value)
+local function tone(value: any): Tone
 	if value == nil then
 		return "neutral"
 	end
-	if not TONES[value] then
-		error("a tone is neutral, good, warn, bad or info, not " .. tostring(value), 3)
+	if type(value) ~= "string" or not TONES[value] then
+		error(`a tone is neutral, good, warn, bad or info, not {tostring(value)}`, 3)
 	end
-	return value
+	return value :: Tone
 end
 
 -- Prose with `code` and **bold**.
-function ui.rich(text)
+function ui.rich(text: any): UiPiece
 	return { piece = "rich", text = tostring(text) }
 end
 
-function ui.mono(text)
+function ui.mono(text: any): UiPiece
 	return { piece = "mono", text = tostring(text) }
 end
 
 -- A number that is data: a count with its noun, a time, an id.
-function ui.num(text)
+function ui.num(text: any): UiPiece
 	return { piece = "num", text = tostring(text) }
 end
 
 -- Rows of a key and a value: a list of `{ key, value }`, or a table,
 -- in its keys' order.
-function ui.rows(rows)
-	local out = array({})
+function ui.rows(rows: { [any]: any }): UiPiece
+	local out: { { key: string, value: string } } = array({})
 	if rows[1] ~= nil then
-		for _, row in ipairs(rows) do
+		for _, row in rows :: { { any } } do
 			table.insert(out, { key = tostring(row[1]), value = tostring(row[2]) })
 		end
 	else
-		local keys = {}
-		for key in pairs(rows) do
+		local keys: { string } = {}
+		for key in rows do
 			table.insert(keys, tostring(key))
 		end
 		table.sort(keys)
-		for _, key in ipairs(keys) do
+		for _, key in keys do
 			table.insert(out, { key = key, value = tostring(rows[key]) })
 		end
 	end
 	return { piece = "rows", rows = out }
 end
 
-function ui.list(items)
+function ui.list(items: any): UiPiece
 	return { piece = "list", items = pieces(items) }
 end
 
 -- Code, highlighted as `lang`; `opts.first_line` numbers its lines.
-function ui.code(lang, text, opts)
-	opts = opts or {}
+function ui.code(lang: any, text: any, opts: CodeOpts?): UiPiece
+	local options: CodeOpts = opts or {}
 	return {
 		piece = "code",
-		lang = lang and tostring(lang) or json.null,
+		lang = if lang then tostring(lang) else json.null,
 		text = tostring(text),
-		first_line = opts.first_line and math.floor(tonumber(opts.first_line) or 1) or json.null,
+		first_line = if options.first_line then math.floor(tonumber(options.first_line) or 1) else json.null,
 	}
 end
 
 -- A line in a tone: `good` for a passed test, `neutral` dims it.
 -- `mono` sets it in the monospace face.
 -- A big line, as a screen's headline, with a line under it.
-function ui.toned(text, of, mono)
+function ui.toned(text: any, of: Tone?, mono: boolean?): UiPiece
 	return { piece = "toned", text = tostring(text), tone = tone(of), mono = mono == true }
 end
 
-local BUTTONS = { primary = true, plain = true, ghost = true }
-local SIZES = { small = true, medium = true, large = true }
+local BUTTONS: { [string]: boolean } = table.freeze({ primary = true, plain = true, ghost = true } :: { [string]: boolean })
+local SIZES: { [string]: boolean } = table.freeze({ small = true, medium = true, large = true } :: { [string]: boolean })
 
 -- A button that carries out the plugin's `actions[action]` with `args`;
 -- `kind` is primary (the one thing to do), plain (the default) or ghost
@@ -369,47 +506,55 @@ local SIZES = { small = true, medium = true, large = true }
 -- row), medium (the default: in a bar or on a page) or large (on a
 -- card; a finger's height on a phone). A `wide` one takes the whole
 -- width.
-function ui.button(label, action, args, kind, icon, size, wide)
-	kind = kind or "plain"
-	if not BUTTONS[kind] then
-		error("a button's kind is primary, plain or ghost, not " .. tostring(kind), 2)
+function ui.button(
+	label: any,
+	action: any,
+	args: { [string]: any }?,
+	kind: ButtonKind?,
+	icon: string?,
+	size: ButtonSize?,
+	wide: boolean?
+): UiPiece
+	local button_kind: any = kind or "plain"
+	if type(button_kind) ~= "string" or not BUTTONS[button_kind] then
+		error(`a button's kind is primary, plain or ghost, not {tostring(button_kind)}`, 2)
 	end
-	if size ~= nil and not SIZES[size] then
-		error("a button's size is small, medium or large, not " .. tostring(size), 2)
+	if size ~= nil and (type(size) ~= "string" or not SIZES[size]) then
+		error(`a button's size is small, medium or large, not {tostring(size)}`, 2)
 	end
 	return {
 		piece = "button",
 		label = tostring(label),
 		action = tostring(action),
 		args = args or {},
-		kind = kind,
-		icon = icon and tostring(icon) or nil,
+		kind = button_kind,
+		icon = if icon then tostring(icon) else nil,
 		size = size,
-		wide = wide == true or nil,
+		wide = if wide == true then true else nil,
 	}
 end
 
-local GAPS = { small = true, medium = true, large = true }
+local GAPS: { [string]: boolean } = table.freeze({ small = true, medium = true, large = true } :: { [string]: boolean })
 
 -- Room between two pieces one under the other: small, medium (the
 -- default) or large. A header after other pieces has room over it
 -- already.
-function ui.gap(size)
-	size = size or "medium"
-	if not GAPS[size] then
-		error("a gap is small, medium or large, not " .. tostring(size), 2)
+function ui.gap(size: GapSize?): UiPiece
+	local gap_size: any = size or "medium"
+	if type(gap_size) ~= "string" or not GAPS[gap_size] then
+		error(`a gap is small, medium or large, not {tostring(gap_size)}`, 2)
 	end
-	return { piece = "gap", size = size }
+	return { piece = "gap", size = gap_size }
 end
 
 -- A switch that shows `on`, and carries out the plugin's
 -- `actions[action]` with `args` when flipped (ADR 0050, gap L);
 -- `detail` is a line under its label.
-function ui.switch(label, detail, on, action, args)
+function ui.switch(label: any, detail: any, on: boolean?, action: any, args: { [string]: any }?): UiPiece
 	return {
 		piece = "switch",
 		label = tostring(label),
-		detail = detail and tostring(detail) or json.null,
+		detail = if detail then tostring(detail) else json.null,
 		on = on == true,
 		action = tostring(action),
 		args = args or {},
@@ -417,45 +562,50 @@ function ui.switch(label, detail, on, action, args)
 end
 
 -- Markdown, drawn as a model's reply is.
-function ui.markdown(text)
+function ui.markdown(text: any): UiPiece
 	return { piece = "markdown", text = tostring(text) }
 end
 
 -- A word in an outline: a kind, a column; `mono` for a code, such as a
 -- priority.
-function ui.pill(text, mono)
+function ui.pill(text: any, mono: boolean?): UiPiece
 	return { piece = "pill", text = tostring(text), mono = flag(mono, "a pill's mono") }
 end
 
 -- A small quiet label over a group.
-function ui.heading(text)
+function ui.heading(text: any): UiPiece
 	return { piece = "heading", text = tostring(text) }
 end
 
 -- A title on a page that has no bar of its own, with what it is about
 -- under it: `(text, subtitle?)` or `(text, { subtitle? })`.
-function ui.title(text, subtitle)
-	if type(subtitle) == "table" then
-		subtitle = subtitle.subtitle
+function ui.title(text: any, subtitle: (string | { subtitle: string? })?): UiPiece
+	local sub: any = subtitle
+	if type(sub) == "table" then
+		sub = sub.subtitle
 	end
 	return {
 		piece = "title",
 		text = tostring(text),
-		subtitle = subtitle and tostring(subtitle) or json.null,
+		subtitle = if sub then tostring(sub) else json.null,
 	}
 end
 
 -- Where a click goes: `opts.page` of this plugin, or of `opts.plugin`,
 -- with `opts.params`; nothing without a page.
-local function target(opts)
+local function target(opts: { [string]: any }?): Target?
 	if opts == nil or opts.page == nil then
 		return nil
 	end
-	local params = {}
-	for key, value in pairs(opts.params or {}) do
+	local params: { [string]: string } = {}
+	for key, value in (opts.params or {}) :: { [any]: any } do
 		params[tostring(key)] = tostring(value)
 	end
-	return { plugin = opts.plugin and tostring(opts.plugin) or json.null, page = tostring(opts.page), params = params }
+	return {
+		plugin = if opts.plugin then tostring(opts.plugin) else json.null,
+		page = tostring(opts.page),
+		params = params,
+	}
 end
 
 -- A page's head. First in a page's view it is the top bar's content:
@@ -464,9 +614,9 @@ end
 -- sits at the bar's right and
 -- `opts.actions`, such as buttons, after it. Anywhere else it is a
 -- section's title with them at its right.
-function ui.header(title, opts)
-	opts = opts or {}
-	local meta = opts.meta
+function ui.header(title: any, opts: HeaderOpts?): UiPiece
+	local options: HeaderOpts = opts or { meta = nil, actions = nil }
+	local meta: any = options.meta
 	if type(meta) == "string" or type(meta) == "number" then
 		meta = { ui.num(meta) }
 	end
@@ -474,27 +624,27 @@ function ui.header(title, opts)
 		piece = "header",
 		title = tostring(title),
 		meta = pieces(meta),
-		actions = pieces(opts.actions),
+		actions = pieces(options.actions),
 	}
 end
 
-local function places(list)
-	local out = array({})
-	for _, at in ipairs(list or {}) do
+local function places(list: { any }?): { number }
+	local out: { number } = array({})
+	for _, at in (list or {}) :: { any } do
 		table.insert(out, math.max(0, math.floor(tonumber(at) or 0)))
 	end
 	return out
 end
 
-local function bar_labels(labels)
-	local under = array({})
-	for _, label in ipairs(labels or {}) do
+local function bar_labels(labels: { { at: any, text: any } }?): { BarLabel }
+	local under: { BarLabel } = array({})
+	for _, label in (labels or {}) :: { { at: any, text: any } } do
 		table.insert(under, { at = math.max(0, math.floor(tonumber(label.at) or 0)), text = tostring(label.text) })
 	end
 	return under
 end
 
-local LOOKS = { calm = true, hot = true }
+local LOOKS: { [string]: boolean } = table.freeze({ calm = true, hot = true } :: { [string]: boolean })
 
 -- A measure as a row of bars, the first `lit` of them lit.
 -- `opts.total` is how many there are (20 when not given); `opts.look`
@@ -503,25 +653,25 @@ local LOOKS = { calm = true, hot = true }
 -- color, as thresholds on the row; `opts.labels` are `{ at = place,
 -- text = text }`: small print under the row, each from the bar at its
 -- place.
-function ui.bars(lit, opts)
-	opts = opts or {}
-	local look = opts.look or "calm"
-	if not LOOKS[look] then
-		error("bars are calm or hot, not " .. tostring(look), 2)
+function ui.bars(lit: any, opts: BarsOpts?): UiPiece
+	local options: BarsOpts = opts or {}
+	local look: any = options.look or "calm"
+	if type(look) ~= "string" or not LOOKS[look] then
+		error(`bars are calm or hot, not {tostring(look)}`, 2)
 	end
-	local total = math.max(1, math.floor(tonumber(opts.total) or 20))
-	local labels = bar_labels(opts.labels)
+	local total = math.max(1, math.floor(tonumber(options.total) or 20))
+	local labels = bar_labels(options.labels)
 	return {
 		piece = "bars",
 		lit = math.max(0, math.min(total, math.floor(tonumber(lit) or 0))),
 		total = total,
-		look = look ~= "calm" and look or nil,
-		marks = places(opts.marks),
-		labels = #labels > 0 and labels or nil,
+		look = if look ~= "calm" then look else nil,
+		marks = places(options.marks),
+		labels = if #labels > 0 then labels else nil,
 	}
 end
 
-local STATES = {
+local STATES: { [string]: boolean } = table.freeze({
 	working = true,
 	done = true,
 	met = true,
@@ -532,38 +682,51 @@ local STATES = {
 	held = true,
 	goal = true,
 	idle = true,
-}
+} :: { [string]: boolean })
 
 local STATE_NAMES = "working, done, met, stopped, ask, ready, flagged, held, goal or idle"
 
-local function state(value, what)
-	if not STATES[value] then
-		error(what .. " is " .. STATE_NAMES .. ", not " .. tostring(value), 3)
+local function state(value: any, what: string): State
+	if type(value) ~= "string" or not STATES[value] then
+		error(`{what} is {STATE_NAMES}, not {tostring(value)}`, 3)
 	end
-	return value
+	return value :: State
 end
 
-local function count_or_null(count)
-	return count ~= nil and math.max(0, math.floor(tonumber(count) or 0)) or json.null
+local function count_or_null(count: any): any
+	return if count ~= nil then math.max(0, math.floor(tonumber(count) or 0)) else json.null
 end
 
 -- A state, as its icon: working, done, met, stopped, ask, ready,
 -- flagged, held, goal or idle. With a `count`, the count is beside it:
 -- how many things are in that state. `label` names it for who cannot
 -- see the icon. A state is never a word.
-function ui.status(of, count, label)
+function ui.status(of: State, count: number?, label: string?): UiPiece
 	return {
 		piece = "status",
 		state = state(of, "a status"),
 		count = count_or_null(count),
-		label = label ~= nil and tostring(label) or json.null,
+		label = if label ~= nil then tostring(label) else json.null,
 	}
 end
 
 -- What a tool does (ADR 0060), as its table's `kind` and a step say it.
-local KINDS = { look = true, search = true, change = true, run = true, reach = true, people = true }
+local KINDS: { [string]: boolean } = table.freeze({
+	look = true,
+	search = true,
+	change = true,
+	run = true,
+	reach = true,
+	people = true,
+} :: { [string]: boolean })
 
-local STEP_STATES = { done = true, running = true, failed = true, waits = true, stopped = true }
+local STEP_STATES: { [string]: boolean } = table.freeze({
+	done = true,
+	running = true,
+	failed = true,
+	waits = true,
+	stopped = true,
+} :: { [string]: boolean })
 
 -- A call made inside another (ADR 0060), as a row of the feed.
 -- `step` holds its `tool`, and may hold its `kind` (look, search,
@@ -571,13 +734,13 @@ local STEP_STATES = { done = true, running = true, failed = true, waits = true, 
 -- `receipt` (`29 lines`), its `state`: done (the default), running,
 -- failed, waits or stopped, and the `icon` a done step shows in place
 -- of its kind's, one of the interface's line icons by name (`goal`).
-function ui.step(step)
-	local state = step.state or "done"
-	if not STEP_STATES[state] then
-		error("a step is done, running, failed, waits or stopped, not " .. tostring(state), 2)
+function ui.step(step: { [string]: any }): UiPiece
+	local step_state: any = step.state or "done"
+	if type(step_state) ~= "string" or not STEP_STATES[step_state] then
+		error(`a step is done, running, failed, waits or stopped, not {tostring(step_state)}`, 2)
 	end
-	if step.kind ~= nil and not KINDS[step.kind] then
-		error("a step's kind is look, search, change, run, reach or people, not " .. tostring(step.kind), 2)
+	if step.kind ~= nil and (type(step.kind) ~= "string" or not KINDS[step.kind]) then
+		error(`a step's kind is look, search, change, run, reach or people, not {tostring(step.kind)}`, 2)
 	end
 	return {
 		piece = "step",
@@ -585,13 +748,13 @@ function ui.step(step)
 		kind = step.kind,
 		subject = tostring(step.subject or ""),
 		receipt = tostring(step.receipt or ""),
-		state = state,
-		icon = step.icon ~= nil and tostring(step.icon) or nil,
+		state = step_state,
+		icon = if step.icon ~= nil then tostring(step.icon) else nil,
 	}
 end
 
 -- A tool's name in an outline.
-function ui.tool(name)
+function ui.tool(name: any): UiPiece
 	return { piece = "tool", name = tostring(name) }
 end
 
@@ -600,9 +763,9 @@ end
 -- (`age`: `3 days ago`) and its first line (`text`). A click opens
 -- `note.page` (of this plugin, or of `note.plugin`, with
 -- `note.params`), or carries out `note.action` with `note.args`.
-function ui.note(note)
-	local function maybe(value)
-		return value ~= nil and tostring(value) or json.null
+function ui.note(note: { [string]: any }): UiPiece
+	local function maybe(value: any): any
+		return if value ~= nil then tostring(value) else json.null
 	end
 	return {
 		piece = "note",
@@ -612,43 +775,44 @@ function ui.note(note)
 		age = maybe(note.age),
 		text = tostring(note.text or ""),
 		to = target(note),
-		action = note.action and tostring(note.action) or nil,
-		args = note.action and (note.args or {}) or nil,
+		action = if note.action then tostring(note.action) else nil,
+		args = if note.action then (note.args or {}) else nil,
 	}
 end
 
 -- The field a list is searched with. `id` names it, and heiko keeps
 -- what is typed in it. `opts.placeholder`, and `opts.submit`: the
 -- action Enter carries out, with `{ text = draft }`; the draft stays.
-function ui.search(id, opts)
-	opts = opts or {}
+function ui.search(id: any, opts: SearchOpts?): UiPiece
+	local options: SearchOpts = opts or {}
 	return {
 		piece = "search",
 		id = tostring(id),
-		placeholder = opts.placeholder and tostring(opts.placeholder) or json.null,
-		submit = opts.submit and tostring(opts.submit) or json.null,
-		focus = opts.focus and math.floor(tonumber(opts.focus) or 0) or json.null,
+		placeholder = if options.placeholder then tostring(options.placeholder) else json.null,
+		submit = if options.submit then tostring(options.submit) else json.null,
+		focus = if options.focus then math.floor(tonumber(options.focus) or 0) else json.null,
 	}
 end
 
 -- A header over rows; each row is a list of pieces or strings.
 -- `opts.widths` are the columns' shares of the width, 1 each when not
 -- given.
-function ui.table(head, rows, opts)
-	local h = array({})
-	for _, cell in ipairs(head or {}) do
+function ui.table(head: { any }?, rows: { { any } }?, opts: { widths: { number }? }?): UiPiece
+	local h: { string } = array({})
+	for _, cell in (head or {}) :: { any } do
 		table.insert(h, tostring(cell))
 	end
-	local out = array({})
-	for _, row in ipairs(rows or {}) do
+	local out: { { UiPiece } } = array({})
+	for _, row in (rows or {}) :: { { any } } do
 		table.insert(out, pieces(row))
 	end
-	local widths = nil
-	if opts and opts.widths then
-		widths = array({})
-		for _, width in ipairs(opts.widths) do
-			table.insert(widths, tonumber(width) or 1)
+	local widths: { number }? = nil
+	if opts ~= nil and opts.widths ~= nil then
+		local list: { number } = array({})
+		for _, width in opts.widths do
+			table.insert(list, tonumber(width) or 1)
 		end
+		widths = list
 	end
 	return { piece = "table", head = h, rows = out, widths = widths }
 end
@@ -657,14 +821,19 @@ end
 -- plugin's sections, so where the person left it is kept; `opts.open`
 -- says whether it starts open, and `opts.small` makes it a line inside a
 -- note rather than a page's heading.
-function ui.section(id, title, children, opts)
+function ui.section(
+	id: any,
+	title: any,
+	children: any,
+	opts: { open: boolean?, small: boolean?, lead: any }?
+): UiPiece
 	return {
 		piece = "section",
 		id = tostring(id),
 		title = tostring(title),
-		open = (opts and opts.open) == true,
-		small = (opts and opts.small) == true,
-		lead = pieces(opts and opts.lead or {}),
+		open = (opts ~= nil and opts.open) == true,
+		small = (opts ~= nil and opts.small) == true,
+		lead = pieces(if opts ~= nil then (opts.lead or {}) else {}),
 		children = pieces(children),
 	}
 end
@@ -673,31 +842,31 @@ end
 -- draft, on every device and across restarts. `opts.placeholder`,
 -- `opts.multiline`, and `opts.submit`: the action Enter carries out,
 -- with `{ text = draft }`.
-function ui.input(id, opts)
-	opts = opts or {}
+function ui.input(id: any, opts: InputOpts?): UiPiece
+	local options: InputOpts = opts or {}
 	return {
 		piece = "input",
 		id = tostring(id),
-		placeholder = opts.placeholder and tostring(opts.placeholder) or json.null,
-		multiline = opts.multiline == true,
-		submit = opts.submit and tostring(opts.submit) or json.null,
-		keep = opts.keep == true,
+		placeholder = if options.placeholder then tostring(options.placeholder) else json.null,
+		multiline = options.multiline == true,
+		submit = if options.submit then tostring(options.submit) else json.null,
+		keep = options.keep == true,
 		-- A new number gives it the keys, once.
-		focus = opts.focus and math.floor(tonumber(opts.focus) or 0) or nil,
+		focus = if options.focus then math.floor(tonumber(options.focus) or 0) else nil,
 	}
 end
 
 -- An input for the secret `name`, one `uses.secrets` declares, on a page
 -- of the app (ADR 0050, gap H): what is typed goes to heiko's secret store
 -- on Enter, never to the plugin.
-function ui.secret(name, opts)
-	opts = opts or {}
+function ui.secret(name: any, opts: SecretOpts?): UiPiece
+	local options: SecretOpts = opts or {}
 	return {
 		piece = "input",
-		id = "secret/" .. tostring(name),
-		placeholder = opts.placeholder and tostring(opts.placeholder) or json.null,
+		id = `secret/{tostring(name)}`,
+		placeholder = if options.placeholder then tostring(options.placeholder) else json.null,
 		multiline = false,
-		submit = "heiko.secret/" .. tostring(name),
+		submit = `heiko.secret/{tostring(name)}`,
 		keep = false,
 		secret = true,
 	}
@@ -708,14 +877,14 @@ end
 -- `{ key, field = false }`; in a field inside it, the keys of
 -- `opts.through` still come, with `field = true`. A click outside its
 -- fields gives it the keys, and so does a new `opts.focus` number.
-function ui.keys(id, keys, action, children, opts)
-	opts = opts or {}
-	local names = array({})
-	for _, key in ipairs(keys or {}) do
+function ui.keys(id: any, keys: { any }?, action: any, children: any, opts: KeysOpts?): UiPiece
+	local options: KeysOpts = opts or {}
+	local names: { string } = array({})
+	for _, key in (keys or {}) :: { any } do
 		table.insert(names, tostring(key))
 	end
-	local through = array({})
-	for _, key in ipairs(opts.through or {}) do
+	local through: { string } = array({})
+	for _, key in (options.through or {}) :: { any } do
 		table.insert(through, tostring(key))
 	end
 	return {
@@ -724,13 +893,13 @@ function ui.keys(id, keys, action, children, opts)
 		keys = names,
 		through = through,
 		action = tostring(action),
-		focus = opts.focus and math.floor(tonumber(opts.focus) or 0) or json.null,
+		focus = if options.focus then math.floor(tonumber(options.focus) or 0) else json.null,
 		children = pieces(children),
 	}
 end
 
 -- Pieces in a group of their own, under a hairline.
-function ui.card(children)
+function ui.card(children: any): UiPiece
 	return { piece = "card", children = pieces(children) }
 end
 
@@ -738,7 +907,7 @@ end
 -- asks it: `text` in the body face, then its `answers` (large buttons,
 -- the one to lead with primary) side by side, one under the other and
 -- each the whole width on a phone, then the rest of its `children`.
-function ui.ask(text, answers, children)
+function ui.ask(text: any, answers: any, children: any): UiPiece
 	return {
 		piece = "ask",
 		text = tostring(text),
@@ -748,40 +917,42 @@ function ui.ask(text, answers, children)
 end
 
 -- Room that pushes what follows in a row to its end.
-function ui.spacer()
+function ui.spacer(): UiPiece
 	return { piece = "spacer" }
 end
 
 -- A unified diff, its lines numbered, colored as `path`'s language when
 -- given.
-function ui.diff(text, path)
-	return { piece = "diff", text = tostring(text), path = path and tostring(path) or json.null }
+function ui.diff(text: any, path: string?): UiPiece
+	return { piece = "diff", text = tostring(text), path = if path then tostring(path) else json.null }
 end
 
 -- The time elapsed since `at`, in milliseconds since 1970 (`ctx.now.unix *
 -- 1000` from a hook): `5m ago`, updating live. `id` names it.
-function ui.ago(id, at)
+function ui.ago(id: any, at: any): UiPiece
 	return { piece = "ago", id = tostring(id), at = math.floor(tonumber(at) or 0) }
 end
 
 -- A small map: `nodes` are `{ id, label, x, y, tone, focus, page }`, with
 -- `x` and `y` from 0 to 1 and `page` one of this plugin's pages to open;
 -- `edges` are `{ from_id, to_id }`. `height` is in rems (12.5 by default).
-function ui.graph(nodes, edges, height)
-	local out = array({})
-	for _, node in ipairs(nodes or {}) do
+function ui.graph(nodes: { { [string]: any } }?, edges: { { any } }?, height: number?): UiPiece
+	local out: { GraphNodeEntry } = array({})
+	for _, node in (nodes or {}) :: { { [string]: any } } do
 		table.insert(out, {
 			id = tostring(node.id),
-			label = node.label and tostring(node.label) or json.null,
+			label = if node.label then tostring(node.label) else json.null,
 			x = tonumber(node.x) or 0.5,
 			y = tonumber(node.y) or 0.5,
 			tone = tone(node.tone),
 			focus = node.focus == true,
-			to = node.page and { plugin = json.null, page = tostring(node.page), params = node.params or {} } or json.null,
+			to = if node.page
+				then { plugin = json.null, page = tostring(node.page), params = node.params or {} }
+				else json.null,
 		})
 	end
-	local lines = array({})
-	for _, edge in ipairs(edges or {}) do
+	local lines: { { string } } = array({})
+	for _, edge in (edges or {}) :: { { any } } do
 		table.insert(lines, { tostring(edge[1]), tostring(edge[2]) })
 	end
 	return { piece = "graph", nodes = out, edges = lines, height = tonumber(height) or 12.5 }
@@ -792,41 +963,45 @@ end
 -- needs the person. `id` names them, so the tab the person chose is
 -- kept. `opts.before`, pieces that share the tabs' row at its left,
 -- such as the search of the list the tabs filter.
-function ui.tabs(id, tabs, opts)
-	local out = array({})
-	for _, tab in ipairs(tabs or {}) do
+function ui.tabs(id: any, tabs: { { [any]: any } }?, opts: { before: any }?): UiPiece
+	local out: { TabEntry } = array({})
+	for _, tab in (tabs or {}) :: { { [any]: any } } do
 		table.insert(out, {
 			label = tostring(tab[1]),
-			badge = tab.badge ~= nil and tostring(tab.badge) or nil,
-			hot = flag(tab.hot, "a tab's hot") or nil,
+			badge = if tab.badge ~= nil then tostring(tab.badge) else nil,
+			hot = if flag(tab.hot, "a tab's hot") then true else nil,
 			children = pieces(tab[2]),
 		})
 	end
-	local before = pieces((opts or {}).before)
-	return { piece = "tabs", id = tostring(id), tabs = out, before = #before > 0 and before or nil }
+	local before = pieces(if opts ~= nil then opts.before else nil)
+	return { piece = "tabs", id = tostring(id), tabs = out, before = if #before > 0 then before else nil }
 end
 
-function ui.rule()
+function ui.rule(): UiPiece
 	return { piece = "rule" }
 end
 
 -- What shows where there is nothing yet.
-function ui.empty(text)
+function ui.empty(text: any): UiPiece
 	return { piece = "empty", text = tostring(text) }
 end
 
 -- Text that opens `page` of this plugin, or of `opts.plugin`, with
 -- `opts.params`.
-function ui.link(label, page, opts)
-	opts = opts or {}
-	local params = {}
-	for key, value in pairs(opts.params or {}) do
+function ui.link(label: any, page: any, opts: LinkOpts?): UiPiece
+	local options: LinkOpts = opts or {}
+	local params: { [string]: string } = {}
+	for key, value in (options.params or {}) :: { [any]: any } do
 		params[tostring(key)] = tostring(value)
 	end
 	return {
 		piece = "link",
 		label = tostring(label),
-		to = { plugin = opts.plugin and tostring(opts.plugin) or json.null, page = tostring(page), params = params },
+		to = {
+			plugin = if options.plugin then tostring(options.plugin) else json.null,
+			page = tostring(page),
+			params = params,
+		},
 	}
 end
 
@@ -834,88 +1009,90 @@ end
 -- changing one saves that key, once the schema accepts the value.
 -- A dotted key reaches into tables: `limits.max`.
 
-function ui.toggle(key, label)
-	return { piece = "toggle", key = tostring(key), label = label and tostring(label) or json.null }
+function ui.toggle(key: any, label: string?): UiPiece
+	return { piece = "toggle", key = tostring(key), label = if label then tostring(label) else json.null }
 end
 
 -- One of `options`, or several with `{ multi = true }`.
-function ui.choice(key, options, opts)
-	local out = array({})
-	for _, option in ipairs(options or {}) do
+function ui.choice(key: any, options: { any }?, opts: { multi: boolean? }?): UiPiece
+	local out: { string } = array({})
+	for _, option in (options or {}) :: { any } do
 		table.insert(out, tostring(option))
 	end
 	return {
 		piece = "choice",
 		key = tostring(key),
 		options = out,
-		multi = (opts and opts.multi) == true,
+		multi = (opts ~= nil and opts.multi) == true,
 	}
 end
 
 -- A line of text, or a number with `{ kind = "number" }`.
-function ui.field(key, opts)
-	opts = opts or {}
-	local kind = opts.kind or "text"
+function ui.field(key: any, opts: FieldOpts?): UiPiece
+	local options: FieldOpts = opts or {}
+	local kind: any = options.kind or "text"
 	if kind ~= "text" and kind ~= "number" then
-		error("a field's kind is text or number, not " .. tostring(kind), 2)
+		error(`a field's kind is text or number, not {tostring(kind)}`, 2)
 	end
 	return {
 		piece = "field",
 		key = tostring(key),
 		kind = kind,
-		placeholder = opts.placeholder and tostring(opts.placeholder) or json.null,
+		placeholder = if options.placeholder then tostring(options.placeholder) else json.null,
 	}
 end
 
 -- The run's line in the list of plugins, for `view.status`: a short
 -- text and a detail. These are words about data; a state is
 -- `ui.status`.
-function ui.status_line(text, detail)
-	return { text = tostring(text), detail = detail and tostring(detail) or json.null }
+function ui.status_line(text: any, detail: string?): { text: string, detail: any }
+	return { text = tostring(text), detail = if detail then tostring(detail) else json.null }
 end
 
 -- A tool call's step (ADR 0064): what a tool's `step` gives, and what
 -- `view.calls[call]` lays over it. Its receipt is a list of parts, from
 -- `ui.receipt`; its body one form, from `ui.form`.
-ui.receipt = {}
-ui.form = {}
+local receipt: { [string]: any } = {}
+local form: { [string]: any } = {}
+ui.receipt = receipt
+ui.form = form
 
-local function count_of(n)
+local function count_of(n: any): number
 	return math.max(0, math.floor(tonumber(n) or 0))
 end
 
 -- `29 lines`: `noun` in the singular; heiko writes the plural.
-function ui.receipt.count(n, noun)
+function receipt.count(n: any, noun: any): ReceiptPart
 	return { part = "count", n = count_of(n), noun = tostring(noun) }
 end
 
 -- `exit 100`, `worked`: a word or two in the tone `of`.
-function ui.receipt.stamp(text, of)
+function receipt.stamp(text: any, of: Tone?): ReceiptPart
 	return { part = "stamp", text = tostring(text), tone = tone(of) }
 end
 
 -- What is not a count: `4.0 KB of 18 KB`.
-function ui.receipt.measure(text)
+function receipt.measure(text: any): ReceiptPart
 	return { part = "measure", text = tostring(text) }
 end
 
 -- Code, its lines numbered from `opts.first_line`, highlighted as `lang`.
-function ui.form.code(lang, text, opts)
-	opts = opts or {}
+function form.code(lang: any, text: any, opts: CodeOpts?): StepForm
+	local options: CodeOpts = opts or {}
 	return {
 		form = "code",
-		lang = lang and tostring(lang) or json.null,
+		lang = if lang then tostring(lang) else json.null,
 		text = tostring(text),
-		first_line = opts.first_line and math.floor(tonumber(opts.first_line) or 1) or json.null,
+		first_line = if options.first_line then math.floor(tonumber(options.first_line) or 1) else json.null,
 	}
 end
 
 -- Lines a search found: each `{ path, number, text, matched, spans }`.
-function ui.form.matches(lines)
-	local out = array({})
-	for _, line in ipairs(lines or {}) do
-		local spans = array({})
-		for _, span in ipairs(line.spans or {}) do
+function form.matches(lines: { { [string]: any } }?): StepForm
+	local out: { MatchLineEntry } = array({})
+	for _, line in (lines or {}) :: { { [string]: any } } do
+		local spans: { { number } } = array({})
+		for _, span in (line.spans or {}) :: { { any } } do
 			table.insert(spans, array({ count_of(span[1]), count_of(span[2]) }))
 		end
 		table.insert(out, {
@@ -931,11 +1108,14 @@ end
 
 -- Names in columns, each a string or `{ text, tone }`; `noun` is what
 -- one is, for `+ N more`.
-function ui.form.names(names, noun)
-	local out = array({})
-	for _, name in ipairs(names or {}) do
+function form.names(names: { any }?, noun: string?): StepForm
+	local out: { { text: string, tone: any } } = array({})
+	for _, name in (names or {}) :: { any } do
 		if type(name) == "table" then
-			table.insert(out, { text = tostring(name.text or name[1]), tone = name.tone and tone(name.tone) or json.null })
+			table.insert(out, {
+				text = tostring(name.text or name[1]),
+				tone = if name.tone then tone(name.tone) else json.null,
+			})
 		else
 			table.insert(out, { text = tostring(name), tone = json.null })
 		end
@@ -944,9 +1124,9 @@ function ui.form.names(names, noun)
 end
 
 -- Keys and their values, in order: each `{ key, value }`.
-function ui.form.record(pairs_)
-	local out = array({})
-	for _, pair in ipairs(pairs_ or {}) do
+function form.record(pairs_: { { [any]: any } }?): StepForm
+	local out: { { key: string, value: string } } = array({})
+	for _, pair in (pairs_ or {}) :: { { [any]: any } } do
 		table.insert(out, { key = tostring(pair.key or pair[1]), value = tostring(pair.value or pair[2]) })
 	end
 	return { form = "record", pairs = out }
@@ -954,23 +1134,27 @@ end
 
 -- A body the person works in, drawn by the plugin: `opts.folds` closes
 -- it until the line is clicked.
-function ui.form.tree(node, opts)
-	opts = opts or {}
-	return { form = "tree", node = node, folds = opts.folds == true, inset = false }
+function form.tree(node: UiPiece, opts: TreeOpts?): StepForm
+	local options: TreeOpts = opts or {}
+	return { form = "tree", node = node, folds = options.folds == true, inset = false }
 end
+
+table.freeze(receipt)
+table.freeze(form)
+table.freeze(ui)
 
 -- What a tool answers when its step has more to read than the model:
 -- the model reads `text`, the step reads `data` as `call.result`.
-function heiko.reply(text, data)
-	return { heiko_reply = { text = tostring(text), data = data == nil and json.null or data } }
+function heiko.reply(text: any, data: any): { heiko_reply: { text: string, data: any } }
+	return { heiko_reply = { text = tostring(text), data = if data == nil then json.null else data } }
 end
 
 -- `list` as a list of strings, or an error naming `what`.
-function heiko._strings(list, what)
-	local out = array({})
-	for _, item in ipairs(list) do
+function heiko._strings(list: { any }, what: string): { string }
+	local out: { string } = array({})
+	for _, item in list do
 		if type(item) ~= "string" then
-			error(what .. " is a list of names", 0)
+			error(`{what} is a list of names`, 0)
 		end
 		table.insert(out, item)
 	end
@@ -979,14 +1163,15 @@ end
 
 -- The keys a plugin binds, `{ ["ctrl-2"] = "notes" }`: each to one of its
 -- pages (ADR 0050, gap L).
-function heiko._keys(keys, pages)
-	local out = {}
-	for key, page in pairs(keys) do
+function heiko._keys(keys: { [any]: any }, pages: { [string]: any }?): { [string]: string }
+	local out: { [string]: string } = {}
+	local page_map: { [string]: any } = pages or {}
+	for key, page in keys do
 		if type(key) ~= "string" or type(page) ~= "string" then
 			error("keys are `{ [key] = page }`, a page of its own for each key", 0)
 		end
-		if (pages or {})[page] == nil then
-			error("the key `" .. key .. "` opens the page `" .. page .. "`, which `pages` lacks", 0)
+		if page_map[page] == nil then
+			error(`the key \`{key}\` opens the page \`{page}\`, which \`pages\` lacks`, 0)
 		end
 		out[key] = page
 	end
@@ -994,13 +1179,13 @@ function heiko._keys(keys, pages)
 end
 
 -- Whether the page `name` that `what` opens is one of `pages`.
-local function page_of(what, name, pages)
+local function page_of(what: string, name: any, pages: { [string]: any }?)
 	if name ~= nil and (pages or {})[name] == nil then
-		error("`" .. what .. "` opens the page `" .. tostring(name) .. "`, which `pages` lacks", 0)
+		error(`\`{what}\` opens the page \`{tostring(name)}\`, which \`pages\` lacks`, 0)
 	end
 end
 
-local ACCENTS = {
+local ACCENTS: { [string]: boolean } = table.freeze({
 	orange = true,
 	teal = true,
 	yellow = true,
@@ -1009,40 +1194,47 @@ local ACCENTS = {
 	sky = true,
 	purple = true,
 	green = true,
-}
+} :: { [string]: boolean })
 
 -- A plugin's semantic accent token, one of `ACCENTS`, or nil when omitted.
-local function accent_of(accent)
+local function accent_of(accent: any): Accent?
 	if accent == nil then
 		return nil
 	end
 	if type(accent) ~= "string" or not ACCENTS[accent] then
 		error(
-			"accent `"
-				.. tostring(accent)
-				.. "` is not valid: an accent is orange, teal, yellow, cyan, blue, sky, purple or green",
+			`accent \`{tostring(accent)}\` is not valid: an accent is orange, teal, yellow, cyan, blue, sky, purple or green`,
 			0
 		)
 	end
-	return accent
+	return accent :: Accent
 end
 
 -- A tool's kind, one of `KINDS`, or nil when it declares none.
-local function kind_of(name, kind)
-	if kind ~= nil and not KINDS[kind] then
-		error("the tool `" .. name .. "` has the kind `" .. tostring(kind) .. "`: a kind is look, search, change, run, reach or people", 0)
+local function kind_of(name: string, kind: any): ToolKind?
+	if kind ~= nil and (type(kind) ~= "string" or not KINDS[kind]) then
+		error(
+			`the tool \`{name}\` has the kind \`{tostring(kind)}\`: a kind is look, search, change, run, reach or people`,
+			0
+		)
 	end
-	return kind
+	return kind :: ToolKind?
 end
 
 -- What the host reads of a plugin, without running its hooks.
-function heiko._describe(plugin)
-	page_of("nav", plugin.nav and plugin.nav.page, plugin.pages)
-	page_of("project_menu", plugin.project_menu and (plugin.project_menu.page or ""), plugin.pages)
-	local tools = array({})
-	for name, tool in pairs(plugin.tools or {}) do
+function heiko._describe(plugin: { [string]: any }): { [string]: any }
+	local nav: { [string]: any }? = plugin.nav
+	local project_nav: { [string]: any }? = plugin.project_nav
+	local project_menu: { [string]: any }? = plugin.project_menu
+	local settings: { [string]: any }? = plugin.settings
+	local picker_auto: { [string]: any }? = plugin.picker_auto
+
+	page_of("nav", if nav ~= nil then nav.page else nil, plugin.pages)
+	page_of("project_menu", if project_menu ~= nil then (project_menu.page or "") else nil, plugin.pages)
+	local tools: { ToolEntry } = array({})
+	for name, tool in (plugin.tools or {}) :: { [string]: any } do
 		if tool.model_only == true and tool.nested == true then
-			error("the tool `" .. name .. "` cannot set both `model_only` and `nested`", 0)
+			error(`the tool \`{name}\` cannot set both \`model_only\` and \`nested\``, 0)
 		end
 		table.insert(tools, {
 			name = name,
@@ -1050,30 +1242,30 @@ function heiko._describe(plugin)
 			parameters = tool.parameters or { type = "object", properties = {} },
 			step = tool.step ~= nil,
 			-- The argument the call is about, for its line while it runs.
-			subject = tool.subject and tostring(tool.subject) or nil,
+			subject = if tool.subject then tostring(tool.subject) else nil,
 			-- What it does (ADR 0060): look, search, change, run, reach or people.
 			kind = kind_of(name, tool.kind),
 			-- The boolean setting the tool is offered while it is on.
-			when = tool.when and tostring(tool.when) or nil,
+			when = if tool.when then tostring(tool.when) else nil,
 			-- Only the model calls it, never a script.
 			model_only = tool.model_only == true,
 			-- Only scripts and tools call it, never the model directly.
 			nested = tool.nested == true,
 		})
 	end
-	table.sort(tools, function(a, b)
+	table.sort(tools, function(a: ToolEntry, b: ToolEntry): boolean
 		return a.name < b.name
 	end)
-	local actions = array({})
-	for name in pairs(plugin.actions or {}) do
+	local actions: { string } = array({})
+	for name in (plugin.actions or {}) :: { [string]: any } do
 		table.insert(actions, name)
 	end
 	table.sort(actions)
-	local uses = plugin.uses or {}
+	local uses: { [string]: any } = plugin.uses or {}
 	-- A folder is a name, read only, or `{ name, write = true }`, written
 	-- too (ADR 0050, gap L).
-	local files, writes = array({}), array({})
-	for _, folder in ipairs(uses.files or {}) do
+	local files: { any }, writes: { string } = array({}), array({})
+	for _, folder in (uses.files or {}) :: { any } do
 		if type(folder) == "table" then
 			local name = folder[1]
 			if type(name) ~= "string" then
@@ -1104,10 +1296,12 @@ function heiko._describe(plugin)
 			writes = writes,
 		},
 		-- What can be set; `view` draws the settings page, on the host.
-		settings = plugin.settings and {
-			schema = plugin.settings.schema or json.null,
-			default = plugin.settings.default or json.null,
-		} or json.null,
+		settings = if settings ~= nil
+			then {
+				schema = settings.schema or json.null,
+				default = settings.default or json.null,
+			}
+			else json.null,
 		tools = tools,
 		hooks = {
 			start = plugin.start ~= nil,
@@ -1129,7 +1323,7 @@ function heiko._describe(plugin)
 			run_landed = plugin.run_landed ~= nil,
 			run_end = plugin.run_end ~= nil,
 			view = plugin.view ~= nil,
-			settings_view = plugin.settings ~= nil and plugin.settings.view ~= nil,
+			settings_view = settings ~= nil and settings.view ~= nil,
 			app = plugin.app ~= nil,
 			page = plugin.page ~= nil,
 			setup = plugin.setup ~= nil,
@@ -1138,132 +1332,147 @@ function heiko._describe(plugin)
 		listed_commands = plugin.listed ~= nil,
 		actions = actions,
 		events = plugin.events or array({}),
-		repo_kinds = plugin.repo_kinds and heiko._strings(plugin.repo_kinds, "repo_kinds") or array({}),
+		repo_kinds = if plugin.repo_kinds then heiko._strings(plugin.repo_kinds, "repo_kinds") else array({}),
 		commands = heiko._commands(plugin.commands),
 		jobs = heiko._jobs(plugin.jobs),
 		pages = heiko._names(plugin.pages),
-		project_nav = plugin.project_nav and {
-			label = plugin.project_nav.label and tostring(plugin.project_nav.label) or "",
-			page = tostring(plugin.project_nav.page or ""),
-			icon = plugin.project_nav.icon or "",
-		} or json.null,
+		project_nav = if project_nav ~= nil
+			then {
+				label = if project_nav.label then tostring(project_nav.label) else "",
+				page = tostring(project_nav.page or ""),
+				icon = project_nav.icon or "",
+			}
+			else json.null,
 		fills = plugin.fills or array({}),
 		sub_agent_policy = plugin.sub_agent_policy or nil,
-		forge = plugin.forge and heiko._forge(plugin.forge) or json.null,
-		nav = plugin.nav and {
-			label = plugin.nav.label and tostring(plugin.nav.label) or "",
-			icon = plugin.nav.icon or "",
-			-- One of its pages of the app, which the entry opens (gap L).
-			page = plugin.nav.page and tostring(plugin.nav.page) or nil,
-		} or json.null,
-		project_menu = plugin.project_menu and {
-			label = plugin.project_menu.label and tostring(plugin.project_menu.label) or "",
-			page = tostring(plugin.project_menu.page or ""),
-			icon = plugin.project_menu.icon or "",
-		} or nil,
-		drafts = plugin.drafts and heiko._strings(plugin.drafts, "drafts") or nil,
-		keys = plugin.keys and heiko._keys(plugin.keys, plugin.pages) or nil,
+		forge = if plugin.forge then heiko._forge(plugin.forge) else json.null,
+		nav = if nav ~= nil
+			then {
+				label = if nav.label then tostring(nav.label) else "",
+				icon = nav.icon or "",
+				-- One of its pages of the app, which the entry opens (gap L).
+				page = if nav.page then tostring(nav.page) else nil,
+			}
+			else json.null,
+		project_menu = if project_menu ~= nil
+			then {
+				label = if project_menu.label then tostring(project_menu.label) else "",
+				page = tostring(project_menu.page or ""),
+				icon = project_menu.icon or "",
+			}
+			else nil,
+		drafts = if plugin.drafts then heiko._strings(plugin.drafts, "drafts") else nil,
+		keys = if plugin.keys then heiko._keys(plugin.keys, plugin.pages) else nil,
 		accent = accent_of(plugin.accent),
-		picker_auto = plugin.picker_auto and {
-			decide = tostring(plugin.picker_auto.decide),
-			no_decide = tostring(plugin.picker_auto.no_decide),
-		} or json.null,
+		picker_auto = if picker_auto ~= nil
+			then {
+				decide = tostring(picker_auto.decide),
+				no_decide = tostring(picker_auto.no_decide),
+			}
+			else json.null,
 		continues = heiko._continues(plugin.continues),
 	}
 end
 
-local WEEKDAYS = { Mon = true, Tue = true, Wed = true, Thu = true, Fri = true, Sat = true, Sun = true }
+local WEEKDAYS: { [string]: boolean } = table.freeze({
+	Mon = true,
+	Tue = true,
+	Wed = true,
+	Thu = true,
+	Fri = true,
+	Sat = true,
+	Sun = true,
+} :: { [string]: boolean })
+
+local TRIGGER_KIND_KEYS: { string } = table.freeze({ "command", "stream", "mcp", "message" })
 
 -- One trigger of an agent as the host reads it, or why it is not one.
-local function trigger_kind(name, trigger)
+local function trigger_kind(name: string, trigger: any): { [string]: any }
 	if type(trigger) ~= "table" then
-		error("trigger `" .. name .. "` is not a table", 0)
+		error(`trigger \`{name}\` is not a table`, 0)
 	end
 	-- A poll has its own `every`; a schedule is `every` or `at`.
 	local kinds = 0
 	if trigger.poll ~= nil or trigger.every ~= nil or trigger.at ~= nil then
 		kinds += 1
 	end
-	for _, key in ipairs({ "command", "stream", "mcp", "message" }) do
+	for _, key in TRIGGER_KIND_KEYS do
 		if trigger[key] ~= nil then
 			kinds += 1
 		end
 	end
 	if kinds ~= 1 then
 		error(
-			"trigger `"
-				.. name
-				.. "` must be one of: a schedule (`every` or `at`), `command`, `poll`, `stream`, `mcp` or `message`",
+			`trigger \`{name}\` must be one of: a schedule (\`every\` or \`at\`), \`command\`, \`poll\`, \`stream\`, \`mcp\` or \`message\``,
 			0
 		)
 	end
 	if trigger.poll ~= nil then
 		local poll = trigger.poll
 		if type(poll) ~= "table" or (poll.tool == nil) == (poll.http == nil) then
-			error("trigger `" .. name .. "`: `poll` is `{ tool = ..., args = ... }` or `{ http = { url = ... } }`", 0)
+			error(`trigger \`{name}\`: \`poll\` is \`\{ tool = ..., args = ... \}\` or \`\{ http = \{ url = ... \} \}\``, 0)
 		end
 		if type(trigger.every) ~= "string" then
-			error("trigger `" .. name .. "`: a poll needs `every`", 0)
+			error(`trigger \`{name}\`: a poll needs \`every\``, 0)
 		end
 		if type(trigger.key) ~= "string" and type(trigger.key) ~= "function" then
-			error("trigger `" .. name .. "`: a poll needs `key`, a field or a function of an item", 0)
+			error(`trigger \`{name}\`: a poll needs \`key\`, a field or a function of an item`, 0)
 		end
 		if trigger.items ~= nil and type(trigger.items) ~= "function" then
-			error("trigger `" .. name .. "`: `items` is a function of the poll's result", 0)
+			error(`trigger \`{name}\`: \`items\` is a function of the poll's result`, 0)
 		end
 		if poll.tool ~= nil then
 			if type(poll.tool) ~= "string" or poll.tool == "" then
-				error("trigger `" .. name .. "`: `tool` is a tool's name", 0)
+				error(`trigger \`{name}\`: \`tool\` is a tool's name`, 0)
 			end
 			if poll.args ~= nil and type(poll.args) ~= "table" then
-				error("trigger `" .. name .. "`: `args` is a table", 0)
+				error(`trigger \`{name}\`: \`args\` is a table`, 0)
 			end
 			return {
 				kind = "poll",
-				source = "tool " .. poll.tool,
+				source = `tool {poll.tool}`,
 				every = trigger.every,
 				tool = poll.tool,
 				args = poll.args or {},
 			}
 		end
 		if type(poll.http) ~= "table" or type(poll.http.url) ~= "string" then
-			error("trigger `" .. name .. "`: `http` is a request, `{ url = ..., headers = ... }`", 0)
+			error(`trigger \`{name}\`: \`http\` is a request, \`\{ url = ..., headers = ... \}\``, 0)
 		end
 		-- The whole request, secrets' markers and all: the host makes it.
 		return { kind = "poll", source = poll.http.url, every = trigger.every, http = poll.http }
 	end
 	if trigger.stream ~= nil then
 		local stream = trigger.stream
-		local shape = "trigger `" .. name .. "`: `stream` is `{ sse = url }` or `{ websocket = url }`"
+		local shape = `trigger \`{name}\`: \`stream\` is \`\{ sse = url \}\` or \`\{ websocket = url \}\``
 		if type(stream) ~= "table" or (stream.sse == nil) == (stream.websocket == nil) then
 			error(shape, 0)
 		end
-		for key in pairs(stream) do
+		for key in stream :: { [any]: any } do
 			if key ~= "sse" and key ~= "websocket" and key ~= "headers" then
-				error("trigger `" .. name .. "`: a stream has no `" .. tostring(key) .. "`", 0)
+				error(`trigger \`{name}\`: a stream has no \`{tostring(key)}\``, 0)
 			end
 		end
-		local via = stream.sse ~= nil and "sse" or "websocket"
+		local via = if stream.sse ~= nil then "sse" else "websocket"
 		local url = stream.sse or stream.websocket
 		if type(url) ~= "string" then
 			error(shape, 0)
 		end
 		local scheme = string.match(url, "^(%a+)://")
-		local schemes = via == "sse" and { http = true, https = true } or { ws = true, wss = true }
-		if not schemes[scheme] then
-			error(
-				"trigger `"
-					.. name
-					.. "`: "
-					.. (via == "sse" and "server-sent events come from an http or https URL" or "a websocket is a ws or wss URL"),
-				0
-			)
+		local schemes: { [string]: boolean } = if via == "sse"
+			then { http = true, https = true }
+			else { ws = true, wss = true }
+		if scheme == nil or not schemes[scheme] then
+			local hint = if via == "sse"
+				then "server-sent events come from an http or https URL"
+				else "a websocket is a ws or wss URL"
+			error(`trigger \`{name}\`: {hint}`, 0)
 		end
 		if stream.headers ~= nil and type(stream.headers) ~= "table" then
-			error("trigger `" .. name .. "`: `headers` is a table of names to values", 0)
+			error(`trigger \`{name}\`: \`headers\` is a table of names to values`, 0)
 		end
 		if type(trigger.parse) ~= "function" then
-			error("trigger `" .. name .. "`: a stream needs `parse`, a function of a frame", 0)
+			error(`trigger \`{name}\`: a stream needs \`parse\`, a function of a frame`, 0)
 		end
 		-- The headers, secrets' markers and all: the host opens it.
 		return { kind = "stream", url = url, via = via, headers = stream.headers }
@@ -1271,44 +1480,44 @@ local function trigger_kind(name, trigger)
 	if trigger.mcp ~= nil then
 		local mcp = trigger.mcp
 		if type(mcp) ~= "table" or type(mcp.server) ~= "string" or type(mcp.uri) ~= "string" then
-			error("trigger `" .. name .. "`: `mcp` is `{ server = ..., uri = ... }`", 0)
+			error(`trigger \`{name}\`: \`mcp\` is \`\{ server = ..., uri = ... \}\``, 0)
 		end
 		return { kind = "mcp", server = mcp.server, uri = mcp.uri }
 	end
 	if trigger.message ~= nil then
 		if trigger.message ~= true then
-			error("trigger `" .. name .. "`: `message` is `true`", 0)
+			error(`trigger \`{name}\`: \`message\` is \`true\``, 0)
 		end
 		return { kind = "message" }
 	end
 	if trigger.command ~= nil then
 		if type(trigger.command) ~= "string" or trigger.command == "" then
-			error("trigger `" .. name .. "`: `command` is the command's name", 0)
+			error(`trigger \`{name}\`: \`command\` is the command's name`, 0)
 		end
 		return {
 			kind = "command",
 			command = trigger.command,
-			hint = trigger.hint and tostring(trigger.hint) or nil,
+			hint = if trigger.hint then tostring(trigger.hint) else nil,
 		}
 	end
-	local days = array({})
-	for _, day in ipairs(trigger.days or {}) do
-		if not WEEKDAYS[day] then
-			error("trigger `" .. name .. "`: `" .. tostring(day) .. "` is not a day: Mon to Sun", 0)
+	local days: { string } = array({})
+	for _, day in (trigger.days or {}) :: { any } do
+		if type(day) ~= "string" or not WEEKDAYS[day] then
+			error(`trigger \`{name}\`: \`{tostring(day)}\` is not a day: Mon to Sun`, 0)
 		end
 		table.insert(days, day)
 	end
 	if trigger.every ~= nil and trigger.at ~= nil then
-		error("trigger `" .. name .. "`: a schedule is `every` or `at`, not both", 0)
+		error(`trigger \`{name}\`: a schedule is \`every\` or \`at\`, not both`, 0)
 	end
 	if trigger.every ~= nil and trigger.days ~= nil then
-		error("trigger `" .. name .. "`: `days` go with `at`", 0)
+		error(`trigger \`{name}\`: \`days\` go with \`at\``, 0)
 	end
 	if trigger.every ~= nil and type(trigger.every) ~= "string" then
-		error("trigger `" .. name .. "`: `every` is a duration, like \"15m\"", 0)
+		error(`trigger \`{name}\`: \`every\` is a duration, like "15m"`, 0)
 	end
 	if trigger.at ~= nil and type(trigger.at) ~= "string" then
-		error("trigger `" .. name .. "`: `at` is a time of day, like \"09:00\"", 0)
+		error(`trigger \`{name}\`: \`at\` is a time of day, like "09:00"`, 0)
 	end
 	return { kind = "schedule", every = trigger.every, at = trigger.at, days = days }
 end
@@ -1317,10 +1526,11 @@ end
 local POLL_KEYS = 10000
 
 -- A poll's key of `item`: a field, or what a function of it gives.
-local function poll_key(trigger, item)
+local function poll_key(trigger: { [string]: any }, item: any): any
 	local key = trigger.key
 	if type(key) == "function" then
-		return key(item)
+		local key_fn: (item: any) -> any = key
+		return key_fn(item)
 	end
 	if type(item) ~= "table" then
 		return nil
@@ -1330,20 +1540,22 @@ end
 
 -- What one result of the poll `name` holds, as the host reads it: each
 -- item with its key, in order; an item without a key is left out.
-function heiko._poll_items(agent, name, result)
-	local trigger = (agent.triggers or {})[name]
+function heiko._poll_items(agent: { [string]: any }, name: string, result: any): { { key: string, item: any } }
+	local triggers: { [string]: any } = agent.triggers or {}
+	local trigger = triggers[name]
 	if type(trigger) ~= "table" or trigger.poll == nil then
-		error("the agent has no poll `" .. tostring(name) .. "`", 0)
+		error(`the agent has no poll \`{tostring(name)}\``, 0)
 	end
 	local items = result
 	if trigger.items ~= nil then
-		items = trigger.items(result)
+		local items_fn: (result: any) -> any = trigger.items
+		items = items_fn(result)
 	end
 	if type(items) ~= "table" then
-		error("trigger `" .. name .. "`: the poll's items are a list, not " .. type(items), 0)
+		error(`trigger \`{name}\`: the poll's items are a list, not {type(items)}`, 0)
 	end
-	local out = array({})
-	for _, item in ipairs(items) do
+	local out: { { key: string, item: any } } = array({})
+	for _, item in items :: { any } do
 		local key = poll_key(trigger, item)
 		if key ~= nil then
 			table.insert(out, { key = tostring(key), item = item })
@@ -1354,60 +1566,73 @@ end
 
 -- The event the stream `name`'s frame is, or nil, as `parse` gives it
 -- and the host reads it: `{ id, data }`, the id as text.
-local function parse_frame(name, trigger, frame, state)
-	local event = trigger.parse(frame, state)
+local function parse_frame(
+	name: string,
+	trigger: { [string]: any },
+	frame: any,
+	stream_state: any
+): { id: string, data: any }?
+	local event = trigger.parse(frame, stream_state)
 	if event == nil then
 		return nil
 	end
 	if type(event) ~= "table" then
-		error("trigger `" .. name .. "`: `parse` gives `{ id = ..., data = ... }` or nil, not " .. type(event), 0)
+		error(`trigger \`{name}\`: \`parse\` gives \`\{ id = ..., data = ... \}\` or nil, not {type(event)}`, 0)
 	end
 	if type(event.id) ~= "string" and type(event.id) ~= "number" then
-		error("trigger `" .. name .. "`: an event from `parse` needs an `id`", 0)
+		error(`trigger \`{name}\`: an event from \`parse\` needs an \`id\``, 0)
 	end
 	return { id = tostring(event.id), data = event.data }
 end
 
 -- What one frame of the stream `name` is, for the host: the event, if
 -- any, and the stream's state as `parse` left it.
-function heiko._parse_frame(agent, name, frame, state)
-	local trigger = (agent.triggers or {})[name]
+function heiko._parse_frame(
+	agent: { [string]: any },
+	name: string,
+	frame: any,
+	stream_state: any
+): { event: any, state: any }
+	local triggers: { [string]: any } = agent.triggers or {}
+	local trigger = triggers[name]
 	if type(trigger) ~= "table" or type(trigger.parse) ~= "function" then
-		error("the agent has no stream `" .. tostring(name) .. "`", 0)
+		error(`the agent has no stream \`{tostring(name)}\``, 0)
 	end
-	local event = parse_frame(name, trigger, frame, state)
-	return { event = event or json.null, state = state }
+	local event = parse_frame(name, trigger, frame, stream_state)
+	return { event = if event ~= nil then event else json.null, state = stream_state }
 end
 
 -- What the host reads of an agent: its name and what wakes it.
-function heiko._describe_agent(agent)
-	local names = {}
-	for name in pairs(agent.triggers or {}) do
+function heiko._describe_agent(
+	agent: { [string]: any }
+): { triggers: { { name: string, kind: { [string]: any } } }, secrets: { string } }
+	local names: { string } = {}
+	for name in (agent.triggers or {}) :: { [any]: any } do
 		if type(name) ~= "string" then
 			error("a trigger's name is a string", 0)
 		end
 		table.insert(names, name)
 	end
 	table.sort(names)
-	local triggers = array({})
-	for _, name in ipairs(names) do
+	local triggers: { { name: string, kind: { [string]: any } } } = array({})
+	for _, name in names do
 		table.insert(triggers, { name = name, kind = trigger_kind(name, agent.triggers[name]) })
 	end
 	-- The secrets its triggers name, for its page: the person fills them.
-	local secrets, seen = array({}), {}
-	local function walk(value, depth)
+	local secrets: { string }, seen: { [string]: boolean } = array({}), {}
+	local function walk(value: any, depth: number)
 		if type(value) ~= "table" or depth > 16 then
 			return
 		end
-		local name = rawget(value, "$secret")
-		if type(name) == "string" then
-			if not seen[name] then
-				seen[name] = true
-				table.insert(secrets, name)
+		local secret_name = rawget(value, "$secret")
+		if type(secret_name) == "string" then
+			if not seen[secret_name] then
+				seen[secret_name] = true
+				table.insert(secrets, secret_name)
 			end
 			return
 		end
-		for _, inner in pairs(value) do
+		for _, inner in value :: { [any]: any } do
 			walk(inner, depth + 1)
 		end
 	end
@@ -1423,7 +1648,7 @@ end
 -- tools.
 -- What a tool of the plugin's own answers, as text for the model: its
 -- text, or its value as JSON.
-local function tool_text(value)
+local function tool_text(value: any): string
 	if type(value) == "string" then
 		return value
 	end
@@ -1442,14 +1667,29 @@ local function tool_text(value)
 end
 
 -- Commands, awaiting them, and a plugin's actor (ADR 0056).
-require("heiko_actor")(heiko, { tool_text = tool_text })
+load_module("heiko_actor")(heiko, { tool_text = tool_text })
 
 -- The standard part (`plugins/heiko-std`): `heiko.text`, `heiko.count`,
 -- `heiko.values`, `heiko.store`, `heiko.files`, `heiko.http`, `heiko.decide`,
 -- `heiko.infer`, `heiko.find_model`, `heiko.now`, `heiko.now_ms`,
 -- `heiko.time`, `heiko.compaction`, and `heiko.tests`.
-for _, part in ipairs({ "text", "count", "values", "store", "search", "files", "http", "decide", "infer", "clock", "compaction", "tests" }) do
-	require("heiko_" .. part)(heiko)
+local STD_PARTS: { string } = table.freeze({
+	"text",
+	"count",
+	"values",
+	"store",
+	"search",
+	"files",
+	"http",
+	"decide",
+	"infer",
+	"clock",
+	"compaction",
+	"tests",
+})
+
+for _, part in STD_PARTS do
+	load_module(`heiko_{part}`)(heiko)
 end
 
 -- For the test harness (`heiko_test`): reading a frame as a stream does,
