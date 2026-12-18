@@ -111,6 +111,37 @@ export type FieldOptions = {
 	input: heiko.Piece?,
 }
 
+export type SettingRowOptions = {
+	title: string,
+	description: string?,
+	control: heiko.Piece,
+	compact: boolean?,
+	heading: boolean?,
+	surface: Surface?,
+}
+
+export type SelectOption = {
+	key: string?,
+	label: string,
+	detail: string?,
+	selected: boolean?,
+	action: heiko.Action,
+}
+
+export type SelectOptions = {
+	title: string,
+	description: string?,
+	current_label: string,
+	open: boolean,
+	toggle_action: heiko.Action,
+	key: string,
+	options: { SelectOption },
+	compact: boolean?,
+	heading: boolean?,
+	surface: Surface?,
+	accessible_name: string?,
+}
+
 local function non_empty(value: unknown): string?
 	if type(value) == "string" and #value > 0 then
 		return value
@@ -717,6 +748,77 @@ local function async_action(spec: AsyncActionSpec): heiko.Piece?
 	return stack(items, "small")
 end
 
+local function setting_row(opts: SettingRowOptions): heiko.Piece
+	local compact = opts.compact == true
+	local title_style: heiko.Style = {
+		text = if opts.heading then "heading" else "body",
+	}
+	local desc = non_empty(opts.description)
+	local label_col: heiko.Piece
+	if desc ~= nil then
+		local stack_style: heiko.Style = { spacing = "none" }
+		if not compact then
+			stack_style.grow = true
+		end
+		label_col = ui.style(ui.stack({ ui.style(ui.text(opts.title), title_style), caption(desc) }), stack_style)
+	else
+		if not compact then
+			title_style.grow = true
+		end
+		label_col = ui.style(ui.text(opts.title), title_style)
+	end
+	if compact then
+		local style: heiko.Style = { spacing = "small" }
+		if opts.surface ~= nil then
+			style.surface = opts.surface
+		end
+		return ui.style(ui.stack({ label_col, opts.control }), style)
+	end
+	local style: heiko.Style = { justify = "between", align = "center", spacing = "normal" }
+	if opts.surface ~= nil then
+		style.surface = opts.surface
+	end
+	return ui.style(ui.row({ label_col, opts.control }), style)
+end
+
+local function select_control(opts: SelectOptions): heiko.Piece
+	local trigger_label = if opts.open then opts.current_label .. " ▴" else opts.current_label .. " ▾"
+	local trigger = ui.style(ui.button(trigger_label, opts.toggle_action, "toggle-" .. opts.key), {
+		variant = "secondary",
+		selected = opts.open == true,
+		accessible_name = non_empty(opts.accessible_name) or (opts.title .. ": " .. opts.current_label),
+	})
+	local header_row = setting_row({
+		title = opts.title,
+		description = opts.description,
+		control = trigger,
+		compact = opts.compact,
+		heading = opts.heading,
+		surface = opts.surface,
+	})
+	if opts.open and #opts.options > 0 then
+		local items: { heiko.Piece } = {}
+		for index, option in ipairs(opts.options) do
+			local label = option.label
+			local detail = non_empty(option.detail)
+			if detail ~= nil then
+				label ..= " · " .. detail
+			end
+			local opt_key = non_empty(option.key) or (opts.key .. "-" .. tostring(index))
+			table.insert(
+				items,
+				ui.style(ui.button(label, option.action, opt_key), {
+					variant = "ghost",
+					selected = option.selected == true,
+					accessible_name = option.label,
+				})
+			)
+		end
+		return stack({ header_row, ui.style(ui.stack(items), { surface = "inset", spacing = "none" }) }, "small")
+	end
+	return header_row
+end
+
 return table.freeze({
 	non_empty = non_empty,
 	dispatch = dispatch,
@@ -754,5 +856,7 @@ return table.freeze({
 	toggle = toggle,
 	choice = choice,
 	field = field,
+	setting_row = setting_row,
+	select = select_control,
 	virtual_list = virtual_list,
 })

@@ -39,13 +39,10 @@ local function render_row(
 	direnv_available: boolean
 ): heiko.Piece
 	if not direnv_available then
-		return ui.style(
-			ui.stack({
-				kit.body(row.label),
-				kit.caption("direnv is not installed.", "neutral"),
-			}),
-			{ spacing = "small" }
-		)
+		return kit.stack({
+			kit.body(row.label),
+			kit.caption("direnv is not installed.", "neutral"),
+		}, "small")
 	end
 
 	local button_label = if row.enabled then "✓ Load .envrc" else "Load .envrc"
@@ -53,13 +50,13 @@ local function render_row(
 	local toggle = ui.style(
 		ui.button(
 			button_label,
-			{
+			kit.dispatch({
 				kind = "direnv_settings_toggle_repo",
 				project_id = row.project_id,
 				repo_id = row.repo_id,
 				load = not row.enabled,
 				content_digest = row.content_digest,
-			},
+			}),
 			"direnv-settings-repo-" .. row.project_id .. "-" .. row.repo_id
 		),
 		{
@@ -68,14 +65,12 @@ local function render_row(
 		}
 	)
 
-	return ui.style(
-		ui.stack({
-			kit.body(row.label),
-			toggle,
-			kit.caption("Load its .envrc for agent commands.", "neutral"),
-		}),
-		{ spacing = "small" }
-	)
+	return kit.setting_row({
+		title = row.label,
+		description = "Load its .envrc for agent commands.",
+		control = toggle,
+		compact = true,
+	})
 end
 
 local function render(

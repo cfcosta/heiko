@@ -41,28 +41,26 @@ local function resolve_phones(window: heiko.Window, fallback: PhonesManagementVi
 end
 
 local function render_allow(view: PhonesManagementView): heiko.Piece
-	local off_control = ui.style(
-		ui.button("Off", kit.dispatch({ kind = "phones_set_allowed", allowed = false }), "phones-allow-off"),
-		{ variant = "segment", selected = not view.allowed, accessible_name = "Off" }
+	local toggle = kit.choice(
+		nil,
+		{
+			{ id = "off", label = "Off" },
+			{ id = "on", label = "On" },
+		},
+		if view.allowed then "on" else "off",
+		function(id: string)
+			return kit.dispatch({ kind = "phones_set_allowed", allowed = id == "on" })
+		end,
+		"phones-allow"
 	)
-	local on_control = ui.style(
-		ui.button("On", kit.dispatch({ kind = "phones_set_allowed", allowed = true }), "phones-allow-on"),
-		{ variant = "segment", selected = view.allowed, accessible_name = "On" }
-	)
-	local toggle = ui.style(ui.row({ off_control, on_control }), {
-		surface = "segmented",
-		spacing = "none",
-		align = "center",
-	})
 
 	local items: { heiko.Piece } = {
-		ui.style(
-			ui.row({
-				kit.heading("Allow phones"),
-				toggle,
-			}),
-			{ surface = "inset", justify = "between", align = "center", spacing = "normal" }
-		),
+		kit.setting_row({
+			title = "Allow phones",
+			control = toggle,
+			heading = true,
+			surface = "inset",
+		}),
 		kit.caption("Only while this app is open, on your network or through your VPN.", "neutral"),
 	}
 

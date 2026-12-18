@@ -89,77 +89,26 @@ local function model_row(model: ModelsPageRow): heiko.Piece
 	return kit.stack({ choose, kit.caption(detail) }, "none")
 end
 
-local function render_picker_options(
-	options: { PickerOption },
+local function map_select_options(
+	raw_options: { PickerOption },
 	key_prefix: string,
 	make_action: (option: PickerOption) -> heiko.Action
-): heiko.Piece
-	local items: { heiko.Piece } = {}
-	for index, option in options do
-		local label = option.label
-		local detail = kit.non_empty(option.detail)
-		if detail ~= nil then
-			label ..= " · " .. detail
-		end
+): { kit.SelectOption }
+	local out: { kit.SelectOption } = {}
+	for index, option in raw_options do
 		local key = key_prefix .. "-" .. tostring(index) .. "-" .. option.kind
 		if option.model ~= nil then
 			key ..= "-" .. option.model
 		end
-		table.insert(
-			items,
-			ui.style(
-				ui.button(label, make_action(option), key),
-				{
-					variant = "ghost",
-					selected = option.selected == true,
-					accessible_name = option.label,
-				}
-			)
-		)
+		table.insert(out, {
+			key = key,
+			label = option.label,
+			detail = option.detail,
+			selected = option.selected == true,
+			action = make_action(option),
+		})
 	end
-	return ui.style(ui.stack(items), { surface = "inset", spacing = "none" })
-end
-
-local function render_selector_row(
-	title: string,
-	subtitle: string?,
-	target: string,
-	selector: ModelSelector,
-	compact: boolean,
-	make_action: (option: PickerOption) -> heiko.Action
-): heiko.Piece
-	local trigger_label = if selector.open then selector.current_label .. " ▴" else selector.current_label .. " ▾"
-	local trigger = ui.style(
-		ui.button(trigger_label, kit.dispatch({ kind = "models_toggle_selector", target = target }), "toggle-" .. target),
-		{
-			variant = "secondary",
-			selected = selector.open == true,
-			accessible_name = title .. ": " .. selector.current_label,
-		}
-	)
-	local sub = kit.non_empty(subtitle)
-	local label_col: heiko.Piece = if sub ~= nil
-		then ui.style(
-			ui.stack({
-				kit.body(title),
-				kit.caption(sub),
-			}),
-			{ spacing = "none", grow = true }
-		)
-		else ui.style(ui.text(title), { text = "body", grow = true })
-	local header = if compact
-		then kit.stack({ label_col, trigger }, "small")
-		else ui.style(ui.row({ label_col, trigger }), { justify = "between", align = "center", spacing = "normal" })
-	if selector.open and #selector.options > 0 then
-		return ui.style(
-			ui.stack({
-				header,
-				render_picker_options(selector.options, target, make_action),
-			}),
-			{ spacing = "small" }
-		)
-	end
-	return header
+	return out
 end
 
 local function render_app_and_plugin_models(models: ModelsPageView, compact: boolean): heiko.Piece?
@@ -169,41 +118,46 @@ local function render_app_and_plugin_models(models: ModelsPageView, compact: boo
 	end
 	local items: { heiko.Piece } = {
 		kit.heading("App & plugin models"),
-		render_selector_row(
-			"App / background model",
-			"Used by background jobs and plugins unless overridden",
-			"app",
-			app_model,
-			compact,
-			function(option: PickerOption): heiko.Action
+		kit.select({
+			title = "App / background model",
+			description = "Used by background jobs and plugins unless overridden",
+			current_label = app_model.current_label,
+			open = app_model.open == true,
+			toggle_action = kit.dispatch({ kind = "models_toggle_selector", target = "app" }),
+			key = "app",
+			compact = compact,
+			options = map_select_options(app_model.options, "app", function(option: PickerOption): heiko.Action
 				return kit.dispatch({
 					kind = "models_set_app_model",
 					choice = option.kind,
 					model = option.model,
 				})
-			end
-		),
+			end),
+		}),
 	}
 	local plugins = models.plugin_models
 	if plugins ~= nil and #plugins > 0 then
 		for _, plugin_sel in plugins do
+			local target = "plugin:" .. plugin_sel.plugin
 			table.insert(
 				items,
-				render_selector_row(
-					plugin_sel.title,
-					plugin_sel.plugin,
-					"plugin:" .. plugin_sel.plugin,
-					plugin_sel,
-					compact,
-					function(option: PickerOption): heiko.Action
+				kit.select({
+					title = plugin_sel.title,
+					description = plugin_sel.plugin,
+					current_label = plugin_sel.current_label,
+					open = plugin_sel.open == true,
+					toggle_action = kit.dispatch({ kind = "models_toggle_selector", target = target }),
+					key = target,
+					compact = compact,
+					options = map_select_options(plugin_sel.options, target, function(option: PickerOption): heiko.Action
 						return kit.dispatch({
 							kind = "models_set_plugin_model",
 							plugin = plugin_sel.plugin,
 							choice = option.kind,
 							model = option.model,
 						})
-					end
-				)
+					end),
+				})
 			)
 		end
 	end

@@ -147,36 +147,31 @@ local function render_scope_selector(
 		return nil
 	end
 
-	local buttons: { heiko.Piece } = {}
+	local options: { kit.ChoiceOption } = {}
+	local selected_id = "everywhere"
+	local id_by_key: { [string]: string } = {}
 	for _, scope in chats.scopes do
-		local key = if scope.id == ""
-			then "plugin-scope-everywhere"
-			else "plugin-scope-" .. scope.id
-		local btn = ui.style(
-			ui.button(
-				scope.label,
-				kit.dispatch({
-					kind = "plugin_chats_select_scope",
-					entry = entry,
-					project_id = scope.id,
-				}),
-				key
-			),
-			{
-				variant = "segment",
-				selected = scope.selected,
-				accessible_name = scope.label,
-			}
-		)
-		table.insert(buttons, btn)
+		local opt_id = if scope.id == "" then "everywhere" else scope.id
+		id_by_key[opt_id] = scope.id
+		if scope.selected then
+			selected_id = opt_id
+		end
+		table.insert(options, { id = opt_id, label = scope.label })
 	end
 
-	local segmented = ui.style(ui.row(buttons), { surface = "segmented", spacing = "none" })
-	local label = kit.body("Applies to")
-	if compact then
-		return kit.stack({ label, segmented }, "small")
-	end
-	return ui.style(ui.row({ label, segmented }), { justify = "between", align = "center", spacing = "normal" })
+	local segmented = kit.choice(nil, options, selected_id, function(opt_id: string)
+		return kit.dispatch({
+			kind = "plugin_chats_select_scope",
+			entry = entry,
+			project_id = id_by_key[opt_id] or "",
+		})
+	end, "plugin-scope")
+
+	return kit.setting_row({
+		title = "Applies to",
+		control = segmented,
+		compact = compact,
+	})
 end
 
 local function standing_mark(standing: PluginStandingKind): string
@@ -367,62 +362,38 @@ end
 
 local function render_plugin_model_selector(selector: PluginModelSelector, compact: boolean): heiko.Piece
 	local target = "plugin:" .. selector.plugin
-	local trigger_label = if selector.open then selector.current_label .. " ▴" else selector.current_label .. " ▾"
-	local trigger = ui.style(
-		ui.button(trigger_label, kit.dispatch({ kind = "models_toggle_selector", target = target }), "toggle-" .. target),
-		{
-			variant = "secondary",
-			selected = selector.open == true,
-			accessible_name = "Model: " .. selector.current_label,
-		}
-	)
-	local label_col = ui.style(
-		ui.stack({
-			kit.heading("Model"),
-			kit.caption("Defaults to the app / background model"),
-		}),
-		{ spacing = "none", grow = true }
-	)
-	local header = if compact
-		then kit.stack({ label_col, trigger }, "small")
-		else ui.style(ui.row({ label_col, trigger }), { justify = "between", align = "center", spacing = "normal" })
-	local items: { heiko.Piece } = { header }
-	if selector.open and #selector.options > 0 then
-		local opt_items: { heiko.Piece } = {}
-		for index, option in selector.options do
-			local label = option.label
-			local detail = kit.non_empty(option.detail)
-			if detail ~= nil then
-				label ..= " · " .. detail
-			end
-			local key = target .. "-" .. tostring(index) .. "-" .. option.kind
-			if option.model ~= nil then
-				key ..= "-" .. option.model
-			end
-			table.insert(
-				opt_items,
-				ui.style(
-					ui.button(
-						label,
-						kit.dispatch({
-							kind = "models_set_plugin_model",
-							plugin = selector.plugin,
-							choice = option.kind,
-							model = option.model,
-						}),
-						key
-					),
-					{
-						variant = "ghost",
-						selected = option.selected == true,
-						accessible_name = option.label,
-					}
-				)
-			)
+	local options: { kit.SelectOption } = {}
+	for index, option in selector.options do
+		local key = target .. "-" .. tostring(index) .. "-" .. option.kind
+		if option.model ~= nil then
+			key ..= "-" .. option.model
 		end
-		table.insert(items, ui.style(ui.stack(opt_items), { surface = "inset", spacing = "none" }))
+		table.insert(options, {
+			key = key,
+			label = option.label,
+			detail = option.detail,
+			selected = option.selected == true,
+			action = kit.dispatch({
+				kind = "models_set_plugin_model",
+				plugin = selector.plugin,
+				choice = option.kind,
+				model = option.model,
+			}),
+		})
 	end
-	return ui.style(ui.stack(items), { surface = "card", spacing = "small" })
+	return kit.card({
+		kit.select({
+			title = "Model",
+			description = "Defaults to the app / background model",
+			current_label = selector.current_label,
+			open = selector.open == true,
+			toggle_action = kit.dispatch({ kind = "models_toggle_selector", target = target }),
+			key = target,
+			compact = compact,
+			heading = true,
+			options = options,
+		}),
+	})
 end
 
 local function render_detail(
