@@ -16,7 +16,7 @@ use super::{
 };
 use crate::oauth::{
     CallbackError,
-    LoopbackListener,
+    Loopback as OAuthLoopback,
     random_token,
     read_callback_pairs,
 };
@@ -259,43 +259,38 @@ pub fn read_callback(
 /// The loopback listener the browser returns to. Bind it before opening
 /// the browser.
 #[derive(Debug)]
-pub struct Loopback {
-    inner: LoopbackListener,
-}
+pub struct Loopback(OAuthLoopback);
+
+const SUCCESS_PAGE: &str = "Signed in with ChatGPT. You can close this window.";
 
 impl Loopback {
     /// Listens on `127.0.0.1:1455`, or on any free port if that is taken.
     pub async fn bind() -> io::Result<Self> {
-        Ok(Self {
-            inner: LoopbackListener::bind(PREFERRED_PORT).await?,
-        })
+        Ok(Self(
+            OAuthLoopback::bind(PREFERRED_PORT, CALLBACK_PATH, SUCCESS_PAGE)
+                .await?,
+        ))
     }
 
     /// Listens on `127.0.0.1:port` (0 for any).
     pub async fn bind_port(port: u16) -> io::Result<Self> {
-        Ok(Self {
-            inner: LoopbackListener::bind_port(port).await?,
-        })
+        Ok(Self(
+            OAuthLoopback::bind_port(port, CALLBACK_PATH, SUCCESS_PAGE).await?,
+        ))
     }
 
     pub fn redirect_uri(&self) -> RedirectUri {
-        self.inner.redirect_uri_for(CALLBACK_PATH)
+        self.0.redirect_uri()
     }
 
     /// Waits for the browser to come back for `sign_in`, answers it with
-    /// a page, and returns the checked callback. Requests for other paths
-    /// get a 404, and answers for another attempt's state get a 400, while
-    /// the wait goes on.
+    /// a page, and returns the checked callback.
     pub async fn wait(
         &self,
         sign_in: &SignIn,
     ) -> Result<Callback, ChatGptError> {
-        self.inner
-            .wait_for_callback(
-                CALLBACK_PATH,
-                "Signed in with ChatGPT. You can close this window.",
-                |target| sign_in.callback(target),
-            )
+        self.0
+            .wait(|target| sign_in.callback(target))
             .await
             .map_err(ChatGptError::Network)?
     }

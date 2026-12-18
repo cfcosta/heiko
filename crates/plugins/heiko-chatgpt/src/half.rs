@@ -13,16 +13,12 @@ use heiko_ai::{
         ModelInfo,
         PlanUsage,
         Revocation,
-        SignedIn,
         Store,
     },
     client::OpenAi,
     llm::Llm,
 };
 use heiko_ui_plugin::{
-    HostHalf,
-    PluginHost,
-    PluginInfo,
     ScopedHostCx,
     provider::{
         AccountClientCache,
@@ -32,18 +28,18 @@ use heiko_ui_plugin::{
         ModelCatalogCache,
         ModelOption,
         ModelTier,
-        OAUTH_CANCELLED,
+        OAuthBackend,
         OAuthHost,
+        OAuthHostHalf,
         Provider,
         Stopped,
         SyncModels,
+        await_oauth_callback,
         existing_subdir,
         hydrate_connected_sign_in,
-        provider_catalog_info,
         spawn_model_sync,
         sync_account_models,
     },
-    slots::Fills,
 };
 use serde_json::Value;
 
@@ -54,192 +50,164 @@ use crate::{
 };
 
 /// The host half for heiko's registry.
+pub type ChatGptHost = OAuthHostHalf<ChatGptBackend>;
+#[allow(non_upper_case_globals)]
+pub const ChatGptHost: ChatGptHost = OAuthHostHalf::new();
+
 #[derive(Debug, Clone, Copy, Default)]
-pub struct ChatGptHost;
+pub struct ChatGptBackend;
 
-/// What the host half keeps: the provider it fills the slot with, and
-/// how signing in stands.
-pub struct Host(OAuthHost<Plan, SignIn>);
-
-impl PluginHost for Host {
-    async fn new(cx: &ScopedHostCx) -> anyhow::Result<Self> {
-        let config = cx.config_dir().map(ToOwned::to_owned);
-        let cache_path = config
-            .as_ref()
-            .map(|c| c.join("chatgpt").join(MODEL_CACHE_FILE));
-        Ok(Self(OAuthHost::new(
-            Plan {
-                config,
-                runtime: cx.runtime.clone(),
-                client: AccountClientCache::new(),
-                catalog: ModelCatalogCache::new(cache_path),
-            },
-            cx,
-        )))
-    }
+async fn chatgpt_auth(
+    host: &OAuthHost<Plan, SignIn>,
+) -> Result<ChatGpt, String> {
+    let config = host
+        .provider
+        .config
+        .as_ref()
+        .ok_or("this host keeps no sign-ins")?;
+    let store = Store::open_async(config.join("chatgpt"))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(ChatGpt::new(store))
 }
 
-impl Host {
-    /// The sign-ins, made on first use.
-    async fn chatgpt(&self) -> Result<ChatGpt, String> {
-        let config = self
-            .0
-            .provider
-            .config
-            .as_ref()
-            .ok_or("this host keeps no sign-ins")?;
-        let store = Store::open_async(config.join("chatgpt"))
-            .await
-            .map_err(|e| e.to_string())?;
-        Ok(ChatGpt::new(store))
-    }
-
-    /// The saved sign-ins, if the store was made: reading never makes it.
-    async fn saved(&self) -> Option<Store> {
-        existing_subdir(self.0.provider.config.as_deref(), "chatgpt")
+async fn accounts(host: &OAuthHost<Plan, SignIn>) -> Vec<Account> {
+    let Some(store) =
+        existing_subdir(host.provider.config.as_deref(), "chatgpt")
             .await
             .map(Store::at)
-    }
+    else {
+        return Vec::new();
+    };
+    let active = store.active_async().await.ok().flatten();
+    store
+        .accounts()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|saved| {
+            let id = saved.id();
+            Account {
+                active: active.as_ref() == Some(&id),
+                id: id.to_string(),
+                label: saved.label.clone(),
+                state: match saved.status() {
+                    AccountStatus::SignedIn(PlanUsage::Enabled) => {
+                        AccountState::Plan
+                    }
+                    AccountStatus::SignedIn(PlanUsage::Disabled) => {
+                        AccountState::PlanDisabled
+                    }
+                    AccountStatus::SignedOut => AccountState::SignedOut,
+                },
+            }
+        })
+        .collect()
+}
 
-    async fn accounts(&self) -> Vec<Account> {
-        let Some(store) = self.saved().await else {
-            return Vec::new();
-        };
-        let active = store.active_async().await.ok().flatten();
-        store
-            .accounts()
+async fn sign_in(
+    host: &OAuthHost<Plan, SignIn>,
+    account: Option<AccountId>,
+    consent: bool,
+) -> Result<(), String> {
+    let chatgpt = chatgpt_auth(host).await?;
+    let loopback = Loopback::bind().await.map_err(|e| e.to_string())?;
+    let attempt = chatgpt
+        .start_sign_in(account.as_ref(), loopback.redirect_uri(), consent)
+        .await
+        .map_err(|e| e.to_string())?;
+    let url = attempt.url().to_owned();
+    let provider = host.provider.clone();
+    host.spawn_sign_in(
+        url.clone(),
+        SignIn::Waiting { url },
+        move |pasted, cancelled| async move {
+            let callback = match await_oauth_callback(
+                loopback.wait(&attempt),
+                pasted,
+                cancelled,
+                |url| attempt.callback(url),
+            )
             .await
-            .unwrap_or_default()
-            .into_iter()
-            .map(|saved| {
-                let id = saved.id();
-                Account {
-                    active: active.as_ref() == Some(&id),
-                    id: id.to_string(),
-                    label: saved.label.clone(),
-                    state: match saved.status() {
-                        AccountStatus::SignedIn(PlanUsage::Enabled) => {
-                            AccountState::Plan
-                        }
-                        AccountStatus::SignedIn(PlanUsage::Disabled) => {
-                            AccountState::PlanDisabled
-                        }
-                        AccountStatus::SignedOut => AccountState::SignedOut,
+            {
+                Ok(Some(cb)) => cb,
+                Ok(None) => return None,
+                Err(error) => {
+                    provider.client.clear();
+                    return Some(SignIn::Failed { error });
+                }
+            };
+            let next = match chatgpt.finish_sign_in(&attempt, &callback).await {
+                Err(error) => SignIn::Failed {
+                    error: error.to_string(),
+                },
+                Ok(signed_in) => match signed_in.plan_usage {
+                    PlanUsage::Disabled => SignIn::PlanDisabled {
+                        account: signed_in.label,
                     },
-                }
-            })
-            .collect()
-    }
-
-    /// Signs in in the browser: `account` again, or a new sign-in;
-    /// `consent` asks again for plan usage. The browser opens on the
-    /// computer at the authorization page; the loopback listener, or a
-    /// pasted redirect, finishes it.
-    async fn sign_in(
-        &self,
-        account: Option<AccountId>,
-        consent: bool,
-    ) -> Result<(), String> {
-        let chatgpt = self.chatgpt().await?;
-        // The listener starts before the browser opens.
-        let loopback = Loopback::bind().await.map_err(|e| e.to_string())?;
-        let attempt = chatgpt
-            .start_sign_in(account.as_ref(), loopback.redirect_uri(), consent)
-            .await
-            .map_err(|e| e.to_string())?;
-        let url = attempt.url().to_owned();
-        let provider = self.0.provider.clone();
-        self.0.spawn_sign_in(
-            url.clone(),
-            SignIn::Waiting { url },
-            move |pasted, cancelled| async move {
-                let done: Result<SignedIn, String> = async {
-                    let callback = tokio::select! {
-                        callback = loopback.wait(&attempt) => callback,
-                        Ok(url) = pasted => attempt.callback(&url),
-                        _ = cancelled => return Err(OAUTH_CANCELLED.to_owned()),
-                    };
-                    let callback = callback.map_err(|e| e.to_string())?;
-                    chatgpt
-                        .finish_sign_in(&attempt, &callback)
-                        .await
-                        .map_err(|e| e.to_string())
-                }
-                .await;
-                let next = match done {
-                    Err(error) if error == OAUTH_CANCELLED => return None,
-                    Err(error) => SignIn::Failed { error },
-                    Ok(signed_in) => match signed_in.plan_usage {
-                        PlanUsage::Disabled => SignIn::PlanDisabled {
-                            account: signed_in.label,
-                        },
-                        PlanUsage::Enabled => {
-                            match chatgpt.models(&signed_in.account).await {
-                                Ok(models) => {
-                                    let live: Vec<ModelOption> = models
-                                        .into_iter()
-                                        .map(model_option_from_info)
-                                        .collect();
-                                    let still_active =
-                                        provider.account_async().await.as_ref()
-                                            == Some(&signed_in.account);
-                                    provider.catalog.apply_synced(
-                                        signed_in.account.as_str(),
-                                        live,
-                                        still_active,
-                                    );
-                                    SignIn::Connected {
-                                        account: signed_in.label,
-                                    }
+                    PlanUsage::Enabled => {
+                        match chatgpt.models(&signed_in.account).await {
+                            Ok(models) => {
+                                let live: Vec<ModelOption> = models
+                                    .into_iter()
+                                    .map(model_option_from_info)
+                                    .collect();
+                                let still_active =
+                                    provider.account_async().await.as_ref()
+                                        == Some(&signed_in.account);
+                                provider.catalog.apply_synced(
+                                    signed_in.account.as_str(),
+                                    live,
+                                    still_active,
+                                );
+                                SignIn::Connected {
+                                    account: signed_in.label,
                                 }
-                                Err(error) => match not_eligible(&error) {
-                                    Some(detail) => SignIn::NotEligible {
-                                        account: signed_in.label,
-                                        detail,
-                                    },
-                                    None => SignIn::Connected {
-                                        account: signed_in.label,
-                                    },
-                                },
                             }
+                            Err(error) => match not_eligible(&error) {
+                                Some(detail) => SignIn::NotEligible {
+                                    account: signed_in.label,
+                                    detail,
+                                },
+                                None => SignIn::Connected {
+                                    account: signed_in.label,
+                                },
+                            },
                         }
-                    },
-                };
-                // The provider reads the new sign-in as the next run opens.
-                provider.client.clear();
-                Some(next)
-            },
-        );
-        Ok(())
-    }
+                    }
+                },
+            };
+            provider.client.clear();
+            Some(next)
+        },
+    );
+    Ok(())
+}
 
-    /// Signs the active account out: revokes its session and forgets its
-    /// tokens, and says so when OpenAI did not confirm.
-    async fn sign_out(&self) -> Result<(), String> {
-        let chatgpt = self.chatgpt().await?;
-        let Some(account) = chatgpt.store().active_async().await.ok().flatten()
-        else {
-            return Ok(());
-        };
-        let revoked = chatgpt
-            .sign_out(&account)
-            .await
-            .map_err(|e| e.to_string())?;
-        if let Revocation::Unconfirmed { reason } = revoked {
-            self.0.cx.alert(
-                "Signed out of ChatGPT",
-                format!(
-                    "heiko forgot this account's tokens, but OpenAI did not \
-                     confirm the end of the session ({reason}). You can \
-                     disconnect heiko in ChatGPT Settings."
-                ),
-            );
-        }
-        self.0.provider.client.clear();
-        self.0.provider.catalog.clear_ram();
-        self.0.set(SignIn::None);
-        Ok(())
+async fn sign_out(host: &OAuthHost<Plan, SignIn>) -> Result<(), String> {
+    let chatgpt = chatgpt_auth(host).await?;
+    let Some(account) = chatgpt.store().active_async().await.ok().flatten()
+    else {
+        return Ok(());
+    };
+    let revoked = chatgpt
+        .sign_out(&account)
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Revocation::Unconfirmed { reason } = revoked {
+        host.cx.alert(
+            "Signed out of ChatGPT",
+            format!(
+                "heiko forgot this account's tokens, but OpenAI did not \
+                 confirm the end of the session ({reason}). You can \
+                 disconnect heiko in ChatGPT Settings."
+            ),
+        );
     }
+    host.provider.client.clear();
+    host.provider.catalog.clear_ram();
+    host.set(SignIn::None);
+    Ok(())
 }
 
 /// The refusal's words when `error` says plan use is not available to
@@ -263,31 +231,36 @@ pub fn not_eligible(error: &ChatGptError) -> Option<String> {
     })
 }
 
-impl HostHalf for ChatGptHost {
+impl OAuthBackend for ChatGptBackend {
     type Plugin = ChatGptUi;
-    type Host = Host;
+    type Provider = Plan;
+    type SignIn = SignIn;
 
-    async fn catalog(
-        &self,
-        host: &Host,
-        _: &ScopedHostCx,
-        _: &(),
-    ) -> PluginInfo {
-        provider_catalog_info(
-            host.0.provider.account_async().await.is_some(),
-            "Runs agents using your ChatGPT subscription",
-        )
+    const CATALOG_SUMMARY: &'static str =
+        "Runs agents using your ChatGPT subscription";
+
+    fn build_provider(cx: &ScopedHostCx) -> Plan {
+        let config = cx.config_dir().map(ToOwned::to_owned);
+        let cache_path = config
+            .as_ref()
+            .map(|c| c.join("chatgpt").join(MODEL_CACHE_FILE));
+        Plan {
+            config,
+            runtime: cx.runtime.clone(),
+            client: AccountClientCache::new(),
+            catalog: ModelCatalogCache::new(cache_path),
+        }
     }
 
-    fn fill(&self, host: &Host, fills: &mut Fills) {
-        host.0.fill_provider(fills);
+    async fn is_signed_in(provider: &Plan) -> bool {
+        provider.account_async().await.is_some()
     }
 
-    async fn data(&self, host: &Host, _: &ScopedHostCx) -> Data {
-        let accounts = host.accounts().await;
-        let active = host.0.provider.account_async().await;
+    async fn data(host: &OAuthHost<Plan, SignIn>, _: &ScopedHostCx) -> Data {
+        let accounts = accounts(host).await;
+        let active = host.provider.account_async().await;
         let sign_in = hydrate_connected_sign_in(
-            host.0.state.state(),
+            host.state.state(),
             active.as_ref().map(AccountId::as_str),
             |s| matches!(s, SignIn::None),
             |id| {
@@ -302,36 +275,34 @@ impl HostHalf for ChatGptHost {
     }
 
     async fn act(
-        &self,
-        host: &Host,
+        host: &OAuthHost<Plan, SignIn>,
         action: Value,
         cx: &ScopedHostCx,
     ) -> anyhow::Result<Option<Value>> {
         match serde_json::from_value(action)? {
             Act::SignIn { account, consent } => {
                 let account = account.as_deref().and_then(AccountId::parse);
-                if let Err(error) = host.sign_in(account, consent).await {
-                    host.0.set(SignIn::Failed { error });
+                if let Err(error) = sign_in(host, account, consent).await {
+                    host.set(SignIn::Failed { error });
                 }
             }
-            Act::Callback { url } => host.0.paste(url),
-            Act::Cancel => host.0.state.cancel(SignIn::None),
+            Act::Callback { url } => host.paste(url),
+            Act::Cancel => host.state.cancel(SignIn::None),
             Act::Switch { account } => {
                 let id = AccountId::parse(&account).ok_or_else(|| {
                     anyhow::anyhow!("{account:?} is not an account id")
                 })?;
-                let chatgpt = host
-                    .chatgpt()
+                let chatgpt = chatgpt_auth(host)
                     .await
                     .map_err(|error| anyhow::anyhow!(error))?;
                 chatgpt.store().set_active(&id).await?;
-                host.0.provider.client.clear();
-                host.0.provider.catalog.clear_ram();
-                host.0.set(SignIn::None);
-                spawn_model_sync(host.0.provider.clone(), cx.clone());
+                host.provider.client.clear();
+                host.provider.catalog.clear_ram();
+                host.set(SignIn::None);
+                spawn_model_sync(host.provider.clone(), cx.clone());
             }
             Act::SignOut => {
-                if let Err(error) = host.sign_out().await {
+                if let Err(error) = sign_out(host).await {
                     cx.alert("Could not sign out", error);
                 }
             }
@@ -345,7 +316,7 @@ const DEFAULT_CHATGPT_CONTEXT: u64 = 272_000;
 
 /// The plan of the active sign-in, read as each run opens: a sign-in, a
 /// switch or a sign-out counts for the runs after it.
-struct Plan {
+pub struct Plan {
     /// heiko's config directory; none in a host that says none.
     config: Option<PathBuf>,
     runtime: tokio::runtime::Handle,

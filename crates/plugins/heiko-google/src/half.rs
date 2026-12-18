@@ -16,7 +16,6 @@ use heiko_ai::{
         Loopback,
         OAuthClientConfig,
         Revocation,
-        SignedIn,
         Store,
         UPGRADE_URL,
     },
@@ -24,25 +23,22 @@ use heiko_ai::{
     refusal::Refusal,
 };
 use heiko_ui_plugin::{
-    HostHalf,
-    PluginHost,
-    PluginInfo,
     ScopedHostCx,
     provider::{
         AccountClientCache,
         Lapse,
         ModelOption,
-        OAUTH_CANCELLED,
+        OAuthBackend,
         OAuthHost,
+        OAuthHostHalf,
         OAuthPlan,
         Provider,
         StopAction,
         Stopped,
         StoppingRecovery,
-        provider_catalog_info,
+        await_oauth_callback,
         refusal_stopped,
     },
-    slots::Fills,
 };
 use serde_json::Value;
 
@@ -54,123 +50,114 @@ use crate::{
 };
 
 /// The host half for heiko's registry.
+pub type GoogleHost = OAuthHostHalf<GoogleBackend>;
+#[allow(non_upper_case_globals)]
+pub const GoogleHost: GoogleHost = OAuthHostHalf::new();
+
 #[derive(Debug, Clone, Copy, Default)]
-pub struct GoogleHost;
+pub struct GoogleBackend;
 
-/// What the host half keeps: the provider filling `heiko.provider` and
-/// in-flight sign-in state.
-pub struct Host(OAuthHost<Plan, SignIn>);
-
-impl PluginHost for Host {
-    async fn new(cx: &ScopedHostCx) -> anyhow::Result<Self> {
-        Ok(Self(OAuthHost::new(
-            Plan::new(cx.config_dir().map(ToOwned::to_owned)),
-            cx,
-        )))
-    }
+async fn google_auth(
+    host: &OAuthHost<Plan, SignIn>,
+) -> Result<GoogleAuth, String> {
+    let config = host
+        .provider
+        .config
+        .as_ref()
+        .ok_or("this host keeps no sign-ins")?;
+    let client = OAuthClientConfig::from_env().map_err(|e| e.to_string())?;
+    let store = Store::open_async(config.join("google"))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(GoogleAuth::new(store, client))
 }
 
-impl Host {
-    async fn auth(&self) -> Result<GoogleAuth, String> {
-        let config = self
-            .0
-            .provider
-            .config
-            .as_ref()
-            .ok_or("this host keeps no sign-ins")?;
-        let client =
-            OAuthClientConfig::from_env().map_err(|e| e.to_string())?;
-        let store = Store::open_async(config.join("google"))
+async fn sign_in(
+    host: &OAuthHost<Plan, SignIn>,
+    force_consent: bool,
+) -> Result<(), String> {
+    let auth = google_auth(host).await?;
+    let loopback = Loopback::bind().await.map_err(|e| e.to_string())?;
+    let attempt = auth
+        .start_sign_in(loopback.redirect_uri(), None, force_consent)
+        .await;
+    let url = attempt.url().to_owned();
+    let provider = host.provider.clone();
+    host.spawn_sign_in(
+        url.clone(),
+        SignIn::Waiting { url },
+        move |pasted, cancelled| async move {
+            let callback = match await_oauth_callback(
+                loopback.wait(&attempt),
+                pasted,
+                cancelled,
+                |url| attempt.callback(url),
+            )
             .await
-            .map_err(|e| e.to_string())?;
-        Ok(GoogleAuth::new(store, client))
-    }
-
-    async fn sign_in(&self, force_consent: bool) -> Result<(), String> {
-        let auth = self.auth().await?;
-        let loopback = Loopback::bind().await.map_err(|e| e.to_string())?;
-        let attempt = auth
-            .start_sign_in(loopback.redirect_uri(), None, force_consent)
-            .await;
-        let url = attempt.url().to_owned();
-        let provider = self.0.provider.clone();
-        self.0.spawn_sign_in(
-            url.clone(),
-            SignIn::Waiting { url },
-            move |pasted, cancelled| async move {
-                let done: Result<SignedIn, String> = async {
-                    let callback = tokio::select! {
-                        callback = loopback.wait(&attempt) => callback,
-                        Ok(url) = pasted => attempt.callback(&url),
-                        _ = cancelled => return Err(OAUTH_CANCELLED.to_owned()),
-                    };
-                    let callback = callback.map_err(|e| e.to_string())?;
-                    auth.finish_sign_in(&attempt, &callback)
-                        .await
-                        .map_err(|e| e.to_string())
+            {
+                Ok(Some(cb)) => cb,
+                Ok(None) => return None,
+                Err(error) => {
+                    provider.forget();
+                    return Some(SignIn::Failed { error });
                 }
-                .await;
-                let next = match done {
-                    Err(error) if error == OAUTH_CANCELLED => return None,
-                    Err(error) => SignIn::Failed { error },
-                    Ok(signed_in) => SignIn::Connected {
-                        account: signed_in.label,
-                    },
-                };
-                provider.forget();
-                Some(next)
-            },
-        );
-        Ok(())
-    }
-
-    async fn sign_out(&self) -> Result<(), String> {
-        let Some((store, account)) = self.0.provider.active_saved().await
-        else {
-            return Ok(());
-        };
-        let client = OAuthClientConfig::from_env()
-            .unwrap_or_else(|_| OAuthClientConfig::new("", ""));
-        let auth = GoogleAuth::new(store, client);
-        let revocation =
-            auth.sign_out(&account).await.map_err(|e| e.to_string())?;
-        self.0.provider.forget();
-        let next = match revocation {
-            Revocation::Revoked => SignIn::None,
-            Revocation::Unconfirmed { .. } => SignIn::Failed {
-                error: format!(
-                    "Signed out locally, but Google did not confirm \
-                     revocation. You can remove access at {CONNECTIONS_URL}."
-                ),
-            },
-        };
-        self.0.set(next);
-        Ok(())
-    }
+            };
+            let next = match auth.finish_sign_in(&attempt, &callback).await {
+                Ok(signed_in) => SignIn::Connected {
+                    account: signed_in.label,
+                },
+                Err(error) => SignIn::Failed {
+                    error: error.to_string(),
+                },
+            };
+            provider.forget();
+            Some(next)
+        },
+    );
+    Ok(())
 }
 
-impl HostHalf for GoogleHost {
+async fn sign_out(host: &OAuthHost<Plan, SignIn>) -> Result<(), String> {
+    let Some((store, account)) = host.provider.active_saved().await else {
+        return Ok(());
+    };
+    let client = OAuthClientConfig::from_env()
+        .unwrap_or_else(|_| OAuthClientConfig::new("", ""));
+    let auth = GoogleAuth::new(store, client);
+    let revocation =
+        auth.sign_out(&account).await.map_err(|e| e.to_string())?;
+    host.provider.forget();
+    let next = match revocation {
+        Revocation::Revoked => SignIn::None,
+        Revocation::Unconfirmed { .. } => SignIn::Failed {
+            error: format!(
+                "Signed out locally, but Google did not confirm \
+                 revocation. You can remove access at {CONNECTIONS_URL}."
+            ),
+        },
+    };
+    host.set(next);
+    Ok(())
+}
+
+impl OAuthBackend for GoogleBackend {
     type Plugin = GoogleUi;
-    type Host = Host;
+    type Provider = Plan;
+    type SignIn = SignIn;
 
-    fn fill(&self, host: &Host, fills: &mut Fills) {
-        host.0.fill_provider(fills);
+    const CATALOG_SUMMARY: &'static str =
+        "Runs agents using your Google AI Ultra plan";
+
+    fn build_provider(cx: &ScopedHostCx) -> Plan {
+        Plan::new(cx.config_dir().map(ToOwned::to_owned))
     }
 
-    async fn catalog(
-        &self,
-        host: &Host,
-        _cx: &ScopedHostCx,
-        _settings: &(),
-    ) -> PluginInfo {
-        provider_catalog_info(
-            host.0.provider.account().is_some(),
-            "Runs agents using your Google AI Ultra plan",
-        )
+    async fn is_signed_in(provider: &Plan) -> bool {
+        provider.account().is_some()
     }
 
-    async fn data(&self, host: &Host, _cx: &ScopedHostCx) -> Data {
-        let (sign_in, accounts) = host.0.snapshot().await;
+    async fn data(host: &OAuthHost<Plan, SignIn>, _cx: &ScopedHostCx) -> Data {
+        let (sign_in, accounts) = host.snapshot().await;
         Data {
             sign_in,
             accounts,
@@ -179,27 +166,26 @@ impl HostHalf for GoogleHost {
     }
 
     async fn act(
-        &self,
-        host: &Host,
+        host: &OAuthHost<Plan, SignIn>,
         action: Value,
         _cx: &ScopedHostCx,
     ) -> anyhow::Result<Option<Value>> {
         match serde_json::from_value::<Act>(action)? {
             Act::SignIn { force_consent } => {
-                host.0.settle(host.sign_in(force_consent).await);
+                host.settle(sign_in(host, force_consent).await);
             }
-            Act::Callback { url } => host.0.paste(url),
-            Act::Cancel => host.0.cancel(SignIn::None),
+            Act::Callback { url } => host.paste(url),
+            Act::Cancel => host.cancel(SignIn::None),
             Act::Switch { account } => {
-                host.0.settle(host.0.switch(&account).await);
+                host.settle(host.switch(&account).await);
             }
-            Act::SignOut => host.0.settle(host.sign_out().await),
+            Act::SignOut => host.settle(sign_out(host).await),
         }
         Ok(None)
     }
 }
 
-struct Plan {
+pub struct Plan {
     config: Option<PathBuf>,
     client: AccountClientCache<AccountId, Google>,
 }
@@ -394,7 +380,9 @@ mod tests {
         store.save(&second).await.unwrap();
         store.set_active(&first.id()).await.unwrap();
         assert_eq!(
-            plan.switch_account(&tracker, "not/an/id").await.unwrap_err(),
+            plan.switch_account(&tracker, "not/an/id")
+                .await
+                .unwrap_err(),
             "invalid Google account id"
         );
         for id in ["unknown", second.id().as_str()] {

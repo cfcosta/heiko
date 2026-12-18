@@ -53,7 +53,14 @@ pub use self::{
 };
 use crate::{
     http::{self, Dialer, Request, Response, Tls},
-    oauth::random_token,
+    oauth::{
+        IdTokenClaimError,
+        IdTokenExpected,
+        IdTokenIdentity,
+        decode_jwt_payload,
+        random_token,
+        validate_id_token_claims,
+    },
     refusal::Refusal,
 };
 
@@ -80,8 +87,6 @@ pub const CLIENT_SECRET_ENV: &str = "HEIKO_GOOGLE_CLIENT_SECRET";
 
 /// Refresh an access token proactively when less than 60 seconds remain.
 const REFRESH_SKEW_MS: i64 = 60_000;
-/// Allowed clock skew when validating `id_token` expiry (OIDC Core).
-const ID_TOKEN_SKEW_MS: i64 = 60_000;
 
 /// Desktop app OAuth 2.0 client credentials allowlisted for `PLAN_SCOPE`.
 #[derive(Clone, PartialEq, Eq)]
@@ -659,12 +664,6 @@ fn parse_token_response(
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct IdTokenIdentity {
-    pub subject: String,
-    pub email: Option<String>,
-}
-
 /// Validates Google OIDC `id_token` claims received directly from Google's
 /// TLS token endpoint (OIDC Core §3.1.3.7).
 pub(crate) fn validate_id_token(
@@ -676,51 +675,31 @@ pub(crate) fn validate_id_token(
     let token = id_token.ok_or_else(|| {
         GoogleError::InvalidIdToken("missing id_token".into())
     })?;
-    let payload_b64 = token.split('.').nth(1).ok_or_else(|| {
-        GoogleError::InvalidIdToken("malformed JWT structure".into())
-    })?;
-    let bytes = URL_SAFE_NO_PAD.decode(payload_b64).map_err(|e| {
-        GoogleError::InvalidIdToken(format!("bad payload base64: {e}"))
-    })?;
-    let claims: serde_json::Value = serde_json::from_slice(&bytes)
-        .map_err(|e| GoogleError::InvalidIdToken(format!("bad JSON: {e}")))?;
+    let claims = decode_jwt_payload(token).map_err(map_id_token_error)?;
+    validate_id_token_claims(
+        &claims,
+        &IdTokenExpected {
+            issuers: &["https://accounts.google.com", "accounts.google.com"],
+            client_id: expected_aud,
+            nonce: Some(expected_nonce),
+            now_secs: (now_ms / 1000).max(0) as u64,
+        },
+    )
+    .map_err(map_id_token_error)
+}
 
-    let iss = claims.get("iss").and_then(|v| v.as_str()).unwrap_or("");
-    if iss != "https://accounts.google.com" && iss != "accounts.google.com" {
-        return Err(GoogleError::InvalidIdToken(format!(
-            "unexpected issuer `{iss}`"
-        )));
-    }
-    let aud = claims.get("aud").and_then(|v| v.as_str()).unwrap_or("");
-    if aud != expected_aud {
-        return Err(GoogleError::InvalidIdToken("audience mismatch".into()));
-    }
-    let nonce = claims.get("nonce").and_then(|v| v.as_str()).unwrap_or("");
-    if nonce != expected_nonce {
-        return Err(GoogleError::InvalidIdToken("nonce mismatch".into()));
-    }
-    let exp = claims
-        .get("exp")
-        .and_then(|v| v.as_i64())
-        .ok_or_else(|| GoogleError::InvalidIdToken("missing exp".into()))?;
-    if exp.saturating_mul(1000) < now_ms.saturating_sub(ID_TOKEN_SKEW_MS) {
-        return Err(GoogleError::InvalidIdToken("token is expired".into()));
-    }
-    let subject = claims
-        .get("sub")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| GoogleError::InvalidIdToken("missing sub".into()))?
-        .to_owned();
-    let email = claims
-        .get("email")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned);
-
-    Ok(IdTokenIdentity { subject, email })
+fn map_id_token_error(err: IdTokenClaimError) -> GoogleError {
+    let message = match err {
+        IdTokenClaimError::Malformed(msg) => msg,
+        IdTokenClaimError::Issuer(iss) => {
+            format!("unexpected issuer `{}`", iss.unwrap_or_default())
+        }
+        IdTokenClaimError::Audience => "audience mismatch".into(),
+        IdTokenClaimError::Expired => "token is expired".into(),
+        IdTokenClaimError::Nonce => "nonce mismatch".into(),
+        IdTokenClaimError::Subject => "missing sub".into(),
+    };
+    GoogleError::InvalidIdToken(message)
 }
 
 fn non_empty_trimmed(s: &str) -> Option<&str> {

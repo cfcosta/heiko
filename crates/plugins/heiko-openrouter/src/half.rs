@@ -17,16 +17,12 @@ use heiko_ai::{
         OpenRouter,
         OpenRouterAuth,
         OpenRouterModelInfo,
-        SignedIn,
         Store,
         parse_callback,
     },
     refusal::Refusal,
 };
 use heiko_ui_plugin::{
-    HostHalf,
-    PluginHost,
-    PluginInfo,
     ScopedHostCx,
     provider::{
         AccountClientCache,
@@ -36,20 +32,20 @@ use heiko_ui_plugin::{
         ModelCatalogCache,
         ModelOption,
         ModelTier,
-        OAUTH_CANCELLED,
+        OAuthBackend,
         OAuthHost,
+        OAuthHostHalf,
         OAuthPlan,
         Provider,
         StopAction,
         Stopped,
         StoppingRecovery,
         SyncModels,
-        provider_catalog_info,
+        await_oauth_callback,
         refusal_stopped,
         spawn_model_sync,
         sync_account_models,
     },
-    slots::Fills,
 };
 use serde_json::Value;
 
@@ -61,138 +57,126 @@ use crate::{
 };
 
 /// The host half for heiko's registry.
+pub type OpenRouterHost = OAuthHostHalf<OpenRouterBackend>;
+#[allow(non_upper_case_globals)]
+pub const OpenRouterHost: OpenRouterHost = OAuthHostHalf::new();
+
 #[derive(Debug, Clone, Copy, Default)]
-pub struct OpenRouterHost;
+pub struct OpenRouterBackend;
 
-/// What the host half keeps: the provider filling `heiko.provider` and
-/// in-flight sign-in state.
-pub struct Host(OAuthHost<Plan, SignIn>);
-
-impl PluginHost for Host {
-    async fn new(cx: &ScopedHostCx) -> anyhow::Result<Self> {
-        Ok(Self(OAuthHost::new(
-            Plan::new(cx.config_dir().map(ToOwned::to_owned)),
-            cx,
-        )))
-    }
+async fn openrouter_auth(
+    host: &OAuthHost<Plan, SignIn>,
+) -> Result<OpenRouterAuth, String> {
+    let config = host
+        .provider
+        .config
+        .as_ref()
+        .ok_or("this host keeps no sign-ins")?;
+    let store = Store::open_async(config.join("openrouter"))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(OpenRouterAuth::new(store))
 }
 
-impl Host {
-    async fn auth(&self) -> Result<OpenRouterAuth, String> {
-        let config = self
-            .0
-            .provider
-            .config
-            .as_ref()
-            .ok_or("this host keeps no sign-ins")?;
-        let store = Store::open_async(config.join("openrouter"))
-            .await
-            .map_err(|e| e.to_string())?;
-        Ok(OpenRouterAuth::new(store))
-    }
-
-    async fn sign_in(&self) -> Result<(), String> {
-        let auth = self.auth().await?;
-        let loopback = Loopback::bind().await.map_err(|e| e.to_string())?;
-        let attempt = auth.begin_sign_in(&loopback.redirect_uri());
-        let url = attempt.url.as_str().to_owned();
-        let provider = self.0.provider.clone();
-        let cx = self.0.cx.clone();
-        self.0.spawn_sign_in(
-            url.clone(),
-            SignIn::Waiting { url },
-            move |pasted, cancelled| async move {
-                let done: Result<SignedIn, String> = async {
-                    let code = tokio::select! {
-                        res = loopback.wait_for_code() => {
-                            res.map_err(|e| e.to_string())?
-                                .map_err(|e| e.to_string())?
-                        }
-                        Ok(url) = pasted => {
-                            parse_callback(&url).map_err(|e| e.to_string())?
-                        }
-                        _ = cancelled => return Err(OAUTH_CANCELLED.to_owned()),
-                    };
-                    auth.exchange(&code, &attempt.pkce)
+async fn sign_in(host: &OAuthHost<Plan, SignIn>) -> Result<(), String> {
+    let auth = openrouter_auth(host).await?;
+    let loopback = Loopback::bind().await.map_err(|e| e.to_string())?;
+    let attempt = auth.begin_sign_in(&loopback.redirect_uri());
+    let url = attempt.url.as_str().to_owned();
+    let provider = host.provider.clone();
+    let cx = host.cx.clone();
+    host.spawn_sign_in(
+        url.clone(),
+        SignIn::Waiting { url },
+        move |pasted, cancelled| async move {
+            let code = match await_oauth_callback(
+                async {
+                    loopback
+                        .wait_for_code()
                         .await
+                        .map_err(|e| e.to_string())?
                         .map_err(|e| e.to_string())
+                },
+                pasted,
+                cancelled,
+                |url| parse_callback(url).map_err(|e| e.to_string()),
+            )
+            .await
+            {
+                Ok(Some(code)) => code,
+                Ok(None) => return None,
+                Err(error) => {
+                    provider.forget();
+                    return Some(SignIn::Failed { error });
                 }
-                .await;
-                let next = match done {
-                    Err(error) if error == OAUTH_CANCELLED => return None,
-                    Err(error) => SignIn::Failed { error },
-                    Ok(signed_in) => SignIn::Connected {
-                        account: signed_in.account.label,
-                    },
-                };
-                provider.forget();
-                if matches!(next, SignIn::Connected { .. }) {
-                    spawn_model_sync(provider, cx);
-                }
-                Some(next)
-            },
-        );
-        Ok(())
-    }
-
-    async fn sign_out(&self) -> Result<(), String> {
-        let Some((store, account)) = self.0.provider.active_saved().await
-        else {
-            return Ok(());
-        };
-        let auth = OpenRouterAuth::new(store);
-        auth.sign_out(&account).await.map_err(|e| e.to_string())?;
-        self.0.provider.forget();
-        self.0.set(SignIn::None);
-        Ok(())
-    }
-
-    async fn switch(&self, account: &str) -> Result<(), String> {
-        self.0.switch(account).await?;
-        spawn_model_sync(self.0.provider.clone(), self.0.cx.clone());
-        Ok(())
-    }
+            };
+            let next = match auth.exchange(&code, &attempt.pkce).await {
+                Ok(signed_in) => SignIn::Connected {
+                    account: signed_in.account.label,
+                },
+                Err(error) => SignIn::Failed {
+                    error: error.to_string(),
+                },
+            };
+            provider.forget();
+            if matches!(next, SignIn::Connected { .. }) {
+                spawn_model_sync(provider, cx);
+            }
+            Some(next)
+        },
+    );
+    Ok(())
 }
 
-impl HostHalf for OpenRouterHost {
+async fn sign_out(host: &OAuthHost<Plan, SignIn>) -> Result<(), String> {
+    let Some((store, account)) = host.provider.active_saved().await else {
+        return Ok(());
+    };
+    let auth = OpenRouterAuth::new(store);
+    auth.sign_out(&account).await.map_err(|e| e.to_string())?;
+    host.provider.forget();
+    host.set(SignIn::None);
+    Ok(())
+}
+
+impl OAuthBackend for OpenRouterBackend {
     type Plugin = OpenRouterUi;
-    type Host = Host;
+    type Provider = Plan;
+    type SignIn = SignIn;
 
-    fn fill(&self, host: &Host, fills: &mut Fills) {
-        host.0.fill_provider(fills);
+    const CATALOG_SUMMARY: &'static str =
+        "Runs agents through OpenRouter models";
+
+    fn build_provider(cx: &ScopedHostCx) -> Plan {
+        Plan::new(cx.config_dir().map(ToOwned::to_owned))
     }
 
-    async fn catalog(
-        &self,
-        host: &Host,
-        _cx: &ScopedHostCx,
-        _settings: &(),
-    ) -> PluginInfo {
-        provider_catalog_info(
-            host.0.provider.account().is_some(),
-            "Runs agents through OpenRouter models",
-        )
+    async fn is_signed_in(provider: &Plan) -> bool {
+        provider.account().is_some()
     }
 
-    async fn data(&self, host: &Host, _cx: &ScopedHostCx) -> Data {
-        let (sign_in, accounts) = host.0.snapshot().await;
+    async fn data(host: &OAuthHost<Plan, SignIn>, _cx: &ScopedHostCx) -> Data {
+        let (sign_in, accounts) = host.snapshot().await;
         Data { sign_in, accounts }
     }
 
     async fn act(
-        &self,
-        host: &Host,
+        host: &OAuthHost<Plan, SignIn>,
         action: Value,
         _cx: &ScopedHostCx,
     ) -> anyhow::Result<Option<Value>> {
         match serde_json::from_value::<Act>(action)? {
-            Act::SignIn => host.0.settle(host.sign_in().await),
-            Act::Callback { url } => host.0.paste(url),
-            Act::Cancel => host.0.cancel(SignIn::None),
+            Act::SignIn => host.settle(sign_in(host).await),
+            Act::Callback { url } => host.paste(url),
+            Act::Cancel => host.cancel(SignIn::None),
             Act::Switch { account } => {
-                host.0.settle(host.switch(&account).await);
+                let res = host.switch(&account).await;
+                if res.is_ok() {
+                    spawn_model_sync(host.provider.clone(), host.cx.clone());
+                }
+                host.settle(res);
             }
-            Act::SignOut => host.0.settle(host.sign_out().await),
+            Act::SignOut => host.settle(sign_out(host).await),
         }
         Ok(None)
     }
@@ -200,7 +184,7 @@ impl HostHalf for OpenRouterHost {
 
 const DEFAULT_OPENROUTER_CONTEXT: u64 = 128_000;
 
-struct Plan {
+pub struct Plan {
     config: Option<PathBuf>,
     client: AccountClientCache<AccountId, OpenRouter>,
     catalog: ModelCatalogCache,
@@ -532,7 +516,9 @@ mod tests {
         store.save(&second).await.unwrap();
         store.set_active(&first.id).await.unwrap();
         assert_eq!(
-            plan.switch_account(&tracker, "not/an/id").await.unwrap_err(),
+            plan.switch_account(&tracker, "not/an/id")
+                .await
+                .unwrap_err(),
             "invalid OpenRouter account id"
         );
         for id in ["unknown", second.id.as_str()] {

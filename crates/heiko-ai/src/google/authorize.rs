@@ -6,7 +6,12 @@ use std::{fmt, io};
 use url::Url;
 
 use super::{GoogleError, SCOPES};
-use crate::oauth::{CallbackError, LoopbackListener, read_callback_pairs};
+use crate::oauth::{
+    CallbackError,
+    Loopback as OAuthLoopback,
+    parse_redirect_pairs,
+    read_callback_pairs,
+};
 pub use crate::oauth::{Pkce, RedirectUri};
 
 /// The loopback callback path Google redirects to. Only the port may vary.
@@ -121,21 +126,9 @@ impl SignIn {
     /// the user, or raw HTTP request target `/oauth2callback?code=...`) and
     /// extracts the single-use authorization code.
     pub fn callback(&self, raw: &str) -> Result<Callback, GoogleError> {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            return Err(GoogleError::InvalidCallback(
-                "could not parse callback URL".into(),
-            ));
-        }
-        let parsed = Url::parse(trimmed)
-            .or_else(|_| Url::parse(&format!("http://127.0.0.1{trimmed}")))
-            .map_err(|_| {
-                GoogleError::InvalidCallback(
-                    "could not parse callback URL".into(),
-                )
-            })?;
-        let pairs: Vec<(String, String)> =
-            parsed.query_pairs().into_owned().collect();
+        let pairs = parse_redirect_pairs(raw).map_err(|_| {
+            GoogleError::InvalidCallback("could not parse callback URL".into())
+        })?;
         let checked =
             read_callback_pairs(&pairs, Some(&self.state)).map_err(|err| {
                 match err {
@@ -158,29 +151,31 @@ impl SignIn {
     }
 }
 
+const SUCCESS_PAGE: &str =
+    "Google AI Ultra sign-in received. You may close this tab.";
+
 /// Loopback listener on `127.0.0.1` waiting for Google's OAuth redirect.
 #[derive(Debug)]
-pub struct Loopback {
-    inner: LoopbackListener,
-}
+pub struct Loopback(OAuthLoopback);
 
 impl Loopback {
     /// Binds `127.0.0.1:8787`, falling back to any free ephemeral port.
     pub async fn bind() -> io::Result<Self> {
-        Ok(Self {
-            inner: LoopbackListener::bind(PREFERRED_PORT).await?,
-        })
+        Ok(Self(
+            OAuthLoopback::bind(PREFERRED_PORT, CALLBACK_PATH, SUCCESS_PAGE)
+                .await?,
+        ))
     }
 
     /// Binds an explicit port (`0` for any free ephemeral port).
     pub async fn bind_port(port: u16) -> io::Result<Self> {
-        Ok(Self {
-            inner: LoopbackListener::bind_port(port).await?,
-        })
+        Ok(Self(
+            OAuthLoopback::bind_port(port, CALLBACK_PATH, SUCCESS_PAGE).await?,
+        ))
     }
 
     pub fn redirect_uri(&self) -> RedirectUri {
-        self.inner.redirect_uri_for(CALLBACK_PATH)
+        self.0.redirect_uri()
     }
 
     /// Waits for Google's redirect on `/oauth2callback` and validates it
@@ -189,12 +184,6 @@ impl Loopback {
         &self,
         attempt: &SignIn,
     ) -> Result<Callback, GoogleError> {
-        self.inner
-            .wait_for_callback(
-                CALLBACK_PATH,
-                "Google AI Ultra sign-in received. You may close this tab.",
-                |target| attempt.callback(target),
-            )
-            .await?
+        self.0.wait(|target| attempt.callback(target)).await?
     }
 }

@@ -6,11 +6,12 @@ use std::{
     fs,
     future::Future,
     io::{self, Write as _},
+    marker::PhantomData,
     path::{Path, PathBuf},
     time::Duration,
 };
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
 /// Resolves heiko's user config directory (`$XDG_CONFIG_HOME/heiko` when set to
@@ -134,6 +135,307 @@ pub trait AccountStore: Sized + Send + Sync {
         &self,
         id: &AccountId,
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
+}
+
+/// Errors from [`DirAccountStore`].
+#[derive(Debug, thiserror::Error)]
+pub enum DirStoreError {
+    #[error("storage error at {}: {error}", path.display())]
+    Io { path: PathBuf, error: io::Error },
+    #[error("corrupt record at {}: {error}", path.display())]
+    Corrupt {
+        path: PathBuf,
+        error: serde_json::Error,
+    },
+}
+
+impl From<DirStoreError> for io::Error {
+    fn from(err: DirStoreError) -> Self {
+        match err {
+            DirStoreError::Io { error, .. } => error,
+            DirStoreError::Corrupt { error, .. } => {
+                io::Error::new(io::ErrorKind::InvalidData, error)
+            }
+        }
+    }
+}
+
+/// Directory-backed JSON account store:
+///
+/// ```text
+/// <root>/                    0700
+///   active                   active account id (atomic 0600)
+///   accounts/<id>.json       one SavedAccount record (atomic 0600)
+///   accounts/<id>.lock       per-account flock
+/// ```
+pub struct DirAccountStore<R> {
+    root: PathBuf,
+    _record: PhantomData<fn() -> R>,
+}
+
+impl<R> fmt::Debug for DirAccountStore<R> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DirAccountStore")
+            .field("root", &self.root)
+            .finish()
+    }
+}
+
+impl<R> Clone for DirAccountStore<R> {
+    fn clone(&self) -> Self {
+        Self {
+            root: self.root.clone(),
+            _record: PhantomData,
+        }
+    }
+}
+
+impl<R> DirAccountStore<R> {
+    /// Handle pointing at `root` without touching disk.
+    pub fn at(root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            _record: PhantomData,
+        }
+    }
+
+    /// Creates `root` and `root/accounts` with `0700` permissions.
+    pub fn open(root: impl Into<PathBuf>) -> Result<Self, DirStoreError> {
+        let store = Self::at(root);
+        create_private_dir(&store.root).map_err(|error| DirStoreError::Io {
+            path: store.root.clone(),
+            error,
+        })?;
+        let accounts = store.accounts_dir();
+        create_private_dir(&accounts).map_err(|error| DirStoreError::Io {
+            path: accounts,
+            error,
+        })?;
+        Ok(store)
+    }
+
+    /// Async counterpart to [`Self::open`].
+    pub async fn open_async(
+        root: impl Into<PathBuf>,
+    ) -> Result<Self, DirStoreError> {
+        let store = Self::at(root);
+        create_private_dir_async(&store.root)
+            .await
+            .map_err(|error| DirStoreError::Io {
+                path: store.root.clone(),
+                error,
+            })?;
+        let accounts = store.accounts_dir();
+        create_private_dir_async(&accounts).await.map_err(|error| {
+            DirStoreError::Io {
+                path: accounts,
+                error,
+            }
+        })?;
+        Ok(store)
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn accounts_dir(&self) -> PathBuf {
+        self.root.join("accounts")
+    }
+
+    pub fn account_path(&self, id: &AccountId) -> PathBuf {
+        self.accounts_dir().join(format!("{}.json", id.as_str()))
+    }
+
+    pub fn active_path(&self) -> PathBuf {
+        self.root.join("active")
+    }
+
+    pub fn lock_path(&self, id: &AccountId) -> PathBuf {
+        self.accounts_dir().join(format!("{}.lock", id.as_str()))
+    }
+
+    /// Acquires the per-account OS lock file until the returned guard drops.
+    pub async fn lock(
+        &self,
+        id: &AccountId,
+    ) -> Result<AccountLock, DirStoreError> {
+        let path = self.lock_path(id);
+        AccountLock::acquire(&path)
+            .await
+            .map_err(|error| DirStoreError::Io { path, error })
+    }
+
+    /// Removes the record file for `id` if it exists.
+    pub async fn remove(&self, id: &AccountId) -> Result<(), DirStoreError> {
+        let path = self.account_path(id);
+        remove_if_exists_async(&path)
+            .await
+            .map_err(|error| DirStoreError::Io { path, error })
+    }
+
+    /// Synchronously returns the active account id, if set and valid.
+    pub fn active(&self) -> Result<Option<AccountId>, DirStoreError> {
+        let path = self.active_path();
+        let text = ignore_not_found(fs::read_to_string(&path))
+            .map_err(|error| DirStoreError::Io { path, error })?;
+        Ok(text.as_deref().and_then(AccountId::parse))
+    }
+
+    /// Async counterpart to [`Self::active`].
+    pub async fn active_async(
+        &self,
+    ) -> Result<Option<AccountId>, DirStoreError> {
+        let path = self.active_path();
+        let text = ignore_not_found(tokio::fs::read_to_string(&path).await)
+            .map_err(|error| DirStoreError::Io { path, error })?;
+        Ok(text.as_deref().and_then(AccountId::parse))
+    }
+
+    /// Atomically writes `id` to the active file.
+    pub async fn set_active(
+        &self,
+        id: &AccountId,
+    ) -> Result<(), DirStoreError> {
+        let path = self.active_path();
+        write_private_async(&path, id.as_str().as_bytes())
+            .await
+            .map_err(|error| DirStoreError::Io { path, error })
+    }
+
+    /// Clears the active account marker.
+    pub async fn clear_active(&self) -> Result<(), DirStoreError> {
+        let path = self.active_path();
+        remove_if_exists_async(&path)
+            .await
+            .map_err(|error| DirStoreError::Io { path, error })
+    }
+}
+
+impl<R: SavedAccount + Serialize> DirAccountStore<R> {
+    /// Atomically writes `record` to `accounts/<id>.json` with `0600` perms.
+    pub async fn save(&self, record: &R) -> Result<(), DirStoreError> {
+        let path = self.account_path(&record.id());
+        let bytes = serde_json::to_vec_pretty(record).map_err(|error| {
+            DirStoreError::Corrupt {
+                path: path.clone(),
+                error,
+            }
+        })?;
+        write_private_async(&path, &bytes)
+            .await
+            .map_err(|error| DirStoreError::Io { path, error })
+    }
+}
+
+impl<R: DeserializeOwned> DirAccountStore<R> {
+    /// Synchronously loads one record by `id`, or `None` if missing.
+    pub fn load(&self, id: &AccountId) -> Result<Option<R>, DirStoreError> {
+        let path = self.account_path(id);
+        let Some(bytes) =
+            ignore_not_found(fs::read(&path)).map_err(|error| {
+                DirStoreError::Io {
+                    path: path.clone(),
+                    error,
+                }
+            })?
+        else {
+            return Ok(None);
+        };
+        serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|error| DirStoreError::Corrupt { path, error })
+    }
+
+    /// Async counterpart to [`Self::load`].
+    pub async fn load_async(
+        &self,
+        id: &AccountId,
+    ) -> Result<Option<R>, DirStoreError> {
+        let path = self.account_path(id);
+        let Some(bytes) = ignore_not_found(tokio::fs::read(&path).await)
+            .map_err(|error| DirStoreError::Io {
+                path: path.clone(),
+                error,
+            })?
+        else {
+            return Ok(None);
+        };
+        serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|error| DirStoreError::Corrupt { path, error })
+    }
+
+    /// Loads every valid `accounts/<id>.json` record (returns empty if the
+    /// directory does not exist yet).
+    pub async fn accounts(&self) -> Result<Vec<R>, DirStoreError> {
+        let dir = self.accounts_dir();
+        let Some(mut entries) = ignore_not_found(
+            tokio::fs::read_dir(&dir).await,
+        )
+        .map_err(|error| DirStoreError::Io {
+            path: dir.clone(),
+            error,
+        })?
+        else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::new();
+        while let Some(entry) =
+            entries
+                .next_entry()
+                .await
+                .map_err(|error| DirStoreError::Io {
+                    path: dir.clone(),
+                    error,
+                })?
+        {
+            let path = entry.path();
+            let id = path
+                .extension()
+                .is_some_and(|ext| ext == "json")
+                .then(|| path.file_stem()?.to_str().and_then(AccountId::parse))
+                .flatten();
+            if let Some(id) = id
+                && let Some(record) = self.load_async(&id).await?
+            {
+                out.push(record);
+            }
+        }
+        Ok(out)
+    }
+}
+
+impl<R: SavedAccount + DeserializeOwned + Send + Sync> AccountStore
+    for DirAccountStore<R>
+{
+    type Record = R;
+    type Error = DirStoreError;
+
+    fn at(root: impl Into<PathBuf>) -> Self {
+        Self::at(root)
+    }
+
+    async fn accounts(&self) -> Result<Vec<R>, DirStoreError> {
+        let mut out = self.accounts().await?;
+        out.sort_by(|a, b| a.label().cmp(b.label()));
+        Ok(out)
+    }
+
+    async fn load_async(
+        &self,
+        id: &AccountId,
+    ) -> Result<Option<R>, DirStoreError> {
+        self.load_async(id).await
+    }
+
+    async fn active_async(&self) -> Result<Option<AccountId>, DirStoreError> {
+        self.active_async().await
+    }
+
+    async fn set_active(&self, id: &AccountId) -> Result<(), DirStoreError> {
+        self.set_active(id).await
+    }
 }
 
 /// An account's lock file, locked via OS `flock`; dropping it unlocks.
@@ -285,32 +587,6 @@ pub(crate) fn ignore_not_found<T>(
 
 pub(crate) async fn remove_if_exists_async(path: &Path) -> io::Result<()> {
     ignore_not_found(tokio::fs::remove_file(path).await).map(|_| ())
-}
-
-pub(crate) async fn load_json_entries_async<T: serde::de::DeserializeOwned>(
-    dir: &Path,
-    matches_name: impl Fn(&str) -> bool,
-) -> io::Result<Vec<T>> {
-    let Some(mut entries) = ignore_not_found(tokio::fs::read_dir(dir).await)?
-    else {
-        return Ok(Vec::new());
-    };
-    let mut out = Vec::new();
-    while let Some(entry) = entries.next_entry().await? {
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        if !matches_name(name) {
-            continue;
-        }
-        if let Ok(bytes) = tokio::fs::read(entry.path()).await
-            && let Ok(record) = serde_json::from_slice::<T>(&bytes)
-        {
-            out.push(record);
-        }
-    }
-    Ok(out)
 }
 
 /// Companion backup path `<file>.corrupt` beside `path`.

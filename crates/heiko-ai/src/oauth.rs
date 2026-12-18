@@ -18,6 +18,106 @@ use tokio::{
 };
 use url::Url;
 
+/// Clock-skew leeway accepted when validating OIDC ID-token `exp` claims.
+pub const ID_TOKEN_LEEWAY_SECS: u64 = 60;
+
+/// Expected OIDC ID-token claims.
+#[derive(Debug, Clone)]
+pub struct IdTokenExpected<'a> {
+    pub issuers: &'a [&'a str],
+    pub client_id: &'a str,
+    pub nonce: Option<&'a str>,
+    /// Current Unix timestamp in seconds.
+    pub now_secs: u64,
+}
+
+/// Validated identity extracted from an OIDC ID token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdTokenIdentity {
+    pub subject: String,
+    pub email: Option<String>,
+}
+
+/// Failure modes for OIDC ID-token claim validation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IdTokenClaimError {
+    Malformed(String),
+    Issuer(Option<String>),
+    Audience,
+    Expired,
+    Nonce,
+    Subject,
+}
+
+/// Decodes the base64url JSON payload (middle segment) of a JWT without
+/// verifying its signature (for tokens received directly from a TLS token
+/// endpoint or after separate JWKS verification).
+pub fn decode_jwt_payload(
+    token: &str,
+) -> Result<serde_json::Value, IdTokenClaimError> {
+    let payload_b64 = token.split('.').nth(1).ok_or_else(|| {
+        IdTokenClaimError::Malformed("malformed JWT structure".into())
+    })?;
+    let bytes = URL_SAFE_NO_PAD.decode(payload_b64).map_err(|e| {
+        IdTokenClaimError::Malformed(format!("bad payload base64: {e}"))
+    })?;
+    let claims: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|e| IdTokenClaimError::Malformed(format!("bad JSON: {e}")))?;
+    if !claims.is_object() {
+        return Err(IdTokenClaimError::Malformed(
+            "JWT payload is not a JSON object".into(),
+        ));
+    }
+    Ok(claims)
+}
+
+/// Validates standard OIDC ID-token claims (`iss`, `aud`/`azp`, `exp`,
+/// optional `nonce`, `sub`, optional `email`) in fixed order.
+pub fn validate_id_token_claims(
+    claims: &serde_json::Value,
+    expected: &IdTokenExpected<'_>,
+) -> Result<IdTokenIdentity, IdTokenClaimError> {
+    use serde_json::Value;
+    let text = |name: &str| claims.get(name).and_then(Value::as_str);
+    let iss = text("iss");
+    if !iss.is_some_and(|actual| expected.issuers.contains(&actual)) {
+        return Err(IdTokenClaimError::Issuer(iss.map(str::to_owned)));
+    }
+    let audience_ok = match claims.get("aud") {
+        Some(Value::String(aud)) => aud == expected.client_id,
+        Some(Value::Array(auds)) => {
+            auds.iter()
+                .any(|aud| aud.as_str() == Some(expected.client_id))
+                && (auds.len() == 1 || text("azp") == Some(expected.client_id))
+        }
+        _ => false,
+    };
+    if !audience_ok {
+        return Err(IdTokenClaimError::Audience);
+    }
+    match claims.get("exp").and_then(Value::as_u64) {
+        Some(exp)
+            if exp
+                .checked_add(ID_TOKEN_LEEWAY_SECS)
+                .is_none_or(|end| end > expected.now_secs) => {}
+        _ => return Err(IdTokenClaimError::Expired),
+    }
+    if let Some(nonce) = expected.nonce
+        && text("nonce") != Some(nonce)
+    {
+        return Err(IdTokenClaimError::Nonce);
+    }
+    let subject = text("sub")
+        .filter(|sub| !sub.trim().is_empty())
+        .ok_or(IdTokenClaimError::Subject)?;
+    Ok(IdTokenIdentity {
+        subject: subject.to_owned(),
+        email: text("email")
+            .filter(|email| !email.trim().is_empty())
+            .map(str::to_owned),
+    })
+}
+
 /// Cryptographically random bytes from the OS CSPRNG.
 pub fn random_bytes<const N: usize>() -> [u8; N] {
     let mut bytes = [0u8; N];
@@ -272,6 +372,26 @@ pub fn read_callback_pairs(
     })
 }
 
+/// Parses a full redirect URL (`http://127.0.0.1:.../callback?code=...`) or
+/// a relative request target (`/callback?code=...`) into query pairs, returning
+/// an error message when the input is empty or not a valid URL.
+pub fn parse_redirect_pairs(
+    raw: &str,
+) -> Result<Vec<(String, String)>, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("empty callback URL".into());
+    }
+    let parsed = if trimmed.starts_with('/') {
+        Url::parse(&format!("http://127.0.0.1{trimmed}"))
+    } else {
+        Url::parse(trimmed)
+            .or_else(|_| Url::parse(&format!("http://127.0.0.1{trimmed}")))
+    }
+    .map_err(|e| e.to_string())?;
+    Ok(parsed.query_pairs().into_owned().collect())
+}
+
 /// Checks an HTTP request target against `path` and `state` in order: path,
 /// `state` (even on an error), OAuth error, and single `code`.
 pub fn read_callback(
@@ -378,6 +498,65 @@ impl LoopbackListener {
             let _ = reply(&mut socket, status, &page).await;
             return Ok(outcome);
         }
+    }
+}
+
+/// Configured OAuth loopback endpoint bound to a fixed callback path and
+/// browser success page.
+#[derive(Debug)]
+pub struct Loopback {
+    listener: LoopbackListener,
+    callback_path: &'static str,
+    success_page: &'static str,
+}
+
+impl Loopback {
+    /// Binds `127.0.0.1:preferred_port`, falling back to any ephemeral port.
+    pub async fn bind(
+        preferred_port: u16,
+        callback_path: &'static str,
+        success_page: &'static str,
+    ) -> io::Result<Self> {
+        Ok(Self {
+            listener: LoopbackListener::bind(preferred_port).await?,
+            callback_path,
+            success_page,
+        })
+    }
+
+    /// Binds an explicit port (`0` for any ephemeral port).
+    pub async fn bind_port(
+        port: u16,
+        callback_path: &'static str,
+        success_page: &'static str,
+    ) -> io::Result<Self> {
+        Ok(Self {
+            listener: LoopbackListener::bind_port(port).await?,
+            callback_path,
+            success_page,
+        })
+    }
+
+    pub fn port(&self) -> u16 {
+        self.listener.port()
+    }
+
+    pub fn redirect_uri(&self) -> RedirectUri {
+        self.listener.redirect_uri_for(self.callback_path)
+    }
+
+    pub fn redirect_uri_string(&self) -> String {
+        self.listener.redirect_uri(self.callback_path)
+    }
+
+    pub async fn wait<T, E, F>(&self, check: F) -> io::Result<Result<T, E>>
+    where
+        E: CallbackFailure,
+        F: FnMut(&str) -> Result<T, E>,
+    {
+        self.listener
+            .wait_for_callback(self.callback_path, self.success_page, check)
+            .await
     }
 }
 

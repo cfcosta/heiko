@@ -363,8 +363,10 @@ async fn store_files_are_pinned() {
     let id = record.id.as_str().to_owned();
     store.save(&record).await.unwrap();
     assert_eq!(
-        std::fs::read_to_string(root.join(format!("account-{id}.json")))
-            .unwrap(),
+        std::fs::read_to_string(
+            root.join("accounts").join(format!("{id}.json"))
+        )
+        .unwrap(),
         format!(
             "{{\n  \"id\": \"{id}\",\n  \"label\": \"heiko-key\",\n  \
              \"api_key\": \"sk-or-v1-secret\"\n}}"
@@ -376,19 +378,13 @@ async fn store_files_are_pinned() {
         Some(&record)
     );
 
-    let active = root.join("active.json");
+    let active = root.join("active");
     store.set_active(&record.id).await.unwrap();
-    assert_eq!(
-        std::fs::read_to_string(&active).unwrap(),
-        format!("{{\n  \"account\": \"{id}\"\n}}")
-    );
+    assert_eq!(std::fs::read_to_string(&active).unwrap(), id);
     assert_eq!(store.active().unwrap(), Some(record.id.clone()));
     assert_eq!(store.active_async().await.unwrap(), Some(record.id.clone()));
 
     store.clear_active().await.unwrap();
-    assert_eq!(
-        std::fs::read_to_string(&active).unwrap(),
-        "{\n  \"account\": null\n}"
-    );
+    assert!(!active.exists());
     assert_eq!(store.active().unwrap(), None);
 }

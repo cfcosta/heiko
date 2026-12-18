@@ -16,7 +16,6 @@
 
 use std::{
     fmt,
-    fs,
     io,
     path::{Path, PathBuf},
     time::Duration,
@@ -25,16 +24,26 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{ChatGptError, PLAN_USAGE_SCOPE};
-pub use crate::files::AccountId;
 pub(crate) use crate::files::AccountLock;
+pub use crate::files::{AccountId, AccountStore, SavedAccount};
 use crate::files::{
-    create_private_dir,
-    create_private_dir_async,
+    DirAccountStore,
+    DirStoreError,
     default_config_dir,
-    ignore_not_found,
-    write_private_async,
     write_private_temp_async,
 };
+
+impl From<DirStoreError> for ChatGptError {
+    fn from(err: DirStoreError) -> Self {
+        match err {
+            DirStoreError::Io { path, error } => Self::Storage { path, error },
+            DirStoreError::Corrupt { path, error } => Self::Corrupt {
+                path,
+                message: error.to_string(),
+            },
+        }
+    }
+}
 
 /// This host's `ext_agent_host_id`: opaque, made once, never
 /// user-identifying, and not a credential.
@@ -211,10 +220,24 @@ impl Credentials {
     }
 }
 
+impl SavedAccount for Credentials {
+    fn id(&self) -> AccountId {
+        Credentials::id(self)
+    }
+
+    fn label(&self) -> &str {
+        &self.label
+    }
+
+    fn is_signed_in(&self) -> bool {
+        self.has_tokens()
+    }
+}
+
 /// The saved accounts, the active one and this host's id.
 #[derive(Debug, Clone)]
 pub struct Store {
-    dir: PathBuf,
+    inner: DirAccountStore<Credentials>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -233,30 +256,25 @@ impl Store {
 
     /// A handle pointing at `dir` without touching the filesystem.
     pub fn at(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
+        Self {
+            inner: DirAccountStore::at(dir),
+        }
     }
 
     /// The store in `dir`, created (owner only) if missing.
     pub fn open(dir: impl Into<PathBuf>) -> Result<Self, ChatGptError> {
-        let dir = dir.into();
-        create_private_dir(&dir.join("accounts"))
-            .and_then(|()| create_private_dir(&dir))
-            .map_err(|error| storage(&dir, error))?;
-        Ok(Self { dir })
+        Ok(Self {
+            inner: DirAccountStore::open(dir)?,
+        })
     }
 
     /// Async counterpart to [`Self::open`].
     pub async fn open_async(
         dir: impl Into<PathBuf>,
     ) -> Result<Self, ChatGptError> {
-        let dir = dir.into();
-        create_private_dir_async(&dir.join("accounts"))
-            .await
-            .map_err(|error| storage(&dir, error))?;
-        create_private_dir_async(&dir)
-            .await
-            .map_err(|error| storage(&dir, error))?;
-        Ok(Self { dir })
+        Ok(Self {
+            inner: DirAccountStore::open_async(dir).await?,
+        })
     }
 
     /// The store at [`Self::default_dir`].
@@ -265,31 +283,23 @@ impl Store {
     }
 
     pub fn dir(&self) -> &Path {
-        &self.dir
-    }
-
-    fn account_path(&self, id: &AccountId) -> PathBuf {
-        self.dir.join("accounts").join(format!("{id}.json"))
+        self.inner.root()
     }
 
     pub fn load(&self, id: &AccountId) -> Result<Credentials, ChatGptError> {
-        let path = self.account_path(id);
-        let text = ignore_not_found(fs::read_to_string(&path))
-            .map_err(|error| storage(&path, error))?;
-        parse_account_record(&path, id, text)
+        self.inner
+            .load(id)?
+            .ok_or_else(|| ChatGptError::UnknownAccount(id.to_string()))
     }
 
     pub fn active(&self) -> Result<Option<AccountId>, ChatGptError> {
-        let path = self.dir.join("active");
-        let text = ignore_not_found(fs::read_to_string(&path))
-            .map_err(|error| storage(&path, error))?;
-        Ok(text.as_deref().and_then(AccountId::parse))
+        Ok(self.inner.active()?)
     }
 
     /// This host's id, made and saved the first time it is asked for.
     /// Racing processes agree on one: the first to link its file wins.
     pub async fn host_id(&self) -> Result<HostId, ChatGptError> {
-        let path = self.dir.join("host.json");
+        let path = self.dir().join("host.json");
         match self.read_host(&path).await {
             Ok(id) => return Ok(id),
             Err(ChatGptError::Storage { error, .. })
@@ -329,10 +339,10 @@ impl Store {
         &self,
         id: &AccountId,
     ) -> Result<Credentials, ChatGptError> {
-        let path = self.account_path(id);
-        let text = ignore_not_found(tokio::fs::read_to_string(&path).await)
-            .map_err(|error| storage(&path, error))?;
-        parse_account_record(&path, id, text)
+        self.inner
+            .load_async(id)
+            .await?
+            .ok_or_else(|| ChatGptError::UnknownAccount(id.to_string()))
     }
 
     /// Saves `credentials` under their id, replacing the old record whole.
@@ -340,36 +350,12 @@ impl Store {
         &self,
         credentials: &Credentials,
     ) -> Result<(), ChatGptError> {
-        let path = self.account_path(&credentials.id());
-        let text = serde_json::to_string_pretty(credentials)
-            .expect("credentials serialize");
-        write_private_async(&path, text.as_bytes())
-            .await
-            .map_err(|error| storage(&path, error))
+        Ok(self.inner.save(credentials).await?)
     }
 
     /// Every saved registration, by label.
     pub async fn accounts(&self) -> Result<Vec<Credentials>, ChatGptError> {
-        let dir = self.dir.join("accounts");
-        let mut entries = tokio::fs::read_dir(&dir)
-            .await
-            .map_err(|error| storage(&dir, error))?;
-        let mut accounts = Vec::new();
-        while let Some(entry) = entries
-            .next_entry()
-            .await
-            .map_err(|error| storage(&dir, error))?
-        {
-            let path = entry.path();
-            let id = path
-                .extension()
-                .is_some_and(|ext| ext == "json")
-                .then(|| path.file_stem()?.to_str().and_then(AccountId::parse))
-                .flatten();
-            if let Some(id) = id {
-                accounts.push(self.load_async(&id).await?);
-            }
-        }
+        let mut accounts = self.inner.accounts().await?;
         accounts.sort_by(|a, b| a.label.cmp(&b.label));
         Ok(accounts)
     }
@@ -378,18 +364,12 @@ impl Store {
     pub async fn active_async(
         &self,
     ) -> Result<Option<AccountId>, ChatGptError> {
-        let path = self.dir.join("active");
-        let text = ignore_not_found(tokio::fs::read_to_string(&path).await)
-            .map_err(|error| storage(&path, error))?;
-        Ok(text.as_deref().and_then(AccountId::parse))
+        Ok(self.inner.active_async().await?)
     }
 
     pub async fn set_active(&self, id: &AccountId) -> Result<(), ChatGptError> {
         self.load_async(id).await?;
-        let path = self.dir.join("active");
-        write_private_async(&path, id.as_str().as_bytes())
-            .await
-            .map_err(|error| storage(&path, error))
+        Ok(self.inner.set_active(id).await?)
     }
 
     /// A label for a new record: its email, made distinct from the other
@@ -415,10 +395,35 @@ impl Store {
         &self,
         id: &AccountId,
     ) -> Result<AccountLock, ChatGptError> {
-        let path = self.dir.join("accounts").join(format!("{id}.lock"));
-        AccountLock::acquire(&path)
-            .await
-            .map_err(|error| storage(&path, error))
+        Ok(self.inner.lock(id).await?)
+    }
+}
+
+impl AccountStore for Store {
+    type Record = Credentials;
+    type Error = ChatGptError;
+
+    fn at(root: impl Into<PathBuf>) -> Self {
+        Self::at(root)
+    }
+
+    async fn accounts(&self) -> Result<Vec<Credentials>, ChatGptError> {
+        Store::accounts(self).await
+    }
+
+    async fn load_async(
+        &self,
+        id: &AccountId,
+    ) -> Result<Option<Credentials>, ChatGptError> {
+        Ok(self.inner.load_async(id).await?)
+    }
+
+    async fn active_async(&self) -> Result<Option<AccountId>, ChatGptError> {
+        Store::active_async(self).await
+    }
+
+    async fn set_active(&self, id: &AccountId) -> Result<(), ChatGptError> {
+        Store::set_active(self, id).await
     }
 }
 
@@ -449,17 +454,6 @@ fn pick_label(
         count += 1;
     }
     label
-}
-
-fn parse_account_record(
-    path: &Path,
-    id: &AccountId,
-    text: Option<String>,
-) -> Result<Credentials, ChatGptError> {
-    let text =
-        text.ok_or_else(|| ChatGptError::UnknownAccount(id.to_string()))?;
-    serde_json::from_str(&text)
-        .map_err(|error| corrupt(path, error.to_string()))
 }
 
 fn storage(path: &Path, error: io::Error) -> ChatGptError {

@@ -19,12 +19,21 @@ use super::GoogleError;
 pub(crate) use crate::files::AccountLock;
 pub use crate::files::{AccountId, AccountStore, SavedAccount};
 use crate::files::{
+    DirAccountStore,
+    DirStoreError,
     create_private_dir_async,
-    ignore_not_found,
-    load_json_entries_async,
     remove_if_exists_async,
     write_private_async,
 };
+
+impl From<DirStoreError> for GoogleError {
+    fn from(err: DirStoreError) -> Self {
+        match err {
+            DirStoreError::Io { error, .. } => Self::Io(error),
+            DirStoreError::Corrupt { error, .. } => Self::Json(error),
+        }
+    }
+}
 
 /// OAuth tokens for a signed-in Google AI Ultra account.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,36 +107,23 @@ impl SavedAccount for AccountRecord {
 /// Directory-backed store for Google AI Ultra accounts.
 #[derive(Debug, Clone)]
 pub struct Store {
-    root: PathBuf,
+    inner: DirAccountStore<AccountRecord>,
 }
 
 impl Store {
     /// Creates `$root` and `$root/accounts` with `0700` permissions.
     pub async fn open_async(root: impl Into<PathBuf>) -> io::Result<Self> {
-        let store = Self::at(root);
-        create_private_dir_async(&store.root).await?;
-        create_private_dir_async(&store.accounts_dir()).await?;
-        Ok(store)
+        Ok(Self {
+            inner: DirAccountStore::open_async(root).await?,
+        })
     }
 
     pub fn root(&self) -> &Path {
-        &self.root
-    }
-
-    fn accounts_dir(&self) -> PathBuf {
-        self.root.join("accounts")
-    }
-
-    fn account_path(&self, id: &AccountId) -> PathBuf {
-        self.accounts_dir().join(format!("{}.json", id.as_str()))
-    }
-
-    fn active_path(&self) -> PathBuf {
-        self.root.join("active")
+        self.inner.root()
     }
 
     fn reconsent_path(&self) -> PathBuf {
-        self.root.join("reconsent")
+        self.root().join("reconsent")
     }
 
     /// Holds `id`'s lock file until the guard drops: instances and
@@ -137,8 +133,7 @@ impl Store {
         &self,
         id: &AccountId,
     ) -> Result<AccountLock, GoogleError> {
-        let path = self.accounts_dir().join(format!("{}.lock", id.as_str()));
-        Ok(AccountLock::acquire(&path).await?)
+        Ok(self.inner.lock(id).await?)
     }
 
     /// Atomically saves `record` with `0600` permissions.
@@ -146,10 +141,7 @@ impl Store {
         &self,
         record: &AccountRecord,
     ) -> Result<(), GoogleError> {
-        let bytes = serde_json::to_vec_pretty(record)?;
-        let path = self.account_path(&record.id());
-        write_private_async(&path, &bytes).await?;
-        Ok(())
+        Ok(self.inner.save(record).await?)
     }
 
     /// Synchronously loads one account record by `id`, or `None` if not found.
@@ -157,23 +149,17 @@ impl Store {
         &self,
         id: &AccountId,
     ) -> Result<Option<AccountRecord>, GoogleError> {
-        ignore_not_found(std::fs::read(self.account_path(id)))?
-            .map(|bytes| serde_json::from_slice(&bytes))
-            .transpose()
-            .map_err(Into::into)
+        Ok(self.inner.load(id)?)
     }
 
     /// Synchronously returns the active account id, if one is set and valid.
     pub fn active(&self) -> Result<Option<AccountId>, GoogleError> {
-        Ok(
-            ignore_not_found(std::fs::read_to_string(self.active_path()))?
-                .and_then(|contents| AccountId::parse(&contents)),
-        )
+        Ok(self.inner.active()?)
     }
 
     /// Clears the active account marker.
     pub async fn clear_active(&self) -> Result<(), GoogleError> {
-        Ok(remove_if_exists_async(&self.active_path()).await?)
+        Ok(self.inner.clear_active().await?)
     }
 
     /// Whether the previous sign-in came back short (missing scope or refresh
@@ -188,7 +174,7 @@ impl Store {
         needed: bool,
     ) -> Result<(), GoogleError> {
         if needed {
-            create_private_dir_async(&self.root).await?;
+            create_private_dir_async(self.root()).await?;
             write_private_async(&self.reconsent_path(), b"1").await?;
         } else {
             remove_if_exists_async(&self.reconsent_path()).await?;
@@ -202,16 +188,14 @@ impl AccountStore for Store {
     type Error = GoogleError;
 
     fn at(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            inner: DirAccountStore::at(root),
+        }
     }
 
     /// Sorted by label, then subject.
     async fn accounts(&self) -> Result<Vec<AccountRecord>, GoogleError> {
-        let mut records: Vec<AccountRecord> =
-            load_json_entries_async(&self.accounts_dir(), |name| {
-                name.ends_with(".json")
-            })
-            .await?;
+        let mut records = self.inner.accounts().await?;
         records.sort_by(|a, b| {
             a.label
                 .cmp(&b.label)
@@ -224,24 +208,15 @@ impl AccountStore for Store {
         &self,
         id: &AccountId,
     ) -> Result<Option<AccountRecord>, GoogleError> {
-        ignore_not_found(tokio::fs::read(self.account_path(id)).await)?
-            .map(|bytes| serde_json::from_slice(&bytes))
-            .transpose()
-            .map_err(Into::into)
+        Ok(self.inner.load_async(id).await?)
     }
 
     async fn active_async(&self) -> Result<Option<AccountId>, GoogleError> {
-        Ok(ignore_not_found(
-            tokio::fs::read_to_string(self.active_path()).await,
-        )?
-        .and_then(|contents| AccountId::parse(&contents)))
+        Ok(self.inner.active_async().await?)
     }
 
     /// Written atomically.
     async fn set_active(&self, id: &AccountId) -> Result<(), GoogleError> {
-        create_private_dir_async(&self.root).await?;
-        write_private_async(&self.active_path(), id.as_str().as_bytes())
-            .await?;
-        Ok(())
+        Ok(self.inner.set_active(id).await?)
     }
 }

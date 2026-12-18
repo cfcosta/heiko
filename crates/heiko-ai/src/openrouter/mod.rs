@@ -26,7 +26,12 @@ pub use self::{
 pub use crate::oauth::Pkce;
 use crate::{
     http::{self, Dialer, Request, Tls},
-    oauth::{CallbackError, LoopbackListener, read_callback_pairs},
+    oauth::{
+        CallbackError,
+        Loopback as OAuthLoopback,
+        parse_redirect_pairs,
+        read_callback_pairs,
+    },
     refusal::Refusal,
 };
 
@@ -122,35 +127,32 @@ pub struct SignIn {
 
 /// Loopback listener receiving OpenRouter's OAuth callback on `127.0.0.1`.
 #[derive(Debug)]
-pub struct Loopback {
-    inner: LoopbackListener,
-}
+pub struct Loopback(OAuthLoopback);
 
 impl Loopback {
     pub async fn bind() -> io::Result<Self> {
-        Ok(Self {
-            inner: LoopbackListener::bind(PREFERRED_PORT).await?,
-        })
+        Ok(Self(
+            OAuthLoopback::bind(PREFERRED_PORT, CALLBACK_PATH, SUCCESS_PAGE)
+                .await?,
+        ))
     }
 
     pub async fn bind_port(port: u16) -> io::Result<Self> {
-        Ok(Self {
-            inner: LoopbackListener::bind_port(port).await?,
-        })
+        Ok(Self(
+            OAuthLoopback::bind_port(port, CALLBACK_PATH, SUCCESS_PAGE).await?,
+        ))
     }
 
     pub fn port(&self) -> u16 {
-        self.inner.port()
+        self.0.port()
     }
 
     pub fn redirect_uri(&self) -> String {
-        self.inner.redirect_uri(CALLBACK_PATH)
+        self.0.redirect_uri_string()
     }
 
     pub async fn wait_for_code(&self) -> io::Result<Result<String, AuthError>> {
-        self.inner
-            .wait_for_callback(CALLBACK_PATH, SUCCESS_PAGE, parse_callback)
-            .await
+        self.0.wait(parse_callback).await
     }
 }
 
@@ -158,19 +160,8 @@ impl Loopback {
 /// (`http://127.0.0.1:8788/oauth2callback?code=...`) or a relative request
 /// target (`/oauth2callback?code=...`).
 pub fn parse_callback(input: &str) -> Result<String, AuthError> {
-    let trimmed = input.trim();
-    if trimmed.is_empty() {
-        return Err(AuthError::InvalidCallback("empty callback".into()));
-    }
-    let parsed = if trimmed.starts_with('/') {
-        Url::parse(&format!("http://127.0.0.1{trimmed}"))
-    } else {
-        Url::parse(trimmed)
-    }
-    .map_err(|e| AuthError::InvalidCallback(e.to_string()))?;
-
-    let pairs: Vec<(String, String)> =
-        parsed.query_pairs().into_owned().collect();
+    let pairs =
+        parse_redirect_pairs(input).map_err(AuthError::InvalidCallback)?;
     let checked =
         read_callback_pairs(&pairs, None).map_err(|err| match err {
             CallbackError::Denied { error, .. } if !error.trim().is_empty() => {

@@ -4,14 +4,14 @@
 
 use std::sync::{Arc, Mutex};
 
-use futures_util::{FutureExt, future::BoxFuture};
+use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
 
 use super::{AccountId, GoogleAuth};
 use crate::{
     event::{AssistantEvent, DoneReason, ErrorReason},
     http::{Dialer, Request, Tls},
-    llm::{EventStream, Llm, LlmError, LlmSession},
+    llm::{Llm, LlmError, LlmSession},
     message::{
         AssistantBlock,
         InputBlock,
@@ -24,10 +24,18 @@ use crate::{
         Usage,
         UserContent,
     },
-    refusal::{Refusal, is_context_overflow},
+    refusal::Refusal,
     responses::request::{ReasoningEffort, Settings},
     retry::Class,
-    sse::{SseDecoder, SseEvent, SseParser, SseTurn, drive_sse_turn},
+    sse::{
+        SseDecoder,
+        SseEvent,
+        SseLlmSession,
+        SseParser,
+        SseTurn,
+        classify_common_http_error,
+        drive_sse_turn,
+    },
 };
 
 /// `Api-Revision` header required by Google's Interactions per-user-quota API.
@@ -302,24 +310,12 @@ pub fn classify_http_error(
         );
     }
 
-    if status == 401 {
-        return (
-            Class::Fatal,
-            Some(Refusal::sign_in_again(
-                "Google rejected your sign-in token. Sign in to Google again.",
-            )),
-        );
-    }
-
-    if (status == 400 || status == 413) && is_context_overflow(body) {
-        return (Class::ContextOverflow, None);
-    }
-
-    if status == 429 || status >= 500 {
-        return (Class::Retryable, None);
-    }
-
-    (Class::Fatal, None)
+    classify_common_http_error(
+        status,
+        body,
+        body,
+        Some("Google rejected your sign-in token. Sign in to Google again."),
+    )
 }
 
 fn extract_resets_in(text: &str) -> Option<String> {
@@ -946,85 +942,69 @@ impl<D: Dialer + Clone> Llm for Google<D> {
         &self,
         settings: Settings,
     ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
-        let session = GoogleSession {
-            client: self.clone(),
+        let client = self.clone();
+        SseLlmSession::open_future(
             settings,
-        };
-        async move { Ok(Box::new(session) as Box<dyn LlmSession>) }.boxed()
-    }
-}
-
-struct GoogleSession<D: Dialer> {
-    client: Google<D>,
-    settings: Settings,
-}
-
-impl<D: Dialer + Clone> LlmSession for GoogleSession<D> {
-    fn settings(&self) -> &Settings {
-        &self.settings
-    }
-
-    fn set_reasoning(&mut self, effort: Option<ReasoningEffort>) {
-        self.settings.reasoning = effort;
-    }
-
-    fn respond(
-        &mut self,
-        transcript: &[Message],
-        timestamp: Timestamp,
-    ) -> EventStream {
-        let client = self.client.clone();
-        let body = build_request_body(&self.settings, transcript);
-        let model = self.settings.model.clone();
-        let model_for_classify = model.clone();
-        let turn = SseTurn::new(
-            model.clone(),
-            timestamp,
-            InteractionsParser::new(model, timestamp),
-            move |status, text| {
-                let (class, refusal) =
-                    classify_http_error(status, text, &model_for_classify);
-                let message = format!(
-                    "Google Interactions API error HTTP {status}: {text}"
+            move |settings, transcript, timestamp| {
+                let client = client.clone();
+                let body = build_request_body(settings, transcript);
+                let model = settings.model.clone();
+                let model_for_classify = model.clone();
+                let turn = SseTurn::new(
+                    model.clone(),
+                    timestamp,
+                    InteractionsParser::new(model, timestamp),
+                    move |status, text| {
+                        let (class, refusal) = classify_http_error(
+                            status,
+                            text,
+                            &model_for_classify,
+                        );
+                        let message = format!(
+                            "Google Interactions API error HTTP {status}: {text}"
+                        );
+                        (class, message, refusal)
+                    },
                 );
-                (class, message, refusal)
-            },
-        );
-        let dialer = client.auth.dialer.clone();
-        let last_refusal = client.last_refusal.clone();
-
-        drive_sse_turn(
-            dialer,
-            last_refusal,
-            turn,
-            "Google Interactions",
-            move || async move {
-                let token = client
-                    .auth
-                    .access_token(&client.account)
-                    .await
-                    .map_err(|error| {
-                        (error.to_string(), Class::Fatal, error.to_refusal())
-                    })?;
-                let base = client
-                    .auth
-                    .endpoints()
-                    .api_base_url
-                    .as_str()
-                    .trim_end_matches('/');
-                let url = url::Url::parse(&format!(
-                    "{base}/interactions:createPerUserQuota"
-                ))
-                .map_err(|_| {
-                    (
-                        "invalid Google Interactions API URL".to_owned(),
-                        Class::Fatal,
-                        None,
-                    )
-                })?;
-                Ok(Request::post_json(url, &body)
-                    .bearer(&token)
-                    .header("Api-Revision", API_REVISION))
+                drive_sse_turn(
+                    client.auth.dialer.clone(),
+                    client.last_refusal.clone(),
+                    turn,
+                    "Google Interactions",
+                    move || async move {
+                        let token = client
+                            .auth
+                            .access_token(&client.account)
+                            .await
+                            .map_err(|error| {
+                                (
+                                    error.to_string(),
+                                    Class::Fatal,
+                                    error.to_refusal(),
+                                )
+                            })?;
+                        let base = client
+                            .auth
+                            .endpoints()
+                            .api_base_url
+                            .as_str()
+                            .trim_end_matches('/');
+                        let url = url::Url::parse(&format!(
+                            "{base}/interactions:createPerUserQuota"
+                        ))
+                        .map_err(|_| {
+                            (
+                                "invalid Google Interactions API URL"
+                                    .to_owned(),
+                                Class::Fatal,
+                                None,
+                            )
+                        })?;
+                        Ok(Request::post_json(url, &body)
+                            .bearer(&token)
+                            .header("Api-Revision", API_REVISION))
+                    },
+                )
             },
         )
     }

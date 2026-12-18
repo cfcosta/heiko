@@ -10,6 +10,7 @@ use std::{
 use futures_util::{
     FutureExt,
     StreamExt,
+    future::BoxFuture,
     stream::{self, BoxStream},
 };
 use statig::{
@@ -21,10 +22,11 @@ use statig::{
 use crate::{
     event::{AssistantEvent, ErrorReason},
     http::{self, Dialer, Request},
-    llm::EventStream,
-    message::{Timestamp, Usage},
-    refusal::Refusal,
-    retry::Class,
+    llm::{EventStream, LlmError, LlmSession},
+    message::{Message, Timestamp, Usage},
+    refusal::{Refusal, is_context_overflow},
+    responses::request::{ReasoningEffort, Settings},
+    retry::{Class, Recovery},
 };
 
 /// One decoded Server-Sent Events block (`event:` optional, `data:` joined
@@ -406,4 +408,85 @@ where
     };
 
     fut.flatten_stream().boxed()
+}
+
+/// Shared [`LlmSession`] adapter for stateless HTTP SSE providers.
+///
+/// Holds [`Settings`] (handling [`LlmSession::settings`] and
+/// [`LlmSession::set_reasoning`]) and delegates each turn to a caller-supplied
+/// closure.
+pub struct SseLlmSession<F> {
+    settings: Settings,
+    respond: F,
+}
+
+impl<F> SseLlmSession<F>
+where
+    F: FnMut(&Settings, &[Message], Timestamp) -> EventStream + Send + 'static,
+{
+    pub fn new(settings: Settings, respond: F) -> Self {
+        Self { settings, respond }
+    }
+
+    pub fn open_future(
+        settings: Settings,
+        respond: F,
+    ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
+        let session = Self::new(settings, respond);
+        async move { Ok(Box::new(session) as Box<dyn LlmSession>) }.boxed()
+    }
+}
+
+impl<F> LlmSession for SseLlmSession<F>
+where
+    F: FnMut(&Settings, &[Message], Timestamp) -> EventStream + Send + 'static,
+{
+    fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    fn set_reasoning(&mut self, effort: Option<ReasoningEffort>) {
+        self.settings.reasoning = effort;
+    }
+
+    fn respond(
+        &mut self,
+        transcript: &[Message],
+        timestamp: Timestamp,
+    ) -> EventStream {
+        (self.respond)(&self.settings, transcript, timestamp)
+    }
+}
+
+/// Shared HTTP error classification for SSE LLM providers (`401` sign-in,
+/// `400`/`413` context overflow, `429` / `5xx` retryable, else fatal).
+///
+/// Callers handle provider-specific status codes (e.g. billing/entitlement
+/// errors) before delegating to this fallback.
+pub fn classify_common_http_error(
+    status: u16,
+    body: &str,
+    message: &str,
+    sign_in_message: Option<&str>,
+) -> (Class, Option<Refusal>) {
+    match status {
+        401 => (
+            Class::Fatal,
+            Some(Refusal::new(
+                Recovery::SignInAgain,
+                Some(401),
+                None,
+                None,
+                body.to_owned(),
+                sign_in_message.unwrap_or(message).to_owned(),
+            )),
+        ),
+        400 | 413
+            if is_context_overflow(message) || is_context_overflow(body) =>
+        {
+            (Class::ContextOverflow, None)
+        }
+        429 | 500..=599 => (Class::Retryable, None),
+        _ => (Class::Fatal, None),
+    }
 }

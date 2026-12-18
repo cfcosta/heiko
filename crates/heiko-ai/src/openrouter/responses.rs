@@ -8,23 +8,31 @@
 
 use std::sync::{Arc, Mutex};
 
-use futures_util::{FutureExt, future::BoxFuture};
+use futures_util::future::BoxFuture;
 use serde_json::Value;
 
 use super::{AccountId, OpenRouterAuth, with_attribution};
 use crate::{
     event::AssistantEvent,
     http::{Dialer, Request, Tls},
-    llm::{EventStream, Llm, LlmError, LlmSession},
+    llm::{Llm, LlmError, LlmSession},
     message::{Message, Timestamp},
-    refusal::{Refusal, is_context_overflow},
+    refusal::Refusal,
     responses::{
         input::InputCache,
-        request::{ReasoningEffort, Settings, Wire, fields_on},
+        request::{Settings, Wire, fields_on},
         stream::StreamProcessor,
     },
     retry::{Class, Recovery},
-    sse::{SseDecoder, SseEvent, SseParser, SseTurn, drive_sse_turn},
+    sse::{
+        SseDecoder,
+        SseEvent,
+        SseLlmSession,
+        SseParser,
+        SseTurn,
+        classify_common_http_error,
+        drive_sse_turn,
+    },
 };
 
 /// Curated flagship coding models served via OpenRouter's Responses API.
@@ -219,18 +227,6 @@ pub fn classify_http_error(
     let message = extract_error_message(body)
         .unwrap_or_else(|| format!("OpenRouter HTTP {status}"));
     match status {
-        401 => (
-            Class::Fatal,
-            message.clone(),
-            Some(Refusal::new(
-                Recovery::SignInAgain,
-                Some(401),
-                None,
-                None,
-                body.to_owned(),
-                message,
-            )),
-        ),
         402 => (
             Class::Fatal,
             message.clone(),
@@ -253,13 +249,11 @@ pub fn classify_http_error(
                 message,
             )),
         ),
-        400 | 413
-            if is_context_overflow(&message) || is_context_overflow(body) =>
-        {
-            (Class::ContextOverflow, message, None)
+        _ => {
+            let (class, refusal) =
+                classify_common_http_error(status, body, &message, None);
+            (class, message, refusal)
         }
-        500..=599 => (Class::Retryable, message, None),
-        _ => (Class::Fatal, message, None),
     }
 }
 
@@ -307,78 +301,58 @@ impl<D: Dialer + Clone> Llm for OpenRouter<D> {
         &self,
         settings: Settings,
     ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
-        let session = OpenRouterSession {
-            client: self.clone(),
+        let client = self.clone();
+        let mut input_cache = InputCache::new();
+        SseLlmSession::open_future(
             settings,
-            input_cache: InputCache::new(),
-        };
-        async move { Ok(Box::new(session) as Box<dyn LlmSession>) }.boxed()
-    }
-}
-
-struct OpenRouterSession<D: Dialer> {
-    client: OpenRouter<D>,
-    settings: Settings,
-    input_cache: InputCache,
-}
-
-impl<D: Dialer + Clone> LlmSession for OpenRouterSession<D> {
-    fn settings(&self) -> &Settings {
-        &self.settings
-    }
-
-    fn set_reasoning(&mut self, effort: Option<ReasoningEffort>) {
-        self.settings.reasoning = effort;
-    }
-
-    fn respond(
-        &mut self,
-        transcript: &[Message],
-        timestamp: Timestamp,
-    ) -> EventStream {
-        let client = self.client.clone();
-        let body = build_request_body_with_cache(
-            &self.settings,
-            transcript,
-            &mut self.input_cache,
-        );
-        let model = self.settings.model.clone();
-        let turn = SseTurn::new(
-            model.clone(),
-            timestamp,
-            SseResponsesParser::new(model, timestamp),
-            classify_http_error,
-        );
-        let dialer = client.auth.dialer.clone();
-        let last_refusal = client.last_refusal.clone();
-
-        drive_sse_turn(
-            dialer,
-            last_refusal,
-            turn,
-            "OpenRouter",
-            move || async move {
-                let api_key = client
-                    .auth
-                    .api_key(&client.account)
-                    .await
-                    .map_err(|error| {
-                        (error.to_string(), Class::Fatal, error.to_refusal())
-                    })?;
-                let url = client
-                    .auth
-                    .endpoints()
-                    .api_url("responses")
-                    .map_err(|_| {
-                        (
-                            "invalid OpenRouter Responses API URL".to_owned(),
-                            Class::Fatal,
-                            None,
-                        )
-                    })?;
-                Ok(with_attribution(
-                    Request::post_json(url, &body).bearer(&api_key),
-                ))
+            move |settings, transcript, timestamp| {
+                let client = client.clone();
+                let body = build_request_body_with_cache(
+                    settings,
+                    transcript,
+                    &mut input_cache,
+                );
+                let model = settings.model.clone();
+                let turn = SseTurn::new(
+                    model.clone(),
+                    timestamp,
+                    SseResponsesParser::new(model, timestamp),
+                    classify_http_error,
+                );
+                drive_sse_turn(
+                    client.auth.dialer.clone(),
+                    client.last_refusal.clone(),
+                    turn,
+                    "OpenRouter",
+                    move || async move {
+                        let api_key = client
+                            .auth
+                            .api_key(&client.account)
+                            .await
+                            .map_err(|error| {
+                                (
+                                    error.to_string(),
+                                    Class::Fatal,
+                                    error.to_refusal(),
+                                )
+                            })?;
+                        let url = client
+                            .auth
+                            .endpoints()
+                            .api_url("responses")
+                            .map_err(|_| {
+                                (
+                                    "invalid OpenRouter Responses API URL"
+                                        .to_owned(),
+                                    Class::Fatal,
+                                    None,
+                                )
+                            })?;
+                        Ok(with_attribution(
+                            Request::post_json(url, &body).bearer(&api_key),
+                        ))
+                    },
+                )
             },
         )
     }

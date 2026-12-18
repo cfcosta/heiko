@@ -8,6 +8,12 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::IdTokenError;
+use crate::oauth::{
+    ID_TOKEN_LEEWAY_SECS,
+    IdTokenClaimError,
+    IdTokenExpected,
+    validate_id_token_claims,
+};
 
 /// A published signing key, as a JWKS lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -175,7 +181,7 @@ pub struct Expected<'a> {
 }
 
 /// How far a clock may be off.
-pub const LEEWAY_SECS: u64 = 60;
+pub const LEEWAY_SECS: u64 = ID_TOKEN_LEEWAY_SECS;
 
 /// The validated identity in an ID token.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,42 +195,26 @@ pub fn check_claims(
     claims: &Value,
     expected: &Expected<'_>,
 ) -> Result<Identity, IdTokenError> {
-    let text = |name: &str| claims.get(name).and_then(Value::as_str);
-    if text("iss") != Some(expected.issuer) {
-        return Err(IdTokenError::Issuer(text("iss").map(str::to_owned)));
-    }
-    let audience_ok = match claims.get("aud") {
-        Some(Value::String(aud)) => aud == expected.client_id,
-        Some(Value::Array(auds)) => {
-            auds.iter()
-                .any(|aud| aud.as_str() == Some(expected.client_id))
-                && (auds.len() == 1 || text("azp") == Some(expected.client_id))
-        }
-        _ => false,
-    };
-    if !audience_ok {
-        return Err(IdTokenError::Audience);
-    }
-    match claims.get("exp").and_then(Value::as_u64) {
-        // An expiry so far ahead that the leeway passes `u64::MAX` is
-        // later than any clock.
-        Some(exp)
-            if exp
-                .checked_add(LEEWAY_SECS)
-                .is_none_or(|end| end > expected.now) => {}
-        _ => return Err(IdTokenError::Expired),
-    }
-    if let Some(nonce) = expected.nonce
-        && text("nonce") != Some(nonce)
-    {
-        return Err(IdTokenError::Nonce);
-    }
-    let subject = text("sub")
-        .filter(|sub| !sub.is_empty())
-        .ok_or(IdTokenError::Subject)?;
+    let identity = validate_id_token_claims(
+        claims,
+        &IdTokenExpected {
+            issuers: &[expected.issuer],
+            client_id: expected.client_id,
+            nonce: expected.nonce,
+            now_secs: expected.now,
+        },
+    )
+    .map_err(|err| match err {
+        IdTokenClaimError::Malformed(_) => IdTokenError::Malformed,
+        IdTokenClaimError::Issuer(iss) => IdTokenError::Issuer(iss),
+        IdTokenClaimError::Audience => IdTokenError::Audience,
+        IdTokenClaimError::Expired => IdTokenError::Expired,
+        IdTokenClaimError::Nonce => IdTokenError::Nonce,
+        IdTokenClaimError::Subject => IdTokenError::Subject,
+    })?;
     Ok(Identity {
-        subject: subject.to_owned(),
-        email: text("email").map(str::to_owned),
+        subject: identity.subject,
+        email: identity.email,
     })
 }
 

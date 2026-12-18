@@ -5,7 +5,9 @@
 //! starts after it, and runs going on keep theirs.
 
 use std::{
+    fmt,
     future::Future,
+    marker::PhantomData,
     path::{Path, PathBuf},
     pin::Pin,
     sync::{Arc, Mutex},
@@ -779,6 +781,132 @@ impl<P: OAuthPlan> OAuthHost<P, OAuthSignIn> {
         self.provider.switch_account(&self.state, account).await?;
         self.cx.refresh();
         Ok(())
+    }
+}
+
+/// Awaits an OAuth browser callback from either the loopback listener or a
+/// user-pasted redirect URL, returning `Ok(None)` if cancelled.
+pub async fn await_oauth_callback<T, E, LoopFut, Parse>(
+    loopback: LoopFut,
+    pasted: oneshot::Receiver<String>,
+    cancelled: oneshot::Receiver<()>,
+    parse_pasted: Parse,
+) -> Result<Option<T>, String>
+where
+    E: fmt::Display,
+    LoopFut: Future<Output = Result<T, E>>,
+    Parse: FnOnce(&str) -> Result<T, E>,
+{
+    tokio::select! {
+        res = loopback => res.map(Some).map_err(|e| e.to_string()),
+        Ok(url) = pasted => {
+            parse_pasted(&url).map(Some).map_err(|e| e.to_string())
+        }
+        _ = cancelled => Ok(None),
+    }
+}
+
+/// Provider-specific behavior plugged into [`OAuthHostHalf`].
+pub trait OAuthBackend: Send + Sync + 'static {
+    type Plugin: crate::UiPlugin<Settings = ()>;
+    type Provider: Provider + 'static;
+    type SignIn: Default + Clone + Send + Sync + 'static;
+
+    const CATALOG_SUMMARY: &'static str;
+
+    fn build_provider(cx: &ScopedHostCx) -> Self::Provider;
+
+    fn is_signed_in(
+        provider: &Self::Provider,
+    ) -> impl Future<Output = bool> + Send;
+
+    fn data(
+        host: &OAuthHost<Self::Provider, Self::SignIn>,
+        cx: &ScopedHostCx,
+    ) -> impl Future<Output = <Self::Plugin as crate::UiPlugin>::Data> + Send;
+
+    fn act(
+        host: &OAuthHost<Self::Provider, Self::SignIn>,
+        action: serde_json::Value,
+        cx: &ScopedHostCx,
+    ) -> impl Future<Output = anyhow::Result<Option<serde_json::Value>>> + Send;
+}
+
+/// Host state wrapper owned by [`OAuthHostHalf`].
+pub struct OAuthPluginHost<B: OAuthBackend>(
+    pub OAuthHost<B::Provider, B::SignIn>,
+);
+
+impl<B: OAuthBackend> crate::PluginHost for OAuthPluginHost<B> {
+    async fn new(cx: &ScopedHostCx) -> anyhow::Result<Self> {
+        Ok(Self(OAuthHost::new(B::build_provider(cx), cx)))
+    }
+}
+
+/// Generic [`crate::HostHalf`] for OAuth-backed provider plugins.
+pub struct OAuthHostHalf<B>(PhantomData<fn() -> B>);
+
+impl<B> OAuthHostHalf<B> {
+    pub const fn new() -> Self {
+        Self(PhantomData)
+    }
+}
+
+impl<B> fmt::Debug for OAuthHostHalf<B> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OAuthHostHalf").finish()
+    }
+}
+
+impl<B> Clone for OAuthHostHalf<B> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<B> Copy for OAuthHostHalf<B> {}
+
+impl<B> Default for OAuthHostHalf<B> {
+    fn default() -> Self {
+        Self(PhantomData)
+    }
+}
+
+impl<B: OAuthBackend> crate::HostHalf for OAuthHostHalf<B> {
+    type Plugin = B::Plugin;
+    type Host = OAuthPluginHost<B>;
+
+    fn fill(&self, host: &Self::Host, fills: &mut Fills) {
+        host.0.fill_provider(fills);
+    }
+
+    async fn catalog(
+        &self,
+        host: &Self::Host,
+        _cx: &ScopedHostCx,
+        _settings: &(),
+    ) -> PluginInfo {
+        provider_catalog_info(
+            B::is_signed_in(&host.0.provider).await,
+            B::CATALOG_SUMMARY,
+        )
+    }
+
+    async fn data(
+        &self,
+        host: &Self::Host,
+        cx: &ScopedHostCx,
+    ) -> <B::Plugin as crate::UiPlugin>::Data {
+        B::data(&host.0, cx).await
+    }
+
+    async fn act(
+        &self,
+        host: &Self::Host,
+        action: serde_json::Value,
+        cx: &ScopedHostCx,
+    ) -> anyhow::Result<Option<serde_json::Value>> {
+        B::act(&host.0, action, cx).await
     }
 }
 
