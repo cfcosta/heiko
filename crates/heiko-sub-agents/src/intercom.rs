@@ -3,6 +3,7 @@
 //! exchange short messages without stepping on each other.
 
 use std::{
+    borrow::Cow,
     collections::{HashMap, VecDeque},
     sync::{Arc, Mutex},
 };
@@ -14,7 +15,7 @@ use heiko_agent::{
 };
 use serde_json::{Value, json};
 
-use crate::{SiblingInfo, SubAgents};
+use crate::{RefusingTool, SiblingInfo, SubAgents};
 
 /// Tool name for sibling sub-agent coordination.
 pub const INTERCOM: &str = "intercom";
@@ -488,54 +489,17 @@ impl AgentTool for IntercomTool {
     }
 }
 
-/// Refusing counterpart of [`IntercomTool`] registered on parent/main runs so
-/// main and sub-agent tool catalogs stay byte-identical for prompt caching
-/// (ADR 0022).
-pub struct RefusingIntercom {
-    parameters: Value,
-}
-
-impl Default for RefusingIntercom {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl RefusingIntercom {
-    pub fn new() -> Self {
+impl RefusingTool {
+    /// `intercom` on a run that is no sub-agent: the refusing counterpart
+    /// of [`IntercomTool`].
+    pub fn intercom() -> Self {
         Self {
+            name: INTERCOM,
+            description: Cow::Borrowed(intercom_description()),
             parameters: intercom_parameters(),
+            execution_mode: ExecutionMode::Parallel,
+            exposure: Exposure::Direct,
+            refusal: ONLY_SUBAGENTS_INTERCOM.into(),
         }
-    }
-}
-
-#[async_trait]
-impl AgentTool for RefusingIntercom {
-    fn name(&self) -> &str {
-        INTERCOM
-    }
-
-    fn description(&self) -> &str {
-        intercom_description()
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Parallel
-    }
-
-    fn exposure(&self) -> Exposure {
-        Exposure::Direct
-    }
-
-    async fn call(
-        &self,
-        _args: Value,
-        _ctx: ToolCtx,
-    ) -> Result<ToolOutput, ToolError> {
-        Err(ONLY_SUBAGENTS_INTERCOM.into())
     }
 }

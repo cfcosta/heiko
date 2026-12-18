@@ -25,6 +25,7 @@
 //!    caller to read and take files from ([`Ending::Kept`]).
 
 use std::{
+    borrow::Cow,
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
@@ -36,7 +37,7 @@ use heiko_agent::{
     agent::{Agent, AgentError, Outcome, Run, RunControl},
     error::ToolError,
     event::{LimitKind, RunEvent, StopReason},
-    tool::{AgentTool, ExecutionMode, RunId, ToolCtx, ToolOutput},
+    tool::{AgentTool, ExecutionMode, Exposure, RunId, ToolCtx, ToolOutput},
 };
 use heiko_ai::responses::request::ReasoningEffort;
 use heiko_ui_plugin::{
@@ -62,7 +63,6 @@ pub use intercom::{
     MAX_INTERCOM_MESSAGE_BYTES,
     MAX_INTERCOM_MESSAGES,
     Recipient,
-    RefusingIntercom,
 };
 
 /// What a call asks of its sub-agent's model. `None` keeps the
@@ -1196,69 +1196,6 @@ impl AgentTool for Spawn {
     }
 }
 
-/// `spawn` on a run below the main chat. Runs nest one level (ADR
-/// 0016), so every call fails with the policy's `only_main_spawns`
-/// refusal. It is declared all the same, with the main chat's
-/// description and arguments, so the run's tools match main's and it
-/// can read main's prompt cache (ADR 0022).
-pub struct RefusingSpawn {
-    description: String,
-    parameters: Value,
-    refusal: String,
-}
-
-impl RefusingSpawn {
-    /// `notes` and `models` are those the main chat's `spawn` has.
-    pub fn new(notes: &SpawnNotes, models: &[String]) -> Self {
-        Self::with_policy(notes, models, &SubAgentConfig::default())
-    }
-
-    /// Build a refusing `spawn` matching `policy` so its declaration stays
-    /// byte-identical to main's (ADR 0022).
-    pub fn with_policy(
-        notes: &SpawnNotes,
-        models: &[String],
-        policy: &SubAgentConfig,
-    ) -> Self {
-        Self {
-            description: policy.spawn_description(notes),
-            parameters: spawn_parameters(notes, models, policy),
-            refusal: policy.only_main_spawns.clone(),
-        }
-    }
-}
-
-#[async_trait]
-impl AgentTool for RefusingSpawn {
-    fn name(&self) -> &str {
-        SPAWN
-    }
-
-    fn description(&self) -> &str {
-        &self.description
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn execution_mode(&self) -> ExecutionMode {
-        ExecutionMode::Grouped
-    }
-
-    fn exposure(&self) -> heiko_agent::tool::Exposure {
-        heiko_agent::tool::Exposure::Direct
-    }
-
-    async fn call(
-        &self,
-        _args: Value,
-        _ctx: ToolCtx,
-    ) -> Result<ToolOutput, ToolError> {
-        Err(self.refusal.clone().into())
-    }
-}
-
 /// Tool name for programmatically awaiting spawned sub-agents inside
 /// `codemode`.
 pub const AWAIT_SUBAGENTS: &str = "await_subagents";
@@ -1494,49 +1431,6 @@ impl AgentTool for AwaitSubAgents {
             structured: Some(body),
             ..ToolOutput::text(summary)
         })
-    }
-}
-
-/// Refusing counterpart of [`AwaitSubAgents`] on sub-agents so their
-/// `codemode` tool catalog stays byte-identical to main's (ADR 0022).
-pub struct RefusingAwaitSubAgents {
-    parameters: Value,
-    refusal: String,
-}
-
-impl RefusingAwaitSubAgents {
-    pub fn with_policy(policy: &SubAgentConfig) -> Self {
-        Self {
-            parameters: await_subagents_parameters(),
-            refusal: policy.only_main_spawns.clone(),
-        }
-    }
-}
-
-#[async_trait]
-impl AgentTool for RefusingAwaitSubAgents {
-    fn name(&self) -> &str {
-        AWAIT_SUBAGENTS
-    }
-
-    fn description(&self) -> &str {
-        await_subagents_description()
-    }
-
-    fn parameters(&self) -> &Value {
-        &self.parameters
-    }
-
-    fn exposure(&self) -> heiko_agent::tool::Exposure {
-        heiko_agent::tool::Exposure::Nested
-    }
-
-    async fn call(
-        &self,
-        _args: Value,
-        _ctx: ToolCtx,
-    ) -> Result<ToolOutput, ToolError> {
-        Err(self.refusal.clone().into())
     }
 }
 
@@ -2076,159 +1970,128 @@ impl AgentTool for StopSubAgent {
     }
 }
 
-/// Refusing counterpart of a nested sub-agent control tool so sub-agents'
-/// `codemode` tool catalog stays byte-identical to main's (ADR 0022).
-pub struct RefusingNestedSubAgentTool {
+/// A tool a run declares and cannot use: every call fails with `refusal`.
+/// The run declares it with the name, description, arguments, execution
+/// mode and exposure of the working tool on the other side (the main
+/// chat's for a sub-agent, a sub-agent's for the main chat), so both
+/// sides' tools stay byte-identical and read one prompt cache (ADR 0022).
+pub struct RefusingTool {
     name: &'static str,
-    description: &'static str,
+    description: Cow<'static, str>,
     parameters: Value,
+    execution_mode: ExecutionMode,
+    exposure: Exposure,
     refusal: String,
 }
 
-impl RefusingNestedSubAgentTool {
+impl RefusingTool {
+    /// A sub-agent's copy of one of the tools that work on sub-agents
+    /// inside `codemode`. Runs nest one level (ADR 0016), so it fails
+    /// with the policy's `only_main_spawns`.
+    fn nested(
+        name: &'static str,
+        description: &'static str,
+        parameters: Value,
+        policy: &SubAgentConfig,
+    ) -> Self {
+        Self {
+            name,
+            description: Cow::Borrowed(description),
+            parameters,
+            execution_mode: ExecutionMode::Parallel,
+            exposure: Exposure::Nested,
+            refusal: policy.only_main_spawns.clone(),
+        }
+    }
+
+    /// `spawn` on a sub-agent. `notes` and `models` are those the main
+    /// chat's `spawn` has.
+    pub fn spawn(
+        notes: &SpawnNotes,
+        models: &[String],
+        policy: &SubAgentConfig,
+    ) -> Self {
+        Self {
+            name: SPAWN,
+            description: Cow::Owned(policy.spawn_description(notes)),
+            parameters: spawn_parameters(notes, models, policy),
+            execution_mode: ExecutionMode::Grouped,
+            exposure: Exposure::Direct,
+            refusal: policy.only_main_spawns.clone(),
+        }
+    }
+
+    /// `await_subagents` on a sub-agent.
+    pub fn await_subagents(policy: &SubAgentConfig) -> Self {
+        Self::nested(
+            AWAIT_SUBAGENTS,
+            await_subagents_description(),
+            await_subagents_parameters(),
+            policy,
+        )
+    }
+
+    /// `poll_subagents` on a sub-agent.
     pub fn poll(policy: &SubAgentConfig) -> Self {
-        Self {
-            name: POLL_SUBAGENTS,
-            description: poll_subagents_description(),
-            parameters: poll_subagents_parameters(),
-            refusal: policy.only_main_spawns.clone(),
-        }
+        Self::nested(
+            POLL_SUBAGENTS,
+            poll_subagents_description(),
+            poll_subagents_parameters(),
+            policy,
+        )
     }
 
+    /// `steer_subagent` on a sub-agent.
     pub fn steer(policy: &SubAgentConfig) -> Self {
-        Self {
-            name: STEER_SUBAGENT,
-            description: steer_subagent_description(),
-            parameters: steer_subagent_parameters(),
-            refusal: policy.only_main_spawns.clone(),
-        }
+        Self::nested(
+            STEER_SUBAGENT,
+            steer_subagent_description(),
+            steer_subagent_parameters(),
+            policy,
+        )
     }
 
+    /// `stop_subagent` on a sub-agent.
     pub fn stop(policy: &SubAgentConfig) -> Self {
-        Self {
-            name: STOP_SUBAGENT,
-            description: stop_subagent_description(),
-            parameters: stop_subagent_parameters(),
-            refusal: policy.only_main_spawns.clone(),
-        }
+        Self::nested(
+            STOP_SUBAGENT,
+            stop_subagent_description(),
+            stop_subagent_parameters(),
+            policy,
+        )
     }
 
+    /// `resume_subagent` on a sub-agent.
     pub fn resume(policy: &SubAgentConfig) -> Self {
-        Self {
-            name: RESUME_SUBAGENT,
-            description: resume_subagent_description(),
-            parameters: resume_subagent_parameters(),
-            refusal: policy.only_main_spawns.clone(),
-        }
-    }
-}
-
-/// Refusing counterpart of [`SteerSubAgent`] on child sub-agents so their
-/// tool catalog stays byte-identical to their parent's (ADR 0022).
-pub struct RefusingSteerSubagent {
-    inner: RefusingNestedSubAgentTool,
-}
-
-impl RefusingSteerSubagent {
-    pub fn with_policy(policy: &SubAgentConfig) -> Self {
-        Self {
-            inner: RefusingNestedSubAgentTool::steer(policy),
-        }
+        Self::nested(
+            RESUME_SUBAGENT,
+            resume_subagent_description(),
+            resume_subagent_parameters(),
+            policy,
+        )
     }
 }
 
 #[async_trait]
-impl AgentTool for RefusingSteerSubagent {
-    fn name(&self) -> &str {
-        self.inner.name()
-    }
-
-    fn description(&self) -> &str {
-        self.inner.description()
-    }
-
-    fn parameters(&self) -> &Value {
-        self.inner.parameters()
-    }
-
-    fn execution_mode(&self) -> ExecutionMode {
-        self.inner.execution_mode()
-    }
-
-    fn exposure(&self) -> heiko_agent::tool::Exposure {
-        self.inner.exposure()
-    }
-
-    async fn call(
-        &self,
-        args: Value,
-        ctx: ToolCtx,
-    ) -> Result<ToolOutput, ToolError> {
-        self.inner.call(args, ctx).await
-    }
-}
-
-/// Refusing counterpart of [`ResumeSubAgent`] on child sub-agents so their
-/// tool catalog stays byte-identical to their parent's (ADR 0022).
-pub struct RefusingResumeSubagent {
-    inner: RefusingNestedSubAgentTool,
-}
-
-impl RefusingResumeSubagent {
-    pub fn with_policy(policy: &SubAgentConfig) -> Self {
-        Self {
-            inner: RefusingNestedSubAgentTool::resume(policy),
-        }
-    }
-}
-
-#[async_trait]
-impl AgentTool for RefusingResumeSubagent {
-    fn name(&self) -> &str {
-        self.inner.name()
-    }
-
-    fn description(&self) -> &str {
-        self.inner.description()
-    }
-
-    fn parameters(&self) -> &Value {
-        self.inner.parameters()
-    }
-
-    fn execution_mode(&self) -> ExecutionMode {
-        self.inner.execution_mode()
-    }
-
-    fn exposure(&self) -> heiko_agent::tool::Exposure {
-        self.inner.exposure()
-    }
-
-    async fn call(
-        &self,
-        args: Value,
-        ctx: ToolCtx,
-    ) -> Result<ToolOutput, ToolError> {
-        self.inner.call(args, ctx).await
-    }
-}
-
-#[async_trait]
-impl AgentTool for RefusingNestedSubAgentTool {
+impl AgentTool for RefusingTool {
     fn name(&self) -> &str {
         self.name
     }
 
     fn description(&self) -> &str {
-        self.description
+        &self.description
     }
 
     fn parameters(&self) -> &Value {
         &self.parameters
     }
 
-    fn exposure(&self) -> heiko_agent::tool::Exposure {
-        heiko_agent::tool::Exposure::Nested
+    fn execution_mode(&self) -> ExecutionMode {
+        self.execution_mode
+    }
+
+    fn exposure(&self) -> Exposure {
+        self.exposure
     }
 
     async fn call(
@@ -2431,7 +2294,10 @@ mod tests {
             commit_first: "commit first".into(),
             kept: "kept".into(),
         };
-        let refused = RefusingSpawn::new(&notes, &[]);
+        let refused =
+            RefusingTool::spawn(&notes, &[], &SubAgentConfig::default());
+        assert_eq!(refused.name(), SPAWN);
+        assert_eq!(refused.execution_mode(), ExecutionMode::Grouped);
         assert_eq!(refused.exposure(), Exposure::Direct);
     }
 
@@ -2441,7 +2307,7 @@ mod tests {
         let agents = SubAgents::default();
         let await_tool = AwaitSubAgents::new(agents);
         let refused =
-            RefusingAwaitSubAgents::with_policy(&SubAgentConfig::default());
+            RefusingTool::await_subagents(&SubAgentConfig::default());
         assert_eq!(await_tool.name(), refused.name());
         assert_eq!(await_tool.description(), refused.description());
         assert_eq!(await_tool.parameters(), refused.parameters());
@@ -2581,7 +2447,7 @@ mod tests {
         assert_eq!(results[0]["status"], "timeout");
 
         let refused =
-            RefusingAwaitSubAgents::with_policy(&SubAgentConfig::default());
+            RefusingTool::await_subagents(&SubAgentConfig::default());
         let err = refused
             .call(json!({ "run_ids": ["sub-slow"] }), ToolCtx::detached())
             .await
@@ -2620,10 +2486,10 @@ mod tests {
         for (live, refused) in [
             (
                 &poll as &dyn AgentTool,
-                RefusingNestedSubAgentTool::poll(&policy),
+                RefusingTool::poll(&policy),
             ),
-            (&steer, RefusingNestedSubAgentTool::steer(&policy)),
-            (&stop, RefusingNestedSubAgentTool::stop(&policy)),
+            (&steer, RefusingTool::steer(&policy)),
+            (&stop, RefusingTool::stop(&policy)),
         ] {
             assert_eq!(live.name(), refused.name());
             assert_eq!(live.description(), refused.description());
@@ -2743,7 +2609,7 @@ mod tests {
         use heiko_agent::tool::{AgentTool as _, Exposure};
         let agents = SubAgents::default();
         let live = IntercomTool::new(agents.clone(), agents.intercom());
-        let refused = RefusingIntercom::new();
+        let refused = RefusingTool::intercom();
 
         assert_eq!(live.name(), INTERCOM);
         assert_eq!(live.name(), refused.name());
@@ -2756,7 +2622,7 @@ mod tests {
         let err = refused
             .call(json!({ "action": "list" }), ctx_for("parent-main"))
             .await
-            .expect_err("main run cannot call RefusingIntercom");
+            .expect_err("main run cannot call the refusing intercom");
         assert!(!err.to_string().is_empty());
     }
 
@@ -3349,13 +3215,8 @@ mod tests {
         let policy = SubAgentConfig::default();
 
         let steer = SteerSubAgent::new(agents.clone());
-        let refused_steer = RefusingSteerSubagent::with_policy(&policy);
-        let refused_steer_nested = RefusingNestedSubAgentTool::steer(&policy);
-
-        for refused in [
-            &refused_steer as &dyn AgentTool,
-            &refused_steer_nested as &dyn AgentTool,
-        ] {
+        let refused = RefusingTool::steer(&policy);
+        {
             assert_eq!(steer.name(), STEER_SUBAGENT);
             assert_eq!(steer.name(), refused.name());
             assert_eq!(steer.description(), refused.description());
@@ -3372,13 +3233,8 @@ mod tests {
                     Err(ToolError::from("unused in schema test"))
                 })
             });
-        let refused_resume = RefusingResumeSubagent::with_policy(&policy);
-        let refused_resume_nested = RefusingNestedSubAgentTool::resume(&policy);
-
-        for refused in [
-            &refused_resume as &dyn AgentTool,
-            &refused_resume_nested as &dyn AgentTool,
-        ] {
+        let refused = RefusingTool::resume(&policy);
+        {
             assert_eq!(resume.name(), RESUME_SUBAGENT);
             assert_eq!(resume.name(), refused.name());
             assert_eq!(resume.description(), refused.description());

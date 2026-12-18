@@ -39,12 +39,7 @@ use heiko_sub_agents::{
     ChildModel,
     IntercomTool,
     PollSubAgents,
-    RefusingAwaitSubAgents,
-    RefusingIntercom,
-    RefusingNestedSubAgentTool,
-    RefusingResumeSubagent,
-    RefusingSpawn,
-    RefusingSteerSubagent,
+    RefusingTool,
     ResumeSubAgent,
     Spawn,
     SteerSubAgent,
@@ -1533,7 +1528,7 @@ impl Host {
             .map(|model| model.id.clone())
             .collect();
         // Any non-sub-agent run (top-level or forked) can spawn sub-agents
-        // (ADR 0076); sub-agents still get RefusingSpawn so they cannot nest.
+        // (ADR 0076); sub-agents still get a refusing `spawn` so they cannot nest.
         let sub_policy = self.sub_agent_policy();
         let agents = self.sub_agents_of(&repo.id);
         let child_agents = agents.clone();
@@ -1564,16 +1559,16 @@ impl Host {
             } else {
                 agent
                     .crew_mirror_dir(parent_workspace_dir.clone())
-                    .tool(RefusingSpawn::with_policy(
+                    .tool(RefusingTool::spawn(
                         &child_notes,
                         &refused,
                         &child_policy,
                     ))
-                    .tool(RefusingAwaitSubAgents::with_policy(&child_policy))
-                    .tool(RefusingNestedSubAgentTool::poll(&child_policy))
-                    .tool(RefusingSteerSubagent::with_policy(&child_policy))
-                    .tool(RefusingNestedSubAgentTool::stop(&child_policy))
-                    .tool(RefusingResumeSubagent::with_policy(&child_policy))
+                    .tool(RefusingTool::await_subagents(&child_policy))
+                    .tool(RefusingTool::poll(&child_policy))
+                    .tool(RefusingTool::steer(&child_policy))
+                    .tool(RefusingTool::stop(&child_policy))
+                    .tool(RefusingTool::resume(&child_policy))
                     .tool(IntercomTool::new(
                         child_agents.clone(),
                         child_intercom.clone(),
@@ -1628,7 +1623,7 @@ impl Host {
                 .tool(SteerSubAgent::new(agents.clone()))
                 .tool(StopSubAgent::new(agents))
                 .tool(resume)
-                .tool(RefusingIntercom::new())
+                .tool(RefusingTool::intercom())
         };
         // heiko's turn resolving a landing's conflicts stops only once
         // they are resolved, or after one more try (ADR 0024).

@@ -1432,7 +1432,7 @@ tracked under the non-bookmark Git ref `refs/heiko/megamerge/<project-id>`
 ## Sub-agents: spawn
 
 Any run but a sub-agent starts sub-agents (ADR 0016, ADR 0076).
-Sub-agents declare `spawn` all the same, as `RefusingSpawn` with the
+Sub-agents declare `spawn` all the same, as `RefusingTool::spawn` with the
 same description and arguments, so their tools match their caller's
 and their first request reads its prompt cache
 (ADR 0022). A call fails with `ONLY_MAIN_SPAWNS`: "A sub-agent starts
