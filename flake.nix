@@ -318,6 +318,16 @@
                     yeslogic-fontconfig-sys = _: { buildInputs = [ pkgs.fontconfig ]; };
                   }
                   // {
+                    # Embeds client/default/src/*.luau at compile time via
+                    # build.rs; stage just the filtered Luau directory into
+                    # this crate's build/compile sandboxes so Luau edits do
+                    # not invalidate unrelated workspace crates.
+                    heiko-ui-rune = _: {
+                      preBuild = ''
+                        mkdir -p "$NIX_BUILD_TOP/ws/client/default"
+                        ln -sfn ${clientSource}/src "$NIX_BUILD_TOP/ws/client/default/src"
+                      '';
+                    };
                     # Its build script finds the flake's libghostty-vt through
                     # pkg-config; without both it falls back to cloning Ghostty,
                     # which the sandbox cannot.
@@ -457,7 +467,6 @@
                   test -f "$out/share/heiko/plugins/examples/word-count/heiko.toml"
                   test -f "$out/share/licenses/heiko/LICENSE"
                   test -f "$out/share/licenses/heiko/THIRD_PARTY_NOTICES.md"
-                  test -f "$out/share/licenses/heiko/THIRD_PARTY_NOTICES-fast-compaction.md"
                   test -f "$out/share/licenses/heiko/OFL-InstrumentSans.txt"
                 ''
                 + pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isDarwin ''

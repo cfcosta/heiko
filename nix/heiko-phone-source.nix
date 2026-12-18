@@ -23,7 +23,6 @@ let
   dirs = lib.concatMap packagesIn [
     ../crates
     ../crates/plugins
-    ../crates/evals
   ];
   package = dir: {
     key = toString dir;
@@ -82,6 +81,7 @@ let
         ../Cargo.lock
         ../LICENSE
         ../THIRD_PARTY_NOTICES.md
+        (fileset.fileFilter (file: file.hasExt "luau") ../client/default/src)
         (fileset.maybeMissing (root + "/.cargo/config"))
         (fileset.maybeMissing (root + "/.cargo/config.toml"))
       ]
