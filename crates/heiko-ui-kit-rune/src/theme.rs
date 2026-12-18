@@ -73,6 +73,23 @@ pub fn text_style_weighted(style: Type, w: Weight) -> TextStyle {
     }
 }
 
+/// Display title [`TextStyle`] aligned with GPUI's bold/semibold page titles
+/// (24 pt semibold on desktop, 21 pt semibold on compact/phone).
+pub fn display_title_style(compact: bool) -> TextStyle {
+    let size = if compact {
+        Type::PHONE_TITLE.size
+    } else {
+        24.0
+    };
+    text_style(Type::PAGE_TITLE.sized(size))
+}
+
+/// Section heading [`TextStyle`] aligned with GPUI's semibold section headers
+/// (16 pt semibold, 1.3 leading).
+pub fn section_heading_style() -> TextStyle {
+    text_style(Type::SECTION)
+}
+
 /// Monospace [`TextStyle`] with ligatures disabled.
 pub const fn mono_style(size: f32, w: Weight) -> TextStyle {
     TextStyle::new(size, w.0)
@@ -362,7 +379,7 @@ pub fn kit_from_theme(t: &Theme) -> rune_kit::Kit {
         small: text_style(Type::CAPTION),
         small_medium: text_style(Type::LABEL),
         body: text_style(Type::BODY),
-        body_medium: text_style(Type::ENTRY),
+        body_medium: text_style_weighted(Type::ENTRY, Weight::MEDIUM),
         text_small: text_style(Type::SMALL),
         text_small_medium: text_style(Type::CONTROL),
         text_xsmall: text_style(Type::CAPTION),

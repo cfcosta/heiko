@@ -30,7 +30,7 @@ use heiko_ui_client::{
         graph_control_key,
     },
 };
-use heiko_ui_data::theme::{IconSize, Palette, Type, radius, size};
+use heiko_ui_data::theme::{IconSize, Palette, Type, Weight, radius, size};
 use heiko_ui_kit_rune::{
     assets::{Icon, State, icon as kit_icon},
     pieces::{self, SquareLook},
@@ -44,8 +44,10 @@ use crate::{
     style::{
         sp,
         text_styled,
+        text_styled_weighted,
         text_truncated,
         text_wrapped,
+        title_type,
         to_rune_color,
         tone_color,
     },
@@ -170,7 +172,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 let mut view = match (hierarchy, chrome) {
                     (TextHierarchy::Title, _) => text_wrapped(
                         label.clone(),
-                        Type::TITLE,
+                        title_type(self.compact),
                         tint(to_rune_color(palette.bright))
                             .unwrap_or_else(|| to_rune_color(palette.bright)),
                     )
@@ -187,7 +189,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     }
                     (TextHierarchy::Heading, Chrome::Rail) => text_styled(
                         label.clone(),
-                        Type::CAPTION,
+                        Type::LABEL,
                         tint(to_rune_color(palette.muted))
                             .unwrap_or_else(|| to_rune_color(palette.muted)),
                     )
@@ -196,18 +198,33 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     .px(sp(2.5))
                     .role("heading")
                     .level(2),
+                    (TextHierarchy::Heading, Chrome::Header) => text_styled(
+                        label.clone(),
+                        Type::CONTROL,
+                        tint(to_rune_color(palette.bright))
+                            .unwrap_or_else(|| to_rune_color(palette.bright)),
+                    )
+                    .shrink_by(0.0)
+                    .role("heading")
+                    .level(2),
                     (TextHierarchy::Heading, _) => text_wrapped(
                         label.clone(),
-                        Type::HEADING,
+                        Type::PAGE_TITLE.sized(Type::HEADING.size),
                         tint(to_rune_color(palette.bright))
                             .unwrap_or_else(|| to_rune_color(palette.bright)),
                     )
                     .role("heading")
                     .level(2),
-                    (
-                        TextHierarchy::Caption,
-                        Chrome::Rail | Chrome::Header | Chrome::Footer,
-                    ) => {
+                    (TextHierarchy::Caption, Chrome::Header) => {
+                        let quiet = to_rune_color(palette.muted);
+                        text_styled(
+                            label.clone(),
+                            Type::SMALL,
+                            tint(quiet).unwrap_or(quiet),
+                        )
+                        .shrink_by(0.0)
+                    }
+                    (TextHierarchy::Caption, Chrome::Rail | Chrome::Footer) => {
                         let quiet = to_rune_color(palette.muted);
                         text_styled(
                             label.clone(),
@@ -224,6 +241,23 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                         text_wrapped(
                             label.clone(),
                             Type::CAPTION,
+                            tint(quiet).unwrap_or(quiet),
+                        )
+                    }
+                    (TextHierarchy::Body, Chrome::Header) => {
+                        let quiet = to_rune_color(palette.bright);
+                        text_styled(
+                            label.clone(),
+                            Type::CONTROL,
+                            tint(quiet).unwrap_or(quiet),
+                        )
+                        .shrink_by(0.0)
+                    }
+                    (TextHierarchy::Body, Chrome::Rail) => {
+                        let quiet = to_rune_color(palette.text);
+                        text_wrapped(
+                            label.clone(),
+                            Type::CONTROL,
                             tint(quiet).unwrap_or(quiet),
                         )
                     }
@@ -302,14 +336,20 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     self.node(bar, Chrome::Header, controls, input, shortcuts)?;
                 let bar = col()
                     .w_full()
+                    .min_h(if self.compact {
+                        size::PHONE_TOP
+                    } else {
+                        size::TOP_BAR
+                    })
+                    .justify_center()
                     .shrink_by(0.)
                     .fill(to_rune_color(palette.panel))
                     .border_sides(
                         [0.0, 0.0, size::LINE, 0.0],
-                        to_rune_color(palette.rule),
+                        to_rune_color(palette.hairline),
                     )
                     .px(sp(if self.compact { 3.0 } else { 4.0 }))
-                    .py(sp(2.0))
+                    .py(sp(1.5))
                     .child(bar_inner);
                 let pad_content = !is_structural_pane(content);
                 let mut body = self
@@ -334,19 +374,34 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 footer: bar,
                 content,
             } => {
+                let in_rail = chrome == Chrome::Rail;
+                let bar_chrome = if in_rail {
+                    Chrome::Rail
+                } else {
+                    Chrome::Footer
+                };
                 let bar_inner =
-                    self.node(bar, Chrome::Footer, controls, input, shortcuts)?;
-                let bar = col()
-                    .w_full()
-                    .shrink_by(0.)
-                    .fill(to_rune_color(palette.panel))
-                    .border_sides(
-                        [size::LINE, 0.0, 0.0, 0.0],
-                        to_rune_color(palette.rule),
-                    )
-                    .px(sp(if self.compact { 2.0 } else { 4.0 }))
-                    .py(sp(if self.compact { 1.5 } else { 2.0 }))
-                    .child(bar_inner);
+                    self.node(bar, bar_chrome, controls, input, shortcuts)?;
+                let bar = if in_rail {
+                    col()
+                        .w_full()
+                        .shrink_by(0.)
+                        .px(sp(2.0))
+                        .py(sp(2.0))
+                        .child(bar_inner)
+                } else {
+                    col()
+                        .w_full()
+                        .shrink_by(0.)
+                        .fill(to_rune_color(palette.panel))
+                        .border_sides(
+                            [size::LINE, 0.0, 0.0, 0.0],
+                            to_rune_color(palette.hairline),
+                        )
+                        .px(sp(if self.compact { 2.0 } else { 4.0 }))
+                        .py(sp(if self.compact { 1.5 } else { 2.0 }))
+                        .child(bar_inner)
+                };
                 let pad_content = !is_structural_pane(content);
                 let mut body = self
                     .node(content, chrome, controls, input, shortcuts)?
@@ -360,8 +415,14 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                         .h(0.)
                         .min_h(0.)
                         .grow(1.)
-                        .px(sp(if self.compact { 4.0 } else { 5.0 }))
-                        .py(sp(4.0))
+                        .px(sp(if in_rail {
+                            2.0
+                        } else if self.compact {
+                            4.0
+                        } else {
+                            5.0
+                        }))
+                        .py(sp(if in_rail { 2.0 } else { 4.0 }))
                         .child(body);
                 }
                 fill_pane(col()).children([body, bar])
@@ -623,17 +684,31 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     .map(|count| pieces::badge(count, true, &theme));
                 let trailing_kbd =
                     style.kbd.as_deref().map(|keys| pieces::kbd(keys, &theme));
+                let label_ty =
+                    if is_pill || is_segment || chrome == Chrome::ListRow {
+                        Type::LABEL
+                    } else {
+                        Type::CONTROL
+                    };
                 let label_text = if is_ghost
                     && matches!(chrome, Chrome::Main | Chrome::MainAligned)
                 {
-                    let t = text_wrapped(label.clone(), Type::LABEL, ink);
+                    let t = text_wrapped(label.clone(), Type::CONTROL, ink);
                     if style.grow == Some(true) {
                         t.w_full().min_w(0.0)
                     } else {
                         t
                     }
+                } else if is_primary {
+                    text_styled_weighted(
+                        label.clone(),
+                        label_ty,
+                        Weight::SEMIBOLD,
+                        ink,
+                    )
+                    .truncate()
                 } else {
-                    text_styled(label.clone(), Type::LABEL, ink).truncate()
+                    text_styled(label.clone(), label_ty, ink).truncate()
                 };
                 let body = if is_chip {
                     pieces::project_square(
@@ -795,6 +870,11 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 } else if is_primary {
                     button = button
                         .px(sp(3.0))
+                        .min_h(if self.compact {
+                            size::BUTTON_TOUCH
+                        } else {
+                            size::BUTTON_MEDIUM
+                        })
                         .center()
                         .shrink_by(0.0)
                         .radius(radius::CONTROL)
@@ -831,11 +911,16 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 } else if is_tab {
                     let b = button
                         .px(sp(2.5))
+                        .min_h(if self.compact {
+                            size::TAB_TOUCH
+                        } else {
+                            size::TAB
+                        })
                         .center()
                         .shrink_by(0.0)
                         .radius(radius::CONTROL);
                     button = if selected {
-                        b.fill(to_rune_color(palette.selected))
+                        b.fill(to_rune_color(palette.raised))
                     } else {
                         b
                     };
@@ -854,12 +939,12 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 } else if is_pill {
                     button = button
                         .px(sp(2.0))
-                        .min_h(22.0)
+                        .min_h(size::PILL_TABLE)
                         .center()
                         .shrink_by(0.0)
                         .radius(radius::SMALL)
                         .fill(to_rune_color(if selected {
-                            palette.selected
+                            palette.raised
                         } else {
                             palette.card
                         }))
@@ -891,12 +976,17 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                     button = match chrome {
                         Chrome::Rail => {
                             let b = button
+                                .min_h(if self.compact {
+                                    size::BUTTON_TOUCH
+                                } else {
+                                    size::ROW
+                                })
                                 .px(sp(2.5))
                                 .center_y()
                                 .justify_start()
                                 .radius(radius::CONTROL);
                             if selected {
-                                b.fill(to_rune_color(palette.selected))
+                                b.fill(to_rune_color(palette.raised))
                             } else {
                                 b
                             }
@@ -910,7 +1000,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                                 b = b.grow(1.0);
                             }
                             if selected {
-                                b.fill(to_rune_color(palette.selected))
+                                b.fill(to_rune_color(palette.raised))
                             } else {
                                 b
                             }
@@ -922,7 +1012,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                                 .shrink_by(0.0)
                                 .radius(radius::CONTROL);
                             if selected {
-                                b.fill(to_rune_color(palette.selected))
+                                b.fill(to_rune_color(palette.raised))
                             } else {
                                 b
                             }
@@ -938,18 +1028,19 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                                 b = b.self_start();
                             }
                             if selected {
-                                b.fill(to_rune_color(palette.selected))
+                                b.fill(to_rune_color(palette.raised))
                             } else {
                                 b
                             }
                         }
                         Chrome::Main | Chrome::MainAligned => {
                             let mut b = button
-                                .px(sp(3.5))
+                                .px(sp(3.0))
+                                .max_w(self.width)
                                 .center()
                                 .radius(radius::CONTROL)
                                 .fill(to_rune_color(if selected {
-                                    palette.selected
+                                    palette.raised
                                 } else {
                                     palette.card
                                 }))
@@ -1052,6 +1143,8 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                         [0.0, 0.0, size::LINE, 0.0],
                         to_rune_color(self.palette.hairline),
                     );
+                } else if row_chrome == Chrome::Rail {
+                    item = item.justify_center();
                 }
                 Ok((
                     row.id.clone(),
@@ -1179,7 +1272,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         if style.justify == Some(Justify::End) {
             base = base.justify_end();
         }
-        let base = match style.align {
+        let mut base = match style.align {
             None => base,
             Some(Alignment::Start) => base.items_start(),
             Some(Alignment::Center) => base.items_center(),
@@ -1191,16 +1284,38 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
             Spacing::Normal => 2.0,
             Spacing::Large => 4.0,
         };
-        let rail_nav_row = chrome == Chrome::Rail
-            && !children.is_empty()
-            && is_button_node(&children[0])
-            && (children.len() == 1 || !is_button_node(&children[1]));
+        let rail_nav_index = if chrome == Chrome::Rail {
+            let mut found = None;
+            let mut count = 0usize;
+            for (index, child) in children.iter().enumerate() {
+                if is_rail_nav_button(child) {
+                    found = Some(index);
+                    count += 1;
+                }
+            }
+            if count == 1 { found } else { None }
+        } else {
+            None
+        };
+        let rail_nav_selected =
+            rail_nav_index.is_some_and(|i| is_selected_node(&children[i]));
+        let has_trailing_detail = rail_nav_index.is_some_and(|i| {
+            i + 1 < children.len() && !is_button_node(&children[i + 1])
+        });
+        if rail_nav_selected {
+            base = base
+                .fill(to_rune_color(self.palette.raised))
+                .radius(radius::CONTROL);
+        }
+        if has_trailing_detail {
+            base = base.pr(sp(2.5));
+        }
         let mut rendered = Vec::with_capacity(children.len() + 1);
         for (index, node) in children.iter().enumerate() {
             let mut item =
                 self.node(node, chrome, controls, input, shortcuts)?;
-            if rail_nav_row && index == 0 {
-                item = item.grow(1.0);
+            if rail_nav_index == Some(index) {
+                item = item.grow(1.0).w(0.0).min_w(0.0);
             }
             rendered.push(item);
             if split_between && index == 0 {
@@ -1223,12 +1338,15 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         input: &InputView<'_>,
         shortcuts: &ShortcutHint<'_>,
     ) -> Result<El, String> {
-        let layout = match style.align {
+        let mut layout = match style.align {
             None => col(),
             Some(Alignment::Start) => col().items_start(),
             Some(Alignment::Center) => col().items_center(),
             Some(Alignment::End) => col().items_end(),
         };
+        if chrome == Chrome::Rail {
+            layout = layout.w_full();
+        }
         let gap = match style.spacing.unwrap_or(Spacing::Normal) {
             Spacing::None => 0.0,
             Spacing::Small => 1.0,
@@ -1260,15 +1378,15 @@ fn apply_layout_style(mut el: El, style: &Style, palette: &Palette) -> El {
             .fill(to_rune_color(palette.card))
             .border(size::LINE, to_rune_color(palette.border))
             .radius(radius::BOX)
-            .px(sp(3.5))
-            .py(sp(3.0)),
+            .px(sp(3.0))
+            .py(sp(2.5)),
         Some(Surface::Panel) => el
             .fill(to_rune_color(palette.panel))
             .border(size::LINE, to_rune_color(palette.border))
             .radius(radius::LARGE)
             .px(sp(4.0))
             .py(sp(3.5)),
-        Some(Surface::Inset) => el.px(sp(3.0)).py(sp(2.0)).border_sides(
+        Some(Surface::Inset) => el.px(sp(3.0)).py(sp(1.5)).border_sides(
             [0.0, 0.0, size::LINE, 0.0],
             to_rune_color(palette.hairline),
         ),
@@ -1340,6 +1458,23 @@ fn is_button_node(node: &Node) -> bool {
     }
 }
 
+fn is_rail_nav_button(node: &Node) -> bool {
+    match node {
+        Node::Styled { style, content } => {
+            style.variant.is_none() && is_button_node(content)
+        }
+        Node::Button { .. } => true,
+        _ => false,
+    }
+}
+
+fn is_selected_node(node: &Node) -> bool {
+    match node {
+        Node::Styled { style, .. } => style.selected == Some(true),
+        _ => false,
+    }
+}
+
 fn named_icon(name: &str) -> Option<Icon> {
     match name {
         "plus" | "more" => Some(Icon::Plus),
@@ -1372,6 +1507,66 @@ fn named_icon(name: &str) -> Option<Icon> {
     }
 }
 
+static MARK_CHECK: rune::Icon = rune::Icon {
+    name: "heiko-mark-check",
+    view: 14.0,
+    body: r#"<path d="M3.2 7.3l2.4 2.4 5.2-5.4" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+static MARK_LAND: rune::Icon = rune::Icon {
+    name: "heiko-mark-land",
+    view: 14.0,
+    body: r#"<path d="M7 2.8v5.2M4.6 5.9L7 8.3l2.4-2.4M3.6 10.8h6.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+static MARK_ASK: rune::Icon = rune::Icon {
+    name: "heiko-mark-ask",
+    view: 14.0,
+    body: r#"<path d="M4.9 5.0a2.2 2.2 0 1 1 3.2 2.0c-.7.35-1.1.8-1.1 1.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="7" cy="11.0" r="1.05" fill="currentColor"/>"#,
+};
+
+static MARK_FAILED: rune::Icon = rune::Icon {
+    name: "heiko-mark-failed",
+    view: 14.0,
+    body: r#"<path d="M4.2 4.2l5.6 5.6M9.8 4.2l-5.6 5.6" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round"/>"#,
+};
+
+static MARK_HELD: rune::Icon = rune::Icon {
+    name: "heiko-mark-held",
+    view: 14.0,
+    body: r#"<path d="M5.0 3.8v6.4M9.0 3.8v6.4" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round"/>"#,
+};
+
+static MARK_FLAGGED: rune::Icon = rune::Icon {
+    name: "heiko-mark-flagged",
+    view: 14.0,
+    body: r#"<path d="M4.2 11.2V3.0h5.6l-1.5 2.2 1.5 2.2H4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+
+static MARK_GOAL: rune::Icon = rune::Icon {
+    name: "heiko-mark-goal",
+    view: 14.0,
+    body: r#"<rect x="4.5" y="4.5" width="5" height="5" rx="1.2" fill="currentColor"/>"#,
+};
+
+const MARK_BADGE_SIZE: f32 = 16.0;
+const MARK_BADGE_RADIUS: f32 = 4.0;
+const MARK_GLYPH_SIZE: f32 = 12.0;
+
+fn filled_status_mark(
+    bg: rune::Color,
+    glyph: &'static rune::Icon,
+    t: &Theme,
+) -> El {
+    row()
+        .center()
+        .size(MARK_BADGE_SIZE, MARK_BADGE_SIZE)
+        .radius(MARK_BADGE_RADIUS)
+        .shrink_by(0.0)
+        .fill(bg)
+        .child(rune::icon(glyph, MARK_GLYPH_SIZE).color(t.panel))
+}
+
 fn named_mark(name: &str, t: &Theme) -> Option<El> {
     if let Some(letters) = name.strip_prefix("project-filled:") {
         return Some(pieces::project_square(letters, SquareLook::Filled, t));
@@ -1384,14 +1579,34 @@ fn named_mark(name: &str, t: &Theme) -> Option<El> {
         "ask" | "asks" | "waiting" => State::Asks,
         "failed" | "error" => State::Failing,
         "done" | "met" | "finished" => State::Met,
-        "landed" | "ready" | "ready_to_land" => State::ReadyToLand,
+        "land" | "landed" | "ready" | "ready_to_land" => State::ReadyToLand,
         "stopped" | "idle" => State::Idle,
         "held" | "paused" => State::Held,
         "flagged" => State::Flagged,
         "goal" => State::Goal,
         _ => return None,
     };
-    Some(pieces::status_icon(state, t))
+    Some(match state {
+        State::Working => row()
+            .center()
+            .size(MARK_BADGE_SIZE, MARK_BADGE_SIZE)
+            .radius(MARK_BADGE_RADIUS)
+            .shrink_by(0.0)
+            .fill(t.green_soft)
+            .border(1.5, t.green)
+            .child(pieces::working_spinner(10.0, t.green)),
+        State::Met | State::Idle => filled_status_mark(t.dim, &MARK_CHECK, t),
+        State::ReadyToLand => filled_status_mark(t.green, &MARK_LAND, t),
+        State::Asks => filled_status_mark(t.accent_text, &MARK_ASK, t),
+        State::Failing | State::Limit => {
+            filled_status_mark(t.red, &MARK_FAILED, t)
+        }
+        State::Held | State::Cap => {
+            filled_status_mark(t.accent_text, &MARK_HELD, t)
+        }
+        State::Flagged => filled_status_mark(t.text_soft, &MARK_FLAGGED, t),
+        State::Goal => filled_status_mark(t.dim, &MARK_GOAL, t),
+    })
 }
 
 fn graph_tone(tone: GraphTone) -> Tone {
@@ -2147,5 +2362,352 @@ mod tests {
             )
             .unwrap();
         assert_eq!(frame.controls.len(), 3);
+    }
+
+    struct StaticPlanFixture {
+        registry: Registry<Target>,
+        mount: MountId,
+        bindings: BTreeMap<BindingRef, LocalControl>,
+        plan: Plan,
+        width: f32,
+    }
+
+    fn static_plan_view(
+        state: &StaticPlanFixture,
+        _: &mut Cx<StaticPlanFixture>,
+    ) -> El {
+        test_draw::<StaticPlanFixture, _>(
+            &state.registry,
+            state.mount,
+            &state.bindings,
+            Rc::new(|_, _, _| {}),
+            state.width,
+        )
+        .render(&state.plan)
+        .unwrap()
+        .view
+    }
+
+    fn element_size(elements: &[rune::ElementInfo], key: &str) -> (f32, f32) {
+        let rect = elements
+            .iter()
+            .find(|el| el.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("missing element {key:?}"))
+            .rect;
+        (rect[2], rect[3])
+    }
+
+    #[test]
+    fn client_typography_matches_gpui_display_and_section_weights() {
+        for (width, expected_title_size) in [(1200.0, 24.0), (390.0, 21.0)] {
+            let mut registry = Registry::<Target>::default();
+            let mount = registry.mount(owner("typography")).unwrap();
+            let plan = Plan::new(
+                Node::Header {
+                    header: Box::new(Node::Row {
+                        key: None,
+                        children: vec![
+                            Node::Styled {
+                                style: Style {
+                                    text: Some(TextHierarchy::Heading),
+                                    ..Style::default()
+                                },
+                                content: Box::new(Node::Text {
+                                    key: None,
+                                    text: "Issues".into(),
+                                }),
+                            },
+                            Node::Styled {
+                                style: Style {
+                                    text: Some(TextHierarchy::Body),
+                                    ..Style::default()
+                                },
+                                content: Box::new(Node::Text {
+                                    key: None,
+                                    text: "New run".into(),
+                                }),
+                            },
+                        ],
+                    }),
+                    content: Box::new(Node::Stack {
+                        key: None,
+                        children: vec![
+                            Node::Styled {
+                                style: Style {
+                                    text: Some(TextHierarchy::Title),
+                                    ..Style::default()
+                                },
+                                content: Box::new(Node::Text {
+                                    key: None,
+                                    text: "What should this run do?".into(),
+                                }),
+                            },
+                            Node::Styled {
+                                style: Style {
+                                    text: Some(TextHierarchy::Heading),
+                                    ..Style::default()
+                                },
+                                content: Box::new(Node::Text {
+                                    key: None,
+                                    text: "Section heading".into(),
+                                }),
+                            },
+                        ],
+                    }),
+                },
+                Limits::default(),
+            )
+            .unwrap();
+            let mut runtime = Runtime::new(
+                StaticPlanFixture {
+                    registry,
+                    mount,
+                    bindings: BTreeMap::new(),
+                    plan,
+                    width,
+                },
+                static_plan_view,
+                (width, 600.0),
+                Env::new(true, 1.0),
+            );
+            heiko_ui_kit_rune::assets::register_fonts(&mut runtime);
+            runtime.frame(0.0);
+            let elements = runtime.elements();
+            let style_of = |label: &str| {
+                elements
+                    .iter()
+                    .find(|el| el.text.as_deref() == Some(label))
+                    .and_then(|el| el.text_style.as_ref())
+                    .unwrap_or_else(|| panic!("missing text {label:?}"))
+            };
+            let title = style_of("What should this run do?");
+            assert_eq!(title.size, expected_title_size);
+            assert_eq!(title.weight, Weight::SEMIBOLD.0);
+            let section = style_of("Section heading");
+            assert_eq!(section.size, Type::HEADING.size);
+            assert_eq!(section.weight, Weight::SEMIBOLD.0);
+            let header_heading = style_of("Issues");
+            assert_eq!(header_heading.size, Type::CONTROL.size);
+            assert_eq!(header_heading.weight, Weight::MEDIUM.0);
+            let header_body = style_of("New run");
+            assert_eq!(header_body.size, Type::CONTROL.size);
+            assert_eq!(header_body.weight, Weight::MEDIUM.0);
+        }
+    }
+
+    #[test]
+    fn client_status_marks_render_as_16px_rounded_square_badges() {
+        fn mark_view(name: &&'static str, _: &mut Cx<&'static str>) -> El {
+            let theme = Theme::heiko();
+            row().items_start().child(
+                named_mark(name, &theme)
+                    .unwrap_or_else(|| panic!("missing mark {name}"))
+                    .key("mark"),
+            )
+        }
+
+        for name in [
+            "working", "done", "ready", "land", "ask", "failed", "stopped",
+            "held", "flagged", "goal",
+        ] {
+            let mut runtime = Runtime::new(
+                name,
+                mark_view,
+                (64.0, 64.0),
+                Env::new(true, 1.0),
+            );
+            runtime.frame(0.0);
+            let (w, h) = element_size(&runtime.elements(), "mark");
+            assert_eq!(w, MARK_BADGE_SIZE, "{name}");
+            assert_eq!(h, MARK_BADGE_SIZE, "{name}");
+        }
+    }
+
+    #[test]
+    fn client_sidebar_selected_rows_fill_width_and_rail_footer_keeps_rail_chrome()
+     {
+        let mut registry = Registry::<Target>::default();
+        let mount = registry.mount(owner("sidebar")).unwrap();
+        let top_ctrl = LocalControl {
+            key: NodeKey("open-issues".into()),
+            entity: None,
+        };
+        let child_ctrl = LocalControl {
+            key: NodeKey("open-child".into()),
+            entity: None,
+        };
+        let footer_ctrl = LocalControl {
+            key: NodeKey("open-plugins".into()),
+            entity: None,
+        };
+        registry
+            .paint(
+                mount,
+                [
+                    (
+                        top_ctrl.clone(),
+                        Target {
+                            id: "issues",
+                            revision: "r1",
+                        },
+                    ),
+                    (
+                        child_ctrl.clone(),
+                        Target {
+                            id: "child",
+                            revision: "r1",
+                        },
+                    ),
+                    (
+                        footer_ctrl.clone(),
+                        Target {
+                            id: "plugins",
+                            revision: "r1",
+                        },
+                    ),
+                ],
+            )
+            .unwrap();
+        let top_id =
+            control_id(&registry.control_key(mount, &top_ctrl).unwrap());
+        let child_id =
+            control_id(&registry.control_key(mount, &child_ctrl).unwrap());
+        let footer_id =
+            control_id(&registry.control_key(mount, &footer_ctrl).unwrap());
+        let bindings = BTreeMap::from([
+            (BindingRef(1), top_ctrl),
+            (BindingRef(2), child_ctrl),
+            (BindingRef(3), footer_ctrl),
+        ]);
+        let rail = Node::Footer {
+            content: Box::new(Node::Stack {
+                key: None,
+                children: vec![
+                    Node::Row {
+                        key: None,
+                        children: vec![
+                            Node::Styled {
+                                style: Style {
+                                    selected: Some(true),
+                                    grow: Some(true),
+                                    ..Style::default()
+                                },
+                                content: Box::new(Node::Button {
+                                    key: NodeKey("open-issues".into()),
+                                    label: "Issues".into(),
+                                    binding: BindingRef(1),
+                                }),
+                            },
+                            Node::Styled {
+                                style: Style {
+                                    text: Some(TextHierarchy::Caption),
+                                    ..Style::default()
+                                },
+                                content: Box::new(Node::Text {
+                                    key: None,
+                                    text: "3".into(),
+                                }),
+                            },
+                        ],
+                    },
+                    Node::Row {
+                        key: None,
+                        children: vec![
+                            Node::Styled {
+                                style: Style {
+                                    text: Some(TextHierarchy::Caption),
+                                    ..Style::default()
+                                },
+                                content: Box::new(Node::Text {
+                                    key: None,
+                                    text: "  ".into(),
+                                }),
+                            },
+                            Node::Styled {
+                                style: Style {
+                                    selected: Some(true),
+                                    mark: Some("ready".into()),
+                                    grow: Some(true),
+                                    ..Style::default()
+                                },
+                                content: Box::new(Node::Button {
+                                    key: NodeKey("open-child".into()),
+                                    label: "rotation-jitter".into(),
+                                    binding: BindingRef(2),
+                                }),
+                            },
+                        ],
+                    },
+                ],
+            }),
+            footer: Box::new(Node::Styled {
+                style: Style {
+                    spacing: Some(Spacing::None),
+                    ..Style::default()
+                },
+                content: Box::new(Node::Stack {
+                    key: None,
+                    children: vec![Node::Row {
+                        key: None,
+                        children: vec![Node::Styled {
+                            style: Style {
+                                grow: Some(true),
+                                ..Style::default()
+                            },
+                            content: Box::new(Node::Button {
+                                key: NodeKey("open-plugins".into()),
+                                label: "Plugins".into(),
+                                binding: BindingRef(3),
+                            }),
+                        }],
+                    }],
+                }),
+            }),
+        };
+        let plan = Plan::new(
+            Node::Split {
+                width: 244,
+                side: SplitSide::Left,
+                rail: Box::new(rail),
+                content: Box::new(Node::Text {
+                    key: None,
+                    text: "Main".into(),
+                }),
+            },
+            Limits::default(),
+        )
+        .unwrap();
+        let mut runtime = Runtime::new(
+            StaticPlanFixture {
+                registry,
+                mount,
+                bindings,
+                plan,
+                width: 1200.0,
+            },
+            static_plan_view,
+            (1200.0, 800.0),
+            Env::new(true, 1.0),
+        );
+        heiko_ui_kit_rune::assets::register_fonts(&mut runtime);
+        runtime.frame(0.0);
+        let elements = runtime.elements();
+        let (top_w, top_h) = element_size(&elements, &top_id);
+        let (child_w, _) = element_size(&elements, &child_id);
+        let (footer_w, footer_h) = element_size(&elements, &footer_id);
+        assert!(
+            top_w > 180.0,
+            "selected rail nav button should fill rail width, got {top_w}"
+        );
+        assert!(
+            child_w > 180.0,
+            "indented child run button should fill remaining rail width, got {child_w}"
+        );
+        assert!(
+            footer_w > 200.0,
+            "rail footer button should stay full-width rail nav, got {footer_w}"
+        );
+        assert_eq!(top_h, size::ROW);
+        assert_eq!(footer_h, size::ROW);
     }
 }

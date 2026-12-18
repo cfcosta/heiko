@@ -168,7 +168,8 @@ fn acted(runner: &mut RuneScreenRunner) -> Vec<(String, Value)> {
 fn priority_and_hand_moves_carry_out_the_plugins_actions() {
     for size in [DESKTOP, PHONE] {
         let mut runner = RuneScreenRunner::new(state(size.0), size);
-        assert!(runner.overflow_boxes().is_empty(), "{size:?}");
+        let overflows = runner.overflow_boxes();
+        assert!(overflows.is_empty(), "{size:?}: {overflows:?}");
         for label in ["Priority P0", "Block", "Close", "Edit"] {
             assert!(
                 button_by_label(&runner, label).is_some(),

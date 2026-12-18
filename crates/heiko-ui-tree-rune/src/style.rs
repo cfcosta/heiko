@@ -79,13 +79,24 @@ pub fn state_symbol(state: State) -> &'static str {
 /// The color a [`State`] mark is painted in.
 pub fn state_color(state: State, palette: &Palette) -> Color {
     match state {
-        State::Working | State::Met => to_rune_color(palette.roles.live),
+        State::Working | State::Met | State::Ready => {
+            to_rune_color(palette.roles.live)
+        }
         State::Done | State::Idle => to_rune_color(palette.dim),
         State::Stopped | State::Flagged => to_rune_color(palette.red),
-        State::Ask | State::Ready | State::Held | State::Goal => {
+        State::Ask | State::Held | State::Goal => {
             to_rune_color(palette.roles.waiting)
         }
     }
+}
+
+pub(crate) fn title_type(compact: bool) -> Type {
+    let size = if compact {
+        Type::PHONE_TITLE.size
+    } else {
+        24.0
+    };
+    Type::PAGE_TITLE.sized(size)
 }
 
 pub(crate) fn full_col() -> El {
@@ -102,6 +113,17 @@ pub(crate) fn text_styled(
     color: Color,
 ) -> El {
     text(content).font(to_text_style(ty)).color(color)
+}
+
+pub(crate) fn text_styled_weighted(
+    content: impl Into<String>,
+    ty: Type,
+    weight: Weight,
+    color: Color,
+) -> El {
+    let mut style = to_text_style(ty);
+    style.weight = weight.0;
+    text(content).font(style).color(color)
 }
 
 pub(crate) fn text_wrapped(
