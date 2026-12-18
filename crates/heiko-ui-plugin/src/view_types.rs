@@ -292,6 +292,20 @@ impl Project {
     pub fn letters(&self) -> String {
         letters_of(&self.name)
     }
+
+    /// Reads this project's typed plugin data for `plugin`, if present.
+    pub fn plugin_data<T>(&self, plugin: &str) -> Option<T>
+    where
+        T: Serialize
+            + serde::de::DeserializeOwned
+            + Default
+            + Clone
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.plugins.get(plugin).map(|pv| pv.get::<T>().clone())
+    }
 }
 
 /// The two letters a name's square shows.

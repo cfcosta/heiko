@@ -240,6 +240,7 @@ impl Host {
         ProjectData {
             envrc,
             direnv: self.installed(),
+            ..ProjectData::default()
         }
     }
 

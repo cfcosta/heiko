@@ -17,10 +17,8 @@ use heiko_ui_plugin::client_surface::{
     bool_field,
     display_capped,
     i64_field,
-    local_ui_json,
     non_empty_str,
     paginate,
-    set_local_ui_json,
     str_field,
     trim_non_empty,
     u64_field,
@@ -267,11 +265,11 @@ pub(crate) fn collect_active_outputs(
 }
 
 fn read_state(host: &dyn ClientSurfaceHost) -> OutputsReadState {
-    local_ui_json(host, UI_NAMESPACE, STATE_KEY)
+    host.local_ui(UI_NAMESPACE, STATE_KEY)
 }
 
 fn write_state(host: &mut dyn ClientActionHost, state: &OutputsReadState) {
-    set_local_ui_json(host, UI_NAMESPACE, STATE_KEY, state);
+    host.save_local_ui(UI_NAMESPACE, STATE_KEY, state);
 }
 
 fn status_view(project: String, phase: Phase, sort: SortOrder) -> View {

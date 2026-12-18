@@ -20,30 +20,18 @@ use heiko_ui_plugin::client_surface::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{NAME as DIRENV_PLUGIN, Record as DirenvRecord, Settings};
+use super::State as DirenvRunState;
+use crate::{
+    NAME as DIRENV_PLUGIN,
+    ProjectData,
+    Record as DirenvRecord,
+    Settings,
+};
 
 const DIRENV_SETTINGS_PAGE: &str = "settings";
 const PROJECT_PARAM: &str = "project";
 const DIRENV_UI_NAMESPACE: &str = "heiko-direnv-contributions";
 const DIRENV_ACTIVE_REVIEW_KEY: &str = "active_review";
-
-#[derive(Debug, Default, Deserialize)]
-struct DirenvRunState {
-    #[serde(default)]
-    now: Option<DirenvRecord>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct DirenvProjectWire {
-    #[serde(default)]
-    envrc: Vec<String>,
-    #[serde(default)]
-    direnv: bool,
-    #[serde(default)]
-    digests: BTreeMap<String, String>,
-    #[serde(default)]
-    labels: BTreeMap<String, String>,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct DirenvActiveReview {
@@ -77,8 +65,9 @@ fn envrc_content_digest(project_id: &str, repo: &str, envrc: &str) -> String {
 fn read_direnv_run_record(
     plugin_states: &BTreeMap<String, heiko_ui_plugin::PluginValue>,
 ) -> Option<DirenvRecord> {
-    let raw = plugin_states.get(DIRENV_PLUGIN)?;
-    serde_json::from_value::<DirenvRunState>(raw.json().clone())
+    plugin_states
+        .get(DIRENV_PLUGIN)?
+        .try_decode::<DirenvRunState>()
         .ok()?
         .now
 }
@@ -86,23 +75,12 @@ fn read_direnv_run_record(
 fn read_direnv_project_data(
     host: &dyn ClientSurfaceHost,
     project_id: &str,
-) -> Option<DirenvProjectWire> {
-    let row = host.project_row(project_id)?;
-    let raw = row.plugins.get(DIRENV_PLUGIN)?;
-    serde_json::from_value(raw.json().clone()).ok()
-}
-
-fn read_settings(
-    host: &dyn ClientSurfaceHost,
-    scope_project: Option<&str>,
-) -> Settings {
-    match host.catalog_plugin_settings(DIRENV_PLUGIN, scope_project) {
-        None => Settings::default(),
-        Some(value) if value.is_null() => Settings::default(),
-        Some(value) => {
-            serde_json::from_value(value.json().clone()).unwrap_or_default()
-        }
-    }
+) -> Option<ProjectData> {
+    host.project_row(project_id)?
+        .plugins
+        .get(DIRENV_PLUGIN)?
+        .try_decode::<ProjectData>()
+        .ok()
 }
 
 fn is_direnv_decided(
@@ -191,7 +169,7 @@ fn direnv_settings_rows(
     Vec<DirenvSettingRow>,
     BTreeMap<(String, String), String>,
 ) {
-    let stored = read_settings(host, scope_project);
+    let stored: Settings = host.plugin_settings(DIRENV_PLUGIN, scope_project);
     let asked_digests: BTreeMap<(String, String), String> =
         direnv_live_asked_by_repo(host, scope_project, false)
             .into_iter()
@@ -211,9 +189,7 @@ fn direnv_settings_rows(
         let Some(plugin_value) = project.plugins.get(DIRENV_PLUGIN) else {
             continue;
         };
-        let Ok(data) = serde_json::from_value::<DirenvProjectWire>(
-            plugin_value.json().clone(),
-        ) else {
+        let Ok(data) = plugin_value.try_decode::<ProjectData>() else {
             available = false;
             continue;
         };
@@ -468,7 +444,7 @@ impl ClientSurface for DirenvContributionsSurface {
             }
         }
 
-        let settings = read_settings(host, None);
+        let settings: Settings = host.plugin_settings(DIRENV_PLUGIN, None);
         let (mut menu_project, mut direnv_installed, mut menu_repos) =
             (None, false, Vec::new());
         if let Some(pid) = active_project.as_deref()
@@ -668,7 +644,10 @@ impl ClientSurface for DirenvContributionsSurface {
                     && data.direnv
                     && data.envrc.iter().any(|r| r == repo)
                     && load
-                        == !(read_settings(host, None).repos.get(repo)
+                        == !(host
+                            .plugin_settings::<Settings>(DIRENV_PLUGIN, None)
+                            .repos
+                            .get(repo)
                             == Some(&true))
                 {
                     host.local_ui_remove(

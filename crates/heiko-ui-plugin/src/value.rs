@@ -110,6 +110,20 @@ impl PluginValue {
         self.typed.get().is_none() && self.json.get().is_none_or(Value::is_null)
     }
 
+    /// The value as `T`, returning a JSON error if it was stored as invalid
+    /// JSON rather than falling back to `T::default()`.
+    pub fn try_decode<T>(&self) -> Result<T, serde_json::Error>
+    where
+        T: DeserializeOwned + Clone + 'static,
+    {
+        if let Some(typed) = self.typed.get()
+            && let Some(value) = typed.value.downcast_ref::<T>()
+        {
+            return Ok(value.clone());
+        }
+        serde_json::from_value(self.json().clone())
+    }
+
     /// The value as `T`, read from its JSON the first time.
     pub fn get<T>(&self) -> &T
     where

@@ -26,6 +26,8 @@ pub mod host;
 pub mod launch;
 pub mod ui;
 
+use std::collections::BTreeMap;
+
 #[cfg(feature = "host")]
 pub use half::DirenvHost;
 use serde::{Deserialize, Serialize};
@@ -67,12 +69,19 @@ pub struct Settings {
 
 /// What the host knows of a project, for its menu.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ProjectData {
     /// Its repositories whose main workspace has an `.envrc`, by name,
     /// in the project's order: each loads or not on its own.
     pub envrc: Vec<String>,
     /// direnv is on heiko's `PATH`.
     pub direnv: bool,
+    /// Optional content digests keyed by repository ID.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub digests: BTreeMap<String, String>,
+    /// Optional display labels keyed by repository ID.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub labels: BTreeMap<String, String>,
 }
 
 /// What the UI asks the host half.

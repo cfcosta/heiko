@@ -178,6 +178,44 @@ pub struct SurfaceRunSummary {
     pub plugin_states: BTreeMap<String, PluginValue>,
 }
 
+impl SurfaceRun {
+    /// Reads this run's typed plugin state for `plugin`, defaulting when absent.
+    pub fn plugin_state<T>(&self, plugin: &str) -> T
+    where
+        T: Serialize
+            + DeserializeOwned
+            + Default
+            + Clone
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.plugin_states
+            .get(plugin)
+            .map(|pv| pv.get::<T>().clone())
+            .unwrap_or_default()
+    }
+}
+
+impl SurfaceRunSummary {
+    /// Reads this run's typed plugin state for `plugin`, defaulting when absent.
+    pub fn plugin_state<T>(&self, plugin: &str) -> T
+    where
+        T: Serialize
+            + DeserializeOwned
+            + Default
+            + Clone
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.plugin_states
+            .get(plugin)
+            .map(|pv| pv.get::<T>().clone())
+            .unwrap_or_default()
+    }
+}
+
 /// Host connection and identity metadata for remote/phone-aware surfaces.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SurfaceConnection {
@@ -343,6 +381,152 @@ pub trait ClientActionHost: ClientSurfaceHost {
     }
 }
 
+/// Typed convenience helpers for reading plugin data, settings, and local UI
+/// state from any [`ClientSurfaceHost`].
+impl dyn ClientSurfaceHost + '_ {
+    /// Reads typed catalog-level plugin data for `plugin`, if present.
+    pub fn plugin_data<T>(&self, plugin: &str) -> Option<T>
+    where
+        T: Serialize
+            + DeserializeOwned
+            + Default
+            + Clone
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.catalog_plugin_data(plugin)
+            .map(|pv| pv.get::<T>().clone())
+    }
+
+    /// Reads typed project-scoped plugin data for `project_id` and `plugin`.
+    pub fn project_plugin_data<T>(
+        &self,
+        project_id: &str,
+        plugin: &str,
+    ) -> Option<T>
+    where
+        T: Serialize
+            + DeserializeOwned
+            + Default
+            + Clone
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.project_row(project_id)?.plugin_data::<T>(plugin)
+    }
+
+    /// Reads typed plugin settings for `plugin` (global or project-scoped),
+    /// defaulting when absent or null.
+    pub fn plugin_settings<T>(&self, plugin: &str, project: Option<&str>) -> T
+    where
+        T: Serialize
+            + DeserializeOwned
+            + Default
+            + Clone
+            + Send
+            + Sync
+            + 'static,
+    {
+        match self.catalog_plugin_settings(plugin, project) {
+            Some(pv) if !pv.is_null() => pv.get::<T>().clone(),
+            _ => T::default(),
+        }
+    }
+
+    /// Reads typed local UI state stored under `(namespace, key)`, defaulting
+    /// when absent or malformed.
+    pub fn local_ui<T: DeserializeOwned + Default>(
+        &self,
+        namespace: &str,
+        key: &str,
+    ) -> T {
+        self.local_ui_raw(namespace, key)
+            .and_then(|value| serde_json::from_value(value).ok())
+            .unwrap_or_default()
+    }
+}
+
+/// Typed convenience helpers for reading and persisting state on any
+/// [`ClientActionHost`].
+impl dyn ClientActionHost + '_ {
+    /// Reads typed catalog-level plugin data for `plugin`, if present.
+    pub fn plugin_data<T>(&self, plugin: &str) -> Option<T>
+    where
+        T: Serialize
+            + DeserializeOwned
+            + Default
+            + Clone
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.catalog_plugin_data(plugin)
+            .map(|pv| pv.get::<T>().clone())
+    }
+
+    /// Reads typed project-scoped plugin data for `project_id` and `plugin`.
+    pub fn project_plugin_data<T>(
+        &self,
+        project_id: &str,
+        plugin: &str,
+    ) -> Option<T>
+    where
+        T: Serialize
+            + DeserializeOwned
+            + Default
+            + Clone
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.project_row(project_id)?.plugin_data::<T>(plugin)
+    }
+
+    /// Reads typed plugin settings for `plugin` (global or project-scoped),
+    /// defaulting when absent or null.
+    pub fn plugin_settings<T>(&self, plugin: &str, project: Option<&str>) -> T
+    where
+        T: Serialize
+            + DeserializeOwned
+            + Default
+            + Clone
+            + Send
+            + Sync
+            + 'static,
+    {
+        match self.catalog_plugin_settings(plugin, project) {
+            Some(pv) if !pv.is_null() => pv.get::<T>().clone(),
+            _ => T::default(),
+        }
+    }
+
+    /// Reads typed local UI state stored under `(namespace, key)`, defaulting
+    /// when absent or malformed.
+    pub fn local_ui<T: DeserializeOwned + Default>(
+        &self,
+        namespace: &str,
+        key: &str,
+    ) -> T {
+        self.local_ui_raw(namespace, key)
+            .and_then(|value| serde_json::from_value(value).ok())
+            .unwrap_or_default()
+    }
+
+    /// Persists typed local UI state under `(namespace, key)`.
+    pub fn save_local_ui<T: Serialize>(
+        &mut self,
+        namespace: &'static str,
+        key: &str,
+        value: &T,
+    ) {
+        if let Ok(encoded) = serde_json::to_value(value) {
+            self.local_ui_set_raw(namespace, key, encoded);
+        }
+    }
+}
+
 /// A plugin-owned client surface: projects `window.state.<key>` + generic
 /// native slots and handles its own client dispatch actions (ADR 0089).
 pub trait ClientSurface: Send + Sync {
@@ -418,27 +602,6 @@ pub fn array_field<'a>(value: &'a Value, key: &str) -> Option<&'a [Value]> {
 
 pub fn array_slice<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     array_field(value, key).unwrap_or(&[])
-}
-
-pub fn local_ui_json<T: DeserializeOwned + Default>(
-    host: &dyn ClientSurfaceHost,
-    namespace: &str,
-    key: &str,
-) -> T {
-    host.local_ui_raw(namespace, key)
-        .and_then(|value| serde_json::from_value(value).ok())
-        .unwrap_or_default()
-}
-
-pub fn set_local_ui_json<T: Serialize>(
-    host: &mut dyn ClientActionHost,
-    namespace: &'static str,
-    key: &str,
-    value: &T,
-) {
-    if let Ok(encoded) = serde_json::to_value(value) {
-        host.local_ui_set_raw(namespace, key, encoded);
-    }
 }
 
 pub fn short_change_id(id: &str) -> String {

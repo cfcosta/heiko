@@ -467,11 +467,7 @@ fn capture_view(
     .filter_map(|card| project_edit_card(card, &default_root, &mut slots))
     .collect();
 
-    let tools_state: State = run
-        .plugin_states
-        .get(OWNER)
-        .map(|pv| pv.get::<State>().clone())
-        .unwrap_or_default();
+    let tools_state: State = run.plugin_state(OWNER);
     let previews: BTreeMap<String, Value> = host
         .merged_plugin_ui(OWNER)
         .into_iter()

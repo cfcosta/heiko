@@ -15,9 +15,7 @@ use heiko_ui_plugin::client_surface::{
     PluginActionFinished,
     bool_field,
     display_capped,
-    local_ui_json,
     non_empty_str,
-    set_local_ui_json,
     trim_non_empty,
 };
 use serde::{Deserialize, Serialize};
@@ -161,11 +159,11 @@ fn outcome_key(
 }
 
 fn read_tracker(host: &dyn ClientSurfaceHost) -> Tracker {
-    local_ui_json(host, UI_NAMESPACE, TRACKER_KEY)
+    host.local_ui(UI_NAMESPACE, TRACKER_KEY)
 }
 
 fn write_tracker(host: &mut dyn ClientActionHost, tracker: &Tracker) {
-    set_local_ui_json(host, UI_NAMESPACE, TRACKER_KEY, tracker);
+    host.save_local_ui(UI_NAMESPACE, TRACKER_KEY, tracker);
 }
 
 fn resolve_host_identity(

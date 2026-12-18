@@ -8,7 +8,6 @@ use heiko_ui_plugin::client_surface::{
     ClientSurfaceHost,
     ClientSurfaceOutput,
     SurfaceRoute,
-    array_slice as array_field,
     canonical_digest as digest,
     display_capped as display,
     str_field,
@@ -16,7 +15,7 @@ use heiko_ui_plugin::client_surface::{
 };
 use serde_json::{Value, json};
 
-use crate::{NAME as AGENTS_PLUGIN, Settings};
+use crate::{NAME as AGENTS_PLUGIN, Overview, Settings};
 
 const AGENTS_SETTINGS_PAGE: &str = "settings";
 const PROJECT_PARAM: &str = "project";
@@ -46,54 +45,40 @@ fn read_stored_settings(
     host: &dyn ClientSurfaceHost,
     scope_project: Option<&str>,
 ) -> (Settings, Option<Value>, Option<String>) {
-    let raw = host
-        .catalog_plugin_settings(AGENTS_PLUGIN, scope_project)
-        .map(|pv| pv.json().clone());
-    match &raw {
-        None | Some(Value::Null) => (Settings::default(), raw, None),
-        Some(value) => {
-            match serde_json::from_value::<Settings>(value.clone()) {
-                Ok(parsed) => (parsed, raw, None),
-                Err(_) => {
-                    (Settings::default(), raw, Some(READ_ERROR.to_owned()))
-                }
-            }
-        }
+    let Some(pv) = host.catalog_plugin_settings(AGENTS_PLUGIN, scope_project)
+    else {
+        return (Settings::default(), None, None);
+    };
+    if pv.is_null() {
+        return (Settings::default(), Some(Value::Null), None);
+    }
+    let raw = Some(pv.json().clone());
+    match pv.try_decode::<Settings>() {
+        Ok(parsed) => (parsed, raw, None),
+        Err(_) => (Settings::default(), raw, Some(READ_ERROR.to_owned())),
     }
 }
 
-fn agent_settings_models(overview: Option<&Value>) -> (Vec<String>, String) {
+fn agent_settings_models(overview: Option<Overview>) -> (Vec<String>, String) {
+    let overview = overview.unwrap_or_default();
     let mut seen = BTreeSet::new();
     let live: Vec<String> = overview
-        .map(|d| array_field(d, "models"))
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .filter(|id| !id.is_empty() && seen.insert((*id).to_owned()))
-        .map(str::to_owned)
+        .models
+        .iter()
+        .filter(|id| !id.is_empty() && seen.insert((*id).clone()))
+        .cloned()
         .collect();
     let models = if !live.is_empty() {
         live
     } else {
-        heiko_ai::model::plan_models()
-            .into_iter()
-            .map(|p| p.id.clone())
-            .collect()
+        overview.available_models()
     };
     let default_model = overview
-        .and_then(|d| str_field(d, "default_model"))
+        .default_model
+        .as_deref()
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
-        .unwrap_or_else(|| {
-            let plan = heiko_ai::model::plan_models();
-            plan.iter()
-                .find(|m| {
-                    heiko_ai::model::family_version(&m.id)
-                        .is_some_and(|(family, _)| family == "luna")
-                })
-                .or(plan.first())
-                .map_or_else(|| "gpt-6-luna".to_owned(), |m| m.id.clone())
-        });
+        .unwrap_or_else(|| overview.default_model());
     (models, default_model)
 }
 
@@ -136,9 +121,8 @@ impl ClientSurface for AgentSettingsSurface {
         let scope_project = settings_route_scope(host)?;
         let (stored, _, error) =
             read_stored_settings(host, scope_project.as_deref());
-        let data = host.catalog_plugin_data(AGENTS_PLUGIN);
         let (models, default_model) =
-            agent_settings_models(data.as_ref().map(|pv| pv.json()));
+            agent_settings_models(host.plugin_data::<Overview>(AGENTS_PLUGIN));
         let picked_model = stored.model.clone().unwrap_or(default_model);
         let picked_effort = stored.effort.as_deref().unwrap_or("low");
 
@@ -212,9 +196,8 @@ impl ClientSurface for AgentSettingsSurface {
         };
         let (stored, raw_settings, error) =
             read_stored_settings(host, scope_project.as_deref());
-        let data = host.catalog_plugin_data(AGENTS_PLUGIN);
         let (models, _) =
-            agent_settings_models(data.as_ref().map(|pv| pv.json()));
+            agent_settings_models(host.plugin_data::<Overview>(AGENTS_PLUGIN));
 
         let encoded = match field {
             "model" => models
