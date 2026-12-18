@@ -3204,6 +3204,13 @@ end }
                         .into(),
                     ),
                     (
+                        "ui-kit".into(),
+                        include_str!(
+                            "../../../../client/default/src/ui-kit.luau"
+                        )
+                        .into(),
+                    ),
+                    (
                         "search-palette".into(),
                         include_str!(
                             "../../../../client/default/src/search-palette.luau"

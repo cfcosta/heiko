@@ -878,6 +878,7 @@ mod tests {
             PackageId::new(heiko_ui_client::agent_form::BUNDLED_PACKAGE);
         let root = Root::load(Program::v1(package.clone(), [
             ("client".into(), r#"local ui = require("heiko").ui; return ui.root { id = "window", render = function() return ui.text("New agent") end }"#.into()),
+            ("ui-kit".into(), include_str!("../../../../client/default/src/ui-kit.luau").into()),
             ("new-agent-state".into(), include_str!("../../../../client/default/src/new-agent-state.luau").into()),
             ("new-agent-form".into(), include_str!("../../../../client/default/src/new-agent-form.luau").into()),
         ].into()), "client".into()).unwrap();
