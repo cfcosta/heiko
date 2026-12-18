@@ -99,6 +99,17 @@ local function render_scope_selector(
 	return ui.style(ui.row({ label, segmented }), { justify = "between", align = "center", spacing = "normal" })
 end
 
+local function standing_mark(standing: heiko.PluginStandingKind): string
+	if standing == "active" then
+		return "done"
+	elseif standing == "failing" or standing == "broken" then
+		return "failed"
+	elseif standing == "disabled" then
+		return "idle"
+	end
+	return "ask"
+end
+
 local function package_row(
 	pkg: heiko.PluginPackageSummary,
 	compact: boolean
@@ -109,30 +120,70 @@ local function package_row(
 	end
 	local accessible = "Open " .. title
 	local open_btn = ui.style(
-		ui.button(title, { kind = "plugin_details_open_package", id = pkg.id }, "open-" .. pkg.id),
-		{ accessible_name = accessible }
+		ui.button("Open", { kind = "plugin_details_open_package", id = pkg.id }, "open-" .. pkg.id),
+		{ variant = "ghost", accessible_name = accessible }
 	)
-	local status_items: { heiko.Piece } = {
-		ui.style(ui.text(pkg.standing_label), { text = "caption", tone = standing_tone(pkg.standing) }),
-	}
+	local status_parts: { string } = { pkg.standing_label }
 	if pkg.overrides_built_in then
-		table.insert(status_items, ui.style(ui.text("forked built-in"), { text = "caption" }))
+		table.insert(status_parts, "forked built-in")
 	end
-	local status_group = ui.style(ui.row(status_items), { spacing = "small", align = "center" })
-
+	local status_text = table.concat(status_parts, " · ")
 	local tests_text, tests_tone = test_summary(pkg)
-	local tests_piece = ui.style(ui.text(tests_text), { text = "caption", tone = tests_tone })
 
-	local lines: { heiko.Piece } = {
-		if compact
-			then ui.style(ui.stack({ open_btn, status_group }), { spacing = "none" })
-			else ui.style(ui.row({ open_btn, status_group }), { justify = "between", align = "center", spacing = "small" }),
-	}
-	if pkg.description ~= "" then
-		table.insert(lines, ui.style(ui.text(pkg.description), { text = "caption" }))
+	if compact then
+		local lines: { heiko.Piece } = {
+			ui.style(
+				ui.row({
+					ui.style(ui.text(title), { text = "body", mark = standing_mark(pkg.standing), grow = true }),
+					open_btn,
+				}),
+				{ justify = "between", align = "center", spacing = "small" }
+			),
+		}
+		if pkg.description ~= "" then
+			table.insert(lines, ui.style(ui.text(pkg.description), { text = "caption" }))
+		end
+		table.insert(
+			lines,
+			ui.style(
+				ui.row({
+					ui.style(ui.text(status_text), { text = "caption", tone = standing_tone(pkg.standing) }),
+					ui.style(ui.text(tests_text), { text = "caption", tone = tests_tone }),
+				}),
+				{ spacing = "small", align = "center" }
+			)
+		)
+		return ui.style(ui.stack(lines), { surface = "inset", spacing = "none" })
 	end
-	table.insert(lines, tests_piece)
-	return ui.style(ui.stack(lines), { surface = "inset", spacing = "none" })
+
+	local status_col = ui.style(
+		ui.stack({
+			ui.style(ui.text(status_text), { text = "caption", tone = standing_tone(pkg.standing) }),
+			ui.style(ui.text(tests_text), { text = "caption", tone = tests_tone }),
+		}),
+		{ spacing = "none", grow = true }
+	)
+	return ui.style(
+		ui.row({
+			ui.style(ui.text(title), { text = "body", mark = standing_mark(pkg.standing), grow = true }),
+			ui.style(ui.text(if pkg.description ~= "" then pkg.description else "—"), { text = "caption", grow = true }),
+			status_col,
+			open_btn,
+		}),
+		{ spacing = "normal", align = "center" }
+	)
+end
+
+local function overview_table_head(): heiko.Piece
+	return ui.style(
+		ui.row({
+			ui.style(ui.text("Plugin"), { text = "caption", grow = true }),
+			ui.style(ui.text("What it does"), { text = "caption", grow = true }),
+			ui.style(ui.text("Status"), { text = "caption", grow = true }),
+			ui.style(ui.text(""), { text = "caption" }),
+		}),
+		{ surface = "table_head", spacing = "normal", align = "center" }
+	)
 end
 
 local function render_overview(
@@ -155,23 +206,44 @@ local function render_overview(
 		end
 	end
 
-	local write_btn: heiko.Piece? = if chats ~= nil
-		then plugin_chats.render_write_button(chats, nav)
-		else ui.style(ui.button("Write a plugin", { kind = "plugin_details_write_plugin" }, "write-plugin"), { variant = "secondary", icon = "plus" })
-	local header_items: { heiko.Piece } = { ui.style(ui.text("Your plugins"), { text = "title" }) }
-	if write_btn ~= nil then
-		table.insert(header_items, write_btn)
+	local write_btn: heiko.Piece? = nil
+	if chats ~= nil then
+		if chats.can_write_plugin and chats.workspace_available then
+			write_btn = ui.style(
+				ui.button("Write a plugin", ({ kind = "plugin_chats_write_plugin" } :: any), "plugin-chats-write"),
+				{ variant = "primary" }
+			)
+		elseif type(chats.notice) == "string" and #chats.notice > 0 then
+			write_btn = ui.style(ui.text(chats.notice), { text = "caption", tone = "warn" })
+		end
+	else
+		write_btn = ui.style(
+			ui.button("Write a plugin", { kind = "plugin_details_write_plugin" }, "write-plugin"),
+			{ variant = "primary" }
+		)
 	end
-	local header_top = if compact
-		then ui.style(ui.stack(header_items), { spacing = "small" })
-		else ui.style(ui.row(header_items), { justify = "between", align = "center", spacing = "normal" })
-	local header = ui.style(
-		ui.stack({
-			header_top,
-			ui.style(ui.text(table.concat(meta_parts, " · ")), { text = "caption" }),
-		}),
-		{ spacing = "none" }
-	)
+
+	local right_items: { heiko.Piece } = {
+		ui.style(ui.text(table.concat(meta_parts, " · ")), { text = "caption" }),
+	}
+	if write_btn ~= nil then
+		table.insert(right_items, write_btn)
+	end
+	local header = if compact
+		then ui.style(
+			ui.stack({
+				ui.style(ui.text("Your plugins"), { text = "heading" }),
+				ui.style(ui.row(right_items), { spacing = "small", align = "center" }),
+			}),
+			{ spacing = "small" }
+		)
+		else ui.style(
+			ui.row({
+				ui.style(ui.text("Your plugins"), { text = "heading" }),
+				ui.style(ui.row(right_items), { spacing = "normal", align = "center" }),
+			}),
+			{ justify = "between", align = "center", spacing = "normal" }
+		)
 
 	local body_items: { heiko.Piece } = {}
 	if type(view.overview_error) == "string" and #view.overview_error > 0 then
@@ -181,10 +253,13 @@ local function render_overview(
 		table.insert(body_items, ui.style(ui.text("No plugins yet."), { text = "caption" }))
 	else
 		local rows: { heiko.Piece } = {}
+		if not compact then
+			table.insert(rows, overview_table_head())
+		end
 		for _, pkg in view.packages do
 			table.insert(rows, package_row(pkg, compact))
 		end
-		table.insert(body_items, ui.style(ui.stack(rows), { surface = "card", spacing = "none" }))
+		table.insert(body_items, ui.style(ui.stack(rows), { spacing = "small" }))
 	end
 	if chats ~= nil then
 		table.insert(body_items, ui.style(ui.stack({ plugin_chats.render_chats(chats, compact, nav) }), { surface = "card", spacing = "small" }))

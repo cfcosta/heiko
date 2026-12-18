@@ -30,22 +30,38 @@ local function render(view: heiko.Search, navigation: heiko.Navigation): heiko.S
 	end
 	local results: {heiko.Piece} = {}
 	for _, row in view.rows do
-		table.insert(results, ui.row({
-			ui.style(ui.button(row.label, navigation.search({ kind = "open", row = row.id }), "result-" .. row.id), {
+		local row_btn = ui.style(
+			ui.button(row.label, navigation.search({ kind = "open", row = row.id }), "result-" .. row.id),
+			{
+				variant = "ghost",
 				selected = row.id == selected,
-			}),
-			ui.style(ui.text(row.detail), { text = "caption" }),
-		}))
+				grow = true,
+			}
+		)
+		local row_items: {heiko.Piece} = { row_btn }
+		if type(row.detail) == "string" and #row.detail > 0 then
+			table.insert(row_items, ui.style(ui.text(row.detail), { text = "caption" }))
+		end
+		table.insert(
+			results,
+			ui.style(ui.row(row_items), { justify = "between", align = "center", spacing = "normal" })
+		)
 	end
 	if #results == 0 then
-		table.insert(results, ui.text('No matches for "' .. view.query .. '"'))
+		table.insert(results, ui.style(ui.text('No matches for "' .. view.query .. '"'), { text = "caption" }))
 	end
 	return {
-		header = ui.row({
-			ui.input("search-query", "Search", "search-query"),
-			ui.button("Close", navigation.search({ kind = "close" }), "close-search"),
-		}),
-		results = ui.stack(results),
+		header = ui.style(
+			ui.row({
+				ui.style(ui.stack({ ui.input("search-query", "Search", "search-query") }), { grow = true }),
+				ui.style(ui.button("Close", navigation.search({ kind = "close" }), "close-search"), {
+					variant = "ghost",
+					kbd = "esc",
+				}),
+			}),
+			{ spacing = "small", align = "center" }
+		),
+		results = ui.style(ui.stack(results), { spacing = "none" }),
 		selected = selected,
 		previous = previous,
 		next = next,

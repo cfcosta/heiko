@@ -8,7 +8,47 @@ local function dispatch(payload: { [string]: any }): heiko.Action
 	return payload :: any
 end
 
-local function row_piece(run: heiko.HistoryRow, page: heiko.History): heiko.Piece
+local function extract_tokens(meta: string): string
+	local sep = string.find(meta, " · ", 1, true)
+	if sep ~= nil then
+		return string.sub(meta, 1, sep - 1)
+	end
+	return meta
+end
+
+local function history_mark(status: string): string
+	local lower = string.lower(status)
+	if lower == "working" or lower == "running" then
+		return "working"
+	elseif lower == "needs you" or lower == "waiting" or lower == "asks" then
+		return "ask"
+	elseif lower == "failed" or lower == "error" then
+		return "failed"
+	elseif lower == "ready to land" or lower == "landed" then
+		return "ready_to_land"
+	elseif lower == "held" or lower == "paused" then
+		return "held"
+	elseif lower == "done" or lower == "finished" then
+		return "done"
+	end
+	return "idle"
+end
+
+local function history_tone(status: string): "neutral" | "good" | "warn" | "bad" | "info"
+	local lower = string.lower(status)
+	if lower == "working" or lower == "running" then
+		return "info"
+	elseif lower == "needs you" or lower == "waiting" or lower == "held" or lower == "paused" then
+		return "warn"
+	elseif lower == "failed" or lower == "error" then
+		return "bad"
+	elseif lower == "done" or lower == "finished" or lower == "ready to land" or lower == "landed" then
+		return "good"
+	end
+	return "neutral"
+end
+
+local function row_piece(run: heiko.HistoryRow, page: heiko.History, compact: boolean): heiko.Piece
 	local open = ui.style(
 		ui.button(
 			run.title,
@@ -20,10 +60,60 @@ local function row_piece(run: heiko.HistoryRow, page: heiko.History): heiko.Piec
 			}),
 			"open"
 		),
-		{ selected = run.selected }
+		{
+			variant = "ghost",
+			selected = run.selected,
+			mark = history_mark(run.status),
+			grow = true,
+		}
 	)
-	local header = kit.between({ open, kit.caption(run.meta) }, "small")
-	return kit.stack({ header, kit.caption(run.subtitle) }, "none")
+	local tokens = extract_tokens(run.meta)
+	local status_piece = ui.style(ui.text(run.status), {
+		text = "caption",
+		tone = history_tone(run.status),
+	})
+
+	if compact then
+		local meta_row = ui.style(
+			ui.row({
+				ui.style(ui.text(run.subtitle), { text = "caption", grow = true }),
+				ui.style(ui.text(tokens), { text = "mono" }),
+				status_piece,
+			}),
+			{ justify = "between", align = "center", spacing = "small" }
+		)
+		return ui.style(ui.stack({ open, meta_row }), { spacing = "none" })
+	end
+
+	local run_col = ui.style(
+		ui.stack({
+			open,
+			ui.style(ui.text(run.subtitle), { text = "caption" }),
+		}),
+		{ spacing = "none", grow = true }
+	)
+	local project_name = if type(run.project) == "string" and #run.project > 0 then run.project else "—"
+	return ui.style(
+		ui.row({
+			run_col,
+			ui.style(ui.text(project_name), { text = "caption", grow = true }),
+			ui.style(ui.text(tokens), { text = "mono" }),
+			status_piece,
+		}),
+		{ spacing = "normal", align = "center" }
+	)
+end
+
+local function table_head(): heiko.Piece
+	return ui.style(
+		ui.row({
+			ui.style(ui.text("Run"), { text = "caption", grow = true }),
+			ui.style(ui.text("Project"), { text = "caption", grow = true }),
+			ui.style(ui.text("Tokens"), { text = "caption" }),
+			ui.style(ui.text("Status"), { text = "caption" }),
+		}),
+		{ surface = "table_head", spacing = "normal", align = "center" }
+	)
 end
 
 local function render(
@@ -33,7 +123,18 @@ local function render(
 ): heiko.Piece
 	local state = (window :: any).state
 	local history_page: heiko.History = (state and state.history) or page
-	local title = kit.between({ kit.heading("History") })
+	local compact = window.viewport.width < 720
+	local title_items: { heiko.Piece } = { kit.heading("History") }
+	if history_page.count > 0 then
+		local count_label = if history_page.count == 1
+			then "1 run"
+			else string.format("%d runs", history_page.count)
+		table.insert(title_items, kit.caption(count_label))
+	end
+	local title_row = kit.between(title_items, "normal", "center")
+	local header: heiko.Piece = if not compact and history_page.count > 0
+		then ui.style(ui.stack({ title_row, table_head() }), { spacing = "small" })
+		else title_row
 	local body = kit.virtual_list({
 		key = "history-runs",
 		count = history_page.count,
@@ -60,10 +161,10 @@ local function render(
 		viewport = window.virtual_lists["history-runs"],
 		empty = ui.style(ui.text("No runs yet."), { tone = "neutral" }),
 		render_row = function(run: heiko.HistoryRow)
-			return { id = run.id, content = row_piece(run, history_page) }
+			return { id = run.id, content = row_piece(run, history_page, compact) }
 		end,
 	})
-	return ui.with_header(title, body)
+	return ui.with_header(header, body)
 end
 
 return table.freeze({ render = render })

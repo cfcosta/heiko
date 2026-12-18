@@ -10,10 +10,13 @@ end
 
 local function compact_card(id: string, entry: heiko.DirectoryPackage): heiko.Piece
 	local open = if entry.can_open
-		then ui.button(
-			entry.name,
-			dispatch({ kind = "plugin_directory_open", package = id, revision = entry.revision }),
-			"open"
+		then ui.style(
+			ui.button(
+				entry.name,
+				dispatch({ kind = "plugin_directory_open", package = id, revision = entry.revision }),
+				"open"
+			),
+			{ variant = "ghost", selected = entry.selected }
 		)
 		else ui.style(ui.text(entry.name), {text = "body"})
 	local status = if entry.enabled then "on" else "off"
@@ -55,11 +58,11 @@ local function rail_package(id: string, entry: heiko.DirectoryPackage): heiko.Pi
 				dispatch({ kind = "plugin_directory_open", package = id, revision = entry.revision }),
 				"open"
 			),
-			{selected = entry.selected}
+			{ variant = "ghost", selected = entry.selected, grow = true }
 		)
-		else ui.style(ui.text(entry.name), {text = "body"})
+		else ui.style(ui.text(entry.name), {text = "body", grow = true})
 	if not entry.can_toggle then
-		return open
+		return ui.style(ui.row({open}), {align = "center", spacing = "none"})
 	end
 	local status = if entry.enabled then "on" else "off"
 	local toggle = ui.style(
@@ -95,7 +98,7 @@ local function row(id: string, item: heiko.DirectoryItem, desktop_rail: boolean)
 		if string.find(item.label, ".", 1, true) ~= nil then
 			return ui.style(ui.text(item.label), {text = "mono"})
 		end
-		return ui.style(ui.text(item.label), {text = "heading"})
+		return ui.style(ui.text(item.label), {text = if desktop_rail then "caption" else "heading"})
 	elseif item.kind == "message" then
 		return ui.style(ui.text(item.text), {text = "caption"})
 	elseif item.kind == "package" then
@@ -190,6 +193,7 @@ local function right_pane_summary(directory: heiko.PluginDirectory): heiko.Piece
 	table.insert(card_lines, ui.style(ui.text(table.concat(meta_parts, " · ")), {
 		text = "caption",
 		tone = if selected.enabled then "good" else "neutral",
+		mark = if selected.enabled then "done" else "idle",
 	}))
 
 	local actions: {heiko.Piece} = {}
@@ -221,7 +225,6 @@ local function right_pane_summary(directory: heiko.PluginDirectory): heiko.Piece
 	if #actions > 0 then
 		table.insert(card_lines, ui.style(ui.row(actions), {spacing = "small", align = "center"}))
 	end
-	table.insert(card_lines, ui.style(ui.text("Select a plugin to view its settings."), {text = "caption"}))
 
 	return ui.with_header(
 		ui.style(ui.stack(header_lines), {spacing = "small"}),

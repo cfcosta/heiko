@@ -114,19 +114,11 @@ local function register_routes()
 					"manage-mcp"
 				)
 			end
-			local mcp_view = require("mcp-summary").render(mcp, window.virtual_lists.mcp, management)
-			local extras: { heiko.Piece } = {}
-			if state ~= nil and state.mcp_editor ~= nil then
-				table.insert(extras, require("mcp-editor").render(state.mcp_editor, navigation, children))
-			end
-			if state ~= nil and state.mcp_actions ~= nil then
-				local actions_view = require("mcp-actions").render(state.mcp_actions, navigation)
-				if actions_view ~= nil then
-					table.insert(extras, actions_view)
-				end
-			end
-			if #extras > 0 then
-				return heiko.ui.with_footer(mcp_view, heiko.ui.style(heiko.ui.stack(extras), { spacing = "small" }))
+			local mcp_editor = if state ~= nil then state.mcp_editor else nil
+			local mcp_actions = if state ~= nil then state.mcp_actions else nil
+			local mcp_view = require("mcp-summary").render(mcp, window.virtual_lists.mcp, management, mcp_editor, mcp_actions, navigation)
+			if mcp_editor ~= nil and mcp_editor.mode ~= nil then
+				return heiko.ui.with_footer(mcp_view, require("mcp-editor").render(mcp_editor, navigation, children))
 			end
 			return mcp_view
 		end,
