@@ -4,7 +4,43 @@ local heiko = require("heiko")
 local ui = heiko.ui
 local kit = require("ui-kit")
 
-local function render_allow(view: any): heiko.Piece
+export type PhoneAddress = {
+	id: string,
+	label: string,
+	ip: string,
+	active: boolean,
+}
+
+export type PairedPhone = {
+	id: string,
+	name: string,
+	paired_at: string,
+	last_seen: string?,
+}
+
+export type PhonesManagementView = {
+	allowed: boolean,
+	listening: string?,
+	error: string?,
+	addresses: { PhoneAddress },
+	paired: { PairedPhone },
+	has_pairing_slot: boolean,
+}
+
+type PhonesWindowState = {
+	phones_management: PhonesManagementView?,
+}
+
+type WindowWithState = {
+	state: PhonesWindowState?,
+}
+
+local function resolve_phones(window: heiko.Window, fallback: PhonesManagementView): PhonesManagementView
+	local state = ((window :: unknown) :: WindowWithState).state
+	return if state ~= nil and state.phones_management ~= nil then state.phones_management else fallback
+end
+
+local function render_allow(view: PhonesManagementView): heiko.Piece
 	local off_control = ui.style(
 		ui.button("Off", kit.dispatch({ kind = "phones_set_allowed", allowed = false }), "phones-allow-off"),
 		{ variant = "segment", selected = not view.allowed, accessible_name = "Off" }
@@ -40,7 +76,7 @@ end
 
 -- `grow` fills a row's width. In a compact stack it would fill the height
 -- and leave the text no width, so the stacked pieces do not grow.
-local function render_addresses(view: any, compact: boolean): heiko.Piece
+local function render_addresses(view: PhonesManagementView, compact: boolean): heiko.Piece
 	local listening = kit.non_empty(view.listening)
 	local status_piece: heiko.Piece = if listening
 		then ui.style(ui.text(listening), { text = "mono", mark = "done" })
@@ -83,7 +119,7 @@ local function render_addresses(view: any, compact: boolean): heiko.Piece
 	return ui.style(ui.stack(rows), { spacing = "small" })
 end
 
-local function render_paired(view: any, compact: boolean): heiko.Piece
+local function render_paired(view: PhonesManagementView, compact: boolean): heiko.Piece
 	local header_items: { heiko.Piece } = {
 		ui.style(ui.text("Paired phones"), { text = "heading", grow = true }),
 	}
@@ -136,13 +172,12 @@ local function render_paired(view: any, compact: boolean): heiko.Piece
 end
 
 local function render(
-	view: heiko.PhonesManagement,
+	view: PhonesManagementView,
 	window: heiko.Window,
 	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
-	local state: any = (window :: any).state
-	local data: any = if state and state.phones_management then state.phones_management else view
+	local data = resolve_phones(window, view)
 	local compact = window.viewport.width < 960
 	local header = kit.between({ kit.heading("Phones") })
 

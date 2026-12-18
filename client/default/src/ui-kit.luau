@@ -14,6 +14,15 @@ export type Align = "start" | "center" | "end"
 export type Surface = "none" | "card" | "panel" | "inset" | "segmented" | "drop_zone" | "table_head"
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "chip" | "tab" | "segment" | "pill" | "check"
 
+export type DispatchPayload = {
+	kind: string,
+	[string]: unknown,
+}
+
+export type CallCard = {
+	call_id: string,
+}
+
 export type PageHeaderOptions = {
 	title: string,
 	title_text: ("heading" | "title")?,
@@ -21,7 +30,7 @@ export type PageHeaderOptions = {
 	badges: { heiko.Piece }?,
 	actions: { heiko.Piece }?,
 	subtitle: heiko.Piece?,
-	error: any,
+	error: string?,
 	compact: boolean?,
 }
 
@@ -44,7 +53,7 @@ export type VirtualListOptions<T> = {
 	revision: string,
 	row_height: number?,
 	start: number,
-	rows: any,
+	rows: { T },
 	anchor_index: number?,
 	locate: ((string) -> number?)?,
 	viewport: heiko.VirtualViewport?,
@@ -102,15 +111,15 @@ export type FieldOptions = {
 	input: heiko.Piece?,
 }
 
-local function non_empty(value: any): string?
+local function non_empty(value: unknown): string?
 	if type(value) == "string" and #value > 0 then
 		return value
 	end
 	return nil
 end
 
-local function dispatch(payload: any): heiko.Action
-	return payload :: any
+local function dispatch(payload: DispatchPayload): heiko.Action
+	return (payload :: unknown) :: heiko.Action
 end
 
 -- The card of the call `call_id` among a view's cards, when the view is
@@ -120,7 +129,8 @@ local function find_card<C>(view: { cards: { C } }?, call_id: string): C?
 		return nil
 	end
 	for _, card in view.cards do
-		if (card :: any).call_id == call_id then
+		local entry = (card :: unknown) :: CallCard
+		if entry.call_id == call_id then
 			return card
 		end
 	end
@@ -190,7 +200,7 @@ local function mono(text: string, tone: Tone?): heiko.Piece
 	return ui.style(ui.text(text), { text = "mono" })
 end
 
-local function error_banner(message: any): heiko.Piece?
+local function error_banner(message: unknown): heiko.Piece?
 	local msg = non_empty(message)
 	if msg == nil then
 		return nil
@@ -494,7 +504,7 @@ local function table_view(
 	end
 
 	if #rows == 0 then
-		local empty_msg = if opts ~= nil then non_empty(opts.empty) else nil
+		local empty_msg: string? = if opts ~= nil then non_empty(opts.empty) else nil
 		if empty_msg ~= nil then
 			table.insert(lines, caption(empty_msg))
 		end
@@ -576,7 +586,7 @@ local function bars(label: string, fraction: number, opts: BarsOptions?): heiko.
 	local clamped = math.clamp(fraction, 0, 1)
 	local filled = math.clamp(math.floor(clamped * ticks + 0.5), 0, ticks)
 	local meter_value = tostring(filled) .. "/" .. tostring(ticks)
-	local value_text = if opts ~= nil then non_empty(opts.value) else nil
+	local value_text: string? = if opts ~= nil then non_empty(opts.value) else nil
 	local display = if value_text ~= nil then label .. "  " .. value_text else label
 	local style: heiko.Style = {
 		text = if opts ~= nil and opts.text ~= nil then opts.text else "caption",
@@ -641,7 +651,7 @@ local function field(label: string, field_name: string, opts: FieldOptions?): he
 	local input_piece = if opts ~= nil and opts.input ~= nil
 		then opts.input
 		else ui.input(input_key, label, field_name)
-	local hint_text = if opts ~= nil then non_empty(opts.hint) else nil
+	local hint_text: string? = if opts ~= nil then non_empty(opts.hint) else nil
 	local err_piece = if opts ~= nil then error_banner(opts.error) else nil
 	if hint_text == nil and err_piece == nil then
 		return input_piece

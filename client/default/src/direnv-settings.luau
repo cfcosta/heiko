@@ -3,8 +3,38 @@
 local heiko = require("heiko")
 local ui = heiko.ui
 
+export type DirenvRepoSetting = {
+	project_id: string,
+	repo_id: string,
+	label: string,
+	enabled: boolean,
+	content_digest: string,
+}
+
+export type DirenvSettingsView = {
+	direnv_available: boolean,
+	rows: { DirenvRepoSetting },
+	has_review_slot: boolean,
+}
+
+type DirenvWindowState = {
+	direnv_settings: DirenvSettingsView?,
+}
+
+type WindowWithState = {
+	state: DirenvWindowState?,
+}
+
+local function resolve_direnv_settings(window: heiko.Window?, fallback: DirenvSettingsView): DirenvSettingsView
+	if window == nil then
+		return fallback
+	end
+	local state = ((window :: unknown) :: WindowWithState).state
+	return if state ~= nil and state.direnv_settings ~= nil then state.direnv_settings else fallback
+end
+
 local function render_row(
-	row: heiko.DirenvRepoSetting,
+	row: DirenvRepoSetting,
 	direnv_available: boolean
 ): heiko.Piece
 	if not direnv_available then
@@ -48,14 +78,12 @@ local function render_row(
 end
 
 local function render(
-	view: heiko.DirenvSettings,
+	view: DirenvSettingsView,
 	window: heiko.Window,
 	_nav: heiko.Navigation,
 	children: heiko.RootChildren?
 ): heiko.Piece
-	local data: any = if window ~= nil and (window :: any).state ~= nil and (window :: any).state.direnv_settings ~= nil
-		then (window :: any).state.direnv_settings
-		else view
+	local data = resolve_direnv_settings(window, view)
 	local header = ui.style(ui.text("direnv"), { text = "heading" })
 
 	local items: { heiko.Piece } = {}

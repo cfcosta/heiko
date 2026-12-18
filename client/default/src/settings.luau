@@ -5,10 +5,31 @@ local ui = heiko.ui
 local kit = require("ui-kit")
 local registry = require("ui-registry")
 
+export type SettingsState = {
+	title: string,
+	framed: boolean,
+	slot: string?,
+	message: string?,
+}
+
+type SettingsWindowState = {
+	settings: SettingsState?,
+}
+
+type WindowWithSettings = {
+	state: SettingsWindowState?,
+	settings: SettingsState?,
+}
+
+local function resolve_settings(window: heiko.Window): SettingsState?
+	local typed = (window :: unknown) :: WindowWithSettings
+	local state = typed.state
+	return if state ~= nil and state.settings ~= nil then state.settings else typed.settings
+end
+
 local function render(window: heiko.Window, children: heiko.RootChildren, navigation: heiko.Navigation?): heiko.Piece
-	local state: any = (window :: any).state
-	local settings: any = if state and state.settings then state.settings else window.settings
-	local slot = if settings then kit.non_empty(settings.slot) else nil
+	local settings = resolve_settings(window)
+	local slot: string? = if settings ~= nil then kit.non_empty(settings.slot) else nil
 	local ctx = { navigation = navigation, children = children }
 	local content: heiko.Piece? = nil
 	if slot ~= nil then
@@ -38,9 +59,11 @@ local function render(window: heiko.Window, children: heiko.RootChildren, naviga
 			content = kit.stack(rendered, "normal")
 		end
 	end
-	local message = if settings then kit.non_empty(settings.message) else nil
-	local body: heiko.Piece = content or ui.text(message or "This settings page is unavailable.")
-	if settings and settings.framed then
+	local message: string? = if settings ~= nil then kit.non_empty(settings.message) else nil
+	local body: heiko.Piece = if content ~= nil
+		then content
+		else ui.text(if message ~= nil then message else "This settings page is unavailable.")
+	if settings ~= nil and settings.framed then
 		return ui.with_header(ui.style(ui.text(settings.title), { text = "heading" }), body)
 	end
 	return body

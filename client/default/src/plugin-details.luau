@@ -7,7 +7,82 @@ local plugin_chats = require("plugin-chats")
 
 local SETTINGS_SLOT = "native/plugin-details-settings"
 
-local function standing_tone(standing: heiko.PluginStandingKind): "neutral" | "good" | "warn" | "bad" | "info"
+export type PickerOption = {
+	kind: string,
+	model: string?,
+	label: string,
+	detail: string?,
+	selected: boolean,
+}
+
+export type PluginModelSelector = {
+	plugin: string,
+	title: string,
+	current_label: string,
+	open: boolean,
+	options: { PickerOption },
+}
+
+export type PluginStandingKind = "active" | "failing" | "broken" | "disabled" | "unverified"
+
+export type PluginPackageSummary = {
+	id: string,
+	name: string,
+	version: string?,
+	description: string,
+	standing: PluginStandingKind,
+	standing_label: string,
+	built_in: boolean,
+	overrides_built_in: boolean,
+	keeps_earlier: boolean,
+	total_tests: number,
+	passed_tests: number,
+	failed_tests: number,
+}
+
+export type PluginTestItem = {
+	id: string,
+	file: string,
+	name: string,
+	passed: boolean,
+	error: string?,
+	expanded: boolean,
+}
+
+export type PluginDetailView = {
+	package: PluginPackageSummary?,
+	broken_error: string?,
+	steps_in: { string },
+	reaches: { string },
+	tests: { PluginTestItem },
+	has_settings_slot: boolean,
+	model_selector: PluginModelSelector?,
+	missing_entry: string?,
+}
+
+export type PluginDetailsView = {
+	revision: string,
+	repo_label: string,
+	overview_error: string?,
+	total: number,
+	active_count: number,
+	failing_count: number,
+	disabled_count: number,
+	packages: { PluginPackageSummary },
+	detail: PluginDetailView?,
+}
+
+type PluginDetailsWindowState = {
+	plugin_details: PluginDetailsView?,
+	plugin_chats: heiko.PluginChats?,
+}
+
+type WindowWithState = {
+	state: PluginDetailsWindowState?,
+	plugin_chats: heiko.PluginChats?,
+}
+
+local function standing_tone(standing: PluginStandingKind): kit.Tone
 	if standing == "active" then
 		return "good"
 	elseif standing == "failing" or standing == "broken" then
@@ -16,7 +91,7 @@ local function standing_tone(standing: heiko.PluginStandingKind): "neutral" | "g
 	return "neutral"
 end
 
-local function test_summary(pkg: heiko.PluginPackageSummary): (string, "neutral" | "good" | "warn" | "bad" | "info")
+local function test_summary(pkg: PluginPackageSummary): (string, kit.Tone)
 	if pkg.total_tests == 0 then
 		return "No tests · unverified", "warn"
 	elseif pkg.failed_tests > 0 then
@@ -60,7 +135,7 @@ end
 local function render_scope_selector(
 	chats: heiko.PluginChats,
 	compact: boolean,
-	nav: heiko.Navigation
+	_nav: heiko.Navigation
 ): heiko.Piece?
 	local entry = chats.entry
 	if not entry or entry == "" or #chats.scopes == 0 then
@@ -75,11 +150,11 @@ local function render_scope_selector(
 		local btn = ui.style(
 			ui.button(
 				scope.label,
-				({
+				kit.dispatch({
 					kind = "plugin_chats_select_scope",
 					entry = entry,
 					project_id = scope.id,
-				} :: any),
+				}),
 				key
 			),
 			{
@@ -99,7 +174,7 @@ local function render_scope_selector(
 	return ui.style(ui.row({ label, segmented }), { justify = "between", align = "center", spacing = "normal" })
 end
 
-local function standing_mark(standing: heiko.PluginStandingKind): string
+local function standing_mark(standing: PluginStandingKind): string
 	if standing == "active" then
 		return "done"
 	elseif standing == "failing" or standing == "broken" then
@@ -111,12 +186,13 @@ local function standing_mark(standing: heiko.PluginStandingKind): string
 end
 
 local function package_row(
-	pkg: heiko.PluginPackageSummary,
+	pkg: PluginPackageSummary,
 	compact: boolean
 ): heiko.Piece
 	local title = pkg.name
-	if type(pkg.version) == "string" and #pkg.version > 0 then
-		title ..= " " .. pkg.version
+	local version = kit.non_empty(pkg.version)
+	if version ~= nil then
+		title ..= " " .. version
 	end
 	local accessible = "Open " .. title
 	local open_btn = ui.style(
@@ -187,7 +263,7 @@ local function overview_table_head(): heiko.Piece
 end
 
 local function render_overview(
-	view: heiko.PluginDetails,
+	view: PluginDetailsView,
 	compact: boolean,
 	chats: heiko.PluginChats?,
 	nav: heiko.Navigation
@@ -211,7 +287,7 @@ local function render_overview(
 	if chats ~= nil then
 		if chats.can_write_plugin and chats.workspace_available then
 			write_btn = ui.style(
-				ui.button("Write a plugin", ({ kind = "plugin_chats_write_plugin" } :: any), "plugin-chats-write"),
+				ui.button("Write a plugin", kit.dispatch({ kind = "plugin_chats_write_plugin" }), "plugin-chats-write"),
 				{ variant = "primary" }
 			)
 		elseif type(chats.notice) == "string" and #chats.notice > 0 then
@@ -284,11 +360,11 @@ local function render_section(title: string, items: { string }): heiko.Piece
 	return ui.style(ui.stack(lines), { surface = "card", spacing = "none" })
 end
 
-local function render_plugin_model_selector(selector: any, compact: boolean): heiko.Piece
+local function render_plugin_model_selector(selector: PluginModelSelector, compact: boolean): heiko.Piece
 	local target = "plugin:" .. selector.plugin
 	local trigger_label = if selector.open then selector.current_label .. " ▴" else selector.current_label .. " ▾"
 	local trigger = ui.style(
-		ui.button(trigger_label, ({ kind = "models_toggle_selector", target = target } :: any), "toggle-" .. target),
+		ui.button(trigger_label, kit.dispatch({ kind = "models_toggle_selector", target = target }), "toggle-" .. target),
 		{
 			variant = "secondary",
 			selected = selector.open == true,
@@ -306,15 +382,16 @@ local function render_plugin_model_selector(selector: any, compact: boolean): he
 		then ui.style(ui.stack({ label_col, trigger }), { spacing = "small" })
 		else ui.style(ui.row({ label_col, trigger }), { justify = "between", align = "center", spacing = "normal" })
 	local items: { heiko.Piece } = { header }
-	if selector.open and type(selector.options) == "table" and #selector.options > 0 then
+	if selector.open and #selector.options > 0 then
 		local opt_items: { heiko.Piece } = {}
-		for index, option in ipairs(selector.options) do
+		for index, option in selector.options do
 			local label = option.label
-			if type(option.detail) == "string" and #option.detail > 0 then
-				label ..= " · " .. option.detail
+			local detail = kit.non_empty(option.detail)
+			if detail ~= nil then
+				label ..= " · " .. detail
 			end
-			local key = target .. "-" .. tostring(index) .. "-" .. tostring(option.kind)
-			if type(option.model) == "string" then
+			local key = target .. "-" .. tostring(index) .. "-" .. option.kind
+			if option.model ~= nil then
 				key ..= "-" .. option.model
 			end
 			table.insert(
@@ -322,12 +399,12 @@ local function render_plugin_model_selector(selector: any, compact: boolean): he
 				ui.style(
 					ui.button(
 						label,
-						({
+						kit.dispatch({
 							kind = "models_set_plugin_model",
 							plugin = selector.plugin,
 							choice = option.kind,
 							model = option.model,
-						} :: any),
+						}),
 						key
 					),
 					{
@@ -344,7 +421,7 @@ local function render_plugin_model_selector(selector: any, compact: boolean): he
 end
 
 local function render_detail(
-	detail: heiko.PluginDetailView,
+	detail: PluginDetailView,
 	window: heiko.Window,
 	compact: boolean,
 	children: heiko.RootChildren,
@@ -356,10 +433,9 @@ local function render_detail(
 		{ variant = "ghost" }
 	)
 	local pkg = detail.package
-	if (type(detail.missing_entry) == "string" and #detail.missing_entry > 0) or not pkg then
-		local missing_name = if type(detail.missing_entry) == "string" and #detail.missing_entry > 0
-			then detail.missing_entry
-			else "unknown"
+	local missing_entry = kit.non_empty(detail.missing_entry)
+	if missing_entry ~= nil or pkg == nil then
+		local missing_name = if missing_entry ~= nil then missing_entry else "unknown"
 		local header = ui.style(
 			ui.stack({
 				back_btn,
@@ -378,8 +454,9 @@ local function render_detail(
 	end
 
 	local title = pkg.name
-	if type(pkg.version) == "string" and #pkg.version > 0 then
-		title ..= " " .. pkg.version
+	local version = kit.non_empty(pkg.version)
+	if version ~= nil then
+		title ..= " " .. version
 	end
 
 	local controls: { heiko.Piece } = {
@@ -419,10 +496,10 @@ local function render_detail(
 		else ui.style(ui.row({ ui.style(ui.text(title), { text = "title" }), controls_bar }), { justify = "between", align = "center", spacing = "normal" })
 
 	local summary_text = if pkg.description ~= "" then pkg.description else pkg.standing_label
-	local summary_tone: "neutral" | "good" | "warn" | "bad" | "info" = if pkg.description ~= "" then "neutral" else standing_tone(pkg.standing)
+	local summary_tone: kit.Tone = if pkg.description ~= "" then "neutral" else standing_tone(pkg.standing)
 
 	local settings_slot = children[SETTINGS_SLOT]
-	local model_selector = (detail :: any).model_selector
+	local model_selector = detail.model_selector
 	local has_settings_slot = detail.has_settings_slot and settings_slot ~= nil
 	local has_settings = has_settings_slot or model_selector ~= nil
 	local active_tab = detail_tab(window, has_settings)
@@ -533,20 +610,22 @@ local function render_detail(
 end
 
 local function render(
-	view: heiko.PluginDetails,
+	view: PluginDetailsView,
 	window: heiko.Window,
 	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
-	local state: any = if window ~= nil then (window :: any).state else nil
-	local data: any = if state ~= nil and state.plugin_details ~= nil
+	local typed_window = if window ~= nil then (window :: unknown) :: WindowWithState else nil
+	local state = if typed_window ~= nil then typed_window.state else nil
+	local data: PluginDetailsView = if state ~= nil and state.plugin_details ~= nil
 		then state.plugin_details
 		else view
 	local chats: heiko.PluginChats? = if state ~= nil and state.plugin_chats ~= nil
 		then state.plugin_chats
-		else window.plugin_chats
+		elseif typed_window ~= nil then typed_window.plugin_chats
+		else nil
 	local compact = window.viewport.width < 720
-	if data.detail then
+	if data.detail ~= nil then
 		return render_detail(data.detail, window, compact, children, chats, nav)
 	end
 	return render_overview(data, compact, chats, nav)
