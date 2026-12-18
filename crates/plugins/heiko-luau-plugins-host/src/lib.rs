@@ -15,6 +15,7 @@ pub mod built_in;
 pub mod chats;
 pub mod client_bundle;
 pub mod client_import_graph;
+mod command_op;
 pub mod desktop;
 pub mod files;
 pub mod forms;

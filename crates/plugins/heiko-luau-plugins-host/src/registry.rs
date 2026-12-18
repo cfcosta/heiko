@@ -551,26 +551,22 @@ impl Registry {
             .collect::<Vec<_>>()
             .into_iter();
         let repository = dirs.next();
-        // Its blobs in the project, for an action or a page that saves one.
-        let blobs = project.map(|project| {
-            crate::files::blobs_dir(&self.0.blobs, &declaration.name, project)
-        });
-        let files =
-            crate::files::Files::new(&declaration.uses.files, None, blobs)
-                .writing(&declaration.uses.writes)
-                .with_package(crate::runtime::package_dir(&declaration.name))
-                .with_skills(self.0.skills.clone())
-                .with_home(self.0.home.clone())
-                .with_repository(repository)
-                .with_siblings(dirs.collect())
-                .with_repositories(by_name)
-                .with_listed(&snapshot.listed)
-                .with_changed(self.files_changed());
-        drop(snapshot);
-        Some(match &self.0.data {
-            Some(data) => files.with_data(data.clone()),
-            None => files,
-        })
+        crate::files::Files::for_declaration(
+            declaration,
+            crate::files::FilesContext {
+                workspace: None,
+                blobs_root: Some(&self.0.blobs),
+                project,
+                skills: self.0.skills.clone(),
+                home: self.0.home.clone(),
+                data: self.0.data.clone(),
+                repository,
+                siblings: dirs.collect(),
+                repositories: by_name,
+                listed: &snapshot.listed,
+                changed: Some(self.files_changed()),
+            },
+        )
     }
 
     /// Callback that invalidates cached `project_data` and `app_views` whenever a

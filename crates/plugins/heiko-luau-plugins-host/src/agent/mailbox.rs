@@ -74,14 +74,9 @@ impl Inner {
         &self,
         active: &Active,
     ) -> Option<Arc<crate::files::Files>> {
-        let uses = &active.loaded.declaration.uses;
-        if uses.files.is_empty() {
+        if active.loaded.declaration.uses.files.is_empty() {
             return None;
         }
-        let name = &active.loaded.declaration.name;
-        let blobs = self.blobs.as_ref().zip(self.project_id()).map(
-            |(root, project)| crate::files::blobs_dir(root, name, project),
-        );
         // The project's repositories: all the host listed of it.
         let repos = self
             .project
@@ -98,33 +93,26 @@ impl Inner {
             .map(|dispatch| dispatch.registry.listed())
             .filter(|listed| !listed.is_empty())
             .unwrap_or_else(|| repos.to_vec());
-        let files = crate::files::Files::new(
-            &uses.files,
-            self.workspace.clone(),
-            blobs,
+        crate::files::Files::for_declaration(
+            &active.loaded.declaration,
+            crate::files::FilesContext {
+                workspace: self.workspace.clone(),
+                blobs_root: self.blobs.as_deref(),
+                project: self.project_id(),
+                skills: self.skills.clone(),
+                home: self.home.clone(),
+                data: self.data.clone(),
+                repository: self.repository.clone(),
+                siblings,
+                repositories: repos
+                    .iter()
+                    .map(|repo| (repo.name.clone(), repo.dir.clone()))
+                    .collect(),
+                listed: &listed,
+                changed: self.files_changed.clone(),
+            },
         )
-        .writing(&uses.writes)
-        .with_package(crate::runtime::package_dir(name))
-        .with_skills(self.skills.clone())
-        .with_home(self.home.clone())
-        .with_repository(self.repository.clone())
-        .with_siblings(siblings)
-        .with_repositories(
-            repos
-                .iter()
-                .map(|repo| (repo.name.clone(), repo.dir.clone()))
-                .collect(),
-        )
-        .with_listed(&listed);
-        let files = match &self.data {
-            Some(data) => files.with_data(data.clone()),
-            None => files,
-        };
-        let files = match &self.files_changed {
-            Some(changed) => files.with_changed(changed.clone()),
-            None => files,
-        };
-        Some(Arc::new(files))
+        .map(Arc::new)
     }
 
     pub(super) fn reach(

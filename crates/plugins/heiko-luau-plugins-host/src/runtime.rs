@@ -2843,16 +2843,26 @@ impl PluginHost {
     }
 }
 
+use crate::command_op::{CommandOp, SearchScope, StoreOp, StoreScope, TimeOp};
+
 impl PluginHost {
-    fn allowed(&self, name: &str) -> bool {
-        (self.infer && matches!(name, "infer" | "infer_turn"))
-            || (self.transcript && name == "transcript")
-            || (self.files && crate::files::Files::handles(name))
-            || (self.chats && matches!(name, "chat_start" | "chat_steer"))
-            || (self.agents && crate::agents_bridge::handles(name))
-            || matches!(name, "allow" | "ask" | "answer" | "interface")
-            // Only the notify slot's reach offers it (ADR 0050).
-            || name == crate::desktop::NOTICE
+    fn allowed_reach(&self, op: CommandOp) -> bool {
+        match op {
+            CommandOp::Infer => self.infer,
+            CommandOp::Transcript => self.transcript,
+            CommandOp::FilesRead
+            | CommandOp::FilesWrite
+            | CommandOp::BlobsWrite => self.files,
+            CommandOp::Chat => self.chats,
+            CommandOp::Agents => self.agents,
+            CommandOp::BuiltIn => true,
+            _ => false,
+        }
+    }
+
+    fn denied(name: &str, op: Option<CommandOp>) -> String {
+        let field = op.map_or("uses.tools", CommandOp::uses_field);
+        format!("this plugin does not use `{name}`: add it to `{field}`")
     }
 }
 
@@ -2866,18 +2876,20 @@ impl PluginHost {
         op: &str,
         args: &Value,
     ) -> Result<Vec<Value>, String> {
-        if op == "decide" {
-            return self.decide_command(args).await;
-        }
-        if op == "tool_call" {
-            return self.tool_call_command(args).await;
+        let parsed = CommandOp::parse(op);
+        match parsed {
+            Some(CommandOp::Decide) => return self.decide_command(args).await,
+            Some(CommandOp::ToolCall) => {
+                return self.tool_call_command(args).await;
+            }
+            _ => {}
         }
         let call = ToolCall {
             id: format!("plugin:{op}"),
             name: op.to_owned(),
             args: args.clone(),
         };
-        let reply = self.call_tool(call).await?;
+        let reply = self.call_tool(parsed, call).await?;
         match reply.error {
             Some(error) => Err(error),
             None => Ok(vec![reply.value]),
@@ -2933,122 +2945,126 @@ impl PluginHost {
         Ok(vec![answer, json!(usage.cost.total)])
     }
 
-    async fn call_tool(&self, call: ToolCall) -> Result<ToolReply, String> {
-        if let Some(store) = &self.store
-            && let Some(op) = call.name.strip_prefix("store_")
-        {
-            return store_call(store, op, &call).await;
-        }
-        if let Some(app_store) = &self.app_store
-            && let Some(op) = call.name.strip_prefix("app_store_")
-        {
-            return store_call(app_store, op, &call).await;
-        }
-        if let Some(search) = &self.search
-            && let Some(op) = call.name.strip_prefix("search_")
-        {
-            return crate::search::dispatch_op(
-                &search.0, op, &call.args, &call.name,
-            )
-            .map(ToolReply::success);
-        }
-        if let Some(app_search) = &self.app_search
-            && let Some(op) = call.name.strip_prefix("app_search_")
-        {
-            return crate::search::dispatch_op(
-                &app_search.0,
-                op,
-                &call.args,
-                &call.name,
-            )
-            .map(ToolReply::success);
-        }
-        match call.name.as_str() {
-            "time_local" => {
+    async fn call_tool(
+        &self,
+        parsed: Option<CommandOp>,
+        call: ToolCall,
+    ) -> Result<ToolReply, String> {
+        let Some(op) = parsed else {
+            return Err(Self::denied(&call.name, None));
+        };
+        match op {
+            CommandOp::Store(StoreScope::Own, store_op) => {
+                let store = self
+                    .store
+                    .as_ref()
+                    .ok_or_else(|| Self::denied(&call.name, Some(op)))?;
+                store_call(store, store_op, &call).await
+            }
+            CommandOp::Store(StoreScope::App, store_op) => {
+                let store = self
+                    .app_store
+                    .as_ref()
+                    .ok_or_else(|| Self::denied(&call.name, Some(op)))?;
+                store_call(store, store_op, &call).await
+            }
+            CommandOp::Search(SearchScope::Own, search_op) => {
+                let search = self
+                    .search
+                    .as_ref()
+                    .ok_or_else(|| Self::denied(&call.name, Some(op)))?;
+                crate::search::dispatch_op(
+                    &search.0,
+                    search_op.as_str(),
+                    &call.args,
+                    &call.name,
+                )
+                .map(ToolReply::success)
+            }
+            CommandOp::Search(SearchScope::App, search_op) => {
+                let search = self
+                    .app_search
+                    .as_ref()
+                    .ok_or_else(|| Self::denied(&call.name, Some(op)))?;
+                crate::search::dispatch_op(
+                    &search.0,
+                    search_op.as_str(),
+                    &call.args,
+                    &call.name,
+                )
+                .map(ToolReply::success)
+            }
+            CommandOp::Time(TimeOp::Local) => {
                 let at = call.args["at"].as_i64().ok_or("`at` is a number")?;
-                return Ok(ToolReply::success(json!(heiko_clock::local(
+                Ok(ToolReply::success(json!(heiko_clock::local(
                     &heiko_clock::SystemClock,
                     at
-                ))));
+                ))))
             }
-            "time_duration" => {
+            CommandOp::Time(TimeOp::Duration) => {
                 let text = call.args["text"].as_str().unwrap_or_default();
-                return Ok(ToolReply::success(json!(heiko_clock::duration(
+                Ok(ToolReply::success(json!(heiko_clock::duration(text))))
+            }
+            CommandOp::Time(TimeOp::Parse) => {
+                let text = call.args["text"].as_str().unwrap_or_default();
+                Ok(ToolReply::success(json!(heiko_clock::parse_local(
+                    &heiko_clock::SystemClock,
                     text
-                ))));
+                ))))
             }
-            "time_parse" => {
-                let text = call.args["text"].as_str().unwrap_or_default();
-                return Ok(ToolReply::success(json!(
-                    heiko_clock::parse_local(&heiko_clock::SystemClock, text)
-                )));
+            CommandOp::Store(StoreScope::Project, _)
+            | CommandOp::ProjectStores
+            | CommandOp::Search(SearchScope::Project, _)
+            | CommandOp::ChatWake => {
+                let job = self
+                    .job
+                    .as_ref()
+                    .ok_or_else(|| Self::denied(&call.name, Some(op)))?;
+                job.call(op, &call).await.map(ToolReply::success)
             }
-            _ => {}
-        }
-        if let Some(job) = &self.job
-            && (call.name.starts_with("project_store")
-                || call.name.starts_with("project_search_")
-                || call.name == "chat_wake")
-        {
-            return job.call(&call).await.map(ToolReply::success);
-        }
-        if let (Some(network), "http") = (&self.network, call.name.as_str()) {
-            return self.request(network, &call.args).await;
-        }
-        if let (Some(network), "secret_has" | "secret_forget") =
-            (&self.network, call.name.as_str())
-        {
-            let name = call.args["name"].as_str().unwrap_or_default();
-            if !network.secrets.iter().any(|secret| secret == name) {
-                return Err(format!(
-                    "this plugin does not use the secret `{name}`: add it to `uses.secrets`"
-                ));
+            CommandOp::Http => {
+                let network = self
+                    .network
+                    .as_ref()
+                    .ok_or_else(|| Self::denied(&call.name, Some(op)))?;
+                self.request(network, &call.args).await
             }
-            let store =
-                network.store.as_ref().ok_or("this host keeps no secrets")?;
-            if call.name == "secret_forget" {
-                store.remove(name).await.map_err(|error| {
-                    format!("cannot forget `{name}`: {error}")
-                })?;
-                return Ok(ToolReply::success(Value::Null));
-            }
-            let set = store
-                .read()
-                .await
-                .map_err(|error| error.to_string())?
-                .get(name)
-                .is_some_and(|value| !value.is_empty());
-            return Ok(ToolReply::success(json!(set)));
-        }
-        if !self.allowed(&call.name) {
-            // The `uses` key that grants the command, not always a tool.
-            let field = match call.name.as_str() {
-                "infer" | "infer_turn" => "uses.infer",
-                "transcript" => "uses.transcript",
-                "chat_start" | "chat_steer" => "uses.chats",
-                name if crate::agents_bridge::handles(name) => "uses.agents",
-                "files_write" | "files_remove" | "files_rename"
-                | "files_mkdir" => "uses.writes",
-                name if name.starts_with("store_")
-                    || name.starts_with("app_store_") =>
-                {
-                    "uses.store"
+            CommandOp::SecretHas | CommandOp::SecretForget => {
+                let network = self
+                    .network
+                    .as_ref()
+                    .ok_or_else(|| Self::denied(&call.name, Some(op)))?;
+                let name = call.args["name"].as_str().unwrap_or_default();
+                if !network.secrets.iter().any(|secret| secret == name) {
+                    return Err(format!(
+                        "this plugin does not use the secret `{name}`: add it to `uses.secrets`"
+                    ));
                 }
-                name if name.starts_with("search_")
-                    || name.starts_with("app_search_")
-                    || name.starts_with("project_search_") =>
-                {
-                    "uses.search"
+                let store = network
+                    .store
+                    .as_ref()
+                    .ok_or("this host keeps no secrets")?;
+                if op == CommandOp::SecretForget {
+                    store.remove(name).await.map_err(|error| {
+                        format!("cannot forget `{name}`: {error}")
+                    })?;
+                    return Ok(ToolReply::success(Value::Null));
                 }
-                name if crate::files::Files::handles(name) => "uses.files",
-                _ => "uses.tools",
-            };
-            return Err(format!(
-                "this plugin does not use `{}`: add it to `{field}`",
-                call.name
-            ));
+                let set = store
+                    .read()
+                    .await
+                    .map_err(|error| error.to_string())?
+                    .get(name)
+                    .is_some_and(|value| !value.is_empty());
+                Ok(ToolReply::success(json!(set)))
+            }
+            other => {
+                if !self.allowed_reach(other) {
+                    return Err(Self::denied(&call.name, Some(other)));
+                }
+                self.reach.call(call).await
+            }
         }
-        self.reach.call(call).await
     }
 }
 
@@ -3056,7 +3072,7 @@ impl PluginHost {
 /// `list`, `search` or `commit`.
 async fn store_call(
     store: &SessionRef,
-    op: &str,
+    op: StoreOp,
     call: &ToolCall,
 ) -> Result<ToolReply, String> {
     let mut session = store.lock().await;
@@ -3069,7 +3085,7 @@ async fn store_call(
 /// on a session, as `call` asks.
 async fn store_op(
     session: &mut crate::store::Session,
-    op: &str,
+    op: StoreOp,
     call: &ToolCall,
 ) -> Result<Value, String> {
     let text = |field: &str| -> Result<String, String> {
@@ -3078,8 +3094,10 @@ async fn store_op(
         })
     };
     let value = match op {
-        "get" => session.get(&text("key")?).await?.unwrap_or(Value::Null),
-        "get_many" => {
+        StoreOp::Get => {
+            session.get(&text("key")?).await?.unwrap_or(Value::Null)
+        }
+        StoreOp::GetMany => {
             let keys_val = call.args["keys"].as_array().ok_or_else(|| {
                 format!("`{}` needs `keys`, a list of strings", call.name)
             })?;
@@ -3093,15 +3111,15 @@ async fn store_op(
             let found = session.get_many(&keys).await?;
             Value::Object(found.into_iter().collect())
         }
-        "put" => {
+        StoreOp::Put => {
             session.try_put(&text("key")?, call.args["value"].clone())?;
             Value::Null
         }
-        "delete" => {
+        StoreOp::Delete => {
             session.delete(&text("key")?);
             Value::Null
         }
-        "list" => {
+        StoreOp::List => {
             let prefix = call.args["prefix"].as_str().unwrap_or_default();
             let opts = crate::store::ListOpts {
                 from: call.args["from"].as_str(),
@@ -3118,7 +3136,7 @@ async fn store_op(
                     .collect(),
             )
         }
-        "search" => {
+        StoreOp::Search => {
             let prefix = call.args["prefix"].as_str().unwrap_or_default();
             let query = text("query")?;
             let regex_mode = call.args["regex"].as_bool() == Some(true);
@@ -3141,7 +3159,7 @@ async fn store_op(
         // still holds what it expects (ADR 0056): what a hook read, then
         // awaited, then decided on, is still so, or nothing is written.
         // A key it expects null is one the store does not have.
-        "commit" => {
+        StoreOp::Commit => {
             let expected =
                 call.args["expect"].as_object().cloned().unwrap_or_default();
             for (key, value) in &expected {
@@ -3162,7 +3180,6 @@ async fn store_op(
             }
             Value::Bool(true)
         }
-        other => return Err(format!("the store has no `{other}`")),
     };
     Ok(value)
 }
@@ -3190,12 +3207,16 @@ struct JobReaches {
 }
 
 impl JobReaches {
-    async fn call(&self, call: &ToolCall) -> Result<Value, String> {
-        match call.name.as_str() {
-            "project_stores" => {
-                return Ok(json!(self.stores.projects_of(&self.plugin).await));
+    async fn call(
+        &self,
+        op: CommandOp,
+        call: &ToolCall,
+    ) -> Result<Value, String> {
+        match op {
+            CommandOp::ProjectStores => {
+                Ok(json!(self.stores.projects_of(&self.plugin).await))
             }
-            "chat_wake" => {
+            CommandOp::ChatWake => {
                 let conversations = self
                     .conversations
                     .as_ref()
@@ -3213,65 +3234,81 @@ impl JobReaches {
                     .wake(&run, message)
                     .await
                     .map_err(|error| format!("{error:#}"))?;
-                return Ok(json!(match waking {
+                Ok(json!(match waking {
                     heiko_ui_plugin::Waking::Started => "started",
                     heiko_ui_plugin::Waking::Busy => "busy",
                     heiko_ui_plugin::Waking::Gone => "gone",
-                }));
+                }))
             }
-            _ => {}
-        }
-        let project = call.args["project"]
-            .as_str()
-            .ok_or_else(|| format!("`{}` needs its `project`", call.name))?
-            .to_owned();
-        if let Some(op) = call.name.strip_prefix("project_search_") {
-            if !self.search_allowed {
-                return Err(format!(
-                    "this plugin does not use `{}`: add it to `uses.search`",
-                    call.name
-                ));
+            CommandOp::Search(SearchScope::Project, search_op) => {
+                let project = call.args["project"]
+                    .as_str()
+                    .ok_or_else(|| {
+                        format!("`{}` needs its `project`", call.name)
+                    })?
+                    .to_owned();
+                if !self.search_allowed {
+                    return Err(format!(
+                        "this plugin does not use `{}`: add it to `uses.search`",
+                        call.name
+                    ));
+                }
+                let searches = self
+                    .searches
+                    .as_ref()
+                    .ok_or("this host keeps no search indexes")?;
+                let index = searches.of(&self.plugin, &project)?;
+                let out = crate::search::dispatch_op(
+                    &index,
+                    search_op.as_str(),
+                    &call.args,
+                    &call.name,
+                )?;
+                self.touched_searches
+                    .lock()
+                    .expect("not poisoned")
+                    .push(index);
+                Ok(out)
             }
-            let searches = self
-                .searches
-                .as_ref()
-                .ok_or("this host keeps no search indexes")?;
-            let index = searches.of(&self.plugin, &project)?;
-            let out =
-                crate::search::dispatch_op(&index, op, &call.args, &call.name)?;
-            self.touched_searches
-                .lock()
-                .expect("not poisoned")
-                .push(index);
-            return Ok(out);
-        }
-        let op = call.name.strip_prefix("project_store_").unwrap_or_default();
-        let cell = {
-            let mut sessions = self.sessions.lock().expect("not poisoned");
-            sessions
-                .entry(project.clone())
-                .or_insert_with(|| Arc::new(tokio::sync::OnceCell::new()))
-                .clone()
-        };
-        let session = cell
-            .get_or_try_init(|| async {
-                let kv = self.stores.of(&self.plugin, &project).await?;
-                let session = match self
-                    .known_stores
-                    .iter()
-                    .find(|(known_kv, _)| Arc::ptr_eq(&kv, known_kv))
-                {
-                    Some((_, known_session)) => known_session.clone(),
-                    None => {
-                        Arc::new(tokio::sync::Mutex::new(kv.session().await))
-                    }
+            CommandOp::Store(StoreScope::Project, store_op_kind) => {
+                let project = call.args["project"]
+                    .as_str()
+                    .ok_or_else(|| {
+                        format!("`{}` needs its `project`", call.name)
+                    })?
+                    .to_owned();
+                let cell = {
+                    let mut sessions =
+                        self.sessions.lock().expect("not poisoned");
+                    sessions
+                        .entry(project.clone())
+                        .or_insert_with(|| {
+                            Arc::new(tokio::sync::OnceCell::new())
+                        })
+                        .clone()
                 };
-                Ok::<SessionRef, String>(session)
-            })
-            .await?
-            .clone();
-        let mut guard = session.lock().await;
-        store_op(&mut guard, op, call).await
+                let session = cell
+                    .get_or_try_init(|| async {
+                        let kv = self.stores.of(&self.plugin, &project).await?;
+                        let session = match self
+                            .known_stores
+                            .iter()
+                            .find(|(known_kv, _)| Arc::ptr_eq(&kv, known_kv))
+                        {
+                            Some((_, known_session)) => known_session.clone(),
+                            None => Arc::new(tokio::sync::Mutex::new(
+                                kv.session().await,
+                            )),
+                        };
+                        Ok::<SessionRef, String>(session)
+                    })
+                    .await?
+                    .clone();
+                let mut guard = session.lock().await;
+                store_op(&mut guard, store_op_kind, call).await
+            }
+            _ => Err(format!("unexpected job command `{}`", call.name)),
+        }
     }
 
     /// Keeps what the job wrote to each store and search index, and lets go of them.
@@ -3322,36 +3359,6 @@ const MAX_ALL_TOTAL: usize = 64;
 /// Maximum nesting depth of `heiko.all(...)` commands.
 const MAX_ALL_DEPTH: usize = 4;
 
-/// Whether `op` touches the plugin's own KV store and therefore needs a
-/// store session lock. Non-store commands (`http`, `infer`, `decide`,
-/// `files_*`, `time_*`, etc.) never acquire the store lock so `heiko.all`
-/// runs concurrently and I/O never blocks store access.
-fn needs_store(op: &str) -> bool {
-    matches!(
-        op,
-        "store_get"
-            | "store_get_many"
-            | "store_list"
-            | "store_search"
-            | "store_put"
-            | "store_delete"
-            | "store_commit"
-    )
-}
-
-fn needs_app_store(op: &str) -> bool {
-    matches!(
-        op,
-        "app_store_get"
-            | "app_store_get_many"
-            | "app_store_list"
-            | "app_store_search"
-            | "app_store_put"
-            | "app_store_delete"
-            | "app_store_commit"
-    )
-}
-
 impl Executor {
     /// What `loaded`'s commands reach in `context`, through `reach`.
     pub fn new(
@@ -3387,14 +3394,29 @@ impl Executor {
         ),
         String,
     > {
-        let acquire_store = commands.iter().any(|c| needs_store(&c.op));
+        let mut acquire_store = false;
+        let mut acquire_app_store = false;
+        let mut project_names = std::collections::BTreeSet::new();
+        for command in commands {
+            match CommandOp::parse(&command.op).and_then(CommandOp::store_scope)
+            {
+                Some(StoreScope::Own) => acquire_store = true,
+                Some(StoreScope::App) => acquire_app_store = true,
+                Some(StoreScope::Project) => {
+                    if let Some(project) = command.args["project"].as_str() {
+                        project_names.insert(project.to_owned());
+                    }
+                }
+                None => {}
+            }
+        }
+
         let own_kv = if acquire_store && self.declaration.uses.store {
             self.store.as_ref().map(|store| store.0.clone())
         } else {
             None
         };
 
-        let acquire_app_store = commands.iter().any(|c| needs_app_store(&c.op));
         let app_kv = if acquire_app_store && self.declaration.uses.store {
             match &self.app_store {
                 Some(store) => Some(store.0.clone()),
@@ -3415,15 +3437,7 @@ impl Executor {
         if self.declaration.uses.chats
             && let Some(job) = &self.job
         {
-            let mut projects = std::collections::BTreeSet::new();
-            for command in commands {
-                if command.op.starts_with("project_store_")
-                    && let Some(project) = command.args["project"].as_str()
-                {
-                    projects.insert(project.to_owned());
-                }
-            }
-            for project in projects {
+            for project in project_names {
                 let kv =
                     job.stores.of(&self.declaration.name, &project).await?;
                 project_kvs.push((project, kv));

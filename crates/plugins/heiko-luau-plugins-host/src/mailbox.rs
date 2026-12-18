@@ -90,39 +90,8 @@ pub(crate) fn needs_journal(command: &crate::actor::Command) -> bool {
         )
         .map_or(true, |cmds| cmds.iter().any(needs_journal));
     }
-    !matches!(
-        command.op.as_str(),
-        "files_read"
-            | "files_list"
-            | "files_count"
-            | "files_image"
-            | "files_frontmatter"
-            | "files_roots"
-            | "files_remote"
-            | "files_repository"
-            | "files_repositories"
-            | "store_get"
-            | "store_get_many"
-            | "store_list"
-            | "store_search"
-            | "app_store_get"
-            | "app_store_get_many"
-            | "app_store_list"
-            | "app_store_search"
-            | "project_store_get"
-            | "project_store_get_many"
-            | "project_store_list"
-            | "project_store_search"
-            | "project_stores"
-            | "search_query"
-            | "app_search_query"
-            | "project_search_query"
-            | "transcript"
-            | "time_local"
-            | "time_duration"
-            | "time_parse"
-            | "secret_has"
-    )
+    crate::command_op::CommandOp::parse(&command.op)
+        .is_none_or(crate::command_op::CommandOp::needs_journal)
 }
 
 /// Keeps nothing.

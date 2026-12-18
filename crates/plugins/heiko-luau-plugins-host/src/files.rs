@@ -69,7 +69,55 @@ pub struct Files {
     changed: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
 }
 
+/// Shared host inputs for constructing a plugin's [`Files`] capability from
+/// its declaration.
+pub(crate) struct FilesContext<'a> {
+    pub workspace: Option<PathBuf>,
+    pub blobs_root: Option<&'a Path>,
+    pub project: Option<&'a str>,
+    pub skills: Option<PathBuf>,
+    pub home: Option<PathBuf>,
+    pub data: Option<PathBuf>,
+    pub repository: Option<PathBuf>,
+    pub siblings: Vec<PathBuf>,
+    pub repositories: Vec<(String, PathBuf)>,
+    pub listed: &'a [heiko_ui_plugin::RepoCtx],
+    pub changed: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+}
+
 impl Files {
+    /// Build a [`Files`] capability for `declaration` from host-supplied
+    /// repository, blob, and folder paths, or `None` if `uses.files` is empty.
+    pub(crate) fn for_declaration(
+        declaration: &heiko_luau_plugins::Declaration,
+        ctx: FilesContext<'_>,
+    ) -> Option<Self> {
+        if declaration.uses.files.is_empty() {
+            return None;
+        }
+        let blobs = ctx
+            .blobs_root
+            .zip(ctx.project)
+            .map(|(root, project)| blobs_dir(root, &declaration.name, project));
+        let mut files =
+            Self::new(&declaration.uses.files, ctx.workspace, blobs)
+                .writing(&declaration.uses.writes)
+                .with_package(crate::runtime::package_dir(&declaration.name))
+                .with_skills(ctx.skills)
+                .with_home(ctx.home)
+                .with_repository(ctx.repository)
+                .with_siblings(ctx.siblings)
+                .with_repositories(ctx.repositories)
+                .with_listed(ctx.listed);
+        if let Some(data) = ctx.data {
+            files = files.with_data(data);
+        }
+        if let Some(changed) = ctx.changed {
+            files = files.with_changed(changed);
+        }
+        Some(files)
+    }
+
     /// The folders `declared` names (`uses.files`), the run's workspace
     /// at `workspace`, and the plugin's blobs kept in `blobs`.
     pub fn new(
