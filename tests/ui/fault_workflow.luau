@@ -8,8 +8,11 @@ local stages = {
 	{ "ship-ready", "Merge", "MergePullRequest", "Retry merge" },
 }
 
+-- The id of the stage's action button. The label alone is not enough:
+-- the step header also shows the word "Merge".
 local function button(m)
-	return m.failure ~= nil and m.stage[4] or m.stage[2]
+	local label = m.failure ~= nil and m.stage[4] or m.stage[2]
+	return assert(ui.find_button(m.app, label), "missing button " .. label).id
 end
 
 local function submit(m)

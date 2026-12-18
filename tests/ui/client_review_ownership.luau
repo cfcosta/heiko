@@ -52,7 +52,8 @@ t.screen("client_review_ownership_compare_pr_draft_open_retry_merge", function(a
 	assert_no_legacy_body_when_luau(app)
 	app:assert_layout_clean()
 
-	app:click("Merge")
+	-- By button: the step header also shows the word "Merge".
+	ui.click_button(app, "Merge", 244)
 	local merge_events = ui.events(app, "MergePullRequest")
 	t.equal(#merge_events, 1, "Merge emits one MergePullRequest")
 	assert_no_legacy_body_when_luau(app)
