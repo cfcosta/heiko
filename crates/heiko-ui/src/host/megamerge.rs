@@ -473,6 +473,99 @@ fn push_omitted_large(
     }
 }
 
+/// What preflighting a route of local edits (`M..=@`) onto one run
+/// found, over every repository of the project.
+struct RoutePreflight {
+    /// The paths the route would move, named by repository when the
+    /// project has more than one.
+    touched_paths: Vec<String>,
+    /// The exact patch to route, for each repository that has one.
+    pinned_by_repo: BTreeMap<RepoId, PinnedPatch>,
+    omitted_large: Vec<ProjectWorkspaceOmittedFile>,
+    /// For each repository that conflicts: its name, the paths and the
+    /// runs in the way.
+    conflicts: Vec<(String, Vec<String>, Vec<RunId>)>,
+}
+
+/// Preflights routing `M..=@` onto `run` in every repository, before any
+/// is changed.
+async fn preflight_route(
+    project: &ProjectId,
+    repos: &[ListedProjectRepo],
+    run: &RunId,
+    included_runs: &[RunId],
+) -> anyhow::Result<RoutePreflight> {
+    let mut found = RoutePreflight {
+        touched_paths: Vec::new(),
+        pinned_by_repo: BTreeMap::new(),
+        omitted_large: Vec::new(),
+        conflicts: Vec::new(),
+    };
+    for entry in repos {
+        let repository = entry.slot.repository().await?;
+        match repository
+            .preflight_move_to_run(
+                project.clone(),
+                entry.mm_dir.clone(),
+                run.clone(),
+                included_runs.to_vec(),
+                None,
+            )
+            .await?
+        {
+            MoveToRunPreflight::Clean { paths, status } => {
+                push_omitted_large(
+                    &mut found.omitted_large,
+                    &entry.name,
+                    &status.too_large,
+                );
+                found.pinned_by_repo.insert(
+                    entry.id.clone(),
+                    PinnedPatch {
+                        m_commit_id: status.megamerge_commit_id,
+                        wc_commit_id: status.wc_commit_id,
+                    },
+                );
+                for p in paths {
+                    found.touched_paths.push(qualify_repo_path(
+                        repos.len() > 1,
+                        &entry.name,
+                        p,
+                    ));
+                }
+            }
+            MoveToRunPreflight::Empty { status } => {
+                push_omitted_large(
+                    &mut found.omitted_large,
+                    &entry.name,
+                    &status.too_large,
+                );
+            }
+            MoveToRunPreflight::Conflicted {
+                paths,
+                blocking_runs,
+            } => {
+                found.conflicts.push((
+                    entry.name.clone(),
+                    paths,
+                    blocking_runs,
+                ));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The run [`Host::create_routed_run`] writes.
+struct RoutedRun<'a> {
+    id: &'a RunId,
+    kind: RunKind,
+    /// The turns it starts with: its fork point's, or none.
+    turns: i64,
+    /// The run whose issue it works on too, if any.
+    issue_of: Option<&'a RunId>,
+}
+
 fn fallback_commit_title(raw_title: &str, paths: &[String]) -> String {
     let trimmed = raw_title
         .trim()
@@ -2473,63 +2566,13 @@ impl Host {
         // Phase 1: atomic multi-repo preflight before mutating any repo,
         // pinning `(m_commit_id, wc_commit_id)` per repo so apply/queue
         // operates on the exact confirmed patch.
-        let mut touched_paths = Vec::new();
-        let mut pinned_by_repo: BTreeMap<RepoId, PinnedPatch> = BTreeMap::new();
-        let mut omitted_large: Vec<ProjectWorkspaceOmittedFile> = Vec::new();
-        let mut preflight_conflicts: Vec<(String, Vec<String>, Vec<RunId>)> =
-            Vec::new();
-        for entry in &repos {
-            let repository = entry.slot.repository().await?;
-            match repository
-                .preflight_move_to_run(
-                    project.clone(),
-                    entry.mm_dir.clone(),
-                    target_run.clone(),
-                    included_runs.clone(),
-                    None,
-                )
-                .await?
-            {
-                MoveToRunPreflight::Clean { paths, status } => {
-                    push_omitted_large(
-                        &mut omitted_large,
-                        &entry.name,
-                        &status.too_large,
-                    );
-                    for p in &paths {
-                        touched_paths.push(qualify_repo_path(
-                            repos.len() > 1,
-                            &entry.name,
-                            p.clone(),
-                        ));
-                    }
-                    pinned_by_repo.insert(
-                        entry.id.clone(),
-                        PinnedPatch {
-                            m_commit_id: status.megamerge_commit_id,
-                            wc_commit_id: status.wc_commit_id,
-                        },
-                    );
-                }
-                MoveToRunPreflight::Empty { status } => {
-                    push_omitted_large(
-                        &mut omitted_large,
-                        &entry.name,
-                        &status.too_large,
-                    );
-                }
-                MoveToRunPreflight::Conflicted {
-                    paths,
-                    blocking_runs,
-                } => {
-                    preflight_conflicts.push((
-                        entry.name.clone(),
-                        paths,
-                        blocking_runs,
-                    ));
-                }
-            }
-        }
+        let RoutePreflight {
+            touched_paths,
+            pinned_by_repo,
+            omitted_large,
+            conflicts: preflight_conflicts,
+        } = preflight_route(project, &repos, target_run, &included_runs)
+            .await?;
 
         if !preflight_conflicts.is_empty() {
             let notice =
@@ -2604,6 +2647,82 @@ impl Host {
             post_notice,
         )
         .await
+    }
+
+    /// Writes the record of a run that local edits are routed to: the
+    /// run, its title, its host record and its first user message, the
+    /// commit message. Gives the steps that route each repository's
+    /// pinned patch, none done yet.
+    #[allow(clippy::too_many_arguments)]
+    async fn create_routed_run(
+        &self,
+        project: &ProjectId,
+        repos: &[ListedProjectRepo],
+        run: RoutedRun<'_>,
+        choice: &ModelChoice,
+        commit_message: &str,
+        run_root_dir: &Path,
+        pinned_by_repo: &BTreeMap<RepoId, PinnedPatch>,
+    ) -> anyhow::Result<Vec<PendingWorkspaceRepoStep>> {
+        self.store
+            .create_run(&NewRun {
+                id: &run.id.0,
+                workflow_id: None,
+                agent: "coder",
+                kind: run.kind,
+                model: &choice.model,
+                turns: run.turns,
+            })
+            .await?;
+        self.store.set_title(&run.id.0, commit_message).await?;
+
+        let host_record = HostRecord {
+            project: project.clone(),
+            repos: repos.iter().map(|r| r.id.clone()).collect(),
+            effort: Some(choice.effort.label().to_owned()),
+            access: Some(
+                self.models().provider_label_for(&choice.model).to_owned(),
+            ),
+            workspace: Some(run_root_dir.display().to_string()),
+            issue: match run.issue_of {
+                Some(parent) => self.issue_of(parent).await,
+                None => None,
+            },
+        };
+        let user_msg = Message::User(UserMessage {
+            content: UserContent::Text(commit_message.to_owned()),
+            timestamp: std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64),
+        });
+        let init_entries = vec![
+            Entry::Plugin {
+                plugin: HOST_RECORD.to_owned(),
+                body: serde_json::to_string(&host_record)?,
+            },
+            Entry::Message {
+                role: "user".to_owned(),
+                body: serde_json::to_string(&user_msg)?,
+            },
+        ];
+        self.store
+            .append_turn(&run.id.0, &init_entries, TurnUsage::default())
+            .await?;
+
+        Ok(repos
+            .iter()
+            .map(|entry| PendingWorkspaceRepoStep {
+                repo_id: entry.id.clone(),
+                repo_name: entry.name.clone(),
+                pinned: pinned_by_repo.get(&entry.id).cloned(),
+                prior_run_head: None,
+                done: false,
+                link_written: false,
+                commit_id: None,
+                change_id: None,
+                paths: Vec::new(),
+            })
+            .collect())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2967,68 +3086,23 @@ impl Host {
         // Phase 1: preflight `(trunk, M, @)` across EVERY repo before creating
         // a run or mutating any repo (`new_run` has no `Head::Run`, so
         // `preflight_move_to_run` checks 3-way merge onto `trunk`!).
+        let RoutePreflight {
+            touched_paths,
+            pinned_by_repo,
+            omitted_large,
+            conflicts,
+        } = preflight_route(project, &repos, &new_run, &included_runs).await?;
         let mut blocking_runs_all = BTreeSet::new();
         let mut blocking_paths = Vec::new();
-        let mut touched_paths = Vec::new();
-        let mut pinned_by_repo: BTreeMap<RepoId, PinnedPatch> = BTreeMap::new();
-        let mut omitted_large: Vec<ProjectWorkspaceOmittedFile> = Vec::new();
-
-        for entry in &repos {
-            let repository = entry.slot.repository().await?;
-            match repository
-                .preflight_move_to_run(
-                    project.clone(),
-                    entry.mm_dir.clone(),
-                    new_run.clone(),
-                    included_runs.clone(),
-                    None,
-                )
-                .await?
-            {
-                MoveToRunPreflight::Clean { paths, status } => {
-                    push_omitted_large(
-                        &mut omitted_large,
-                        &entry.name,
-                        &status.too_large,
-                    );
-                    pinned_by_repo.insert(
-                        entry.id.clone(),
-                        PinnedPatch {
-                            m_commit_id: status.megamerge_commit_id,
-                            wc_commit_id: status.wc_commit_id,
-                        },
-                    );
-                    for p in paths {
-                        touched_paths.push(qualify_repo_path(
-                            repos.len() > 1,
-                            &entry.name,
-                            p,
-                        ));
-                    }
-                }
-                MoveToRunPreflight::Empty { status } => {
-                    push_omitted_large(
-                        &mut omitted_large,
-                        &entry.name,
-                        &status.too_large,
-                    );
-                }
-                MoveToRunPreflight::Conflicted {
-                    paths,
-                    blocking_runs,
-                } => {
-                    for p in paths {
-                        blocking_paths.push(qualify_repo_path(
-                            repos.len() > 1,
-                            &entry.name,
-                            p,
-                        ));
-                    }
-                    for r in blocking_runs {
-                        blocking_runs_all.insert(r);
-                    }
-                }
+        for (repo, paths, blocking_runs) in conflicts {
+            for p in paths {
+                blocking_paths.push(qualify_repo_path(
+                    repos.len() > 1,
+                    &repo,
+                    p,
+                ));
             }
+            blocking_runs_all.extend(blocking_runs);
         }
 
         if !blocking_paths.is_empty() {
@@ -3076,62 +3150,22 @@ impl Host {
 
         // Phase 2: write the run record + HOST_RECORD + User message to SQLite
         // and persist the atomic durable journal BEFORE mutating repo 0.
-        self.store
-            .create_run(&NewRun {
-                id: &new_run.0,
-                workflow_id: None,
-                agent: "coder",
-                kind: RunKind::Root,
-                model: &choice.model,
-                turns: 0,
-            })
+        let steps = self
+            .create_routed_run(
+                project,
+                &repos,
+                RoutedRun {
+                    id: &new_run,
+                    kind: RunKind::Root,
+                    turns: 0,
+                    issue_of: None,
+                },
+                &choice,
+                &commit_message,
+                &run_root_dir,
+                &pinned_by_repo,
+            )
             .await?;
-        self.store.set_title(&new_run.0, &commit_message).await?;
-
-        let host_record = HostRecord {
-            project: project.clone(),
-            repos: repos.iter().map(|r| r.id.clone()).collect(),
-            effort: Some(choice.effort.label().to_owned()),
-            access: Some(
-                self.models().provider_label_for(&choice.model).to_owned(),
-            ),
-            workspace: Some(run_root_dir.display().to_string()),
-            issue: None,
-        };
-        let user_msg = Message::User(UserMessage {
-            content: UserContent::Text(commit_message.clone()),
-            timestamp: std::time::SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_millis() as u64),
-        });
-        let init_entries = vec![
-            Entry::Plugin {
-                plugin: HOST_RECORD.to_owned(),
-                body: serde_json::to_string(&host_record)?,
-            },
-            Entry::Message {
-                role: "user".to_owned(),
-                body: serde_json::to_string(&user_msg)?,
-            },
-        ];
-        self.store
-            .append_turn(&new_run.0, &init_entries, TurnUsage::default())
-            .await?;
-
-        let steps: Vec<PendingWorkspaceRepoStep> = repos
-            .iter()
-            .map(|entry| PendingWorkspaceRepoStep {
-                repo_id: entry.id.clone(),
-                repo_name: entry.name.clone(),
-                pinned: pinned_by_repo.get(&entry.id).cloned(),
-                prior_run_head: None,
-                done: false,
-                link_written: false,
-                commit_id: None,
-                change_id: None,
-                paths: Vec::new(),
-            })
-            .collect();
         let mut op = PendingWorkspaceOp {
             op_id: uuid::Uuid::now_v7().to_string(),
             project: project.clone(),
@@ -3205,50 +3239,13 @@ impl Host {
 
         // Preflight routing `M..=@` onto `parent_run` across all repos first,
         // pinning `(m_commit_id, wc_commit_id)` per repo.
-        let mut touched_paths = Vec::new();
-        let mut pinned_by_repo: BTreeMap<RepoId, PinnedPatch> = BTreeMap::new();
-        let mut preflight_conflicts = Vec::new();
-        for entry in &repos {
-            let repository = entry.slot.repository().await?;
-            match repository
-                .preflight_move_to_run(
-                    project.clone(),
-                    entry.mm_dir.clone(),
-                    parent_run.clone(),
-                    included_runs.clone(),
-                    None,
-                )
-                .await?
-            {
-                MoveToRunPreflight::Clean { paths, status } => {
-                    pinned_by_repo.insert(
-                        entry.id.clone(),
-                        PinnedPatch {
-                            m_commit_id: status.megamerge_commit_id,
-                            wc_commit_id: status.wc_commit_id,
-                        },
-                    );
-                    for p in paths {
-                        touched_paths.push(qualify_repo_path(
-                            repos.len() > 1,
-                            &entry.name,
-                            p,
-                        ));
-                    }
-                }
-                MoveToRunPreflight::Empty { .. } => {}
-                MoveToRunPreflight::Conflicted {
-                    paths,
-                    blocking_runs,
-                } => {
-                    preflight_conflicts.push((
-                        entry.name.clone(),
-                        paths,
-                        blocking_runs,
-                    ));
-                }
-            }
-        }
+        let RoutePreflight {
+            touched_paths,
+            pinned_by_repo,
+            omitted_large: _,
+            conflicts: preflight_conflicts,
+        } = preflight_route(project, &repos, parent_run, &included_runs)
+            .await?;
 
         if !preflight_conflicts.is_empty() {
             let notice =
@@ -3284,65 +3281,25 @@ impl Host {
         let run_root_dir = self.runs_dir().join(&ws_name);
         tokio::fs::create_dir_all(&run_root_dir).await?;
 
-        self.store
-            .create_run(&NewRun {
-                id: &fork_run.0,
-                workflow_id: None,
-                agent: "coder",
-                kind: RunKind::Fork {
-                    parent: fork_source.0.to_string(),
-                    fork_seq,
+        let steps = self
+            .create_routed_run(
+                project,
+                &repos,
+                RoutedRun {
+                    id: &fork_run,
+                    kind: RunKind::Fork {
+                        parent: fork_source.0.to_string(),
+                        fork_seq,
+                    },
+                    turns: i64::from(fork_link.turn),
+                    issue_of: Some(parent_run),
                 },
-                model: &choice.model,
-                turns: i64::from(fork_link.turn),
-            })
+                &choice,
+                &commit_message,
+                &run_root_dir,
+                &pinned_by_repo,
+            )
             .await?;
-        self.store.set_title(&fork_run.0, &commit_message).await?;
-
-        let host_record = HostRecord {
-            project: project.clone(),
-            repos: repos.iter().map(|r| r.id.clone()).collect(),
-            effort: Some(choice.effort.label().to_owned()),
-            access: Some(
-                self.models().provider_label_for(&choice.model).to_owned(),
-            ),
-            workspace: Some(run_root_dir.display().to_string()),
-            issue: self.issue_of(parent_run).await,
-        };
-        let user_msg = Message::User(UserMessage {
-            content: UserContent::Text(commit_message.clone()),
-            timestamp: std::time::SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_millis() as u64),
-        });
-        let init_entries = vec![
-            Entry::Plugin {
-                plugin: HOST_RECORD.to_owned(),
-                body: serde_json::to_string(&host_record)?,
-            },
-            Entry::Message {
-                role: "user".to_owned(),
-                body: serde_json::to_string(&user_msg)?,
-            },
-        ];
-        self.store
-            .append_turn(&fork_run.0, &init_entries, TurnUsage::default())
-            .await?;
-
-        let steps: Vec<PendingWorkspaceRepoStep> = repos
-            .iter()
-            .map(|entry| PendingWorkspaceRepoStep {
-                repo_id: entry.id.clone(),
-                repo_name: entry.name.clone(),
-                pinned: pinned_by_repo.get(&entry.id).cloned(),
-                prior_run_head: None,
-                done: false,
-                link_written: false,
-                commit_id: None,
-                change_id: None,
-                paths: Vec::new(),
-            })
-            .collect();
         let mut op = PendingWorkspaceOp {
             op_id: uuid::Uuid::now_v7().to_string(),
             project: project.clone(),
