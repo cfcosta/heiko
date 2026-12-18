@@ -1,6 +1,7 @@
 --!strict
 
 local heiko = require("heiko")
+local card = require("account-card")
 local ui = heiko.ui
 
 local function dispatch(payload: any): heiko.Action
@@ -54,13 +55,10 @@ local function account_row(account: heiko.ChatGptAccountRow): heiko.Piece
 	else
 		table.insert(
 			items,
-			ui.style(
-				ui.button(
-					"Switch",
-					dispatch({ kind = "chatgpt_switch", id = account.id }),
-					"chatgpt-switch-" .. account.id
-				),
-				{ accessible_name = "Switch to " .. account.label }
+			card.switch_button(
+				account.label,
+				dispatch({ kind = "chatgpt_switch", id = account.id }),
+				"chatgpt-switch-" .. account.id
 			)
 		)
 	end
@@ -132,10 +130,7 @@ local function render(view_arg: heiko.ChatGptAccount, window: heiko.Window, _nav
 		table.insert(pieces, ui.style(ui.text(view.summary), { text = "caption" }))
 	end
 
-	local err = view.error
-	if type(err) == "string" and #err > 0 then
-		table.insert(pieces, ui.style(ui.text(err), { text = "caption", tone = "bad" }))
-	end
+	card.add_error(pieces, view.error)
 
 	local actions: { heiko.Piece } = {}
 	if view.placement == "setup" then
@@ -211,23 +206,12 @@ local function render(view_arg: heiko.ChatGptAccount, window: heiko.Window, _nav
 			)
 		end
 	end
-	if #actions > 0 then
-		table.insert(pieces, ui.style(ui.row(actions), { spacing = "normal" }))
-	end
+	card.add_actions(pieces, actions)
 
-	if view.has_signin_slot then
-		local slot = children["native/chatgpt-signin"]
-		if slot then
-			table.insert(pieces, slot)
-		end
-	end
+	card.add_signin_slot(pieces, view.has_signin_slot, children, "native/chatgpt-signin")
 
-	if view.placement == "models" and #view.accounts > 0 then
-		local rows: { heiko.Piece } = {}
-		for _, account in view.accounts do
-			table.insert(rows, account_row(account))
-		end
-		table.insert(pieces, ui.style(ui.stack(rows), { spacing = "small" }))
+	if view.placement == "models" then
+		card.add_accounts(pieces, view.accounts, account_row)
 	end
 
 	if view.placement == "models" then
@@ -258,9 +242,7 @@ local function render(view_arg: heiko.ChatGptAccount, window: heiko.Window, _nav
 				ui.button("Sign out", dispatch({ kind = "chatgpt_sign_out" }), "chatgpt-sign-out")
 			)
 		end
-		if #footer > 0 then
-			table.insert(pieces, ui.style(ui.row(footer), { spacing = "normal" }))
-		end
+		card.add_actions(pieces, footer)
 	end
 
 	return ui.style(ui.stack(pieces), { spacing = "normal" })

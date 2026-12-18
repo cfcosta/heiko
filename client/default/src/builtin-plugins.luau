@@ -12,73 +12,92 @@ local function sidebar_has_link(sidebar_view: heiko.Sidebar, label: string): boo
 	return false
 end
 
+--- What draws a view of the window's state: the view, the window, what
+--- the registry gives a `render`, and the whole state.
+type Draw = (view: any, window: heiko.Window, ctx: any, state: any) -> heiko.Piece?
+
+--- Draws a view the way most pages are drawn, with the module `load`
+--- gives. The module is read when the page is first drawn.
+local function page(load: () -> any): Draw
+	return function(view: any, window: heiko.Window, ctx: any): heiko.Piece?
+		return load().render(view, window, ctx.navigation, ctx.children)
+	end
+end
+
+--- Registers the route `id`, which draws the window's `state[key]` with
+--- `draw`: nothing when the state does not hold it, or holds it for
+--- another placement than the one named.
+local function state_route(id: string, title: string, plugin: string?, key: string, placement: string?, draw: Draw)
+	registry.register_route({
+		id = id,
+		title = title,
+		plugin = plugin,
+		render = function(window: heiko.Window, ctx: any): heiko.Piece?
+			local state: any = (window :: any).state
+			if state == nil or state[key] == nil then
+				return nil
+			end
+			if placement ~= nil and state[key].placement ~= placement then
+				return nil
+			end
+			return draw(state[key], window, ctx, state)
+		end,
+	})
+end
+
+--- Registers `id` in `slot`, which draws the view `key` of the window's
+--- state, or else of the window, with `draw` when it is for `placement`.
+local function placed_slot(
+	slot: string,
+	id: string,
+	order: number,
+	plugin: string,
+	key: string,
+	placement: string,
+	draw: Draw
+)
+	registry.register_slot(slot, {
+		id = id,
+		order = order,
+		plugin = plugin,
+		render = function(window: heiko.Window, ctx: any): heiko.Piece?
+			local state: any = (window :: any).state
+			local view: any = (state and state[key]) or (window :: any)[key]
+			if view and view.placement == placement then
+				return draw(view, window, ctx, state)
+			end
+			return nil
+		end,
+	})
+end
+
 local function register_routes()
-	registry.register_route({
-		id = "inbox-list",
-		title = "Inbox",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			if state == nil or state.inbox_list == nil then
-				return nil
-			end
-			return require("inbox-list").render(state.inbox_list, window, ctx.navigation, ctx.children)
-		end,
-	})
+	state_route("inbox-list", "Inbox", nil, "inbox_list", nil, page(function()
+		return require("inbox-list")
+	end))
 
-	registry.register_route({
-		id = "repository-rows",
-		title = "Repositories",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			if state == nil or state.repository_rows == nil then
-				return nil
-			end
-			return require("repository-rows").render(state.repository_rows, window, ctx.navigation, ctx.children)
-		end,
-	})
+	state_route("repository-rows", "Repositories", nil, "repository_rows", nil, page(function()
+		return require("repository-rows")
+	end))
 
-	registry.register_route({
-		id = "models-page",
-		title = "Models and accounts",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			if state == nil or state.models_page == nil then
-				return nil
-			end
-			return require("models-page").render(state.models_page, window, ctx.navigation, ctx.children)
-		end,
-	})
+	state_route("models-page", "Models and accounts", nil, "models_page", nil, page(function()
+		return require("models-page")
+	end))
 
-	registry.register_route({
-		id = "plugin-directory",
-		title = "Plugins",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			if state == nil or state.plugin_directory == nil then
-				return nil
-			end
-			return require("plugin-directory").render(
-				state.plugin_directory,
-				window.virtual_lists["plugin-directory"],
-				ctx.navigation,
-				ctx.children["native/client-releases"],
-				window,
-				ctx.children
-			)
-		end,
-	})
+	state_route("plugin-directory", "Plugins", nil, "plugin_directory", nil, function(view, window, ctx)
+		return require("plugin-directory").render(
+			view,
+			window.virtual_lists["plugin-directory"],
+			ctx.navigation,
+			ctx.children["native/client-releases"],
+			window,
+			ctx.children
+		)
+	end)
 
-	registry.register_route({
-		id = "phone-lists",
-		title = "Lists",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			if state == nil or state.phone_list == nil then
-				return nil
-			end
-			return require("phone-lists").render(window, ctx.navigation)
-		end,
-	})
+	state_route("phone-lists", "Lists", nil, "phone_list", nil, function(_view, window, ctx)
+		return require("phone-lists").render(window, ctx.navigation)
+	end)
 
 	registry.register_route({
 		id = "mcp-summary",
@@ -145,42 +164,17 @@ local function register_routes()
 		end,
 	})
 
-	registry.register_route({
-		id = "issues-board",
-		title = "Issues",
-		plugin = "heiko-issues",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			if state == nil or state.issues_board == nil then
-				return nil
-			end
-			return require("issues-board").render(state.issues_board, window, ctx.navigation, ctx.children)
-		end,
-	})
+	state_route("issues-board", "Issues", "heiko-issues", "issues_board", nil, page(function()
+		return require("issues-board")
+	end))
 
-	registry.register_route({
-		id = "workspace-rail",
-		title = "Workspace",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			if state == nil or state.workspace_rail == nil then
-				return nil
-			end
-			return require("workspace-rail").render(state.workspace_rail, window, ctx.navigation, ctx.children)
-		end,
-	})
+	state_route("workspace-rail", "Workspace", nil, "workspace_rail", nil, page(function()
+		return require("workspace-rail")
+	end))
 
-	registry.register_route({
-		id = "review-status",
-		title = "Review",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			if state == nil or state.review_status == nil then
-				return nil
-			end
-			return require("review-status").render(state.review_status, window, ctx.navigation, ctx.children)
-		end,
-	})
+	state_route("review-status", "Review", nil, "review_status", nil, page(function()
+		return require("review-status")
+	end))
 
 	registry.register_route({
 		id = "issues_graph",
@@ -194,278 +188,93 @@ local function register_routes()
 		end,
 	})
 
-	registry.register_route({
-		id = "issue-detail",
-		title = "Issue",
-		plugin = "heiko-issues",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			if state == nil or state.issue_detail == nil then
-				return nil
-			end
-			return require("issue-detail").render(state.issue_detail, window, ctx.navigation, ctx.children)
-		end,
-	})
+	state_route("issue-detail", "Issue", "heiko-issues", "issue_detail", nil, page(function()
+		return require("issue-detail")
+	end))
 
-	registry.register_route({
-		id = "compare-forks",
-		title = "Compare forks",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			if state == nil or state.compare_forks == nil then
-				return nil
-			end
-			return require("compare-forks").render(state.compare_forks, window, ctx.navigation, ctx.children)
-		end,
-	})
+	state_route("compare-forks", "Compare forks", nil, "compare_forks", nil, page(function()
+		return require("compare-forks")
+	end))
 
-	registry.register_route({
-		id = "phones-management",
-		title = "Phones",
-		plugin = "heiko-phones",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			if state == nil or state.phones_management == nil then
-				return nil
-			end
-			return require("phones-management").render(state.phones_management, window, ctx.navigation, ctx.children)
-		end,
-	})
+	state_route("phones-management", "Phones", "heiko-phones", "phones_management", nil, page(function()
+		return require("phones-management")
+	end))
 
-	registry.register_route({
-		id = "decide-settings",
-		title = "TypeSafe",
-		plugin = "heiko-decide",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			if state == nil or state.decide_settings == nil or state.decide_settings.placement ~= "key_page" then
-				return nil
-			end
-			return require("decide-settings").render(state.decide_settings, ctx.navigation, ctx.children)
-		end,
-	})
+	state_route("decide-settings", "TypeSafe", "heiko-decide", "decide_settings", "key_page", function(view, _window, ctx)
+		return require("decide-settings").render(view, ctx.navigation, ctx.children)
+	end)
 
-	registry.register_route({
-		id = "outputs-read",
-		title = "Outputs",
-		plugin = "heiko-outputs",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			if state == nil or state.outputs_read == nil then
-				return nil
-			end
-			local read_view = require("outputs-read").render(state.outputs_read, window, ctx.navigation)
-			if state.outputs_destination ~= nil then
-				local dest_view =
-					require("outputs-destination").render(state.outputs_destination, window, ctx.navigation, ctx.children)
-				return heiko.ui.with_footer(read_view, dest_view)
-			end
-			return read_view
-		end,
-	})
+	state_route("outputs-read", "Outputs", "heiko-outputs", "outputs_read", nil, function(view, window, ctx, state)
+		local read_view = require("outputs-read").render(view, window, ctx.navigation)
+		if state.outputs_destination ~= nil then
+			local dest_view =
+				require("outputs-destination").render(state.outputs_destination, window, ctx.navigation, ctx.children)
+			return heiko.ui.with_footer(read_view, dest_view)
+		end
+		return read_view
+	end)
 
-	registry.register_route({
-		id = "outputs-destination",
-		title = "Output destinations",
-		plugin = "heiko-outputs",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			if state == nil or state.outputs_destination == nil then
-				return nil
-			end
-			return require("outputs-destination").render(state.outputs_destination, window, ctx.navigation, ctx.children)
-		end,
-	})
+	state_route("outputs-destination", "Output destinations", "heiko-outputs", "outputs_destination", nil, page(function()
+		return require("outputs-destination")
+	end))
 
-	registry.register_route({
-		id = "direnv-settings",
-		title = "direnv",
-		plugin = "heiko-direnv",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			if state == nil or state.direnv_settings == nil then
-				return nil
-			end
-			return require("direnv-settings").render(state.direnv_settings, window, ctx.navigation, ctx.children)
-		end,
-	})
+	state_route("direnv-settings", "direnv", "heiko-direnv", "direnv_settings", nil, page(function()
+		return require("direnv-settings")
+	end))
 
-	registry.register_route({
-		id = "agent-wakes",
-		title = "Agent wakes",
-		plugin = "heiko-agents",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			if state == nil or state.agent_wakes == nil or state.agent_wakes.placement ~= "full_page" then
-				return nil
-			end
-			return require("agent-wakes").render(state.agent_wakes, window, ctx.navigation)
-		end,
-	})
+	state_route("agent-wakes", "Agent wakes", "heiko-agents", "agent_wakes", "full_page", function(view, window, ctx)
+		return require("agent-wakes").render(view, window, ctx.navigation)
+	end)
 
-	registry.register_route({
-		id = "agent-keys",
-		title = "Agent keys",
-		plugin = "heiko-agents",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			if state == nil or state.agent_keys == nil or state.agent_keys.placement ~= "full_page" then
-				return nil
-			end
-			return require("agent-keys").render(state.agent_keys, window, ctx.navigation, ctx.children)
-		end,
-	})
+	state_route("agent-keys", "Agent keys", "heiko-agents", "agent_keys", "full_page", page(function()
+		return require("agent-keys")
+	end))
 
-	registry.register_route({
-		id = "agents-overview",
-		title = "Agents",
-		plugin = "heiko-agents",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			if state == nil or state.agents_overview == nil then
-				return nil
-			end
-			local notices_piece = if state.agents_notices ~= nil and #state.agents_notices.notices > 0
-				then require("agents-notices").render(state.agents_notices, window, ctx.navigation, ctx.children)
-				else nil
-			return require("agents-overview").render(
-				state.agents_overview,
-				window,
-				ctx.navigation,
-				ctx.children,
-				notices_piece
-			)
-		end,
-	})
+	state_route("agents-overview", "Agents", "heiko-agents", "agents_overview", nil, function(view, window, ctx, state)
+		local notices_piece = if state.agents_notices ~= nil and #state.agents_notices.notices > 0
+			then require("agents-notices").render(state.agents_notices, window, ctx.navigation, ctx.children)
+			else nil
+		return require("agents-overview").render(view, window, ctx.navigation, ctx.children, notices_piece)
+	end)
 
-	registry.register_route({
-		id = "agent-settings",
-		title = "Agent settings",
-		plugin = "heiko-agents",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			if state == nil or state.agent_settings == nil then
-				return nil
-			end
-			return require("agent-settings").render(state.agent_settings, window, ctx.navigation)
-		end,
-	})
+	state_route("agent-settings", "Agent settings", "heiko-agents", "agent_settings", nil, function(view, window, ctx)
+		return require("agent-settings").render(view, window, ctx.navigation)
+	end)
 
-	registry.register_route({
-		id = "plugin-details",
-		title = "Plugin details",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			if state == nil or state.plugin_details == nil then
-				return nil
-			end
-			return require("plugin-details").render(state.plugin_details, window, ctx.navigation, ctx.children)
-		end,
-	})
+	state_route("plugin-details", "Plugin details", nil, "plugin_details", nil, page(function()
+		return require("plugin-details")
+	end))
+end
+
+local draw_chatgpt_account = page(function()
+	return require("chatgpt-account")
+end)
+
+local draw_google_account = page(function()
+	return require("google-account")
+end)
+
+local function draw_openrouter_account(view: any, _window: heiko.Window, ctx: any): heiko.Piece?
+	return require("openrouter-account").render(view, ctx.navigation, ctx.children)
+end
+
+local function draw_decide_card(view: any, _window: heiko.Window, ctx: any): heiko.Piece?
+	return require("decide-settings").render_card(view, ctx.navigation, ctx.children)
 end
 
 local function register_model_account_slots()
-	registry.register_slot("models.accounts", {
-		id = "chatgpt-account",
-		order = 10,
-		plugin = "heiko-chatgpt",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			local chatgpt = if state and state.chatgpt_account then state.chatgpt_account else window.chatgpt_account
-			if chatgpt and chatgpt.placement == "models" then
-				return require("chatgpt-account").render(chatgpt, window, ctx.navigation, ctx.children)
-			end
-			return nil
-		end,
-	})
-
-	registry.register_slot("models.accounts", {
-		id = "openrouter-account",
-		order = 20,
-		plugin = "heiko-openrouter",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			local openrouter = if state and state.openrouter_account
-				then state.openrouter_account
-				else window.openrouter_account
-			if openrouter and openrouter.placement == "models" then
-				return require("openrouter-account").render(openrouter, ctx.navigation, ctx.children)
-			end
-			return nil
-		end,
-	})
-
-	registry.register_slot("models.accounts", {
-		id = "google-account",
-		order = 30,
-		plugin = "heiko-google",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			local google = if state and state.google_account then state.google_account else window.google_account
-			if google and google.placement == "models" then
-				return require("google-account").render(google, window, ctx.navigation, ctx.children)
-			end
-			return nil
-		end,
-	})
-
-	registry.register_slot("models.accounts", {
-		id = "decide-settings",
-		order = 40,
-		plugin = "heiko-decide",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			local decide = if state and state.decide_settings then state.decide_settings else window.decide_settings
-			if decide and decide.placement == "models" then
-				return require("decide-settings").render_card(decide, ctx.navigation, ctx.children)
-			end
-			return nil
-		end,
-	})
+	local slot = "models.accounts"
+	placed_slot(slot, "chatgpt-account", 10, "heiko-chatgpt", "chatgpt_account", "models", draw_chatgpt_account)
+	placed_slot(slot, "openrouter-account", 20, "heiko-openrouter", "openrouter_account", "models", draw_openrouter_account)
+	placed_slot(slot, "google-account", 30, "heiko-google", "google_account", "models", draw_google_account)
+	placed_slot(slot, "decide-settings", 40, "heiko-decide", "decide_settings", "models", draw_decide_card)
 end
 
 local function register_setup_provider_slots()
-	registry.register_slot("setup.provider", {
-		id = "openrouter-account",
-		order = 10,
-		plugin = "heiko-openrouter",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			local openrouter: any = (state and state.openrouter_account) or window.openrouter_account
-			if openrouter and openrouter.placement == "setup" then
-				return require("openrouter-account").render(openrouter, ctx.navigation, ctx.children)
-			end
-			return nil
-		end,
-	})
-
-	registry.register_slot("setup.provider", {
-		id = "google-account",
-		order = 20,
-		plugin = "heiko-google",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			local google: any = (state and state.google_account) or window.google_account
-			if google and google.placement == "setup" then
-				return require("google-account").render(google, window, ctx.navigation, ctx.children)
-			end
-			return nil
-		end,
-	})
-
-	registry.register_slot("setup.provider", {
-		id = "chatgpt-account",
-		order = 30,
-		plugin = "heiko-chatgpt",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			local chatgpt: any = (state and state.chatgpt_account) or window.chatgpt_account
-			if chatgpt and chatgpt.placement == "setup" then
-				return require("chatgpt-account").render(chatgpt, window, ctx.navigation, ctx.children)
-			end
-			return nil
-		end,
-	})
+	local slot = "setup.provider"
+	placed_slot(slot, "openrouter-account", 10, "heiko-openrouter", "openrouter_account", "setup", draw_openrouter_account)
+	placed_slot(slot, "google-account", 20, "heiko-google", "google_account", "setup", draw_google_account)
+	placed_slot(slot, "chatgpt-account", 30, "heiko-chatgpt", "chatgpt_account", "setup", draw_chatgpt_account)
 end
 
 local function register_inspector_slots()

@@ -1,6 +1,7 @@
 --!strict
 
 local heiko = require("heiko")
+local card = require("account-card")
 local ui = heiko.ui
 
 local function dispatch(payload: any): heiko.Action
@@ -29,13 +30,10 @@ local function account_row(account: heiko.OpenRouterAccountRow): heiko.Piece
 	if account.signed_in and not account.active then
 		table.insert(
 			items,
-			ui.style(
-				ui.button(
-					"Switch",
-					dispatch({ kind = "openrouter_switch", id = account.id }),
-					"openrouter-switch-" .. account.id
-				),
-				{ accessible_name = "Switch to " .. account.label }
+			card.switch_button(
+				account.label,
+				dispatch({ kind = "openrouter_switch", id = account.id }),
+				"openrouter-switch-" .. account.id
 			)
 		)
 	end
@@ -45,18 +43,9 @@ end
 local function render(view: heiko.OpenRouterAccountView, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local pieces: { heiko.Piece } = {}
 
-	if view.placement == "setup" then
-		table.insert(pieces, ui.style(ui.text(setup_heading(view.phase)), { text = "heading" }))
-		table.insert(pieces, ui.text(view.summary))
-	else
-		table.insert(pieces, ui.style(ui.text("OpenRouter"), { text = "heading" }))
-		table.insert(pieces, ui.style(ui.text(view.summary), { text = "caption" }))
-	end
+	card.add_head(pieces, view.placement, setup_heading(view.phase), "OpenRouter", view.summary)
 
-	local err = view.error
-	if type(err) == "string" and #err > 0 then
-		table.insert(pieces, ui.style(ui.text(err), { text = "caption", tone = "bad" }))
-	end
+	card.add_error(pieces, view.error)
 
 	local actions: { heiko.Piece } = {}
 	if view.can_sign_in then
@@ -79,24 +68,11 @@ local function render(view: heiko.OpenRouterAccountView, _nav: heiko.Navigation,
 			)
 		)
 	end
-	if #actions > 0 then
-		table.insert(pieces, ui.style(ui.row(actions), { spacing = "normal" }))
-	end
+	card.add_actions(pieces, actions)
 
-	if view.has_signin_slot then
-		local slot = children["native/openrouter-signin"]
-		if slot then
-			table.insert(pieces, slot)
-		end
-	end
+	card.add_signin_slot(pieces, view.has_signin_slot, children, "native/openrouter-signin")
 
-	if #view.accounts > 0 then
-		local rows: { heiko.Piece } = {}
-		for _, account in view.accounts do
-			table.insert(rows, account_row(account))
-		end
-		table.insert(pieces, ui.style(ui.stack(rows), { spacing = "small" }))
-	end
+	card.add_accounts(pieces, view.accounts, account_row)
 
 	if view.placement == "models" and view.can_sign_out then
 		table.insert(
