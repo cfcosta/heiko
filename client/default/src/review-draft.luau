@@ -26,18 +26,18 @@ local function render_repo_draft(
 		if title_input then
 			table.insert(items, title_input)
 		else
-			table.insert(items, ui.text(repo.title))
+			table.insert(items, ui.style(ui.text(repo.title), { text = "heading" }))
 		end
 		local body_input = children[repo.body_slot]
 		if body_input then
 			table.insert(items, body_input)
 		elseif type(repo.body) == "string" and #repo.body > 0 then
-			table.insert(items, ui.text(repo.body))
+			table.insert(items, ui.prose(repo.body))
 		end
 	else
-		table.insert(items, ui.text(repo.title))
+		table.insert(items, ui.style(ui.text(repo.title), { text = "heading" }))
 		if type(repo.body) == "string" and #repo.body > 0 then
-			table.insert(items, ui.text(repo.body))
+			table.insert(items, ui.prose(repo.body))
 		end
 	end
 
@@ -90,8 +90,25 @@ local function render(
 		)
 	end
 
+	local selected_repo: string? = if window and window.state and window.state.review_status ~= nil
+		then window.state.review_status.selected_repo
+		else nil
+	local any_editable = false
 	for _, repo in view.repos do
-		table.insert(items, render_repo_draft(repo, children))
+		if repo.editable then
+			any_editable = true
+			break
+		end
+	end
+	local rendered_any = false
+	for _, repo in view.repos do
+		if any_editable or selected_repo == nil or repo.repo == selected_repo then
+			table.insert(items, render_repo_draft(repo, children))
+			rendered_any = true
+		end
+	end
+	if not rendered_any and #view.repos > 0 then
+		table.insert(items, render_repo_draft(view.repos[1], children))
 	end
 
 	return ui.style(ui.stack(items), { spacing = "normal" })

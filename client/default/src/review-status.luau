@@ -22,6 +22,23 @@ local function stage_tone(stage_key: string): "neutral" | "good" | "warn" | "bad
 	return "neutral"
 end
 
+local function stage_heading(stage_key: string, title: string?): string
+	if stage_key == "working" or stage_key == "review" then
+		return "Review changes"
+	elseif stage_key == "writing" or stage_key == "draft" or stage_key == "outdated" or stage_key == "opening" then
+		return "Open a pull request"
+	elseif stage_key == "ready" or stage_key == "merging" then
+		return "Merge pull request"
+	elseif stage_key == "merged" then
+		return "Pull request merged"
+	elseif stage_key == "closed" then
+		return "Pull request closed"
+	elseif type(title) == "string" and #title > 0 then
+		return title
+	end
+	return "Pull request"
+end
+
 local function find_selected_repo(view: any): any
 	for _, repo in view.repos do
 		if repo.selected then
@@ -168,7 +185,7 @@ local function render(
 		)
 
 	local main_items: { heiko.Piece } = {
-		ui.style(ui.text("Open a pull request"), { text = "title" }),
+		ui.style(ui.text(stage_heading(view.stage_key, view.title)), { text = "title" }),
 	}
 
 	-- The stage shows with or without a repository: before anything is

@@ -41,6 +41,24 @@ local function render(
 		if view.can_merge and view.can_retry then
 			table.insert(
 				items,
+				ui.style(
+					ui.button(
+						view.label,
+						{
+							kind = "review_merge",
+							run = view.run,
+							revisions_digest = view.revisions_digest,
+						},
+						"ship-merge"
+					),
+					{ variant = "primary" }
+				)
+			)
+		end
+	elseif view.state == "ready" and view.can_merge then
+		table.insert(
+			items,
+			ui.style(
 				ui.button(
 					view.label,
 					{
@@ -49,20 +67,8 @@ local function render(
 						revisions_digest = view.revisions_digest,
 					},
 					"ship-merge"
-				)
-			)
-		end
-	elseif view.state == "ready" and view.can_merge then
-		table.insert(
-			items,
-			ui.button(
-				view.label,
-				{
-					kind = "review_merge",
-					run = view.run,
-					revisions_digest = view.revisions_digest,
-				},
-				"ship-merge"
+				),
+				{ variant = "primary" }
 			)
 		)
 	end

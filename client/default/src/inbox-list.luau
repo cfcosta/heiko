@@ -139,11 +139,14 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 						then ui.style(ui.row({ts, preview_btn}), {spacing = "small"})
 						else ts or preview_btn
 					local heading: heiko.Piece = if trailing
-						then ui.style(ui.row({name, trailing}), {justify = "between", spacing = "small"})
+						then ui.style(ui.row({name, trailing}), {align = "center", spacing = "small"})
 						else name
+					local item_style: heiko.Style = if compact
+						then {spacing = "none"}
+						else {spacing = "none", surface = "inset"}
 					local item = ui.style(
 						ui.stack({heading, ui.style(ui.text(entry.caption), {text = "caption"})}),
-						{spacing = "none", surface = "inset"}
+						item_style
 					)
 					table.insert(rows, {id = entry.id, content = item})
 				end
@@ -152,17 +155,18 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 		end,
 	}
 	local waiting = if not inbox_view.loaded then "Loading Inbox…" elseif inbox_view.showing_done then "No resolved items yet." else "All caught up."
+	local show_pending = not inbox_view.showing_done
 	local state: any = (window :: any).state
-	local direnv_inbox = if state ~= nil and state.direnv_contributions ~= nil
+	local direnv_inbox = if show_pending and state ~= nil and state.direnv_contributions ~= nil
 		then direnv_contributions.render_inbox(state.direnv_contributions, nav, children)
 		else nil
-	local notices_inbox = if state ~= nil and state.agents_notices ~= nil and #state.agents_notices.notices > 0
+	local notices_inbox = if show_pending and state ~= nil and state.agents_notices ~= nil and #state.agents_notices.notices > 0
 		then agents_notices.render(state.agents_notices, window, nav, children)
 		else nil
-	local mcp_inbox = if state ~= nil and state.mcp_contributions ~= nil
+	local mcp_inbox = if show_pending and state ~= nil and state.mcp_contributions ~= nil
 		then mcp_contributions.render_inbox(state.mcp_contributions, nav)
 		else nil
-	local plugins = children["native/inbox-plugin-rows"]
+	local plugins = if show_pending then children["native/inbox-plugin-rows"] else nil
 	local inbox_banners: { heiko.Piece } = {}
 	if notices_inbox ~= nil then
 		table.insert(inbox_banners, notices_inbox)
