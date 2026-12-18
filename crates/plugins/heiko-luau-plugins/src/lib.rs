@@ -987,10 +987,47 @@ impl Entry {
 
 #[derive(Serialize, Deserialize)]
 struct WireAppView {
-    #[serde(flatten)]
-    view: AppView,
+    value: Value,
+    #[serde(default)]
+    commands: Vec<CommandSpec>,
+    #[serde(default)]
+    page: Option<Value>,
     #[serde(default)]
     setup: Option<Value>,
+    #[serde(default)]
+    models: Option<Value>,
+    #[serde(default)]
+    roots: Vec<String>,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+impl WireAppView {
+    fn from_parts(view: AppView, setup: Option<Value>) -> Self {
+        Self {
+            value: view.value,
+            commands: view.commands,
+            page: view.page,
+            setup,
+            models: view.models,
+            roots: view.roots,
+            error: view.error,
+        }
+    }
+
+    fn into_parts(self) -> (AppView, Option<Value>) {
+        (
+            AppView {
+                value: self.value,
+                commands: self.commands,
+                page: self.page,
+                models: self.models,
+                roots: self.roots,
+                error: self.error,
+            },
+            self.setup,
+        )
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1029,12 +1066,12 @@ impl From<Entry> for WireEntry {
                 };
                 let wire_app = match (app, setup) {
                     (Some(view), setup) => {
-                        Some(WireAppView { view: *view, setup })
+                        Some(WireAppView::from_parts(*view, setup))
                     }
-                    (None, Some(setup)) => Some(WireAppView {
-                        view: AppView::default(),
-                        setup: Some(setup),
-                    }),
+                    (None, Some(setup)) => Some(WireAppView::from_parts(
+                        AppView::default(),
+                        Some(setup),
+                    )),
                     (None, None) => None,
                 };
                 (Some(*declaration), wire_app)
@@ -1069,7 +1106,10 @@ impl From<WireEntry> for Entry {
                     .declaration
                     .unwrap_or_else(|| Declaration::named(&wire.name));
                 let (app, setup) = match wire.app {
-                    Some(app) => (Some(Box::new(app.view)), app.setup),
+                    Some(app) => {
+                        let (view, setup) = app.into_parts();
+                        (Some(Box::new(view)), setup)
+                    }
                     None => (None, None),
                 };
                 let origin = if wire.built_in {
