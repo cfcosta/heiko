@@ -1,11 +1,7 @@
-use heiko_agent::tool::RunId;
 use heiko_ui_rune::RuneScreenRunner;
-use heiko_ui_state::{
-    catalog::Project,
-    route::Tab,
-    update::HostUpdate,
-    view::RunView,
-};
+use heiko_ui_state::{catalog::Project, route::Tab, update::HostUpdate};
+
+use super::{demo_run_view, replace_catalog_projects, set_remote_shell};
 
 pub(super) enum Scenario {
     Runs,
@@ -35,34 +31,28 @@ impl Scenario {
             state.select_workspace_project(&"phone-lists-other".into());
             return;
         }
-        state.use_remote_shell();
-        state.set_remote_connection(false);
-        let mut catalog = state.with_workspace(|ws| ws.synced.catalog.clone());
-        catalog.projects = vec![
-            Project::new("phone-lists-work", "Lists work", []),
-            Project::new("phone-lists-other", "Lists other", []),
-        ];
-        state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);
+        set_remote_shell(state, false);
+        replace_catalog_projects(
+            state,
+            vec![
+                Project::new("phone-lists-work", "Lists work", []),
+                Project::new("phone-lists-other", "Lists other", []),
+            ],
+        );
         if matches!(self, Self::Runs) {
             let history = (0..201)
                 .map(|index| {
-                    RunView::new(
-                        RunId(format!("phone-list-run-{index}").into()),
+                    demo_run_view(
+                        format!("phone-list-run-{index}"),
                         format!("Cached run {index}"),
-                        "coder",
-                        "model",
+                        "phone-lists-work",
                     )
-                    .in_project("phone-lists-work", "phone-lists-work")
                 })
-                .chain(std::iter::once(
-                    RunView::new(
-                        RunId("foreign-phone-run".into()),
-                        "Other project only",
-                        "coder",
-                        "model",
-                    )
-                    .in_project("phone-lists-other", "phone-lists-other"),
-                ))
+                .chain(std::iter::once(demo_run_view(
+                    "foreign-phone-run",
+                    "Other project only",
+                    "phone-lists-other",
+                )))
                 .collect();
             state.apply_host_update(&HostUpdate::History(history), 0);
         }

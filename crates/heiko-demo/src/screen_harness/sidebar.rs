@@ -3,8 +3,10 @@ use heiko_ui_rune::{RuneShellState, ShellAction};
 use heiko_ui_state::{
     route::Route,
     update::HostUpdate,
-    view::{Item, Origin, RunView},
+    view::{Item, Origin},
 };
+
+use super::demo_run_view;
 
 pub(super) enum Scenario {
     Ready,
@@ -34,9 +36,7 @@ impl Scenario {
                 Some("sidebar-topic-b"),
             ),
         ] {
-            let mut run =
-                RunView::new(RunId(id.into()), label, "coder", "model")
-                    .in_project("heiko-agent", "heiko-agent");
+            let mut run = demo_run_view(id, label, "heiko-agent");
             run.items.push(Item::Text(
                 "sidebar-fixture-private-transcript-92635".into(),
             ));

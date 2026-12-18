@@ -1,11 +1,7 @@
-use heiko_agent::tool::RunId;
 use heiko_ui_rune::{RuneShellState, ShellAction};
-use heiko_ui_state::{
-    catalog::Project,
-    route::Route,
-    update::HostUpdate,
-    view::RunView,
-};
+use heiko_ui_state::{catalog::Project, route::Route, update::HostUpdate};
+
+use super::{demo_run_view, replace_catalog_projects, set_remote_shell};
 
 pub(super) enum Scenario {
     Cached,
@@ -26,24 +22,20 @@ impl Scenario {
             state.apply(ShellAction::GoBack);
             return;
         }
-        state.use_remote_shell();
-        state.set_remote_connection(false);
-        let mut catalog = state.with_workspace(|ws| ws.synced.catalog.clone());
-        catalog.projects = vec![
-            Project::new("phone-nav-a", "Phone project A", []),
-            Project::new("phone-nav-b", "Phone project B", []),
-        ];
-        state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);
+        set_remote_shell(state, false);
+        replace_catalog_projects(
+            state,
+            vec![
+                Project::new("phone-nav-a", "Phone project A", []),
+                Project::new("phone-nav-b", "Phone project B", []),
+            ],
+        );
         state.apply_host_update(
-            &HostUpdate::Run(Box::new(
-                RunView::new(
-                    RunId("phone-nav-task".into()),
-                    "Cached phone detail",
-                    "coder",
-                    "model",
-                )
-                .in_project("phone-nav-b", "phone-nav-b"),
-            )),
+            &HostUpdate::Run(Box::new(demo_run_view(
+                "phone-nav-task",
+                "Cached phone detail",
+                "phone-nav-b",
+            ))),
             0,
         );
         state.select_workspace_project(&"phone-nav-a".into());

@@ -102,6 +102,37 @@ const DEFAULT_HEIGHT: f32 = 900.0;
 
 static PLUGINS_INSTALLED: Once = Once::new();
 
+pub(super) fn set_remote_shell(state: &mut RuneShellState, connected: bool) {
+    state.use_remote_shell();
+    state.set_remote_connection(connected);
+}
+
+pub(super) fn replace_catalog_projects(
+    state: &mut RuneShellState,
+    projects: Vec<heiko_ui_state::catalog::Project>,
+) {
+    let mut catalog = state.with_workspace(|ws| ws.synced.catalog.clone());
+    catalog.projects = projects;
+    state.apply_host_update(
+        &heiko_ui_state::update::HostUpdate::Catalog(Box::new(catalog)),
+        0,
+    );
+}
+
+pub(super) fn demo_run_view(
+    id: impl Into<std::sync::Arc<str>>,
+    label: impl Into<String>,
+    project: &str,
+) -> heiko_ui_state::view::RunView {
+    heiko_ui_state::view::RunView::new(
+        heiko_agent::tool::RunId(id.into()),
+        label,
+        "coder",
+        "model",
+    )
+    .in_project(project, project)
+}
+
 pub(crate) fn ensure_plugins_installed() {
     PLUGINS_INSTALLED.call_once(|| {
         heiko_ui_state::plugins::install_if_unset(|| {

@@ -2129,7 +2129,11 @@ pub const COMMIT_CALL: &str = "c16";
 pub const SHOW_FILE: &str = "crates/heiko-ai/src/retry.rs";
 pub const DIFF_FILE: &str = "crates/heiko-ai/tests/retry_after.rs";
 
-fn vcs_change(change: &str, commit: &str, description: &str) -> Value {
+pub(crate) fn vcs_change(
+    change: &str,
+    commit: &str,
+    description: &str,
+) -> Value {
     json!({
         "change_id": change, "commit_id": commit, "description": description,
         "empty": false, "conflict": false, "immutable": false,

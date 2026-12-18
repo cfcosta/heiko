@@ -1314,17 +1314,12 @@ fn open_codemode(ws: &mut HeadlessWorkspace) {
         { "name": "reference", "kind": "dir", "items": 12 },
     ]);
     let change = |id: &str, commit: &str, wc: bool| {
-        json!({
-            "change_id": id,
-            "commit_id": commit,
-            "description": "",
-            "empty": wc,
-            "conflict": false,
-            "immutable": !wc,
-            "working_copy": wc,
-            "divergent": false,
-            "bookmarks": if wc { json!([]) } else { json!(["main"]) },
-        })
+        let mut c = crate::vcs_change(id, commit, "");
+        c["empty"] = json!(wc);
+        c["immutable"] = json!(!wc);
+        c["working_copy"] = json!(wc);
+        c["bookmarks"] = if wc { json!([]) } else { json!(["main"]) };
+        c
     };
     let status = json!({
         "working_copy": change(

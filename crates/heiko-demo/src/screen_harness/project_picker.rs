@@ -7,6 +7,8 @@ use heiko_ui_state::{
     workspace::WorkspaceEvent,
 };
 
+use super::{replace_catalog_projects, set_remote_shell};
+
 pub(super) enum Scenario {
     Ready,
     Offline,
@@ -41,52 +43,39 @@ impl Scenario {
         match self {
             Self::Ready => {
                 if phone {
-                    state.use_remote_shell();
-                    state.set_remote_connection(true);
+                    set_remote_shell(state, true);
                 }
-                let mut catalog =
-                    state.with_workspace(|ws| ws.synced.catalog.clone());
-                catalog.projects = vec![
-                    Project::new("picker-one", "Shared project", []),
-                    Project::new("picker-two", "Shared project", []),
-                ];
-                state.apply_host_update(
-                    &HostUpdate::Catalog(Box::new(catalog)),
-                    0,
+                replace_catalog_projects(
+                    state,
+                    vec![
+                        Project::new("picker-one", "Shared project", []),
+                        Project::new("picker-two", "Shared project", []),
+                    ],
                 );
                 state.select_workspace_project(&"picker-one".into());
                 state.navigate_workspace(Route::inbox());
             }
             Self::Reverse => {
-                let mut catalog =
-                    state.with_workspace(|ws| ws.synced.catalog.clone());
-                catalog.projects.reverse();
-                catalog
-                    .projects
+                let mut projects = state
+                    .with_workspace(|ws| ws.synced.catalog.projects.clone());
+                projects.reverse();
+                projects
                     .iter_mut()
                     .find(|p| p.id.as_str() == "picker-two")
                     .ok_or("missing exact fixture project")?
                     .name = "Renamed project".into();
-                state.apply_host_update(
-                    &HostUpdate::Catalog(Box::new(catalog)),
-                    0,
-                );
+                replace_catalog_projects(state, projects);
             }
             Self::RemoveActive => {
-                let (mut catalog, selected) = state.with_workspace(|ws| {
-                    (ws.synced.catalog.clone(), ws.active_project_id())
+                let (mut projects, selected) = state.with_workspace(|ws| {
+                    (ws.synced.catalog.projects.clone(), ws.active_project_id())
                 });
-                catalog
-                    .projects
+                projects
                     .retain(|project| Some(&project.id) != selected.as_ref());
-                state.apply_host_update(
-                    &HostUpdate::Catalog(Box::new(catalog)),
-                    0,
-                );
+                replace_catalog_projects(state, projects);
             }
             Self::Offline | Self::Online => {
-                state.use_remote_shell();
-                state.set_remote_connection(matches!(self, Self::Online));
+                set_remote_shell(state, matches!(self, Self::Online));
             }
             Self::Reject | Self::Accept | Self::OldReply => {
                 let mut requests = state
@@ -107,13 +96,11 @@ impl Scenario {
                 .ok_or("no pending fixture create request")?;
                 let project = if matches!(self, Self::Accept) {
                     let id = ProjectId::from("picker-created");
-                    let mut catalog =
-                        state.with_workspace(|ws| ws.synced.catalog.clone());
-                    catalog.projects.push(Project::new(id.as_str(), name, []));
-                    state.apply_host_update(
-                        &HostUpdate::Catalog(Box::new(catalog)),
-                        0,
-                    );
+                    let mut projects = state.with_workspace(|ws| {
+                        ws.synced.catalog.projects.clone()
+                    });
+                    projects.push(Project::new(id.as_str(), name, []));
+                    replace_catalog_projects(state, projects);
                     Some(id)
                 } else {
                     None
