@@ -129,12 +129,10 @@ local function render_ready_issue_row(
 	)
 	local left = ui.style(ui.row({ id_text, open_btn }), { spacing = "normal", align = "center", grow = true })
 	if type(issue.priority) == "string" and #issue.priority > 0 then
-		-- One row at every width: stacked, the growing row had no width
-		-- and the priority's badge took the whole line.
 		local pri = ui.badge(issue.priority, false)
-		return ui.style(ui.row({ left, pri }), { justify = "between", align = "center", spacing = "small" })
+		return kit.action_row({ left, ui.style(ui.row({ pri }), { spacing = "small", align = "center" }) })
 	end
-	return ui.style(ui.row({ left }), { align = "center", spacing = "small" })
+	return kit.action_row({ left })
 end
 
 local function render(

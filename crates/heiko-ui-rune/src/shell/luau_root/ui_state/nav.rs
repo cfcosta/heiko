@@ -698,8 +698,89 @@ fn capture_sidebar(
     )
 }
 
+fn format_plugin_slug(raw: &str) -> String {
+    let trimmed = raw.strip_prefix("heiko-").unwrap_or(raw);
+    let mut chars = trimmed.chars();
+    match chars.next() {
+        Some(first) => {
+            let mut out = first.to_uppercase().to_string();
+            out.push_str(chars.as_str());
+            out.replace(['-', '_'], " ")
+        }
+        None => raw.to_owned(),
+    }
+}
+
+fn phone_plugin_title(
+    state: &RuneShellState,
+    active_project: Option<&str>,
+    plugin: &str,
+    page: &str,
+    params: &BTreeMap<String, String>,
+    ws_route: &Route,
+) -> String {
+    let mut nav_entries = Vec::new();
+    if let Some(proj) = active_project {
+        nav_entries.extend(contributions_by(
+            state,
+            points::SIDEBAR_PROJECT,
+            &AtProject {
+                project: proj.into(),
+            },
+        ));
+    }
+    nav_entries.extend(contributions_by(state, points::EVERYWHERE, &AtApp));
+
+    let mut fallback_label: Option<String> = None;
+    let route_entry = params.get(ENTRY);
+    for (contrib_plugin, entry) in nav_entries {
+        let target = link_to_route(state, contrib_plugin, entry.to);
+        if &target == ws_route {
+            return entry.label;
+        }
+        if fallback_label.is_none()
+            && let Route::Plugin {
+                plugin: target_plugin,
+                page: target_page,
+                params: target_params,
+            } = &target
+            && target_plugin == plugin
+            && target_page == page
+            && target_params.get(ENTRY) == route_entry
+        {
+            fallback_label = Some(entry.label);
+        }
+    }
+    if let Some(label) = fallback_label {
+        return label;
+    }
+    if plugin == MANAGER
+        && let Some(entry) = route_entry
+        && !entry.is_empty()
+    {
+        return format_plugin_slug(entry);
+    }
+    if plugin == "heiko-mcp" && page == "servers" {
+        return "MCP servers".to_owned();
+    }
+    crate::shell::active_route_title(state)
+}
+
+fn phone_tab_for_route(route: &Route) -> &'static str {
+    match route {
+        Route::Plugin { plugin, .. } if plugin == "heiko-issues" => "issues",
+        Route::Plugin { .. } | Route::Repositories => "more",
+        _ => match route.tab() {
+            WorkspaceTab::Inbox => "inbox",
+            WorkspaceTab::Issues => "issues",
+            WorkspaceTab::Runs => "runs",
+            WorkspaceTab::More => "more",
+        },
+    }
+}
+
 fn capture_phone_navigation(state: &RuneShellState) -> Value {
-    let (tab, back, project_name, unsent, active, route) = state
+    let (ws_route, back, project_name, unsent, active, route) = state
         .with_workspace(|ws| {
             let active = ws.active_project_id();
             let name = active.as_ref().and_then(|project| {
@@ -711,7 +792,7 @@ fn capture_phone_navigation(state: &RuneShellState) -> Value {
                     .map(|e| e.name.clone())
             });
             (
-                ws.route().tab(),
+                ws.route().clone(),
                 ws.can_go_back(),
                 name,
                 ws.pairing.unsent.len(),
@@ -719,12 +800,7 @@ fn capture_phone_navigation(state: &RuneShellState) -> Value {
                 heiko_ui_client::route::Route::from(ws.route()),
             )
         });
-    let tab_str = match tab {
-        WorkspaceTab::Inbox => "inbox",
-        WorkspaceTab::Issues => "issues",
-        WorkspaceTab::Runs => "runs",
-        WorkspaceTab::More => "more",
-    };
+    let tab_str = phone_tab_for_route(&ws_route);
     let run = state.active_run_id();
     let cancellation = state.can_cancel_active_run().then(|| {
         if state.is_cancelling_active_run() {
@@ -733,13 +809,46 @@ fn capture_phone_navigation(state: &RuneShellState) -> Value {
             "available"
         }
     });
-    let title = crate::shell::active_route_title(state);
+    let title = match &ws_route {
+        Route::Plugin {
+            plugin,
+            page,
+            params,
+        } => phone_plugin_title(
+            state,
+            active.as_ref().map(|p| p.as_str()),
+            plugin,
+            page,
+            params,
+            &ws_route,
+        ),
+        _ => crate::shell::active_route_title(state),
+    };
+    let has_run_banners = run.as_deref().is_some_and(|run_id| {
+        state
+            .with_workspace(|ws| {
+                ws.synced
+                    .runs
+                    .iter()
+                    .find(|r| r.id.0.as_ref() == run_id)
+                    .map(|r| r.info())
+            })
+            .is_some_and(|info| {
+                !crate::plugins::drawn_point(
+                    state,
+                    points::RUN_BANNER,
+                    &points::AtRun { run: info },
+                    360.0,
+                )
+                .is_empty()
+            })
+    });
     let attention = state.attention_count();
     let details = run.is_some();
     json!({
         "revision": digest((
             route, active, run, &title, tab_str, &project_name, back,
-            attention, unsent, details, cancellation,
+            attention, unsent, details, cancellation, has_run_banners,
         )),
         "title": title,
         "tab": tab_str,
@@ -750,6 +859,7 @@ fn capture_phone_navigation(state: &RuneShellState) -> Value {
         "unsent": unsent,
         "details": details,
         "cancellation": cancellation,
+        "has_run_banners": has_run_banners,
     })
 }
 
@@ -1490,7 +1600,7 @@ fn capture_phone_list(
                 state,
                 false,
                 "nav-plugin",
-                None,
+                Some("Issues"),
                 Some(80),
                 &route,
                 contributions_by(
@@ -1516,4 +1626,125 @@ fn capture_phone_list(
         "kind": kind,
         "page": sb.into_page(key, project),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_ui_state::{
+        catalog::{Catalog, Project},
+        view::RunStatus,
+    };
+
+    use super::*;
+
+    fn phone_state() -> RuneShellState {
+        let mut state = RuneShellState::default();
+        state.window_size = (390.0, 844.0);
+        state.phone_preview = true;
+        let mut catalog = Catalog::default();
+        catalog.projects.push(Project {
+            id: ProjectId::from("work"),
+            name: "heiko-agent".into(),
+            ..Project::default()
+        });
+        state.apply_host_update(
+            &heiko_ui_state::update::HostUpdate::Catalog(Box::new(catalog)),
+            0,
+        );
+        state.select_workspace_project(&ProjectId::from("work"));
+        state
+    }
+
+    #[test]
+    fn phone_plugin_page_titles_and_tabs_are_accurate() {
+        let mut state = phone_state();
+
+        state.navigate_workspace(Route::Plugin {
+            plugin: MANAGER.to_owned(),
+            page: MANAGER_PAGE.to_owned(),
+            params: BTreeMap::from([(
+                ENTRY.to_owned(),
+                "heiko-memory".to_owned(),
+            )]),
+        });
+        let nav = capture_phone_navigation(&state);
+        assert_eq!(nav["title"], "Memory");
+        assert_eq!(nav["tab"], "more");
+
+        state.navigate_workspace(Route::Plugin {
+            plugin: MANAGER.to_owned(),
+            page: MANAGER_PAGE.to_owned(),
+            params: BTreeMap::from([(
+                ENTRY.to_owned(),
+                "heiko-suggestions".to_owned(),
+            )]),
+        });
+        let nav = capture_phone_navigation(&state);
+        assert_eq!(nav["title"], "Suggestions");
+        assert_eq!(nav["tab"], "more");
+
+        state.navigate_workspace(Route::Plugin {
+            plugin: "heiko-mcp".to_owned(),
+            page: "servers".to_owned(),
+            params: BTreeMap::from([("project".to_owned(), "work".to_owned())]),
+        });
+        let nav = capture_phone_navigation(&state);
+        assert_eq!(nav["title"], "MCP servers");
+        assert_eq!(nav["tab"], "more");
+
+        state.navigate_workspace(Route::Plugin {
+            plugin: "heiko-issues".to_owned(),
+            page: "graph".to_owned(),
+            params: BTreeMap::from([("project".to_owned(), "work".to_owned())]),
+        });
+        let nav = capture_phone_navigation(&state);
+        assert_eq!(nav["tab"], "issues");
+
+        state.navigate_workspace(Route::Repositories);
+        let nav = capture_phone_navigation(&state);
+        assert_eq!(nav["tab"], "more");
+
+        let mut run = RunView::new(
+            RunId("retry-after".into()),
+            "retry-after",
+            "coder",
+            "m",
+        )
+        .in_project("work", "heiko-agent");
+        run.status = RunStatus::Running;
+        state.apply_host_update(
+            &heiko_ui_state::update::HostUpdate::History(vec![run]),
+            0,
+        );
+        state.navigate_workspace(Route::Run(RunId("retry-after".into())));
+        let nav = capture_phone_navigation(&state);
+        assert_eq!(nav["title"], "retry-after");
+        assert_eq!(nav["tab"], "runs");
+        assert_eq!(nav["has_run_banners"], false);
+    }
+
+    #[test]
+    fn phone_more_list_excludes_issues_duplicate() {
+        let mut state = phone_state();
+        state.navigate_workspace(Route::More);
+        let nav = state
+            .with_workspace(|ws| {
+                ws.client_navigation(
+                    std::num::NonZeroUsize::new(50).unwrap(),
+                    None,
+                )
+            })
+            .expect("navigation snapshot");
+        let list = capture_phone_list(&state, &nav, Some("work"))
+            .expect("phone more list");
+        let rows = list["page"]["rows"].as_array().expect("rows array");
+        assert!(
+            !rows.iter().any(|row| {
+                row["label"]
+                    .as_str()
+                    .is_some_and(|l| l.eq_ignore_ascii_case("Issues"))
+            }),
+            "phone More list must not duplicate the Issues bottom tab"
+        );
+    }
 }

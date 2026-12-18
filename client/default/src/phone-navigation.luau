@@ -27,7 +27,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 			icon = "back",
 			variant = "ghost",
 		})
-		else ui.style(ui.button(project_name, nav.open_overlay(DRAWER), "phone-menu"), {
+		else ui.style(ui.button(project_name .. " ▾", nav.open_overlay(DRAWER), "phone-menu"), {
 			accessible_name = "Menu",
 			mark = "project-filled:" .. initials(project_name),
 			variant = "ghost",
@@ -51,6 +51,32 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 			then nav.open_overlay(inspector_drawer)
 			else kit.dispatch({ kind = "phone_nav", action = "details" })
 		table.insert(secondary, ui.style(ui.button("Details", details_action, "phone-details"), {variant = "ghost"}))
+	end
+	local run_chrome = if state ~= nil then state.run_chrome else nil
+	if run_chrome ~= nil and run_chrome.available then
+		local review = run_chrome.review
+		if review ~= nil then
+			local push_style: heiko.Style = { variant = "primary" }
+			if review.unpushed ~= nil and review.unpushed > 0 then
+				push_style.badge = tostring(review.unpushed)
+			elseif type(review.stage) == "string" and #review.stage > 0 then
+				push_style.badge = review.stage
+			end
+			table.insert(
+				secondary,
+				ui.style(
+					ui.button("Push", { kind = "run_header_open_review" }, "run-review-ship"),
+					push_style
+				)
+			)
+		end
+		table.insert(
+			secondary,
+			ui.style(
+				ui.button("Fork", { kind = "run_header_fork" }, "btn-fork"),
+				{ variant = "ghost" }
+			)
+		)
 	end
 	if phone.cancellation == "available" then
 		table.insert(secondary, ui.style(ui.button("Cancel", kit.dispatch({ kind = "phone_nav", action = "cancel_run" }), "phone-cancel-run"), {variant = "danger"}))

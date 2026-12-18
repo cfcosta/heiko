@@ -28,77 +28,82 @@ local function render(
 		}
 	end
 
-	local breadcrumb = if type(chrome.project) == "string" and #chrome.project > 0
-		then chrome.project
-		else chrome.branch
-	local title_parts: { heiko.Piece } = {}
-	if type(breadcrumb) == "string" and #breadcrumb > 0 then
-		table.insert(title_parts, ui.style(ui.text(breadcrumb), { text = "caption" }))
-		table.insert(title_parts, ui.style(ui.text("/"), { text = "caption" }))
-	end
-	table.insert(title_parts, ui.style(ui.text(chrome.title), { text = "body" }))
-	local title_block = ui.style(ui.row(title_parts), { align = "center", spacing = "small" })
+	local compact = window.viewport.width < 720
+	local state: any = (window :: any).state
+	local phone_nav = if state ~= nil then state.phone_navigation else nil
+	local phone_chrome = compact and phone_nav ~= nil
+	local items: { heiko.Piece } = {}
+	if not phone_chrome then
+		local breadcrumb = if type(chrome.project) == "string" and #chrome.project > 0
+			then chrome.project
+			else chrome.branch
+		local title_parts: { heiko.Piece } = {}
+		if type(breadcrumb) == "string" and #breadcrumb > 0 then
+			table.insert(title_parts, ui.style(ui.text(breadcrumb), { text = "caption" }))
+			table.insert(title_parts, ui.style(ui.text("/"), { text = "caption" }))
+		end
+		table.insert(title_parts, ui.style(ui.text(chrome.title), { text = "body" }))
+		local title_block = ui.style(ui.row(title_parts), { align = "center", spacing = "small" })
 
-	local action_parts: { heiko.Piece } = {}
-	if details_toggle ~= nil then
-		table.insert(action_parts, details_toggle)
-	end
-	local review = chrome.review
-	if review ~= nil then
-		local push_style: heiko.Style = { variant = "primary" }
-		if review.unpushed ~= nil and review.unpushed > 0 then
-			push_style.badge = tostring(review.unpushed)
-		elseif type(review.stage) == "string" and #review.stage > 0 then
-			push_style.badge = review.stage
+		local action_parts: { heiko.Piece } = {}
+		if details_toggle ~= nil then
+			table.insert(action_parts, details_toggle)
+		end
+		local review = chrome.review
+		if review ~= nil then
+			local push_style: heiko.Style = { variant = "primary" }
+			if review.unpushed ~= nil and review.unpushed > 0 then
+				push_style.badge = tostring(review.unpushed)
+			elseif type(review.stage) == "string" and #review.stage > 0 then
+				push_style.badge = review.stage
+			end
+			table.insert(
+				action_parts,
+				ui.style(
+					ui.button("Push", { kind = "run_header_open_review" }, "run-review-ship"),
+					push_style
+				)
+			)
 		end
 		table.insert(
 			action_parts,
 			ui.style(
-				ui.button("Push", { kind = "run_header_open_review" }, "run-review-ship"),
-				push_style
+				ui.button("Fork", { kind = "run_header_fork" }, "btn-fork"),
+				{ variant = "ghost" }
 			)
 		)
-	end
-	table.insert(
-		action_parts,
-		ui.style(
-			ui.button("Fork", { kind = "run_header_fork" }, "btn-fork"),
-			{ variant = "ghost" }
-		)
-	)
-	if chrome.can_cancel then
-		if chrome.cancelling then
-			table.insert(
-				action_parts,
-				ui.style(ui.text("Cancelling…"), { text = "caption" })
-			)
-		else
-			table.insert(
-				action_parts,
-				ui.style(
-					ui.button("Cancel the run", { kind = "run_header_cancel" }, "run-stop-btn"),
-					{ variant = "ghost" }
+		if chrome.can_cancel then
+			if chrome.cancelling then
+				table.insert(
+					action_parts,
+					ui.style(ui.text("Cancelling…"), { text = "caption" })
 				)
+			else
+				table.insert(
+					action_parts,
+					ui.style(
+						ui.button("Cancel the run", { kind = "run_header_cancel" }, "run-stop-btn"),
+						{ variant = "ghost" }
+					)
+				)
+			end
+		end
+
+		if compact then
+			table.insert(items, title_block)
+			if #action_parts > 0 then
+				table.insert(items, ui.style(ui.row(action_parts), { align = "center", spacing = "small" }))
+			end
+		else
+			local header_row: { heiko.Piece } = { title_block }
+			if #action_parts > 0 then
+				table.insert(header_row, ui.style(ui.row(action_parts), { align = "center", spacing = "small" }))
+			end
+			table.insert(
+				items,
+				ui.style(ui.row(header_row), { justify = "between", align = "center", spacing = "small" })
 			)
 		end
-	end
-
-	local compact = window.viewport.width < 720
-	local items: { heiko.Piece } = {}
-	if compact then
-		table.insert(items, title_block)
-		if #action_parts > 0 then
-			table.insert(items, ui.style(ui.row(action_parts), { align = "center", spacing = "small" }))
-		end
-	else
-		local header_row: { heiko.Piece } = { title_block }
-		if #action_parts > 0 then
-			table.insert(header_row, ui.style(ui.row(action_parts), { align = "center", spacing = "small" }))
-		end
-		table.insert(
-			items,
-			ui.style(ui.row(header_row), { justify = "between", align = "center", spacing = "small" })
-		)
 	end
 
 	if chrome.fork_origin ~= nil then
@@ -137,7 +142,6 @@ local function render(
 		)
 	end
 
-	local state: any = (window :: any).state
 	if state ~= nil and state.agent_panel ~= nil then
 		table.insert(items, agent_panel.render_banner(state.agent_panel, window, navigation))
 	end
@@ -157,6 +161,8 @@ local function render(
 	end
 
 	local plugin_banners = children["native/run-banners"]
+	local show_plugin_banners = plugin_banners ~= nil
+		and (not phone_chrome or phone_nav.has_run_banners == true)
 
 	local fork_state = if window and window.state and window.state.run_fork ~= nil
 		then window.state.run_fork
@@ -185,13 +191,22 @@ local function render(
 		table.insert(items, ui.style(ui.stack(detail), { spacing = "small" }))
 	end
 
+	if #items == 0 then
+		if show_plugin_banners then
+			return ui.with_header(plugin_banners, body)
+		end
+		return body
+	end
+
 	local header: heiko.Piece = {
 		piece = "stack",
 		key = "run-header",
 		children = items,
 	}
-	local content = if plugin_banners ~= nil then ui.with_header(plugin_banners, body) else body
-	return ui.with_header(header, content)
+	if show_plugin_banners then
+		header = ui.style(ui.stack({ header, plugin_banners }), { spacing = "none" })
+	end
+	return ui.with_header(header, body)
 end
 
 return table.freeze({ render = render })
