@@ -308,7 +308,8 @@ end }
             (width, height),
             false,
         );
-        let rows = ui_state["repository_rows"]["rows"]
+        let rows = ui_state.domain("repository_rows").expect("repository_rows")
+            ["rows"]
             .as_array()
             .expect("repository_rows rows");
         assert_eq!(rows.len(), 2);

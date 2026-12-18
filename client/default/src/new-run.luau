@@ -70,12 +70,13 @@ local function render_launch_row(
 end
 
 local function active_project_name(view: any, window: any): string
+	local state = if window ~= nil then window.state else nil
 	local target: any = if type(view.project) == "string" and #view.project > 0
 		then view.project
-		elseif window ~= nil and window.navigation ~= nil then window.navigation.project
+		elseif state ~= nil then state.project
 		else nil
 	if type(target) == "string" and #target > 0 then
-		local projects = if window ~= nil and window.navigation ~= nil then window.navigation.projects else nil
+		local projects = if state ~= nil then state.projects else nil
 		if type(projects) == "table" then
 			for _, project in projects do
 				if project.id == target and type(project.name) == "string" and #project.name > 0 then

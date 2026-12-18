@@ -45,7 +45,7 @@ local function add_picker(
 	local line: { heiko.Piece } = {}
 	local columns = math.clamp(math.floor(width / 140), 1, 8)
 	for _, id in projection.picker do
-		local binding = navigation.go(epic_route(project, id))
+		local binding = { kind = "navigate_route", route = epic_route(project, id) }
 		table.insert(line, ui.button(id, binding, "epic-" .. id))
 		if #line == columns then
 			table.insert(children, ui.row(line))
@@ -57,8 +57,8 @@ local function add_picker(
 	end
 end
 
-function graph.render(view: heiko.IssueGraph, width: number, navigation: heiko.Navigation): heiko.Piece
-	local children = { ui.text("Issues graph"), ui.button("Back", navigation.back(), "issues-graph-back") }
+function graph.render(view: heiko.IssueGraph, width: number, _navigation: heiko.Navigation): heiko.Piece
+	local children = { ui.text("Issues graph"), ui.button("Back", { kind = "back" }, "issues-graph-back") }
 	local message = messages[view.state]
 	if message then
 		table.insert(children, ui.text(message))
@@ -67,7 +67,7 @@ function graph.render(view: heiko.IssueGraph, width: number, navigation: heiko.N
 	if type(projection) ~= "table" or projection.status ~= "complete" then
 		return ui.stack(children)
 	end
-	add_picker(children, projection, view.project, width, navigation)
+	add_picker(children, projection, view.project, width, _navigation)
 	local epic = projection.epic
 	if type(epic) ~= "string" then
 		if view.state == "ready" or view.state == "cached" then
@@ -103,7 +103,7 @@ function graph.render(view: heiko.IssueGraph, width: number, navigation: heiko.N
 	end
 	if layout.total > 0 then
 		for _, node in ipairs(layout.nodes) do
-			node.binding = navigation.go({ route = "issue", issue = node.id })
+			node.binding = { kind = "navigate_route", route = { route = "issue", issue = node.id } }
 		end
 		table.insert(children, ui.graph({ key = "issues-graph", nodes = layout.nodes, edges = layout.edges }))
 	elseif view.state == "ready" or view.state == "cached" then

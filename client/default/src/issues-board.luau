@@ -9,9 +9,10 @@ local COLUMN_LIST_KEY = "issues-column-list"
 local chunk_rows = kit.chunk_rows
 
 local function active_project_name(board: any, window: heiko.Window): string
-	local target: any = if kit.non_empty(board.project) then board.project else window.navigation.project
+	local state: any = (window :: any).state
+	local target: any = if kit.non_empty(board.project) then board.project elseif state ~= nil then state.project else nil
 	if type(target) == "string" and #target > 0 then
-		for _, project in window.navigation.projects do
+		for _, project in ((state and state.projects) or {}) do
 			if project.id == target and type(project.name) == "string" and #project.name > 0 then
 				return project.name
 			end

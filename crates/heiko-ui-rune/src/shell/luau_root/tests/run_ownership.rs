@@ -84,7 +84,8 @@ fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
             (1280.0, 800.0),
             false,
         );
-        let submit = &ui_state["composer_submit"];
+        let submit =
+            ui_state.domain("composer_submit").expect("composer_submit");
         (
             submit["draft_key"].as_str().expect("draft_key").to_owned(),
             submit["draft_version"]

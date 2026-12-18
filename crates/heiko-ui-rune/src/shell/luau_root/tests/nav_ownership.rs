@@ -169,9 +169,10 @@ fn sent(state: &RuneShellState, size: (f32, f32)) -> serde_json::Value {
             )
         })
         .expect("navigation");
-    serde_json::Value::Object(super::super::ui_state::capture(
+    serde_json::to_value(super::super::ui_state::capture(
         state, &nav, size, false,
     ))
+    .expect("ui_state")
 }
 
 /// The word each of the two seeded runs' rows carries.

@@ -103,8 +103,9 @@ local function test_summary(pkg: PluginPackageSummary): (string, kit.Tone)
 end
 
 local function detail_tab(window: heiko.Window, has_settings: boolean): "settings" | "how"
-	local route = window.navigation.route
-	if route.route == "plugin" then
+	local state: any = (window :: any).state
+	local route: any = if state ~= nil then state.route else nil
+	if type(route) == "table" and route.route == "plugin" then
 		local tab = route.address.params.tab
 		if tab == "settings" and has_settings then
 			return "settings"
@@ -115,9 +116,10 @@ local function detail_tab(window: heiko.Window, has_settings: boolean): "setting
 	return if has_settings then "settings" else "how"
 end
 
-local function tab_action(window: heiko.Window, nav: heiko.Navigation, tab: "settings" | "how"): heiko.Action?
-	local route = window.navigation.route
-	if route.route ~= "plugin" then
+local function tab_action(window: heiko.Window, _nav: heiko.Navigation, tab: "settings" | "how"): heiko.Action?
+	local state: any = (window :: any).state
+	local route: any = if state ~= nil then state.route else nil
+	if type(route) ~= "table" or route.route ~= "plugin" then
 		return nil
 	end
 	local address = route.address
@@ -126,10 +128,13 @@ local function tab_action(window: heiko.Window, nav: heiko.Navigation, tab: "set
 		params[key] = value
 	end
 	params.tab = tab
-	return nav.go({
-		route = "plugin",
-		address = { package = address.package, page = address.page, params = params },
-	})
+	return ({
+		kind = "navigate_route",
+		route = {
+			route = "plugin",
+			address = { package = address.package, page = address.page, params = params },
+		},
+	} :: any)
 end
 
 local function render_scope_selector(

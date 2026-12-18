@@ -127,7 +127,8 @@ local function nav_item_route(item: registry.NavItemEntry): (string, string)
 end
 
 local function nav_item_selected(item: registry.NavItemEntry, window: heiko.Window, pkg: string, page: string): boolean
-	local nav_route: any = if window.navigation ~= nil then window.navigation.route else nil
+	local state: any = (window :: any).state
+	local nav_route: any = if state ~= nil then state.route else nil
 	if type(nav_route) == "table" and nav_route.route == "plugin" and type(nav_route.address) == "table" then
 		local addr = nav_route.address
 		if addr.package == pkg and addr.page == page then
@@ -137,14 +138,13 @@ local function nav_item_selected(item: registry.NavItemEntry, window: heiko.Wind
 			return true
 		end
 	end
-	local state: any = (window :: any).state
 	if type(state) == "table" and type(state.route) == "string" and state.route == item.route then
 		return true
 	end
 	return false
 end
 
-local function nav_item_piece(item: registry.NavItemEntry, window: heiko.Window, navigation: heiko.Navigation): heiko.Piece
+local function nav_item_piece(item: registry.NavItemEntry, window: heiko.Window, _navigation: heiko.Navigation): heiko.Piece
 	local pkg, page = nav_item_route(item)
 	local style: heiko.Style = {
 		selected = nav_item_selected(item, window, pkg, page),
@@ -153,10 +153,13 @@ local function nav_item_piece(item: registry.NavItemEntry, window: heiko.Window,
 	if item.icon ~= nil then
 		style.icon = item.icon
 	end
-	local action = navigation.go({
-		route = "plugin",
-		address = { package = pkg, page = page, params = {} },
-	})
+	local action: any = {
+		kind = "navigate_route",
+		route = {
+			route = "plugin",
+			address = { package = pkg, page = page, params = {} },
+		},
+	}
 	return ui.style(ui.row({ ui.style(ui.button(item.label, action, "nav-" .. item.id), style) }), { spacing = "small", align = "center" })
 end
 

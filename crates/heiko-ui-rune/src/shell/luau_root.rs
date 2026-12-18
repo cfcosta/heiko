@@ -149,13 +149,26 @@ fn unique_agent_start<'a>(
     exposed: &'a BTreeSet<LocalControl>,
     view: &agent_form::View,
 ) -> Option<&'a LocalControl> {
-    let mut starts = exposed.iter().filter(|control| {
-        matches!(
-            targets.get(*control),
-            Some(Effect::AgentForm(binding))
-                if matches!(binding.action, agent_form::Action::Start {}) && view.admits(binding)
-        )
-    });
+    let mut starts =
+        exposed
+            .iter()
+            .filter(|control| match targets.get(*control) {
+                Some(Effect::AgentForm(binding)) => {
+                    matches!(binding.action, agent_form::Action::Start {})
+                        && view.admits(binding)
+                }
+                Some(Effect::Dispatch(value)) => {
+                    value.get("kind").and_then(serde_json::Value::as_str)
+                        == Some("agent_form")
+                        && value
+                            .get("action")
+                            .and_then(|a| a.get("kind"))
+                            .and_then(serde_json::Value::as_str)
+                            == Some("start")
+                        && view.bind(agent_form::Action::Start {}).is_some()
+                }
+                _ => false,
+            });
     let start = starts.next()?;
     starts.next().is_none().then_some(start)
 }
@@ -562,7 +575,7 @@ struct Input {
     client_surfaces: client_surfaces::CapturedClientSurfaces,
     viewport: (f32, f32),
     fields: Option<Context>,
-    ui_state: serde_json::Map<String, serde_json::Value>,
+    ui_state: heiko_ui_client::bridge::UiStateSnapshot,
 }
 
 macro_rules! capture_slices {
@@ -685,7 +698,7 @@ macro_rules! impl_typed_window_props {
 struct TypedWindowProps<'a> {
     input: &'a Input,
     search_override: Option<heiko_ui_client::search::View>,
-    ui_state_override: Option<serde_json::Map<String, serde_json::Value>>,
+    ui_state_override: Option<heiko_ui_client::bridge::UiStateSnapshot>,
 }
 
 impl_typed_window_props!(
@@ -896,16 +909,35 @@ impl Input {
             ctx.inspector_drawer_open,
         );
         client_surfaces.populate_state(&mut ui_state);
+        let search = search::Snapshot::capture(
+            state,
+            if compact {
+                crate::ShellLayout::Phone
+            } else {
+                layout
+            },
+        );
+        let project_picker = state.project_picker_view(
+            mounting.map_or(0, |(_, installation)| installation),
+        );
+        let agent_form = state.agent_form_view(selected);
+        ui_state.project_picker = Some(project_picker.clone());
+        ui_state.search = search.as_ref().map(|s| s.view.clone());
+        ui_state.mcp_summary = mcp_summary.clone();
+        ui_state.agent_form = agent_form.clone();
+        ui_state.issues_graph = issues_graph
+            .as_ref()
+            .and_then(|g| serde_json::to_value(g).ok());
         let dedicated_plugin_route = mcp_summary.is_some()
-            || state.agent_form_view(selected).is_some()
+            || agent_form.is_some()
             || issues_graph.is_some()
             || client_surfaces.has_dedicated_plugin_route()
             || DEDICATED_STATE_KEYS
                 .iter()
-                .any(|key| ui_state.contains_key(*key))
+                .any(|key| ui_state.contains_domain(key))
             || DEDICATED_PLACEMENTS.iter().any(|(key, placement)| {
                 ui_state
-                    .get(*key)
+                    .domain(key)
                     .and_then(|v| v.get("placement"))
                     .and_then(serde_json::Value::as_str)
                     == Some(*placement)
@@ -930,14 +962,9 @@ impl Input {
             workspace_repositories,
             workspace_terminal,
             mcp_summary,
-            search: search::Snapshot::capture(
-                state,
-                if compact { crate::ShellLayout::Phone } else { layout },
-            ),
-            project_picker: state.project_picker_view(
-                mounting.map_or(0, |(_, installation)| installation),
-            ),
-            agent_form: state.agent_form_view(selected),
+            search,
+            project_picker,
+            agent_form,
             secret_entry: mounting.and_then(|(id, installation)| {
                 matches!(&state.window_root, ActiveRoot::Installed { id: active, installation: current, .. } if active == id && *current == installation)
                     .then(|| state.secret_entry_offer().cloned()).flatten()
@@ -1069,7 +1096,7 @@ fn ui_state_usize(
 ) -> Option<usize> {
     input?
         .ui_state
-        .get(key)?
+        .domain(key)?
         .get(field)?
         .as_u64()
         .map(|n| n as usize)
@@ -1442,14 +1469,18 @@ impl Live {
         {
             let mut view = search.view.clone();
             view.selected = Some(selected.clone());
+            let ui_state = props
+                .ui_state_override
+                .get_or_insert_with(|| input.ui_state.clone());
+            ui_state.search = Some(view.clone());
             props.search_override = Some(view);
         }
-        if input.ui_state.contains_key("phone_navigation") {
+        if input.ui_state.contains_domain("phone_navigation") {
             let drawer_open = self.overlays.contains(PHONE_DRAWER);
             let ui_state = props
                 .ui_state_override
                 .get_or_insert_with(|| input.ui_state.clone());
-            if let Some(phone) = ui_state.get_mut("phone_navigation") {
+            if let Some(phone) = ui_state.domain_mut("phone_navigation") {
                 phone["drawer_open"] = serde_json::Value::Bool(drawer_open);
             }
         }
@@ -2368,14 +2399,18 @@ impl Live {
             .as_ref()?
             .controls
             .iter()
-            .filter(|control| {
-                matches!(
-                    current.frame.targets.get(*control),
-                    Some(Effect::Search(search_contract::Binding {
-                        action: search_contract::Action::Open { row },
-                        ..
-                    })) if row == id
-                )
+            .filter(|control| match current.frame.targets.get(*control) {
+                Some(Effect::Search(search_contract::Binding {
+                    action: search_contract::Action::Open { row },
+                    ..
+                })) => row == id,
+                Some(Effect::Dispatch(value)) => {
+                    value.get("kind").and_then(serde_json::Value::as_str)
+                        == Some("search_open")
+                        && value.get("row").and_then(serde_json::Value::as_str)
+                            == Some(id)
+                }
+                _ => false,
             });
         let control = controls.next()?;
         controls.next().is_none().then_some(control)
@@ -2471,7 +2506,7 @@ impl Live {
         {
             return;
         }
-        let Some(Target::Direct(Effect::Search(binding))) =
+        let Some(Target::Direct(resolved_effect)) =
             self.registry.resolve(&current.owner, handle)
         else {
             return;
@@ -2481,20 +2516,49 @@ impl Live {
         else {
             return;
         };
+        let binding = match resolved_effect {
+            Effect::Search(binding) => binding.clone(),
+            Effect::Dispatch(value) => {
+                match serde_json::from_value::<
+                    heiko_ui_client::bridge::ShellCommand,
+                >(value.clone())
+                {
+                    Ok(heiko_ui_client::bridge::ShellCommand::SearchOpen {
+                        row,
+                    }) => search_contract::Binding {
+                        revision: snapshot.view.revision.clone(),
+                        action: search_contract::Action::Open { row },
+                    },
+                    Ok(heiko_ui_client::bridge::ShellCommand::SearchClose) => {
+                        search_contract::Binding {
+                            revision: snapshot.view.revision.clone(),
+                            action: search_contract::Action::Close,
+                        }
+                    }
+                    _ => return,
+                }
+            }
+            _ => return,
+        };
+        let expected_effect = resolved_effect.clone();
         let layout = state.layout();
         let Some(latest) = search::Snapshot::capture(state, layout) else {
             return;
         };
-        let Some(target) = snapshot.resolve(binding, &latest) else {
+        let Some(target) = snapshot.resolve(&binding, &latest) else {
             return;
         };
-        if self.dispatcher.activate(
-            &self.registry,
-            &current.owner,
-            &Event::capture(handle, source),
-            |effect| matches!(effect, Effect::Search(candidate) if candidate == binding),
-            |_| unreachable!("search uses direct bindings"),
-        ).is_ok() {
+        if self
+            .dispatcher
+            .activate(
+                &self.registry,
+                &current.owner,
+                &Event::capture(handle, source),
+                |effect| effect == &expected_effect,
+                |_| unreachable!("search uses direct bindings"),
+            )
+            .is_ok()
+        {
             if let Some(target) = target {
                 target.activate(state, tx);
             } else {
@@ -2531,12 +2595,15 @@ impl Live {
     }
 
     fn submit_project_picker(&mut self, state: &mut RuneShellState) {
-        self.submit_unique_exposed(state, None, |effect| {
-            matches!(
-                effect,
-                Effect::ProjectPicker(binding)
-                    if binding.action == PickerAction::Submit
-            )
+        self.submit_unique_exposed(state, None, |effect| match effect {
+            Effect::ProjectPicker(binding) => {
+                binding.action == PickerAction::Submit
+            }
+            Effect::Dispatch(value) => {
+                value.get("kind").and_then(serde_json::Value::as_str)
+                    == Some("project_picker_submit")
+            }
+            _ => false,
         });
     }
 
@@ -2711,6 +2778,59 @@ impl Live {
                 return;
             }
             Effect::Dispatch(value) => {
+                if let Some(kind) =
+                    value.get("kind").and_then(serde_json::Value::as_str)
+                {
+                    match kind {
+                        "project_picker_cancel" => {
+                            let view =
+                                state.project_picker_view(self.installation);
+                            let binding = view.bind(PickerAction::Cancel);
+                            let valid = self.overlays.top().is_some_and(|id| {
+                                id.0 == project_picker::OVERLAY
+                            }) && view.admits(&binding);
+                            if valid
+                                && self.activate_direct(&owner, &event, &effect)
+                            {
+                                self.close_top(state);
+                            }
+                            return;
+                        }
+                        "project_picker_submit" => {
+                            let view =
+                                state.project_picker_view(self.installation);
+                            let binding = view.bind(PickerAction::Submit);
+                            let valid = self.overlays.top().is_some_and(|id| {
+                                id.0 == project_picker::OVERLAY
+                            }) && view.admits(&binding);
+                            if valid
+                                && self.activate_direct(&owner, &event, &effect)
+                            {
+                                state.apply_project_picker(
+                                    self.installation,
+                                    &binding,
+                                );
+                            }
+                            return;
+                        }
+                        "agent_form" => {
+                            if let Ok(
+                                heiko_ui_client::bridge::ShellCommand::AgentForm {
+                                    action,
+                                },
+                            ) = serde_json::from_value(value.clone())
+                                && let Some(binding) = state
+                                    .agent_form_view(&owner.package)
+                                    .and_then(|view| view.bind(action))
+                                && self.activate_direct(&owner, &event, &effect)
+                            {
+                                state.apply_agent_form(binding);
+                            }
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
                 if self.activate_direct(&owner, &event, &effect) {
                     if let Some((proj, run_id)) =
                         ui_dispatch::nav::validate_history_open(state, value)

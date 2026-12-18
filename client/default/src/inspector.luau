@@ -142,7 +142,7 @@ local function detail_body(
 	local content = kit.stack(sections, "large")
 
 	local details_action: any = if insp.placement == "drawer"
-		then nav.dismiss_overlay(DRAWER)
+		then { kind = "dismiss_overlay", id = DRAWER }
 		else { kind = "inspector_toggle" }
 	local details_row = ui.style(
 		ui.row({
@@ -234,7 +234,7 @@ local function render_panel(
 			ui.row({
 				kit.heading("Details"),
 				ui.style(
-					ui.button("Close", nav.dismiss_overlay(DRAWER), "inspector-close-btn"),
+					ui.button("Close", ({ kind = "dismiss_overlay", id = DRAWER } :: any), "inspector-close-btn"),
 					{ variant = "ghost" }
 				),
 			}),
@@ -354,7 +354,7 @@ local function render_toggle(insp_arg: any, nav: heiko.Navigation, window: any?)
 		then window.state.inspector
 		else insp_arg
 	local action: any = if insp.placement == "drawer"
-		then nav.open_overlay(DRAWER)
+		then { kind = "open_overlay", id = DRAWER }
 		else { kind = "inspector_toggle" }
 	return ui.style(ui.button("Details", action, "inspector-toggle"), {
 		selected = insp.open,

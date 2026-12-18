@@ -3,10 +3,16 @@
 //! Parallel migration waves add domain-specific sub-modules under
 //! `ui_state/<domain>.rs` and populate their top-level keys from [`capture`].
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use heiko_ui_client::bridge::{
+    CapabilitiesState,
+    ProjectSummary,
+    UiStateSnapshot,
+    ViewportState,
+};
 use heiko_ui_state::client_navigation::NavigationSnapshot;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use crate::RuneShellState;
 
@@ -21,39 +27,17 @@ pub(crate) mod setup;
 pub(crate) mod setup_helpers;
 mod workspace;
 
-/// Captures the shared direct-bridge state map exposed to Luau as `window.state`.
+/// Captures the typed direct-bridge state snapshot exposed to Luau as `window.state`.
 pub(super) fn capture(
     state: &RuneShellState,
     navigation: &NavigationSnapshot,
     viewport: (f32, f32),
     inspector_drawer_open: bool,
-) -> Map<String, Value> {
+) -> UiStateSnapshot {
     let (width, height) = viewport;
     let compact = super::phone_layout(state);
-    let mut map = Map::new();
-    map.insert(
-        "route".into(),
-        serde_json::to_value(&navigation.route).expect("ui_state route"),
-    );
-    map.insert(
-        "project".into(),
-        serde_json::to_value(&navigation.project).expect("ui_state project"),
-    );
-    map.insert(
-        "viewport".into(),
-        json!({
-            "width": width,
-            "height": height,
-            "compact": compact,
-        }),
-    );
-    map.insert(
-        "capabilities".into(),
-        json!({
-            "direct_dispatch": true,
-            "desktop_workspace_terminal": state.supports_client_workspace_terminal(),
-        }),
-    );
+    let mut enabled_plugins_opt: Option<Vec<String>> = None;
+    let mut settings_store = Value::Null;
     state.with_workspace(|ws| {
         let catalog_plugins =
             crate::plugins::catalog_plugins(&ws.synced.catalog);
@@ -92,13 +76,11 @@ pub(super) fn capture(
             {
                 enabled_plugins.push("heiko-tools".to_owned());
             }
-            map.insert("enabled_plugins".into(), json!(enabled_plugins));
+            enabled_plugins_opt = Some(enabled_plugins);
         }
-        map.insert(
-            "settings_store".into(),
-            ws.synced.catalog.models.settings.settings_snapshot(),
-        );
+        settings_store = ws.synced.catalog.models.settings.settings_snapshot();
     });
+    let mut map = Map::new();
     workspace::insert(&mut map, state, compact);
     review::insert(&mut map, state);
     models::populate(&mut map, state, navigation);
@@ -108,7 +90,38 @@ pub(super) fn capture(
     run::insert(&mut map, state, viewport, inspector_drawer_open);
     agents::insert(state, &mut map);
     plugin_details::insert(state, &mut map);
-    map
+    let domains: BTreeMap<String, Value> = map.into_iter().collect();
+    let projects = navigation
+        .projects
+        .iter()
+        .map(|p| ProjectSummary {
+            id: p.id.clone(),
+            name: p.name.clone(),
+        })
+        .collect();
+    UiStateSnapshot {
+        route: navigation.route.clone(),
+        project: navigation.project.clone(),
+        projects,
+        viewport: ViewportState {
+            width,
+            height,
+            compact,
+        },
+        capabilities: CapabilitiesState {
+            direct_dispatch: true,
+            desktop_workspace_terminal: state
+                .supports_client_workspace_terminal(),
+        },
+        enabled_plugins: enabled_plugins_opt,
+        settings_store,
+        project_picker: None,
+        search: None,
+        mcp_summary: None,
+        agent_form: None,
+        issues_graph: None,
+        domains,
+    }
 }
 
 #[cfg(test)]
@@ -145,7 +158,7 @@ mod tests {
         let nav = empty_navigation();
         let captured = capture(&state, &nav, (1280.0, 800.0), false);
         assert!(
-            !captured.contains_key("enabled_plugins"),
+            captured.enabled_plugins.is_none(),
             "empty catalog plugins should omit enabled_plugins so built-ins remain enabled"
         );
     }
@@ -184,8 +197,12 @@ mod tests {
         let nav = empty_navigation();
         let captured = capture(&state, &nav, (1280.0, 800.0), false);
         assert_eq!(
-            captured.get("enabled_plugins"),
-            Some(&json!(["heiko-mcp", "heiko-agents", "heiko-luau-plugins"]))
+            captured.enabled_plugins,
+            Some(vec![
+                "heiko-mcp".to_owned(),
+                "heiko-agents".to_owned(),
+                "heiko-luau-plugins".to_owned(),
+            ])
         );
     }
 
@@ -206,7 +223,7 @@ mod tests {
         );
         let nav = empty_navigation();
         let captured = capture(&state, &nav, (1280.0, 800.0), false);
-        let store = captured.get("settings_store").expect("settings_store");
+        let store = &captured.settings_store;
         assert_eq!(store["global"]["app"]["density"], json!("compact"));
         assert_eq!(
             store["global"]["app"]["app_model"],

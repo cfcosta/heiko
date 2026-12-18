@@ -32,7 +32,7 @@ local function render(view: heiko.Search, navigation: heiko.Navigation): heiko.S
 	local results: {heiko.Piece} = {}
 	for _, row in view.rows do
 		local row_btn = ui.style(
-			ui.button(row.label, navigation.search({ kind = "open", row = row.id }), "result-" .. row.id),
+			ui.button(row.label, ({ kind = "search_open", row = row.id } :: any), "result-" .. row.id),
 			{
 				variant = "ghost",
 				selected = row.id == selected,
@@ -55,7 +55,7 @@ local function render(view: heiko.Search, navigation: heiko.Navigation): heiko.S
 		header = ui.style(
 			ui.row({
 				ui.style(ui.stack({ ui.input("search-query", "Search", "search-query") }), { grow = true }),
-				ui.style(ui.button("Close", navigation.search({ kind = "close" }), "close-search"), {
+				ui.style(ui.button("Close", ({ kind = "search_close" } :: any), "close-search"), {
 					variant = "ghost",
 					kbd = "esc",
 				}),

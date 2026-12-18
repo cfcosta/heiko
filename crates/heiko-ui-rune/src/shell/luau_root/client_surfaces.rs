@@ -48,7 +48,7 @@ use heiko_ui_state::{
     workspace::headless::HeadlessWorkspace,
 };
 use rune::{El, Pixels, SurfaceFit, col, el, row, text};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::{
@@ -612,9 +612,12 @@ impl CapturedClientSurfaces {
         Self { views, slots }
     }
 
-    pub(crate) fn populate_state(&self, map: &mut Map<String, Value>) {
+    pub(crate) fn populate_state(
+        &self,
+        state: &mut heiko_ui_client::bridge::UiStateSnapshot,
+    ) {
         for (&key, view) in &self.views {
-            map.insert(key.to_owned(), view.clone());
+            state.insert_domain(key.to_owned(), view.clone());
         }
     }
 

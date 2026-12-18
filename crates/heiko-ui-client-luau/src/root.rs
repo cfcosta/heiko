@@ -327,14 +327,31 @@ impl Root {
                                 lua,
                                 node,
                                 scope,
-                                &mut |raw, local| {
-                                    let action = raw.borrow::<Navigation>()?;
-                                    if !Arc::ptr_eq(&action.frame, &frame) {
-                                        return Err(Error::runtime(
-                                            "navigation control uses an expired frame",
-                                        ));
+                                &mut |value, local| match value {
+                                    Value::UserData(raw) => {
+                                        let action =
+                                            raw.borrow::<Navigation>()?;
+                                        if !Arc::ptr_eq(&action.frame, &frame) {
+                                            return Err(Error::runtime(
+                                                "navigation control uses an expired frame",
+                                            ));
+                                        }
+                                        register_effect(
+                                            action.effect.clone(),
+                                            local,
+                                        )
                                     }
-                                    register_effect(action.effect.clone(), local)
+                                    Value::Table(table) => {
+                                        let payload =
+                                            output(lua, Value::Table(table))?;
+                                        register_effect(
+                                            Effect::Dispatch(payload),
+                                            local,
+                                        )
+                                    }
+                                    _ => Err(Error::runtime(
+                                        "graph node needs a native action binding or dispatch table",
+                                    )),
                                 },
                             )
                             .map(Some);
@@ -426,12 +443,31 @@ impl Root {
                                 Value::Table(table) => {
                                     let payload =
                                         output(lua, Value::Table(table))?;
+                                    let effect = if let Some(id) =
+                                        heiko_ui_client::bridge::open_overlay_id(
+                                            &payload,
+                                        )
+                                    {
+                                        Effect::OpenOverlay(NodeKey(
+                                            id.to_owned(),
+                                        ))
+                                    } else if let Some(id) =
+                                        heiko_ui_client::bridge::dismiss_overlay_id(
+                                            &payload,
+                                        )
+                                    {
+                                        Effect::DismissOverlay(NodeKey(
+                                            id.to_owned(),
+                                        ))
+                                    } else {
+                                        Effect::Dispatch(payload)
+                                    };
                                     let key = explicit_key.unwrap_or_else(|| {
                                         let idx = dispatch_index;
                                         dispatch_index += 1;
                                         format!("dispatch:{idx}")
                                     });
-                                    (key, Effect::Dispatch(payload))
+                                    (key, effect)
                                 }
                                 _ => {
                                     return Err(Error::runtime(
@@ -574,9 +610,19 @@ impl Root {
                     ));
                 }
             }
+            let is_search_effect = |effect: &Effect| match effect {
+                Effect::Search(_) => true,
+                Effect::Dispatch(value) => matches!(
+                    value.get("kind").and_then(serde_json::Value::as_str),
+                    Some("search_open" | "search_close")
+                ),
+                _ => false,
+            };
             if targets.iter().any(|(local, effect)| {
-                matches!(effect, Effect::Search(_))
-                    != search.as_ref().is_some_and(|search| search.controls.contains(local))
+                is_search_effect(effect)
+                    != search
+                        .as_ref()
+                        .is_some_and(|search| search.controls.contains(local))
             }) {
                 return Err(Error::runtime("search actions require the active search palette"));
             }
@@ -739,7 +785,7 @@ fn lower_graph(
     lua: &Lua,
     graph: &Table,
     scope: Option<(&str, &str)>,
-    bind: &mut impl FnMut(AnyUserData, LocalControl) -> mlua::Result<BindingRef>,
+    bind: &mut impl FnMut(Value, LocalControl) -> mlua::Result<BindingRef>,
 ) -> mlua::Result<Value> {
     use heiko_ui_client::{RecordId, plan::graph_control_key};
 
@@ -760,16 +806,11 @@ fn lower_graph(
         for entry in node.pairs::<String, Value>() {
             let (field, value) = entry?;
             if field == "binding" {
-                let Value::UserData(raw) = value else {
-                    return Err(Error::runtime(
-                        "graph node needs a native action binding",
-                    ));
-                };
                 let local = LocalControl {
                     entity: Some(RecordId::new(id.0.clone())),
                     key: graph_control_key(&key, &id),
                 };
-                copy.raw_set(field, bind(raw, local)?.0)?;
+                copy.raw_set(field, bind(value, local)?.0)?;
             } else {
                 copy.raw_set(field, value)?;
             }

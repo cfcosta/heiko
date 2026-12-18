@@ -4,6 +4,7 @@ use std::fmt;
 pub mod activation;
 pub mod agent_form;
 pub mod binding;
+pub mod bridge;
 pub mod bundle;
 pub mod common;
 pub mod composer;
@@ -425,10 +426,7 @@ mod tests {
         ];
         for bytes in twice {
             let error = minicbor::decode::<Arguments>(bytes).unwrap_err();
-            assert!(
-                error.to_string().contains("duplicate map key"),
-                "{error}"
-            );
+            assert!(error.to_string().contains("duplicate map key"), "{error}");
         }
     }
 

@@ -27,7 +27,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 			icon = "back",
 			variant = "ghost",
 		})
-		else ui.style(ui.button(project_name .. " ▾", nav.open_overlay(DRAWER), "phone-menu"), {
+		else ui.style(ui.button(project_name .. " ▾", kit.dispatch({ kind = "open_overlay", id = DRAWER }), "phone-menu"), {
 			accessible_name = "Menu",
 			mark = "project-filled:" .. initials(project_name),
 			variant = "ghost",
@@ -48,7 +48,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 	local secondary: {heiko.Piece} = {}
 	if phone.details then
 		local details_action = if inspector_drawer ~= nil
-			then nav.open_overlay(inspector_drawer)
+			then kit.dispatch({ kind = "open_overlay", id = inspector_drawer })
 			else kit.dispatch({ kind = "phone_nav", action = "details" })
 		table.insert(secondary, ui.style(ui.button("Details", details_action, "phone-details"), {variant = "ghost"}))
 	end
@@ -95,7 +95,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 	for _, tab in labels do
 		local name = string.upper(string.sub(tab, 1, 1)) .. string.sub(tab, 2)
 		local action = if tab == "more"
-			then nav.open_overlay(DRAWER)
+			then kit.dispatch({ kind = "open_overlay", id = DRAWER })
 			else kit.dispatch({ kind = "phone_tab", tab = tab })
 		local selected = if phone.drawer_open then tab == "more" else phone.tab == tab
 		local tab_style: heiko.Style = {
@@ -110,7 +110,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 	end
 
 	local tools: {heiko.Piece} = {
-		ui.button("Close menu", nav.dismiss_overlay(DRAWER), "phone-menu-close"),
+		ui.button("Close menu", kit.dispatch({ kind = "dismiss_overlay", id = DRAWER }), "phone-menu-close"),
 		ui.button("More options", kit.dispatch({ kind = "phone_tab", tab = "more" }), "phone-menu-options"),
 	}
 	if picker then

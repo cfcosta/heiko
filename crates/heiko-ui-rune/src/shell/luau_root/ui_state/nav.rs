@@ -121,11 +121,11 @@ pub(super) fn strip_nulls(mut value: Value) -> Value {
 
 /// Applies live `history_selected` state from `Live` onto `props["state"]["history"]`.
 pub(crate) fn apply_history_selection(
-    ui_state: &mut serde_json::Map<String, Value>,
+    ui_state: &mut heiko_ui_client::bridge::UiStateSnapshot,
     selected_project: Option<&str>,
     selected_run: &str,
 ) {
-    let Some(history) = ui_state.get_mut("history") else {
+    let Some(history) = ui_state.domain_mut("history") else {
         return;
     };
     if history.get("project").and_then(Value::as_str) != selected_project {

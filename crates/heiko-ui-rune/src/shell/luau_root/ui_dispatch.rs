@@ -1,11 +1,11 @@
 //! Direct dispatch handler for `Effect::Dispatch(serde_json::Value)` events
 //! emitted by Luau screens via `ui.button(label, { kind = "..." })`.
 
+use heiko_ui_client::bridge::ShellCommand;
 use heiko_ui_state::route::Route;
 use rune::Tx;
-use serde::Deserialize;
 
-use crate::RuneShellState;
+use crate::{RuneShellState, ShellAction};
 
 pub(crate) mod agents;
 pub(crate) mod issues;
@@ -16,29 +16,6 @@ mod review;
 mod run;
 mod setup;
 mod workspace;
-
-/// Tagged dispatch events sent directly from Luau UI controls.
-///
-/// Parallel migration waves extend this enum and route domain-specific variants
-/// into dedicated `ui_dispatch::<domain>` handlers.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub(super) enum UiDispatchEvent {
-    /// Navigates back in workspace history.
-    Back,
-    /// Navigates to a top-level workspace screen by name.
-    Navigate { route: String },
-    /// Patches or unsets keys in a unified settings namespace (`heiko.settings.set`/`reset`).
-    SettingsPatch {
-        namespace: String,
-        #[serde(default)]
-        project: Option<String>,
-        #[serde(default)]
-        patch: serde_json::Value,
-        #[serde(default)]
-        unset: Vec<String>,
-    },
-}
 
 /// Applies a direct Luau dispatch payload to native shell state.
 pub(super) fn apply(
@@ -76,12 +53,12 @@ pub(super) fn apply(
     if plugin_details::try_apply(state, tx, &value) {
         return;
     }
-    let Ok(event) = serde_json::from_value::<UiDispatchEvent>(value) else {
+    let Ok(event) = serde_json::from_value::<ShellCommand>(value) else {
         return;
     };
     match event {
-        UiDispatchEvent::Back => state.workspace_back(),
-        UiDispatchEvent::Navigate { route } => {
+        ShellCommand::Back => state.workspace_back(),
+        ShellCommand::Navigate { route } => {
             let target = match route.as_str() {
                 "new_run" => Some(Route::NewRun),
                 "models" => Some(Route::Models),
@@ -96,7 +73,24 @@ pub(super) fn apply(
                 state.navigate_workspace(target);
             }
         }
-        UiDispatchEvent::SettingsPatch {
+        ShellCommand::NavigateRoute { route } => {
+            let steps: Vec<_> = crate::plugins::plugin_setup_meta(state)
+                .into_iter()
+                .map(|s| s.step)
+                .collect();
+            if let Ok(target) = Route::from_client(route, &steps) {
+                state.apply(ShellAction::Navigate(target));
+            }
+        }
+        ShellCommand::SelectProject { project } => {
+            if !project.is_empty() {
+                state.apply(ShellAction::SelectProject(project));
+            }
+        }
+        ShellCommand::SearchClose => {
+            state.apply(ShellAction::CloseSearch);
+        }
+        ShellCommand::SettingsPatch {
             namespace,
             project,
             patch,
@@ -109,5 +103,11 @@ pub(super) fn apply(
                 unset,
             );
         }
+        ShellCommand::OpenOverlay { .. }
+        | ShellCommand::DismissOverlay { .. }
+        | ShellCommand::ProjectPickerCancel
+        | ShellCommand::ProjectPickerSubmit
+        | ShellCommand::SearchOpen { .. }
+        | ShellCommand::AgentForm { .. } => {}
     }
 }

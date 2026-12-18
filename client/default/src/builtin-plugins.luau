@@ -104,11 +104,11 @@ local function register_routes()
 		title = "MCP",
 		plugin = "heiko-mcp",
 		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local mcp = window.mcp_summary
+			local state: any = (window :: any).state
+			local mcp = if state ~= nil then state.mcp_summary else nil
 			if mcp == nil then
 				return nil
 			end
-			local state: any = (window :: any).state
 			local navigation: heiko.Navigation = ctx.navigation
 			local children: heiko.RootChildren = ctx.children
 			local mcp_editor = if state ~= nil then state.mcp_editor else nil
@@ -116,9 +116,9 @@ local function register_routes()
 			if mcp_editor ~= nil and mcp_editor.mode ~= nil then
 				return require("mcp-editor").render(mcp_editor, navigation, children)
 			end
-			local route = window.navigation.route
+			local route = state.route
 			local management: heiko.Piece? = nil
-			if mcp.can_manage and mcp_editor == nil and route.route == "plugin" then
+			if mcp.can_manage and mcp_editor == nil and type(route) == "table" and route.route == "plugin" then
 				local address = route.address
 				local params: { [string]: string } = { manage = "true" }
 				for key, value in address.params do
@@ -128,10 +128,13 @@ local function register_routes()
 				end
 				management = heiko.ui.button(
 					"Manage MCP servers",
-					navigation.go({
-						route = "plugin",
-						address = { package = address.package, page = address.page, params = params },
-					}),
+					({
+						kind = "navigate_route",
+						route = {
+							route = "plugin",
+							address = { package = address.package, page = address.page, params = params },
+						},
+					} :: any),
 					"manage-mcp"
 				)
 			end
@@ -152,19 +155,22 @@ local function register_routes()
 		id = "new-agent-form",
 		title = "New agent",
 		plugin = "heiko-agents",
-		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			if window.agent_form == nil then
+		render = function(window: heiko.Window, _ctx: any): heiko.Piece?
+			local state: any = (window :: any).state
+			local form = if state ~= nil then state.agent_form else nil
+			if form == nil then
 				return nil
 			end
-			local navigation: heiko.Navigation = ctx.navigation
-			return require("new-agent-form").render(window.agent_form, {
+			return require("new-agent-form").render(form, {
 				cancel = function()
-					return navigation.agent_form({ kind = "cancel" })
+					return ({ kind = "agent_form", action = { kind = "cancel" } } :: any)
 				end,
 				start = function()
-					return navigation.agent_form({ kind = "start" })
+					return ({ kind = "agent_form", action = { kind = "start" } } :: any)
 				end,
-				select = navigation.agent_form,
+				select = function(action: any)
+					return ({ kind = "agent_form", action = action } :: any)
+				end,
 			})
 		end,
 	})
@@ -186,10 +192,12 @@ local function register_routes()
 		title = "Issues graph",
 		plugin = "heiko-issues",
 		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			if type(window.issues_graph) ~= "table" then
+			local state: any = (window :: any).state
+			local graph = if state ~= nil then state.issues_graph else nil
+			if type(graph) ~= "table" then
 				return nil
 			end
-			return require("issues_graph").render(window.issues_graph, window.viewport.width, ctx.navigation)
+			return require("issues_graph").render(graph, window.viewport.width, ctx.navigation)
 		end,
 	})
 

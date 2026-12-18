@@ -17,15 +17,15 @@ local BEFORE_WORK_ROUTES: { RouteMatcher } = {
 	{ id = "models-page", active = function(_, s) return s ~= nil and s.models_page ~= nil end },
 	{ id = "plugin-directory", active = function(_, s) return s ~= nil and s.plugin_directory ~= nil end },
 	{ id = "phone-lists", active = function(_, s) return s ~= nil and s.phone_list ~= nil end },
-	{ id = "mcp-summary", active = function(w, _) return w.mcp_summary ~= nil end },
-	{ id = "new-agent-form", active = function(w, _) return w.agent_form ~= nil end },
+	{ id = "mcp-summary", active = function(_, s) return s ~= nil and s.mcp_summary ~= nil end },
+	{ id = "new-agent-form", active = function(_, s) return s ~= nil and s.agent_form ~= nil end },
 	{ id = "issues-board", active = function(_, s) return s ~= nil and s.issues_board ~= nil end },
 	{ id = "workspace-rail", active = function(_, s) return s ~= nil and s.workspace_rail ~= nil end },
 	{ id = "review-status", active = function(_, s) return s ~= nil and s.review_status ~= nil end },
 }
 
 local AFTER_WORK_ROUTES: { RouteMatcher } = {
-	{ id = "issues_graph", active = function(w, _) return type(w.issues_graph) == "table" end },
+	{ id = "issues_graph", active = function(_, s) return s ~= nil and type(s.issues_graph) == "table" end },
 	{ id = "issue-detail", active = function(_, s) return s ~= nil and s.issue_detail ~= nil end },
 	{ id = "compare-forks", active = function(_, s) return s ~= nil and s.compare_forks ~= nil end },
 	{ id = "phones-management", active = function(_, s) return s ~= nil and s.phones_management ~= nil end },
@@ -80,7 +80,7 @@ local function render_plugin_route(
 	state: any,
 	ctx: { navigation: heiko.Navigation, children: heiko.RootChildren }
 ): heiko.Piece?
-	local nav_route: any = if window.navigation ~= nil then window.navigation.route else nil
+	local nav_route: any = if state ~= nil then state.route else nil
 	if type(nav_route) == "table" and nav_route.route == "plugin" and type(nav_route.address) == "table" then
 		local addr = nav_route.address
 		if type(addr.package) == "string" and type(addr.page) == "string" then
@@ -205,7 +205,7 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body
 	local name_field = children["native/project-create-name"]
 	local picker: heiko.Piece? = nil
 	local overlays: { heiko.Overlay } = {}
-	if name_field and window.project_picker then
+	if name_field and state and state.project_picker then
 		local project_overlay: heiko.Overlay
 		picker, project_overlay = require("project-picker").render(window, navigation, name_field, (state and state.phone_navigation) ~= nil)
 		table.insert(overlays, project_overlay)
@@ -235,7 +235,7 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body
 	elseif picker then
 		content = heiko.ui.with_header(picker, content)
 	end
-	local search = if window.search then require("search-palette").render(window.search, navigation) else nil
+	local search = if state and state.search then require("search-palette").render(state.search, navigation) else nil
 	if #overlays > 0 or search then
 		return heiko.ui.window(content, overlays, search)
 	end
