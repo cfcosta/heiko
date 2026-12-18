@@ -7,12 +7,14 @@
 //! generic [`NativeSlot`] primitives without naming any plugin crate or ID.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
     sync::Arc,
 };
 
 use heiko_agent::tool::RunId;
 use heiko_ui_data::theme::ToolKind;
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::{
@@ -27,6 +29,14 @@ use crate::{
 
 /// Single shared label byte limit for client surface projections.
 pub const MAX_LABEL_BYTES: usize = 256;
+/// Single shared error/reason display byte limit for client surface projections.
+pub const MAX_ERROR_BYTES: usize = 240;
+/// Single shared line byte limit for client surface projections.
+pub const MAX_LINE_BYTES: usize = 512;
+/// Shared unified diff byte limit for native diff slots.
+pub const MAX_DIFF_BYTES: usize = 512 * 1024;
+/// Shared unified diff line limit for native diff slots.
+pub const MAX_DIFF_LINES: usize = 10_000;
 
 /// Toolkit-free native slot primitive rendered by the host shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -243,6 +253,29 @@ pub trait ClientSurfaceHost {
         let _ = plugin;
         false
     }
+
+    fn active_run(&self) -> Option<SurfaceRun> {
+        let SurfaceRoute::Run(run_id) = self.route() else {
+            return None;
+        };
+        self.run(&run_id)
+    }
+
+    fn local_ui_bool(&self, namespace: &str, key: &str) -> bool {
+        self.local_ui_raw(namespace, key)
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false)
+    }
+
+    fn local_ui_str(&self, namespace: &str, key: &str) -> Option<String> {
+        self.local_ui_raw(namespace, key)
+            .and_then(|value| value.as_str().map(str::to_owned))
+    }
+
+    fn local_ui_u64(&self, namespace: &str, key: &str) -> Option<u64> {
+        self.local_ui_raw(namespace, key)
+            .and_then(|value| value.as_u64())
+    }
 }
 
 /// Mutable action sink provided to [`ClientSurface::dispatch`] and
@@ -334,8 +367,60 @@ pub fn u64_field(value: &Value, key: &str) -> Option<u64> {
     value.get(key).and_then(Value::as_u64)
 }
 
+pub fn i64_field(value: &Value, key: &str) -> Option<i64> {
+    value.get(key).and_then(Value::as_i64)
+}
+
 pub fn bool_field(value: &Value, key: &str) -> bool {
     value.get(key).and_then(Value::as_bool) == Some(true)
+}
+
+pub fn array_field<'a>(value: &'a Value, key: &str) -> Option<&'a [Value]> {
+    value.get(key).and_then(Value::as_array).map(Vec::as_slice)
+}
+
+pub fn local_ui_json<T: DeserializeOwned + Default>(
+    host: &dyn ClientSurfaceHost,
+    namespace: &str,
+    key: &str,
+) -> T {
+    host.local_ui_raw(namespace, key)
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default()
+}
+
+pub fn set_local_ui_json<T: Serialize>(
+    host: &mut dyn ClientActionHost,
+    namespace: &'static str,
+    key: &str,
+    value: &T,
+) {
+    if let Ok(encoded) = serde_json::to_value(value) {
+        host.local_ui_set_raw(namespace, key, encoded);
+    }
+}
+
+pub fn short_change_id(id: &str) -> String {
+    id.chars().take(8).collect()
+}
+
+pub fn hash_digest(value: impl Hash) -> String {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+pub fn bounded_unified_within(
+    text: &str,
+    max_bytes: usize,
+    max_lines: usize,
+) -> bool {
+    text.len() <= max_bytes
+        && text.lines().take(max_lines.saturating_add(1)).count() <= max_lines
+}
+
+pub fn bounded_unified(text: &str) -> bool {
+    bounded_unified_within(text, MAX_DIFF_BYTES, MAX_DIFF_LINES)
 }
 
 pub fn display_capped(raw: &str, max_bytes: usize) -> String {
@@ -408,6 +493,14 @@ pub fn first_line(raw: &str, max_bytes: usize) -> Option<String> {
 
 pub fn first_line_or(raw: &str, max_bytes: usize) -> String {
     first_line(raw, max_bytes).unwrap_or_default()
+}
+
+pub fn first_line_or_fallback(
+    raw: &str,
+    max_bytes: usize,
+    fallback: &str,
+) -> String {
+    first_line(raw, max_bytes).unwrap_or_else(|| fallback.to_owned())
 }
 
 pub fn paginate<T: Clone>(
@@ -523,5 +616,31 @@ mod tests {
         let expected: Vec<&str> =
             expected_rev.iter().map(String::as_str).collect();
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn shared_helpers_preserve_bounds_and_formatting() {
+        assert_eq!(short_change_id("abcdefghijkl"), "abcdefgh");
+        assert_eq!(short_change_id("abc"), "abc");
+        assert_eq!(
+            first_line_or_fallback("  \nhello\nworld", 16, "(none)"),
+            "hello"
+        );
+        assert_eq!(first_line_or_fallback("  \n  ", 16, "(none)"), "(none)");
+        assert_eq!(hash_digest("same"), hash_digest("same"));
+        assert_eq!(hash_digest("same").len(), 16);
+        assert!(bounded_unified_within("a\nb", 3, 2));
+        assert!(!bounded_unified_within("a\nb\nc", 10, 2));
+        assert!(!bounded_unified_within("abcd", 3, 10));
+        assert!(bounded_unified("diff --git a/x b/x\n+ok"));
+
+        let obj = serde_json::json!({
+            "neg": -5,
+            "items": [1, 2],
+        });
+        assert_eq!(i64_field(&obj, "neg"), Some(-5));
+        assert_eq!(i64_field(&obj, "missing"), None);
+        assert_eq!(array_field(&obj, "items").map(<[Value]>::len), Some(2));
+        assert_eq!(array_field(&obj, "neg"), None);
     }
 }

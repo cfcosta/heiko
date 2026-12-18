@@ -1,9 +1,6 @@
 //! Plugin-owned `ClientSurface` for `vcs_cards` (ADR 0089).
 
-use std::{
-    collections::{BTreeMap, hash_map::DefaultHasher},
-    hash::{Hash, Hasher},
-};
+use std::collections::BTreeMap;
 
 use heiko_ui_data::{
     diff::FileDiff,
@@ -15,14 +12,18 @@ use heiko_ui_plugin::{
         ClientSurface,
         ClientSurfaceHost,
         ClientSurfaceOutput,
+        MAX_DIFF_BYTES,
+        MAX_DIFF_LINES,
         MAX_LABEL_BYTES,
         MountedNativeSlot,
         NativeSlot,
-        SurfaceRoute,
         SurfaceToolCard,
+        array_field,
         bool_field,
         display_capped as display,
-        first_line,
+        first_line_or_fallback as first_line_or,
+        hash_digest,
+        short_change_id,
         str_field,
         trim_non_empty,
         unique_tool_cards,
@@ -39,6 +40,8 @@ use super::{
     change_log::{Change, ChangeLog},
     change_status::ChangeStatus,
     commit::Commit,
+    file_id_for as file_id,
+    pick_key_for as pick_key,
 };
 use crate::ChangeKind;
 
@@ -47,30 +50,10 @@ const FILES_PEEK: usize = 12;
 const MAX_FILES_PER_CARD: usize = 64;
 const MAX_CHANGES_PER_CARD: usize = 64;
 const MAX_DESC_BYTES: usize = 4096;
-const MAX_DIFF_BYTES: usize = 512 * 1024;
-const MAX_DIFF_LINES: usize = 10_000;
 
 /// Client surface projecting `window.state.vcs_cards` and its native diff slots.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct VcsCardsSurface;
-
-fn file_id(run: &str, call_id: &str, path: &str) -> String {
-    format!("file:{run}:{call_id}:{path}")
-}
-
-fn short_change_id(id: &str) -> String {
-    id.chars().take(8).collect()
-}
-
-fn first_line_or(raw: &str, max_bytes: usize, fallback: &str) -> String {
-    first_line(raw, max_bytes).unwrap_or_else(|| fallback.to_owned())
-}
-
-fn hash_digest(value: impl Hash) -> String {
-    let mut hasher = DefaultHasher::new();
-    value.hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
-}
 
 fn file_diff_bounded(diff: &FileDiff) -> bool {
     if diff.truncated {
@@ -543,7 +526,7 @@ fn project_card(
                 return Some(malformed(card));
             };
             let picked = ui_state
-                .get(&format!("pick:{run}:{}", card.call_id))
+                .get(&pick_key(run, &card.call_id))
                 .and_then(Value::as_str);
             let total = parsed.stack_len() + parsed.trunk_len();
             Some(VcsCard {
@@ -609,21 +592,19 @@ fn project_card(
             }
             None => malformed(card),
         }),
-        "vcs_restore" => {
-            Some(match details.get("restored").and_then(Value::as_array) {
-                Some(r) => confirm_card(
-                    card,
-                    vec![match r.len() {
-                        0 => "nothing to restore".into(),
-                        n => format!("{} restored", counted(n, "file")),
-                    }],
-                ),
-                None => malformed(card),
-            })
-        }
+        "vcs_restore" => Some(match array_field(details, "restored") {
+            Some(r) => confirm_card(
+                card,
+                vec![match r.len() {
+                    0 => "nothing to restore".into(),
+                    n => format!("{} restored", counted(n, "file")),
+                }],
+            ),
+            None => malformed(card),
+        }),
         "vcs_resolve" => Some(
             match (
-                details.get("resolved").and_then(Value::as_array),
+                array_field(details, "resolved"),
                 parse_working_copy(details),
             ) {
                 (Some(r), Some(wc)) => confirm_card(
@@ -656,10 +637,7 @@ fn project_card(
 fn capture_view(
     host: &dyn ClientSurfaceHost,
 ) -> Option<(View, Vec<MountedNativeSlot>)> {
-    let SurfaceRoute::Run(run_id) = host.route() else {
-        return None;
-    };
-    let run = host.run(&run_id)?;
+    let run = host.active_run()?;
     let run_str = run.id.0.to_string();
     let ui_state = host.merged_plugin_ui(OWNER);
     let mut slots = Vec::new();
@@ -746,7 +724,7 @@ impl ClientSurface for VcsCardsSurface {
                 {
                     host.set_plugin_ui(
                         OWNER,
-                        &format!("pick:{}:{call_id}", view.run),
+                        &pick_key(&view.run, &call_id),
                         (!row.selected)
                             .then(|| Value::String(row.change_id.clone())),
                     );

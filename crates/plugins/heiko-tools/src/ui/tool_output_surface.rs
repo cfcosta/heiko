@@ -16,15 +16,17 @@ use heiko_ui_plugin::{
         ClientSurfaceHost,
         ClientSurfaceOutput,
         MAX_LABEL_BYTES,
+        MAX_LINE_BYTES,
         MountedNativeSlot,
         NativeSlot,
-        SurfaceRoute,
         SurfaceRun,
         SurfaceToolCard,
         SurfaceToolState,
+        array_field,
         bool_field,
         display_capped as capped,
         first_line_or,
+        i64_field,
         paginate,
         str_field,
         u64_field,
@@ -54,7 +56,6 @@ const PAGE_PREFIX: &str = "page:";
 
 const MAX_CARDS: usize = 128;
 const PAGE_SIZE: usize = 64;
-const MAX_LINE_BYTES: usize = 512;
 const MAX_SPANS_PER_MATCH: usize = 32;
 const MAX_RECEIPT_PARTS: usize = 8;
 const MAX_FOOT_ITEMS: usize = 8;
@@ -279,10 +280,7 @@ impl ClientSurface for ToolOutputSurface {
 fn capture_view(
     host: &dyn ClientSurfaceHost,
 ) -> Option<(RunId, View, Vec<MountedNativeSlot>)> {
-    let SurfaceRoute::Run(run_id) = host.route() else {
-        return None;
-    };
-    let run = host.run(&run_id)?;
+    let run = host.active_run()?;
     let mut slots = Vec::new();
     let cards = unique_tool_cards(&run, MAX_CARDS, |card| {
         card.dropped.is_none() && TOOL_NAMES.contains(&card.tool.as_str())
@@ -475,11 +473,10 @@ fn project_card(
 ) -> ToolOutputCard {
     let expanded = host.is_card_expanded(&run.id, &card.call_id);
     let requested_page = host
-        .local_ui_raw(
+        .local_ui_u64(
             UI_NAMESPACE,
             &format!("{PAGE_PREFIX}{}\u{1f}{}", run.id.0, card.call_id),
         )
-        .and_then(|v| v.as_u64())
         .map_or(0, |n| n as usize);
     let process_id = process_id_of(&card.data);
     let mark_slot = Some(format!("native/tool-output-mark/{}", card.call_id));
@@ -755,9 +752,7 @@ fn collect_plan_lines_json(
             }
         }
         "stack" | "row" => {
-            if let Some(children) =
-                node.get("children").and_then(Value::as_array)
-            {
+            if let Some(children) = array_field(node, "children") {
                 for child in children {
                     collect_plan_lines_json(child, bad, out);
                 }
@@ -775,7 +770,7 @@ fn fallback_subject(tool: &str, args: &Value) -> Option<String> {
     match tool {
         "exec_command" => str_field(args, "cmd").map(str::to_owned),
         "write_stdin" => {
-            let p = args.get("process_id").and_then(Value::as_i64)?;
+            let p = i64_field(args, "process_id")?;
             Some(match str_field(args, "chars").filter(|c| !c.is_empty()) {
                 Some(chars) => format!("#{p} ← {}", chars.escape_debug()),
                 None => format!("#{p}"),
@@ -809,7 +804,7 @@ fn fallback_command_step(tool: &str, data: &CallData, cut: bool) -> Step {
 
     if let Some(term) = term_of(data.later.as_ref().and_then(Later::ended))
         && str_field(term, "status") == Some("exited")
-        && let Some(code) = term.get("exitCode").and_then(Value::as_i64)
+        && let Some(code) = i64_field(term, "exitCode")
     {
         let failed = (code != 0).then(|| format!("exit {code}"));
         let tone = if failed.is_some() {
@@ -871,17 +866,14 @@ fn fallback_command_step(tool: &str, data: &CallData, cut: bool) -> Step {
         lines.pop();
     }
 
-    let code = term
-        .and_then(|t| t.get("exitCode"))
-        .and_then(Value::as_i64)
-        .or_else(|| {
-            data.result.as_ref()?.text.lines().rev().find_map(|l| {
-                l.strip_prefix("Command exited with code ")?
-                    .trim()
-                    .parse()
-                    .ok()
-            })
-        });
+    let code = term.and_then(|t| i64_field(t, "exitCode")).or_else(|| {
+        data.result.as_ref()?.text.lines().rev().find_map(|l| {
+            l.strip_prefix("Command exited with code ")?
+                .trim()
+                .parse()
+                .ok()
+        })
+    });
     let failed = code.filter(|c| *c != 0).map(|c| format!("exit {c}"));
     let receipt = match &failed {
         Some(f) => vec![Receipt::stamp(f.clone(), TreeTone::Bad)],

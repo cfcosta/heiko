@@ -11,11 +11,17 @@ use heiko_ui_plugin::client_surface::{
     ClientSurface,
     ClientSurfaceHost,
     ClientSurfaceOutput,
+    MAX_LABEL_BYTES,
     SurfaceRoute,
+    array_field,
     bool_field,
     display_capped,
+    i64_field,
+    local_ui_json,
     non_empty_str,
     paginate,
+    set_local_ui_json,
+    str_field,
     trim_non_empty,
     u64_field,
 };
@@ -25,7 +31,7 @@ use serde_json::Value;
 pub(crate) const PLUGIN: &str = "heiko-outputs";
 const PAGE: &str = "outputs";
 const LUAU_HOST: &str = "heiko-luau-plugins";
-const MAX_OUTPUTS: usize = 128;
+pub(crate) const MAX_OUTPUTS: usize = 128;
 const MAX_PAGE_SIZE: usize = 50;
 const UI_NAMESPACE: &str = "heiko-outputs-read";
 const STATE_KEY: &str = "state";
@@ -172,15 +178,14 @@ fn parse_output_row(
     fallback_run: Option<&str>,
 ) -> Option<OutputRow> {
     let run = non_empty_str(raw, "run").or(fallback_run)?;
-    let path = display_capped(non_empty_str(raw, "path")?, 256);
+    let path = display_capped(non_empty_str(raw, "path")?, MAX_LABEL_BYTES);
     if path.is_empty() {
         return None;
     }
     let display_source = non_empty_str(raw, "title")
         .or_else(|| non_empty_str(raw, "name"))
         .unwrap_or_else(|| path.rsplit('/').next().unwrap_or(path.as_str()));
-    let saved = raw["saved"]
-        .as_str()
+    let saved = str_field(raw, "saved")
         .and_then(safe_saved_label)
         .map_or(SavedStatus::Unsaved, |label| SavedStatus::Saved { label });
 
@@ -196,9 +201,8 @@ fn parse_output_row(
             .and_then(|v| u32::try_from(v).ok())
             .unwrap_or(1)
             .max(1),
-        handed_at: raw["at"]
-            .as_i64()
-            .or_else(|| raw["handed_at"].as_i64())
+        handed_at: i64_field(raw, "at")
+            .or_else(|| i64_field(raw, "handed_at"))
             .unwrap_or(0),
         path,
         saved,
@@ -241,7 +245,8 @@ pub(crate) fn collect_active_outputs(
         }
     };
 
-    if let Some(list) = plugin_meta.and_then(|json| json["outputs"].as_array())
+    if let Some(list) =
+        plugin_meta.and_then(|json| array_field(json, "outputs"))
     {
         ingest(list, None);
     }
@@ -252,7 +257,7 @@ pub(crate) fn collect_active_outputs(
         if let Some(list) = run
             .plugin_states
             .get(PLUGIN)
-            .and_then(|st| st["outputs"].as_array())
+            .and_then(|st| array_field(st, "outputs"))
         {
             ingest(list, Some(run.id.0.as_ref()));
         }
@@ -262,15 +267,11 @@ pub(crate) fn collect_active_outputs(
 }
 
 fn read_state(host: &dyn ClientSurfaceHost) -> OutputsReadState {
-    host.local_ui_raw(UI_NAMESPACE, STATE_KEY)
-        .and_then(|value| serde_json::from_value(value).ok())
-        .unwrap_or_default()
+    local_ui_json(host, UI_NAMESPACE, STATE_KEY)
 }
 
 fn write_state(host: &mut dyn ClientActionHost, state: &OutputsReadState) {
-    if let Ok(encoded) = serde_json::to_value(state) {
-        host.local_ui_set_raw(UI_NAMESPACE, STATE_KEY, encoded);
-    }
+    set_local_ui_json(host, UI_NAMESPACE, STATE_KEY, state);
 }
 
 fn status_view(project: String, phase: Phase, sort: SortOrder) -> View {

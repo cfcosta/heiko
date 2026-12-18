@@ -1,9 +1,6 @@
 //! Plugin-owned `ClientSurface` for `vcs_landed` (ADR 0089).
 
-use std::{
-    collections::{BTreeMap, BTreeSet, hash_map::DefaultHasher},
-    hash::{Hash, Hasher},
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_agent::tool::RunId;
 use heiko_ui_plugin::{
@@ -13,14 +10,20 @@ use heiko_ui_plugin::{
         ClientSurfaceHost,
         ClientSurfaceOutput,
         FetchedTreeState,
+        MAX_ERROR_BYTES,
         MountedNativeSlot,
         NativeSlot,
         SurfaceLandedCard,
         SurfaceRepoLanding,
         SurfaceRoute,
         SurfaceRun,
+        array_field,
+        bounded_unified,
         display_capped as display,
-        first_line,
+        first_line_or_fallback as first_line_or,
+        hash_digest,
+        short_change_id,
+        str_field,
     },
     tree::Node,
     vcs::ChangeInfo,
@@ -37,8 +40,6 @@ const DIFF_FETCH_PREFIX: &str = "landed-diff:";
 const MAX_LANDINGS: usize = 32;
 const MAX_CHANGES_PER_LANDING: usize = 64;
 const MAX_FILES_PER_LANDING: usize = 128;
-const MAX_DIFF_BYTES: usize = 512 * 1024;
-const MAX_DIFF_LINES: usize = 10_000;
 
 /// Client surface projecting `window.state.vcs_landed` and its native diff slots.
 #[derive(Debug, Clone, Copy, Default)]
@@ -61,39 +62,6 @@ fn landed_diff_fetch_key(
     format!(
         "{DIFF_FETCH_PREFIX}{repo_id}:{landing_id}:{landing_revision}:{path}"
     )
-}
-
-fn short_change_id(id: &str) -> String {
-    id.chars().take(8).collect()
-}
-
-fn first_line_or(raw: &str, max_bytes: usize, fallback: &str) -> String {
-    first_line(raw, max_bytes).unwrap_or_else(|| fallback.to_owned())
-}
-
-fn hash_digest(value: impl Hash) -> String {
-    let mut hasher = DefaultHasher::new();
-    value.hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
-}
-
-fn local_ui_bool(
-    host: &dyn ClientSurfaceHost,
-    namespace: &str,
-    key: &str,
-) -> bool {
-    host.local_ui_raw(namespace, key)
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
-}
-
-fn local_ui_str(
-    host: &dyn ClientSurfaceHost,
-    namespace: &str,
-    key: &str,
-) -> Option<String> {
-    host.local_ui_raw(namespace, key)
-        .and_then(|v| v.as_str().map(str::to_owned))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -296,12 +264,10 @@ fn map_change_info(info: &ChangeInfo, is_tip: bool) -> LandedChange {
 }
 
 fn extract_plan_diff_text_json(value: &Value) -> Option<String> {
-    match value.get("piece").and_then(Value::as_str)? {
+    match str_field(value, "piece")? {
         "styled" => extract_plan_diff_text_json(value.get("content")?),
-        "code" => value.get("text").and_then(Value::as_str).map(str::to_owned),
-        "stack" | "row" => value
-            .get("children")
-            .and_then(Value::as_array)?
+        "code" => str_field(value, "text").map(str::to_owned),
+        "stack" | "row" => array_field(value, "children")?
             .iter()
             .find_map(extract_plan_diff_text_json),
         _ => None,
@@ -310,14 +276,10 @@ fn extract_plan_diff_text_json(value: &Value) -> Option<String> {
 
 fn extract_diff_text(node: &Node) -> Option<String> {
     let value = serde_json::to_value(node).ok()?;
-    if value.get("tree").and_then(Value::as_str) != Some("plan") {
+    if str_field(&value, "tree") != Some("plan") {
         return None;
     }
     extract_plan_diff_text_json(value.get("root")?)
-}
-
-fn bounded_unified(text: &str) -> bool {
-    text.len() <= MAX_DIFF_BYTES && text.lines().count() <= MAX_DIFF_LINES
 }
 
 fn resolve_repo_name(host: &dyn ClientSurfaceHost, repo_id: &str) -> String {
@@ -343,7 +305,7 @@ fn resolve_diff_content(
     match host.fetched_tree(OWNER, fetch_key) {
         None | Some(FetchedTreeState::Pending) => DiffContent::Loading,
         Some(FetchedTreeState::Failed(err)) => {
-            DiffContent::Unavailable(display(&err, 240))
+            DiffContent::Unavailable(display(&err, MAX_ERROR_BYTES))
         }
         Some(FetchedTreeState::Loaded(node)) => {
             match extract_diff_text(&node) {
@@ -434,7 +396,7 @@ fn collect_from_plugin_state(
                     if let Some(u) = file.unified {
                         inline_diffs.insert(file.path.clone(), u);
                     }
-                    let expanded = local_ui_bool(host, UI_NAMESPACE, &file_key);
+                    let expanded = host.local_ui_bool(UI_NAMESPACE, &file_key);
                     LandedFile {
                         file_key,
                         path: file.path,
@@ -466,7 +428,7 @@ fn collect_from_plugin_state(
             .then_some(raw.unavailable_reason)
             .flatten()
             .filter(|r| !r.trim().is_empty())
-            .map(|r| display(&r, 240));
+            .map(|r| display(&r, MAX_ERROR_BYTES));
 
         out.push(CollectedLanding {
             summary: LandingSummary {
@@ -525,7 +487,7 @@ fn collect_from_landed_card(
             .map(|path| {
                 let file_key =
                     landed_file_key(&repo_id, &run_id, &landing_id, path);
-                let expanded = local_ui_bool(host, UI_NAMESPACE, &file_key);
+                let expanded = host.local_ui_bool(UI_NAMESPACE, &file_key);
                 LandedFile {
                     file_key,
                     path: path.clone(),
@@ -580,7 +542,11 @@ fn collect_from_repo_landing(
 ) -> Option<CollectedLanding> {
     let (landing_state, unavailable_reason, change_count) =
         if let Some(err) = entry.failed.as_deref().filter(|e| !e.is_empty()) {
-            (LandingState::Unavailable, Some(display(err, 240)), 0)
+            (
+                LandingState::Unavailable,
+                Some(display(err, MAX_ERROR_BYTES)),
+                0,
+            )
         } else {
             let count = entry.landed?;
             let st = if count == 0 {
@@ -665,13 +631,10 @@ fn capture_landed(host: &dyn ClientSurfaceHost) -> Option<CapturedLanded> {
     let sel_key = |c: &CollectedLanding| {
         landing_selection_key(&c.summary.repo_id, &c.summary.landing_id)
     };
-    let selected_landing = local_ui_str(
-        host,
-        UI_NAMESPACE,
-        &format!("selected_landing:{}", run.id.0),
-    )
-    .filter(|sel| collected.iter().any(|c| sel_key(c) == *sel))
-    .or_else(|| collected.first().map(sel_key));
+    let selected_landing = host
+        .local_ui_str(UI_NAMESPACE, &format!("selected_landing:{}", run.id.0))
+        .filter(|sel| collected.iter().any(|c| sel_key(c) == *sel))
+        .or_else(|| collected.first().map(sel_key));
 
     let mut diffs = BTreeMap::new();
     let mut inline_diff_keys = BTreeSet::new();

@@ -12,11 +12,12 @@ use heiko_ui_plugin::client_surface::{
     ClientSurface,
     ClientSurfaceHost,
     ClientSurfaceOutput,
+    MAX_ERROR_BYTES,
     MountedNativeSlot,
     NativeSlot,
-    SurfaceRoute,
     SurfaceToolCard,
     bool_field,
+    bounded_unified_within,
     display_capped as display,
     non_empty_str,
     str_field,
@@ -45,11 +46,10 @@ const SELECTED_PREFIX: &str = "selected:";
 const MAX_EDITS: usize = 128;
 const MAX_ARTIFACTS: usize = 64;
 const MAX_PREVIEW_BYTES: usize = 4096;
-const MAX_DIFF_BYTES: usize = 256 * 1024;
-const MAX_DIFF_LINES: usize = 4_000;
+const MAX_EDIT_DIFF_BYTES: usize = 256 * 1024;
+const MAX_EDIT_DIFF_LINES: usize = 4_000;
 const MAX_ROOT_BYTES: usize = 64;
 const MAX_PATH_BYTES: usize = 160;
-const MAX_ERROR_BYTES: usize = 240;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -373,10 +373,11 @@ fn project_edit_card(
                 unavailable = Some(display(err, MAX_ERROR_BYTES));
             }
             if let Some(diff_text) = str_field(details, "diff") {
-                let in_bounds = diff_text.len() <= MAX_DIFF_BYTES
-                    && diff_text.lines().take(MAX_DIFF_LINES + 1).count()
-                        <= MAX_DIFF_LINES;
-                if in_bounds {
+                if bounded_unified_within(
+                    diff_text,
+                    MAX_EDIT_DIFF_BYTES,
+                    MAX_EDIT_DIFF_LINES,
+                ) {
                     let (a, r) = diff::counts(&diff::parse(diff_text));
                     added = a as u64;
                     removed = r as u64;
@@ -434,10 +435,7 @@ fn looks_like_image_title(title: &str) -> bool {
 fn capture_view(
     host: &dyn ClientSurfaceHost,
 ) -> Option<(RunId, View, Vec<MountedNativeSlot>)> {
-    let SurfaceRoute::Run(run_id) = host.route() else {
-        return None;
-    };
-    let run = host.run(&run_id)?;
+    let run = host.active_run()?;
     let default_root = run
         .repo_ids
         .first()
@@ -470,8 +468,7 @@ fn capture_view(
         })
         .collect();
     let stored_selected = host
-        .local_ui_raw(UI_NAMESPACE, &format!("{SELECTED_PREFIX}{}", run.id.0))
-        .and_then(|v| v.as_str().map(str::to_owned))
+        .local_ui_str(UI_NAMESPACE, &format!("{SELECTED_PREFIX}{}", run.id.0))
         .filter(|id| !id.is_empty());
 
     let grant_error = tools_state

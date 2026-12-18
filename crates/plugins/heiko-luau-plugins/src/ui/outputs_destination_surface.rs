@@ -11,16 +11,20 @@ use heiko_ui_plugin::client_surface::{
     ClientSurface,
     ClientSurfaceHost,
     ClientSurfaceOutput,
+    MAX_ERROR_BYTES,
     PluginActionFinished,
     bool_field,
     display_capped,
+    local_ui_json,
     non_empty_str,
+    set_local_ui_json,
     trim_non_empty,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::outputs_read_surface::{
+    MAX_OUTPUTS,
     OutputRow,
     PLUGIN,
     SavedStatus,
@@ -32,7 +36,6 @@ use super::outputs_read_surface::{
     sort_rows,
 };
 
-const MAX_ROWS: usize = 128;
 const UI_NAMESPACE: &str = "heiko-outputs-destination";
 const TRACKER_KEY: &str = "tracker";
 
@@ -158,15 +161,11 @@ fn outcome_key(
 }
 
 fn read_tracker(host: &dyn ClientSurfaceHost) -> Tracker {
-    host.local_ui_raw(UI_NAMESPACE, TRACKER_KEY)
-        .and_then(|value| serde_json::from_value(value).ok())
-        .unwrap_or_default()
+    local_ui_json(host, UI_NAMESPACE, TRACKER_KEY)
 }
 
 fn write_tracker(host: &mut dyn ClientActionHost, tracker: &Tracker) {
-    if let Ok(encoded) = serde_json::to_value(tracker) {
-        host.local_ui_set_raw(UI_NAMESPACE, TRACKER_KEY, encoded);
-    }
+    set_local_ui_json(host, UI_NAMESPACE, TRACKER_KEY, tracker);
 }
 
 fn resolve_host_identity(
@@ -207,7 +206,7 @@ fn collect_active_rows(
 ) -> Vec<OutputRow> {
     let mut rows = collect_active_outputs(host, plugin_meta);
     sort_rows(&mut rows, SortOrder::NewestFirst);
-    rows.truncate(MAX_ROWS);
+    rows.truncate(MAX_OUTPUTS);
     rows
 }
 
@@ -644,11 +643,11 @@ impl ClientSurface for OutputsDestinationSurface {
             Some(message) if is_uncertain_outcome(message) => {
                 SaveRowStatus::NeedsReview {
                     operation_id: c.operation_id.clone(),
-                    message: display_capped(message, 240),
+                    message: display_capped(message, MAX_ERROR_BYTES),
                 }
             }
             Some(message) => SaveRowStatus::Failed {
-                message: display_capped(message, 240),
+                message: display_capped(message, MAX_ERROR_BYTES),
             },
         };
 

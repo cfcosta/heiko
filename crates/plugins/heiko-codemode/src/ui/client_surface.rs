@@ -11,10 +11,12 @@ use heiko_ui_plugin::{
         ClientSurface,
         ClientSurfaceHost,
         ClientSurfaceOutput,
-        SurfaceRoute,
+        MAX_LABEL_BYTES,
+        MAX_LINE_BYTES,
         SurfaceRun,
         SurfaceToolCard,
         SurfaceToolState,
+        array_field,
         bool_field,
         display_capped as display,
         display_multiline_capped,
@@ -41,12 +43,10 @@ const UI_NAMESPACE: &str = "heiko-codemode-card";
 
 const MAX_CARDS: usize = 64;
 const MAX_ROWS_PER_CARD: usize = 256;
-const MAX_ARGS_BYTES: usize = 512;
-const MAX_ERROR_BYTES: usize = 512;
-const MAX_PROGRESS_BYTES: usize = 256;
+const MAX_ARGS_BYTES: usize = MAX_LINE_BYTES;
+const MAX_ERROR_BYTES: usize = MAX_LINE_BYTES;
 const MAX_SCRIPT_BYTES: usize = 8192;
 const MAX_PRINTED_LINES: usize = 128;
-const MAX_PRINTED_LINE_BYTES: usize = 512;
 const MAX_MARKS_PER_ROW: usize = 8;
 
 /// Plugin-owned `codemode_card` client surface (ADR 0089).
@@ -150,17 +150,12 @@ fn scoped_key(run_id: &str, key: &str) -> String {
 }
 
 fn is_open(host: &dyn ClientSurfaceHost, run_id: &str, key: &str) -> bool {
-    host.local_ui_raw(UI_NAMESPACE, &scoped_key(run_id, key))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
+    host.local_ui_bool(UI_NAMESPACE, &scoped_key(run_id, key))
 }
 
 fn toggle_codemode(host: &mut dyn ClientActionHost, run_id: &str, key: &str) {
     let scoped = scoped_key(run_id, key);
-    let next = !host
-        .local_ui_raw(UI_NAMESPACE, &scoped)
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+    let next = !host.local_ui_bool(UI_NAMESPACE, &scoped);
     host.local_ui_set_raw(UI_NAMESPACE, &scoped, Value::Bool(next));
 }
 
@@ -194,13 +189,13 @@ enum RowParse {
 }
 
 fn parse_json_row(call_id: &str, row: &Value, card_running: bool) -> RowParse {
-    let Some(obj) = row.as_object() else {
+    if !row.is_object() {
         return RowParse::Malformed;
-    };
+    }
     let (Some(raw_id), Some(name), Some(status_str)) = (
-        obj.get("id").and_then(Value::as_str),
-        obj.get("name").and_then(Value::as_str),
-        obj.get("status").and_then(Value::as_str),
+        str_field(row, "id"),
+        str_field(row, "name"),
+        str_field(row, "status"),
     ) else {
         return RowParse::Malformed;
     };
@@ -216,7 +211,7 @@ fn parse_json_row(call_id: &str, row: &Value, card_running: bool) -> RowParse {
     let Some(inner_id) = strip_inner_id(call_id, raw_id) else {
         return RowParse::Skip;
     };
-    let cost_label = obj
+    let cost_label = row
         .get("cost")
         .and_then(Value::as_f64)
         .filter(|v| v.is_finite() && *v >= 0.0)
@@ -226,23 +221,18 @@ fn parse_json_row(call_id: &str, row: &Value, card_running: bool) -> RowParse {
         inner_id: inner_id.to_owned(),
         name: display(name, 128),
         args_preview: display(
-            obj.get("args").and_then(Value::as_str).unwrap_or_default(),
+            str_field(row, "args").unwrap_or_default(),
             MAX_ARGS_BYTES,
         ),
         ms: (status != NestedStatus::Running)
-            .then(|| obj.get("ms").and_then(Value::as_u64))
+            .then(|| u64_field(row, "ms"))
             .flatten(),
         status,
-        error: obj
-            .get("error")
-            .and_then(Value::as_str)
+        error: str_field(row, "error")
             .filter(|err| !err.is_empty())
             .map(|err| display(err, MAX_ERROR_BYTES)),
         cost_label,
-        usage_uncertain: obj
-            .get("usage_uncertain")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
+        usage_uncertain: bool_field(row, "usage_uncertain"),
         progress: None,
         marks: Vec::new(),
         expanded: false,
@@ -304,7 +294,7 @@ fn live_rows(call_id: &str, card: &SurfaceToolCard) -> Vec<NestedCallRow> {
                 progress: (status == NestedStatus::Running)
                     .then_some(call.partial.as_deref())
                     .flatten()
-                    .map(|p| display(p, MAX_PROGRESS_BYTES)),
+                    .map(|p| display(p, MAX_LABEL_BYTES)),
                 marks: Vec::new(),
                 expanded: false,
                 body_slot: None,
@@ -442,15 +432,12 @@ fn push_capped_lines(lines: &mut Vec<String>, text: &str) {
         if lines.len() >= MAX_PRINTED_LINES {
             break;
         }
-        lines.push(display(line, MAX_PRINTED_LINE_BYTES));
+        lines.push(display(line, MAX_LINE_BYTES));
     }
 }
 
 fn extract_printed_lines(details: Option<&Value>) -> Vec<String> {
-    let Some(output) = details
-        .and_then(|d| d.get("output"))
-        .and_then(Value::as_array)
-    else {
+    let Some(output) = details.and_then(|d| array_field(d, "output")) else {
         return Vec::new();
     };
     let mut lines = Vec::new();
@@ -477,7 +464,7 @@ fn extract_printed_lines(details: Option<&Value>) -> Vec<String> {
             }
             Some("json") => {
                 if let Some(v) = item.get("value") {
-                    lines.push(display(&v.to_string(), MAX_PRINTED_LINE_BYTES));
+                    lines.push(display(&v.to_string(), MAX_LINE_BYTES));
                 }
             }
             Some("image") => {
@@ -501,7 +488,7 @@ fn extract_store_summary(details: Option<&Value>) -> Option<String> {
     if !writes.delete.is_empty() {
         parts.push(format!("deleted {}", writes.delete.join(", ")));
     }
-    (!parts.is_empty()).then(|| display(&parts.join(" · "), 256))
+    (!parts.is_empty()).then(|| display(&parts.join(" · "), MAX_LABEL_BYTES))
 }
 
 fn project_card(
@@ -645,15 +632,8 @@ fn project_card(
     }
 }
 
-fn active_run(host: &dyn ClientSurfaceHost) -> Option<SurfaceRun> {
-    let SurfaceRoute::Run(run_id) = host.route() else {
-        return None;
-    };
-    host.run(&run_id)
-}
-
 fn capture_view(host: &dyn ClientSurfaceHost) -> Option<(RunId, View)> {
-    let run = active_run(host)?;
+    let run = host.active_run()?;
     let cards: Vec<CodemodeCallCard> =
         unique_tool_cards(&run, MAX_CARDS, |c| c.tool == TOOL_NAME)
             .into_iter()

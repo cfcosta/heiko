@@ -25,16 +25,24 @@ pub struct VcsUi;
 /// a diff's files open with it.
 const SET: &str = "set";
 
+pub(crate) fn pick_key_for(run: &str, call_id: &str) -> String {
+    format!("pick:{run}:{call_id}")
+}
+
 /// The UI state key holding the change picked in a log card, as its
 /// full change id.
 pub fn pick_key(run: &RunId, call_id: &str) -> String {
-    format!("pick:{}:{call_id}", run.0)
+    pick_key_for(run.0.as_ref(), call_id)
+}
+
+pub(crate) fn file_id_for(run: &str, call_id: &str, path: &str) -> String {
+    format!("file:{run}:{call_id}:{path}")
 }
 
 /// The id of a file in a card; whether its hunks show is the UI state
 /// under this id's `tree::open_key`.
 pub fn file_id(run: &RunId, call_id: &str, path: &str) -> String {
-    format!("file:{}:{call_id}:{path}", run.0)
+    file_id_for(run.0.as_ref(), call_id, path)
 }
 
 /// What a log's pick becomes when `change_id` is clicked: that change,
