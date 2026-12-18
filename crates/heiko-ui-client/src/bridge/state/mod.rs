@@ -8,3 +8,5 @@
 pub mod agents;
 pub mod models;
 pub mod plugin_details;
+pub mod review;
+pub mod workspace;

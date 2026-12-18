@@ -4,6 +4,32 @@
 use std::collections::BTreeSet;
 
 use heiko_agent::tool::RunId;
+use heiko_ui_client::bridge::state::workspace::{
+    OriginSyncState,
+    WorkspaceConflictItem,
+    WorkspaceConflictsState,
+    WorkspaceDependencyBlock,
+    WorkspaceDiffFile,
+    WorkspaceDiffSelectedState,
+    WorkspaceDiffState,
+    WorkspaceDirtyFile,
+    WorkspaceDiscardFile,
+    WorkspaceDiscardRepo,
+    WorkspaceDiscardState,
+    WorkspaceExtractOutcome,
+    WorkspaceExtractState,
+    WorkspaceModelRef,
+    WorkspaceMoveFeedback,
+    WorkspaceMoveState,
+    WorkspaceOmittedFile,
+    WorkspaceQueuedRoute,
+    WorkspaceQueuedSlip,
+    WorkspaceRailRun,
+    WorkspaceRailState,
+    WorkspaceRepoError,
+    WorkspaceRunLabel,
+    WorkspaceTargetRun,
+};
 use heiko_ui_data::format::counted;
 use heiko_ui_state::{
     project_workspace::{
@@ -15,7 +41,7 @@ use heiko_ui_state::{
     },
     route::Route,
 };
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use super::{
     super::{
@@ -23,7 +49,7 @@ use super::{
         native_diff,
         plugin_helpers::{map_model_ref, map_provider_model_ref},
     },
-    nav::strip_nulls,
+    insert_view,
 };
 use crate::{
     RuneShellState,
@@ -150,34 +176,22 @@ fn build_rail(
     loading_repos: &[String],
     surface: ProjectWorkspaceSurface,
     can_launch: bool,
-) -> Value {
+) -> WorkspaceRailState {
     let Some(s) = snap else {
-        return json!({
-            "project": project,
-            "snapshot_revision": 0,
-            "snapshot_loaded": false,
-            "surface": surface_str(surface),
-            "can_open_terminal": can_launch,
-            "can_open_editor": can_launch,
-            "resolving_with_agent": false,
-            "terminal_picker_open": false,
-            "has_dirty": false,
-            "dirty_added": 0,
-            "dirty_removed": 0,
-            "user_commits_above_megamerge": 0,
-            "repo_names": loading_repos,
-            "included_run_count": 0,
-            "runs": [],
-            "origin_sync": { "up_to_date": true, "behind_commits": 0 },
-            "repo_errors": [],
-            "omitted_large_files": [],
-            "has_surface": surface != ProjectWorkspaceSurface::EmptyNoRepos,
-        });
+        return WorkspaceRailState {
+            project: project.to_owned(),
+            surface: surface_str(surface),
+            can_open_terminal: can_launch,
+            can_open_editor: can_launch,
+            repo_names: loading_repos.to_vec(),
+            has_surface: surface != ProjectWorkspaceSurface::EmptyNoRepos,
+            ..Default::default()
+        };
     };
 
     let queued_route = ui.effective_queued_route(s);
     let mut included_run_count = 0usize;
-    let runs: Vec<Value> = s
+    let runs: Vec<WorkspaceRailRun> = s
         .runs
         .iter()
         .map(|row| {
@@ -198,128 +212,123 @@ fn build_rail(
                 .main_conflicted_runs
                 .iter()
                 .find(|(r, _)| r == &row.run)
-                .map(|(_, paths)| paths.as_slice())
-                .unwrap_or(&[]);
-            let queued = queued_route
+                .map(|(_, paths)| paths.clone())
+                .unwrap_or_default();
+            let queued_route = queued_route
                 .filter(|q| q.target_run == row.run)
-                .map(|q| {
-                    json!({
-                        "target_run": q.target_run.0.as_ref(),
-                        "commit_title": display(&q.commit_title, 180),
-                        "file_count": q.file_count,
-                    })
+                .map(|q| WorkspaceQueuedRoute {
+                    target_run: q.target_run.0.to_string(),
+                    commit_title: display(&q.commit_title, 180),
+                    file_count: q.file_count,
                 });
-            json!({
-                "id": row.run.0.as_ref(),
-                "title": display(&row.title, 180),
-                "status": status,
-                "running": row.running,
-                "excluded": excluded,
-                "optimistic_pending": optimistic_pending,
-                "touched_repos": row.touched_repos,
-                "conflicted": row.conflicted,
-                "needs_rebase": s.origin_sync.un_rebased_runs.contains(&row.run),
-                "main_conflict_paths": main_conflict_paths,
-                "queued_route": queued,
-            })
+            WorkspaceRailRun {
+                id: row.run.0.to_string(),
+                title: display(&row.title, 180),
+                status,
+                running: row.running,
+                excluded,
+                optimistic_pending,
+                touched_repos: row.touched_repos.clone(),
+                conflicted: row.conflicted,
+                needs_rebase: s.origin_sync.un_rebased_runs.contains(&row.run),
+                main_conflict_paths,
+                queued_route,
+            }
         })
         .collect();
 
-    let repo_errors: Vec<Value> = s
+    let repo_errors = s
         .repo_errors
         .iter()
-        .map(|(repo, msg)| {
-            json!({ "repo": display(repo, 120), "message": display(msg, 240) })
+        .map(|(repo, msg)| WorkspaceRepoError {
+            repo: display(repo, 120),
+            message: display(msg, 240),
         })
         .collect();
-    let omitted_large_files: Vec<Value> = s
+    let omitted_large_files = s
         .omitted_large_files
         .iter()
-        .map(|f| {
-            json!({
-                "repo": f.repo,
-                "path": f.path,
-                "size": f.size,
-                "max_size": f.max_size,
-            })
+        .map(|f| WorkspaceOmittedFile {
+            repo: f.repo.clone(),
+            path: f.path.clone(),
+            size: f.size,
+            max_size: f.max_size,
         })
         .collect();
     let move_feedback = ui.move_feedback.as_ref().map(|fb| match fb {
-        MoveFeedback::Pending { target_run } => json!({
-            "kind": "pending",
-            "target_run": target_run.0.as_ref(),
-            "target_title": run_title_for(&s.runs, target_run),
-        }),
+        MoveFeedback::Pending { target_run } => {
+            WorkspaceMoveFeedback::Pending {
+                target_run: target_run.0.to_string(),
+                target_title: run_title_for(&s.runs, target_run),
+            }
+        }
         MoveFeedback::Queued {
             target_run,
             file_count,
-        } => json!({
-            "kind": "queued",
-            "target_run": target_run.0.as_ref(),
-            "target_title": run_title_for(&s.runs, target_run),
-            "file_count": file_count,
-        }),
-        MoveFeedback::Applied { target_run } => json!({
-            "kind": "applied",
-            "target_run": target_run.0.as_ref(),
-            "target_title": run_title_for(&s.runs, target_run),
-        }),
+        } => WorkspaceMoveFeedback::Queued {
+            target_run: target_run.0.to_string(),
+            target_title: run_title_for(&s.runs, target_run),
+            file_count: *file_count,
+        },
+        MoveFeedback::Applied { target_run } => {
+            WorkspaceMoveFeedback::Applied {
+                target_run: target_run.0.to_string(),
+                target_title: run_title_for(&s.runs, target_run),
+            }
+        }
         MoveFeedback::Failed {
             target_run,
             message,
-        } => json!({
-            "kind": "failed",
-            "target_run": target_run.0.as_ref(),
-            "target_title": run_title_for(&s.runs, target_run),
-            "message": display(message, 240),
-        }),
+        } => WorkspaceMoveFeedback::Failed {
+            target_run: target_run.0.to_string(),
+            target_title: run_title_for(&s.runs, target_run),
+            message: display(message, 240),
+        },
     });
     let extract_outcome = ui.extract_outcome.as_ref().map(|out| match out {
-        ExtractOutcome::Pending => json!({ "kind": "pending" }),
+        ExtractOutcome::Pending => WorkspaceExtractOutcome::Pending,
         ExtractOutcome::Created {
             run,
             title,
             file_count,
-        } => json!({
-            "kind": "created",
-            "run": run.0.as_ref(),
-            "title": display(title, 180),
-            "file_count": file_count,
-        }),
-        ExtractOutcome::Failed { message } => json!({
-            "kind": "failed",
-            "message": display(message, 240),
-        }),
+        } => WorkspaceExtractOutcome::Created {
+            run: run.0.to_string(),
+            title: display(title, 180),
+            file_count: *file_count,
+        },
+        ExtractOutcome::Failed { message } => WorkspaceExtractOutcome::Failed {
+            message: display(message, 240),
+        },
     });
 
-    strip_nulls(json!({
-        "project": project,
-        "snapshot_revision": s.revision,
-        "snapshot_loaded": true,
-        "surface": surface_str(surface),
-        "primary_action": primary_action_str(surface, true),
-        "can_open_terminal": can_launch,
-        "can_open_editor": can_launch,
-        "resolving_with_agent": s.resolving_with_agent,
-        "terminal_picker_open": ui.terminal_picker_open && s.repo_names.len() > 1,
-        "has_dirty": s.is_dirty(),
-        "dirty_added": s.dirty_added,
-        "dirty_removed": s.dirty_removed,
-        "user_commits_above_megamerge": s.user_commits_above_megamerge,
-        "repo_names": s.repo_names,
-        "included_run_count": included_run_count,
-        "runs": runs,
-        "origin_sync": {
-            "up_to_date": s.origin_sync.up_to_date,
-            "behind_commits": s.origin_sync.behind_commits,
+    WorkspaceRailState {
+        project: project.to_owned(),
+        snapshot_revision: s.revision,
+        snapshot_loaded: true,
+        surface: surface_str(surface),
+        primary_action: primary_action_str(surface, true),
+        can_open_terminal: can_launch,
+        can_open_editor: can_launch,
+        resolving_with_agent: s.resolving_with_agent,
+        terminal_picker_open: ui.terminal_picker_open && s.repo_names.len() > 1,
+        has_dirty: s.is_dirty(),
+        dirty_added: s.dirty_added,
+        dirty_removed: s.dirty_removed,
+        user_commits_above_megamerge: s.user_commits_above_megamerge,
+        repo_names: s.repo_names.clone(),
+        included_run_count,
+        runs,
+        origin_sync: OriginSyncState {
+            up_to_date: s.origin_sync.up_to_date,
+            behind_commits: s.origin_sync.behind_commits,
         },
-        "last_notice": notice_for(s, ui),
-        "repo_errors": repo_errors,
-        "omitted_large_files": omitted_large_files,
-        "move_feedback": move_feedback,
-        "extract_outcome": extract_outcome,
-        "has_surface": surface != ProjectWorkspaceSurface::EmptyNoRepos,
-    }))
+        last_notice: notice_for(s, ui),
+        repo_errors,
+        omitted_large_files,
+        move_feedback,
+        extract_outcome,
+        has_surface: surface != ProjectWorkspaceSurface::EmptyNoRepos,
+    }
 }
 
 fn build_diff(
@@ -327,19 +336,13 @@ fn build_diff(
     ui: &WorkspaceUiState,
     project: &str,
     loading_repos: &[String],
-) -> Value {
+) -> WorkspaceDiffState {
     let Some(s) = snap else {
-        return json!({
-            "project": project,
-            "snapshot_revision": 0,
-            "snapshot_loaded": false,
-            "repo_names": loading_repos,
-            "runs": [],
-            "total_file_count": 0,
-            "has_repo_errors": false,
-            "has_omitted_files": false,
-            "files": [],
-        });
+        return WorkspaceDiffState {
+            project: project.to_owned(),
+            repo_names: loading_repos.to_vec(),
+            ..Default::default()
+        };
     };
 
     let repo_filter = ui.sanitized_repo_filter(s);
@@ -349,85 +352,91 @@ fn build_diff(
         repo_filter.as_deref(),
         run_filter.as_ref(),
     );
-    let runs: Vec<Value> = s
+    let runs = s
         .runs
         .iter()
         .filter(|row| !ui.effective_excluded(s, &row.run))
-        .map(|row| {
-            json!({
-                "id": row.run.0.as_ref(),
-                "title": display(&row.title, 180),
-            })
+        .map(|row| WorkspaceRunLabel {
+            id: row.run.0.to_string(),
+            title: display(&row.title, 180),
         })
         .collect();
     let visible =
         visible_combined_files(s, repo_filter.as_deref(), run_filter.as_ref());
-    let files: Vec<Value> = visible
+    let files = visible
         .iter()
-        .map(|file| {
-            let selected = selected_file
-                .as_ref()
-                .is_some_and(|(r, p)| r == &file.repo && p == &file.path);
-            let touched_by: Vec<String> = file
+        .map(|file| WorkspaceDiffFile {
+            repo: file.repo.clone(),
+            path: file.path.clone(),
+            kind: file.kind.name(),
+            added: file.added,
+            removed: file.removed,
+            touched_by: file
                 .touched_by
                 .iter()
                 .map(|id| run_title_for(&s.runs, id))
-                .collect();
-            json!({
-                "repo": file.repo,
-                "path": file.path,
-                "kind": file.kind.name(),
-                "added": file.added,
-                "removed": file.removed,
-                "touched_by": touched_by,
-                "selected": selected,
-            })
+                .collect(),
+            selected: selected_file
+                .as_ref()
+                .is_some_and(|(r, p)| r == &file.repo && p == &file.path),
         })
         .collect();
 
     let selected_state = selected_file.as_ref().map(|(repo, path)| {
         if ui.loaded_diff_for(s, repo, path).is_some() {
-            json!({ "kind": "loaded", "slot": native_diff::SLOT })
+            WorkspaceDiffSelectedState::Loaded {
+                slot: native_diff::SLOT,
+            }
         } else if let Some(outcome) = ui.diff_outcome_for(s, repo, path) {
             match outcome {
-                DiffOutcome::Unavailable { reason } => json!({
-                    "kind": "unavailable",
-                    "reason": reason
-                        .as_deref()
-                        .filter(|r| !r.is_empty())
-                        .map(|r| display(r, 240)),
-                }),
-                DiffOutcome::Failed { message } => json!({
-                    "kind": "failed",
-                    "message": display(message, 240),
-                }),
+                DiffOutcome::Unavailable { reason } => {
+                    WorkspaceDiffSelectedState::Unavailable {
+                        reason: reason
+                            .as_deref()
+                            .filter(|r| !r.is_empty())
+                            .map(|r| display(r, 240)),
+                    }
+                }
+                DiffOutcome::Failed { message } => {
+                    WorkspaceDiffSelectedState::Failed {
+                        message: display(message, 240),
+                    }
+                }
             }
         } else {
-            json!({ "kind": "loading" })
+            WorkspaceDiffSelectedState::Loading
         }
     });
 
-    strip_nulls(json!({
-        "project": project,
-        "snapshot_revision": s.revision,
-        "snapshot_loaded": true,
-        "repo_names": s.repo_names,
-        "repo_filter": repo_filter,
-        "runs": runs,
-        "run_filter": run_filter.map(|id| id.0),
-        "total_file_count": s.combined_files.len(),
-        "has_repo_errors": !s.repo_errors.is_empty(),
-        "has_omitted_files": !s.omitted_large_files.is_empty(),
-        "files": files,
-        "selected_state": selected_state,
-    }))
+    WorkspaceDiffState {
+        project: project.to_owned(),
+        snapshot_revision: s.revision,
+        snapshot_loaded: true,
+        repo_names: s.repo_names.clone(),
+        repo_filter,
+        runs,
+        run_filter: run_filter.map(|id| id.0.to_string()),
+        total_file_count: s.combined_files.len(),
+        has_repo_errors: !s.repo_errors.is_empty(),
+        has_omitted_files: !s.omitted_large_files.is_empty(),
+        files,
+        selected_state,
+    }
 }
 
-fn active_model_json(state: &RuneShellState) -> Value {
-    map_model_ref(
-        &state.active_model_choice(),
-        |model, effort, speed| json!({ "model": model, "effort": effort, "speed": speed }),
-    )
+fn active_model_ref(
+    state: &RuneShellState,
+    with_provider: bool,
+) -> WorkspaceModelRef {
+    let choice = state.active_model_choice();
+    let provider = with_provider
+        .then(|| map_provider_model_ref(&choice, |p, _| p.to_owned()));
+    map_model_ref(&choice, |model, effort, speed| WorkspaceModelRef {
+        provider,
+        model: model.to_owned(),
+        effort: effort.to_owned(),
+        speed: speed.to_owned(),
+    })
 }
 
 fn build_conflicts(
@@ -436,26 +445,21 @@ fn build_conflicts(
     ui: &WorkspaceUiState,
     project: &str,
     can_open_editor: bool,
-) -> Value {
-    let model_choice = state.active_model_choice();
-    let (provider, model) =
-        map_provider_model_ref(&model_choice, |p, m| (p, m));
-    let (_, effort, speed) = map_model_ref(&model_choice, |m, e, s| (m, e, s));
-
+) -> WorkspaceConflictsState {
     let mut seen = BTreeSet::new();
     let mut colliding_runs = Vec::new();
     for conflict in &snap.conflicts {
         for run_id in &conflict.colliding_runs {
             if seen.insert(run_id.clone()) {
-                colliding_runs.push(json!({
-                    "id": run_id.0.as_ref(),
-                    "title": run_title_for(&snap.runs, run_id),
-                }));
+                colliding_runs.push(WorkspaceRunLabel {
+                    id: run_id.0.to_string(),
+                    title: run_title_for(&snap.runs, run_id),
+                });
             }
         }
     }
 
-    let conflicts: Vec<Value> = snap
+    let conflicts = snap
         .conflicts
         .iter()
         .map(|conflict| {
@@ -466,11 +470,6 @@ fn build_conflicts(
                     "markerless_needs_choice"
                 }
             };
-            let item_runs: Vec<String> = conflict
-                .colliding_runs
-                .iter()
-                .map(|id| run_title_for(&snap.runs, id))
-                .collect();
             let (added, removed, diff_preview) =
                 if let Some(diff) = &conflict.diff {
                     (
@@ -481,34 +480,33 @@ fn build_conflicts(
                 } else {
                     (0, 0, None)
                 };
-            json!({
-                "repo": conflict.repo,
-                "path": conflict.path,
-                "colliding_runs": item_runs,
-                "resolution_state": resolution_state,
-                "added": added,
-                "removed": removed,
-                "can_open_editor": can_open_editor,
-                "diff_preview": diff_preview,
-            })
+            WorkspaceConflictItem {
+                repo: conflict.repo.clone(),
+                path: conflict.path.clone(),
+                colliding_runs: conflict
+                    .colliding_runs
+                    .iter()
+                    .map(|id| run_title_for(&snap.runs, id))
+                    .collect(),
+                resolution_state,
+                added,
+                removed,
+                can_open_editor,
+                diff_preview,
+            }
         })
         .collect();
 
-    strip_nulls(json!({
-        "project": project,
-        "snapshot_revision": snap.revision,
-        "multi_repo": snap.repo_names.len() > 1,
-        "resolving_with_agent": snap.resolving_with_agent,
-        "selected_model": {
-            "provider": provider,
-            "model": model,
-            "effort": effort,
-            "speed": speed,
-        },
-        "colliding_runs": colliding_runs,
-        "conflicts": conflicts,
-        "local_error": notice_for(snap, ui),
-    }))
+    WorkspaceConflictsState {
+        project: project.to_owned(),
+        snapshot_revision: snap.revision,
+        multi_repo: snap.repo_names.len() > 1,
+        resolving_with_agent: snap.resolving_with_agent,
+        selected_model: active_model_ref(state, true),
+        colliding_runs,
+        conflicts,
+        local_error: notice_for(snap, ui),
+    }
 }
 
 fn build_move(
@@ -517,19 +515,17 @@ fn build_move(
     ui: &WorkspaceUiState,
     project: &str,
     can_open_editor: bool,
-) -> Value {
+) -> WorkspaceMoveState {
     let target_run_id = ui.sanitized_target_run(snap);
     let selected_file = ui.sanitized_selected_file(snap, None, None);
-    let target_runs: Vec<Value> = snap
+    let target_runs = snap
         .runs
         .iter()
         .filter(|row| !ui.effective_excluded(snap, &row.run))
-        .map(|row| {
-            json!({
-                "id": row.run.0.as_ref(),
-                "title": display(&row.title, 180),
-                "selected": target_run_id.as_ref() == Some(&row.run),
-            })
+        .map(|row| WorkspaceTargetRun {
+            id: row.run.0.to_string(),
+            title: display(&row.title, 180),
+            selected: target_run_id.as_ref() == Some(&row.run),
         })
         .collect();
     let target_run = target_run_id.as_ref().map(|r| r.0.to_string());
@@ -552,69 +548,63 @@ fn build_move(
 
     let dependency = ui.effective_dependency_block(snap).and_then(|block| {
         let first_run = block.blocking_runs.first()?;
-        let blocking_runs: Vec<String> = block
-            .blocking_runs
-            .iter()
-            .map(|id| run_title_for(&snap.runs, id))
-            .collect();
-        let paths: Vec<String> =
-            block.paths.iter().map(|p| display(p, 240)).collect();
-        Some(json!({
-            "blocking_runs": blocking_runs,
-            "first_run_id": first_run.0.as_ref(),
-            "first_run_title": run_title_for(&snap.runs, first_run),
-            "paths": paths,
-            "selected_model": active_model_json(state),
-        }))
-    });
-    let queued_slip = ui.effective_queued_route(snap).map(|queued| {
-        json!({
-            "target_title": run_title_for(&snap.runs, &queued.target_run),
-            "file_count": queued.file_count,
+        Some(WorkspaceDependencyBlock {
+            blocking_runs: block
+                .blocking_runs
+                .iter()
+                .map(|id| run_title_for(&snap.runs, id))
+                .collect(),
+            first_run_id: first_run.0.to_string(),
+            first_run_title: run_title_for(&snap.runs, first_run),
+            paths: block.paths.iter().map(|p| display(p, 240)).collect(),
+            selected_model: active_model_ref(state, false),
         })
     });
-    let dirty_files: Vec<Value> = snap
+    let queued_slip =
+        ui.effective_queued_route(snap)
+            .map(|queued| WorkspaceQueuedSlip {
+                target_title: run_title_for(&snap.runs, &queued.target_run),
+                file_count: queued.file_count,
+            });
+    let dirty_files = snap
         .dirty_files
         .iter()
-        .map(|dirty| {
-            let selected = selected_file
+        .map(|dirty| WorkspaceDirtyFile {
+            repo: dirty.repo.clone(),
+            path: dirty.path.clone(),
+            kind: dirty.kind.name(),
+            added: dirty.added,
+            removed: dirty.removed,
+            selected: selected_file
                 .as_ref()
-                .is_some_and(|(r, p)| r == &dirty.repo && p == &dirty.path);
-            json!({
-                "repo": dirty.repo,
-                "path": dirty.path,
-                "kind": dirty.kind.name(),
-                "added": dirty.added,
-                "removed": dirty.removed,
-                "selected": selected,
-                "can_open_editor": can_open_editor,
-            })
+                .is_some_and(|(r, p)| r == &dirty.repo && p == &dirty.path),
+            can_open_editor,
         })
         .collect();
 
-    strip_nulls(json!({
-        "project": project,
-        "snapshot_revision": snap.revision,
-        "multi_repo": snap.repo_names.len() > 1,
-        "dirty_file_count": snap.dirty_files.len(),
-        "dirty_repo_count": dirty_repo_count(snap),
-        "dirty_added": snap.dirty_added,
-        "dirty_removed": snap.dirty_removed,
-        "user_commits_above_megamerge": snap.user_commits_above_megamerge,
-        "target_runs": target_runs,
-        "target_run": target_run,
-        "target_title": target_title,
-        "can_move_to_run": can_move_to_run,
-        "can_start_new_run": can_act,
-        "can_discard": can_act,
-        "confirming_discard": confirming_discard,
-        "discard_prompt": discard_prompt,
-        "move_pending_title": move_pending_title,
-        "extract_pending": extract_pending,
-        "dependency": dependency,
-        "queued_slip": queued_slip,
-        "dirty_files": dirty_files,
-    }))
+    WorkspaceMoveState {
+        project: project.to_owned(),
+        snapshot_revision: snap.revision,
+        multi_repo: snap.repo_names.len() > 1,
+        dirty_file_count: snap.dirty_files.len(),
+        dirty_repo_count: dirty_repo_count(snap),
+        dirty_added: snap.dirty_added,
+        dirty_removed: snap.dirty_removed,
+        user_commits_above_megamerge: snap.user_commits_above_megamerge,
+        target_runs,
+        target_run,
+        target_title,
+        can_move_to_run,
+        can_start_new_run: can_act,
+        can_discard: can_act,
+        confirming_discard,
+        discard_prompt,
+        move_pending_title,
+        extract_pending,
+        dependency,
+        queued_slip,
+        dirty_files,
+    }
 }
 
 fn build_extract(
@@ -622,9 +612,9 @@ fn build_extract(
     snap: Option<&ProjectWorkspaceSnapshot>,
     ui: &WorkspaceUiState,
     project: &str,
-) -> Value {
+) -> WorkspaceExtractState {
     let model = (!state.active_model_choice().model.is_empty())
-        .then(|| active_model_json(state));
+        .then(|| active_model_ref(state, false));
     let dirty_count = snap.map(|s| s.dirty_files.len()).unwrap_or(0);
     let (phase, created_run, created_title, file_count, error) =
         if let Some(pending) = &ui.pending_extract {
@@ -659,63 +649,59 @@ fn build_extract(
         && phase != "pending"
         && !project.is_empty();
 
-    strip_nulls(json!({
-        "project": project,
-        "snapshot_revision": snap.map(|s| s.revision).unwrap_or(0),
-        "can_start": can_start,
-        "phase": phase,
-        "model": model,
-        "created_run": created_run,
-        "created_title": created_title,
-        "file_count": file_count,
-        "error": error,
-    }))
+    WorkspaceExtractState {
+        project: project.to_owned(),
+        snapshot_revision: snap.map(|s| s.revision).unwrap_or(0),
+        can_start,
+        phase,
+        model,
+        created_run,
+        created_title,
+        file_count,
+        error,
+    }
 }
 
 fn build_discard(
     snap: &ProjectWorkspaceSnapshot,
     ui: &WorkspaceUiState,
     project: &str,
-) -> Value {
+) -> WorkspaceDiscardState {
     let scope = snap.discard_scope();
     let confirming = ui.confirming_discard_valid(snap);
-    let repos: Vec<Value> = scope
+    let repos = scope
         .repo_identities
         .iter()
-        .map(|(repo, id)| {
-            json!({
-                "repo": repo,
-                "megamerge_commit_id": id.megamerge_commit_id,
-                "wc_commit_id": id.wc_commit_id,
-                "user_commits_above_megamerge": id.user_commits_above_megamerge,
-            })
+        .map(|(repo, id)| WorkspaceDiscardRepo {
+            repo: repo.clone(),
+            megamerge_commit_id: id.megamerge_commit_id.clone(),
+            wc_commit_id: id.wc_commit_id.clone(),
+            user_commits_above_megamerge: id.user_commits_above_megamerge,
         })
         .collect();
-    let files: Vec<Value> = scope
+    let files = scope
         .dirty_files
         .iter()
-        .map(|(repo, path, kind, added, removed)| {
-            json!({
-                "repo": repo,
-                "path": path,
-                "kind": kind.name(),
-                "added": added,
-                "removed": removed,
-            })
+        .map(|(repo, path, kind, added, removed)| WorkspaceDiscardFile {
+            repo: repo.clone(),
+            path: path.clone(),
+            kind: kind.name(),
+            added: *added,
+            removed: *removed,
         })
         .collect();
 
-    strip_nulls(json!({
-        "project": project,
-        "snapshot_revision": snap.revision,
-        "phase": if confirming { "confirming" } else { "idle" },
-        "can_offer": ui.can_act_on_dirty(snap) && !confirming,
-        "prompt": confirming.then(|| discard_confirm_prompt(snap)),
-        "notice": notice_for(snap, ui),
-        "repos": repos,
-        "files": files,
-        "user_commits_above_megamerge": scope.user_commits_above_megamerge,
-    }))
+    WorkspaceDiscardState {
+        project: project.to_owned(),
+        snapshot_revision: snap.revision,
+        phase: if confirming { "confirming" } else { "idle" },
+        can_offer: ui.can_act_on_dirty(snap) && !confirming,
+        prompt: confirming.then(|| discard_confirm_prompt(snap)),
+        notice: notice_for(snap, ui),
+        repos,
+        files,
+        user_commits_above_megamerge: scope.user_commits_above_megamerge,
+    }
 }
 
 /// Inserts workspace & diff screen states into `window.state` when on
@@ -773,8 +759,9 @@ pub(super) fn insert(
         None => ProjectWorkspaceSurface::CombinedDiff,
     };
 
-    map.insert(
-        "workspace_rail".into(),
+    insert_view(
+        map,
+        "workspace_rail",
         build_rail(
             snap.as_ref(),
             ui,
@@ -784,34 +771,39 @@ pub(super) fn insert(
             can_launch,
         ),
     );
-    map.insert(
-        "workspace_extract".into(),
+    insert_view(
+        map,
+        "workspace_extract",
         build_extract(state, snap.as_ref(), ui, &project),
     );
 
     match surface {
         ProjectWorkspaceSurface::CombinedDiff => {
-            map.insert(
-                "workspace_diff".into(),
+            insert_view(
+                map,
+                "workspace_diff",
                 build_diff(snap.as_ref(), ui, &project, &loading_repos),
             );
         }
         ProjectWorkspaceSurface::Conflicts => {
             if let Some(s) = snap.as_ref() {
-                map.insert(
-                    "workspace_conflicts".into(),
+                insert_view(
+                    map,
+                    "workspace_conflicts",
                     build_conflicts(state, s, ui, &project, can_launch),
                 );
             }
         }
         ProjectWorkspaceSurface::YourChanges => {
             if let Some(s) = snap.as_ref() {
-                map.insert(
-                    "workspace_move".into(),
+                insert_view(
+                    map,
+                    "workspace_move",
                     build_move(state, s, ui, &project, can_launch),
                 );
-                map.insert(
-                    "workspace_discard".into(),
+                insert_view(
+                    map,
+                    "workspace_discard",
                     build_discard(s, ui, &project),
                 );
             }
