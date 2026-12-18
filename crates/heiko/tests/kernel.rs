@@ -103,41 +103,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "Luau root agents UI state projects heiko-mcp server status",
     ),
     (
-        "heiko-ui-rune/src/shell/luau_root/ui_state/cards/codemode_card.rs",
-        "heiko_codemode",
-        "Luau root codemode card projects heiko-codemode tool state",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/ui_state/cards/outputs_read.rs",
-        "heiko_luau_plugins",
-        "Luau root outputs card routes via heiko-luau-plugins",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/ui_state/cards/outputs_read.rs",
-        "heiko_outputs",
-        "Luau root outputs card binds heiko-outputs",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/ui_state/cards/tool_artifacts.rs",
-        "heiko_tools",
-        "Luau root tool artifacts card reads heiko-tools output",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/ui_state/cards/tool_output.rs",
-        "heiko_tools",
-        "Luau root tool output card formats heiko-tools results",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/ui_state/cards/vcs_cards.rs",
-        "heiko_vcs",
-        "Luau root VCS cards project heiko-vcs tool details",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/ui_state/cards/vcs_landed.rs",
-        "heiko_vcs",
-        "Luau root VCS landed card projects heiko-vcs landed state",
-    ),
-    (
         "heiko-ui-rune/src/shell/luau_root/ui_state/models/agent_keys.rs",
         "heiko_agents",
         "Luau root agent keys model reads heiko-agents catalog data",
