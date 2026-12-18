@@ -41,7 +41,9 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 		if active then
 			active_stage_name = stage
 		end
-		if not compact or active then
+		-- A phone header has no room for the stepper: the brand names the
+		-- active stage and the count below places it.
+		if not compact then
 			table.insert(
 				progress,
 				ui.style(
@@ -131,7 +133,24 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 		return ui.with_header(header, ui.style(ui.stack({ welcome_column }), { spacing = "none" }))
 	end
 
-	local providers: {heiko.Piece} = {}
+	-- A row does not wrap: provider tabs that do not fit the column continue
+	-- on the next row. Widths are estimated from the label.
+	local tab_room = math.min(580, window.viewport.width - 64)
+	local provider_rows: { { heiko.Piece } } = {}
+	local row_width = 0
+	local providers = {
+		insert = function(piece: heiko.Piece, label: string)
+			local width = #label * 8 + 24
+			local last = provider_rows[#provider_rows]
+			if last == nil or row_width + width > tab_room then
+				last = {}
+				table.insert(provider_rows, last)
+				row_width = 0
+			end
+			table.insert(last, piece)
+			row_width += width
+		end,
+	}
 	if #setup_view.providers > 1 then
 		for _, choice in setup_view.providers do
 			local step = choice.step
@@ -140,14 +159,15 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 				local selected = current.kind == "plugin" and current.package == step.package and current.step == step.step
 				local disabled = kit.non_empty(choice.disabled)
 				if disabled then
-					table.insert(providers, ui.style(ui.text(choice.label .. " · " .. disabled), {text = "caption"}))
+					local label = choice.label .. " · " .. disabled
+					providers.insert(ui.style(ui.text(label), {text = "caption"}), label)
 				else
-					table.insert(
-						providers,
+					providers.insert(
 						ui.style(
 							ui.button(choice.label, dispatch({kind = "setup_select", package = step.package, step = step.step}), "setup-provider-" .. step.package .. "-" .. step.step),
 							{ selected = selected, variant = "tab" }
-						)
+						),
+						choice.label
 					)
 				end
 			end
@@ -176,24 +196,37 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 		provider_body = children[slot]
 	end
 	local step_items: { heiko.Piece } = {}
-	if #providers > 0 then
-		table.insert(step_items, ui.style(ui.row(providers), { spacing = "small", align = "center" }))
+	if #provider_rows == 1 then
+		table.insert(step_items, ui.style(ui.row(provider_rows[1]), { spacing = "small", align = "center" }))
+	elseif #provider_rows > 1 then
+		local rows: { heiko.Piece } = {}
+		for _, row in provider_rows do
+			table.insert(rows, ui.style(ui.row(row), { spacing = "small", align = "center" }))
+		end
+		table.insert(step_items, ui.style(ui.stack(rows), { spacing = "small" }))
 	end
 	table.insert(step_items, provider_body or ui.text("This setup step is unavailable."))
 	local skip_label = kit.non_empty(setup_view.skip)
+	local skip: heiko.Piece? = nil
 	if skip_label then
-		table.insert(
-			step_items,
-			ui.style(
-				ui.row({
-					ui.style(ui.button(skip_label, dispatch({kind = "setup_skip"}), "setup-skip"), { variant = "ghost" }),
-				}),
-				{ align = "center" }
-			)
+		skip = ui.style(
+			ui.row({
+				ui.style(ui.button(skip_label, dispatch({kind = "setup_skip"}), "setup-skip"), { variant = "ghost" }),
+			}),
+			{ align = "center" }
 		)
 	end
+	-- The page does not scroll: on a phone a tall step would push the skip
+	-- action below the screen, so it stays in a footer there.
+	if skip and not compact then
+		table.insert(step_items, skip)
+	end
 	local centered = ui.style(ui.stack(step_items), { max_width = 580, spacing = "normal" })
-	return ui.with_header(header, ui.style(ui.stack({ centered }), { spacing = "none" }))
+	local body = ui.style(ui.stack({ centered }), { spacing = "none" })
+	if skip and compact then
+		body = ui.with_footer(body, skip)
+	end
+	return ui.with_header(header, body)
 end
 
 return table.freeze({render = render})
