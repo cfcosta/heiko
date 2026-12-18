@@ -10,8 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use common::{FakeHost, error, script, texts, tool};
-use heiko_codemode::store::Snapshot;
-use heiko_codemode_host::{
+use heiko_codemode::{
     CancellationToken,
     Host,
     Outcome,
@@ -21,6 +20,7 @@ use heiko_codemode_host::{
     ToolReply,
     options,
     run,
+    store::Snapshot,
 };
 use serde_json::{Value, json};
 

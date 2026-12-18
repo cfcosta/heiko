@@ -6,7 +6,7 @@
 //! | an unknown key fails with pi's message | exact text |
 
 use hegel::{TestCase, generators as gs};
-use heiko_codemode_host::options::{self, Options};
+use heiko_codemode::options::{self, Options};
 use serde_json::json;
 
 #[hegel::composite]

@@ -1,29 +1,59 @@
-//! Codemode's interface half (`docs/reference/codemode.md`): what a
-//! `codemode` call's card shows, and the records it folds. The tool
-//! itself, which runs Luau scripts in a sandbox, is
-//! `heiko-codemode-host`'s; a phone draws its cards without it (ADR 0030).
+//! Codemode (`docs/reference/codemode.md`): a tool whose input is a
+//! Luau script, plus its UI cards and record folding.
 //!
-//! - [`live`] is what a call reports while its script runs: its decider
-//!   requests, which make no run events of their own.
-//! - [`store`] folds the store's records and keeps a script's writes.
-//! - [`Outcome`] is what a script returned, as its card reads it.
-//! - [`format::formatted`] is a script as the cards show it, and
-//!   [`printed`] what it printed.
-//! - [`CodemodeUi`] is the plugin with its UI (ADR 0017): its card and
-//!   its store in the inspector.
+//! Without the `host` feature, only the interface half (`description`,
+//! `format`, `printed`, `ui`, and the shared result/store/trace types
+//! re-exported from `heiko-luau`) is compiled so clients can render cards
+//! without linking host execution dependencies (ADR 0030).
 
+#[cfg(feature = "host")]
+pub mod artifact_bridge;
 pub mod description;
 pub mod format;
-pub mod image;
-pub mod inference_trace;
-pub mod live;
+#[cfg(feature = "host")]
+mod half;
+#[cfg(feature = "host")]
+pub mod infer_recursive;
+#[cfg(feature = "host")]
+pub mod plugin;
 pub mod printed;
-pub mod result;
-pub mod store;
 pub mod ui;
+#[cfg(feature = "host")]
+pub mod workspace_modules;
 
 pub use description::PLUGIN;
-pub use result::{
+#[cfg(feature = "host")]
+pub use half::{CodemodeHost, FAST_TIER_DIRECT_TOOLS};
+#[cfg(feature = "host")]
+pub use heiko_luau::{
+    ArtifactHandle,
+    CancellationToken,
+    Host,
+    MAX_OUTPUT_BYTES,
+    MEMORY_LIMIT,
+    Namespace,
+    Options,
+    Request,
+    Source,
+    SourceError,
+    ToolCall,
+    ToolEntry,
+    ToolReply,
+    decide,
+    describe,
+    error_text,
+    host,
+    inference,
+    inference_budget,
+    install_pure_globals,
+    json,
+    options,
+    run,
+    search,
+    signature,
+    value,
+};
+pub use heiko_luau::{
     CallRow,
     CallStatus,
     Failure,
@@ -31,5 +61,12 @@ pub use result::{
     Item,
     Outcome,
     Rendered,
+    image,
+    inference_trace,
+    live,
+    result,
+    store,
 };
+#[cfg(feature = "host")]
+pub use plugin::{Codemode, CodemodeTool};
 pub use ui::CodemodeUi;

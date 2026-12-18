@@ -16,7 +16,7 @@ use std::{
 use async_trait::async_trait;
 use common::{FakeHost, beside, error, script, texts};
 use hegel::generators as gs;
-use heiko_codemode_host::{CallStatus, decide::MAX_IN_FLIGHT};
+use heiko_codemode::{CallStatus, decide::MAX_IN_FLIGHT};
 use heiko_decide::{
     Answer,
     DecideError,

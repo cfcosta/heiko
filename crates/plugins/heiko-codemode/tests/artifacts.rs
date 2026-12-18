@@ -18,7 +18,7 @@ use heiko_agent::{
     symbolic_io::SymbolicIoConfig,
 };
 use heiko_artifacts::{Bytes, Quotas};
-use heiko_codemode_host::{
+use heiko_codemode::{
     ArtifactHandle,
     Codemode,
     PLUGIN,

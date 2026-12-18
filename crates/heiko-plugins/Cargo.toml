@@ -13,7 +13,7 @@ publish.workspace = true
 # workspace dependency's defaults off, so those name their paths.
 [dependencies]
 heiko-ui-plugin.workspace = true
-heiko-codemode.workspace = true
+heiko-codemode = { path = "../plugins/heiko-codemode", default-features = false }
 heiko-direnv = { path = "../plugins/heiko-direnv", default-features = false }
 heiko-phones = { path = "../plugins/heiko-phones", default-features = false }
 heiko-store-sqlite = { workspace = true, features = ["plugin"] }

@@ -53,7 +53,7 @@ heiko-ui-state.workspace = true
 # The plugins whose screens it shows, with their demo data (UI halves only
 # where no host half is needed).
 heiko-chatgpt = { path = "../plugins/heiko-chatgpt", default-features = false }
-heiko-codemode.workspace = true
+heiko-codemode = { path = "../plugins/heiko-codemode", default-features = false }
 heiko-direnv = { path = "../plugins/heiko-direnv", default-features = false }
 heiko-decide.workspace = true
 heiko-luau-plugins.workspace = true

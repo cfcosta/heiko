@@ -1,24 +1,32 @@
 //! Shared Luau VM sandbox, JSON/value marshalling, tool/decider/inference
-//! host bridge, and script execution engine used by both
-//! `heiko-codemode-host` and `heiko-luau-plugins-host`.
+//! host bridge, and script execution engine used by both `heiko-codemode`
+//! and `heiko-luau-plugins`.
 
 pub mod actor;
 pub mod bytecode;
 pub mod decide;
 mod engine;
 pub mod host;
+pub mod image;
 pub mod inference;
 pub mod inference_budget;
+pub mod inference_trace;
 pub mod json;
 pub mod lex;
+pub mod live;
 pub mod module;
 pub mod options;
 pub mod pure;
+pub mod result;
 pub mod search;
 pub mod signature;
+pub mod store;
 pub mod toml;
 pub mod value;
 pub mod vm;
+
+/// Plugin name recorded on codemode store and inference-trace records.
+pub const PLUGIN: &str = "heiko-codemode";
 
 pub use bytecode::{BytecodeCache, compile, compile_module};
 pub use engine::{
@@ -29,17 +37,6 @@ pub use engine::{
     install_pure_globals,
     run,
 };
-pub use heiko_codemode::{
-    CallRow,
-    CallStatus,
-    Failure,
-    FinalArtifact,
-    Item,
-    Outcome,
-    PLUGIN,
-    Rendered,
-};
-use heiko_codemode::{image, inference_trace, live, result, store};
 pub use host::{
     ArtifactHandle,
     Host,
@@ -50,5 +47,14 @@ pub use host::{
 };
 pub use module::Definition;
 pub use options::{Options, Source, SourceError};
+pub use result::{
+    CallRow,
+    CallStatus,
+    Failure,
+    FinalArtifact,
+    Item,
+    Outcome,
+    Rendered,
+};
 pub use signature::describe;
 pub use tokio_util::sync::CancellationToken;

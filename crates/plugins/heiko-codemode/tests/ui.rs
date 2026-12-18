@@ -29,7 +29,7 @@ use heiko_codemode::{
     store,
     ui::{self, CodemodeCardSurface, CodemodeUi, State},
 };
-use heiko_codemode_host::{
+use heiko_codemode::{
     CancellationToken,
     Host,
     Item,

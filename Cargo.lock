@@ -3236,7 +3236,7 @@ dependencies = [
  "heiko-chatgpt",
  "heiko-claude-code",
  "heiko-cli-agent",
- "heiko-codemode-host",
+ "heiko-codemode",
  "heiko-crdt",
  "heiko-decide",
  "heiko-demo",
@@ -3416,7 +3416,7 @@ dependencies = [
  "heiko-agents",
  "heiko-ai",
  "heiko-clock",
- "heiko-codemode-host",
+ "heiko-codemode",
  "heiko-decide",
  "heiko-demo",
  "heiko-luau-plugins",
@@ -3509,33 +3509,14 @@ dependencies = [
 name = "heiko-codemode"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
- "hegeltest",
- "heiko-agent",
- "heiko-ai",
- "heiko-decide",
- "heiko-ui-data",
- "heiko-ui-plugin",
- "serde",
- "serde_json",
- "sha2 0.11.1",
- "tree-sitter",
- "tree-sitter-luau",
- "uuid",
-]
-
-[[package]]
-name = "heiko-codemode-host"
-version = "0.1.0"
-dependencies = [
  "anyhow",
  "async-trait",
+ "base64 0.23.1",
  "futures-util",
  "hegeltest",
  "heiko-agent",
  "heiko-ai",
  "heiko-artifacts",
- "heiko-codemode",
  "heiko-decide",
  "heiko-luau",
  "heiko-store",
@@ -3547,10 +3528,13 @@ dependencies = [
  "mlua",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tantivy",
  "tempfile",
  "tokio",
  "tokio-util",
+ "tree-sitter",
+ "tree-sitter-luau",
  "uuid",
 ]
 
@@ -3673,10 +3657,10 @@ dependencies = [
  "hegeltest",
  "heiko-agent",
  "heiko-ai",
- "heiko-codemode",
  "heiko-decide",
  "heiko-perf",
  "heiko-testing",
+ "heiko-ui-plugin",
  "jiff",
  "jsonschema",
  "lru",
@@ -3754,7 +3738,7 @@ dependencies = [
  "hegeltest",
  "heiko-agent",
  "heiko-ai",
- "heiko-codemode-host",
+ "heiko-codemode",
  "heiko-store",
  "heiko-store-sqlite",
  "heiko-testing",

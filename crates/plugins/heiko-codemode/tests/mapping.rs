@@ -4,7 +4,7 @@
 use hegel::generators as gs;
 use heiko_agent::tool::{ToolError, ToolOutput};
 use heiko_ai::message::{ImageContent, InputBlock, TextContent};
-use heiko_codemode_host::{
+use heiko_codemode::{
     ToolReply,
     plugin::{Wanted, script_reply, wanted},
 };

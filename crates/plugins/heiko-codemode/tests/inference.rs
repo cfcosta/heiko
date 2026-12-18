@@ -25,7 +25,7 @@
 //! CI uses the workspace hegel.toml profile; no per-test count override.
 
 use hegel::{TestCase, extras::serde_json as json_gs};
-use heiko_codemode_host::inference::InferRequest;
+use heiko_codemode::inference::InferRequest;
 use serde_json::{Value, json};
 
 fn request(schema: Value) -> InferRequest {

@@ -11,8 +11,13 @@ use std::{
 };
 
 use common::{FakeHost, error, script, script_with, texts};
-use heiko_codemode::store::Snapshot;
-use heiko_codemode_host::{CallStatus, CancellationToken, Failure, Item};
+use heiko_codemode::{
+    CallStatus,
+    CancellationToken,
+    Failure,
+    Item,
+    store::Snapshot,
+};
 use serde_json::json;
 
 use crate::common;

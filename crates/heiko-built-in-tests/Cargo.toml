@@ -32,7 +32,7 @@ heiko-agent.workspace = true
 heiko-agents.workspace = true
 heiko-ai.workspace = true
 heiko-clock.workspace = true
-heiko-codemode-host.workspace = true
+heiko-codemode.workspace = true
 heiko-decide.workspace = true
 heiko-demo = { workspace = true, features = ["test-harness"] }
 heiko-luau-plugins.workspace = true

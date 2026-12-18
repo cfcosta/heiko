@@ -24,7 +24,7 @@ use heiko_agent::{
     },
 };
 use heiko_ai::message::{InputBlock, Message, ToolResultMessage, UserContent};
-use heiko_codemode_host::{CancellationToken, Codemode, PLUGIN};
+use heiko_codemode::{CancellationToken, Codemode, PLUGIN};
 use heiko_decide::fake::FakeDecider;
 use heiko_store::Store;
 use heiko_testing::{block_on, scripted::ScriptedModel};
@@ -895,7 +895,7 @@ fn context_is_not_duplicated_on_resume_or_fork() {
                 .filter(|item| {
                     serde_json::to_string(item)
                         .unwrap_or_default()
-                        .contains(heiko_codemode_host::plugin::CONTEXT_HEADING)
+                        .contains(heiko_codemode::plugin::CONTEXT_HEADING)
                 })
                 .count()
         };

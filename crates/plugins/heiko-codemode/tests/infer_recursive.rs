@@ -31,7 +31,7 @@ use heiko_ai::{
     },
     responses::request::{ReasoningEffort, Settings},
 };
-use heiko_codemode_host::{
+use heiko_codemode::{
     CancellationToken,
     Codemode,
     PLUGIN,
@@ -371,10 +371,7 @@ return { a.value, b.value }
             .model("deep-host")
             .plugin(Codemode::new(None).with_fast_model("fast-luna"));
         let res = go(&agent).await;
-        assert_eq!(
-            body(&res[0]),
-            json!(["fast-ans", "explicit-ans"])
-        );
+        assert_eq!(body(&res[0]), json!(["fast-ans", "explicit-ans"]));
         let reqs = model.requests();
         assert_eq!(reqs[0].settings.model, "deep-host");
         assert_eq!(reqs[1].settings.model, "fast-luna");

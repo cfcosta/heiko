@@ -563,7 +563,7 @@ pub(crate) fn script_reply_with_usage(
                 usage: details.as_ref().map(|details| details.usage.clone()),
                 usage_complete: details.map(|details| details.usage_complete),
                 // As heiko-ui keeps the nested call while it runs.
-                returned: Some(heiko_codemode::result::Returned::new(
+                returned: Some(crate::result::Returned::new(
                     &heiko_ui_plugin::nested_text(&output),
                     output.details.as_ref(),
                     &value,

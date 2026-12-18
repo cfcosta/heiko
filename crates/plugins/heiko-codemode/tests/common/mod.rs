@@ -19,8 +19,7 @@ use heiko_ai::message::{
     Usage,
     UsageCost,
 };
-use heiko_codemode::store::Snapshot;
-use heiko_codemode_host::{
+use heiko_codemode::{
     CancellationToken,
     Host,
     Namespace,
@@ -31,6 +30,7 @@ use heiko_codemode_host::{
     ToolReply,
     options,
     run,
+    store::Snapshot,
 };
 use heiko_decide::Decider;
 use heiko_store::{Entry, Store};

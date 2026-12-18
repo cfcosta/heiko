@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use hegel::{TestCase, generators as gs};
-use heiko_codemode::store::Snapshot;
 use heiko_luau::{
     CancellationToken,
     Failure,
@@ -20,6 +19,7 @@ use heiko_luau::{
     ToolReply,
     json,
     run,
+    store::Snapshot,
 };
 
 struct EmptyHost;

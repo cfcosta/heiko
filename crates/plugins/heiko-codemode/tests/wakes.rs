@@ -13,8 +13,7 @@
 use std::{sync::Arc, time::Duration};
 
 use async_trait::async_trait;
-use heiko_codemode::store::Snapshot;
-use heiko_codemode_host::{
+use heiko_codemode::{
     CancellationToken,
     Host,
     Request,
@@ -23,6 +22,7 @@ use heiko_codemode_host::{
     ToolReply,
     options,
     run,
+    store::Snapshot,
 };
 use heiko_testing::block_on_io;
 use serde_json::json;

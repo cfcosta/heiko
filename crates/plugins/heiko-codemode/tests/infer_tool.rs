@@ -22,14 +22,10 @@ use heiko_agent::{
 };
 use heiko_ai::{
     llm::{Llm, LlmError, LlmSession},
-    message::{
-        Message,
-        StopReason,
-        UserContent,
-    },
+    message::{Message, StopReason, UserContent},
     responses::request::{ReasoningEffort, Settings},
 };
-use heiko_codemode_host::{
+use heiko_codemode::{
     Codemode,
     PLUGIN,
     inference_budget::{BoundedConcurrency, BoundedTimeout, Limits},

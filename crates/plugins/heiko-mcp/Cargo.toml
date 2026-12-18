@@ -97,7 +97,7 @@ rmcp = { version = "3.9.0", default-features = false, features = [
   "transport-io",
   "transport-streamable-http-server",
 ] }
-heiko-codemode-host.workspace = true
+heiko-codemode.workspace = true
 heiko-store.workspace = true
 heiko-store-sqlite.workspace = true
 heiko-testing.workspace = true

@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use hegel::generators as gs;
 use heiko_agent::agent::Agent;
 use heiko_ai::message::{Message, ToolResultMessage};
-use heiko_codemode_host::{
+use heiko_codemode::{
     CancellationToken,
     Codemode,
     Failure,
@@ -69,7 +69,7 @@ fn write_lib(root: &Path, rel: &str, source: &str) {
     fs::write(path, source).unwrap();
 }
 
-async fn eval(root: &Path, code: &str) -> heiko_codemode_host::Outcome {
+async fn eval(root: &Path, code: &str) -> heiko_codemode::Outcome {
     run(
         WorkspaceHost::new(root),
         Request {
@@ -83,7 +83,7 @@ async fn eval(root: &Path, code: &str) -> heiko_codemode_host::Outcome {
     .await
 }
 
-fn first_text(outcome: &heiko_codemode_host::Outcome) -> String {
+fn first_text(outcome: &heiko_codemode::Outcome) -> String {
     match outcome.items.first().expect("one output item") {
         Item::Text(text) => text.clone(),
         Item::Json(value) => value.to_string(),

@@ -35,8 +35,8 @@ pub fn plugins() -> Registry {
             heiko_luau_plugins::LuauPluginsHost,
         )
         .with_host(
-            heiko_codemode_host::CodemodeUi,
-            heiko_codemode_host::CodemodeHost,
+            heiko_codemode::CodemodeUi,
+            heiko_codemode::CodemodeHost,
         )
         .with_host(heiko_agents::AgentsUi, heiko_agents::AgentsHost)
 }

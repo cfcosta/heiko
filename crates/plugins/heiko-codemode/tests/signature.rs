@@ -8,7 +8,7 @@
 //! | the catalog fits its budget and lists or omits every tool | construction |
 
 use hegel::{TestCase, generators as gs};
-use heiko_codemode_host::{
+use heiko_codemode::{
     ToolEntry,
     describe,
     signature::{

@@ -13,7 +13,7 @@ use hegel::{
     TestCase,
     generators::{self as gs, Generator as _},
 };
-use heiko_codemode_host::{json as codec, value};
+use heiko_codemode::{json as codec, value};
 use heiko_testing::block_on;
 use mlua::Lua;
 use serde_json::{Map, Value, json};

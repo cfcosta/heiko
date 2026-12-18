@@ -1,12 +1,26 @@
 [package]
 autotests = false
 name = "heiko-codemode"
-description = "Codemode's interface half: the cards of its Luau scripts, and the records they fold."
+description = "The codemode tool (a Luau sandbox that calls heiko's tools and the decider) and its UI cards."
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[features]
+default = ["host"]
+# The host half: executing codemode scripts, recursive infer, and artifact bridges (ADR 0030).
+host = [
+  "dep:anyhow",
+  "dep:async-trait",
+  "dep:heiko-artifacts",
+  "dep:jsonschema",
+  "dep:tantivy",
+  "dep:tokio",
+  "dep:tokio-util",
+  "heiko-decide/host",
+]
 
 [dependencies]
 base64.workspace = true
@@ -19,13 +33,35 @@ tree-sitter-luau.workspace = true
 heiko-agent = { workspace = true, features = ["serde"] }
 heiko-ai.workspace = true
 heiko-decide = { path = "../heiko-decide", default-features = false }
+heiko-luau.workspace = true
 heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
 uuid.workspace = true
 
+# Host-half dependencies.
+anyhow = { workspace = true, optional = true }
+async-trait = { workspace = true, optional = true }
+heiko-artifacts = { workspace = true, optional = true }
+jsonschema = { workspace = true, optional = true }
+tantivy = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["rt", "sync", "time"] }
+tokio-util = { workspace = true, optional = true }
+
 [dev-dependencies]
+futures-util.workspace = true
+mlua.workspace = true
 heiko-ui-plugin = { workspace = true, features = ["testing"] }
+heiko-store-sqlite.workspace = true
 hegeltest.workspace = true
+heiko-store.workspace = true
+heiko-testing.workspace = true
+heiko-ui-data.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = [
+  "rt-multi-thread",
+  "time",
+  "test-util",
+] }
 
 [[test]]
 name = "tests"

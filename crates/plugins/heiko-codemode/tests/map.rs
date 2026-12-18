@@ -21,8 +21,7 @@ use std::{
 
 use common::{FakeHost, Held, beside, error, script, script_with, texts};
 use hegel::{TestCase, generators as gs};
-use heiko_codemode::store::Snapshot;
-use heiko_codemode_host::{CallStatus, CancellationToken, Failure};
+use heiko_codemode::{CallStatus, CancellationToken, Failure, store::Snapshot};
 use heiko_testing::block_on_io;
 use serde_json::{Value, json};
 

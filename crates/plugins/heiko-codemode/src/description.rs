@@ -3,7 +3,7 @@
 //! and as servers connect.
 
 /// The plugin's name, under which its store records are kept.
-pub const PLUGIN: &str = "heiko-codemode";
+pub use heiko_luau::PLUGIN;
 
 /// The tool's name.
 pub const NAME: &str = "codemode";

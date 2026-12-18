@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use heiko_agent::plugin::Plugin;
-use heiko_codemode::{CodemodeUi, ui::description};
 use heiko_decide::Decider;
 use heiko_ui_plugin::{
     HostHalf,
@@ -12,6 +11,8 @@ use heiko_ui_plugin::{
     ScopedHostCx,
     WorkspaceDir,
 };
+
+use crate::{CodemodeUi, ui::description};
 
 /// Read/search workspace tools kept declared as top-level JSON tools on
 /// [`heiko_ui_plugin::provider::ModelTier::Fast`] runs so smaller models

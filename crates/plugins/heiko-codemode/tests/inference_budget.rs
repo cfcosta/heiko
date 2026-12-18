@@ -17,7 +17,7 @@
 use std::time::Duration;
 
 use hegel::{TestCase, generators as gs};
-use heiko_codemode_host::{
+use heiko_codemode::{
     CancellationToken,
     inference_budget::{
         BoundedConcurrency,

@@ -46,7 +46,7 @@ use std::{
 use futures_util::StreamExt;
 use heiko_agent::{agent::Agent, event::RunEvent, limits::Limits};
 use heiko_ai::message::InputBlock;
-use heiko_codemode_host::{
+use heiko_codemode::{
     Codemode,
     ToolEntry,
     signature::{CALL_TOOL_RESULT_TYPES, render_tool},

@@ -16,15 +16,16 @@ use heiko_agent::{
     symbolic_io::line_count,
 };
 use heiko_artifacts::{Artifact, Bytes, Encoding, Quotas, strip_handle};
-use heiko_codemode::{
+use heiko_luau::ArtifactHandle;
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+use crate::{
     Item,
     Outcome,
     Rendered,
     store::{ArtifactGrantRecord, ArtifactMeta, Record, fold_artifacts},
 };
-use heiko_luau::ArtifactHandle;
-use serde_json::{Value, json};
-use tokio_util::sync::CancellationToken;
 
 /// Maximum byte size readable back into a Luau VM for a spilled `store`/`load`
 /// value (matches `heiko_artifacts::Quotas::default().max_artifact_bytes`).

@@ -68,7 +68,7 @@ hegeltest-c = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
 heiko-ai = { workspace = true, optional = true }
-heiko-codemode = { workspace = true, optional = true }
+heiko-codemode = { path = "../heiko-codemode", default-features = false, optional = true }
 heiko-luau = { workspace = true, optional = true }
 sqlx = { workspace = true, optional = true }
 tantivy = { workspace = true, optional = true }

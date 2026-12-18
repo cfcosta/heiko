@@ -7,7 +7,7 @@
 //! | the ranking is a function of the query's words | metamorphic |
 
 use hegel::{TestCase, generators as gs};
-use heiko_codemode_host::{ToolEntry, search::Index};
+use heiko_codemode::{ToolEntry, search::Index};
 use serde_json::json;
 
 fn tool(name: &str, description: &str) -> ToolEntry {
@@ -123,7 +123,7 @@ fn tools_that_should_tie_keep_their_places() {
 
 #[test]
 fn tokens_split_camel_case_and_drop_plurals() {
-    use heiko_codemode_host::search::tokenize;
+    use heiko_codemode::search::tokenize;
     assert_eq!(tokenize("listIssues"), ["list", "issue"]);
     assert_eq!(
         tokenize("HTTPServer for the queries"),
