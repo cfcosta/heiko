@@ -465,18 +465,33 @@ impl ClientSurface for DirenvContributionsSurface {
             }
         }
 
-        let has_review_slot = composer_target.is_some()
-            || active_review.as_ref().is_some_and(|a| {
-                active_project.as_deref().is_none_or(|p| p == a.project_id)
-                    && inbox_targets.iter().any(|(p, r, d)| {
-                        p == &a.project_id
-                            && r == &a.repo
-                            && d == &a.content_digest
-                    })
+        let review_target = composer_target
+            .as_ref()
+            .map(|(project_id, repo, content_digest)| DirenvActiveReview {
+                project_id: project_id.clone(),
+                repo: repo.clone(),
+                content_digest: content_digest.clone(),
+            })
+            .or_else(|| {
+                active_review.filter(|a| {
+                    active_project.as_deref().is_none_or(|p| p == a.project_id)
+                        && inbox_targets.iter().any(|(p, r, d)| {
+                            p == &a.project_id
+                                && r == &a.repo
+                                && d == &a.content_digest
+                        })
+                })
+            })
+            .or_else(|| {
+                inbox_targets.first().map(|(p, r, d)| DirenvActiveReview {
+                    project_id: p.clone(),
+                    repo: r.clone(),
+                    content_digest: d.clone(),
+                })
             });
 
         let mut slots = Vec::new();
-        if let Some(active) = active_review.as_ref()
+        if let Some(active) = review_target.as_ref()
             && !is_direnv_decided(
                 host,
                 &active.project_id,
@@ -536,6 +551,7 @@ impl ClientSurface for DirenvContributionsSurface {
                 })),
             ));
         }
+        let has_review_slot = !slots.is_empty();
 
         if banner["kind"] == "none"
             && composer_pending.is_none()
@@ -921,5 +937,53 @@ mod tests {
                 json!({ "act": "decide", "repo": "repo-a", "load": true }),
             )]
         );
+    }
+
+    #[test]
+    fn direnv_contributions_mounts_review_prompt_directly_without_extra_click()
+    {
+        let run_id = RunId("run-1".into());
+        let plugin_states = BTreeMap::from([(
+            DIRENV_PLUGIN.to_owned(),
+            PluginValue::from_json(json!({
+                "now": serde_json::to_value(DirenvRecord::Asked {
+                    repo: "heiko-agent".to_owned(),
+                    envrc: "use flake\n".to_owned(),
+                })
+                .expect("serialize DirenvRecord::Asked")
+            })),
+        )]);
+        let host = FakeHost {
+            route: SurfaceRoute::Other,
+            projects: Vec::new(),
+            settings: None,
+            active_project: Some("proj-alpha".to_owned()),
+            runs: vec![SurfaceRunSummary {
+                id: run_id,
+                title: "test-run".to_owned(),
+                project: "proj-alpha".to_owned(),
+                in_active_project: true,
+                is_live: true,
+                plugin_states,
+            }],
+            local_ui: BTreeMap::new(),
+            emitted: Vec::new(),
+        };
+
+        let out = DirenvContributionsSurface
+            .capture(&host)
+            .expect("direnv_contributions captured");
+        assert_eq!(out.view["has_review_slot"], true);
+        assert_eq!(out.slots.len(), 1);
+        assert_eq!(out.slots[0].slot_id, "native/direnv-review");
+        match &out.slots[0].slot {
+            NativeSlot::ReviewPrompt(prompt) => {
+                assert_eq!(prompt.title, "Load heiko-agent's .envrc?");
+                assert_eq!(prompt.body, "use flake\n");
+                assert_eq!(prompt.approve_label, "Load it");
+                assert_eq!(prompt.decline_label, "Run without it");
+            }
+            other => panic!("expected ReviewPrompt slot, got {other:?}"),
+        }
     }
 }

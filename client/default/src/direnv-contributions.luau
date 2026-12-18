@@ -92,7 +92,14 @@ local function render_inbox(
 	if #view.inbox_pending == 0 then
 		return nil
 	end
+	local slot = if view.has_review_slot and not skip_review_slot then children[REVIEW_SLOT] else nil
+	if slot ~= nil and #view.inbox_pending == 1 then
+		return slot
+	end
 	local items: { heiko.Piece } = {}
+	if slot ~= nil then
+		table.insert(items, slot)
+	end
 	for _, pending in view.inbox_pending do
 		table.insert(
 			items,
@@ -114,12 +121,6 @@ local function render_inbox(
 				{ spacing = "small" }
 			)
 		)
-	end
-	if view.has_review_slot and not skip_review_slot then
-		local slot = children[REVIEW_SLOT]
-		if slot ~= nil then
-			table.insert(items, slot)
-		end
 	end
 	return kit.stack(items, "small")
 end
